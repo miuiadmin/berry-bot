@@ -83,3 +83,6 @@ android/captures/
 android/app/google-services.json
 .test-home/
 *.bun-build
+
+# Release staging (assembled APKs live in the GitHub release, not the tree)
+.release-stage/
