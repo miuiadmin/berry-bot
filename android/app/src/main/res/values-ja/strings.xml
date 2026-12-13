@@ -3,11 +3,11 @@
   Japanese (ja) translation.
   Terminology follows the web app's corpus (web/src/lib/locales): セッション /
   マシン / 権限モード / Worktree / スクラッチリスト / 音声入力 / 使用量 /
-  エージェント. Product and technical terms (HAPI, Claude, Codex, git, MCP, CLI)
+  エージェント. Product and technical terms (Berry Bot, Claude, Codex, git, MCP, CLI)
   stay untranslated. Japanese has no plural forms, so plurals only use "other".
 -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Berry-HAPI</string>
+    <string name="app_name">Berry Bot</string>
 
     <!-- Markdown / code / diff rendering (B-M2d1) -->
     <string name="code_copy">コピー</string>
@@ -31,7 +31,7 @@
 
     <!-- Pairing (B-M1d) -->
     <string name="pairing_title">Hub とペアリング</string>
-    <string name="pairing_intro">HAPI はセルフホスト型です。コーディングエージェントは、ご自身で運用する HAPI Hub の背後にある自分のマシン上で動作します。このアプリをその Hub とペアリングすると、スマートフォンからエージェントを確認・操作できます。</string>
+    <string name="pairing_intro">Berry Bot はセルフホスト型です。コーディングエージェントは、ご自身で運用する Berry Bot Hub の背後にある自分のマシン上で動作します。このアプリをその Hub とペアリングすると、スマートフォンからエージェントを確認・操作できます。</string>
     <string name="pairing_hint">Hub の起動時（--relay 指定時）に表示される「Companion app」の QR コードをスキャンするか、Hub の URL とアクセストークンを手動で入力してください。</string>
     <string name="pairing_scan_qr">QR コードをスキャン</string>
     <string name="pairing_manual_entry">手動で入力</string>
@@ -59,7 +59,7 @@
     <!-- QR scan -->
     <string name="pairing_scan_title">ペアリング QR をスキャン</string>
     <string name="pairing_scan_prompt">カメラをペアリング用 QR コードに向けてください</string>
-    <string name="pairing_scan_not_pairing_qr">この QR コードは有効な HTTPS の HAPI ペアリングコードではありません。Hub が表示する 2 つの QR コード（Companion app または Web app）のいずれかをスキャンしてください。</string>
+    <string name="pairing_scan_not_pairing_qr">この QR コードは有効な HTTPS の Berry Bot ペアリングコードではありません。Hub が表示する 2 つの QR コード（Companion app または Web app）のいずれかをスキャンしてください。</string>
     <string name="pairing_scan_again">もう一度スキャン</string>
     <string name="pairing_scan_permission_rationale">ペアリング QR コードをスキャンするには、カメラへのアクセスが必要です。手動でペアリングすることもできます。</string>
     <string name="pairing_scan_grant_camera">カメラへのアクセスを許可</string>
@@ -143,7 +143,7 @@
     <!-- Settings scaffold (B-M4e) -->
     <string name="settings_title">設定</string>
     <!-- The web's `settings.hub.description`: the line a phone's settings index opens with. -->
-    <string name="settings_hub_description">カテゴリを選んで、HAPI をワークフローに合わせて調整します。</string>
+    <string name="settings_hub_description">カテゴリを選んで、Berry Bot をワークフローに合わせて調整します。</string>
     <string name="settings_category_general">一般</string>
     <string name="settings_category_general_summary">外観、言語、Hub の設定</string>
     <string name="settings_category_display">表示</string>
@@ -284,7 +284,7 @@
     <string name="settings_about_backup_description">Web と Android の間で端末設定を移行します。インポートすると対応する設定が置き換わります。</string>
     <string name="settings_about_backup_export">エクスポート</string>
     <string name="settings_about_backup_import">インポート</string>
-    <string name="settings_about_backup_import_error">このファイルは HAPI の設定のエクスポートではありません。</string>
+    <string name="settings_about_backup_import_error">このファイルは Berry Bot の設定のエクスポートではありません。</string>
     <string name="settings_about_backup_export_error">設定のバックアップを保存できませんでした。</string>
     <string name="settings_about_backup_imported">設定をインポートしました。</string>
     <string name="settings_app_version">アプリのバージョン</string>
@@ -574,7 +574,7 @@
     <string name="channel_task_notifications">タスクの通知</string>
     <string name="channel_task_notifications_desc">タスクの完了や失敗などの更新</string>
     <string name="channel_other">その他の通知</string>
-    <string name="channel_other_desc">HAPI からのその他のお知らせ</string>
+    <string name="channel_other_desc">Berry Bot からのその他のお知らせ</string>
     <string name="channel_app_badge">未読セッション</string>
     <string name="channel_app_badge_desc">アプリアイコンのバッジ用のサイレント通知</string>
     <plurals name="app_badge_unread_sessions">
@@ -1011,7 +1011,7 @@
     <string name="chat_history_rewind_confirm_description">このセッションをこの時点まで巻き戻しますか？以降の会話履歴は完全に削除されます。ファイルは変更されません。</string>
     <string name="chat_history_rewind_pending">巻き戻し中…</string>
     <string name="chat_history_rewind_fallback_title">巻き戻しできません</string>
-    <string name="chat_history_rewind_fallback_description">ネイティブの Codex の境界が不明確なため、HAPI はこのセッションを変更しませんでした。\n代わりに、この時点より前から新しいセッションを作成しますか？現在のセッションは変更されません。</string>
+    <string name="chat_history_rewind_fallback_description">ネイティブの Codex の境界が不明確なため、Berry Bot はこのセッションを変更しませんでした。\n代わりに、この時点より前から新しいセッションを作成しますか？現在のセッションは変更されません。</string>
     <string name="chat_history_rewind_fallback_fork">ここからフォーク</string>
     <string name="chat_history_rewind_fallback_pending">フォーク中…</string>
     <string name="fork_preview_title">ここから新しいセッションを開始</string>
@@ -1169,7 +1169,7 @@
     <string name="session_summary_status_stalled">停滞</string>
     <string name="chat_sync_no_new">すでに最新です</string>
     <string name="chat_sync_failed">同期に失敗しました</string>
-    <string name="chat_sync_pi_diverged">ローカルの Pi 履歴が HAPI 履歴と分岐しています</string>
+    <string name="chat_sync_pi_diverged">ローカルの Pi 履歴が Berry Bot 履歴と分岐しています</string>
     <string name="chat_sync_pi_active">同期する前にセッションを停止してください</string>
     <string name="chat_open_trace_menu">オープントレース</string>
     <string name="chat_open_trace_title">セッション開始トレース</string>
@@ -1639,7 +1639,7 @@
     <string name="pairing_error_token_rejected">Hub がこのアクセストークンを拒否しました。Hub が CLI_API_TOKEN を更新するとトークンも変わります。新しい QR コードまたはトークンを取得して、もう一度お試しください。</string>
     <string name="pairing_error_hub_gone">その Hub はペアリングされていません。下からもう一度ペアリングしてください。</string>
     <string name="pairing_error_unreachable">%1$s に接続できませんでした。アドレスとネットワーク、Hub が起動していることを確認してください。</string>
-    <string name="pairing_error_not_a_hub">%1$s から応答がありましたが、HAPI Hub のものではないようです。URL をご確認ください（Web アプリではなく、Hub 自体のアドレスにしてください）。</string>
+    <string name="pairing_error_not_a_hub">%1$s から応答がありましたが、Berry Bot Hub のものではないようです。URL をご確認ください（Web アプリではなく、Hub 自体のアドレスにしてください）。</string>
     <string name="pairing_error_protocol_update_app">この Hub はプロトコル v%1$d を使用していますが、アプリが対応しているのは v%2$d です。アプリを更新して、もう一度お試しください。</string>
     <string name="pairing_error_protocol_update_hub">この Hub はプロトコル v%1$d を使用していますが、アプリが対応しているのは v%2$d です。Hub を更新して、もう一度お試しください。</string>
     <string name="pairing_error_auth_failed">ペアリングに失敗しました（HTTP %1$d）。しばらくしてからもう一度お試しください。</string>
@@ -1663,7 +1663,7 @@
     <string name="new_session_error_directory_outside_workspace_roots">ディレクトリは、このマシンのワークスペースルートのいずれかの内側にする必要があります。</string>
     <string name="directory_browser_error">ディレクトリの参照に失敗しました</string>
     <string name="new_session_error_agent_availability">インストール済みの Agent を確認できませんでした。</string>
-    <string name="new_session_error_runner_upgrade_required">セッションを作成する前に、このマシンの HAPI runner をアップグレードして再起動してください。</string>
+    <string name="new_session_error_runner_upgrade_required">セッションを作成する前に、このマシンの Berry Bot runner をアップグレードして再起動してください。</string>
     <string name="new_session_error_no_available_agents">このマシンには対応する Agent がインストールされていません。</string>
     <string name="new_session_error_selected_agent_unavailable">選択した Agent はこのマシンで利用できなくなりました。更新して別の Agent を選択してください。</string>
     <string name="chat_scroll_to_bottom">一番下へスクロール</string>
@@ -1732,7 +1732,7 @@
     <string name="chat_share_turn_minutes_ago">%1$d 分前</string>
     <string name="chat_share_turn_hours_ago">%1$d 時間前</string>
     <string name="chat_share_turn_days_ago">%1$d 日前</string>
-    <string name="chat_share_turn_footer">HAPI で生成</string>
+    <string name="chat_share_turn_footer">Berry Bot で生成</string>
     <string name="chat_copy_full_content">全文をコピー</string>
     <string name="chat_showing_parts">%2$d 件中 %1$d 件のパートを表示中</string>
     <string name="chat_load_more_content">さらに読み込む</string>
@@ -1872,12 +1872,12 @@
     <string name="chat_cursor_migration_title">Cursor セッションをアップグレード中</string>
     <string name="chat_cursor_migration_body">旧形式のチャットを、より安全な ACP プロトコルに切り替えています。履歴の長いセッションでは 15～20 秒かかります。会話は自動的に再開され、入力中の下書きも保持されます。</string>
     <string name="chat_cursor_migration_ambiguous_title">Cursor セッションのアップグレードには手動確認が必要です</string>
-    <string name="chat_cursor_migration_ambiguous_body">このチャットのデータがディスク上の複数のワークスペースフォルダーにあるか、ディスク上のデータサイズが同期済みの履歴と一致しないため、HAPI は自動移行を中止しました。Hub のログで候補の一覧を確認し（「[migrator] ambiguous legacy store」または「[migrator] size sanity check refused」で検索）、~/.cursor/chats/ にある古い保存フォルダーを削除してからセッションを再度開いてください。</string>
+    <string name="chat_cursor_migration_ambiguous_body">このチャットのデータがディスク上の複数のワークスペースフォルダーにあるか、ディスク上のデータサイズが同期済みの履歴と一致しないため、Berry Bot は自動移行を中止しました。Hub のログで候補の一覧を確認し（「[migrator] ambiguous legacy store」または「[migrator] size sanity check refused」で検索）、~/.cursor/chats/ にある古い保存フォルダーを削除してからセッションを再度開いてください。</string>
 
     <!-- Codex history import -->
     <string name="codex_sync_cancel">キャンセル</string>
     <string name="codex_sync_title">Codex セッションをインポート</string>
-    <string name="codex_sync_description">HAPI にインポートする Codex セッションを選択してください</string>
+    <string name="codex_sync_description">Berry Bot にインポートする Codex セッションを選択してください</string>
     <string name="codex_sync_selected_count_one">1 件のセッションを選択中</string>
     <string name="codex_sync_selected_count_many">%1$d 件のセッションを選択中</string>
     <string name="codex_sync_clear_all">すべての選択を解除</string>
@@ -1930,7 +1930,7 @@
     <string name="pi_import_inline_choose">履歴を選択</string>
     <string name="pi_import_dialog_title">Pi セッションをインポート</string>
     <string name="pi_import_dialog_description">ローカルの Pi の履歴を選択してください。1 件を選ぶとすぐに再開します。複数件を選ぶとバックグラウンドでインポートします。</string>
-    <string name="pi_import_dialog_concurrent_warning">複数のプロセスで同じ Pi セッションを開けますが、古いコピーからの書き込みは避けてください。意図せず履歴が分岐しないよう、HAPI で再開する前に、他の Pi プロセスで履歴を再読み込みするか、そのプロセスを終了してください。</string>
+    <string name="pi_import_dialog_concurrent_warning">複数のプロセスで同じ Pi セッションを開けますが、古いコピーからの書き込みは避けてください。意図せず履歴が分岐しないよう、Berry Bot で再開する前に、他の Pi プロセスで履歴を再読み込みするか、そのプロセスを終了してください。</string>
     <string name="pi_import_selected_count_one">1 件を選択中</string>
     <string name="pi_import_selected_count_many">%1$d 件を選択中</string>
     <string name="pi_import_select_all">すべて選択</string>
@@ -1951,9 +1951,9 @@
     <string name="pi_import_failed_body">Pi の履歴をインポートできませんでした。</string>
     <string name="pi_import_failed_partial">%1$d 件のセッションのインポートに失敗しました: %2$s</string>
     <string name="pi_import_error_diverged">前回のインポート後にローカルの Pi の履歴ブランチが変更されました。続行する前にセッションを確認してください。</string>
-    <string name="pi_import_error_active">Pi の新しいローカル履歴をインポートする前に、HAPI で実行中の Pi セッションを停止してください。</string>
+    <string name="pi_import_error_active">Pi の新しいローカル履歴をインポートする前に、Berry Bot で実行中の Pi セッションを停止してください。</string>
     <!-- Incoming Android shares. -->
-    <string name="share_title">HAPI に共有</string>
+    <string name="share_title">Berry Bot に共有</string>
     <string name="share_choose_session">セッションを選択</string>
     <string name="share_search_hint">セッションを検索</string>
     <string name="share_copying">共有ファイルを準備中…</string>
@@ -2039,7 +2039,7 @@
     <string name="connection_reason_auth_refresh">サインインの更新に失敗</string>
     <string name="connection_auth_refresh_failed">サインインの更新に失敗しました。チャットの更新が遅れる場合があります。自動で再試行しています。</string>
     <string name="runner_skew_summary_title">%1$d 件のランナーが古くなっています</string>
-    <string name="runner_skew_summary_body">以下の各ホストで HAPI CLI をアップグレードし、そのランナーを再起動してください。このバナーを最小化またはスヌーズすると、下のセッションを操作できます。</string>
+    <string name="runner_skew_summary_body">以下の各ホストで Berry Bot CLI をアップグレードし、そのランナーを再起動してください。このバナーを最小化またはスヌーズすると、下のセッションを操作できます。</string>
     <string name="runner_skew_minimized">古いランナー %1$d 件: %2$s — タップして展開</string>
     <string name="runner_skew_minimize">最小化</string>
     <string name="runner_skew_dismiss_temp">1 時間スヌーズ</string>
@@ -2051,7 +2051,7 @@
     <string name="runner_skew_restart_failed">ランナーの再起動に失敗しました</string>
 
     <!-- Passkeys: sign-in errors + Settings → Passkeys -->
-    <string name="passkey_error_no_credential">このデバイスには HAPI のパスキーがありません。</string>
+    <string name="passkey_error_no_credential">このデバイスには Berry Bot のパスキーがありません。</string>
     <string name="passkey_error_unavailable">このデバイスではパスキーを利用できません。Google パスワード マネージャーなどのパスワードマネージャーが設定されていることを確認してください。</string>
     <string name="passkey_error_rp_mismatch">Hub が %1$s 用のパスキーを要求しましたが、このアプリが使用するのは %2$s のみです。Hub を更新して、もう一度お試しください。</string>
     <string name="passkey_error_revoked">Hub のアクセストークンが変更されたため、このパスキーは使えなくなりました。新しいアクセストークンでペアリングし、新しいパスキーを追加してください。</string>
@@ -2091,7 +2091,7 @@
     <string name="claude_import_inline_choose">履歴を選択</string>
     <string name="claude_import_dialog_title">Claude セッションをインポート</string>
     <string name="claude_import_dialog_description">ローカルの Claude 履歴を選択してください。1 件選択した場合はすぐに続行され、複数選択した場合はバックグラウンドでインポートされます。</string>
-    <string name="claude_import_dialog_concurrent_warning">複数のプロセスで同じ Claude セッションを開くことはできますが、古いコピーからの書き込みは避けてください。HAPI で続行する前に、他の Claude プロセスを再読み込みまたは終了して、意図しない分岐を防いでください。</string>
+    <string name="claude_import_dialog_concurrent_warning">複数のプロセスで同じ Claude セッションを開くことはできますが、古いコピーからの書き込みは避けてください。Berry Bot で続行する前に、他の Claude プロセスを再読み込みまたは終了して、意図しない分岐を防いでください。</string>
     <string name="claude_import_loading">Claude セッションをスキャン中…</string>
     <string name="claude_import_empty">インポート可能な Claude セッションが見つかりません。</string>
     <string name="claude_import_selected_count">%1$d 件選択中</string>
@@ -2108,7 +2108,7 @@
     <string name="claude_import_failed_body">Claude の履歴をインポートできませんでした。</string>
     <string name="claude_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="claude_import_error_diverged">前回のインポート後にローカルの Claude トランスクリプトが変更されました。続行する前にセッションを確認してください。</string>
-    <string name="claude_import_error_already_imported">この Claude セッションはすでに HAPI にインポートされており、追加する新しいメッセージはありません。</string>
+    <string name="claude_import_error_already_imported">この Claude セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
     <string name="claude_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi Claude セッションを停止してください。</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
@@ -2118,7 +2118,7 @@
     <string name="cursor_import_inline_choose">Choose history</string>
     <string name="cursor_import_dialog_title">Import Cursor sessions</string>
     <string name="cursor_import_dialog_description">Select local Cursor chats. One selection is continued now; multiple selections are imported in the background. Legacy chats are transplanted to ACP after verify.</string>
-    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in HAPI, so the ACP store does not diverge.</string>
+    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in Berry Bot, so the ACP store does not diverge.</string>
     <string name="cursor_import_loading">Scanning Cursor sessions…</string>
     <string name="cursor_import_empty">No importable Cursor sessions found.</string>
     <string name="cursor_import_selected_count">%1$d selected</string>
@@ -2135,7 +2135,7 @@
     <string name="cursor_import_failed_body">Failed to import Cursor history.</string>
     <string name="cursor_import_failed_partial">%1$d sessions failed: %2$s</string>
     <string name="cursor_import_error_agent_binary_not_found">The Cursor agent binary was not found on that machine.</string>
-    <string name="cursor_import_error_already_imported">This Cursor session is already imported into HAPI.</string>
+    <string name="cursor_import_error_already_imported">This Cursor session is already imported into Berry Bot.</string>
     <string name="cursor_import_error_ambiguous_legacy_store">Multiple legacy Cursor stores matched this id; pick a workspace path and try again.</string>
     <string name="cursor_import_error_corrupted_store">The Cursor store looks corrupted and was not imported.</string>
     <string name="cursor_import_error_missing_on_disk_store">No Cursor store was found for this chat on the runner.</string>
@@ -2150,7 +2150,7 @@
     <string name="opencode_import_inline_choose">履歴を選択</string>
     <string name="opencode_import_dialog_title">OpenCode セッションをインポート</string>
     <string name="opencode_import_dialog_description">ローカルの OpenCode 履歴を選択してください。1 件選択した場合はすぐに続行され、複数選択した場合はバックグラウンドでインポートされます。</string>
-    <string name="opencode_import_dialog_concurrent_warning">複数のプロセスで同じ OpenCode セッションを開くことはできますが、古いコピーからの書き込みは避けてください。HAPI で続行する前に、他の OpenCode プロセスを再読み込みまたは終了して、意図しない分岐を防いでください。</string>
+    <string name="opencode_import_dialog_concurrent_warning">複数のプロセスで同じ OpenCode セッションを開くことはできますが、古いコピーからの書き込みは避けてください。Berry Bot で続行する前に、他の OpenCode プロセスを再読み込みまたは終了して、意図しない分岐を防いでください。</string>
     <string name="opencode_import_loading">OpenCode セッションをスキャン中…</string>
     <string name="opencode_import_empty">インポート可能な OpenCode セッションが見つかりません。</string>
     <string name="opencode_import_selected_count">%1$d 件選択中</string>
@@ -2167,7 +2167,7 @@
     <string name="opencode_import_failed_body">OpenCode の履歴をインポートできませんでした。</string>
     <string name="opencode_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="opencode_import_error_diverged">前回のインポート後にローカルの OpenCode ブランチが変更されました。続行する前にセッションを確認してください。</string>
-    <string name="opencode_import_error_already_imported">この OpenCode セッションはすでに HAPI にインポートされており、追加する新しいメッセージはありません。</string>
+    <string name="opencode_import_error_already_imported">この OpenCode セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
     <string name="opencode_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi OpenCode セッションを停止してください。</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
@@ -2193,7 +2193,7 @@
     <string name="dsh_import_failed_body">DSH の履歴をインポートできませんでした。</string>
     <string name="dsh_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="dsh_import_error_diverged">前回のインポート後に DSH セッションが変更されました。続行する前にセッションを確認してください。</string>
-    <string name="dsh_import_error_already_imported">この DSH セッションはすでに HAPI にインポートされており、追加する新しいメッセージはありません。</string>
+    <string name="dsh_import_error_already_imported">この DSH セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
     <string name="dsh_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi DSH セッションを停止してください。</string>
     <string name="dsh_import_error_too_large">この DSH セッションは大きすぎて一度にインポートできません（%1$s）。</string>
     <string name="dsh_import_error_unreadable">DSH セッションのログを読み取れませんでした（%1$s）。</string>
@@ -2207,7 +2207,7 @@
     <string name="browse_no_root_title">ワークスペースの参照はオフです</string>
     <string name="browse_no_root_hint">参照はオプトインです。1 つ以上のワークスペースルートを指定して runner を再起動すると、ファイルツリーのナビゲーションと、範囲を限定したセッションの起動が有効になります。</string>
     <string name="browse_no_root_footer">「新規セッション」ページからセッションを作成することもできます。</string>
-    <string name="browse_no_machines_connected">CLI が接続されていません。マシンで `hapi runner start --workspace-root /path/a --workspace-root /path/b` を実行して開始してください。</string>
+    <string name="browse_no_machines_connected">CLI が接続されていません。マシンで `~ start --workspace-root /path/a --workspace-root /path/b` を実行して開始してください。</string>
 
     <!-- The files page (batch 49; web `files.*`, `file.*`, `sessions.search.clear`, `session.view.returnToChat`). -->
     <string name="files_error_git_status_detail">Git のステータスを取得できません：%1\$s</string>

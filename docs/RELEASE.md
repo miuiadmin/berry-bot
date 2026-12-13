@@ -9,7 +9,7 @@
 - `-PberryVersionName=<x.y.z>[-v<stack-version>]`（例 `0.0.17-v29.282-stack`）
 - `-PberryVersionCode=<epoch seconds>`（必须大于上一版；Android 用它判断升级，见
   `android/core/data/.../update/UpdateReleaseNames.kt`）
-- 资产：`berry-hapi-android-<versionName>-<versionCode>.apk` + `checksums.sha256`
+- 资产：`berry-bot-android-<versionName>-<versionCode>.apk` + `checksums.sha256`
 - 应用内更新读 `GET /repos/miuiadmin/berry-bot/releases/latest`；release **不要**是
   draft / prerelease，客户端会把它们当成“没有更新”
 
@@ -36,7 +36,7 @@ export HAPI_UPLOAD_KEY_PASSWORD="$HAPI_UPLOAD_KEYSTORE_PASSWORD"
 
 ## GitHub Actions
 
-- `.github/workflows/berry-hapi-android.yml`（原 `android.yml`）：push / PR 门禁，跑三模块 JVM
+- `.github/workflows/berry-bot-android.yml`（原 `android.yml`）：push / PR 门禁，跑三模块 JVM
   测试 + `assembleDebug` + `lintDebug`，不需要任何 secret。
 - `.github/workflows/build.yml` 的 `android` 任务：release 线签名构建，产出 APK 与 `android-web`
   的 WebView shell APK。需要 secrets：
@@ -55,7 +55,7 @@ export HAPI_UPLOAD_KEY_PASSWORD="$HAPI_UPLOAD_KEYSTORE_PASSWORD"
 ```bash
 VC=$(date +%s)
 cd android && ./gradlew :app:assembleRelease -PberryVersionName=… -PberryVersionCode=$VC
-name="berry-hapi-android-<versionName>-$VC.apk"
+name="berry-bot-android-<versionName>-$VC.apk"
 shasum -a 256 "$name" > checksums.sha256
 gh release create "v<versionName>" "$name" checksums.sha256 --repo miuiadmin/berry-bot --target main
 ```
@@ -70,4 +70,4 @@ gh release download <tag> --repo miuiadmin/berry-bot --dir /tmp/verify
 ## 签名铁律
 
 签名证书与历史版本必须一致（`dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905`），
-否则已安装的 Berry-HAPI 只能卸载重装。密钥不进仓库，只进 secrets 与本机安全目录。
+否则已安装的 Berry Bot 只能卸载重装。密钥不进仓库，只进 secrets 与本机安全目录。

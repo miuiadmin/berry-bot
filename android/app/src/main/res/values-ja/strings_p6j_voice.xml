@@ -13,5 +13,5 @@
     <!-- 折りたたみの見出し：アプリに同梱のプラットフォームルール -->
     <string name="settings_voice_fixtures_title">プラットフォームルール（読み取り専用）</string>
     <!-- 開いたときの説明：ルールの出どころと、ここでは編集できないこと -->
-    <string name="settings_voice_fixtures_hint">アプリに同梱されています：ツール、ルーティング、TTS ルール。HAPI をアップグレードすると更新されます。ここでは編集できません。</string>
+    <string name="settings_voice_fixtures_hint">アプリに同梱されています：ツール、ルーティング、TTS ルール。Berry Bot をアップグレードすると更新されます。ここでは編集できません。</string>
 </resources>

@@ -14,7 +14,7 @@ Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的�
 | Hub | `HAPI_BUILD_TAG` / `hub/package.json` | `/health` 返回 `version` 字段；部署脚本写入 `v0.1.0` |
 | Runner / CLI | `cli/package.json` | `hapi --version` 输出 `hapi version: 0.1.0 (api v1)` |
 | Web UI | `shared/src/buildInfo.ts` (`__APP_VERSION__`) | 与 Hub 打包为单二进制内嵌静态资源 |
-| Berry-HAPI Android | `android/gradle.properties` & CI `-PberryVersionName` | `versionName = 0.1.0`；`versionCode` 采用构建 Unix 时间戳（单调递增，保障覆盖升级） |
+| Berry Bot Android | `android/gradle.properties` & CI `-PberryVersionName` | `versionName = 0.1.0`；`versionCode` 采用构建 Unix 时间戳（单调递增，保障覆盖升级） |
 | Android Web Shell | `android-web/app/build.gradle.kts` | `versionName = 0.1.0` |
 | iOS | `ios/Hapi.xcodeproj/project.pbxproj` | `MARKETING_VERSION = 0.1.0` |
 

@@ -1,6 +1,6 @@
 # Berry Bot
 
-> 跨端 AI 编程代理工作台与移动伴侣 —— 统一管理 **Hub · Runner/CLI · Web · Berry-HAPI Android · iOS**。
+> 跨端 AI 编程代理工作台与移动伴侣 —— 统一管理 **Hub · Runner/CLI · Web · Berry Bot Android · iOS**。
 
 [![Release](https://img.shields.io/github/v/release/miuiadmin/berry-bot?display_name=tag)](https://github.com/miuiadmin/berry-bot/releases/latest)
 [![API Version](https://img.shields.io/badge/API-v1-2ea44f)](docs/VERSIONING.md)
@@ -13,10 +13,10 @@ Berry Bot 让你在手机、平板与浏览器中随时随地操控运行在自�
 ## 核心特性
 
 ### 1. 统一版本与独立 API 契约（Unified Versioning & API Version）
-- **四端统一版本号**：Hub、Runner/CLI、Web、Berry-HAPI Android（含 Web Shell / iOS）共享同一套语义化版本号（从 **`v0.1.0`** 重新出发），一次发版同步产出全平台可执行文件与签名 APK。
+- **四端统一版本号**：Hub、Runner/CLI、Web、Berry Bot Android（含 Web Shell / iOS）共享同一套语义化版本号（从 **`v0.1.0`** 重新出发），一次发版同步产出全平台可执行文件与签名 APK。
 - **独立 `API 版本`（当前 `v1`）**：将应用演进版本与 Hub ↔ Runner ↔ Client 的通信契约解耦。`/health` 响应体、HTTP 响应头 `X-Berry-Api-Version`、`hapi --version` 以及 Web / Android「关于」页均明确展示 `API Version`。详见 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
-### 2. Berry-HAPI 原生 Android 客户端（`com.berry.hapi`）
+### 2. Berry Bot 原生 Android 客户端（`com.berry.bot`）
 - **进入会话零闪烁**：LRU 详情保活、首帧同步快照与跨会话共享 Markdown 缓存、视口收缩同帧锚底，杜绝进入对话时的标题空态、骨架闪屏、裸 Markdown 闪烁与列表回弹。
 - **可验证时间线同步引擎**：双游标 `verifiedThrough` vs `observedHead` 防止 SSE 跳帧误认证；5 MiB 分离阅读投影 `PinnedHistory` 实现长历史零网络往返翻页与后台活尾并发追赶；常驻前景 Turn-End 对账（运行 5s / 空闲 15s + 停笔 250ms 自动补齐）；独立预热缓存池与前台让路调度。
 - **精致即时通讯级发送与消息操作**：弹簧上浮飞入发消息动效、气泡左侧投递加载圈与 iOS 风格红色 `!` 一键重发、底部操作栏内联失败原因，以及面向用户消息与助手回复的**编辑、重发与底层上下文删除**。
@@ -38,7 +38,7 @@ berry-bot/
 ├── hub/           # 自托管 Hub 服务（HTTP API、SSE、SQLite 持久化、RPC 网关与同步引擎）
 ├── cli/           # Runner 与 CLI（DSH / Claude Code / Codex / OpenCode / Gemini 等代理适配）
 ├── web/           # React + Vite Web / PWA 前端（内嵌进 Hub 单二进制）
-├── android/       # Berry-HAPI 原生 Android 客户端（Kotlin + Jetpack Compose）
+├── android/       # Berry Bot 原生 Android 客户端（Kotlin + Jetpack Compose）
 ├── android-web/   # Android WebView 轻量外壳（run.hapi.web）
 ├── ios/           # 原生 iOS / macOS Catalyst 客户端
 ├── deploy/        # 生产 Hub 原子换装（swap-hub.sh）与六步验收脚本（acceptance-restart.sh）
@@ -54,7 +54,7 @@ berry-bot/
 - `hapi-linux-x64-baseline` / `hapi-linux-arm64` — Linux Hub & Runner
 - `hapi-darwin-arm64` / `hapi-darwin-x64` — macOS Runner & CLI
 - `hapi-windows-x64.exe` — Windows CLI
-- `berry-hapi-android-<version>-<versionCode>.apk` — Berry-HAPI 原生 Android 客户端
+- `berry-bot-android-<version>-<versionCode>.apk` — Berry Bot 原生 Android 客户端
 - `checksums.sha256` — 全量产物的 SHA-256 校验清单
 
 ### 2. 启动 Hub 与 Runner
@@ -93,7 +93,7 @@ cd android
 
 ## 代码引用与致谢（Attribution）
 
-本项目为独立维护的仓库，基础架构与核心协议实现**引用并衍生自开源项目 [`tiann/hapi`](https://github.com/tiann/hapi)**（AGPL-3.0 协议），并在此基础上持续演进出 Berry Bot 的统一版本与 API 契约体系、Berry-HAPI 原生 Android 体验、可验证时间线同步与底层上下文级消息删除等能力。感谢上游作者及开源社区的贡献。
+本项目为独立维护的仓库，基础架构与核心协议实现**引用并衍生自开源项目 [`tiann/hapi`](https://github.com/tiann/hapi)**（AGPL-3.0 协议），并在此基础上持续演进出 Berry Bot 的统一版本与 API 契约体系、Berry Bot 原生 Android 体验、可验证时间线同步与底层上下文级消息删除等能力。感谢上游作者及开源社区的贡献。
 
 ---
 

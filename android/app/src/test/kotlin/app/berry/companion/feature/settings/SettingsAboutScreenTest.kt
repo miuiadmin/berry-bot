@@ -1,0 +1,142 @@
+package app.berry.companion.feature.settings
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import app.berry.companion.R
+import app.berry.companion.Routes
+import app.berry.companion.ui.components.Text
+import app.berry.companion.ui.theme.BerryTheme
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "en-rUS-w412dp-h900dp", application = Application::class)
+class SettingsAboutScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun `phone catalog opens the internal About page with versions and backup actions`() {
+        var exports = 0
+        var imports = 0
+        compose.setContent {
+            BerryTheme(darkTheme = false) {
+                var category by remember { mutableStateOf<String?>(null) }
+                if (category == Routes.SETTINGS_ABOUT) {
+                    SettingsAboutContent(
+                        onBack = { category = null },
+                        onExportBackup = { exports++ },
+                        onImportBackup = { imports++ },
+                        error = R.string.settings_about_backup_import_error,
+                    )
+                } else {
+                    SettingsHubContent(SettingsHubCatalog.visibleEntries(SettingsHubState(false)), { category = it }, onBack = {})
+                }
+            }
+        }
+        compose.onNodeWithTag("settings-wide-categories").assertDoesNotExist()
+        compose.onNodeWithTag("settings-category:${Routes.SETTINGS_ABOUT}").performScrollTo().performClick()
+        compose.onNodeWithText("App version").assertIsDisplayed()
+        compose.onNodeWithText("Protocol version").assertIsDisplayed()
+        compose.onNodeWithTag("settings-about-website").assertIsDisplayed()
+        compose.onNodeWithTag("settings-backup-export").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-backup-import").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-backup-import-error").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This file is not a Berry Bot settings export.").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, exports)
+            assertEquals(1, imports)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
+    fun `website chevron and privacy chevron align strictly flush on the right edge`() {
+        compose.setContent {
+            BerryTheme(darkTheme = false) {
+                SettingsAboutContent(
+                    onBack = {},
+                    onExportBackup = {},
+                    onImportBackup = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val websiteChevron = compose.onNodeWithTag("settings-about-website-chevron", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val privacyChevron = compose.onNodeWithTag("privacy-policy-chevron", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val appVersionValue = compose.onNodeWithTag("settings-about-app-version-value", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val protocolValue = compose.onNodeWithTag("settings-about-protocol-value", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            privacyChevron.right,
+            websiteChevron.right,
+            1.5f,
+            "Website chevron right edge must align pixel-for-pixel with Privacy Policy chevron",
+        )
+        assertEquals(
+            appVersionValue.right,
+            protocolValue.right,
+            1.5f,
+            "Value rows must align flush on the right edge regardless of text length",
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w1024dp-h530dp")
+    fun `wide rail stays in place while detail scrolls and highlights the selected category`() {
+        compose.setContent {
+            BerryTheme(darkTheme = false) {
+                var selected by remember { mutableStateOf(Routes.SETTINGS_DISPLAY) }
+                SettingsWideLayout(
+                    entries = SettingsHubCatalog.visibleEntries(SettingsHubState(isOwner = false)),
+                    selectedRoute = selected,
+                    onOpenCategory = { selected = it },
+                    onBack = {},
+                ) {
+                    if (selected == Routes.SETTINGS_ABOUT) {
+                        SettingsAboutContent(onBack = {}, onExportBackup = {}, onImportBackup = {})
+                    } else {
+                        SettingsPage(title = "Display settings", onBack = {}) {
+                            repeat(35) { Text("Test setting $it", modifier = Modifier.testTag("setting-$it")) }
+                        }
+                    }
+                }
+            }
+        }
+        val rail = compose.onNodeWithTag("settings-wide-categories")
+        val detail = compose.onNodeWithTag("settings-wide-detail")
+        val display = compose.onNodeWithTag("settings-category:${Routes.SETTINGS_DISPLAY}")
+        display.assertIsSelected().assertIsDisplayed()
+        val rowBefore = display.getBoundsInRoot()
+        assertTrue(rail.getBoundsInRoot().right < detail.getBoundsInRoot().left)
+        compose.onNodeWithTag("setting-34").performScrollTo().assertIsDisplayed()
+        assertEquals(rowBefore, display.getBoundsInRoot())
+        assertEquals(1, compose.onAllNodes(androidx.compose.ui.test.hasTestTag("settings-header")).fetchSemanticsNodes().size)
+
+        compose.onNodeWithTag("settings-category:${Routes.SETTINGS_ABOUT}").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("settings-about-website").assertIsDisplayed()
+        compose.onNodeWithTag("settings-category:${Routes.SETTINGS_USAGE}").assertDoesNotExist()
+    }
+}

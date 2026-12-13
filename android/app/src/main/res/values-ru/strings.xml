@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Berry-HAPI</string>
+    <string name="app_name">Berry Bot</string>
 
     <!-- Markdown / code / diff rendering (B-M2d1) -->
     <string name="code_copy">Копировать</string>
@@ -24,7 +24,7 @@
 
     <!-- Pairing (B-M1d) -->
     <string name="pairing_title">Сопряжение с хабом</string>
-    <string name="pairing_intro">HAPI размещается самостоятельно: ваши агенты кодинга работают на ваших машинах за хабом HAPI, которым управляете вы. Сопрягите это приложение с хабом, чтобы наблюдать за ними и управлять ими с телефона.</string>
+    <string name="pairing_intro">Berry Bot размещается самостоятельно: ваши агенты кодинга работают на ваших машинах за хабом Berry Bot, которым управляете вы. Сопрягите это приложение с хабом, чтобы наблюдать за ними и управлять ими с телефона.</string>
     <string name="pairing_hint">Отсканируйте QR-код «Companion app», который хаб печатает при запуске (с --relay), либо введите URL хаба и токен доступа вручную.</string>
     <string name="pairing_scan_qr">Сканировать QR-код</string>
     <string name="pairing_manual_entry">Ввести вручную</string>
@@ -52,7 +52,7 @@
     <!-- QR scan -->
     <string name="pairing_scan_title">Сканировать QR для сопряжения</string>
     <string name="pairing_scan_prompt">Наведите камеру на QR-код сопряжения</string>
-    <string name="pairing_scan_not_pairing_qr">Этот QR-код не является действительным HTTPS-кодом сопряжения HAPI. Отсканируйте один из двух QR-кодов, которые печатает хаб (Companion app или Web app).</string>
+    <string name="pairing_scan_not_pairing_qr">Этот QR-код не является действительным HTTPS-кодом сопряжения Berry Bot. Отсканируйте один из двух QR-кодов, которые печатает хаб (Companion app или Web app).</string>
     <string name="pairing_scan_again">Сканировать снова</string>
     <string name="pairing_scan_permission_rationale">Для сканирования QR-кода нужен доступ к камере. Можно также сопрячь вручную.</string>
     <string name="pairing_scan_grant_camera">Разрешить доступ к камере</string>
@@ -136,7 +136,7 @@
     <!-- Settings scaffold (B-M4e) -->
     <string name="settings_title">Настройки</string>
     <!-- The web's `settings.hub.description`: the line a phone's settings index opens with. -->
-    <string name="settings_hub_description">Выберите категорию, чтобы настроить HAPI под свой рабочий процесс.</string>
+    <string name="settings_hub_description">Выберите категорию, чтобы настроить Berry Bot под свой рабочий процесс.</string>
     <string name="settings_category_general">Основные</string>
     <string name="settings_category_general_summary">Внешний вид, язык и настройки хаба</string>
     <string name="settings_category_display">Отображение</string>
@@ -302,7 +302,7 @@
     <string name="settings_about_backup_description">Переносите настройки устройства между веб-версией и Android. При импорте поддерживаемые настройки будут заменены.</string>
     <string name="settings_about_backup_export">Экспорт</string>
     <string name="settings_about_backup_import">Импорт</string>
-    <string name="settings_about_backup_import_error">Этот файл не является экспортом настроек HAPI.</string>
+    <string name="settings_about_backup_import_error">Этот файл не является экспортом настроек Berry Bot.</string>
     <string name="settings_about_backup_export_error">Не удалось сохранить резервную копию настроек.</string>
     <string name="settings_about_backup_imported">Настройки импортированы.</string>
     <string name="settings_app_version">Версия приложения</string>
@@ -590,7 +590,7 @@
     <string name="channel_ready">Агент готов</string>
     <string name="channel_ready_desc">Агент завершил работу и ждёт ввода</string>
     <string name="channel_other">Другие уведомления</string>
-    <string name="channel_other_desc">Прочие обновления от HAPI</string>
+    <string name="channel_other_desc">Прочие обновления от Berry Bot</string>
     <string name="channel_app_badge">Непрочитанные сессии</string>
     <string name="channel_app_badge_desc">Беззвучное уведомление для значка на иконке приложения</string>
     <plurals name="app_badge_unread_sessions">
@@ -1105,7 +1105,7 @@
     <string name="chat_history_rewind_confirm_description">Откатить эту сессию к этому месту?\nИстория диалога после этого момента будет удалена безвозвратно. Файлы изменены не будут.</string>
     <string name="chat_history_rewind_pending">Откат…</string>
     <string name="chat_history_rewind_fallback_title">Откат недоступен</string>
-    <string name="chat_history_rewind_fallback_description">HAPI не изменил эту сессию, поскольку её нативная граница Codex неоднозначна.\nСоздать новую сессию до этого места? Текущая сессия не будет изменена.</string>
+    <string name="chat_history_rewind_fallback_description">Berry Bot не изменил эту сессию, поскольку её нативная граница Codex неоднозначна.\nСоздать новую сессию до этого места? Текущая сессия не будет изменена.</string>
     <string name="chat_history_rewind_fallback_fork">Форк здесь</string>
     <string name="chat_history_rewind_fallback_pending">Создание форка…</string>
     <string name="fork_preview_title">Начать новую сессию с этого места</string>
@@ -1175,7 +1175,7 @@
     <string name="session_summary_status_stalled">Застопорилась</string>
     <string name="chat_sync_no_new">Уже актуально</string>
     <string name="chat_sync_failed">Ошибка синхронизации</string>
-    <string name="chat_sync_pi_diverged">Локальный лог Pi расходится с историей HAPI</string>
+    <string name="chat_sync_pi_diverged">Локальный лог Pi расходится с историей Berry Bot</string>
     <string name="chat_sync_pi_active">Остановите активную сессию перед синхронизацией</string>
     <string name="chat_open_trace_menu">Трассировка открытия</string>
     <string name="chat_open_trace_title">Трассировка открытия сессии</string>
@@ -1661,7 +1661,7 @@
     <string name="pairing_error_token_rejected">Хаб отклонил этот токен доступа. Токены меняются при ротации CLI_API_TOKEN на хабе — возьмите свежий QR-код или токен и попробуйте снова.</string>
     <string name="pairing_error_hub_gone">Этот хаб больше не сопряжён. Сопрягите его заново ниже.</string>
     <string name="pairing_error_unreachable">Не удалось связаться с %1$s. Проверьте адрес, сеть и то, что хаб запущен.</string>
-    <string name="pairing_error_not_a_hub">%1$s ответил, но это не похоже на хаб HAPI. Перепроверьте URL (это должен быть адрес самого хаба, а не веб-приложения).</string>
+    <string name="pairing_error_not_a_hub">%1$s ответил, но это не похоже на хаб Berry Bot. Перепроверьте URL (это должен быть адрес самого хаба, а не веб-приложения).</string>
     <string name="pairing_error_protocol_update_app">Этот хаб использует протокол v%1$d, а приложение поддерживает v%2$d. Обновите приложение и попробуйте снова.</string>
     <string name="pairing_error_protocol_update_hub">Этот хаб использует протокол v%1$d, а приложение поддерживает v%2$d. Обновите хаб и попробуйте снова.</string>
     <string name="pairing_error_auth_failed">Сопряжение не удалось (HTTP %1$d). Попробуйте снова через мгновение.</string>
@@ -1685,7 +1685,7 @@
     <string name="new_session_error_directory_outside_workspace_roots">Каталог должен находиться внутри одного из корней рабочего пространства этой машины.</string>
     <string name="directory_browser_error">Не удалось просмотреть каталоги</string>
     <string name="new_session_error_agent_availability">Не удалось проверить установленных агентов.</string>
-    <string name="new_session_error_runner_upgrade_required">Перед созданием сессий обновите и перезапустите раннер HAPI на этой машине.</string>
+    <string name="new_session_error_runner_upgrade_required">Перед созданием сессий обновите и перезапустите раннер Berry Bot на этой машине.</string>
     <string name="new_session_error_no_available_agents">На этой машине не установлены поддерживаемые агенты.</string>
     <string name="new_session_error_selected_agent_unavailable">Выбранный агент больше недоступен на этой машине. Обновите список и выберите другого агента.</string>
     <string name="chat_scroll_to_bottom">Прокрутить вниз</string>
@@ -1760,7 +1760,7 @@
     <string name="chat_share_turn_minutes_ago">%1$dm назад</string>
     <string name="chat_share_turn_hours_ago">%1$d ч назад</string>
     <string name="chat_share_turn_days_ago">%1$d д назад</string>
-    <string name="chat_share_turn_footer">Создано в HAPI</string>
+    <string name="chat_share_turn_footer">Создано в Berry Bot</string>
     <string name="chat_copy_full_content">Копировать всё содержимое</string>
     <string name="chat_showing_parts">Показано %1$d из %2$d частей</string>
     <string name="chat_load_more_content">Загрузить больше</string>
@@ -1886,7 +1886,7 @@
     <string name="chat_cursor_migration_title">Обновление сессии Cursor</string>
     <string name="chat_cursor_migration_body">Переключение этого устаревшего чата на более безопасный протокол ACP. Для сессий с длинной историей это занимает 15–20 секунд; ваш диалог возобновится автоматически, а любой черновой текст сохранится.</string>
     <string name="chat_cursor_migration_ambiguous_title">Обновление сессии Cursor требует проверки вручную</string>
-    <string name="chat_cursor_migration_ambiguous_body">Этот чат существует на диске в нескольких папках рабочего пространства, либо размер на диске не совпадает с синхронизированной историей, поэтому HAPI отказался переносить его автоматически. Проверьте логи хаба на предмет списка кандидатов (поиск по «[migrator] ambiguous legacy store» или «[migrator] size sanity check refused»), удалите устаревшие папки в ~/.cursor/chats/ и откройте сессию заново.</string>
+    <string name="chat_cursor_migration_ambiguous_body">Этот чат существует на диске в нескольких папках рабочего пространства, либо размер на диске не совпадает с синхронизированной историей, поэтому Berry Bot отказался переносить его автоматически. Проверьте логи хаба на предмет списка кандидатов (поиск по «[migrator] ambiguous legacy store» или «[migrator] size sanity check refused»), удалите устаревшие папки в ~/.cursor/chats/ и откройте сессию заново.</string>
 
     <!-- Codex session import -->
     <string name="codex_sync_cancel">Отмена</string>
@@ -1944,7 +1944,7 @@
     <string name="pi_import_inline_choose">Выбрать историю</string>
     <string name="pi_import_dialog_title">Импорт сессий Pi</string>
     <string name="pi_import_dialog_description">Выберите локальные истории Pi. Один выбор продолжается сразу; несколько выборов импортируются в фоне.</string>
-    <string name="pi_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию Pi, но избегайте записи из устаревших копий. Перед продолжением в HAPI перезагрузите или закройте любой другой процесс Pi, чтобы избежать непреднамеренного ответвления.</string>
+    <string name="pi_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию Pi, но избегайте записи из устаревших копий. Перед продолжением в Berry Bot перезагрузите или закройте любой другой процесс Pi, чтобы избежать непреднамеренного ответвления.</string>
     <string name="pi_import_selected_count_one">Выбрано: 1</string>
     <string name="pi_import_selected_count_many">Выбрано: %1$d</string>
     <string name="pi_import_select_all">Выбрать все</string>
@@ -1967,7 +1967,7 @@
     <string name="pi_import_error_diverged">Локальная ветка Pi изменилась после предыдущего импорта. Проверьте сессию перед продолжением.</string>
     <string name="pi_import_error_active">Остановите активную сессию Hapi Pi перед импортом более новой нативной истории.</string>
     <!-- Incoming Android shares. -->
-    <string name="share_title">Поделиться в HAPI</string>
+    <string name="share_title">Поделиться в Berry Bot</string>
     <string name="share_choose_session">Выберите сессию</string>
     <string name="share_search_hint">Поиск сессий</string>
     <string name="share_copying">Подготовка файла…</string>
@@ -2007,7 +2007,7 @@
     <string name="connection_reason_auth_refresh">ошибка обновления входа</string>
     <string name="connection_auth_refresh_failed">Не удалось обновить вход. Обновления чата могут задерживаться; повторяем автоматически.</string>
     <string name="runner_skew_summary_title">Устаревших раннеров: %1$d</string>
-    <string name="runner_skew_summary_body">Обновите HAPI CLI на каждом хосте ниже, затем перезапустите соответствующий раннер. Сверните или отложите этот баннер, чтобы добраться до сессий под ним.</string>
+    <string name="runner_skew_summary_body">Обновите Berry Bot CLI на каждом хосте ниже, затем перезапустите соответствующий раннер. Сверните или отложите этот баннер, чтобы добраться до сессий под ним.</string>
     <string name="runner_skew_minimized">Устаревших раннеров: %1$d (%2$s) — нажмите, чтобы развернуть</string>
     <string name="runner_skew_minimize">Свернуть</string>
     <string name="runner_skew_dismiss_temp">Отложить на 1 ч</string>
@@ -2074,7 +2074,7 @@
     <string name="sessions_search_clear">Очистить поиск</string>
     <string name="sessions_time_filter_label">Фильтр сессий по дате обновления</string>
     <!-- Passkeys: sign-in errors + Settings → Passkeys -->
-    <string name="passkey_error_no_credential">На этом устройстве нет ключа доступа HAPI.</string>
+    <string name="passkey_error_no_credential">На этом устройстве нет ключа доступа Berry Bot.</string>
     <string name="passkey_error_unavailable">Ключи доступа недоступны на этом устройстве. Убедитесь, что настроен менеджер паролей, например Google Password Manager.</string>
     <string name="passkey_error_rp_mismatch">Хаб запросил ключ доступа для %1$s, а приложение использует только %2$s. Обновите хаб и попробуйте снова.</string>
     <string name="passkey_error_revoked">Этот ключ доступа перестал работать, так как токен доступа хаба изменился. Выполните сопряжение с новым токеном и добавьте новый ключ.</string>
@@ -2114,7 +2114,7 @@
     <string name="claude_import_inline_choose">Выбрать историю</string>
     <string name="claude_import_dialog_title">Импорт сессий Claude</string>
     <string name="claude_import_dialog_description">Выберите локальные истории Claude. Один выбор продолжается сразу; несколько выборов импортируются в фоне.</string>
-    <string name="claude_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию Claude, но избегайте записи из устаревших копий. Перед продолжением в HAPI перезагрузите или закройте любой другой процесс Claude, чтобы избежать непреднамеренного ответвления.</string>
+    <string name="claude_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию Claude, но избегайте записи из устаревших копий. Перед продолжением в Berry Bot перезагрузите или закройте любой другой процесс Claude, чтобы избежать непреднамеренного ответвления.</string>
     <string name="claude_import_loading">Сканирование сессий Claude…</string>
     <string name="claude_import_empty">Не найдено сессий Claude для импорта.</string>
     <string name="claude_import_selected_count">Выбрано: %1$d</string>
@@ -2131,7 +2131,7 @@
     <string name="claude_import_failed_body">Не удалось импортировать историю Claude.</string>
     <string name="claude_import_failed_partial">Не удалось импортировать сессий: %1$d. Причина: %2$s</string>
     <string name="claude_import_error_diverged">Локальный транскрипт Claude изменился после предыдущего импорта. Проверьте сессию перед продолжением.</string>
-    <string name="claude_import_error_already_imported">Эта сессия Claude уже импортирована в HAPI и не содержит новых сообщений.</string>
+    <string name="claude_import_error_already_imported">Эта сессия Claude уже импортирована в Berry Bot и не содержит новых сообщений.</string>
     <string name="claude_import_error_active">Остановите активную сессию Hapi Claude перед импортом более новой нативной истории.</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
@@ -2141,7 +2141,7 @@
     <string name="cursor_import_inline_choose">Choose history</string>
     <string name="cursor_import_dialog_title">Import Cursor sessions</string>
     <string name="cursor_import_dialog_description">Select local Cursor chats. One selection is continued now; multiple selections are imported in the background. Legacy chats are transplanted to ACP after verify.</string>
-    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in HAPI, so the ACP store does not diverge.</string>
+    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in Berry Bot, so the ACP store does not diverge.</string>
     <string name="cursor_import_loading">Scanning Cursor sessions…</string>
     <string name="cursor_import_empty">No importable Cursor sessions found.</string>
     <string name="cursor_import_selected_count">%1$d selected</string>
@@ -2158,7 +2158,7 @@
     <string name="cursor_import_failed_body">Failed to import Cursor history.</string>
     <string name="cursor_import_failed_partial">%1$d sessions failed: %2$s</string>
     <string name="cursor_import_error_agent_binary_not_found">The Cursor agent binary was not found on that machine.</string>
-    <string name="cursor_import_error_already_imported">This Cursor session is already imported into HAPI.</string>
+    <string name="cursor_import_error_already_imported">This Cursor session is already imported into Berry Bot.</string>
     <string name="cursor_import_error_ambiguous_legacy_store">Multiple legacy Cursor stores matched this id; pick a workspace path and try again.</string>
     <string name="cursor_import_error_corrupted_store">The Cursor store looks corrupted and was not imported.</string>
     <string name="cursor_import_error_missing_on_disk_store">No Cursor store was found for this chat on the runner.</string>
@@ -2173,7 +2173,7 @@
     <string name="opencode_import_inline_choose">Выбрать историю</string>
     <string name="opencode_import_dialog_title">Импорт сессий OpenCode</string>
     <string name="opencode_import_dialog_description">Выберите локальные сессии OpenCode. Если выбрать одну сессию, она откроется сразу; если несколько — они будут импортированы в фоновом режиме.</string>
-    <string name="opencode_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию OpenCode, но не записывайте изменения из устаревших копий. Чтобы случайно не создать ветку, перед продолжением работы в HAPI обновите сессию в других процессах OpenCode или закройте их.</string>
+    <string name="opencode_import_dialog_concurrent_warning">Несколько процессов могут открыть одну и ту же сессию OpenCode, но не записывайте изменения из устаревших копий. Чтобы случайно не создать ветку, перед продолжением работы в Berry Bot обновите сессию в других процессах OpenCode или закройте их.</string>
     <string name="opencode_import_loading">Поиск сессий OpenCode…</string>
     <string name="opencode_import_empty">Сессии OpenCode для импорта не найдены.</string>
     <string name="opencode_import_selected_count">Выбрано: %1$d</string>
@@ -2190,8 +2190,8 @@
     <string name="opencode_import_failed_body">Не удалось импортировать историю OpenCode.</string>
     <string name="opencode_import_failed_partial">Не удалось импортировать сессий: %1$d. Причина: %2$s</string>
     <string name="opencode_import_error_diverged">Локальная ветка OpenCode изменилась после предыдущего импорта. Проверьте сессию перед продолжением.</string>
-    <string name="opencode_import_error_already_imported">Эта сессия OpenCode уже импортирована в HAPI, новых сообщений для добавления нет.</string>
-    <string name="opencode_import_error_active">Остановите активную сессию OpenCode в HAPI, прежде чем импортировать более новую историю из OpenCode.</string>
+    <string name="opencode_import_error_already_imported">Эта сессия OpenCode уже импортирована в Berry Bot, новых сообщений для добавления нет.</string>
+    <string name="opencode_import_error_active">Остановите активную сессию OpenCode в Berry Bot, прежде чем импортировать более новую историю из OpenCode.</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
     <string name="dsh_import_inline_title">Импорт истории DSH</string>
@@ -2216,7 +2216,7 @@
     <string name="dsh_import_failed_body">Не удалось импортировать историю DSH.</string>
     <string name="dsh_import_failed_partial">Не удалось импортировать сеансы (%1$d): %2$s</string>
     <string name="dsh_import_error_diverged">Сеанс DSH изменился после предыдущего импорта. Проверьте сеанс, прежде чем продолжать.</string>
-    <string name="dsh_import_error_already_imported">Этот сеанс DSH уже импортирован в HAPI, новых сообщений нет.</string>
+    <string name="dsh_import_error_already_imported">Этот сеанс DSH уже импортирован в Berry Bot, новых сообщений нет.</string>
     <string name="dsh_import_error_active">Остановите запущенный сеанс Hapi DSH, прежде чем импортировать новую нативную историю.</string>
     <string name="dsh_import_error_too_large">Сеанс DSH слишком велик для импорта за один раз (%1$s).</string>
     <string name="dsh_import_error_unreadable">Не удалось прочитать журнал сеанса DSH (%1$s).</string>
@@ -2230,7 +2230,7 @@
     <string name="browse_no_root_title">Обзор рабочего пространства выключен</string>
     <string name="browse_no_root_hint">Обзор включается по желанию. Перезапустите раннер с одним или несколькими корнями рабочего пространства, чтобы включить навигацию по дереву файлов и ограниченный запуск сессий.</string>
     <string name="browse_no_root_footer">Вы по-прежнему можете создавать сессии на странице «Новая сессия».</string>
-    <string name="browse_no_machines_connected">CLI не подключён. Выполните `hapi runner start --workspace-root /путь/а --workspace-root /путь/б` на машине, чтобы начать.</string>
+    <string name="browse_no_machines_connected">CLI не подключён. Выполните `~ start --workspace-root /путь/а --workspace-root /путь/б` на машине, чтобы начать.</string>
 
     <!-- The files page (batch 49; web `files.*`, `file.*`, `sessions.search.clear`, `session.view.returnToChat`). -->
     <string name="files_error_git_status_detail">Статус Git недоступен: %1\$s</string>

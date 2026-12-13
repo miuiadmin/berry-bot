@@ -14,7 +14,7 @@
     <!-- settings.voice.advanced.customizedBadge -->
     <string name="settings_voice_customized_badge">已自定义</string>
     <!-- settings.voice.identity.hint -->
-    <string name="settings_voice_identity_layer_hint">语音助手是谁。HAPI 是应用本身；可在此改名或换人设。提供商护栏会单独附加。</string>
+    <string name="settings_voice_identity_layer_hint">语音助手是谁。Berry Bot 是应用本身；可在此改名或换人设。提供商护栏会单独附加。</string>
     <!-- settings.voice.identity.reset -->
     <string name="settings_voice_identity_reset">恢复默认身份</string>
     <!-- settings.voice.identity.default -->

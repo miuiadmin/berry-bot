@@ -24,7 +24,7 @@
     <!-- app -->
     <string name="settings_notifications_open_settings">Open system notification settings</string>
     <!-- app -->
-    <string name="settings_notifications_manual_path">Open Android Settings → Apps → HAPI → Notifications.</string>
+    <string name="settings_notifications_manual_path">Open Android Settings → Apps → Berry Bot → Notifications.</string>
     <!-- app: the entry to the five channels of NotificationChannels -->
     <string name="settings_notifications_channels">Notification channels</string>
     <!-- app -->

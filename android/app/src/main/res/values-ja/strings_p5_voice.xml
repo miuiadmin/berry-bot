@@ -14,7 +14,7 @@
     <!-- settings.voice.advanced.customizedBadge -->
     <string name="settings_voice_customized_badge">カスタマイズ済み</string>
     <!-- settings.voice.identity.hint -->
-    <string name="settings_voice_identity_layer_hint">音声アシスタントが誰であるかを定義します。HAPI はアプリ名です。ペルソナの名前やブランドはここで変更できます（例：overseer）。プロバイダーのガードレールは常に別途適用されます。</string>
+    <string name="settings_voice_identity_layer_hint">音声アシスタントが誰であるかを定義します。Berry Bot はアプリ名です。ペルソナの名前やブランドはここで変更できます（例：overseer）。プロバイダーのガードレールは常に別途適用されます。</string>
     <!-- settings.voice.identity.reset -->
     <string name="settings_voice_identity_reset">アイデンティティをリセット</string>
     <!-- settings.voice.identity.default -->

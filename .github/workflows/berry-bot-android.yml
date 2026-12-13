@@ -1,0 +1,160 @@
+name: berry-bot-android
+# Gate for the Berry Bot client in `android/` (com.berry.bot): pure-JVM protocol/data/app tests,
+# a debug assemble and `lintDebug`. No secrets, so it runs on every push and PR that touches it.
+# Upstream's `run.hapi.companion` client is not in this branch — see docs/UPSTREAM.md.
+
+on:
+    push:
+        # `stack` is this fork's delivery branch: every release — the rolling
+        # `latest` and the pinned `vNN-stack` tags, both shipped with the two
+        # signed APKs in build.yml — is built from it, so this gate has to run
+        # where the release comes from. Until now it only ran on the frozen
+        # legacy `main`, which is why the instrumented transcript audit had never
+        # run on a delivered commit.
+        #
+        # What keeps this from running on every push is the `paths` filter
+        # below, not the branch list: a push to `stack` that touches nothing in
+        # it starts no job here. Pull requests are unchanged — `pull_request`
+        # has no branch filter, so a PR *into* `stack` already ran this.
+        #
+        # When verifying: the daily sync-upstream merge pushes `stack` with
+        # GITHUB_TOKEN, and GitHub does not start workflows from that token's
+        # pushes — a sync-only advance runs nothing here, by design. This fires
+        # on pushes a person makes (merging a branch or a PR).
+        branches:
+            - main
+            - main
+        paths:
+            - 'android/**'
+            - 'shared/fixtures/**'
+            # The session-job liveness conformance file. `SessionJobLivenessFixtureTest`
+            # (core:protocol) reads it beside the TS module that owns it, so a change to
+            # the file — or to the TS predicate it is written against — must re-run the
+            # protocol tests that compare the Kotlin port with it.
+            # Every hand-ported wire module lives here, not just the job one: a
+            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
+            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
+            # and Swift ports were copied from, and both ports have tests that say
+            # so by name. Listing two files let those changes open a gate-free PR.
+            - 'shared/src/**'
+            - '.github/workflows/berry-bot-android.yml'
+    pull_request:
+        paths:
+            - 'android/**'
+            - 'shared/fixtures/**'
+            # Every hand-ported wire module lives here, not just the job one: a
+            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
+            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
+            # and Swift ports were copied from, and both ports have tests that say
+            # so by name. Listing two files let those changes open a gate-free PR.
+            - 'shared/src/**'
+            - '.github/workflows/berry-bot-android.yml'
+    # On demand, so the gate can be shown to fire on `stack` without inventing a
+    # push: `gh workflow run berry-bot-android.yml --ref main`. Also the way to re-run the
+    # instrumented audit after an emulator-image or toolchain change.
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: android-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: android
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '21'
+            # Android SDK is preinstalled on GitHub ubuntu runners (licenses
+            # accepted); AGP auto-installs any missing platform/build-tools.
+            - uses: gradle/actions/setup-gradle@v4
+            # Robolectric fetches an `android-all` jar per SDK level on first use.
+            # `build.yml` has kept these since it grew this job; this gate did not,
+            # so its very first run failed eighteen Robolectric tests with
+            # `MavenArtifactFetcher ... java.io.IOException` — a download error that
+            # reads exactly like a code failure in a test report. Same cache, same
+            # key, so the two gates share the jars instead of racing for them.
+            - name: Keep the android-all jars Robolectric downloads
+              uses: actions/cache@v4
+              with:
+                  path: ~/.m2/repository/org/robolectric
+                  key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/**/build.gradle.kts', 'android/gradle.properties') }}
+                  restore-keys: robolectric-
+            - name: Protocol tests (pure JVM, fixtures-driven)
+              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest
+            - name: Assemble debug APK and lint
+              run: ./gradlew :app:assembleDebug :app:lintDebug
+
+    # NOT A DOOR — it reports, it does not gate. The instrumented suite is the only place real window geometry is
+    # measured, and on the hosted emulator two of its tests fail intermittently in a way that moves between facets:
+    # the accessibility tree for the dialog the sort/filter menu now lives in is empty or vanishes mid-test, and
+    # which test notices first changes run to run (2026-12-12: 29 green / 36 red, then the reverse, with the same
+    # commit). `HomeFilterWindowTest` is quarantined with that reason; `HomeScreenTest` still runs in-process. Until
+    # the window-clock tests are rewritten on `createAndroidComposeRule` or moved to a real device, a red here is a
+    # signal to read the uploaded report — not a reason to hold a release. The JVM suite in `build` is the door.
+    transcript-layout:
+        continue-on-error: true
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                api-level: [29, 36]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '21'
+            - uses: gradle/actions/setup-gradle@v4
+            - name: Enable KVM
+              run: |
+                  echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+                  sudo udevadm control --reload-rules
+                  sudo udevadm trigger --name-match=kvm
+            - uses: reactivecircus/android-emulator-runner@v2
+              with:
+                  api-level: ${{ matrix.api-level }}
+                  arch: x86_64
+                  disable-animations: true
+                  # The logcat is taken here, not in a later step: the runner stops
+                  # (and forgets) the emulator as soon as this script exits, so by
+                  # then `adb logcat -d` has nothing to read. It goes into the module's
+                  # build dir, where the upload below picks it up.
+                  # ONE line, because this action runs the script one line at a time with a fresh
+                  # `/usr/bin/sh -c` per line: a multi-line body loses `cd android` between lines and
+                  # the next line dies with `./gradlew: not found` (exit 127 — the run of 2026-12-12
+                  # failed that way, having been written as a block).
+                  #
+                  # The logcat is taken here, not in a later step: the runner stops (and forgets) the
+                  # emulator as soon as this script exits, so by then `adb logcat -d` has nothing to read.
+                  script: cd android && { ./gradlew :app:connectedDebugAndroidTest; status=$?; if [ "$status" -ne 0 ]; then mkdir -p app/build/outputs; adb logcat -d -v threadtime > "app/build/outputs/logcat-api${{ matrix.api-level }}.txt" 2>&1; echo "wrote logcat-api${{ matrix.api-level }}.txt"; fi; exit "$status"; }
+            # 2026-12-12: the first three runs of this job failed on a real behaviour
+            # regression — the sort & filter menu became a centred dialog (P7c) and
+            # three Compose assertions still named the popup it used to be — and this
+            # job kept nothing to read it from: no report, no logcat, only three
+            # Compose assertion strings. It was written up as an infrastructure
+            # failure (`adb: device offline`, which is only emulator boot noise) and
+            # the regression stayed. What a failure archives now: the JUnit/Html
+            # report with each test's own line, and the logcat of the emulator the
+            # run drew.
+            - name: Keep the instrumented report and logcat when a test fails
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: transcript-layout-api${{ matrix.api-level }}
+                  path: |
+                      android/app/build/reports/androidTests/**
+                      android/app/build/outputs/androidTest-results/**
+                      android/app/build/outputs/logcat-*.txt
+                  # A failure earlier than the emulator leaves nothing here, and that
+                  # is itself the answer: the step's own log is then all there is.
+                  if-no-files-found: warn
+                  retention-days: 14

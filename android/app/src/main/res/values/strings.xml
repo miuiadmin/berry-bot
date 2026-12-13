@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Berry-HAPI</string>
+    <string name="app_name">Berry Bot</string>
 
     <!-- Markdown / code / diff rendering (B-M2d1) -->
     <string name="code_copy">Copy</string>
@@ -24,7 +24,7 @@
 
     <!-- Pairing (B-M1d) -->
     <string name="pairing_title">Pair with your hub</string>
-    <string name="pairing_intro">HAPI is self-hosted: your coding agents run on your own machines behind a HAPI hub you operate. Pair this app with that hub to watch and steer them from your phone.</string>
+    <string name="pairing_intro">Berry Bot is self-hosted: your coding agents run on your own machines behind a Berry Bot hub you operate. Pair this app with that hub to watch and steer them from your phone.</string>
     <string name="pairing_hint">Scan the “Companion app” QR code your hub prints on startup (with --relay), or enter the hub URL and access token by hand.</string>
     <string name="pairing_scan_qr">Scan QR code</string>
     <string name="pairing_manual_entry">Enter manually</string>
@@ -52,7 +52,7 @@
     <!-- QR scan -->
     <string name="pairing_scan_title">Scan pairing QR</string>
     <string name="pairing_scan_prompt">Point the camera at the pairing QR code</string>
-    <string name="pairing_scan_not_pairing_qr">That QR code is not a valid HTTPS HAPI pairing code. Scan one of the two QR codes your hub prints (Companion app or Web app).</string>
+    <string name="pairing_scan_not_pairing_qr">That QR code is not a valid HTTPS Berry Bot pairing code. Scan one of the two QR codes your hub prints (Companion app or Web app).</string>
     <string name="pairing_scan_again">Scan again</string>
     <string name="pairing_scan_permission_rationale">Camera access is needed to scan the pairing QR code. You can also pair manually instead.</string>
     <string name="pairing_scan_grant_camera">Grant camera access</string>
@@ -137,7 +137,7 @@
     <!-- Settings scaffold (B-M4e) -->
     <string name="settings_title">Settings</string>
     <!-- The web's `settings.hub.description`: the line a phone's settings index opens with. -->
-    <string name="settings_hub_description">Choose a category to adjust HAPI to your workflow.</string>
+    <string name="settings_hub_description">Choose a category to adjust Berry Bot to your workflow.</string>
     <string name="settings_category_general">General</string>
     <string name="settings_category_general_summary">Appearance, language, and hub settings</string>
     <string name="settings_category_display">Display</string>
@@ -302,7 +302,7 @@
     <string name="settings_about_backup_description">Transfer device settings between Web and Android. Import replaces the supported settings.</string>
     <string name="settings_about_backup_export">Export</string>
     <string name="settings_about_backup_import">Import</string>
-    <string name="settings_about_backup_import_error">This file is not a HAPI settings export.</string>
+    <string name="settings_about_backup_import_error">This file is not a Berry Bot settings export.</string>
     <string name="settings_about_backup_export_error">The settings backup could not be saved.</string>
     <string name="settings_about_backup_imported">Settings imported.</string>
     <string name="settings_app_version">App version</string>
@@ -594,7 +594,7 @@
     <string name="channel_ready">Agent ready</string>
     <string name="channel_ready_desc">An agent finished and is waiting for input</string>
     <string name="channel_other">Other notifications</string>
-    <string name="channel_other_desc">Other updates from HAPI</string>
+    <string name="channel_other_desc">Other updates from Berry Bot</string>
     <string name="channel_app_badge">Unread sessions</string>
     <string name="channel_app_badge_desc">Silent notification for the app icon badge</string>
     <plurals name="app_badge_unread_sessions">
@@ -1113,7 +1113,7 @@
     <string name="chat_history_rewind_confirm_description">Rewind this session to this point? Later conversation history will be permanently removed. Files will not be changed.</string>
     <string name="chat_history_rewind_pending">Rewinding…</string>
     <string name="chat_history_rewind_fallback_title">Rewind unavailable</string>
-    <string name="chat_history_rewind_fallback_description">HAPI did not change this session because its native Codex boundary is ambiguous.\nCreate a new session before this point instead? The current session will not be changed.</string>
+    <string name="chat_history_rewind_fallback_description">Berry Bot did not change this session because its native Codex boundary is ambiguous.\nCreate a new session before this point instead? The current session will not be changed.</string>
     <string name="chat_history_rewind_fallback_fork">Fork here</string>
     <string name="chat_history_rewind_fallback_pending">Forking…</string>
     <!-- web `forkPreview.*` -->
@@ -1184,7 +1184,7 @@
     <string name="session_summary_status_stalled">Stalled</string>
     <string name="chat_sync_no_new">Already up to date</string>
     <string name="chat_sync_failed">Sync failed</string>
-    <string name="chat_sync_pi_diverged">Local Pi transcript diverged from HAPI history</string>
+    <string name="chat_sync_pi_diverged">Local Pi transcript diverged from Berry Bot history</string>
     <string name="chat_sync_pi_active">Stop the active session before syncing</string>
     <string name="chat_open_trace_menu">Open trace</string>
     <string name="chat_open_trace_title">Session open trace</string>
@@ -1662,7 +1662,7 @@
     <string name="pairing_error_token_rejected">The hub rejected this access token. Tokens change when the hub rotates its CLI_API_TOKEN — grab a fresh QR code or token and try again.</string>
     <string name="pairing_error_hub_gone">That hub is no longer paired. Pair it again below.</string>
     <string name="pairing_error_unreachable">Could not reach %1$s. Check the address, your network, and that the hub is running.</string>
-    <string name="pairing_error_not_a_hub">%1$s answered, but not like a HAPI hub. Double-check the URL (it should be the hub’s own address, not the web app’s).</string>
+    <string name="pairing_error_not_a_hub">%1$s answered, but not like a Berry Bot hub. Double-check the URL (it should be the hub’s own address, not the web app’s).</string>
     <string name="pairing_error_protocol_update_app">This hub speaks protocol v%1$d but the app supports v%2$d. Update the app and try again.</string>
     <string name="pairing_error_protocol_update_hub">This hub speaks protocol v%1$d but the app supports v%2$d. Update the hub and try again.</string>
     <string name="pairing_error_auth_failed">Pairing failed (HTTP %1$d). Try again in a moment.</string>
@@ -1686,7 +1686,7 @@
     <string name="new_session_error_directory_outside_workspace_roots">Directory must be inside one of this machine’s workspace roots.</string>
     <string name="directory_browser_error">Failed to browse directories</string>
     <string name="new_session_error_agent_availability">Could not check installed Agents.</string>
-    <string name="new_session_error_runner_upgrade_required">Upgrade and restart this machine’s HAPI runner before creating sessions.</string>
+    <string name="new_session_error_runner_upgrade_required">Upgrade and restart this machine’s Berry Bot runner before creating sessions.</string>
     <string name="new_session_error_no_available_agents">No supported Agents are installed on this machine.</string>
     <string name="new_session_error_selected_agent_unavailable">The selected Agent is no longer available on this machine. Refresh and choose another Agent.</string>
     <string name="chat_scroll_to_bottom">Scroll to bottom</string>
@@ -1758,7 +1758,7 @@
     <string name="chat_share_turn_minutes_ago">%1$dm ago</string>
     <string name="chat_share_turn_hours_ago">%1$dh ago</string>
     <string name="chat_share_turn_days_ago">%1$dd ago</string>
-    <string name="chat_share_turn_footer">Generated by HAPI</string>
+    <string name="chat_share_turn_footer">Generated by Berry Bot</string>
     <string name="chat_copy_full_content">Copy full content</string>
     <string name="chat_showing_parts">Showing %1$d of %2$d parts</string>
     <string name="chat_load_more_content">Load more content</string>
@@ -1884,7 +1884,7 @@
     <string name="chat_cursor_migration_title">Upgrading Cursor session</string>
     <string name="chat_cursor_migration_body">Switching this legacy chat to the safer ACP protocol. This takes 15-20 seconds for sessions with long history; your conversation will resume automatically and any draft text will survive.</string>
     <string name="chat_cursor_migration_ambiguous_title">Cursor session upgrade needs manual review</string>
-    <string name="chat_cursor_migration_ambiguous_body">This chat exists on disk in multiple workspace folders or the on-disk size does not match the synced history, so HAPI refused to transplant it automatically. Check hub logs for the candidate list (search for "[migrator] ambiguous legacy store" or "[migrator] size sanity check refused"), delete the stale drawers under ~/.cursor/chats/, and reopen the session.</string>
+    <string name="chat_cursor_migration_ambiguous_body">This chat exists on disk in multiple workspace folders or the on-disk size does not match the synced history, so Berry Bot refused to transplant it automatically. Check hub logs for the candidate list (search for "[migrator] ambiguous legacy store" or "[migrator] size sanity check refused"), delete the stale drawers under ~/.cursor/chats/, and reopen the session.</string>
 
     <!-- Codex session import -->
     <string name="codex_sync_cancel">Cancel</string>
@@ -1942,7 +1942,7 @@
     <string name="pi_import_inline_choose">Choose history</string>
     <string name="pi_import_dialog_title">Import Pi sessions</string>
     <string name="pi_import_dialog_description">Select local Pi histories. One selection is continued now; multiple selections are imported in the background.</string>
-    <string name="pi_import_dialog_concurrent_warning">Multiple processes can open the same Pi session, but avoid writing from stale copies. Before continuing in HAPI, reload or close any other Pi process to avoid an unintended branch.</string>
+    <string name="pi_import_dialog_concurrent_warning">Multiple processes can open the same Pi session, but avoid writing from stale copies. Before continuing in Berry Bot, reload or close any other Pi process to avoid an unintended branch.</string>
     <string name="pi_import_selected_count_one">1 selected</string>
     <string name="pi_import_selected_count_many">%1$d selected</string>
     <string name="pi_import_select_all">Select all</string>
@@ -1965,7 +1965,7 @@
     <string name="pi_import_error_diverged">The local Pi branch changed after the previous import. Review the session before continuing.</string>
     <string name="pi_import_error_active">Stop the active Hapi Pi session before importing newer native history.</string>
     <!-- Incoming Android shares. -->
-    <string name="share_title">Share to HAPI</string>
+    <string name="share_title">Share to Berry Bot</string>
     <string name="share_choose_session">Choose a session</string>
     <string name="share_search_hint">Search sessions</string>
     <string name="share_copying">Preparing shared file…</string>
@@ -2005,7 +2005,7 @@
     <string name="connection_reason_auth_refresh">sign-in refresh failed</string>
     <string name="connection_auth_refresh_failed">Sign-in refresh failed. Chat updates may be delayed; retrying automatically.</string>
     <string name="runner_skew_summary_title">%1$d runner(s) out of date</string>
-    <string name="runner_skew_summary_body">Upgrade the HAPI CLI on each host below, then restart that runner. Minimize or snooze this banner to reach sessions underneath.</string>
+    <string name="runner_skew_summary_body">Upgrade the Berry Bot CLI on each host below, then restart that runner. Minimize or snooze this banner to reach sessions underneath.</string>
     <string name="runner_skew_minimized">%1$d outdated runner(s): %2$s — tap to expand</string>
     <string name="runner_skew_minimize">Minimize</string>
     <string name="runner_skew_dismiss_temp">Snooze 1h</string>
@@ -2072,7 +2072,7 @@
     <string name="sessions_search_clear">Clear search</string>
     <string name="sessions_time_filter_label">Filter sessions by update date</string>
     <!-- Passkeys: sign-in errors + Settings → Passkeys -->
-    <string name="passkey_error_no_credential">This device has no HAPI passkey.</string>
+    <string name="passkey_error_no_credential">This device has no Berry Bot passkey.</string>
     <string name="passkey_error_unavailable">Passkeys aren’t available on this device. Make sure a password manager such as Google Password Manager is set up.</string>
     <string name="passkey_error_rp_mismatch">The hub asked for a passkey for %1$s, but this app only uses %2$s. Update the hub and try again.</string>
     <string name="passkey_error_revoked">This passkey stopped working because the hub’s access token changed. Pair with the new access token and add a new passkey.</string>
@@ -2112,7 +2112,7 @@
     <string name="claude_import_inline_choose">Choose history</string>
     <string name="claude_import_dialog_title">Import Claude sessions</string>
     <string name="claude_import_dialog_description">Select local Claude histories. One selection is continued now; multiple selections are imported in the background.</string>
-    <string name="claude_import_dialog_concurrent_warning">Multiple processes can open the same Claude session, but avoid writing from stale copies. Before continuing in HAPI, reload or close any other Claude process to avoid an unintended branch.</string>
+    <string name="claude_import_dialog_concurrent_warning">Multiple processes can open the same Claude session, but avoid writing from stale copies. Before continuing in Berry Bot, reload or close any other Claude process to avoid an unintended branch.</string>
     <string name="claude_import_loading">Scanning Claude sessions…</string>
     <string name="claude_import_empty">No importable Claude sessions found.</string>
     <string name="claude_import_selected_count" tools:ignore="PluralsCandidate">%1$d selected</string>
@@ -2129,7 +2129,7 @@
     <string name="claude_import_failed_body">Failed to import Claude history.</string>
     <string name="claude_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed: %2$s</string>
     <string name="claude_import_error_diverged">The local Claude transcript changed after the previous import. Review the session before continuing.</string>
-    <string name="claude_import_error_already_imported">This Claude session is already imported into HAPI and has no new messages to add.</string>
+    <string name="claude_import_error_already_imported">This Claude session is already imported into Berry Bot and has no new messages to add.</string>
     <string name="claude_import_error_active">Stop the active Hapi Claude session before importing newer native history.</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
@@ -2139,7 +2139,7 @@
     <string name="cursor_import_inline_choose">Choose history</string>
     <string name="cursor_import_dialog_title">Import Cursor sessions</string>
     <string name="cursor_import_dialog_description">Select local Cursor chats. One selection is continued now; multiple selections are imported in the background. Legacy chats are transplanted to ACP after verify.</string>
-    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in HAPI, so the ACP store does not diverge.</string>
+    <string name="cursor_import_dialog_concurrent_warning">Close or reload other Cursor processes that have the same chat open before continuing in Berry Bot, so the ACP store does not diverge.</string>
     <string name="cursor_import_loading">Scanning Cursor sessions…</string>
     <string name="cursor_import_empty">No importable Cursor sessions found.</string>
     <string name="cursor_import_selected_count" tools:ignore="PluralsCandidate">%1$d selected</string>
@@ -2156,7 +2156,7 @@
     <string name="cursor_import_failed_body">Failed to import Cursor history.</string>
     <string name="cursor_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed: %2$s</string>
     <string name="cursor_import_error_agent_binary_not_found">The Cursor agent binary was not found on that machine.</string>
-    <string name="cursor_import_error_already_imported">This Cursor session is already imported into HAPI.</string>
+    <string name="cursor_import_error_already_imported">This Cursor session is already imported into Berry Bot.</string>
     <string name="cursor_import_error_ambiguous_legacy_store">Multiple legacy Cursor stores matched this id; pick a workspace path and try again.</string>
     <string name="cursor_import_error_corrupted_store">The Cursor store looks corrupted and was not imported.</string>
     <string name="cursor_import_error_missing_on_disk_store">No Cursor store was found for this chat on the runner.</string>
@@ -2171,7 +2171,7 @@
     <string name="opencode_import_inline_choose">Choose history</string>
     <string name="opencode_import_dialog_title">Import OpenCode sessions</string>
     <string name="opencode_import_dialog_description">Select local OpenCode histories. One selection is continued now; multiple selections are imported in the background.</string>
-    <string name="opencode_import_dialog_concurrent_warning">Multiple processes can open the same OpenCode session, but avoid writing from stale copies. Before continuing in HAPI, reload or close any other OpenCode process to avoid an unintended branch.</string>
+    <string name="opencode_import_dialog_concurrent_warning">Multiple processes can open the same OpenCode session, but avoid writing from stale copies. Before continuing in Berry Bot, reload or close any other OpenCode process to avoid an unintended branch.</string>
     <string name="opencode_import_loading">Scanning OpenCode sessions…</string>
     <string name="opencode_import_empty">No importable OpenCode sessions found.</string>
     <string name="opencode_import_selected_count" tools:ignore="PluralsCandidate">%1$d selected</string>
@@ -2188,7 +2188,7 @@
     <string name="opencode_import_failed_body">Failed to import OpenCode history.</string>
     <string name="opencode_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed: %2$s</string>
     <string name="opencode_import_error_diverged">The local OpenCode branch changed after the previous import. Review the session before continuing.</string>
-    <string name="opencode_import_error_already_imported">This OpenCode session is already imported into HAPI and has no new messages to add.</string>
+    <string name="opencode_import_error_already_imported">This OpenCode session is already imported into Berry Bot and has no new messages to add.</string>
     <string name="opencode_import_error_active">Stop the active Hapi OpenCode session before importing newer native history.</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
@@ -2214,7 +2214,7 @@
     <string name="dsh_import_failed_body">Failed to import DSH history.</string>
     <string name="dsh_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed to import: %2$s</string>
     <string name="dsh_import_error_diverged">The DSH session changed after the previous import. Review the session before continuing.</string>
-    <string name="dsh_import_error_already_imported">This DSH session is already imported into HAPI with no new messages.</string>
+    <string name="dsh_import_error_already_imported">This DSH session is already imported into Berry Bot with no new messages.</string>
     <string name="dsh_import_error_active">Stop the running Hapi DSH session first, then import the new native history.</string>
     <string name="dsh_import_error_too_large">This DSH session is too large to import in one go (%1$s).</string>
     <string name="dsh_import_error_unreadable">The DSH session log could not be read (%1$s).</string>
@@ -2228,7 +2228,7 @@
     <string name="browse_no_root_title">Workspace browsing is off</string>
     <string name="browse_no_root_hint">Browsing is opt-in. Restart the runner with one or more workspace roots to enable file-tree navigation and scoped session spawning.</string>
     <string name="browse_no_root_footer">You can still create sessions from the “New Session” page.</string>
-    <string name="browse_no_machines_connected">No CLI connected. Run `hapi runner start --workspace-root /path/a --workspace-root /path/b` on a machine to get started.</string>
+    <string name="browse_no_machines_connected">No CLI connected. Run `~ start --workspace-root /path/a --workspace-root /path/b` on a machine to get started.</string>
 
     <!-- The files page (batch 49; web `files.*`, `file.*`, `sessions.search.clear`, `session.view.returnToChat`). -->
     <string name="files_error_git_status_detail">Git status unavailable: %1\$s</string>

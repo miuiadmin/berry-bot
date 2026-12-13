@@ -14,5 +14,5 @@
     <!-- Title of the fold that shows the platform fixtures shipped with the app -->
     <string name="settings_voice_fixtures_title">Platform rules (read-only)</string>
     <!-- Under the title, once open: where the fixtures come from and that they are not editable here -->
-    <string name="settings_voice_fixtures_hint">Shipped with the app: tools, routing, TTS rules. Updated when you upgrade HAPI — not editable here.</string>
+    <string name="settings_voice_fixtures_hint">Shipped with the app: tools, routing, TTS rules. Updated when you upgrade Berry Bot — not editable here.</string>
 </resources>

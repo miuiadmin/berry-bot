@@ -7,7 +7,7 @@
 -->
 <resources>
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
-    <string name="runner_skew_restart_needs_newer_binary">再起動が有効なのは、そのホストに新しい HAPI CLI がインストールされた後のみです。パッケージのダウンロードは行いません。</string>
+    <string name="runner_skew_restart_needs_newer_binary">再起動が有効なのは、そのホストに新しい Berry Bot CLI がインストールされた後のみです。パッケージのダウンロードは行いません。</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
     <string name="runner_skew_restart_needs_supervisor">再起動が機能するのは、runner が監視されている場合（HAPI_RUNNER_SUPERVISED=1 / systemd）のみです。監視なしで停止すると、ホストがオフラインのままになります。</string>
     <!-- dialog.uri.description -->
@@ -29,7 +29,7 @@
     <!-- session.modelError.banner.recoveredTitle -->
     <string name="model_error_banner_recovered_title">復旧しました — %1$s の後に続行</string>
     <!-- session.modelError.banner.recoveredBody -->
-    <string name="model_error_banner_recovered_body">HAPI が障害を橋渡しし、最後のメッセージを再送信しました。この通知が不要になったら閉じてください。</string>
+    <string name="model_error_banner_recovered_body">Berry Bot が障害を橋渡しし、最後のメッセージを再送信しました。この通知が不要になったら閉じてください。</string>
     <!-- session.modelError.banner.bridgeFailedTitle -->
     <string name="model_error_banner_bridge_failed_title">橋渡しに失敗しました — %1$s</string>
     <!-- session.modelError.banner.bridgeFailedBody -->

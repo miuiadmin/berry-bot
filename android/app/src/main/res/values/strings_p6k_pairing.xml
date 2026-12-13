@@ -9,7 +9,7 @@
     <!-- Section title: the QR that binds a phone or watch to this hub -->
     <string name="settings_companion_title">Companion app</string>
     <!-- Body: what scanning does, and that the code is the token -->
-    <string name="settings_companion_description">Scan with the HAPI companion app on Android (phone or Wear OS) to bind this hub. The pairing code is sensitive — keep it private.</string>
+    <string name="settings_companion_description">Scan with the Berry Bot companion app on Android (phone or Wear OS) to bind this hub. The pairing code is sensitive — keep it private.</string>
     <!-- Reveal gate: the link (and its token) stays hidden until this is tapped -->
     <string name="settings_companion_reveal">Show pairing QR</string>
     <!-- The code as a QR: the screen reader's name for the image -->

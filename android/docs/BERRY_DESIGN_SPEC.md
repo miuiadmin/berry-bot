@@ -1,4 +1,4 @@
-# Berry Design — Berry-HAPI 视觉与交互设计语言规范
+# Berry Design — Berry Bot 视觉与交互设计语言规范
 
 代码真相源：
 - 令牌与徽章：`android/app/src/main/kotlin/app/hapi/companion/ui/theme/BerrySurfaceSpec.kt`（别名 `BerryDesign`）

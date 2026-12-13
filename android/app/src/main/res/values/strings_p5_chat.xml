@@ -7,7 +7,7 @@
 -->
 <resources>
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
-    <string name="runner_skew_restart_needs_newer_binary">Restart only helps after a newer HAPI CLI is installed on that host. It does not download packages.</string>
+    <string name="runner_skew_restart_needs_newer_binary">Restart only helps after a newer Berry Bot CLI is installed on that host. It does not download packages.</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
     <string name="runner_skew_restart_needs_supervisor">Restart only works when the runner is supervised (HAPI_RUNNER_SUPERVISED=1 / systemd). Unsupervised stop would leave the host offline.</string>
     <!-- dialog.uri.description -->
@@ -29,7 +29,7 @@
     <!-- session.modelError.banner.recoveredTitle -->
     <string name="model_error_banner_recovered_title">RECOVERED — continued after %1$s</string>
     <!-- session.modelError.banner.recoveredBody -->
-    <string name="model_error_banner_recovered_body">HAPI bridged the failure and re-sent your last message. Dismiss when you no longer need this notice.</string>
+    <string name="model_error_banner_recovered_body">Berry Bot bridged the failure and re-sent your last message. Dismiss when you no longer need this notice.</string>
     <!-- session.modelError.banner.bridgeFailedTitle -->
     <string name="model_error_banner_bridge_failed_title">BRIDGE FAILED — %1$s</string>
     <!-- session.modelError.banner.bridgeFailedBody -->

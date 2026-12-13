@@ -24,7 +24,7 @@
     <!-- app -->
     <string name="settings_notifications_open_settings">Открыть настройки уведомлений в системе</string>
     <!-- app -->
-    <string name="settings_notifications_manual_path">Откройте вручную: Настройки Android → Приложения → HAPI → Уведомления.</string>
+    <string name="settings_notifications_manual_path">Откройте вручную: Настройки Android → Приложения → Berry Bot → Уведомления.</string>
     <!-- app: вход к пяти каналам NotificationChannels -->
     <string name="settings_notifications_channels">Каналы уведомлений</string>
     <!-- app -->

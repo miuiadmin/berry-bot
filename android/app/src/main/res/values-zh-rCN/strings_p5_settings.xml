@@ -24,7 +24,7 @@
     <!-- app -->
     <string name="settings_notifications_open_settings">打开系统通知设置</string>
     <!-- app -->
-    <string name="settings_notifications_manual_path">请手动打开 Android 设置 → 应用 → HAPI → 通知。</string>
+    <string name="settings_notifications_manual_path">请手动打开 Android 设置 → 应用 → Berry Bot → 通知。</string>
     <!-- app：NotificationChannels 五个通道的入口 -->
     <string name="settings_notifications_channels">通知通道</string>
     <!-- app -->

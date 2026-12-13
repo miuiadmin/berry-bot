@@ -24,7 +24,7 @@
     <!-- app -->
     <string name="settings_notifications_open_settings">システムの通知設定を開く</string>
     <!-- app -->
-    <string name="settings_notifications_manual_path">Android 設定 → アプリ → HAPI → 通知 を手動で開いてください。</string>
+    <string name="settings_notifications_manual_path">Android 設定 → アプリ → Berry Bot → 通知 を手動で開いてください。</string>
     <!-- app：NotificationChannels の 5 チャンネルへの入口 -->
     <string name="settings_notifications_channels">通知チャンネル</string>
     <!-- app -->

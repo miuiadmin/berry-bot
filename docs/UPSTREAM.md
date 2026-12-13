@@ -11,7 +11,7 @@
 | **本仓库** | [`miuiadmin/berry-bot`](https://github.com/miuiadmin/berry-bot) |
 | **默认分支** | `main` |
 | **远端布局** | `origin` = 本仓库；`upstream` = `tiann/hapi`（按需 `git remote add`，见 §3） |
-| **客户端名称 / 包名** | Berry-HAPI · `com.berry.hapi` |
+| **客户端名称 / 包名** | Berry Bot · `com.berry.bot`（`0.0.18` 起；更早的包装的是 `com.berry.hapi`） |
 | **Kotlin 包名（沿用上游）** | `app.hapi.companion` |
 
 `main` 是发布分支：hub、runner、CLI、安卓 APK 与 WebView shell APK 都从它出。
@@ -22,7 +22,7 @@
 |---|---|
 | `hub/` `cli/` `shared/` `relay/` `deploy/` `scripts/` | 上游代码 + 我们的补丁。这些跟着上游同步。 |
 | `web/` `website/` | 上游。仅在分叉必须不同处打补丁。 |
-| `android/` | **我们的。** 上游的安卓客户端不在本分支：`android/` 是 Berry-HAPI 客户端（`com.berry.hapi`，Berry Design）。上游 `run.hapi.companion` 客户端不在这里构建，也不跟踪。 |
+| `android/` | **我们的。** 上游的安卓客户端不在本分支：`android/` 是 Berry Bot 客户端（`com.berry.bot`，Berry Design）。上游 `run.hapi.companion` 客户端不在这里构建，也不跟踪。 |
 | `android-web/` | 分叉独有的 WebView shell APK 线，用途不变。 |
 | `ios/` | 上游。 |
 
@@ -57,7 +57,7 @@ git remote add upstream https://github.com/tiann/hapi.git   # 只需一次
 自包含的 PR 形式提交。
 
 **不送：** Berry Design（视觉语言、`BerrySurfaceSpec`、关于/设置/待处理面板那一整套重做）、
-我们的应用身份（`com.berry.hapi`、Berry-HAPI 的发布源与签名身份）、部署细节（域名、hub 拓扑、
+我们的应用身份（`com.berry.bot`、Berry Bot 的发布源与签名身份）、部署细节（域名、hub 拓扑、
 机器清单），以及任何只因我们替换了客户端才存在的安卓代码。
 
 PR 从本仓库的分支开向 `tiann/hapi`，一个 PR 只讲一件事，并剥掉分叉上下文（不带 Berry 专属路径、
@@ -65,8 +65,8 @@ PR 从本仓库的分支开向 `tiann/hapi`，一个 PR 只讲一件事，并剥
 
 ## 5. 发布
 
-- **安卓（Berry-HAPI）**：tag `v<app-version>-v<stack-version>`，例如 `v0.0.17-v29.282-stack`；
-  资产 `berry-hapi-android-<versionName>-<versionCode>.apk` 与 `checksums.sha256`。
+- **安卓（Berry Bot）**：tag `v<app-version>-v<stack-version>`，例如 `v0.0.17-v29.282-stack`；
+  资产 `berry-bot-android-<versionName>-<versionCode>.apk` 与 `checksums.sha256`。
   APK 文件名末尾的整数**就是** `versionCode`，应用内更新靠它判断“是不是更新”
   （`android/core/data/.../update/UpdateReleaseNames.kt`），读
   `GET /repos/miuiadmin/berry-bot/releases/latest`。不要发 draft / prerelease。
@@ -81,7 +81,7 @@ PR 从本仓库的分支开向 `tiann/hapi`，一个 PR 只讲一件事，并剥
 certificate SHA-256  dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905
 ```
 
-`0.0.6` 之后每个已发布 APK 都带它。换掉或丢失它，等于所有已安装的 Berry-HAPI 都不能原地升级，
+`0.0.6` 之后每个已发布 APK 都带它。换掉或丢失它，等于所有已安装的 Berry Bot 都不能原地升级，
 只能卸载重装。CI 从 `HAPI_UPLOAD_KEYSTORE_BASE64` / `HAPI_UPLOAD_KEYSTORE_PASSWORD` /
 `HAPI_UPLOAD_KEY_ALIAS` 三个 secret 读取，keystore 本身永远不进仓库。
 

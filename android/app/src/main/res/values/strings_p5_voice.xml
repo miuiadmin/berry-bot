@@ -14,7 +14,7 @@
     <!-- settings.voice.advanced.customizedBadge -->
     <string name="settings_voice_customized_badge">customized</string>
     <!-- settings.voice.identity.hint -->
-    <string name="settings_voice_identity_layer_hint">Who the voice assistant is. HAPI is the app; rename or rebrand the persona here (e.g. overseer). Provider guardrails are always applied separately.</string>
+    <string name="settings_voice_identity_layer_hint">Who the voice assistant is. Berry Bot is the app; rename or rebrand the persona here (e.g. overseer). Provider guardrails are always applied separately.</string>
     <!-- settings.voice.identity.reset -->
     <string name="settings_voice_identity_reset">Reset identity</string>
     <!-- settings.voice.identity.default -->

@@ -7,7 +7,7 @@
 -->
 <resources>
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
-    <string name="runner_skew_restart_needs_newer_binary">仅当该主机已安装更新的 HAPI CLI 时，重启才有意义。不会远程下载或安装软件包。</string>
+    <string name="runner_skew_restart_needs_newer_binary">仅当该主机已安装更新的 Berry Bot CLI 时，重启才有意义。不会远程下载或安装软件包。</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
     <string name="runner_skew_restart_needs_supervisor">仅在受监督运行器上可用（HAPI_RUNNER_SUPERVISED=1 / systemd）。无监督 stop 会让主机离线。</string>
     <!-- dialog.uri.description -->
@@ -29,7 +29,7 @@
     <!-- session.modelError.banner.recoveredTitle -->
     <string name="model_error_banner_recovered_title">已恢复 — 已在 %1$s 后继续</string>
     <!-- session.modelError.banner.recoveredBody -->
-    <string name="model_error_banner_recovered_body">HAPI 已桥接该失败并重新发送你的上一条消息。不再需要此提示时请忽略。</string>
+    <string name="model_error_banner_recovered_body">Berry Bot 已桥接该失败并重新发送你的上一条消息。不再需要此提示时请忽略。</string>
     <!-- session.modelError.banner.bridgeFailedTitle -->
     <string name="model_error_banner_bridge_failed_title">桥接失败 — %1$s</string>
     <!-- session.modelError.banner.bridgeFailedBody -->

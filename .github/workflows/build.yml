@@ -18,7 +18,7 @@
 #
 # Android: alongside the CLI binaries, each release also ships TWO signed APKs,
 # both with the same fork upload keystore (constant signing identity):
-#  - berry-hapi-android-*.apk — the Berry-HAPI native client. It is built Firebase-free (no google-services.json → the
+#  - berry-bot-android-*.apk — the Berry Bot native client. It is built Firebase-free (no google-services.json → the
 # google-services plugin is skipped by design; all session features work, FCM
 # push is unavailable) and signed with this fork's own upload keystore, held in
 # repo secrets — the same HAPI_UPLOAD_KEYSTORE* hooks upstream's official build
@@ -146,7 +146,7 @@ jobs:
           path: stage/
 
   # Release-line only: this job signs with the fork upload keystore and exists to
-  # produce the release APK asset. A PR's Android gate is `berry-hapi-android.yml` (unit
+  # produce the release APK asset. A PR's Android gate is `berry-bot-android.yml` (unit
   # tests + `lintDebug` + the instrumented transcript audit), which needs no
   # secrets and already runs on a PR.
   android:
@@ -157,7 +157,7 @@ jobs:
         working-directory: android
     env:
       HAPI_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.HAPI_UPLOAD_KEYSTORE_PASSWORD }}
-      # Berry-HAPI signs as "berry"; upstream's app defaults to "upload".
+      # Berry Bot signs as "berry"; upstream's app defaults to "upload".
       HAPI_UPLOAD_KEY_ALIAS: ${{ secrets.HAPI_UPLOAD_KEY_ALIAS }}
     steps:
       - uses: actions/checkout@v4
@@ -225,7 +225,7 @@ jobs:
           # carries this digest, and in-place upgrades only work while it stays the same
           # (docs/UPSTREAM.md §5).
           grep -qi 'dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905' certs.txt \
-            || { echo '::error::APK is not signed with the Berry-HAPI upload key'; exit 1; }
+            || { echo '::error::APK is not signed with the Berry Bot upload key'; exit 1; }
       - name: Verify the APK's version code is not the no-history fallback
         run: |
           set -euo pipefail
@@ -239,7 +239,7 @@ jobs:
         run: |
           set -e
           mkdir -p "$GITHUB_WORKSPACE/stage"
-          name="berry-hapi-android-${{ steps.aver.outputs.v }}-${{ steps.aver.outputs.vc }}.apk"
+          name="berry-bot-android-${{ steps.aver.outputs.v }}-${{ steps.aver.outputs.vc }}.apk"
           cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/stage/$name"
       - uses: actions/upload-artifact@v4
         with:
@@ -327,7 +327,7 @@ jobs:
           test -n "$apksigner"
           "$apksigner" verify --print-certs "$apk" | tee certs.txt
           grep -qi 'dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905' certs.txt \
-            || { echo '::error::APK not signed with the Berry-HAPI upload key'; exit 1; }
+            || { echo '::error::APK not signed with the Berry Bot upload key'; exit 1; }
 
       - name: stage APK
         working-directory: android-web
@@ -466,7 +466,7 @@ jobs:
           cp all/dist-binaries/* all/dist-android/* all/dist-android-web/* stage/
           chmod +x stage/hapi-* 2>/dev/null || true
           cd stage
-          sha256sum berry-hapi-android-* hapi-* > checksums.sha256
+          sha256sum berry-bot-android-* hapi-* > checksums.sha256
           ls -la
       - uses: softprops/action-gh-release@v2
         with:
@@ -474,7 +474,7 @@ jobs:
           name: Berry Bot ${{ needs.binaries.outputs.tag == 'latest' && format('v{0} (latest)', needs.binaries.outputs.v) || needs.binaries.outputs.tag }}
           target_commitish: ${{ github.sha }}
           body: |
-            **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry-HAPI Android 四端统一正式构建。
+            **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
 
             - Commit: `${{ github.repository }}` `${{ github.ref_name }}` @ `${{ github.sha }}`
             - Unified App Version: `v${{ needs.binaries.outputs.v }}`
@@ -484,7 +484,7 @@ jobs:
             - `hapi-linux-x64-baseline` / `hapi-linux-arm64` — Linux Hub & Runner
             - `hapi-darwin-arm64` / `hapi-darwin-x64` — macOS Runner & CLI
             - `hapi-windows-x64.exe` — Windows CLI
-            - `berry-hapi-android-*.apk` — Berry-HAPI 原生 Android 客户端（`com.berry.hapi`，Berry 密钥签名，可直接覆盖升级）
+            - `berry-bot-android-*.apk` — Berry Bot 原生 Android 客户端（`com.berry.bot`，Berry 密钥签名，可直接覆盖升级）
             - `hapi-web-*.apk` — Android WebView 轻量外壳（`run.hapi.web`）
             - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
           files: |

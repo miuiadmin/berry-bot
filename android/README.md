@@ -1,7 +1,7 @@
-# Berry-HAPI Android
+# Berry Bot Android
 
 The Berry Bot fork's Android client (Kotlin + Jetpack Compose): app name
-**Berry-HAPI**, `applicationId` `com.berry.hapi`, visual language
+**Berry Bot**, `applicationId` `com.berry.bot`, visual language
 [Berry Design](docs/BERRY_DESIGN_SPEC.md). It replaces upstream's
 `run.hapi.companion` client in this branch — that app is not built here
 (see [../docs/UPSTREAM.md](../docs/UPSTREAM.md)). Fully independent from the web
@@ -9,10 +9,10 @@ app; shares the [client contract](../docs/api/client-contract/index.md) and the
 web-generated golden fixtures (`shared/fixtures/`).
 
 End users: install from the [fork's releases](https://github.com/miuiadmin/berry-bot/releases)
-(`berry-hapi-android-<version>-<versionCode>.apk`), which is also the feed the
+(`berry-bot-android-<version>-<versionCode>.apk`), which is also the feed the
 in-app updater reads. This README covers development builds.
 
-- **applicationId**: `com.berry.hapi` · **minSdk** 26 · **target/compileSdk** 36
+- **applicationId**: `com.berry.bot` · **minSdk** 26 · **target/compileSdk** 36
 - **Toolchain**: Gradle 8.14.2 (wrapper) · AGP 8.11.1 · Kotlin 2.1.21 · Compose BOM 2025.05.00 · JDK 17+ (CI uses 21)
 
 ## Current capabilities

@@ -7,7 +7,7 @@
   matching the web's choices.
 -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Berry-HAPI</string>
+    <string name="app_name">Berry Bot</string>
 
     <!-- Markdown / code / diff rendering (B-M2d1) -->
     <string name="code_copy">复制</string>
@@ -31,7 +31,7 @@
 
     <!-- Pairing (B-M1d) -->
     <string name="pairing_title">与您的 hub 配对</string>
-    <string name="pairing_intro">HAPI 是自托管的：您的编码智能体运行在您自己的机器上，由您自己运营的 HAPI hub 管理。将本应用与该 hub 配对，即可在手机上查看并操控它们。</string>
+    <string name="pairing_intro">Berry Bot 是自托管的：您的编码智能体运行在您自己的机器上，由您自己运营的 Berry Bot hub 管理。将本应用与该 hub 配对，即可在手机上查看并操控它们。</string>
     <string name="pairing_hint">扫描 hub 启动时打印的“伴侣应用（Companion app）”二维码（需 --relay），或手动输入 hub 地址和访问令牌。</string>
     <string name="pairing_scan_qr">扫描二维码</string>
     <string name="pairing_manual_entry">手动输入</string>
@@ -59,7 +59,7 @@
     <!-- QR scan -->
     <string name="pairing_scan_title">扫描配对二维码</string>
     <string name="pairing_scan_prompt">将相机对准配对二维码</string>
-    <string name="pairing_scan_not_pairing_qr">这不是有效的 HTTPS HAPI 配对二维码。请扫描 hub 打印的两个二维码之一（伴侣应用或网页应用）。</string>
+    <string name="pairing_scan_not_pairing_qr">这不是有效的 HTTPS Berry Bot 配对二维码。请扫描 hub 打印的两个二维码之一（伴侣应用或网页应用）。</string>
     <string name="pairing_scan_again">重新扫描</string>
     <string name="pairing_scan_permission_rationale">扫描配对二维码需要相机权限。您也可以改用手动配对。</string>
     <string name="pairing_scan_grant_camera">授予相机权限</string>
@@ -143,7 +143,7 @@
     <!-- Settings scaffold (B-M4e) -->
     <string name="settings_title">设置</string>
     <!-- The web's `settings.hub.description`: the line a phone's settings index opens with. -->
-    <string name="settings_hub_description">选择一个分类，按你的工作方式调整 HAPI。</string>
+    <string name="settings_hub_description">选择一个分类，按你的工作方式调整 Berry Bot。</string>
     <string name="settings_category_general">通用</string>
     <string name="settings_category_general_summary">外观、语言与 Hub 设置</string>
     <string name="settings_category_display">显示</string>
@@ -308,7 +308,7 @@
     <string name="settings_about_backup_description">在 Web 和 Android 之间迁移设备设置。导入会替换已支持的设置。</string>
     <string name="settings_about_backup_export">导出</string>
     <string name="settings_about_backup_import">导入</string>
-    <string name="settings_about_backup_import_error">此文件不是 HAPI 设置导出文件。</string>
+    <string name="settings_about_backup_import_error">此文件不是 Berry Bot 设置导出文件。</string>
     <string name="settings_about_backup_export_error">保存设置备份失败。</string>
     <string name="settings_about_backup_imported">已导入设置。</string>
     <string name="settings_app_version">应用版本</string>
@@ -596,7 +596,7 @@
     <string name="channel_ready">代理就绪</string>
     <string name="channel_ready_desc">智能体已完成并正在等待输入</string>
     <string name="channel_other">其他通知</string>
-    <string name="channel_other_desc">来自 HAPI 的其他更新</string>
+    <string name="channel_other_desc">来自 Berry Bot 的其他更新</string>
     <string name="channel_app_badge">未读会话</string>
     <string name="channel_app_badge_desc">用于应用图标角标的静默通知</string>
     <plurals name="app_badge_unread_sessions">
@@ -1108,7 +1108,7 @@
     <string name="chat_history_rewind_confirm_description">将此会话回退到此处？之后的对话历史将永久移除。文件不会被修改。</string>
     <string name="chat_history_rewind_pending">回退中…</string>
     <string name="chat_history_rewind_fallback_title">暂时无法回退</string>
-    <string name="chat_history_rewind_fallback_description">由于 Codex 原生对话边界存在歧义，HAPI 没有修改当前会话。\n是否改为在此处创建新会话？当前会话不会被修改。</string>
+    <string name="chat_history_rewind_fallback_description">由于 Codex 原生对话边界存在歧义，Berry Bot 没有修改当前会话。\n是否改为在此处创建新会话？当前会话不会被修改。</string>
     <string name="chat_history_rewind_fallback_fork">在此处分叉</string>
     <string name="chat_history_rewind_fallback_pending">分叉中…</string>
     <string name="fork_preview_title">从这里开始一个新会话</string>
@@ -1178,7 +1178,7 @@
     <string name="session_summary_status_stalled">已停滞</string>
     <string name="chat_sync_no_new">已是最新内容</string>
     <string name="chat_sync_failed">同步失败</string>
-    <string name="chat_sync_pi_diverged">本地 Pi 记录与 HAPI 历史出现分叉</string>
+    <string name="chat_sync_pi_diverged">本地 Pi 记录与 Berry Bot 历史出现分叉</string>
     <string name="chat_sync_pi_active">同步前请先停止当前活跃会话</string>
     <string name="chat_open_trace_menu">打开耗时追踪</string>
     <string name="chat_open_trace_title">会话打开耗时追踪</string>
@@ -1646,7 +1646,7 @@
     <string name="pairing_error_token_rejected">Hub 拒绝了此访问令牌。Hub 轮换 CLI_API_TOKEN 后令牌会变化 — 请重新获取二维码或令牌后再试。</string>
     <string name="pairing_error_hub_gone">该 hub 已不在配对列表中。请在下方重新配对。</string>
     <string name="pairing_error_unreachable">无法连接 %1$s。请检查地址和网络，并确认 hub 正在运行。</string>
-    <string name="pairing_error_not_a_hub">%1$s 有响应，但看起来不是 HAPI hub。请核对地址（应为 hub 自身的地址，而非网页应用的地址）。</string>
+    <string name="pairing_error_not_a_hub">%1$s 有响应，但看起来不是 Berry Bot hub。请核对地址（应为 hub 自身的地址，而非网页应用的地址）。</string>
     <string name="pairing_error_protocol_update_app">此 hub 使用协议 v%1$d，而应用支持 v%2$d。请更新应用后重试。</string>
     <string name="pairing_error_protocol_update_hub">此 hub 使用协议 v%1$d，而应用支持 v%2$d。请更新 hub 后重试。</string>
     <string name="pairing_error_auth_failed">配对失败（HTTP %1$d）。请稍后重试。</string>
@@ -1670,7 +1670,7 @@
     <string name="new_session_error_directory_outside_workspace_roots">目录必须位于此机器配置的某个工作区根目录内。</string>
     <string name="directory_browser_error">浏览目录失败</string>
     <string name="new_session_error_agent_availability">无法检查已安装的 Agent。</string>
-    <string name="new_session_error_runner_upgrade_required">创建会话前，请升级并重启此机器上的 HAPI runner。</string>
+    <string name="new_session_error_runner_upgrade_required">创建会话前，请升级并重启此机器上的 Berry Bot runner。</string>
     <string name="new_session_error_no_available_agents">此机器上没有安装受支持的 Agent。</string>
     <string name="new_session_error_selected_agent_unavailable">所选 Agent 在此机器上已不可用，请刷新后选择其他 Agent。</string>
     <string name="chat_scroll_to_bottom">跳到底部</string>
@@ -1739,7 +1739,7 @@
     <string name="chat_share_turn_minutes_ago">%1$dm 前</string>
     <string name="chat_share_turn_hours_ago">%1$d小时前</string>
     <string name="chat_share_turn_days_ago">%1$d天前</string>
-    <string name="chat_share_turn_footer">Generated by HAPI</string>
+    <string name="chat_share_turn_footer">Generated by Berry Bot</string>
     <string name="chat_copy_full_content">复制完整内容</string>
     <string name="chat_showing_parts">已显示 %1$d / %2$d 部分</string>
     <string name="chat_load_more_content">加载更多内容</string>
@@ -1865,7 +1865,7 @@
     <string name="chat_cursor_migration_title">正在升级 Cursor 会话</string>
     <string name="chat_cursor_migration_body">正在将此旧版会话切换到更安全的 ACP 协议。历史较长的会话需要 15-20 秒；对话会自动恢复，已输入但未发送的草稿不会丢失。</string>
     <string name="chat_cursor_migration_ambiguous_title">Cursor 会话升级需要人工处理</string>
-    <string name="chat_cursor_migration_ambiguous_body">此会话在磁盘上的多个工作区下存在，或本地存储大小与已同步的历史记录不匹配，因此 HAPI 拒绝自动迁移。请在 hub 日志中搜索 "[migrator] ambiguous legacy store" 或 "[migrator] size sanity check refused" 获取候选列表，删除 ~/.cursor/chats/ 下的陈旧目录后，再重新打开此会话。</string>
+    <string name="chat_cursor_migration_ambiguous_body">此会话在磁盘上的多个工作区下存在，或本地存储大小与已同步的历史记录不匹配，因此 Berry Bot 拒绝自动迁移。请在 hub 日志中搜索 "[migrator] ambiguous legacy store" 或 "[migrator] size sanity check refused" 获取候选列表，删除 ~/.cursor/chats/ 下的陈旧目录后，再重新打开此会话。</string>
 
     <!-- Codex session import -->
     <string name="codex_sync_cancel">取消</string>
@@ -1923,7 +1923,7 @@
     <string name="pi_import_inline_choose">选择历史</string>
     <string name="pi_import_dialog_title">导入 Pi sessions</string>
     <string name="pi_import_dialog_description">选择本机 Pi 历史。单选会立即继续，多选会批量导入到会话列表。</string>
-    <string name="pi_import_dialog_concurrent_warning">多个进程可以同时打开同一个 Pi session，但不要从未刷新的副本交替写入。继续在 HAPI 中操作前，请重新加载或关闭其他 Pi 进程，避免产生意外分支。</string>
+    <string name="pi_import_dialog_concurrent_warning">多个进程可以同时打开同一个 Pi session，但不要从未刷新的副本交替写入。继续在 Berry Bot 中操作前，请重新加载或关闭其他 Pi 进程，避免产生意外分支。</string>
     <string name="pi_import_selected_count_one">已选择 1 个</string>
     <string name="pi_import_selected_count_many">已选择 %1$d 个</string>
     <string name="pi_import_select_all">全部选择</string>
@@ -1946,7 +1946,7 @@
     <string name="pi_import_error_diverged">本机 Pi 分支在上次导入后发生变化，请先检查会话再继续。</string>
     <string name="pi_import_error_active">请先停止正在运行的 Hapi Pi session，再导入新增的原生历史。</string>
     <!-- Incoming Android shares. -->
-    <string name="share_title">分享到 HAPI</string>
+    <string name="share_title">分享到 Berry Bot</string>
     <string name="share_choose_session">选择会话</string>
     <string name="share_search_hint">搜索会话</string>
     <string name="share_copying">正在准备分享文件…</string>
@@ -1986,7 +1986,7 @@
     <string name="connection_reason_auth_refresh">登录刷新失败</string>
     <string name="connection_auth_refresh_failed">登录状态刷新失败，聊天更新可能延迟，正在自动重试。</string>
     <string name="runner_skew_summary_title">%1$d 个运行器版本过旧</string>
-    <string name="runner_skew_summary_body">请在下列每台主机上升级 HAPI CLI 并重启运行器。可最小化或暂隐本横幅以操作下方会话。</string>
+    <string name="runner_skew_summary_body">请在下列每台主机上升级 Berry Bot CLI 并重启运行器。可最小化或暂隐本横幅以操作下方会话。</string>
     <string name="runner_skew_minimized">%1$d 个过旧运行器：%2$s — 点按展开</string>
     <string name="runner_skew_minimize">最小化</string>
     <string name="runner_skew_dismiss_temp">暂隐 1 小时</string>
@@ -2053,7 +2053,7 @@
     <string name="sessions_search_clear">清除搜索</string>
     <string name="sessions_time_filter_label">按更新日期筛选会话</string>
     <!-- Passkeys: sign-in errors + Settings → Passkeys -->
-    <string name="passkey_error_no_credential">此设备上没有 HAPI 通行密钥。</string>
+    <string name="passkey_error_no_credential">此设备上没有 Berry Bot 通行密钥。</string>
     <string name="passkey_error_unavailable">此设备无法使用通行密钥。请确认已设置密码管理器（例如 Google 密码管理工具）。</string>
     <string name="passkey_error_rp_mismatch">Hub 请求的是 %1$s 的通行密钥，但本应用仅使用 %2$s。请更新 hub 后重试。</string>
     <string name="passkey_error_revoked">由于 hub 的访问令牌已更改，此通行密钥已失效。请使用新的访问令牌配对并添加新的通行密钥。</string>
@@ -2093,7 +2093,7 @@
     <string name="claude_import_inline_choose">选择历史</string>
     <string name="claude_import_dialog_title">导入 Claude sessions</string>
     <string name="claude_import_dialog_description">选择本机 Claude 历史。单选会立即继续，多选会批量导入到会话列表。</string>
-    <string name="claude_import_dialog_concurrent_warning">多个进程可以同时打开同一个 Claude session，但不要从未刷新的副本交替写入。继续在 HAPI 中操作前，请重新加载或关闭其他 Claude 进程，避免产生意外分支。</string>
+    <string name="claude_import_dialog_concurrent_warning">多个进程可以同时打开同一个 Claude session，但不要从未刷新的副本交替写入。继续在 Berry Bot 中操作前，请重新加载或关闭其他 Claude 进程，避免产生意外分支。</string>
     <string name="claude_import_loading">正在扫描 Claude sessions…</string>
     <string name="claude_import_empty">没有找到可导入的 Claude session。</string>
     <string name="claude_import_selected_count">已选择 %1$d 个</string>
@@ -2110,7 +2110,7 @@
     <string name="claude_import_failed_body">导入 Claude 历史失败。</string>
     <string name="claude_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="claude_import_error_diverged">本机 Claude 记录在上次导入后发生变化，请先检查会话再继续。</string>
-    <string name="claude_import_error_already_imported">该 Claude session 已导入 HAPI，没有可新增的消息。</string>
+    <string name="claude_import_error_already_imported">该 Claude session 已导入 Berry Bot，没有可新增的消息。</string>
     <string name="claude_import_error_active">请先停止正在运行的 Hapi Claude session，再导入新增的原生历史。</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
@@ -2120,7 +2120,7 @@
     <string name="cursor_import_inline_choose">选择历史</string>
     <string name="cursor_import_dialog_title">导入 Cursor sessions</string>
     <string name="cursor_import_dialog_description">选择本机 Cursor 会话。单选会立即继续，多选会批量导入到会话列表。旧版会话会在校验后迁移到 ACP。</string>
-    <string name="cursor_import_dialog_concurrent_warning">继续在 HAPI 中操作前，请关闭或重新加载其他已打开同一 Cursor 会话的进程，避免 ACP 存储分叉。</string>
+    <string name="cursor_import_dialog_concurrent_warning">继续在 Berry Bot 中操作前，请关闭或重新加载其他已打开同一 Cursor 会话的进程，避免 ACP 存储分叉。</string>
     <string name="cursor_import_loading">正在扫描 Cursor sessions…</string>
     <string name="cursor_import_empty">没有找到可导入的 Cursor session。</string>
     <string name="cursor_import_selected_count">已选择 %1$d 个</string>
@@ -2137,7 +2137,7 @@
     <string name="cursor_import_failed_body">导入 Cursor 历史失败。</string>
     <string name="cursor_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="cursor_import_error_agent_binary_not_found">该机器上未找到 Cursor agent 可执行文件。</string>
-    <string name="cursor_import_error_already_imported">该 Cursor session 已导入 HAPI。</string>
+    <string name="cursor_import_error_already_imported">该 Cursor session 已导入 Berry Bot。</string>
     <string name="cursor_import_error_ambiguous_legacy_store">多个旧版 Cursor 存储匹配此 ID，请指定工作目录后重试。</string>
     <string name="cursor_import_error_corrupted_store">Cursor 存储似乎已损坏，未导入。</string>
     <string name="cursor_import_error_missing_on_disk_store">运行器上找不到该 Cursor 会话的存储。</string>
@@ -2152,7 +2152,7 @@
     <string name="opencode_import_inline_choose">选择历史</string>
     <string name="opencode_import_dialog_title">导入 OpenCode sessions</string>
     <string name="opencode_import_dialog_description">选择本机 OpenCode 历史。单选会立即继续，多选会批量导入到会话列表。</string>
-    <string name="opencode_import_dialog_concurrent_warning">多个进程可以同时打开同一个 OpenCode session，但不要从未刷新的副本交替写入。继续在 HAPI 中操作前，请重新加载或关闭其他 OpenCode 进程，避免产生意外分支。</string>
+    <string name="opencode_import_dialog_concurrent_warning">多个进程可以同时打开同一个 OpenCode session，但不要从未刷新的副本交替写入。继续在 Berry Bot 中操作前，请重新加载或关闭其他 OpenCode 进程，避免产生意外分支。</string>
     <string name="opencode_import_loading">正在扫描 OpenCode sessions…</string>
     <string name="opencode_import_empty">没有找到可导入的 OpenCode session。</string>
     <string name="opencode_import_selected_count">已选择 %1$d 个</string>
@@ -2169,7 +2169,7 @@
     <string name="opencode_import_failed_body">导入 OpenCode 历史失败。</string>
     <string name="opencode_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="opencode_import_error_diverged">本机 OpenCode 分支在上次导入后发生变化，请先检查会话再继续。</string>
-    <string name="opencode_import_error_already_imported">该 OpenCode session 已导入 HAPI，没有可新增的消息。</string>
+    <string name="opencode_import_error_already_imported">该 OpenCode session 已导入 Berry Bot，没有可新增的消息。</string>
     <string name="opencode_import_error_active">请先停止正在运行的 Hapi OpenCode session，再导入新增的原生历史。</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
@@ -2195,7 +2195,7 @@
     <string name="dsh_import_failed_body">导入 DSH 历史失败。</string>
     <string name="dsh_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="dsh_import_error_diverged">该 DSH 会话在上次导入后发生了变化，请先检查会话再继续。</string>
-    <string name="dsh_import_error_already_imported">该 DSH session 已导入 HAPI，没有可新增的消息。</string>
+    <string name="dsh_import_error_already_imported">该 DSH session 已导入 Berry Bot，没有可新增的消息。</string>
     <string name="dsh_import_error_active">请先停止正在运行的 Hapi DSH session，再导入新增的原生历史。</string>
     <string name="dsh_import_error_too_large">该 DSH 会话太大，无法一次导入（%1$s）。</string>
     <string name="dsh_import_error_unreadable">无法读取该 DSH 会话的日志（%1$s）。</string>
@@ -2209,7 +2209,7 @@
     <string name="browse_no_root_title">未启用 workspace 浏览</string>
     <string name="browse_no_root_hint">浏览功能是可选的。带一个或多个 --workspace-root 参数重启 runner，即可启用文件树浏览和受限的会话启动。</string>
     <string name="browse_no_root_footer">你仍然可以在「新建会话」页面直接创建会话。</string>
-    <string name="browse_no_machines_connected">没有已连接的 CLI。在某台机器上运行 `hapi runner start --workspace-root /path/a --workspace-root /path/b` 来开始。</string>
+    <string name="browse_no_machines_connected">没有已连接的 CLI。在某台机器上运行 `~ start --workspace-root /path/a --workspace-root /path/b` 来开始。</string>
 
     <!-- The files page (batch 49; web `files.*`, `file.*`, `sessions.search.clear`, `session.view.returnToChat`). -->
     <string name="files_error_git_status_detail">Git 状态不可用：%1\$s</string>

@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "app.hapi.data"
+    namespace = "app.berry.data"
     compileSdk = 36
 
     defaultConfig {

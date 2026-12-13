@@ -12,5 +12,5 @@
     <!-- 折叠块标题：随应用发布的平台规则 -->
     <string name="settings_voice_fixtures_title">平台规则（只读）</string>
     <!-- 展开后的说明：这些规则从哪来，以及此处不可编辑 -->
-    <string name="settings_voice_fixtures_hint">随应用发布：工具、路由、语音输出规则。升级 HAPI 时更新，此处不可编辑。</string>
+    <string name="settings_voice_fixtures_hint">随应用发布：工具、路由、语音输出规则。升级 Berry Bot 时更新，此处不可编辑。</string>
 </resources>

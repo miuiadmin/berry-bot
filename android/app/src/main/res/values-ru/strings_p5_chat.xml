@@ -7,7 +7,7 @@
 -->
 <resources>
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
-    <string name="runner_skew_restart_needs_newer_binary">Перезапуск поможет только после установки более новой версии HAPI CLI на этом хосте. Он не скачивает пакеты.</string>
+    <string name="runner_skew_restart_needs_newer_binary">Перезапуск поможет только после установки более новой версии Berry Bot CLI на этом хосте. Он не скачивает пакеты.</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
     <string name="runner_skew_restart_needs_supervisor">Перезапуск работает только когда раннер под наблюдением (HAPI_RUNNER_SUPERVISED=1 / systemd). Остановка без наблюдателя оставит хост офлайн.</string>
     <!-- dialog.uri.description -->
@@ -29,7 +29,7 @@
     <!-- session.modelError.banner.recoveredTitle -->
     <string name="model_error_banner_recovered_title">СБОЙ УСТРАНЁН — работа продолжилась после ошибки %1$s</string>
     <!-- session.modelError.banner.recoveredBody -->
-    <string name="model_error_banner_recovered_body">HAPI восстановил работу и повторно отправил ваше последнее сообщение. Скройте уведомление, когда оно больше не нужно.</string>
+    <string name="model_error_banner_recovered_body">Berry Bot восстановил работу и повторно отправил ваше последнее сообщение. Скройте уведомление, когда оно больше не нужно.</string>
     <!-- session.modelError.banner.bridgeFailedTitle -->
     <string name="model_error_banner_bridge_failed_title">ВОССТАНОВЛЕНИЕ НЕ УДАЛОСЬ — %1$s</string>
     <!-- session.modelError.banner.bridgeFailedBody -->

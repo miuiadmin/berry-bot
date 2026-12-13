@@ -11,7 +11,7 @@ how upstream syncs in, what stays fork-only, and which fixes are worth a pull re
 
 Two consequences for any task in this repo:
 
-- **`android/` is ours, not upstream's.** It is the Berry-HAPI client (`com.berry.hapi`) and follows
+- **`android/` is ours, not upstream's.** It is the Berry Bot client (`com.berry.bot`) and follows
   [android/docs/BERRY_DESIGN_SPEC.md](android/docs/BERRY_DESIGN_SPEC.md). Never re-import upstream's
   `run.hapi.companion` client over it, and resolve upstream sync conflicts in `android/` with our side.
 - **Berry Design is fork-only.** Do not propose it upstream and do not let a sync quietly delete it.

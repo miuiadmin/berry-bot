@@ -14,7 +14,7 @@
     <!-- settings.voice.advanced.customizedBadge -->
     <string name="settings_voice_customized_badge">изменено</string>
     <!-- settings.voice.identity.hint -->
-    <string name="settings_voice_identity_layer_hint">Кто такой голосовой ассистент. HAPI — это приложение; здесь можно переименовать или ребрендировать персону (например, «надзиратель»). Ограничения провайдера всегда применяются отдельно.</string>
+    <string name="settings_voice_identity_layer_hint">Кто такой голосовой ассистент. Berry Bot — это приложение; здесь можно переименовать или ребрендировать персону (например, «надзиратель»). Ограничения провайдера всегда применяются отдельно.</string>
     <!-- settings.voice.identity.reset -->
     <string name="settings_voice_identity_reset">Сбросить идентичность</string>
     <!-- settings.voice.identity.default -->

@@ -2,7 +2,7 @@
 <!-- P6k сопряжение с компаньоном: карточка на странице «Общие» (web `settings.companion.*`). -->
 <resources>
     <string name="settings_companion_title">Компаньон</string>
-    <string name="settings_companion_description">Отсканируйте в приложении-компаньоне HAPI на Android (телефон или Wear OS), чтобы привязать этот хаб. Код сопряжения — это ваш токен доступа; относитесь к нему как к паролю.</string>
+    <string name="settings_companion_description">Отсканируйте в приложении-компаньоне Berry Bot на Android (телефон или Wear OS), чтобы привязать этот хаб. Код сопряжения — это ваш токен доступа; относитесь к нему как к паролю.</string>
     <string name="settings_companion_reveal">Показать QR сопряжения</string>
     <string name="settings_companion_qr_content_description">QR-код сопряжения компаньона</string>
     <string name="settings_companion_copy">Копировать ссылку</string>

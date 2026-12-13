@@ -43,7 +43,7 @@
     <!-- Paired hubs must use HTTPS. Keep the platform cleartext deny in
          addition to URL validation so future transports cannot regress it. -->
     <application
-        android:name=".HapiApp"
+        android:name=".BerryApp"
         android:allowBackup="true"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
@@ -53,7 +53,7 @@
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.HapiCompanion"
+        android:theme="@style/Theme.BerryBot"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -79,6 +79,12 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <!-- `berrybot` is what this build prints and what the hub now
+                     hands out; `hapicompanion` is still answered so codes printed
+                     before the rename keep working. -->
+                <data
+                    android:host="bind"
+                    android:scheme="berrybot" />
                 <data
                     android:host="bind"
                     android:scheme="hapicompanion" />
@@ -155,7 +161,7 @@
         <!-- FCM entry point (B-M4a). Data-only messages per the companion
              contract; inert when no Firebase config is present. -->
         <service
-            android:name=".fcm.HapiFirebaseMessagingService"
+            android:name=".fcm.BerryFirebaseMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

@@ -34,8 +34,8 @@ if (officialBuild) {
     require(clients?.any { client ->
         val info = (client as? Map<*, *>)?.get("client_info") as? Map<*, *>
         val android = info?.get("android_client_info") as? Map<*, *>
-        android?.get("package_name") == "com.berry.hapi"
-    } == true) { "Official Firebase configuration must include com.berry.hapi" }
+        android?.get("package_name") == "com.berry.bot"
+    } == true) { "Official Firebase configuration must include com.berry.bot" }
 }
 if (!localCandidate && googleServicesFile.exists()) {
     apply(plugin = "com.google.gms.google-services")
@@ -105,11 +105,11 @@ val chosenVersionCode = (hapiVersionCode ?: berryVersionCode)?.let { raw ->
 } ?: gitCommitCount ?: 1
 
 android {
-    namespace = "app.hapi.companion"
+    namespace = "app.berry.companion"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.berry.hapi"
+        applicationId = "com.berry.bot"
         minSdk = 26
         targetSdk = 36
         // Berry releases carry an epoch-second code, independent of the
