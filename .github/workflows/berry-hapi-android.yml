@@ -37,7 +37,7 @@ on:
             # and Swift ports were copied from, and both ports have tests that say
             # so by name. Listing two files let those changes open a gate-free PR.
             - 'shared/src/**'
-            - '.github/workflows/android.yml'
+            - '.github/workflows/berry-hapi-android.yml'
     pull_request:
         paths:
             - 'android/**'
@@ -48,9 +48,9 @@ on:
             # and Swift ports were copied from, and both ports have tests that say
             # so by name. Listing two files let those changes open a gate-free PR.
             - 'shared/src/**'
-            - '.github/workflows/android.yml'
+            - '.github/workflows/berry-hapi-android.yml'
     # On demand, so the gate can be shown to fire on `stack` without inventing a
-    # push: `gh workflow run android.yml --ref stack`. Also the way to re-run the
+    # push: `gh workflow run berry-hapi-android.yml --ref main`. Also the way to re-run the
     # instrumented audit after an emulator-image or toolchain change.
     workflow_dispatch:
 

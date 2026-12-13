@@ -146,7 +146,7 @@ jobs:
           path: stage/
 
   # Release-line only: this job signs with the fork upload keystore and exists to
-  # produce the release APK asset. A PR's Android gate is `android.yml` (unit
+  # produce the release APK asset. A PR's Android gate is `berry-hapi-android.yml` (unit
   # tests + `lintDebug` + the instrumented transcript audit), which needs no
   # secrets and already runs on a PR.
   android:

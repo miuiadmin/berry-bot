@@ -50,7 +50,7 @@ on:
             - 'shared/src/**'
             - '.github/workflows/ios.yml'
     # On demand, so the gate can be shown to fire on `stack` without inventing a
-    # push: `gh workflow run ios.yml --ref stack`. Also the way to re-run the
+    # push: `gh workflow run ios.yml --ref main`. Also the way to re-run the
     # audit after a hub-side or toolchain change with no diff to trigger it.
     workflow_dispatch:
 

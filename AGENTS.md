@@ -6,7 +6,7 @@ CLI wraps agents → hub (Socket.IO) → web/native clients (REST + SSE).
 ## This repository is a fork
 
 This is **Berry Bot**, a downstream fork of `tiann/hapi`; `origin` is `miuiadmin/berry-bot`, default
-branch `stack`, and `upstream` is `tiann/hapi`. [docs/UPSTREAM.md](docs/UPSTREAM.md) is the charter:
+branch `main`, and `upstream` is `tiann/hapi`. [docs/UPSTREAM.md](docs/UPSTREAM.md) is the charter:
 how upstream syncs in, what stays fork-only, and which fixes are worth a pull request upstream.
 
 Two consequences for any task in this repo:
