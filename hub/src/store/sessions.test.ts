@@ -1,0 +1,2020 @@
+import { describe, expect, it } from 'bun:test'
+import type { Database } from 'bun:sqlite'
+import { Store } from './index'
+import { randomUUID } from 'node:crypto'
+import { SessionIdentityConflictError } from './sessions'
+
+function makeStore(): Store {
+    return new Store(':memory:')
+}
+
+function getMetadata(store: Store, id: string): Record<string, unknown> | null {
+    const row = store.sessions.getSession(id)
+    return (row?.metadata ?? null) as Record<string, unknown> | null
+}
+
+describe('getOrCreateSession: active_at', () => {
+    it('persists a non-null active_at on insert (never NULL)', () => {
+        const store = makeStore()
+        const created = store.sessions.getOrCreateSession(
+            'active-at-write',
+            { path: '/tmp/project', host: 'localhost' },
+            null,
+            'default'
+        )
+
+        expect(typeof created.activeAt).toBe('number')
+        expect(created.activeAt).not.toBeNull()
+        expect(created.activeAt).toBe(created.createdAt)
+
+        const reloaded = store.sessions.getSession(created.id)
+        expect(reloaded?.activeAt).toBe(created.createdAt)
+        store.close()
+    })
+})
+
+describe('session pinning', () => {
+    it('persists project and global pin modes without changing session recency', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession('pin-test', {}, null, 'default')
+
+        expect(session.pinned).toBe(false)
+        expect(session.globalPinned).toBe(false)
+        expect(store.sessions.setSessionPinMode(session.id, 'project', 'default')).toBe(true)
+
+        const projectPinned = store.sessions.getSession(session.id)
+        expect(projectPinned?.pinned).toBe(true)
+        expect(projectPinned?.globalPinned).toBe(false)
+        expect(projectPinned?.updatedAt).toBe(session.updatedAt)
+
+        expect(store.sessions.setSessionPinMode(session.id, 'global', 'default')).toBe(true)
+        const globalPinned = store.sessions.getSession(session.id)
+        expect(globalPinned?.pinned).toBe(false)
+        expect(globalPinned?.globalPinned).toBe(true)
+
+        expect(store.sessions.setSessionPinMode(session.id, 'none', 'other')).toBe(false)
+        expect(store.sessions.getSession(session.id)?.globalPinned).toBe(true)
+        store.close()
+    })
+})
+
+describe('getOrCreateSession: requested identity', () => {
+    it('creates and idempotently reloads a client-requested id', () => {
+        const store = makeStore()
+        const requestedId = randomUUID()
+
+        const created = store.sessions.getOrCreateSession(
+            'lazy-session-tag',
+            { path: '/tmp/project' },
+            { controlledByUser: true },
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            requestedId
+        )
+        const reloaded = store.sessions.getOrCreateSession(
+            'lazy-session-tag',
+            { path: '/tmp/ignored' },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            requestedId
+        )
+
+        expect(created.id).toBe(requestedId)
+        expect(reloaded.id).toBe(requestedId)
+        expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(1)
+        store.close()
+    })
+
+    it('rejects a tag already bound to another requested id', () => {
+        const store = makeStore()
+        const firstId = randomUUID()
+        store.sessions.getOrCreateSession(
+            'conflicting-tag', {}, null, 'default', undefined, undefined, undefined, firstId
+        )
+
+        expect(() => store.sessions.getOrCreateSession(
+            'conflicting-tag', {}, null, 'default', undefined, undefined, undefined, randomUUID()
+        )).toThrow(SessionIdentityConflictError)
+        store.close()
+    })
+
+    it('rejects a requested id already bound to another tag', () => {
+        const store = makeStore()
+        const requestedId = randomUUID()
+        store.sessions.getOrCreateSession(
+            'first-tag', {}, null, 'default', undefined, undefined, undefined, requestedId
+        )
+
+        expect(() => store.sessions.getOrCreateSession(
+            'second-tag', {}, null, 'default', undefined, undefined, undefined, requestedId
+        )).toThrow(SessionIdentityConflictError)
+        store.close()
+    })
+
+    it('reproduces hub-prealloc vs CLI-tag conflict (machine-spawn stub, #1911)', () => {
+        // Hub preallocates with tag machine-spawn:<uuid>; CLI create used a random
+        // tag + the same id → 409. This documents the bug adopt must fix.
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'machine-1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+            },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )
+
+        expect(() => store.sessions.getOrCreateSession(
+            randomUUID(), // CLI bootstrap tag
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'machine-1',
+                startedBy: 'runner',
+                hostPid: 12345,
+            },
+            {},
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )).toThrow(SessionIdentityConflictError)
+        store.close()
+    })
+
+    it('adopts a machine-spawn preallocated stub and overwrites tag + metadata', () => {
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        const cliTag = randomUUID()
+        store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'machine-1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+            },
+            null,
+            'default',
+            'stub-model',
+            undefined,
+            undefined,
+            allocatedId
+        )
+
+        const adopted = store.sessions.adoptPreallocatedSession(
+            allocatedId,
+            cliTag,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'machine-1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+                hostPid: 4242,
+            },
+            { controlledByUser: false },
+            'default',
+            'claude-sonnet',
+            undefined,
+            undefined
+        )
+
+        expect(adopted.id).toBe(allocatedId)
+        expect(adopted.tag).toBe(cliTag)
+        expect(adopted.model).toBe('claude-sonnet')
+        const meta = adopted.metadata as { hostPid?: number }
+        expect(meta.hostPid).toBe(4242)
+        // Idempotent adopt with same tag returns the row
+        const again = store.sessions.adoptPreallocatedSession(
+            allocatedId,
+            cliTag,
+            { path: '/tmp/project', host: 'localhost', flavor: 'claude' },
+            {},
+            'default'
+        )
+        expect(again.id).toBe(allocatedId)
+        expect(again.tag).toBe(cliTag)
+        store.close()
+    })
+
+    it('keeps a name the hub pinned on the stub before anything ran under it', () => {
+        const store = makeStore()
+        const id = randomUUID()
+        store.sessions.getOrCreateSession(
+            `machine-spawn:${id}`,
+            { path: '/tmp/bots/ops', host: 'localhost', flavor: 'claude', machineId: 'machine-1', startedBy: 'runner', startedFromRunner: true },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            id
+        )
+        // What SessionCache.renameSession writes for a bot's home chat when the bot is created.
+        const stub = store.sessions.getSession(id)
+        store.sessions.updateSessionMetadata(
+            id,
+            { ...(stub?.metadata as Record<string, unknown>), name: 'Ops', nameLocked: true },
+            stub?.metadataVersion ?? 0,
+            'default',
+            { touchUpdatedAt: false, allowTitleUpdate: true }
+        )
+
+        // The CLI's create-time snapshot has no name of its own.
+        const adopted = store.sessions.adoptPreallocatedSession(
+            id,
+            `cli-${id}`,
+            { path: '/tmp/bots/ops', host: 'localhost', flavor: 'claude', machineId: 'machine-1', startedBy: 'runner', startedFromRunner: true, hostPid: 4242 },
+            { controlledByUser: false },
+            'default'
+        )
+        expect(adopted.metadata).toMatchObject({ name: 'Ops', nameLocked: true, hostPid: 4242 })
+
+        // A stub nobody named is not given one.
+        const plain = randomUUID()
+        store.sessions.getOrCreateSession(
+            `machine-spawn:${plain}`,
+            { path: '/tmp/project', host: 'localhost', flavor: 'claude', machineId: 'machine-1', startedBy: 'runner', startedFromRunner: true },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            plain
+        )
+        const adoptedPlain = store.sessions.adoptPreallocatedSession(
+            plain,
+            `cli-${plain}`,
+            { path: '/tmp/project', host: 'localhost', flavor: 'claude', startedBy: 'runner' },
+            {},
+            'default'
+        )
+        expect(adoptedPlain.metadata).not.toHaveProperty('name')
+        expect(adoptedPlain.metadata).not.toHaveProperty('nameLocked')
+        store.close()
+    })
+
+    it('rejects adopt when the row is not a preallocated stub', () => {
+        const store = makeStore()
+        const id = randomUUID()
+        store.sessions.getOrCreateSession(
+            'live-terminal-tag',
+            { path: '/tmp', startedBy: 'terminal' },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            id
+        )
+
+        expect(() => store.sessions.adoptPreallocatedSession(
+            id,
+            randomUUID(),
+            { path: '/tmp', startedBy: 'runner' },
+            {},
+            'default'
+        )).toThrow(/not a preallocated stub|not adoptable/i)
+        store.close()
+    })
+
+    it('releases machine-spawn stub tag on metadata update (reopen-flavor path)', () => {
+        // codex/cursor/pi/… use --existing-session-id → bootstrapExistingSession
+        // → updateMetadata, never adopt. Stub tag must not stick forever.
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        const created = store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'cursor',
+                machineId: 'm1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+            },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )
+        expect(created.tag).toBe(`machine-spawn:${allocatedId}`)
+
+        const updated = store.sessions.updateSessionMetadata(
+            allocatedId,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'cursor',
+                machineId: 'm1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+                hostPid: 999,
+            },
+            created.metadataVersion,
+            'default'
+        )
+        expect(updated.result).toBe('success')
+        const row = store.sessions.getSession(allocatedId)
+        expect(row?.tag).not.toMatch(/^machine-spawn:/)
+        expect((row?.metadata as { hostPid?: number } | null)?.hostPid).toBe(999)
+
+        // Live row must no longer be adoptable.
+        expect(() => store.sessions.adoptPreallocatedSession(
+            allocatedId,
+            randomUUID(),
+            { path: '/tmp', flavor: 'cursor' },
+            {},
+            'default'
+        )).toThrow(/not a preallocated stub|not adoptable/i)
+        store.close()
+    })
+
+    it('preserves machine-spawn stub tag when preservePreallocation is set', () => {
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        const created = store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'm1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+            },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )
+        expect(created.tag).toBe(`machine-spawn:${allocatedId}`)
+
+        const updated = store.sessions.updateSessionMetadata(
+            allocatedId,
+            {
+                ...(created.metadata as object),
+                externalRefs: [{
+                    kind: 'github_pr',
+                    repo: 'tiann/hapi',
+                    number: 1163,
+                    url: 'https://github.com/tiann/hapi/pull/1163',
+                    role: 'primary',
+                    source: 'user',
+                    linkedAt: 1,
+                }],
+            },
+            created.metadataVersion,
+            'default',
+            { touchUpdatedAt: false, preservePreallocation: true }
+        )
+        expect(updated.result).toBe('success')
+        const row = store.sessions.getSession(allocatedId)
+        expect(row?.tag).toBe(`machine-spawn:${allocatedId}`)
+
+        const cliTag = randomUUID()
+        const adopted = store.sessions.adoptPreallocatedSession(
+            allocatedId,
+            cliTag,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                machineId: 'm1',
+                startedBy: 'runner',
+                startedFromRunner: true,
+                hostPid: 4242,
+            },
+            { controlledByUser: false },
+            'default'
+        )
+        expect(adopted.tag).toBe(cliTag)
+        store.close()
+    })
+
+    it('rejects adopt of an archived preallocated stub', () => {
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                startedBy: 'runner',
+                startedFromRunner: true,
+                lifecycleState: 'archived',
+                archivedBy: 'hub',
+                archiveReason: 'user archived while booting',
+            },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )
+
+        expect(() => store.sessions.adoptPreallocatedSession(
+            allocatedId,
+            randomUUID(),
+            { path: '/tmp/project', host: 'localhost', flavor: 'claude' },
+            {},
+            'default'
+        )).toThrow(/archived|not adoptable/i)
+        const row = store.sessions.getSession(allocatedId)
+        expect(row?.tag).toBe(`machine-spawn:${allocatedId}`)
+        expect((row?.metadata as { lifecycleState?: string } | null)?.lifecycleState).toBe('archived')
+        store.close()
+    })
+})
+
+describe('updateSessionMetadata: refuse un-archive (#1911 M1)', () => {
+    it('merge-preserves hub archive on unauthorized running write (success, not mismatch)', () => {
+        const store = makeStore()
+        const allocatedId = randomUUID()
+        const session = store.sessions.getOrCreateSession(
+            `machine-spawn:${allocatedId}`,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'archived',
+                archivedBy: 'hub',
+                archiveReason: 'KillSession miss',
+                startedBy: 'runner',
+                startedFromRunner: true,
+            },
+            null,
+            'default',
+            undefined,
+            undefined,
+            undefined,
+            allocatedId
+        )
+
+        const preserved = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'running',
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(preserved.result).toBe('success')
+        if (preserved.result !== 'success') throw new Error('expected success')
+        expect((preserved.value as { lifecycleState?: string; archivedBy?: string } | null)?.lifecycleState)
+            .toBe('archived')
+        expect((preserved.value as { archivedBy?: string } | null)?.archivedBy).toBe('hub')
+        expect(getMetadata(store, session.id)?.lifecycleState).toBe('archived')
+        expect(getMetadata(store, session.id)?.archivedBy).toBe('hub')
+        // Tag may already be released by archive-via-metadata; assert archive held.
+        expect(store.sessions.getSession(session.id)?.tag).toBe(`machine-spawn:${allocatedId}`)
+
+        const allowed = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleStateSince: Date.now(),
+            },
+            // version advanced by preserve write
+            (preserved.version),
+            'default',
+            { allowUnarchive: true }
+        )
+        expect(allowed.result).toBe('success')
+        expect(getMetadata(store, session.id)?.lifecycleState).toBeUndefined()
+        store.close()
+    })
+
+    it('does not preserve CLI self-archive (archivedBy=cli) when writing running', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cli-self-archive',
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'clean exit',
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'running',
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.lifecycleState).toBe('running')
+        store.close()
+    })
+
+    it('still allows non-lifecycle updates while hub-archived', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'archived-keep-fields',
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'archived',
+                archivedBy: 'hub',
+                archiveReason: 'inactivity',
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'localhost',
+                flavor: 'claude',
+                lifecycleState: 'archived',
+                archivedBy: 'hub',
+                archiveReason: 'inactivity',
+                hostPid: 4242,
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.lifecycleState).toBe('archived')
+        expect(getMetadata(store, session.id)?.hostPid).toBe(4242)
+        store.close()
+    })
+})
+
+describe('updateSessionMetadata: protocol resume token preservation', () => {
+    it('preserves externalRefs when a sparse replacement omits them', () => {
+        const store = makeStore()
+        const externalRefs = [{
+            kind: 'github_pr',
+            repo: 'tiann/hapi',
+            number: 1160,
+            url: 'https://github.com/tiann/hapi/pull/1160',
+            role: 'primary'
+        }]
+        const session = store.sessions.getOrCreateSession(
+            'external-refs-preserve',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                externalRefs
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                lifecycleState: 'running'
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.externalRefs).toEqual(externalRefs)
+        store.close()
+    })
+
+    it('lets an explicit externalRefs write win, including clearing with []', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'external-refs-explicit',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                externalRefs: [{
+                    kind: 'github_pr',
+                    repo: 'tiann/hapi',
+                    number: 1160,
+                    url: 'https://github.com/tiann/hapi/pull/1160',
+                    role: 'primary'
+                }]
+            },
+            null,
+            'default'
+        )
+
+        const replacement = [{
+            kind: 'github_pr',
+            repo: 'owner/other',
+            number: 42,
+            url: 'https://github.com/owner/other/pull/42',
+            role: 'secondary'
+        }]
+        let version = session.metadataVersion
+        let result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                externalRefs: replacement
+            },
+            version,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        if (result.result === 'success') version = result.version
+        expect(getMetadata(store, session.id)?.externalRefs).toEqual(replacement)
+
+        result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                externalRefs: []
+            },
+            version,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.externalRefs).toEqual([])
+        store.close()
+    })
+
+    it.each(['Fork: Source title', 'Branch: Source title'])('preserves a generated %s summary across sparse child startup metadata', (text) => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            `generated-summary-preserve:${text}`,
+            { path: '/tmp/project', host: 'example', summary: { text, updatedAt: 1234 } },
+            null,
+            'default'
+        )
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', lifecycleState: 'running' },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.summary).toEqual({ text, updatedAt: 1234 })
+        store.close()
+    })
+
+    it('does not globally preserve ordinary summaries across sparse metadata updates', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'ordinary-summary-replace',
+            { path: '/tmp/project', host: 'example', summary: { text: 'Generated title', updatedAt: 1234 } },
+            null,
+            'default'
+        )
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', lifecycleState: 'running' },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.summary).toBeUndefined()
+        store.close()
+    })
+
+    it('preserves the automatic title attempt marker across sparse metadata updates', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'auto-title-marker',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                titleSuggestionAutoAttemptedAt: 1234,
+                titleSuggestionTurn: { first: true, completed: false }
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', lifecycleState: 'archived' },
+            session.metadataVersion,
+            'default'
+        )
+
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, session.id)?.titleSuggestionAutoAttemptedAt).toBe(1234)
+        expect(getMetadata(store, session.id)?.titleSuggestionTurn).toEqual({ first: true, completed: false })
+        store.close()
+    })
+
+    it('preserves cursorSessionId when archive payload omits it (Cursor crash-archive)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-archive-cursor-id',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'cursor-thread-abc',
+                cursorSessionProtocol: 'stream-json',
+                lifecycleState: 'running'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                lifecycleState: 'archived',
+                lifecycleStateSince: 2,
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata).not.toBeNull()
+        expect(metadata?.cursorSessionId).toBe('cursor-thread-abc')
+        expect(metadata?.cursorSessionProtocol).toBe('stream-json')
+        expect(metadata?.lifecycleState).toBe('archived')
+        expect(metadata?.archiveReason).toBe('Session crashed')
+        expect(metadata?.archivedBy).toBe('cli')
+    })
+
+    it('preserves codexSessionId when archive payload omits it (Codex generic flavor)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'codex-archive',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'codex',
+                codexSessionId: 'codex-thread-1',
+                lifecycleState: 'running'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'codex',
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'User terminated'
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.codexSessionId).toBe('codex-thread-1')
+    })
+
+    it.each([
+        ['claudeSessionId', 'claude-thread-x'],
+        ['codexSessionId', 'codex-thread-x'],
+        ['geminiSessionId', 'gemini-thread-x'],
+        ['opencodeSessionId', 'opencode-thread-x'],
+        ['grokSessionId', 'grok-thread-x'],
+        ['cursorSessionId', 'cursor-thread-x'],
+        ['kimiSessionId', 'kimi-thread-x'],
+        ['copilotSessionId', 'copilot-thread-x'],
+        ['piSessionId', 'pi-thread-x'],
+        ['dshSessionId', 'dsh-thread-x'],
+        ['hermesSessionId', 'hermes-session-x'],
+        ['berrySessionId', 'berry-session-x'],
+        ['zcodeSessionId', 'zcode-session-x']
+    ])('preserves %s across an archive metadata replacement', (field, value) => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            `archive-${field}`,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                [field]: value
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                lifecycleState: 'archived',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+        expect(result.result).toBe('success')
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.[field]).toBe(value)
+    })
+
+    it('preserves agySessionId across a sparse metadata write and clears it on explicit null', () => {
+        const store = makeStore()
+        const agyId = '7f3c1e9a-2b4d-4c6e-8a1f-5d9b0e3c7a21'
+        const session = store.sessions.getOrCreateSession(
+            'agy-carry-forward',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'agy',
+                agySessionId: agyId
+            },
+            null,
+            'default'
+        )
+
+        const sparse = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example' },
+            session.metadataVersion,
+            'default'
+        )
+        expect(sparse.result).toBe('success')
+        const afterSparse = getMetadata(store, session.id)
+        expect(afterSparse?.agySessionId).toBe(agyId)
+        expect(afterSparse?.flavor).toBe('agy')
+
+        const refreshed = store.sessions.getSession(session.id)
+        const cleared = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', agySessionId: null },
+            refreshed?.metadataVersion ?? session.metadataVersion + 1,
+            'default'
+        )
+        expect(cleared.result).toBe('success')
+        const afterClear = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect('agySessionId' in (afterClear ?? {})).toBe(false)
+    })
+
+    it('preserves cursorSessionProtocol independently of cursorSessionId', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-protocol-only',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionProtocol: 'acp'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example' },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.cursorSessionProtocol).toBe('acp')
+    })
+
+    it('lets the next write override a flavor session id when it explicitly sets a different value', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-overwrite',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'old-thread'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'new-thread'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.cursorSessionId).toBe('new-thread')
+    })
+
+    it('does not invent fields when the prior row had no resume token', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'no-prior-token',
+            { path: '/tmp/project', host: 'example' },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                lifecycleState: 'archived',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata).not.toBeNull()
+        expect('cursorSessionId' in (metadata as Record<string, unknown>)).toBe(false)
+        expect('codexSessionId' in (metadata as Record<string, unknown>)).toBe(false)
+    })
+
+    it('preserves resume token when CLI sends an empty payload (stale-cache failure mode)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-empty-payload',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'survives-empty-payload'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.cursorSessionId).toBe('survives-empty-payload')
+        expect(metadata?.lifecycleState).toBe('archived')
+    })
+
+    it('preserves resume token across multiple consecutive metadata writes', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-multi-write',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'persistent-thread'
+            },
+            null,
+            'default'
+        )
+
+        const v1 = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', name: 'renamed' },
+            session.metadataVersion,
+            'default'
+        )
+        expect(v1.result).toBe('success')
+
+        const v2 = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example', name: 'renamed', tools: ['read_file'] },
+            v1.result === 'success' ? v1.version : -1,
+            'default'
+        )
+        expect(v2.result).toBe('success')
+
+        const metadata = getMetadata(store, session.id)
+        expect(metadata?.cursorSessionId).toBe('persistent-thread')
+        expect(metadata?.name).toBe('renamed')
+        expect(metadata?.tools).toEqual(['read_file'])
+    })
+
+    it('returns version-mismatch unchanged when the expected version is stale', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-version-mismatch',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'stable-id'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            { path: '/tmp/project', host: 'example' },
+            session.metadataVersion + 99,
+            'default'
+        )
+        expect(result.result).toBe('version-mismatch')
+        if (result.result === 'version-mismatch') {
+            const value = result.value as Record<string, unknown> | null
+            expect(value?.cursorSessionId).toBe('stable-id')
+        }
+    })
+
+    it('returns error when the session row does not exist', () => {
+        const store = makeStore()
+        const result = store.sessions.updateSessionMetadata(
+            'no-such-session',
+            { path: '/tmp/project', host: 'example' },
+            0,
+            'default'
+        )
+        expect(result.result).toBe('error')
+    })
+
+    it('archive then read-back ships a payload that legacy resume routing can use', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-roundtrip',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'legacy-uuid',
+                lifecycleState: 'running'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                lifecycleState: 'archived',
+                archiveReason: 'Session crashed',
+                archivedBy: 'cli'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id)
+        // Legacy routing in cursorProtocol.isLegacyCursorSession() defaults to
+        // legacy when cursorSessionProtocol is unset and cursorSessionId is
+        // truthy. Preserving the id alone is enough for resume to route
+        // correctly even if the protocol marker was never persisted.
+        expect(metadata?.cursorSessionId).toBe('legacy-uuid')
+        expect(metadata?.flavor).toBe('cursor')
+    })
+
+    // P1 from cold review: a sparse archive payload must result in a
+    // metadata blob that still parses against MetadataSchema (path/host
+    // are required). Without these, downstream consumers null-out the
+    // metadata and resume cannot find the session even though the
+    // resume token survived in the DB.
+    it('preserves required path and host when archive payload is sparse (sparse-cache failure mode)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-sparse-archive',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'parse-required'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.path).toBe('/tmp/project')
+        expect(metadata?.host).toBe('example')
+        expect(metadata?.cursorSessionId).toBe('parse-required')
+        expect(metadata?.lifecycleState).toBe('archived')
+    })
+
+    it('preserves lastModelError across sparse archive (durable alert state)', () => {
+        const store = makeStore()
+        const lastModelError = {
+            eventId: 'evt-1700000000000',
+            kind: 'quota_exhausted',
+            transient: false,
+            rawSnippet: 'Error: T: [resource_exhausted]',
+            atTs: 1_700_000_000_000,
+            priorAssistantClaimsDone: false
+        }
+        const session = store.sessions.getOrCreateSession(
+            'cursor-model-error-survives',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'err-uuid',
+                lastModelError
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.lastModelError).toEqual(lastModelError)
+        expect(metadata?.lifecycleState).toBe('archived')
+    })
+
+    it('preserves lastModelError.acknowledgedAt against stale CLI rewrite of same eventId', () => {
+        const store = makeStore()
+        const eventId = 'evt-ack-1700000000111'
+        const atTs = 1_700_000_000_111
+        const session = store.sessions.getOrCreateSession(
+            'cursor-model-error-ack-survives',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'ack-uuid',
+                lastModelError: {
+                    eventId,
+                    kind: 'quota_exhausted',
+                    transient: false,
+                    rawSnippet: 'Error: T: [resource_exhausted]',
+                    atTs,
+                    priorAssistantClaimsDone: false,
+                    acknowledgedAt: 1_700_000_000_222
+                }
+            },
+            null,
+            'default'
+        )
+
+        // CLI local snapshot still has the same error without acknowledgedAt.
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'ack-uuid',
+                lastModelError: {
+                    eventId,
+                    kind: 'quota_exhausted',
+                    transient: false,
+                    rawSnippet: 'Error: T: [resource_exhausted]',
+                    atTs,
+                    priorAssistantClaimsDone: false
+                }
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as {
+            lastModelError?: { atTs?: number; acknowledgedAt?: number }
+        } | null
+        expect(metadata?.lastModelError?.atTs).toBe(atTs)
+        expect(metadata?.lastModelError?.acknowledgedAt).toBe(1_700_000_000_222)
+    })
+
+    it('preserves lastModelError.notifiedAt against stale CLI rewrite of same eventId', () => {
+        const store = makeStore()
+        const eventId = 'evt-notified-1700000000333'
+        const atTs = 1_700_000_000_333
+        const session = store.sessions.getOrCreateSession(
+            'cursor-model-error-notified-survives',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'notify-uuid',
+                lastModelError: {
+                    eventId,
+                    kind: 'rate_limited',
+                    transient: true,
+                    rawSnippet: 'Error: T: [resource_exhausted]',
+                    atTs,
+                    priorAssistantClaimsDone: false,
+                    notifiedAt: 1_700_000_000_444
+                }
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'notify-uuid',
+                lastModelError: {
+                    eventId,
+                    kind: 'rate_limited',
+                    transient: true,
+                    rawSnippet: 'Error: T: [resource_exhausted]',
+                    atTs,
+                    priorAssistantClaimsDone: false
+                }
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as {
+            lastModelError?: { atTs?: number; notifiedAt?: number }
+        } | null
+        expect(metadata?.lastModelError?.atTs).toBe(atTs)
+        expect(metadata?.lastModelError?.notifiedAt).toBe(1_700_000_000_444)
+    })
+
+    it('does not invent path or host when prior had none', () => {
+        const store = makeStore()
+        // create with minimal raw metadata (path is technically required by
+        // the schema, but the store accepts any JSON; this exercises the
+        // edge case where prior is missing identity fields)
+        const session = store.sessions.getOrCreateSession(
+            'no-prior-identity',
+            { flavor: 'cursor' },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            { lifecycleState: 'archived' },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.lifecycleState).toBe('archived')
+        expect('path' in (metadata ?? {})).toBe(false)
+        expect('host' in (metadata ?? {})).toBe(false)
+    })
+
+    // P2 from cold review: flavor + machineId are routing fields. Without
+    // flavor, hub/src/web/routes/sessions.ts and syncEngine fall through
+    // to the `?? 'claude'` default and ignore the preserved Cursor/Codex
+    // token. Without machineId, the CLI's resumable listing filters the
+    // row out of the resume picker. Both must survive sparse archive.
+    it('preserves flavor and machineId across sparse archive (resume routing)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-routing-survives',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                machineId: 'mach-xyz',
+                cursorSessionId: 'cursor-thread-routed'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.flavor).toBe('cursor')
+        expect(metadata?.machineId).toBe('mach-xyz')
+        expect(metadata?.cursorSessionId).toBe('cursor-thread-routed')
+    })
+
+    it('does not invent flavor or machineId when prior had none', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'no-prior-routing',
+            { path: '/tmp/project', host: 'example' },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            { lifecycleState: 'archived' },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.lifecycleState).toBe('archived')
+        expect('flavor' in (metadata ?? {})).toBe(false)
+        expect('machineId' in (metadata ?? {})).toBe(false)
+    })
+
+    it('lets the next write override flavor and machineId when explicitly set', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'override-routing',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                machineId: 'mach-old'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'codex',
+                machineId: 'mach-new'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.flavor).toBe('codex')
+        expect(metadata?.machineId).toBe('mach-new')
+    })
+
+    // P2 from cold review: cursorSessionProtocol must NOT carry over
+    // when the next write explicitly sets a different cursorSessionId.
+    // The protocol is tied to the id, and a different id may use a
+    // different protocol (e.g. legacy stream-json id under an old
+    // ACP marker would be misrouted).
+    it('drops cursorSessionProtocol when a new cursorSessionId is written', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-protocol-pair-drop',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'old-id',
+                cursorSessionProtocol: 'acp'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'new-id'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.cursorSessionId).toBe('new-id')
+        expect(metadata?.cursorSessionProtocol).toBeUndefined()
+    })
+
+    it('preserves cursorSessionProtocol when neither id nor protocol is in the next write', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-protocol-pair-preserve',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'stable-id',
+                cursorSessionProtocol: 'acp'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                lifecycleState: 'archived',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.cursorSessionId).toBe('stable-id')
+        expect(metadata?.cursorSessionProtocol).toBe('acp')
+    })
+
+    it('respects an explicit cursorSessionProtocol on the next write even when the id is unchanged', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-protocol-pair-explicit',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'stable-id'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionProtocol: 'stream-json'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata?.cursorSessionId).toBe('stable-id')
+        expect(metadata?.cursorSessionProtocol).toBe('stream-json')
+    })
+
+    // P2 from cold review: the broadcast on a successful update must
+    // ship the merged value so other CLIs in the session room update
+    // their local cache to the persisted state. This is enforced in the
+    // socket handler (see hub/src/socket/handlers/cli/sessionHandlers.ts);
+    // the store-level guarantee here is that result.value reflects the
+    // merged state and not the pre-merge input.
+    it('returns the merged value in the success ack, not the pre-merge input', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'cursor-ack-merged',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'should-survive-ack'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                lifecycleState: 'archived',
+                archivedBy: 'cli',
+                archiveReason: 'Session crashed'
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        expect(result.result).toBe('success')
+        if (result.result === 'success') {
+            const value = result.value as Record<string, unknown> | null
+            expect(value?.path).toBe('/tmp/project')
+            expect(value?.host).toBe('example')
+            expect(value?.cursorSessionId).toBe('should-survive-ack')
+            expect(value?.lifecycleState).toBe('archived')
+        }
+    })
+
+    // Upstream cold-review (Major): preserve-on-omit must not block
+    // intentional clears. `cli/src/codex/session.ts resetCodexThread()`
+    // is the existing site that needs to drop `codexSessionId` (called
+    // from /clear in codexRemoteLauncher.ts). The explicit-clear
+    // sentinel: `null` in `next` means "drop this field entirely from
+    // the merged blob" (key removed, not stored as null) — distinct
+    // from omitted (`undefined`) which carries forward.
+    it('drops a carry-forward field when next sets it to null (explicit clear)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'codex-explicit-clear',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'codex',
+                codexSessionId: 'old-thread'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'codex',
+                codexSessionId: null
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        expect(result.result).toBe('success')
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect(metadata).not.toBeNull()
+        expect('codexSessionId' in (metadata ?? {})).toBe(false)
+        expect(metadata?.flavor).toBe('codex')
+    })
+
+    it('treats null as clear for any carry-forward field, independently of others', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'multi-token-explicit-clear',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                flavor: 'cursor',
+                cursorSessionId: 'cursor-keep',
+                codexSessionId: 'codex-clear-me'
+            },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                codexSessionId: null
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect('codexSessionId' in (metadata ?? {})).toBe(false)
+        expect(metadata?.cursorSessionId).toBe('cursor-keep')
+        expect(metadata?.flavor).toBe('cursor')
+    })
+
+    it('null on a never-set field is a no-op (does not introduce the key)', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'null-on-absent',
+            { path: '/tmp/project', host: 'example' },
+            null,
+            'default'
+        )
+
+        store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                codexSessionId: null
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        const metadata = getMetadata(store, session.id) as Record<string, unknown> | null
+        expect('codexSessionId' in (metadata ?? {})).toBe(false)
+    })
+
+    it('explicit clear leaves the merged value in the success ack', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'explicit-clear-ack',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                codexSessionId: 'thread-x'
+            },
+            null,
+            'default'
+        )
+
+        const result = store.sessions.updateSessionMetadata(
+            session.id,
+            {
+                path: '/tmp/project',
+                host: 'example',
+                codexSessionId: null
+            },
+            session.metadataVersion,
+            'default'
+        )
+
+        expect(result.result).toBe('success')
+        if (result.result === 'success') {
+            const value = result.value as Record<string, unknown> | null
+            expect('codexSessionId' in (value ?? {})).toBe(false)
+            expect(value?.path).toBe('/tmp/project')
+        }
+    })
+})
+
+describe('replaceSessionTodos: watermark ratchet (PR #897 rewind race)', () => {
+    it('advances todosUpdatedAt past the prior write even when rebuilding older content', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'rewind-todos-watermark',
+            { path: '/tmp/project' },
+            null,
+            'default'
+        )
+
+        const priorAt = 1_700_000_000_000
+        const lateTodos = [{ content: 'late', status: 'pending', activeForm: 'doing late' }]
+        const earlyTodos = [{ content: 'early', status: 'pending', activeForm: 'doing early' }]
+
+        expect(store.sessions.setSessionTodos(session.id, lateTodos, priorAt, 'default')).toBe(true)
+        expect(store.sessions.getSession(session.id)?.todosUpdatedAt).toBe(priorAt)
+
+        // Rewind would otherwise stamp the remaining TodoWrite's older createdAt.
+        expect(store.sessions.replaceSessionTodos(session.id, earlyTodos, 'default')).toBe(true)
+
+        const after = store.sessions.getSession(session.id)
+        expect(after?.todosUpdatedAt).toBe(priorAt + 1)
+        expect(after?.todos).toEqual(earlyTodos)
+
+        // A lagged pre-rewind structured patch using priorAt must lose the
+        // store-side monotonic write too (defense in depth vs SSE gate).
+        expect(store.sessions.setSessionTodos(session.id, lateTodos, priorAt, 'default')).toBe(false)
+        expect(store.sessions.getSession(session.id)?.todos).toEqual(earlyTodos)
+
+        store.close()
+    })
+
+    it('stamps Date.now() when replacing into a null watermark', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'rewind-todos-null-watermark',
+            { path: '/tmp/project' },
+            null,
+            'default'
+        )
+
+        const before = Date.now()
+        expect(store.sessions.replaceSessionTodos(
+            session.id,
+            [{ content: 'only', status: 'pending', activeForm: 'doing' }],
+            'default'
+        )).toBe(true)
+        const after = store.sessions.getSession(session.id)
+        expect(after?.todosUpdatedAt).toBeGreaterThanOrEqual(before)
+        expect(after?.todosUpdatedAt).toBeLessThanOrEqual(Date.now())
+
+        store.close()
+    })
+
+    it('clears todos while still ratcheting the watermark', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession(
+            'rewind-todos-clear',
+            { path: '/tmp/project' },
+            null,
+            'default'
+        )
+
+        expect(store.sessions.setSessionTodos(
+            session.id,
+            [{ content: 'gone', status: 'pending', activeForm: 'going' }],
+            50,
+            'default'
+        )).toBe(true)
+
+        expect(store.sessions.replaceSessionTodos(session.id, null, 'default')).toBe(true)
+        const after = store.sessions.getSession(session.id)
+        expect(after?.todos).toBeNull()
+        expect(after?.todosUpdatedAt).toBe(51)
+
+        store.close()
+    })
+})
+
+describe('clearSessionNameLocks', () => {
+    it('removes nameLocked while keeping the pinned name and ordering columns', () => {
+        const store = makeStore()
+        const locked = store.sessions.getOrCreateSession(
+            'locked-one',
+            { path: '/tmp/a', host: 'h', name: 'Manual A', nameLocked: true },
+            null,
+            'default'
+        )
+        const alsoLocked = store.sessions.getOrCreateSession(
+            'locked-two',
+            { path: '/tmp/b', host: 'h', name: 'Manual B', nameLocked: true },
+            null,
+            'tenant'
+        )
+        const untouched = store.sessions.getOrCreateSession(
+            'unlocked-three',
+            { path: '/tmp/c', host: 'h', name: 'Agent C' },
+            null,
+            'default'
+        )
+        const before = store.sessions.getSession(locked.id)!
+
+        const cleared = store.sessions.clearSessionNameLocks()
+
+        expect(cleared).toBe(2)
+        expect(getMetadata(store, locked.id)).toMatchObject({ name: 'Manual A' })
+        expect(getMetadata(store, locked.id)).not.toHaveProperty('nameLocked')
+        expect(getMetadata(store, alsoLocked.id)).not.toHaveProperty('nameLocked')
+        expect(getMetadata(store, untouched.id)).toMatchObject({ name: 'Agent C' })
+        // Lock clearing must not reshuffle the session list.
+        const after = store.sessions.getSession(locked.id)!
+        expect(after.updatedAt).toBe(before.updatedAt)
+
+        store.close()
+    })
+
+    it('is a no-op when nothing is locked', () => {
+        const store = makeStore()
+        store.sessions.getOrCreateSession(
+            'no-locks',
+            { path: '/tmp/a', host: 'h' },
+            null,
+            'default'
+        )
+
+        expect(store.sessions.clearSessionNameLocks()).toBe(0)
+
+        store.close()
+    })
+})
+
+describe('updateSessionMetadata: explicit custom-name clear (deliver-now lineage)', () => {
+    it('drops name/nameLocked and unlocks when the metadata arrives without a name', () => {
+        const store = makeStore()
+        const created = store.sessions.getOrCreateSession(
+            'clear-custom-name',
+            { path: '/tmp/a', host: 'h', name: '我的绘画', nameLocked: true, titleLocked: true },
+            null,
+            'default'
+        )
+
+        // sessionCache.renameSession(null) builds exactly this shape: the
+        // name/nameLocked keys stripped, titleLocked=false forced, and
+        // preserveNameLock:false passed so the store ratchet does not re-pin.
+        const row = store.sessions.getSession(created.id)!
+        const cleared = { ...(row.metadata as Record<string, unknown>) }
+        delete cleared.name
+        delete cleared.nameLocked
+        cleared.titleLocked = false
+        const result = store.sessions.updateSessionMetadata(
+            created.id,
+            cleared,
+            row.metadataVersion,
+            'default',
+            { touchUpdatedAt: false, allowTitleUpdate: true, titleLocked: false, preserveNameLock: false }
+        )
+
+        expect(result.result).toBe('success')
+        const meta = getMetadata(store, created.id) as Record<string, unknown>
+        expect(meta).not.toHaveProperty('name')
+        expect(meta).not.toHaveProperty('nameLocked')
+        // The store encodes "unlocked" as key-absence (never titleLocked:false).
+        expect(meta).not.toHaveProperty('titleLocked')
+
+        store.close()
+    })
+})
+
+describe('updateSessionMetadata: nameLocked preservation', () => {
+    it('re-pins nameLocked when a full snapshot from a sanitized view drops it', () => {
+        const store = makeStore()
+        const created = store.sessions.getOrCreateSession(
+            'preserve-lock',
+            { path: '/tmp/a', host: 'h', name: 'Manual A', nameLocked: true },
+            null,
+            'default'
+        )
+
+        // Simulate a hub-side writer that rebuilt its snapshot from the
+        // sanitized cache/wire view (MetadataSchema strips nameLocked).
+        const row = store.sessions.getSession(created.id)!
+        const sanitized = { ...(row.metadata as Record<string, unknown>) }
+        delete sanitized.nameLocked
+        const result = store.sessions.updateSessionMetadata(
+            created.id,
+            sanitized,
+            row.metadataVersion,
+            'default',
+            { touchUpdatedAt: false }
+        )
+
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, created.id)).toMatchObject({ name: 'Manual A' })
+        expect(getMetadata(store, created.id)).toHaveProperty('nameLocked', true)
+
+        store.close()
+    })
+
+    it('lets preserveNameLock: false drop the lock (unlock path)', () => {
+        const store = makeStore()
+        const created = store.sessions.getOrCreateSession(
+            'unlock-lock',
+            { path: '/tmp/a', host: 'h', name: 'Manual B', nameLocked: true },
+            null,
+            'default'
+        )
+
+        const row = store.sessions.getSession(created.id)!
+        const withoutLock = { ...(row.metadata as Record<string, unknown>) }
+        delete withoutLock.nameLocked
+        const result = store.sessions.updateSessionMetadata(
+            created.id,
+            withoutLock,
+            row.metadataVersion,
+            'default',
+            { touchUpdatedAt: false, preserveNameLock: false }
+        )
+
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, created.id)).toMatchObject({ name: 'Manual B' })
+        expect(getMetadata(store, created.id)).not.toHaveProperty('nameLocked')
+
+        store.close()
+    })
+
+    it('does not invent a lock when the raw row never had one', () => {
+        const store = makeStore()
+        const created = store.sessions.getOrCreateSession(
+            'never-locked',
+            { path: '/tmp/a', host: 'h', name: 'Agent C' },
+            null,
+            'default'
+        )
+
+        const row = store.sessions.getSession(created.id)!
+        const result = store.sessions.updateSessionMetadata(
+            created.id,
+            { ...(row.metadata as Record<string, unknown>), summary: { text: 's', updatedAt: 1 } },
+            row.metadataVersion,
+            'default',
+            { touchUpdatedAt: false }
+        )
+
+        expect(result.result).toBe('success')
+        expect(getMetadata(store, created.id)).not.toHaveProperty('nameLocked')
+
+        store.close()
+    })
+})
+
+describe('updateSessionAgentState: updated_at (#1855)', () => {
+    it('only advances updated_at when a new permission request arrives', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession('agent-state-recency', { path: '/tmp/p', host: 'h' }, null, 'default')
+        const resetUpdatedAt = () => (store as unknown as { db: Database }).db
+            .prepare('UPDATE sessions SET updated_at = 1000 WHERE id = ?').run(session.id)
+        resetUpdatedAt()
+        const update = (state: unknown, version: number) =>
+            store.sessions.updateSessionAgentState(session.id, state, version, 'default')
+
+        expect(update({ codexUsage: { primary: 1 }, requests: {} }, 1).result).toBe('success')
+        expect(store.sessions.getSession(session.id)?.updatedAt).toBe(1000)
+
+        expect(update({ requests: { r1: { tool: 'Bash', arguments: {} } } }, 2).result).toBe('success')
+        const touched = store.sessions.getSession(session.id)?.updatedAt ?? 0
+        expect(touched).toBeGreaterThan(1000)
+
+        resetUpdatedAt()
+        expect(update({ requests: {}, completedRequests: { r1: { tool: 'Bash', arguments: {}, status: 'approved' } } }, 3).result).toBe('success')
+        expect(store.sessions.getSession(session.id)?.updatedAt).toBe(1000)
+        expect(update({}, 3).result).toBe('version-mismatch')
+    })
+})
+
+describe('deleteSession: the attached job that holds it back (I-8)', () => {
+    const STALE = 15 * 60_000
+
+    it('deletes a session whose only job row is a zombie, and refuses one whose job is still reporting', () => {
+        // The guard read the raw `status = 'running'` of the row: a supervisor that died leaves it saying so, and the
+        // record could not be deleted for as long as that row was there (2026-12-11 audit, I-8). "Running" is a
+        // heartbeat inside `ATTACHED_JOB_STALE_MS` — the read the plan, the sweep and the UI make.
+        const store = makeStore()
+        const zombie = store.sessions.getOrCreateSession('delete-zombie', {}, null, 'default')
+        const live = store.sessions.getOrCreateSession('delete-live', {}, null, 'default')
+        const now = Date.now()
+        store.sessionJobs.upsert(zombie.id, 'stale-one', { label: 'Stale', status: 'running' }, now - STALE - 60_000)
+        store.sessionJobs.upsert(live.id, 'live-one', { label: 'Live', status: 'running' }, now - 1_000)
+
+        expect(store.sessions.deleteSession(zombie.id, 'default')).toBe(true)
+        expect(store.sessions.getSession(zombie.id)).toBeNull()
+        // CASCADE erased the zombie's meter along with the session it belonged to.
+        expect(store.sessionJobs.list(zombie.id)).toEqual([])
+
+        expect(store.sessions.deleteSession(live.id, 'default')).toBe(false)
+        expect(store.sessions.getSession(live.id)).not.toBeNull()
+        // A row that reported since the caller looked is held back as well: `now` is what the decision was made at.
+        expect(store.sessions.deleteSession(live.id, 'default', now - STALE - 60_000)).toBe(false)
+        store.close()
+    })
+
+    it('keeps a row the caller judged at the moment it was read', () => {
+        const store = makeStore()
+        const session = store.sessions.getOrCreateSession('delete-at-read', {}, null, 'default')
+        const readAt = Date.now() - 30 * 60_000
+        // Written two minutes before the caller looked: inside the window from where it stood, long stale by now.
+        store.sessionJobs.upsert(session.id, 'then-live', { label: 'Then live', status: 'running' }, readAt - 2 * 60_000)
+
+        expect(store.sessions.deleteSession(session.id, 'default', readAt)).toBe(false)
+        expect(store.sessions.deleteSession(session.id, 'default', Date.now())).toBe(true)
+        store.close()
+    })
+
+    it('refuses at exactly one window of silence: stale is strictly older than the window', () => {
+        // `isAttachedJobStale` is `now - heartbeatAt > ATTACHED_JOB_STALE_MS`, so a
+        // heartbeat exactly one window old is *not* stale — `getPrimaryLiveRunning`
+        // still reports it, and the delete has to refuse. `heartbeat_at > now - window`
+        // dropped that instant on the wrong side: the two reads disagreed exactly at
+        // the boundary (2026-12-12 audit).
+        const store = makeStore()
+        const onTheLine = store.sessions.getOrCreateSession('delete-exact-window', {}, null, 'default')
+        const pastTheLine = store.sessions.getOrCreateSession('delete-past-window', {}, null, 'default')
+        const now = Date.now()
+        store.sessionJobs.upsert(onTheLine.id, 'edge', { label: 'Edge', status: 'running' }, now - STALE)
+        store.sessionJobs.upsert(pastTheLine.id, 'edge', { label: 'Edge', status: 'running' }, now - STALE - 1)
+
+        expect(store.sessions.deleteSession(onTheLine.id, 'default', now)).toBe(false)
+        expect(store.sessions.getSession(onTheLine.id)).not.toBeNull()
+
+        // One millisecond more silence and the row is a zombie the delete goes over.
+        expect(store.sessions.deleteSession(onTheLine.id, 'default', now + 1)).toBe(true)
+        expect(store.sessions.deleteSession(pastTheLine.id, 'default', now)).toBe(true)
+        store.close()
+    })
+})

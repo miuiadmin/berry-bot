@@ -1,0 +1,132 @@
+export const DEFAULT_RPC_TIMEOUT_MS = 30_000
+/** Fast control operations (abort, permission, switch, ping): fail fast instead of stalling 30s. */
+export const CONTROL_RPC_TIMEOUT_MS = 10_000
+/** Large payload transfers (e.g. ReadGeneratedImage, UploadFile) over weak links. */
+export const LARGE_TRANSFER_RPC_TIMEOUT_MS = 60_000
+/** Model/command list discovery operations. */
+export const LIST_RPC_TIMEOUT_MS = 60_000
+
+/** expiresAt uses the Runner/target machine's monotonic milliseconds, not wall time. */
+export type SessionStopPreparationLease = { id: string; expiresAt: number }
+
+export const RPC_METHODS = {
+    Ping: 'ping',
+    Permission: 'permission',
+    Abort: 'abort',
+    Switch: 'switch',
+    SetSessionConfig: 'set-session-config',
+    KillSession: 'killSession',
+    HandoffLocal: 'handoff-local',
+    SpawnHappySession: 'spawn-happy-session',
+    StopSession: 'stop-session',
+    StopRunner: 'stop-runner',
+    ListMachineDirectory: 'list-directory',
+    PathExists: 'path-exists',
+    AgentAvailability: 'agent-availability',
+    AgentQuotas: 'agent-quotas',
+    CursorChatStoreStatus: 'cursor-chat-store-status',
+    GitStatus: 'git-status',
+    GitDiffNumstat: 'git-diff-numstat',
+    GitDiffFile: 'git-diff-file',
+    ReadFile: 'readFile',
+    ReadGeneratedImage: 'readGeneratedImage',
+    BlobPushRequest: 'blob-push-request',
+    WriteFile: 'writeFile',
+    ListDirectory: 'listDirectory',
+    StatFiles: 'statFiles',
+    GetDirectoryTree: 'getDirectoryTree',
+    UploadFile: 'uploadFile',
+    UploadInit: 'uploadInit',
+    UploadChunk: 'uploadChunk',
+    UploadFinalize: 'uploadFinalize',
+    UploadAbort: 'uploadAbort',
+    DeleteUpload: 'deleteUpload',
+    WorkspaceReadFile: 'workspace-read-file',
+    WorkspaceListDirectory: 'workspace-list-directory',
+    WorkspaceStatFiles: 'workspace-stat-files',
+    WorkspaceGitStatus: 'workspace-git-status',
+    WorkspaceGitDiffNumstat: 'workspace-git-diff-numstat',
+    WorkspaceGitDiffFile: 'workspace-git-diff-file',
+    WorkspaceRipgrep: 'workspace-ripgrep',
+    Ripgrep: 'ripgrep',
+    Difftastic: 'difftastic',
+    Bash: 'bash',
+    ListSlashCommands: 'listSlashCommands',
+    ListSkills: 'listSkills',
+    ListCodexModels: 'listCodexModels',
+    ListPiModelsForMachine: 'listPiModelsForMachine',
+    ListCodexSessions: 'listCodexSessions',
+    ListLocalSessions: 'listLocalSessions',
+    /** Cursor-only: ACP verify + legacy→ACP transplant before creating a HAPI row. */
+    PrepareCursorImport: 'prepareCursorImport',
+    ArchiveCodexSession: 'archiveCodexSession',
+    ListCursorModels: 'listCursorModels',
+    ListPiModels: 'listPiModels',
+    ListPiSessions: 'listPiSessions',
+    ListOpencodeModels: 'listOpencodeModels',
+    ListOpencodeModelVariants: 'listOpencodeModelVariants',
+    ListOpencodeSessions: 'listOpencodeSessions',
+    ListOpencodeModelsForCwd: 'listOpencodeModelsForCwd',
+    ListGrokModelsForCwd: 'listGrokModelsForCwd',
+    ListGrokModels: 'listGrokModels',
+    ListGrokReasoningEffortOptions: 'listGrokReasoningEffortOptions',
+    ListCopilotModelsForCwd: 'listCopilotModelsForCwd',
+    ListCopilotModels: 'listCopilotModels',
+    ListCopilotReasoningEffortOptions: 'listCopilotReasoningEffortOptions',
+    ListKimiReasoningEffortOptions: 'listKimiReasoningEffortOptions',
+    ListKimiModelsForCwd: 'listKimiModelsForCwd',
+    ListKimiModels: 'listKimiModels',
+    ListDshModels: 'listDshModels',
+    ListDshModelsForMachine: 'listDshModelsForMachine',
+    ListHermesModels: 'listHermesModels',
+    ListBerryModels: 'listBerryModels',
+    ListZcodeModels: 'listZcodeModels',
+    ListOpencodeReasoningEffortOptions: 'listOpencodeReasoningEffortOptions',
+    ListAgyModels: 'listAgyModels',
+    ListClaudeModels: 'listClaudeModels',
+    /** Deliver one queued message into the active Pi turn (native steer). */
+    SteerQueuedMessage: 'steer-queued-message',
+    ForkConversation: 'fork-conversation',
+    PreviewForkBoundary: 'preview-fork-boundary',
+    ForkArchivedCodex: 'fork-archived-codex',
+    DshHistoricalFork: 'dsh-historical-fork-v1',
+    RewindConversation: 'rewind-conversation',
+    DeleteMessages: 'delete-messages',
+    DeleteNativeMessages: 'delete-native-messages',
+    UsageQueryGetSettings: 'usage-query-get-settings',
+    UsageQuerySaveSettings: 'usage-query-save-settings',
+    UsageQueryTest: 'usage-query-test',
+    UsageQuery: 'usage-query',
+    ClearConversation: 'clear-conversation',
+    ImplementCodexPlan: 'implement-codex-plan',
+    BridgeModelError: 'bridge-model-error',
+    /** Machine-level: create a bot's home folder and seed its rules file. */
+    PrepareBotHome: 'prepare-bot-home',
+    /** Machine-level: apply hub-centralized non-secret model config to local agent files. */
+    ApplyAgentModelConfig: 'apply-agent-model-config',
+    /** Machine-level, read-only: what the machine's agent model configuration is now. */
+    InspectAgentModelConfig: 'inspect-agent-model-config',
+    /** Machine-level: read which gateways, keys and models this machine uses now (Claude Code and dsh). */
+    CollectModelSetup: 'collect-model-setup',
+    /** Machine-level: try each catalog gateway from this machine and read its model list. */
+    ProbeModelSources: 'probe-model-sources'
+} as const
+
+export const RPC_TARGET_MISSING_ERROR_CODE = 'rpc_target_missing' as const
+
+/** Select the exact machine/PID; the handler still validates the OS start marker. */
+export function getSessionStopPreparationMethod(machineId: string, pid: number): string {
+    return `${RPC_METHODS.KillSession}/process/${encodeURIComponent(machineId)}/${pid}`
+}
+
+/**
+ * Thrown by a permission handler's handleMissingPendingResponse when a
+ * Permission RPC response arrives for a request the CLI no longer has
+ * pending (already answered, or canceled on the agent side). Shared so the
+ * hub can match on the specific message rather than treating any error on
+ * this RPC method as "not found" — see RpcGateway.approvePermission/
+ * denyPermission.
+ */
+export const PERMISSION_REQUEST_NOT_FOUND_MESSAGE = 'Permission request not found or already resolved' as const
+
+export type RpcMethod = typeof RPC_METHODS[keyof typeof RPC_METHODS]

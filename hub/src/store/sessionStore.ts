@@ -1,0 +1,176 @@
+import type { Database } from 'bun:sqlite'
+import type { SessionReadStateRequest } from '@hapi/protocol'
+import { updateSessionReadState } from './sessionReadState'
+
+import type { StoredSession, VersionedUpdateResult } from './types'
+import {
+    clearSessionNameLocks,
+    deleteSession,
+    getOrCreateSession,
+    adoptPreallocatedSession,
+    getSession,
+    getSessionByNamespace,
+    getSessions,
+    getSessionsByNamespace,
+    setSessionEffort,
+    setSessionModel,
+    setSessionModelReasoningEffort,
+    setSessionServiceTier,
+    setSessionActive,
+    setSessionPinned,
+    setSessionPinMode,
+    type SessionPinMode,
+    setSessionTeamState,
+    setSessionTodos,
+    replaceSessionTodos,
+    touchSessionUpdatedAt,
+    updateSessionAgentState,
+    updateSessionMetadata
+} from './sessions'
+
+export class SessionStore {
+    private readonly db: Database
+
+    constructor(db: Database) {
+        this.db = db
+    }
+
+    updateReadState(id: string, namespace: string, request: SessionReadStateRequest) {
+        return updateSessionReadState(this.db, id, namespace, request)
+    }
+
+    getOrCreateSession(
+        tag: string,
+        metadata: unknown,
+        agentState: unknown,
+        namespace: string,
+        model?: string,
+        effort?: string,
+        modelReasoningEffort?: string,
+        requestedId?: string
+    ): StoredSession {
+        return getOrCreateSession(this.db, tag, metadata, agentState, namespace, model, effort, modelReasoningEffort, requestedId)
+    }
+
+    adoptPreallocatedSession(
+        id: string,
+        tag: string,
+        metadata: unknown,
+        agentState: unknown,
+        namespace: string,
+        model?: string,
+        effort?: string,
+        modelReasoningEffort?: string
+    ): StoredSession {
+        return adoptPreallocatedSession(
+            this.db, id, tag, metadata, agentState, namespace, model, effort, modelReasoningEffort
+        )
+    }
+
+    updateSessionMetadata(
+        id: string,
+        metadata: unknown,
+        expectedVersion: number,
+        namespace: string,
+        options?: {
+            touchUpdatedAt?: boolean
+            allowUnarchive?: boolean
+            allowTitleUpdate?: boolean
+        /** Fork: keep the name-lock flag so the per-session rename lock survives archive flows. */
+        preserveNameLock?: boolean
+            preservePreallocation?: boolean
+            titleLocked?: boolean
+            inheritTitleLockFrom?: string
+        }
+    ): VersionedUpdateResult<unknown | null> {
+        return updateSessionMetadata(this.db, id, metadata, expectedVersion, namespace, options)
+    }
+
+    updateSessionAgentState(
+        id: string,
+        agentState: unknown,
+        expectedVersion: number,
+        namespace: string
+    ): VersionedUpdateResult<unknown | null> {
+        return updateSessionAgentState(this.db, id, agentState, expectedVersion, namespace)
+    }
+
+    setSessionTodos(id: string, todos: unknown, todosUpdatedAt: number, namespace: string): boolean {
+        return setSessionTodos(this.db, id, todos, todosUpdatedAt, namespace)
+    }
+
+    replaceSessionTodos(
+        id: string,
+        todos: unknown,
+        namespace: string
+    ): boolean {
+        return replaceSessionTodos(this.db, id, todos, namespace)
+    }
+
+    setSessionTeamState(id: string, teamState: unknown, updatedAt: number, namespace: string): boolean {
+        return setSessionTeamState(this.db, id, teamState, updatedAt, namespace)
+    }
+
+    setSessionModel(id: string, model: string | null, namespace: string, options?: { touchUpdatedAt?: boolean }): boolean {
+        return setSessionModel(this.db, id, model, namespace, options)
+    }
+
+    setSessionModelReasoningEffort(
+        id: string,
+        modelReasoningEffort: string | null,
+        namespace: string,
+        options?: { touchUpdatedAt?: boolean }
+    ): boolean {
+        return setSessionModelReasoningEffort(this.db, id, modelReasoningEffort, namespace, options)
+    }
+
+    setSessionEffort(id: string, effort: string | null, namespace: string, options?: { touchUpdatedAt?: boolean }): boolean {
+        return setSessionEffort(this.db, id, effort, namespace, options)
+    }
+
+    setSessionServiceTier(id: string, serviceTier: string | null, namespace: string, options?: { touchUpdatedAt?: boolean }): boolean {
+        return setSessionServiceTier(this.db, id, serviceTier, namespace, options)
+    }
+
+    setSessionActive(id: string, active: boolean, activeAt: number, namespace: string): boolean {
+        return setSessionActive(this.db, id, active, activeAt, namespace)
+    }
+
+    setSessionPinned(id: string, pinned: boolean, namespace: string): boolean {
+        return setSessionPinned(this.db, id, pinned, namespace)
+    }
+
+    setSessionPinMode(id: string, mode: SessionPinMode, namespace: string): boolean {
+        return setSessionPinMode(this.db, id, mode, namespace)
+    }
+
+    touchSessionUpdatedAt(id: string, updatedAt: number, namespace: string): boolean {
+        return touchSessionUpdatedAt(this.db, id, updatedAt, namespace)
+    }
+
+    getSession(id: string): StoredSession | null {
+        return getSession(this.db, id)
+    }
+
+    getSessionByNamespace(id: string, namespace: string): StoredSession | null {
+        return getSessionByNamespace(this.db, id, namespace)
+    }
+
+    getSessions(): StoredSession[] {
+        return getSessions(this.db)
+    }
+
+    getSessionsByNamespace(namespace: string): StoredSession[] {
+        return getSessionsByNamespace(this.db, namespace)
+    }
+
+    /** Drop every manual-rename lock; returns how many rows were unlocked. */
+    clearSessionNameLocks(): number {
+        return clearSessionNameLocks(this.db)
+    }
+
+    /** `now` is when the caller judged the attached job a zombie (see `deleteSession`); the hub's clock by default. */
+    deleteSession(id: string, namespace: string, now?: number): boolean {
+        return deleteSession(this.db, id, namespace, now)
+    }
+}

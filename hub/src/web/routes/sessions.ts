@@ -1,0 +1,3394 @@
+import { compareSessionSummaries } from '@hapi/protocol'
+import {
+    AcknowledgeModelErrorRequestSchema,
+    AttachedJobPatchSchema,
+    AttachedJobSchema,
+    attachedJobPrimaryState,
+    isAttachedJobStale,
+    AttachedJobUpsertSchema,
+    BridgeModelErrorRequestSchema,
+    SessionReadStateRequestSchema,
+    CursorMigrateToAcpRequestSchema,
+    DeleteUploadRequestSchema,
+    ForkConversationRequestSchema,
+    ForkPreviewRequestSchema,
+    BranchConversationRequestSchema,
+    ImplementCodexPlanRequestSchema,
+    InitChunkedUploadRequestSchema,
+    getPermissionModesForFlavor,
+    isLiveLifecycleState,
+    isPermissionModeAllowedForFlavor,
+    RenameSessionRequestSchema,
+    resolveMaxUploadBytes,
+    SetSessionPinnedRequestSchema,
+    ResumeSessionRequestSchema,
+    RewindConversationRequestSchema,
+    SCRATCHLIST_MAX_ENTRIES,
+    ScratchlistEntryCreateRequestSchema,
+    ScratchlistEntryUpdateRequestSchema,
+    SessionCollaborationModeRequestSchema,
+    SessionCopilotAgentModeRequestSchema,
+    SessionEffortRequestSchema,
+    SessionModelReasoningEffortRequestSchema,
+    SessionServiceTierRequestSchema,
+    SessionModelRequestSchema,
+    SessionPermissionModeRequestSchema,
+    SetExternalRefsRequestSchema,
+    UpsertExternalRefRequestSchema,
+    upsertGithubPrIntoExternalRefs,
+    UpdateSessionSummaryRequestSchema,
+    supportsModelChange,
+    supportsEffort,
+    usesEffortWithModelChange,
+    usesModelReasoningEffort,
+    toSessionSummary,
+    toSlimSessionSummary,
+    UPLOAD_CHUNK_MAX_BYTES,
+    UploadFileRequestSchema
+} from '@hapi/protocol'
+import { RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol/rpcMethods'
+import type { SlashCommand } from '@hapi/protocol/apiTypes'
+import { Hono, type Context } from 'hono'
+import { getConfiguration } from '../../configuration'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { PermissionModeSchema } from '@hapi/protocol/schemas'
+import type { SyncEngine, Session } from '../../sync/syncEngine'
+import { OPENCODE_REWIND_PENDING_MESSAGE, SessionRestartRefused } from '../../sync/syncEngine'
+import {
+    SessionDeleteConflict,
+    SESSION_DELETE_CONFLICT_MESSAGES,
+    type SessionDeleteConflictCode
+} from '../../sync/sessionDeleteConflict'
+import type { WebAppEnv } from '../middleware/auth'
+import {
+    hubClockHeaders,
+    jobStateFields,
+    sessionListEtagSource,
+    wantsJobStates
+} from '../listJobState'
+import { loadScratchlistAttachmentLimitsFromEnv } from '../../config/scratchlistAttachmentLimits'
+import { validateScratchlistAttachmentsForWrite, scratchlistSessionBytesBeforeForPut } from '../../scratchlistAttachments/validate'
+import { TitleSuggestionError } from '../../sync/titleSuggestion'
+import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
+import { ModelUnavailableError } from '../../sync/modelCatalogService'
+import { mapExternalRefRouteError } from '../../sync/externalRefErrors'
+import {
+    MAX_CONTENT_SEARCH_SESSION_SCOPE_BYTES,
+    serializeContentSearchSessionIds
+} from '../../store/messageContentSearch'
+import { ArchiveCleanupError } from '../../sync/archiveCleanupError'
+import {
+    computeSessionDetailWeakEtag,
+    toClientAgentState,
+    toClientSession,
+    toClientSessionMetadata
+} from '../clientSession'
+import { jsonWithWeakEtag } from '../weakEtag'
+import { requireSessionFromParam, requireSyncEngine } from './guards'
+import { sessionJobAudit, type SessionJobAuditEntry } from '../sessionJobAudit'
+import type { BlobRendezvous } from '../blobRendezvous'
+
+export {
+    computeSessionDetailWeakEtag,
+    toClientAgentState,
+    toClientSession,
+    toClientSessionMetadata
+}
+
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+const UPLOAD_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
+/** The body of a restart: strict, so a misspelt key is a 400 rather than a quiet default. */
+const SessionRestartRequestSchema = z.object({
+    includeBusy: z.boolean().optional(),
+    permissionMode: PermissionModeSchema.optional()
+}).strict()
+
+/**
+ * What a restart answers when something keeps it from happening. The status
+ * carries what the caller can do about it — wait (429), look at the hub (503),
+ * or let the session finish what holds it (409) — so the client does not read
+ * a bare 500 and retry blindly. Both the refusal's `code` and the outcome's
+ * `reason` are looked up: the engine says a gate's name either way.
+ *
+ * A session the engine would not touch at all is not a 200: `archived`,
+ * `not_running` and `no_machine` are gates a caller can act on, and
+ * `session_not_found` is a row that is gone (2026-12-11 audit, C7: the four
+ * fell through to `200 {ok: true, outcome: 'skipped'}`, so anything reading the
+ * status — or `ok` — recorded "did it" for something that did not happen).
+ */
+const RESTART_REFUSED_STATUS: Record<string, 404 | 409 | 429 | 503> = {
+    restart_too_soon: 429,
+    restart_disabled: 503,
+    machine_offline: 503,
+    // The row was there when the route looked and is not any more (`restartSessionOnce` answers it, not the guard).
+    session_not_found: 404,
+    // Nothing to end and nothing to open again: a row that says it is not running, one put away, one on no machine.
+    not_running: 409,
+    archived: 409,
+    no_machine: 409,
+    // The runner has not taken the build on disk yet: the session would come back on the same one.
+    runner_not_on_installed_build: 409,
+    opencode_rewind_pending: 409,
+    history_action_in_flight: 409,
+    archived_fork_pending: 409,
+    // Nothing this endpoint may end: a session of another flavor, a terminal's own process, a pty, a wrapper that
+    // serves several sessions, one whose process may wait for a permission given by hand, one with nothing to resume.
+    not_dsh: 409,
+    not_runner_started: 409,
+    pty: 409,
+    shared_process: 409,
+    permission_needed: 409,
+    no_resume_target: 409,
+    // A turn, a request or a job of the session's own: `restartBlockedBy` calls it `busy`.
+    busy: 409,
+    not_idle: 409,
+    busy_turn: 409,
+    agent_request_pending: 409,
+    derived_tool_work: 409,
+    session_job_running: 409,
+    // A session that is gone answers 404 through `requireSessionFromParam`, not through a reason.
+    stop_in_flight: 409,
+    end_in_flight: 409
+}
+
+// Leave room for the query, limit, and JSON envelope; the serialized session
+// scope itself remains bounded by MAX_CONTENT_SEARCH_SESSION_SCOPE_BYTES.
+const MAX_CONTENT_SEARCH_REQUEST_BYTES = MAX_CONTENT_SEARCH_SESSION_SCOPE_BYTES + 4 * 1024
+const MAX_CONTENT_SEARCH_QUERY_CHARACTERS = 200
+
+export type SessionsRouteOptions = {
+    isGithubPrAwarenessEnabled?: () => boolean
+    blobRendezvous?: BlobRendezvous
+}
+
+function defaultGithubPrAwarenessEnabled(): boolean {
+    try {
+        return getConfiguration().githubPrAwareness
+    } catch {
+        return false
+    }
+}
+
+function uploadErrorStatus(code?: string): 400 | 404 | 409 | 413 | 500 | 503 {
+    switch (code) {
+        case 'upload_too_large':
+        case 'upload_chunk_too_large':
+            return 413
+        case 'upload_not_found':
+            return 404
+        case 'upload_conflict':
+        case 'upload_incomplete':
+        case 'upload_size_mismatch':
+            return 409
+        case 'upload_invalid_chunk':
+            return 400
+        case RPC_TARGET_MISSING_ERROR_CODE:
+            return 503
+        default:
+            return 500
+    }
+}
+
+/**
+ * The sentence a plain `Error` from a non-cache engine starts with, mapped to the
+ * code that sentence means. Prefix, not substring: `'active'` inside
+ * "Cannot delete a session while an attached job is running" must never be read as
+ * the active refusal, and the attached-job clause is tested first for the same
+ * reason. Engines that answer with `SessionDeleteConflict` never reach this.
+ */
+function sessionDeleteConflictCodeForMessage(message: string): SessionDeleteConflictCode | null {
+    if (message.startsWith('Cannot delete a session while an attached job is running')) {
+        return 'attached_job_running'
+    }
+    if (message.startsWith('Cannot delete active session')) {
+        return 'session_active'
+    }
+    return null
+}
+
+/**
+ * The single 409 body a lifecycle refusal leaves with: the guard above and the
+ * catch behind it answer the same shape, and the shape always carries the code the
+ * clients classify by (web `parseErrorCode`, iOS `machineCode`, Android
+ * `parseErrorCode`). Only the attached-job refusal names the job — the active one
+ * has no meter to show.
+ */
+function sessionDeleteConflictResponse(
+    c: Context<WebAppEnv>,
+    engine: SyncEngine,
+    sessionId: string,
+    code: SessionDeleteConflictCode,
+    message: string
+): Response {
+    if (code === 'attached_job_running') {
+        const job = engine.getPrimaryLiveAttachedJob(sessionId)
+        const body: { code: 'attached_job_running'; error: string; job?: import('@hapi/protocol').AttachedJob } = {
+            code,
+            error: message
+        }
+        if (job) body.job = job
+        return c.json(body, 409)
+    }
+    return c.json({ code, error: message } as { code: 'session_active'; error: string }, 409)
+}
+
+async function readBoundedChunkBytes(
+    raw: Request,
+    maxBytes: number
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; status: 400 | 413; code: string; error: string }> {
+    const rawLength = raw.headers.get('content-length')
+    if (rawLength !== null && rawLength.trim().length > 0) {
+        const trimmed = rawLength.trim()
+        if (!/^\d+$/.test(trimmed)) {
+            return {
+                ok: false,
+                status: 400,
+                code: 'upload_invalid_chunk',
+                error: 'Invalid Content-Length header'
+            }
+        }
+        if (Number(trimmed) > maxBytes) {
+            return {
+                ok: false,
+                status: 413,
+                code: 'upload_chunk_too_large',
+                error: 'Chunk exceeds maximum size (8MB)'
+            }
+        }
+    }
+
+    const body = raw.body
+    if (!body) {
+        return {
+            ok: false,
+            status: 400,
+            code: 'upload_invalid_chunk',
+            error: 'Chunk body must not be empty'
+        }
+    }
+
+    const reader = body.getReader()
+    const chunks: Uint8Array[] = []
+    let totalBytes = 0
+    try {
+        while (true) {
+            const { done, value } = await reader.read()
+            if (done) {
+                break
+            }
+            if (!value || value.byteLength === 0) {
+                continue
+            }
+            totalBytes += value.byteLength
+            if (totalBytes > maxBytes) {
+                await reader.cancel().catch(() => {})
+                return {
+                    ok: false,
+                    status: 413,
+                    code: 'upload_chunk_too_large',
+                    error: 'Chunk exceeds maximum size (8MB)'
+                }
+            }
+            chunks.push(value)
+        }
+    } finally {
+        reader.releaseLock()
+    }
+
+    if (totalBytes === 0) {
+        return {
+            ok: false,
+            status: 400,
+            code: 'upload_invalid_chunk',
+            error: 'Chunk body must not be empty'
+        }
+    }
+
+    const combined = new Uint8Array(totalBytes)
+    let offset = 0
+    for (const chunk of chunks) {
+        combined.set(chunk, offset)
+        offset += chunk.byteLength
+    }
+    return { ok: true, bytes: combined }
+}
+
+function commandsFromMetadataSlashCommands(names: readonly string[] | undefined): SlashCommand[] {
+    if (!names?.length) {
+        return []
+    }
+
+    return names
+        .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+        .map((name) => ({
+            name,
+            source: 'builtin'
+        }))
+}
+
+function mergeSlashCommands(
+    primary: readonly SlashCommand[],
+    fallback: readonly SlashCommand[]
+): SlashCommand[] {
+    const commandMap = new Map<string, SlashCommand>()
+    for (const command of [...fallback, ...primary]) {
+        commandMap.set(command.name, command)
+    }
+    return Array.from(commandMap.values())
+}
+
+function estimateBase64Bytes(base64: string): number {
+    const len = base64.length
+    if (len === 0) return 0
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+    return Math.floor((len * 3) / 4) - padding
+}
+
+export function createSessionsRoutes(
+    getSyncEngine: () => SyncEngine | null,
+    options: SessionsRouteOptions = {}
+): Hono<WebAppEnv> {
+    const app = new Hono<WebAppEnv>()
+    const isGithubPrAwarenessEnabled = options.isGithubPrAwarenessEnabled ?? defaultGithubPrAwarenessEnabled
+
+    app.get('/sessions', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const namespace = c.get('namespace')
+        const limitRaw = c.req.query('limit')
+        const parsedLimit = limitRaw === undefined ? null : Number(limitRaw)
+        const limit = parsedLimit !== null && Number.isFinite(parsedLimit)
+            ? Math.min(500, Math.max(1, Math.floor(parsedLimit)))
+            : null
+        const order = c.req.query('order')
+        // Peer discovery lists live sessions only, filtered before limit truncation.
+        const activeOnly = c.req.query('active') === 'true'
+        // view=slim: same row shape but detail-only fields and empty-default
+        // fields are omitted (see SessionSummarySlim). Default stays full so
+        // existing clients (and detail/prefetch flows) see zero change.
+        const slim = c.req.query('view') === 'slim'
+        // Opt-in: rows also carry the hub's own verdict (see `wantsJobStates`).
+        const jobStates = wantsJobStates(c)
+
+        let sessionRecords = engine.getSessionsByNamespace(namespace)
+            .filter((session) => !activeOnly || session.active)
+            .sort((a, b) => {
+                // Peer discovery wants newest activity first before limit truncation.
+                if (order === 'updatedAt') {
+                    return b.updatedAt - a.updatedAt
+                }
+                return compareSessionSummaries(a, b)
+            })
+        if (limit !== null) {
+            sessionRecords = sessionRecords.slice(0, limit)
+        }
+        const scheduledCounts = engine.getFutureScheduledMessageCounts(sessionRecords.map((session) => session.id))
+        const nextScheduledAt = engine.getNextScheduledAtBySessionIds(sessionRecords.map((session) => session.id))
+        const taskSummaries = engine.getSessionTaskSummaries(sessionRecords.map((session) => session.id))
+        // Watermark BEFORE reading jobs. If a mutation lands between read and
+        // allocate, SSE gets version V with the new value while this response
+        // would return the older value labeled V+1 — useSSE then rejects the
+        // real patch as stale. Allocate first so concurrent emits always win.
+        const sessionIds = sessionRecords.map((session) => session.id)
+        const attachedJobVersions = new Map(
+            sessionIds.map((id) => [id, engine.allocateAttachedJobVersion(id)])
+        )
+        const attachedJobs = engine.getPrimaryAttachedJobsBySessionIds(sessionIds)
+        // One clock for the whole answer: an opted-in row's verdict, the deadline
+        // it expires on and `serverTime` must be measured against the same
+        // instant, or a client comparing them sees a verdict from one moment and
+        // a clock from another (v29.252 fixed exactly this in `/jobs`).
+        const now = Date.now()
+        const sessions = sessionRecords.map((session) => {
+            const attachedJob = attachedJobs.get(session.id) ?? null
+            const extras = {
+                attachedJob,
+                // Same allocator as SSE emits — equal-ms terminal patches stay applyable.
+                attachedJobUpdatedAt: attachedJobVersions.get(session.id) ?? 0
+            }
+            // Empty spread when not opted in: the row's own bytes, unchanged.
+            const verdict = jobStates ? jobStateFields(attachedJob, now) : {}
+            const taskSummary = taskSummaries.get(session.id)
+            if (slim) {
+                // Scheduled extras keep slim semantics: 0 / null are omitted
+                // below rather than materialized, like every other default. The
+                // task counts follow the same rule.
+                const scheduledCount = scheduledCounts.get(session.id) ?? 0
+                const scheduledAt = nextScheduledAt.get(session.id) ?? null
+                const activeTaskCount = taskSummary?.activeTaskCount ?? 0
+                const nextTaskRunAt = taskSummary?.nextTaskRunAt ?? null
+                return {
+                    ...toSlimSessionSummary(session, extras),
+                    ...(scheduledCount > 0 ? { futureScheduledMessageCount: scheduledCount } : {}),
+                    ...(scheduledAt !== null ? { nextScheduledAt: scheduledAt } : {}),
+                    ...(activeTaskCount > 0 ? { activeTaskCount } : {}),
+                    ...(nextTaskRunAt !== null ? { nextTaskRunAt } : {}),
+                    ...verdict
+                }
+            }
+            const summary = toSessionSummary(session, extras)
+            return {
+                ...summary,
+                futureScheduledMessageCount: scheduledCounts.get(session.id) ?? 0,
+                nextScheduledAt: nextScheduledAt.get(session.id) ?? null,
+                activeTaskCount: taskSummary?.activeTaskCount ?? 0,
+                nextTaskRunAt: taskSummary?.nextTaskRunAt ?? null,
+                ...verdict
+            }
+        })
+
+        // One validator rule for all three surfaces that seed list rows: see
+        // `sessionListEtagSource` (it keeps `attachedJobState` and
+        // `attachedJobLiveUntil` and the `attachedJob` they derive from, drops
+        // the SSE watermark, the keep-alive stamp and the clock).
+        const payload = { sessions, serverTime: now }
+        return jsonWithWeakEtag(c, payload, {
+            etagSource: sessionListEtagSource(payload),
+            // The body's `serverTime` is outside the validator, so the clock a
+            // client ages its verdicts with must survive the 304 that follows.
+            headers: hubClockHeaders(now)
+        })
+    })
+
+    app.get('/sessions/scratchlist-status', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        return c.json({
+            sessionIds: engine.getScratchlistSessionIdsByNamespace(c.get('namespace'))
+        })
+    })
+
+    const respondToSessionContentSearch = (
+        c: Context<WebAppEnv>,
+        engine: SyncEngine,
+        query: string,
+        limit: number,
+        sessionIds?: readonly string[]
+    ) => {
+        if (!query) return c.json({ results: [], hasPotentiallyIncompleteResults: false })
+        if (Array.from(query).length > MAX_CONTENT_SEARCH_QUERY_CHARACTERS) {
+            return c.json({ error: 'Content search query too long' }, 400)
+        }
+
+        const namespace = c.get('namespace')
+        const sessionsById = new Map(
+            engine.getSessionsByNamespace(namespace).map((session) => [session.id, session])
+        )
+        const normalizedSessionIds = sessionIds === undefined
+            ? undefined
+            : [...new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean))]
+        const scopedSessionIds = normalizedSessionIds?.filter((sessionId) => sessionsById.has(sessionId))
+        if (scopedSessionIds && serializeContentSearchSessionIds(scopedSessionIds) === null) {
+            return c.json({ error: 'sessionIds too large' }, 400)
+        }
+        const matches = engine.searchSessionContent(query, namespace, limit, scopedSessionIds)
+        const hasPotentiallyIncompleteResults = engine.hasPotentiallyIncompleteSessionContent(
+            namespace,
+            query,
+            scopedSessionIds
+        )
+        const matchedSessionIds = matches.map((match) => match.sessionId)
+        const scheduledCounts = engine.getFutureScheduledMessageCounts(matchedSessionIds)
+        const nextScheduledAt = engine.getNextScheduledAtBySessionIds(matchedSessionIds)
+        const taskSummaries = engine.getSessionTaskSummaries(matchedSessionIds)
+        // Same job extras as GET /sessions — content-search summaries replace the
+        // live list rows, so omitting attachedJob drops meters and the active-filter
+        // jobs exception for matching idle sessions (#1424).
+        const attachedJobVersions = new Map(
+            matchedSessionIds.map((id) => [id, engine.allocateAttachedJobVersion(id)])
+        )
+        const attachedJobs = engine.getPrimaryAttachedJobsBySessionIds(matchedSessionIds)
+        // No job verdict here (2026-12-12, B): `?jobStates=true` was accepted on
+        // this route but no client ever sent it — web's content-search calls
+        // carry `query`/`limit`/`sessionIds` only, iOS has no content search, and
+        // Android reads its word from `GET /sessions/:id/jobs`. An opt-in nobody
+        // sends is a contract surface nobody exercises (its `serverTime` was not
+        // even read by the one client that could have), so the switch is gone
+        // rather than kept warm: a search result row is answered by the shared
+        // predicate a shipped client already applies to a row without a verdict.
+        // One clock for the answer even so: the `304` this may return carries the
+        // hub time in its header (`HUB_CLOCK_HEADER`), like the list's does.
+        const now = Date.now()
+        const results = matches
+            .flatMap((match) => {
+                const session = sessionsById.get(match.sessionId)
+                if (!session) return []
+                const attachedJob = attachedJobs.get(session.id) ?? null
+                const summary = toSessionSummary(session, {
+                    attachedJob,
+                    attachedJobUpdatedAt: attachedJobVersions.get(session.id) ?? 0
+                })
+                const taskSummary = taskSummaries.get(session.id)
+                return [{
+                    session: {
+                        ...summary,
+                        futureScheduledMessageCount: scheduledCounts.get(session.id) ?? 0,
+                        nextScheduledAt: nextScheduledAt.get(session.id) ?? null,
+                        activeTaskCount: taskSummary?.activeTaskCount ?? 0,
+                        nextTaskRunAt: taskSummary?.nextTaskRunAt ?? null
+                    },
+                    match: {
+                        messageId: match.messageId,
+                        role: match.role,
+                        seq: match.seq,
+                        createdAt: match.createdAt,
+                        snippet: match.snippet,
+                        truncated: match.truncated
+                    }
+                }]
+            })
+
+        // Same validator rule as the list (`sessionListEtagSource`): a search
+        // result row is a list row, so a `304` here has to mean the same thing
+        // it means there. `now` is still the one clock this answer is built
+        // with, and it is what the response header reports.
+        const payload = {
+            results,
+            hasPotentiallyIncompleteResults
+        }
+        return jsonWithWeakEtag(c, payload, {
+            etagSource: sessionListEtagSource(payload),
+            headers: hubClockHeaders(now)
+        })
+    }
+
+    app.get('/sessions/content-search', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const query = c.req.query('query')?.trim() ?? ''
+        const limitRaw = Number(c.req.query('limit'))
+        const limit = Number.isFinite(limitRaw)
+            ? Math.min(100, Math.max(1, Math.floor(limitRaw)))
+            : 50
+        const searchUrl = new URL(c.req.url)
+        const requestedSessionIds = searchUrl.searchParams.getAll('sessionId')
+            .map((sessionId) => sessionId.trim())
+            .filter(Boolean)
+        const sessionIds = searchUrl.searchParams.has('sessionId')
+            ? [...new Set(requestedSessionIds)]
+            : undefined
+        return respondToSessionContentSearch(c, engine, query, limit, sessionIds)
+    })
+
+    app.post(
+        '/sessions/content-search',
+        bodyLimit({
+            maxSize: MAX_CONTENT_SEARCH_REQUEST_BYTES,
+            onError: (c) => c.json({ error: 'Content search request too large' }, 413)
+        }),
+        async (c) => {
+            const engine = requireSyncEngine(c, getSyncEngine)
+            if (engine instanceof Response) {
+                return engine
+            }
+
+            let body: {
+                query?: unknown
+                limit?: unknown
+                sessionIds?: unknown
+            } | null
+            try {
+                body = await c.req.json() as {
+                    query?: unknown
+                    limit?: unknown
+                    sessionIds?: unknown
+                }
+            } catch (error) {
+                if (error instanceof Error && error.name === 'BodyLimitError') {
+                    return c.json({ error: 'Content search request too large' }, 413)
+                }
+                body = null
+            }
+            if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+                return c.json({ error: 'Invalid body' }, 400)
+            }
+            if (body.query !== undefined && typeof body.query !== 'string') {
+                return c.json({ error: 'Invalid query' }, 400)
+            }
+            if (body.sessionIds !== undefined && (
+                !Array.isArray(body.sessionIds)
+                || body.sessionIds.some((sessionId) => typeof sessionId !== 'string')
+            )) {
+                return c.json({ error: 'Invalid sessionIds' }, 400)
+            }
+
+            const query = typeof body.query === 'string' ? body.query.trim() : ''
+            const limitRaw = Number(body.limit)
+            const limit = Number.isFinite(limitRaw)
+                ? Math.min(100, Math.max(1, Math.floor(limitRaw)))
+                : 50
+            const sessionIds = body.sessionIds === undefined
+                ? undefined
+                : [...new Set(
+                    (body.sessionIds as string[])
+                        .map((sessionId) => sessionId.trim())
+                        .filter(Boolean)
+                )]
+            return respondToSessionContentSearch(c, engine, query, limit, sessionIds)
+        }
+    )
+
+    app.get('/sessions/:id/content-search', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const query = c.req.query('query')?.trim() ?? ''
+        if (!query) return c.json({ matches: [], total: 0, hasPotentiallyIncompleteResults: false })
+        if (Array.from(query).length > MAX_CONTENT_SEARCH_QUERY_CHARACTERS) {
+            return c.json({ error: 'Content search query too long' }, 400)
+        }
+
+        const limitRaw = Number(c.req.query('limit'))
+        const limit = Number.isFinite(limitRaw)
+            ? Math.min(1000, Math.max(1, Math.floor(limitRaw)))
+            : 500
+        const result = engine.searchSessionContentMatches(
+            query,
+            c.get('namespace'),
+            sessionResult.session.id,
+            limit
+        )
+
+        return c.json({
+            matches: result.matches.map(({ sessionId: _sessionId, ...match }) => match),
+            total: result.total,
+            hasPotentiallyIncompleteResults: result.hasPotentiallyIncompleteResults
+        })
+    })
+
+    app.put('/sessions/:id/read-state', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine)
+        if (access instanceof Response) return access
+        // A revision belongs to one session ID. Never apply an old ID's
+        // pending operation to a replacement session via alias resolution.
+        if (access.sessionId !== c.req.param('id')) return c.json({ error: 'Session replaced' }, 409)
+        const body = SessionReadStateRequestSchema.safeParse(await c.req.json().catch(() => null))
+        if (!body.success) return c.json({ error: 'Invalid read state' }, 400)
+        const result = engine.updateReadState(access.sessionId, c.get('namespace'), body.data)
+        if (!result) return c.json({ error: 'Session not found' }, 404)
+        return c.json(result, result.status === 'invalid' ? 400 : result.status === 'conflict' ? 409 : 200)
+    })
+
+    app.get('/sessions/:id/export', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const force = c.req.query('force') === 'true'
+        const result = engine.getSessionExport(
+            sessionResult.sessionId,
+            sessionResult.session,
+            { force }
+        )
+        if (result.type === 'too-large') {
+            return c.json({
+                type: 'too-large',
+                error: 'Session export exceeds the resource limit',
+                code: 'session_export_too_large',
+                count: result.count,
+                estimatedBytes: result.estimatedBytes,
+                maxBytes: result.maxBytes
+            }, 413)
+        }
+        if (result.type === 'warning') {
+            return c.json(result)
+        }
+
+        return c.json(result.payload)
+    })
+
+    app.get('/sessions/:id', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const session = sessionResult.session
+        return jsonWithWeakEtag(
+            c,
+            () => ({ session: toClientSession(session) }),
+            { etag: computeSessionDetailWeakEtag(session) }
+        )
+    })
+
+    app.get('/sessions/:id/external-refs', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const externalRefs = sessionResult.session.metadata?.externalRefs ?? []
+        return c.json({ externalRefs })
+    })
+
+    app.put('/sessions/:id/external-refs', async (c) => {
+        if (!isGithubPrAwarenessEnabled()) {
+            return c.json({
+                error: 'GitHub PR awareness is disabled',
+                code: 'github_pr_awareness_disabled'
+            }, 403)
+        }
+
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SetExternalRefsRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: externalRefs is required' }, 400)
+        }
+
+        try {
+            await engine.setSessionExternalRefs(sessionResult.sessionId, parsed.data.externalRefs)
+            return c.json({ ok: true, externalRefs: parsed.data.externalRefs })
+        } catch (error) {
+            const mapped = mapExternalRefRouteError(error, 'Failed to update external refs')
+            return c.json({ error: mapped.message }, mapped.status)
+        }
+    })
+
+    app.post('/sessions/:id/external-refs/upsert', async (c) => {
+        if (!isGithubPrAwarenessEnabled()) {
+            return c.json({
+                error: 'GitHub PR awareness is disabled',
+                code: 'github_pr_awareness_disabled'
+            }, 403)
+        }
+
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = UpsertExternalRefRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: ref is required' }, 400)
+        }
+
+        const ref = parsed.data.ref
+        try {
+            const externalRefs = await engine.mutateSessionExternalRefs(sessionResult.sessionId, (current) =>
+                upsertGithubPrIntoExternalRefs(current, ref)
+            )
+            return c.json({ ok: true, externalRefs })
+        } catch (error) {
+            const mapped = mapExternalRefRouteError(error, 'Failed to upsert external ref')
+            return c.json({ error: mapped.message }, mapped.status)
+        }
+    })
+
+    app.post('/sessions/:id/external-refs/remove-primary', async (c) => {
+        if (!isGithubPrAwarenessEnabled()) {
+            return c.json({
+                error: 'GitHub PR awareness is disabled',
+                code: 'github_pr_awareness_disabled'
+            }, 403)
+        }
+
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        try {
+            const externalRefs = await engine.mutateSessionExternalRefs(sessionResult.sessionId, (current) =>
+                current.filter((candidate) => candidate.kind !== 'github_pr' || candidate.role !== 'primary')
+            )
+            return c.json({ ok: true, externalRefs })
+        } catch (error) {
+            const mapped = mapExternalRefRouteError(error, 'Failed to remove primary external ref')
+            return c.json({ error: mapped.message }, mapped.status)
+        }
+    })
+
+    app.get('/sessions/:id/cursor-chat-store', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const result = await engine.getCursorChatStoreStatus(
+            sessionResult.sessionId,
+            c.get('namespace')
+        )
+        if (result.type === 'error') {
+            const status = result.code === 'session_not_found' ? 404
+                : result.code === 'access_denied' ? 403
+                    : result.code === 'resume_unavailable' ? 409
+                        : result.code === 'no_machine_online' ? 503
+                            : 503
+            return c.json({ error: result.message, code: result.code }, status)
+        }
+
+        return c.json(result.status)
+    })
+
+    app.post('/sessions/:id/resume', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = body ? ResumeSessionRequestSchema.safeParse(body) : { success: true as const, data: {} }
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const { permissionMode } = parsed.data
+        if (permissionMode !== undefined) {
+            const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+            if (!isPermissionModeAllowedForFlavor(permissionMode, flavor)) {
+                return c.json({ error: 'Invalid permission mode for session flavor' }, 400)
+            }
+        }
+
+        const namespace = c.get('namespace')
+        const result = await engine.resumeSession(
+            sessionResult.sessionId,
+            namespace,
+            permissionMode !== undefined ? { permissionMode } : undefined
+        )
+        if (result.type === 'error') {
+            const status = result.code === 'no_machine_online' ? 503
+                : result.code === 'access_denied' ? 403
+                    : result.code === 'session_not_found' ? 404
+                        : result.code === 'resume_unavailable' ? 409
+                            : result.code === 'rpc_target_missing' ? 503
+                                : result.code === 'engine_unresponsive' ? 503
+                                    : 500
+            return c.json({ error: result.message, code: result.code }, status)
+        }
+
+        return c.json({ type: 'success', sessionId: result.sessionId })
+    })
+
+    app.post('/sessions/:id/reopen', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: false })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const namespace = c.get('namespace')
+        const result = await engine.reopenSession(sessionResult.sessionId, namespace)
+
+        if (result.type === 'incomplete') {
+            return c.json({ error: result.message, missing: result.missing }, 422)
+        }
+
+        if (result.type === 'error') {
+            const status = result.code === 'no_machine_online' ? 503
+                : result.code === 'access_denied' ? 403
+                    : result.code === 'session_not_found' ? 404
+                        : result.code === 'resume_unavailable' ? 409
+                            : result.code === 'metadata_conflict' ? 409
+                                : result.code === 'rpc_target_missing' ? 503
+                                    : result.code === 'engine_unresponsive' ? 503
+                                        : 500
+            return c.json({ error: result.message, code: result.code }, status)
+        }
+
+        return c.json({
+            ok: true,
+            sessionId: result.sessionId,
+            resumed: result.resumed,
+            ...(result.cursorSessionProtocol ? { cursorSessionProtocol: result.cursorSessionProtocol } : {})
+        })
+    })
+
+    app.post('/sessions/:id/upload', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = UploadFileRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const estimatedBytes = estimateBase64Bytes(parsed.data.content)
+        if (estimatedBytes > MAX_UPLOAD_BYTES) {
+            return c.json({ success: false, error: 'File too large (max 50MB)' }, 413)
+        }
+
+        try {
+            const result = await engine.uploadFile(
+                sessionResult.sessionId,
+                parsed.data.filename,
+                parsed.data.content,
+                parsed.data.mimeType
+            )
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                // The engine socket is gone: the upload can never be delivered.
+                return c.json({
+                    success: false,
+                    error: 'Session is not connected to the hub, so the upload cannot be delivered.',
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    success: false,
+                    error: `Session did not acknowledge the upload within ${Math.round(error.timeoutMs / 1000)}s; it may be unresponsive.`,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to upload file'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/uploads', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = InitChunkedUploadRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ success: false, error: 'Invalid body' }, 400)
+        }
+
+        const maxUploadBytes = resolveMaxUploadBytes(process.env.HAPI_MAX_UPLOAD_BYTES)
+        if (parsed.data.size > maxUploadBytes) {
+            return c.json({
+                success: false,
+                error: `File too large (max ${Math.floor(maxUploadBytes / (1024 * 1024))}MB)`,
+                code: 'upload_too_large'
+            }, 413)
+        }
+
+        try {
+            const result = await engine.initChunkedUpload(sessionResult.sessionId, parsed.data)
+            if (!result.success) {
+                return c.json(result, uploadErrorStatus(result.code))
+            }
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to initialize upload'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/uploads/:uploadId/chunk', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const uploadId = c.req.param('uploadId') ?? ''
+        if (!UPLOAD_ID_RE.test(uploadId)) {
+            return c.json({ success: false, error: 'Invalid uploadId', code: 'upload_invalid_chunk' }, 400)
+        }
+
+        const indexRaw = c.req.query('index')
+        if (indexRaw === undefined || !/^\d+$/.test(indexRaw) || !Number.isSafeInteger(Number(indexRaw))) {
+            return c.json({ success: false, error: 'Invalid chunk index', code: 'upload_invalid_chunk' }, 400)
+        }
+
+        const chunkRead = await readBoundedChunkBytes(c.req.raw, UPLOAD_CHUNK_MAX_BYTES)
+        if (!chunkRead.ok) {
+            return c.json({
+                success: false,
+                error: chunkRead.error,
+                code: chunkRead.code
+            }, chunkRead.status)
+        }
+
+        try {
+            const content = Buffer.from(chunkRead.bytes).toString('base64')
+            const result = await engine.uploadFileChunk(
+                sessionResult.sessionId,
+                uploadId,
+                Number(indexRaw),
+                content
+            )
+            if (!result.success) {
+                return c.json(result, uploadErrorStatus(result.code))
+            }
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to upload chunk'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/uploads/:uploadId/finalize', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const uploadId = c.req.param('uploadId') ?? ''
+        if (!UPLOAD_ID_RE.test(uploadId)) {
+            return c.json({ success: false, error: 'Invalid uploadId', code: 'upload_invalid_chunk' }, 400)
+        }
+
+        try {
+            const result = await engine.finalizeChunkedUpload(sessionResult.sessionId, uploadId)
+            if (!result.success) {
+                return c.json(result, uploadErrorStatus(result.code))
+            }
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to finalize upload'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/uploads/:uploadId/abort', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const uploadId = c.req.param('uploadId') ?? ''
+        if (!UPLOAD_ID_RE.test(uploadId)) {
+            return c.json({ success: false, error: 'Invalid uploadId', code: 'upload_invalid_chunk' }, 400)
+        }
+
+        try {
+            const result = await engine.abortChunkedUpload(sessionResult.sessionId, uploadId)
+            if (!result.success) {
+                return c.json(result, uploadErrorStatus(result.code))
+            }
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to abort upload'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/upload/delete', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = DeleteUploadRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            const result = await engine.deleteUploadFile(sessionResult.sessionId, parsed.data.path)
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                // The engine socket is gone: the delete can never be delivered.
+                return c.json({
+                    success: false,
+                    error: 'Session is not connected to the hub, so the delete cannot be delivered.',
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    success: false,
+                    error: `Session did not acknowledge the delete within ${Math.round(error.timeoutMs / 1000)}s; it may be unresponsive.`,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to delete upload'
+            }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/abort', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        try {
+            await engine.abortSession(sessionResult.sessionId)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                // The engine socket is gone: the abort can never be delivered.
+                // Fail in milliseconds instead of hanging into a 500.
+                return c.json({
+                    error: 'Session is not connected to the hub, so the abort cannot be delivered.',
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    error: `Session did not acknowledge the abort within ${Math.round(error.timeoutMs / 1000)}s; it may be unresponsive.`,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            throw error
+        }
+        return c.json({ ok: true })
+    })
+
+    /**
+     * Stop a session that an abort did not stop or cannot reach, and say
+     * which way it went. Unlike abort this does not require the session to be
+     * online: the case it is for is a session whose CLI socket is gone while
+     * the hub still shows it running. `kill` is the caller's word that the
+     * session can be resumed, so its process may be ended.
+     */
+    app.post('/sessions/:id/force-stop', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        const body = await c.req.json().catch(() => null)
+        try {
+            const result = await engine.forceStopSession(sessionResult.sessionId, {
+                kill: body !== null && typeof body === 'object' && (body as { kill?: unknown }).kill === true
+            })
+            return c.json({ ok: true, outcome: result.outcome, pausedTasks: result.pausedTasks })
+        } catch (error) {
+            if (error instanceof Error && error.message === 'Session not found') {
+                return c.json({ error: 'Session not found' }, 404)
+            }
+            if (error instanceof Error && error.message === OPENCODE_REWIND_PENDING_MESSAGE) {
+                return c.json({ error: error.message, code: 'opencode_rewind_pending' }, 409)
+            }
+            throw error
+        }
+    })
+
+    /**
+     * Restart a session: its process is ended and the session opened again in
+     * a process of the build its machine's runner starts now. A restart of the
+     * session that holds a turn is taken only when the caller says so
+     * (`includeBusy`), and one that cannot be done is answered with the reason
+     * it could not — a session that is left as it is, not a failure.
+     */
+    app.post('/sessions/:id/restart', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        // No body at all is a restart with everything at its default: only a body that says something wrong is a 400.
+        const parsed = SessionRestartRequestSchema.safeParse(await c.req.json().catch(() => null) ?? {})
+        if (!parsed.success) return c.json({ error: 'Invalid restart options' }, 400)
+        // The mode the process would come back with is checked against its flavor, exactly as `POST /resume` does:
+        // the body's shape alone let a restart open a session in a mode its flavor does not have (2026-12-11 audit).
+        if (parsed.data.permissionMode !== undefined) {
+            const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+            if (!isPermissionModeAllowedForFlavor(parsed.data.permissionMode, flavor)) {
+                return c.json({ error: 'Invalid permission mode for session flavor', code: 'invalid_permission_mode' }, 400)
+            }
+        }
+
+        c.header('Cache-Control', 'no-store')
+        try {
+            const result = await engine.restartSessionNow(sessionResult.sessionId, c.get('namespace'), {
+                ...(parsed.data.includeBusy === undefined ? {} : { includeBusy: parsed.data.includeBusy }),
+                ...(parsed.data.permissionMode === undefined ? {} : { permissionMode: parsed.data.permissionMode })
+            })
+            const receipt = {
+                ...(result.reason === undefined ? {} : { reason: result.reason }),
+                ...(result.code === undefined ? {} : { code: result.code }),
+                ms: result.ms,
+                ...(result.beforeHostPid === undefined ? {} : { beforeHostPid: result.beforeHostPid }),
+                ...(result.afterHostPid === undefined ? {} : { afterHostPid: result.afterHostPid })
+            }
+            if (result.outcome === 'failed') {
+                return c.json({ ok: false, outcome: 'failed', ...receipt }, 502)
+            }
+            const refused = RESTART_REFUSED_STATUS[result.code ?? ''] ?? RESTART_REFUSED_STATUS[result.reason ?? '']
+            if (refused !== undefined) {
+                return c.json({ ok: false, outcome: result.outcome, ...receipt }, refused)
+            }
+            // `ok` says whether the session was restarted, nothing else: a run of "left as it was" answered `ok: true`
+            // for a request that did nothing, and a caller counting successes off it counted them (2026-12-11 audit, C7).
+            return c.json({ ok: result.outcome === 'restarted', outcome: result.outcome, ...receipt }, 200)
+        } catch (error) {
+            if (error instanceof SessionRestartRefused) {
+                return c.json({ ok: false, code: error.code, error: error.message }, RESTART_REFUSED_STATUS[error.code] ?? 409)
+            }
+            throw error
+        }
+    })
+
+    app.post('/sessions/:id/branch', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const source = requireSessionFromParam(c, engine)
+        if (source instanceof Response) return source
+        const parsed = BranchConversationRequestSchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid branch options' }, 400)
+        const result = await engine.branchConversation(source.sessionId, c.get('namespace'), parsed.data)
+        if (result.type === 'error') return c.json({ error: result.message }, 409)
+        return c.json({ sessionId: result.sessionId, ...(result.warning ? { warning: result.warning } : {}) })
+    })
+
+    app.post('/sessions/:id/fork', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const rawBody = await c.req.text()
+        let body: unknown = {}
+        if (rawBody.trim()) {
+            try {
+                body = JSON.parse(rawBody)
+            } catch {
+                return c.json({ error: 'Invalid JSON body' }, 400)
+            }
+        }
+        const parsed = ForkConversationRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const result = await engine.forkConversation(
+            sessionResult.sessionId,
+            c.get('namespace'),
+            parsed.data.messageLocalId,
+            parsed.data.latestCompleted,
+            parsed.data.boundary
+        )
+        if (result.type === 'error') {
+            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, 409)
+        }
+        return c.json({ sessionId: result.sessionId })
+    })
+
+    app.post('/sessions/:id/fork-preview', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = ForkPreviewRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const result = await engine.forkPreview(
+            sessionResult.sessionId,
+            c.get('namespace'),
+            parsed.data.intent,
+            parsed.data.messageLocalId
+        )
+        if (result.type === 'error') {
+            return c.json({ error: result.message }, 409)
+        }
+        return c.json(result.preview)
+    })
+
+    app.post('/sessions/:id/rewind', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = RewindConversationRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        // Every rewind boundary token is minted on an active source, so a
+        // confirm arriving on an inactive one is a moved boundary the engine
+        // must re-check (boundary_moved refresh), mirroring the fork route.
+        // Legacy token-less rewinds keep the session_inactive 409.
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: !parsed.data.boundary })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const result = await engine.rewindConversation(
+            sessionResult.sessionId,
+            c.get('namespace'),
+            parsed.data.messageLocalId,
+            parsed.data.boundary
+        )
+        if (result.type === 'error') {
+            return c.json({
+                error: result.message,
+                code: result.code,
+                hydrateFailed: result.hydrateFailed === true
+            }, result.hydrateFailed ? 500 : 409)
+        }
+        return c.json({ success: true as const })
+    })
+
+    app.post('/sessions/:id/archive', async (c) => {
+        // tiann/hapi#916: relax the blanket `requireActive: true` guard so
+        // the endpoint is idempotent for already-archived rows AND can clean
+        // up split-brain rows after a hub-restart cascade (inactive in cache
+        // but metadata.lifecycleState still 'running'). Normal inactive rows
+        // that are not archived (completed stubs, UI Delete/Reopen targets)
+        // keep the old 409 contract.
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const lifecycleState = sessionResult.session.metadata?.lifecycleState
+        const runnerOwned = sessionResult.session.metadata?.startedBy === 'runner'
+            || sessionResult.session.metadata?.startedFromRunner === true
+        if (!runnerOwned && !sessionResult.session.active && lifecycleState === 'archived') {
+            return c.json({ ok: true, alreadyArchived: true })
+        }
+
+        // tiann/hapi#1820: `idle` is a live lifecycle too — a session the hub
+        // reconciled as keepalive-only must stay archivable once its socket
+        // finally drops, exactly like a stale `running` row.
+        if (!sessionResult.session.active && !isLiveLifecycleState(lifecycleState)
+            && !(runnerOwned && lifecycleState === 'archived')) {
+            return c.json({ error: 'Session is inactive' }, 409)
+        }
+
+        try {
+            await engine.archiveSession(sessionResult.sessionId)
+        } catch (error) {
+            if (error instanceof ArchiveCleanupError) {
+                return c.json({ error: error.message, code: error.code }, error.status)
+            }
+            // archiveSession already handles a vanished engine socket benignly
+            // (markSessionArchivedFromHub); the only delivery failure that
+            // escapes it is an ack-deadline blowout, which is a 503, not a 500.
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    error: `Session did not acknowledge the archive within ${Math.round(error.timeoutMs / 1000)}s; it may be unresponsive.`,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            throw error
+        }
+        return c.json({ ok: true })
+    })
+
+    app.post('/sessions/:id/model-error/acknowledge', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = AcknowledgeModelErrorRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+
+        try {
+            await engine.acknowledgeModelError(sessionResult.sessionId, parsed.data.eventId)
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to acknowledge model error'
+            if (
+                message.includes('concurrently')
+                || message.includes('version')
+                || message.includes('changed')
+            ) {
+                return c.json({ error: message }, 409)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/model-error/bridge', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        // Bridge needs a live CLI RPC target; inactive → 409 session_inactive.
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'cursor') {
+            return c.json({ error: 'Model error bridge is only supported for Cursor sessions' }, 400)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = BridgeModelErrorRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+
+        try {
+            const result = await engine.bridgeModelError(
+                sessionResult.sessionId,
+                parsed.data.eventId
+            )
+            if (!result.ok) {
+                return c.json({ ok: false, reason: result.reason ?? 'not_bridgeable' }, 409)
+            }
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to bridge model error'
+            if (
+                message.includes('not active')
+                || message.includes('not transient')
+                || message.includes('already bridged')
+                || message.includes('already failed')
+                || message.includes('changed')
+                || message.includes('superseded')
+                || message.includes('not bridgeable')
+            ) {
+                return c.json({ error: message }, 409)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/model-error/auto-bridge-setting', async (c) => {
+        // Owner-only — matches CLI create/get which force false for tenants.
+        if (c.get('namespace') !== 'default') {
+            return c.json({ error: 'Model error auto-bridge is only available to the hub owner' }, 403)
+        }
+
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'cursor') {
+            return c.json({ error: 'Model error auto-bridge is only supported for Cursor sessions' }, 400)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        if (!body || typeof body !== 'object' || typeof body.enabled !== 'boolean') {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, {
+                autoBridgeTransientModelErrors: body.enabled
+            })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply auto-bridge setting'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/migrate-to-acp', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        // Codex #34 P2 (round 13): `c.req.json().catch(() => ({}))` silently
+        // converts malformed JSON into an empty object — which then passes
+        // CursorMigrateToAcpRequestSchema (all fields optional) and runs
+        // the migration with DESTRUCTIVE defaults (keepSource defaults to
+        // remove-after-flip). An operator who intended `{"keepSource": true}`
+        // but sent a truncated body would see the legacy store removed
+        // anyway. Distinguish "no body at all" (defaults are fine) from
+        // "malformed JSON" (reject with 400).
+        const rawBody = await c.req.text()
+        let body: unknown = {}
+        if (rawBody.trim().length > 0) {
+            try {
+                body = JSON.parse(rawBody)
+            } catch {
+                return c.json({ error: 'Invalid JSON body' }, 400)
+            }
+        }
+        const parsed = CursorMigrateToAcpRequestSchema.safeParse(body ?? {})
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+
+        const namespace = c.get('namespace')
+        const outcome = await engine.migrateLegacyCursorSession(
+            sessionResult.sessionId,
+            namespace,
+            parsed.data
+        )
+        const status = outcome.ok ? 200
+            : outcome.reason === 'already_acp' || outcome.reason === 'not_cursor_session' || outcome.reason === 'no_cursor_session_id' ? 409
+                : outcome.reason === 'running_refused' ? 409
+                    : outcome.reason === 'target_already_exists' ? 409
+                        : outcome.reason === 'no_legacy_store_on_disk' ? 404
+                            : 500
+        return c.json(outcome, status)
+    })
+
+    app.post('/sessions/:id/codex/plan/implement', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine, { requireActive: true })
+        if (access instanceof Response) return access
+        if (access.session.metadata?.flavor !== 'codex' || !access.session.metadata.capabilities?.concurrentClients) {
+            return c.json({ ok: false, code: 'unavailable', error: 'An active shared Codex session is required' }, 409)
+        }
+        const parsed = ImplementCodexPlanRequestSchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
+        const result = await engine.implementCodexPlan(access.sessionId, c.get('namespace'), parsed.data.planId).catch(() => ({
+            ok: false as const, code: 'indeterminate' as const,
+            error: 'Plan implementation could not be confirmed. Reconnect and check the mode, queue and conversation before retrying.'
+        }))
+        const status = result.ok ? 200 : result.code === 'indeterminate' ? 503 : result.code === 'failed' ? 503 : 409
+        return c.json(result, status)
+    })
+
+    app.post('/sessions/:id/clear', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const session = requireSessionFromParam(c, engine)
+        if (session instanceof Response) return session
+        if (!session.session.metadata?.capabilities?.concurrentClients) return c.json({ error: 'Shared session required' }, 409)
+        let sessionId = session.sessionId
+        const namespace = c.get('namespace')
+        if (!session.session.active) {
+            // All clients intercept /clear and /new. Resume here so they share
+            // the normal Runner lifecycle instead of reimplementing it.
+            const result = await engine.resumeSession(sessionId, namespace, { permissionMode: session.session.permissionMode })
+            if (result.type === 'error') {
+                const status = result.code === 'no_machine_online' ? 503
+                    : result.code === 'access_denied' ? 403
+                        : result.code === 'session_not_found' ? 404
+                            : result.code === 'resume_unavailable' ? 409
+                                : result.code === 'rpc_target_missing' ? 503
+                                    : result.code === 'engine_unresponsive' ? 503
+                                        : 500
+                return c.json({ error: result.message, code: result.code }, status)
+            }
+            sessionId = result.sessionId
+        }
+        return c.json(await engine.clearConversation(sessionId, namespace))
+    })
+
+    app.post('/sessions/:id/switch', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        if (sessionResult.session.metadata?.capabilities?.concurrentClients) return c.json({ error: 'Shared sessions do not switch modes', code: 'control_mode_not_applicable' }, 409)
+        try {
+            await engine.switchSession(sessionResult.sessionId, 'remote')
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                // The engine socket is gone: the switch can never be delivered.
+                return c.json({
+                    error: 'Session is not connected to the hub, so the mode switch cannot be delivered.',
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    error: `Session did not acknowledge the mode switch within ${Math.round(error.timeoutMs / 1000)}s; it may be unresponsive.`,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            throw error
+        }
+        return c.json({ ok: true })
+    })
+
+    app.post('/sessions/:id/permission-mode', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionPermissionModeRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        const mode = parsed.data.mode
+
+        const allowedModes = getPermissionModesForFlavor(flavor)
+        if (allowedModes.length === 0) {
+            return c.json({ error: 'Permission mode not supported for session flavor' }, 400)
+        }
+
+        if (!isPermissionModeAllowedForFlavor(mode, flavor)) {
+            return c.json({ error: 'Invalid permission mode for session flavor' }, 400)
+        }
+        if (flavor === 'opencode' && mode === 'plan' && sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'OpenCode plan mode is only supported for remote sessions' }, 409)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, { permissionMode: mode })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply permission mode'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/collaboration-mode', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'codex') {
+            return c.json({ error: 'Collaboration mode is only supported for Codex sessions' }, 400)
+        }
+        if (sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'Collaboration mode can only be changed for remote Codex sessions' }, 409)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionCollaborationModeRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, { collaborationMode: parsed.data.mode })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply collaboration mode'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/copilot-agent-mode', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'copilot') {
+            return c.json({ error: 'Copilot agent mode is only supported for Copilot sessions' }, 400)
+        }
+        if (sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'Copilot agent mode can only be changed for remote Copilot sessions' }, 409)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionCopilotAgentModeRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, { copilotAgentMode: parsed.data.mode })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply Copilot agent mode'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/model', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionModelRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (!supportsModelChange(flavor)) {
+            return c.json({ error: 'Model selection is not supported for this session' }, 400)
+        }
+        if (sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            if (flavor === 'codex') {
+                return c.json({ error: 'Model selection can only be changed for remote Codex sessions' }, 409)
+            }
+            if (flavor === 'cursor') {
+                return c.json({ error: 'Model selection can only be changed for remote Cursor sessions' }, 409)
+            }
+            if (flavor === 'grok') {
+                return c.json({ error: 'Model selection can only be changed for remote Grok sessions' }, 409)
+            }
+        }
+
+        // Pi commits the model before setting its thinking level, so a failure
+        // in between would leave half of the request applied.
+        const { model, effort } = parsed.data
+        if (effort !== undefined && !usesEffortWithModelChange(flavor)) {
+            return c.json({ error: 'Effort can only be sent with a model change for Claude and Antigravity sessions' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, effort === undefined ? { model } : { model, effort })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply model'
+            // A model of the hub's catalog that this machine cannot use: the
+            // page says why, in its own words, from the code.
+            const refused = error instanceof ModelUnavailableError
+            return c.json({ error: message, ...(refused ? { code: 'model_unavailable', reasonCode: error.reasonCode } : {}) }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/model-reasoning-effort', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (!usesModelReasoningEffort(flavor)) {
+            return c.json({ error: 'Model reasoning effort is only supported for Codex, OpenCode, DSH, and Hermes sessions' }, 400)
+        }
+        if (sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'Model reasoning effort can only be changed for remote sessions' }, 409)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionModelReasoningEffortRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, {
+                modelReasoningEffort: parsed.data.modelReasoningEffort
+            })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply model reasoning effort'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/effort', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionEffortRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (!supportsEffort(flavor)) {
+            return c.json({ error: 'Effort selection is not supported for this session type' }, 400)
+        }
+        if (flavor === 'grok' && sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'Effort can only be changed for remote Grok sessions' }, 409)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, { effort: parsed.data.effort })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply effort'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/service-tier', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'codex') {
+            return c.json({ error: 'Fast mode is only supported for Codex sessions' }, 400)
+        }
+        if (sessionResult.session.agentState?.controlledByUser === true && !sessionResult.session.metadata?.capabilities?.concurrentClients) {
+            return c.json({ error: 'Fast mode can only be changed for remote sessions' }, 409)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionServiceTierRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        try {
+            await engine.applySessionConfig(sessionResult.sessionId, {
+                serviceTier: parsed.data.serviceTier
+            })
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to apply service tier'
+            return c.json({ error: message }, 409)
+        }
+    })
+
+    app.patch('/sessions/:id', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = RenameSessionRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: name, titleLocked, or translateInput is required' }, 400)
+        }
+
+        try {
+            if (parsed.data.translateInput !== undefined) {
+                if (parsed.data.translateInput && !engine.isInputTranslationAvailable()) {
+                    return c.json({ error: 'Input translation is not configured on this hub' }, 400)
+                }
+                await engine.setSessionTranslateInput(sessionResult.sessionId, parsed.data.translateInput)
+            }
+            if (parsed.data.name !== undefined || parsed.data.titleLocked !== undefined) {
+                await engine.renameSession(sessionResult.sessionId, parsed.data.name, parsed.data.titleLocked)
+            }
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to rename session'
+            // Map concurrency/version errors to 409 conflict
+            if (message.includes('concurrently') || message.includes('version')) {
+                return c.json({ error: message }, 409)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    app.post('/sessions/:id/title-suggestion', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        try {
+            const title = await engine.suggestSessionTitle(sessionResult.sessionId)
+            return c.json({ title })
+        } catch (error) {
+            if (error instanceof TitleSuggestionError) {
+                return c.json({ error: error.message }, error.status)
+            }
+            return c.json({ error: 'Failed to generate a session title' }, 503)
+        }
+    })
+
+    app.patch('/sessions/:id/summary', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = UpdateSessionSummaryRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: text is required' }, 400)
+        }
+
+        try {
+            await engine.updateSessionSummary(sessionResult.sessionId, parsed.data.text, parsed.data.titleLocked)
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to update session summary'
+            if (message.includes('concurrently') || message.includes('version')) {
+                return c.json({ error: message }, 409)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    app.put('/sessions/:id/pin', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SetSessionPinnedRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: mode must be none, project, or global' }, 400)
+        }
+
+        engine.setSessionPinMode(sessionResult.sessionId, parsed.data.mode)
+        return c.json({ ok: true })
+    })
+
+    app.delete('/sessions/:id', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        if (sessionResult.session.active) {
+            return c.json({ code: 'session_active', error: SESSION_DELETE_CONFLICT_MESSAGES.session_active }, 409)
+        }
+
+        // Attached jobs outlive active=false; CASCADE would erase a live meter and
+        // leave supervisors PATCHing a deleted session (404 forever). Only a *live*
+        // one is a reason to refuse: a `running` row whose heartbeat stopped is a
+        // zombie whose supervisor will never write the terminal status that would let
+        // the row go, and the data layer deletes over it
+        // (`sessionCache.deleteSession` → `getPrimaryLiveRunning`). Asking the raw row
+        // here refused a delete the layer below performs — up to sixteen minutes of "a
+        // job is running" for a job that is not (2026-12-11 audit, I-8).
+        //
+        // No `canClearStale` in this body: the read above keeps a reporting row over a
+        // stopped one, so `job` is live and there is no zombie meter to clear — the
+        // field could only ever have said `false`, and a client that read `true` as
+        // "clear that record and retry" had a branch no hub can reach (2026-12-11
+        // audit, B). "Is there a leftover at all?" is `GET /sessions/:id/jobs`'s
+        // `primaryState`, answered from the whole projection — this route would need a
+        // second store read per refusal to answer it, and that is the cost the field's
+        // removal avoids.
+        const job = engine.getPrimaryLiveAttachedJob(sessionResult.sessionId)
+        if (job) {
+            return c.json({
+                code: 'attached_job_running',
+                job,
+                error: SESSION_DELETE_CONFLICT_MESSAGES.attached_job_running
+            }, 409)
+        }
+
+        try {
+            await engine.deleteSession(sessionResult.sessionId)
+            return c.json({ ok: true })
+        } catch (error) {
+            // The race the read above cannot close, answered as typed conflicts
+            // rather than by reading words out of a sentence: the data layer throws
+            // `SessionDeleteConflict` for exactly the two lifecycle refusals this
+            // route guards on, so the code is the error's own (`session_active` /
+            // `attached_job_running`) and a caller reads one shape whichever side
+            // answered it — the guard's body or this one. `message.includes(...)`
+            // was both too wide (any message mentioning "active") and, for the
+            // attached-job sentence, a race between two substring tests; the clause
+            // that answers is now the error's code, attached job first because that
+            // is the more specific refusal (2026-12-12 audit).
+            if (error instanceof SessionDeleteConflict) {
+                return sessionDeleteConflictResponse(c, engine, sessionResult.sessionId, error.code, error.message)
+            }
+            const message = error instanceof Error ? error.message : 'Failed to delete session'
+            // Engines other than the session cache (fakes, alternate hosts) still
+            // throw plain `Error`s. Match the sentence the data layer starts with —
+            // not a substring — and still answer a `code`, so no 409 leaves here
+            // without one. Attached job first: its sentence must never be read as
+            // the "active" one.
+            const legacyCode = sessionDeleteConflictCodeForMessage(message)
+            if (legacyCode) {
+                return sessionDeleteConflictResponse(c, engine, sessionResult.sessionId, legacyCode, message)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    /*
+     * Scratchlist v2 (tiann/hapi#893).
+     *
+     * Operator-private notes attached to a session. All four routes use
+     * the existing `requireSessionFromParam` guard so the same auth /
+     * namespace check applies as every other session-scoped route -
+     * scratchlist contents must NOT leak across namespaces, and a 403 /
+     * 404 is returned for sessions the caller cannot access.
+     *
+     * SSE: every successful mutation emits a `session-updated` patch
+     * carrying `scratchlistUpdatedAt` (handled in `SyncEngine`). The web
+     * client uses that as a cache-invalidation token to refetch GET.
+     */
+
+    app.get('/sessions/:id/scratchlist/limits', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        return c.json({ limits: loadScratchlistAttachmentLimitsFromEnv() })
+    })
+
+    app.post('/sessions/:id/scratchlist/upload', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = UploadFileRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body' }, 400)
+        }
+
+        const namespace = c.get('namespace')
+        const result = await engine.uploadScratchlistAttachment(
+            sessionResult.sessionId,
+            namespace,
+            parsed.data.filename,
+            parsed.data.content,
+            parsed.data.mimeType
+        )
+        if (!result.success) {
+            const status = result.code === 'scratchlist_attachment_too_large' ? 413 : 400
+            return c.json({ success: false, error: result.error, code: result.code }, status)
+        }
+        return c.json({ success: true, attachment: result.attachment })
+    })
+
+    app.get('/sessions/:id/scratchlist/attachments/:attachmentId', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const attachmentId = c.req.param('attachmentId')
+        if (!attachmentId) {
+            return c.json({ error: 'Missing attachmentId' }, 400)
+        }
+
+        const entries = engine.listScratchlistEntries(sessionResult.sessionId)
+        const match = entries
+            .flatMap((entry) => entry.attachments)
+            .find((att) => att.id === attachmentId)
+        if (!match) {
+            return c.json({ error: 'Attachment not found' }, 404)
+        }
+
+        const file = await engine.readScratchlistAttachment(match.path)
+        if (!file) {
+            return c.json({ error: 'Attachment file missing' }, 404)
+        }
+        return new Response(file.buffer, {
+            headers: {
+                'Content-Type': match.mimeType,
+                // Defense in depth: metadata may predate resolve-time canonicalize.
+                'Content-Disposition': `inline; filename="${match.filename.replace(/[\r\n\0"\\]/g, '_')}"`,
+            },
+        })
+    })
+
+    app.get('/sessions/:id/scratchlist', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const entries = engine.listScratchlistEntries(sessionResult.sessionId)
+        return c.json({ entries })
+    })
+
+    app.post('/sessions/:id/scratchlist', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = ScratchlistEntryCreateRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+
+        // Idempotent-retry short-circuit (HAPI Bot, PR #896 review):
+        // when the caller supplies an explicit entryId AND that id
+        // already exists, return the canonical row with 200 BEFORE the
+        // cap check fires. Otherwise a session sitting at the
+        // 200-entry cap would 409 a duplicate POST that should be a
+        // no-op - which is exactly the path the localStorage migration
+        // retry uses after a partial failure.
+        if (parsed.data.entryId) {
+            const existing = engine.getScratchlistEntry(
+                sessionResult.sessionId,
+                parsed.data.entryId
+            )
+            if (existing) {
+                return c.json({ entry: existing }, 200)
+            }
+        }
+
+        // Server-side cap enforcement. Mirrors the web-side cap so a
+        // malicious / runaway client can't drive the table without
+        // bound. Bypassing the optimistic add path on the web client
+        // (e.g. direct REST call) hits this guard. Bumped only with the
+        // shared SCRATCHLIST_MAX_ENTRIES constant.
+        const currentCount = engine.countScratchlistEntries(sessionResult.sessionId)
+        if (currentCount >= SCRATCHLIST_MAX_ENTRIES) {
+            return c.json({
+                error: `Scratchlist is at its ${SCRATCHLIST_MAX_ENTRIES}-entry cap`,
+                code: 'scratchlist_at_cap'
+            }, 409)
+        }
+
+        const limits = loadScratchlistAttachmentLimitsFromEnv()
+        const namespace = c.get('namespace')
+        const checked = await engine.resolveScratchlistAttachmentsForSession(
+            sessionResult.sessionId,
+            namespace,
+            parsed.data.attachments
+        )
+        if (!checked.ok) {
+            return c.json({ error: checked.error, code: 'scratchlist_attachment_invalid' }, 400)
+        }
+        const diskBytes = await engine.sumScratchlistAttachmentBytesOnDisk(sessionResult.sessionId, namespace)
+        const entryBytes = checked.attachments.reduce((sum, att) => sum + att.size, 0)
+        // Files are already on disk from upload; don't double-count them.
+        const sessionBytesBefore = Math.max(0, diskBytes - entryBytes)
+        const attachmentValidation = validateScratchlistAttachmentsForWrite(
+            checked.attachments,
+            limits,
+            sessionBytesBefore
+        )
+        if (!attachmentValidation.ok) {
+            return c.json({ error: attachmentValidation.error, code: attachmentValidation.code }, 400)
+        }
+
+        const result = engine.createScratchlistEntry(
+            sessionResult.sessionId,
+            parsed.data.text.trim(),
+            {
+                entryId: parsed.data.entryId,
+                createdAt: parsed.data.createdAt,
+                attachments: checked.attachments,
+            }
+        )
+        if (result.outcome === 'session-not-found') {
+            return c.json({ error: 'Session not found' }, 404)
+        }
+        // `duplicate` (same entryId already exists) returns 200 with the
+        // canonical row so the migration path can retry idempotently.
+        // The web client treats 200-with-existing as success either way.
+        return c.json({ entry: result.entry }, result.outcome === 'created' ? 201 : 200)
+    })
+
+    app.put('/sessions/:id/scratchlist/:entryId', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const entryId = c.req.param('entryId')
+        if (!entryId) {
+            return c.json({ error: 'Missing entryId' }, 400)
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = ScratchlistEntryUpdateRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+
+        const existing = engine.getScratchlistEntry(sessionResult.sessionId, entryId)
+        if (!existing) {
+            return c.json({ error: 'Scratchlist entry not found' }, 404)
+        }
+
+        const nextText = parsed.data.text !== undefined ? parsed.data.text.trim() : existing.text
+        const namespace = c.get('namespace')
+        let nextAttachments = existing.attachments
+        if (parsed.data.attachments !== undefined) {
+            const checked = await engine.resolveScratchlistAttachmentsForSession(
+                sessionResult.sessionId,
+                namespace,
+                parsed.data.attachments
+            )
+            if (!checked.ok) {
+                return c.json({ error: checked.error, code: 'scratchlist_attachment_invalid' }, 400)
+            }
+            nextAttachments = checked.attachments
+        }
+        if (nextText.trim().length === 0 && nextAttachments.length === 0) {
+            return c.json({
+                error: 'Scratchlist entry requires text or attachments',
+                code: 'scratchlist_entry_empty',
+            }, 400)
+        }
+        const limits = loadScratchlistAttachmentLimitsFromEnv()
+        const diskBytes = await engine.sumScratchlistAttachmentBytesOnDisk(sessionResult.sessionId, namespace)
+        const removedAttachments = existing.attachments.filter(
+            (old) => !nextAttachments.some((next) => next.id === old.id)
+        )
+        const sessionBytesBefore = scratchlistSessionBytesBeforeForPut(
+            diskBytes,
+            nextAttachments,
+            removedAttachments,
+        )
+        const attachmentValidation = validateScratchlistAttachmentsForWrite(
+            nextAttachments,
+            limits,
+            sessionBytesBefore
+        )
+        if (!attachmentValidation.ok) {
+            return c.json({ error: attachmentValidation.error, code: attachmentValidation.code }, 400)
+        }
+
+        const updated = engine.updateScratchlistEntry(
+            sessionResult.sessionId,
+            entryId,
+            {
+                text: nextText,
+                attachments: nextAttachments,
+            }
+        )
+        if (!updated) {
+            return c.json({ error: 'Scratchlist entry not found' }, 404)
+        }
+        if (removedAttachments.length > 0) {
+            const remainingIds = new Set(
+                engine
+                    .listScratchlistEntries(sessionResult.sessionId)
+                    .flatMap((entry) => entry.attachments.map((att) => att.id))
+            )
+            const orphaned = removedAttachments.filter((att) => !remainingIds.has(att.id))
+            if (orphaned.length > 0) {
+                void import('../../scratchlistAttachments/storage').then(({ deleteScratchlistAttachmentFiles, getHapiHomeDir }) =>
+                    deleteScratchlistAttachmentFiles(getHapiHomeDir(), orphaned)
+                )
+            }
+        }
+        return c.json({ entry: updated })
+    })
+
+    app.delete('/sessions/:id/scratchlist/attachments/:attachmentId', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const attachmentId = c.req.param('attachmentId')
+        if (!attachmentId) {
+            return c.json({ error: 'Missing attachmentId' }, 400)
+        }
+
+        const entries = engine.listScratchlistEntries(sessionResult.sessionId)
+        const stillReferenced = entries.some((entry) =>
+            entry.attachments.some((att) => att.id === attachmentId)
+        )
+        if (stillReferenced) {
+            return c.json({
+                error: 'Attachment is still referenced by a scratchlist entry',
+                code: 'scratchlist_attachment_in_use',
+            }, 409)
+        }
+
+        const removed = await engine.deleteScratchlistAttachmentById(
+            sessionResult.sessionId,
+            c.get('namespace'),
+            attachmentId
+        )
+        if (!removed) {
+            return c.json({ error: 'Attachment not found' }, 404)
+        }
+        return c.json({ ok: true })
+    })
+
+    app.delete('/sessions/:id/scratchlist/:entryId', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const entryId = c.req.param('entryId')
+        if (!entryId) {
+            return c.json({ error: 'Missing entryId' }, 400)
+        }
+        const removed = engine.deleteScratchlistEntry(sessionResult.sessionId, entryId)
+        if (!removed) {
+            return c.json({ error: 'Scratchlist entry not found' }, 404)
+        }
+        return c.json({ ok: true })
+    })
+
+    // tiann/hapi#1404 — session-attached long-running jobs (works while agent idle).
+    const JOB_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+    /**
+     * Who is erasing which row, for the audit line the two removal routes write.
+     * The actor comes from the JWT the request was made with (`userId` is absent
+     * only when these routes run without the auth middleware, which is tests).
+     */
+    function auditEntry(
+        c: Context<WebAppEnv>,
+        via: 'delete' | 'clear-stale' | 'update' | 'set',
+        owner: { requestedSessionId: string; sessionId: string },
+        job: { key: string; status: string; runId?: string; heartbeatAt: number; startedAt: number },
+        confirmedBy?: string
+    ): SessionJobAuditEntry {
+        return {
+            actor: { userId: c.get('userId'), namespace: c.get('namespace') },
+            via,
+            requestedSessionId: owner.requestedSessionId,
+            sessionId: owner.sessionId,
+            job,
+            ...(confirmedBy !== undefined ? { confirmedBy } : {})
+        }
+    }
+
+    /** What the caller named beyond the key: the generation, an explicit `confirm=live`, or nothing. */
+    function namedByCaller(expectedRunId: string | undefined, confirmedLive: boolean): string | undefined {
+        const named = [
+            expectedRunId !== undefined ? 'expectedRunId' : null,
+            confirmedLive ? 'confirm=live' : null
+        ].filter((part): part is string => part !== null)
+        return named.length > 0 ? named.join('+') : undefined
+    }
+
+    /**
+     * The 409 body for a write to a live meter.
+     *
+     * Deliberately the same shape as the `DELETE` route's refusal (`code`, `job`,
+     * `error`): a client that already knows how to read "the job you asked about
+     * is still running" reads this one too. It carries no `canClearStale`: the row
+     * is alive, so there is no zombie record being offered and the field could only
+     * ever say `false` (2026-12-11 audit, B). The operator has to stop the work (or
+     * say `confirm=live`).
+     */
+    function attachedJobLiveWriteRefusal(
+        job: import('@hapi/protocol').AttachedJob,
+        error: string
+    ): { code: 'attached_job_running'; job: import('@hapi/protocol').AttachedJob; error: string } {
+        return { code: 'attached_job_running', job, error }
+    }
+
+    function resolveJobOwnerSession(
+        c: Context<WebAppEnv>,
+        engine: SyncEngine
+    ): { requestedSessionId: string; sessionId: string; session: Session } | Response {
+        const rawId = c.req.param('id') ?? ''
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            // Session may already be deleted after merge — still try acceptor redirect.
+            const namespace = c.get('namespace')
+            const redirected = engine.resolveAttachedJobSessionId(rawId, namespace)
+            if (redirected !== rawId) {
+                const access = engine.resolveSessionAccess(redirected, namespace)
+                if (access.ok) {
+                    return {
+                        requestedSessionId: rawId,
+                        sessionId: access.sessionId,
+                        session: access.session,
+                    }
+                }
+            }
+            return sessionResult
+        }
+        // requestedSessionId stays the raw URL id: the session lookup follows a
+        // merged-away id to its survivor, but `<old id>/<job key>` remaps are
+        // keyed by the id the supervisor still holds.
+        const namespace = c.get('namespace')
+        const ownerId = engine.resolveAttachedJobSessionId(sessionResult.sessionId, namespace)
+        if (ownerId === sessionResult.sessionId) {
+            return {
+                requestedSessionId: rawId,
+                sessionId: sessionResult.sessionId,
+                session: sessionResult.session,
+            }
+        }
+        const access = engine.resolveSessionAccess(ownerId, namespace)
+        if (!access.ok) {
+            return {
+                requestedSessionId: rawId,
+                sessionId: sessionResult.sessionId,
+                session: sessionResult.session,
+            }
+        }
+        return {
+            requestedSessionId: rawId,
+            sessionId: access.sessionId,
+            session: access.session,
+        }
+    }
+
+    function resolveJobKey(
+        c: Context<WebAppEnv>,
+        engine: SyncEngine,
+        owner: { requestedSessionId: string; sessionId: string },
+        jobKey: string
+    ): string {
+        return engine.resolveAttachedJobKey(
+            owner.requestedSessionId,
+            owner.sessionId,
+            jobKey,
+            c.get('namespace')
+        )
+    }
+
+    app.get('/sessions/:id/jobs', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = resolveJobOwnerSession(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        // `primary` is the raw projection, kept byte-for-byte for the clients
+        // that render it (tiann/hapi#1404) — a `running` row may be a zombie
+        // whose supervisor stopped reporting. `primaryState` is the answer those
+        // clients should not have to guess: `live` is work in progress (the
+        // session delete answers 409 `attached_job_running`), `stale` is a
+        // record whose heartbeat stopped (it can be removed with
+        // `clear-stale`), `none` is no running row at all. Additive: readers
+        // that only know `jobs`/`primary` see exactly what they saw before.
+        //
+        // `serverTime` is the hub's clock at answer time. The age that decides
+        // `live`/`stale` is measured against *this* clock, never the client's:
+        // a laptop a few minutes off would otherwise age a live meter past
+        // `ATTACHED_JOB_STALE_MS` (or the reverse) and disagree with
+        // `primaryState` about the same row. Same field
+        // `GET /sessions` already sends (2026-12-11 audit, C).
+        //
+        // **One clock read for the whole answer** (2026-12-12 audit, C). The
+        // verdict is *about an instant*, and `serverTime` is that instant: the
+        // caller ages `primary` with it. Two `Date.now()` calls — the shape this
+        // route had until now, one inside `attachedJobPrimaryState` and one for
+        // the body — can straddle a millisecond, and a heartbeat sitting exactly
+        // `ATTACHED_JOB_STALE_MS` back is then answered `live` by a body whose
+        // own clock says the row is one millisecond past `stale`. Nothing in the
+        // response can tell the caller which field to trust, and the caller's
+        // recomputation (`attachedJobStateHolds`) is the one the erasure flow
+        // uses: a body that contradicts itself is a body that can make
+        // `clear-stale` erase a live meter. `GET /sessions` reads its clock once
+        // for the same reason (v29.252); this is that rule on the one read whose
+        // word is also an erasure criterion.
+        //
+        // **No clock header on this answer** (2026-12-12 audit, B). The hub's
+        // `X-Hapi-Server-Time` exists for exactly one job: hand a `304` the clock
+        // its empty body cannot carry. This read answers **no validator**, on
+        // purpose — a `304` would drop `primaryState`, the only erasure criterion
+        // `clear-stale` has — so a `304` cannot happen here, and the header's
+        // only reason does not exist. It rode along anyway for two rounds and no
+        // client ever read it: the body always carries `serverTime`, and the one
+        // client that ages this word (Android) reads that field. A header nobody
+        // reads is a second spelling of the same instant, and the next change is
+        // free to let it drift from the body it duplicates — so it is deleted
+        // rather than kept warm.
+        //
+        // `Cache-Control: no-store` is the rest of that argument. The validator
+        // is what once made "never served blind" true; without one, nothing else
+        // stops an intermediary or a client cache from storing this answer — and
+        // a stored `primaryState` is a verdict about an instant that has passed,
+        // which is precisely the word `clear-stale` acts on.
+        const now = Date.now()
+        const primary = engine.getPrimaryAttachedJob(sessionResult.sessionId)
+        return c.json(
+            {
+                jobs: engine.listSessionJobs(sessionResult.sessionId),
+                primary,
+                primaryState: attachedJobPrimaryState(primary, now),
+                serverTime: now
+            },
+            200,
+            { 'Cache-Control': 'no-store' }
+        )
+    })
+
+    app.put('/sessions/:id/jobs/:jobKey', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const rawJobKey = c.req.param('jobKey')
+        if (!rawJobKey || !JOB_KEY_RE.test(rawJobKey)) {
+            return c.json({ error: 'Invalid jobKey (1-128 chars: alnum, . _ -)' }, 400)
+        }
+        // Parse body before owner/key resolution so a merge/clear that lands
+        // during await cannot leave PUT writing to an emptied source row.
+        const body = await c.req.json().catch(() => null)
+        const parsed = AttachedJobUpsertSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+        const sessionResult = resolveJobOwnerSession(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const jobKey = engine.resolveAttachedJobKeyForUpsert(
+            sessionResult.requestedSessionId,
+            sessionResult.sessionId,
+            rawJobKey,
+            c.get('namespace'),
+            parsed.data.runId
+        )
+        // A `PUT` is also a write to a row that may still be reporting: `job set
+        // --status failed` is how a meter gets marked terminal without its
+        // supervisor, and that terminal status is what fires `wake_on_terminal`
+        // (the hub resumes the session and posts a prompt into work that is still
+        // running) and what the next heartbeat then contradicts. Same word as the
+        // `DELETE` route, same guard underneath (`upsertSessionJob`).
+        const confirmedLive = c.req.query('confirm') === 'live'
+        const result = engine.upsertSessionJob(
+            sessionResult.sessionId,
+            jobKey,
+            parsed.data,
+            { allowLive: confirmedLive }
+        )
+        if (result.outcome === 'session-not-found') {
+            return c.json({ error: 'Session not found' }, 404)
+        }
+        if (result.outcome === 'live') {
+            sessionJobAudit.refusedLiveWrite(auditEntry(
+                c,
+                'set',
+                sessionResult,
+                result.job,
+                namedByCaller(undefined, confirmedLive)
+            ))
+            return c.json(attachedJobLiveWriteRefusal(
+                result.job,
+                'Cannot change the status of an attached job that is still running. Confirm with confirm=live, or stop it first.'
+            ), 409)
+        }
+        return c.json({ job: result.job })
+    })
+
+    app.patch('/sessions/:id/jobs/:jobKey', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const rawJobKey = c.req.param('jobKey')
+        if (!rawJobKey || !JOB_KEY_RE.test(rawJobKey)) {
+            return c.json({ error: 'Invalid jobKey (1-128 chars: alnum, . _ -)' }, 400)
+        }
+        const body = await c.req.json().catch(() => null)
+        const parsed = AttachedJobPatchSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.issues }, 400)
+        }
+        const sessionResult = resolveJobOwnerSession(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const jobKey = resolveJobKey(c, engine, sessionResult, rawJobKey)
+        // `hapi job update --status failed` used to end a live meter: the status
+        // landed, `wake_on_terminal` fired into the running job, and the
+        // supervisor's next heartbeat wrote the row back (or the two raced). The
+        // guard is the data layer's (`patchSessionJob`), the same one the
+        // heartbeat and the supervisor's own terminal write already pass: those
+        // name the run generation, `--force`/`?confirm=live` names the act.
+        const confirmedLive = c.req.query('confirm') === 'live'
+        const result = engine.patchSessionJob(
+            sessionResult.sessionId,
+            jobKey,
+            parsed.data,
+            { allowLive: confirmedLive }
+        )
+        if (result.outcome === 'not-found') {
+            return c.json({ error: 'Job not found' }, 404)
+        }
+        if (result.outcome === 'run-mismatch') {
+            return c.json({
+                error: 'Job run mismatch: expectedRunId does not match the current run (key was reused).'
+            }, 409)
+        }
+        if (result.outcome === 'live') {
+            sessionJobAudit.refusedLiveWrite(auditEntry(
+                c,
+                'update',
+                sessionResult,
+                result.job,
+                namedByCaller(parsed.data.expectedRunId, confirmedLive)
+            ))
+            return c.json(attachedJobLiveWriteRefusal(
+                result.job,
+                'Cannot change the status of an attached job that is still running. Confirm with confirm=live, or stop it first.'
+            ), 409)
+        }
+        return c.json({ job: result.job })
+    })
+
+    // Separate endpoint: an older hub must never interpret this as an unconditional clear.
+    const jobObservation = AttachedJobSchema.pick({ startedAt: true, heartbeatAt: true, runId: true }).strict()
+    app.post('/sessions/:id/jobs/:jobKey/clear-stale', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const observed = jobObservation.safeParse(await c.req.json().catch(() => null))
+        if (!observed.success || !JOB_KEY_RE.test(c.req.param('jobKey'))) return c.json({ error: 'Invalid job observation' }, 400)
+        const owner = resolveJobOwnerSession(c, engine)
+        if (owner instanceof Response) return owner
+        const key = resolveJobKey(c, engine, owner, c.req.param('jobKey'))
+        // No await between the authoritative read and removal. The generation and
+        // heartbeat must still match the exact record the operator confirmed.
+        const job = engine.listSessionJobs(owner.sessionId).find(j => j.key === key)
+        if (!job || job.status !== 'running' || !isAttachedJobStale(job)
+            || job.runId !== observed.data.runId || job.startedAt !== observed.data.startedAt
+            || job.heartbeatAt !== observed.data.heartbeatAt) {
+            return c.json({ error: 'Job changed; check its current status.', code: 'job_changed' }, 409)
+        }
+        const result = engine.deleteSessionJob(owner.sessionId, key, job.runId)
+        if (result.outcome !== 'deleted') {
+            return c.json({ error: 'Job changed', code: 'job_changed' }, 409)
+        }
+        sessionJobAudit.deleted(auditEntry(c, 'clear-stale', owner, job, 'observation'))
+        return c.json({ ok: true })
+    })
+
+    app.delete('/sessions/:id/jobs/:jobKey', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+        const sessionResult = resolveJobOwnerSession(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+        const rawJobKey = c.req.param('jobKey')
+        if (!rawJobKey || !JOB_KEY_RE.test(rawJobKey)) {
+            return c.json({ error: 'Invalid jobKey (1-128 chars: alnum, . _ -)' }, 400)
+        }
+        const jobKey = resolveJobKey(c, engine, sessionResult, rawJobKey)
+        const expectedRunIdRaw = c.req.query('expectedRunId')
+        const expectedRunId = expectedRunIdRaw && expectedRunIdRaw.trim()
+            ? expectedRunIdRaw.trim()
+            : undefined
+        // A meter whose supervisor is still reporting is work in progress: its
+        // owner cannot tell that its row is gone (it keeps PATCHing a 404 until it
+        // dies), and the client deletes every `running` meter unconditionally
+        // before it deletes a session (`clearRunningAttachedJobs`). Before the
+        // session `DELETE` stopped refusing zombie rows this hole was hard to
+        // reach; now the delete flow gets here on rows that are genuinely alive.
+        // So a live row goes only when the caller names the record it is erasing
+        // — `?confirm=live` (2026-12-11 audit, I-A). `expectedRunId` is not that
+        // confirmation: it fences a race between two generations of the same key,
+        // and every current caller sends the key alone.
+        const confirmedLive = c.req.query('confirm') === 'live'
+        const result = engine.deleteSessionJob(
+            sessionResult.sessionId,
+            jobKey,
+            expectedRunId,
+            { allowLive: confirmedLive }
+        )
+        if (result.outcome === 'live') {
+            sessionJobAudit.refusedLive(auditEntry(
+                c,
+                'delete',
+                { requestedSessionId: sessionResult.requestedSessionId, sessionId: sessionResult.sessionId },
+                result.job,
+                namedByCaller(expectedRunId, confirmedLive)
+            ))
+            // The body `DeleteSessionDialog` and the Android dialog already read:
+            // `code` names a live attached job and `job` lets the copy name the meter.
+            // No `canClearStale`: the row is alive, so there is no zombie record to
+            // offer — the operator is looking at work, not at a leftover, and a field
+            // that could only ever be `false` invited a branch no hub reaches
+            // (2026-12-11 audit, B).
+            return c.json({
+                code: 'attached_job_running',
+                job: result.job,
+                error: 'Cannot delete an attached job that is still running. Confirm with confirm=live, or stop it first.'
+            }, 409)
+        }
+        if (result.outcome === 'not-found') {
+            return c.json({ error: 'Job not found' }, 404)
+        }
+        if (result.outcome === 'run-mismatch') {
+            return c.json({
+                error: 'Job run mismatch: expectedRunId does not match the current run (key was reused).'
+            }, 409)
+        }
+        sessionJobAudit.deleted(auditEntry(
+            c,
+            'delete',
+            { requestedSessionId: sessionResult.requestedSessionId, sessionId: sessionResult.sessionId },
+            result.job,
+            namedByCaller(expectedRunId, confirmedLive)
+        ))
+        return c.json({ ok: true })
+    })
+
+    app.get('/sessions/:id/slash-commands', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        // Session must exist but doesn't need to be active
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        // Get agent type from session metadata, default to 'claude'
+        const agent = sessionResult.session.metadata?.flavor ?? 'claude'
+
+        const metadataCommands = commandsFromMetadataSlashCommands(
+            sessionResult.session.metadata?.slashCommands
+        )
+
+        try {
+            const result = await engine.listSlashCommands(sessionResult.sessionId, agent)
+            if (result.success && result.commands) {
+                return jsonWithWeakEtag(c, {
+                    ...result,
+                    commands: mergeSlashCommands(result.commands, metadataCommands)
+                })
+            }
+
+            if (metadataCommands.length > 0) {
+                return jsonWithWeakEtag(c, { success: true, commands: metadataCommands })
+            }
+
+            return result.success ? jsonWithWeakEtag(c, result) : c.json(result)
+        } catch (error) {
+            if (metadataCommands.length > 0) {
+                return jsonWithWeakEtag(c, { success: true, commands: metadataCommands })
+            }
+
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list slash commands'
+            })
+        }
+    })
+
+    app.get('/sessions/:id/skills', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        // Session must exist but doesn't need to be active
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        try {
+            const result = await engine.listSkills(
+                sessionResult.sessionId,
+                sessionResult.session.metadata?.flavor ?? 'claude'
+            )
+            return result.success ? jsonWithWeakEtag(c, result) : c.json(result)
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list skills'
+            })
+        }
+    })
+
+    app.get('/sessions/:id/codex-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'codex') {
+            return c.json({
+                success: false,
+                error: 'Codex models are only available for Codex sessions'
+            }, 400)
+        }
+
+        try {
+            const result = await engine.listCodexModelsForSession(sessionResult.sessionId)
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Codex models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/opencode-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'opencode') {
+            return c.json({
+                success: false,
+                error: 'OpenCode models are only available for OpenCode sessions'
+            }, 400)
+        }
+
+        try {
+            const result = await engine.listOpencodeModelsForSession(sessionResult.sessionId)
+            return c.json(result)
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list OpenCode models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/opencode-reasoning-effort-options', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'opencode') {
+            return c.json({
+                success: false,
+                error: 'OpenCode reasoning effort options are only available for OpenCode sessions'
+            }, 400)
+        }
+
+        try {
+            const result = await engine.listOpencodeReasoningEffortOptionsForSession(sessionResult.sessionId)
+            return c.json(result)
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list OpenCode reasoning effort options'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/grok-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'grok') {
+            return c.json({ success: false, error: 'Grok models are only available for Grok sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listGrokModelsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Grok models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/dsh-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'dsh') {
+            return c.json({ success: false, error: 'DSH models are only available for DeepSeek Harness sessions' }, 400)
+        }
+        try {
+            const result = await engine.listDshModelsForSession(sessionResult.sessionId)
+            return result.success === false ? c.json(result) : jsonWithWeakEtag(c, result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list DSH models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/hermes-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'hermes') {
+            return c.json({ success: false, error: 'Hermes models are only available for Hermes sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listHermesModelsForSession(sessionResult.sessionId))
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Hermes models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/zcode-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'zcode') {
+            return c.json({ success: false, error: 'ZCode models are only available for ZCode sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listZcodeModelsForSession(sessionResult.sessionId))
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list ZCode models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/grok-reasoning-effort-options', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'grok') {
+            return c.json({ success: false, error: 'Grok effort options are only available for Grok sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listGrokReasoningEffortOptionsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Grok effort options'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/copilot-reasoning-effort-options', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'copilot') {
+            return c.json({ success: false, error: 'Copilot effort options are only available for Copilot sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listCopilotReasoningEffortOptionsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Copilot effort options'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/copilot-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'copilot') {
+            return c.json({ success: false, error: 'Copilot models are only available for Copilot sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listCopilotModelsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Copilot models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/kimi-reasoning-effort-options', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'kimi') {
+            return c.json({ success: false, error: 'Kimi effort options are only available for Kimi sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listKimiReasoningEffortOptionsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Kimi effort options'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/kimi-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+        if (sessionResult.session.metadata?.flavor !== 'kimi') {
+            return c.json({ success: false, error: 'Kimi models are only available for Kimi sessions' }, 400)
+        }
+        try {
+            return c.json(await engine.listKimiModelsForSession(sessionResult.sessionId))
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Kimi models'
+            }, 500)
+        }
+    })
+
+    app.get('/sessions/:id/cursor-models', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'cursor') {
+            return c.json({
+                success: false,
+                error: 'Cursor models are only available for Cursor sessions'
+            }, 400)
+        }
+
+        try {
+            const result = await engine.listCursorModelsForSession(sessionResult.sessionId)
+            return c.json(result)
+        } catch (error) {
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to list Cursor models'
+            }, 500)
+        }
+    })
+
+    // Helper: guard + flavor check + error handling for Pi session endpoints
+    async function withPiSession(
+        c: Context<WebAppEnv>,
+        handler: (ctx: { sessionId: string; engine: SyncEngine }) => Promise<Response>
+    ): Promise<Response> {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
+        if (sessionResult instanceof Response) return sessionResult
+
+        const flavor = sessionResult.session.metadata?.flavor ?? 'claude'
+        if (flavor !== 'pi') {
+            return c.json({ success: false, error: 'Not a Pi session' }, 400)
+        }
+
+        try {
+            return await handler({ sessionId: sessionResult.sessionId, engine })
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: RPC_TARGET_MISSING_ERROR_CODE
+                }, 503)
+            }
+            if (error instanceof RpcTimeoutError) {
+                return c.json({
+                    success: false,
+                    error: error.message,
+                    code: 'engine_unresponsive'
+                }, 503)
+            }
+            return c.json({
+                success: false,
+                error: error instanceof Error ? error.message : 'Internal error'
+            }, 500)
+        }
+    }
+
+    // --- Pi models ---
+    app.get('/sessions/:id/pi-models', (c) =>
+        withPiSession(c, async ({ sessionId, engine }) =>
+            c.json(await engine.listPiModelsForSession(sessionId))
+        )
+    )
+
+    return app
+}

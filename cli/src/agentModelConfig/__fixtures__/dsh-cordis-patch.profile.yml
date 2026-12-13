@@ -1,0 +1,22 @@
+# A dsh profile's `cordis.patch.yml` as dsh writes it: one row per bundled plugin the
+# profile overrides, each with its configuration. Shape taken from how dsh prints such a
+# file; every name in it is an example. The row `agent` carries the model the profile
+# starts on — the one dsh saves, rewriting this whole file, whenever a session picks
+# a model.
+- id: agent
+  config:
+    defaultModel: '["deepseek-official","deepseek-v4-flash"]'
+    sandbox: workspace-write
+- id: llm-deepseek
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    models:
+      - id: deepseek-v4-flash
+        name: DeepSeek V4 Flash
+        contextWindow: 128000
+      - id: deepseek-v4-pro
+        name: DeepSeek V4 Pro
+        contextWindow: 128000
+- id: llm-pi-ai
+  config:
+    providers: {}

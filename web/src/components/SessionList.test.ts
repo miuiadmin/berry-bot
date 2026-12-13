@@ -1,0 +1,1257 @@
+import { describe, expect, it } from 'vitest'
+import { toSessionSummary, type Session } from '@hapi/protocol'
+import type { SessionSummary } from '@/types/api'
+import { sessionIsUnread } from '@/lib/sessionAttention'
+import {
+    deduplicateSessionsByAgentId,
+    expandSelectedSessionCollapseOverrides,
+    groupSessionsByDirectory,
+    filterActiveSessionsOnly,
+    filterScratchlistSessionsOnly,
+    filterUnreadSessionsOnly,
+    filterWorkingSessionsOnly,
+    UNKNOWN_MACHINE_ID,
+    bucketRunningSessions,
+    filterSessionsForListStatus,
+    getNextSessionVisibleCount,
+    getPullRefreshIndicatorRotation,
+    getPreviousSessionVisibleCount,
+    getPullToRefreshState,
+    getSessionDedupKey,
+    getWorktreeSessionLabel,
+    getVisibleSessionPreview,
+    isSidebarEmptySessionStub,
+    normalizeSearch,
+    prepareSidebarSessions,
+    sessionMatchesQuery,
+    sessionMatchesSearchMode,
+    shouldShowPinnedDivider,
+    shouldShowSessionInSidebar
+} from './SessionList'
+
+function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
+    return {
+        active: false,
+        thinking: false,
+        activeAt: 0,
+        updatedAt: 0,
+        metadata: null,
+        metadataVersion: 0,
+        agentStateVersion: 0,
+        todosUpdatedAt: 0,
+        todoProgress: null,
+        pendingRequestsCount: 0,
+        pendingRequestKinds: [],
+        pendingRequests: [],
+        backgroundTaskCount: 0,
+        futureScheduledMessageCount: 0,
+        nextScheduledAt: null,
+        activeTaskCount: 0,
+        nextTaskRunAt: null,
+        attachedJob: null,
+        attachedJobUpdatedAt: 0,
+        model: null,
+        effort: null,
+        ...overrides
+    }
+}
+
+describe('getWorktreeSessionLabel', () => {
+    it('returns the worktree name for sessions grouped under a shared repository', () => {
+        const session = makeSession({
+            id: 'worktree-session',
+            metadata: {
+                path: '/work/hapi-worktrees/fix-resume',
+                worktree: {
+                    basePath: '/work/hapi',
+                    branch: 'fix/resume',
+                    name: 'fix-resume',
+                    worktreePath: '/work/hapi-worktrees/fix-resume'
+                }
+            }
+        })
+
+        expect(getWorktreeSessionLabel(session)).toBe('fix-resume')
+    })
+
+    it('does not add a subtitle to ordinary sessions', () => {
+        const session = makeSession({
+            id: 'ordinary-session',
+            metadata: { path: '/work/hapi' }
+        })
+
+        expect(getWorktreeSessionLabel(session)).toBeNull()
+    })
+
+    it('falls back to the worktree directory name when metadata name is blank', () => {
+        const session = makeSession({
+            id: 'windows-worktree-session',
+            metadata: {
+                path: 'C:\\work\\hapi-worktrees\\fix-resume',
+                worktree: {
+                    basePath: 'C:\\work\\hapi',
+                    branch: 'fix/resume',
+                    name: '   ',
+                    worktreePath: 'C:\\work\\hapi-worktrees\\fix-resume\\'
+                }
+            }
+        })
+
+        expect(getWorktreeSessionLabel(session)).toBe('fix-resume')
+    })
+})
+
+describe('shouldShowPinnedDivider', () => {
+    it('shows one divider at the visible pinned-to-unpinned boundary', () => {
+        const sessions = [
+            makeSession({ id: 'pinned-a', pinned: true }),
+            makeSession({ id: 'pinned-b', pinned: true }),
+            makeSession({ id: 'regular-a' }),
+            makeSession({ id: 'regular-b' })
+        ]
+
+        expect(sessions.map((_, index) => shouldShowPinnedDivider(sessions, index)))
+            .toEqual([false, false, true, false])
+    })
+
+    it('does not show a divider when all visible sessions have the same pin state', () => {
+        expect(shouldShowPinnedDivider([
+            makeSession({ id: 'a' }),
+            makeSession({ id: 'b' })
+        ], 1)).toBe(false)
+    })
+})
+
+describe('deduplicateSessionsByAgentId', () => {
+    it('deduplicates sessions with the same agentSessionId', () => {
+        const sessions = [
+            makeSession({ id: 'a', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'b', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('b') // more recent wins
+    })
+
+    it('keeps machine-local agent ids recorded on different machines apart', () => {
+        for (const flavor of ['codex', 'claude', 'pi', 'opencode']) {
+            const sessions = [
+                makeSession({ id: `${flavor}-a`, metadata: { path: '/p', agentSessionId: 'native-1', flavor, machineId: 'machine-a' }, updatedAt: 100 }),
+                makeSession({ id: `${flavor}-b`, metadata: { path: '/p', agentSessionId: 'native-1', flavor, machineId: 'machine-b' }, updatedAt: 200 }),
+                makeSession({ id: `${flavor}-b2`, metadata: { path: '/p', agentSessionId: 'native-1', flavor, machineId: 'machine-b' }, updatedAt: 300 })
+            ]
+            expect(deduplicateSessionsByAgentId(sessions).map((session) => session.id).sort())
+                .toEqual([`${flavor}-a`, `${flavor}-b2`])
+        }
+    })
+
+    it('keeps active session over inactive duplicate', () => {
+        const sessions = [
+            makeSession({ id: 'a', active: true, metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'b', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('a') // active wins despite older updatedAt
+    })
+
+    it('keeps a job-bearing duplicate when the winner has no attached job', () => {
+        const sessions = [
+            makeSession({
+                id: 'winner-active',
+                active: true,
+                metadata: { path: '/p', agentSessionId: 'thread-1', flavor: 'codex' },
+                updatedAt: 300,
+            }),
+            makeSession({
+                id: 'job-loser',
+                active: false,
+                metadata: { path: '/p', agentSessionId: 'thread-1', flavor: 'codex' },
+                updatedAt: 100,
+                attachedJob: {
+                    key: 'beets',
+                    label: 'beets',
+                    status: 'running',
+                    heartbeatAt: 1,
+                    startedAt: 1,
+                    updatedAt: 1,
+                },
+            }),
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result.map((s) => s.id).sort()).toEqual(['job-loser', 'winner-active'])
+    })
+
+    it('keeps every live Claude duplicate visible (hub does not merge two live rows)', () => {
+        const sessions = [
+            makeSession({ id: 'runner', active: true, metadata: { path: '/p', agentSessionId: 'claude-1', flavor: 'claude' }, updatedAt: 100 }),
+            makeSession({ id: 'terminal', active: true, metadata: { path: '/p', agentSessionId: 'claude-1', flavor: 'claude' }, updatedAt: 200 }),
+            makeSession({ id: 'old', metadata: { path: '/p', agentSessionId: 'claude-1', flavor: 'claude' }, updatedAt: 300 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result.map((s) => s.id)).toEqual(['terminal', 'runner'])
+    })
+
+    it('still collapses live Codex duplicates', () => {
+        const sessions = [
+            makeSession({ id: 'a', active: true, metadata: { path: '/p', agentSessionId: 'thread-1', flavor: 'codex' }, updatedAt: 100 }),
+            makeSession({ id: 'b', active: true, metadata: { path: '/p', agentSessionId: 'thread-1', flavor: 'codex' }, updatedAt: 200 })
+        ]
+        expect(deduplicateSessionsByAgentId(sessions).map((s) => s.id)).toEqual(['b'])
+    })
+
+    it('prefers selected session among inactive duplicates', () => {
+        const sessions = [
+            makeSession({ id: 'a', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'b', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions, 'a')
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('a') // selected wins despite older updatedAt
+    })
+
+    it('preserves a pinned session when deduplicating by recency', () => {
+        const sessions = [
+            makeSession({ id: 'pinned', pinned: true, metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'recent', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('pinned')
+    })
+
+    it('keeps the selected inactive session ahead of a pinned duplicate', () => {
+        const sessions = [
+            makeSession({ id: 'selected', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'pinned', pinned: true, metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions, 'selected')
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('selected')
+    })
+
+    it('active always wins over selected inactive', () => {
+        const sessions = [
+            makeSession({ id: 'a', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 }),
+            makeSession({ id: 'b', active: true, metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions, 'a')
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('b') // active wins over selected
+    })
+
+    it('passes through sessions without agentSessionId', () => {
+        const sessions = [
+            makeSession({ id: 'a', metadata: { path: '/p' } }),
+            makeSession({ id: 'b', metadata: { path: '/p', agentSessionId: 'thread-1' } }),
+            makeSession({ id: 'c', metadata: null })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(3)
+    })
+
+    it('deduplicates cursor sessions by summary agentSessionId', () => {
+        const sessions = [
+            makeSession({
+                id: 'a',
+                active: true,
+                metadata: { path: '/p', flavor: 'cursor', agentSessionId: 'acp-thread-1' },
+                updatedAt: 100
+            }),
+            makeSession({
+                id: 'b',
+                metadata: { path: '/p', flavor: 'cursor', agentSessionId: 'acp-thread-1' },
+                updatedAt: 200
+            })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(1)
+        expect(result[0].id).toBe('a')
+    })
+
+    it('deduplicates independently across different agentSessionIds', () => {
+        const sessions = [
+            makeSession({ id: 'a', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 100 }),
+            makeSession({ id: 'b', metadata: { path: '/p', agentSessionId: 'thread-1' }, updatedAt: 200 }),
+            makeSession({ id: 'c', metadata: { path: '/p', agentSessionId: 'thread-2' }, updatedAt: 100 }),
+            makeSession({ id: 'd', metadata: { path: '/p', agentSessionId: 'thread-2' }, updatedAt: 200 })
+        ]
+        const result = deduplicateSessionsByAgentId(sessions)
+        expect(result).toHaveLength(2)
+        expect(result.map(s => s.id).sort()).toEqual(['b', 'd'])
+    })
+
+    it('does not dedupe across flavors sharing the same flattened agentSessionId', () => {
+        const sessions = [
+            makeSession({
+                id: 'codex',
+                metadata: { path: '/p', flavor: 'codex', agentSessionId: 'stale-shared-id' },
+                updatedAt: 100
+            }),
+            makeSession({
+                id: 'cursor',
+                metadata: { path: '/p', flavor: 'cursor', agentSessionId: 'stale-shared-id' },
+                updatedAt: 200
+            })
+        ]
+
+        expect(getSessionDedupKey(sessions[0])).toBe('codex:stale-shared-id')
+        expect(getSessionDedupKey(sessions[1])).toBe('cursor:stale-shared-id')
+        expect(deduplicateSessionsByAgentId(sessions).map(session => session.id).sort()).toEqual(['codex', 'cursor'])
+        expect(prepareSidebarSessions(sessions).map(session => session.id).sort()).toEqual(['codex', 'cursor'])
+    })
+})
+
+
+describe('isSidebarEmptySessionStub', () => {
+    it('treats inactive sessions without agent id or title as stubs', () => {
+        expect(isSidebarEmptySessionStub(makeSession({
+            id: 'stub',
+            metadata: { path: '/work/hapi' }
+        }))).toBe(true)
+    })
+
+    it('does not treat active sessions as stubs', () => {
+        expect(isSidebarEmptySessionStub(makeSession({
+            id: 'live',
+            active: true,
+            metadata: { path: '/work/hapi' }
+        }))).toBe(false)
+    })
+
+    it('does not treat sessions with agentSessionId as stubs', () => {
+        expect(isSidebarEmptySessionStub(makeSession({
+            id: 'resume',
+            metadata: { path: '/work/hapi', agentSessionId: 'thread-1' }
+        }))).toBe(false)
+    })
+
+    it('does not treat sessions with summary text as stubs', () => {
+        expect(isSidebarEmptySessionStub(makeSession({
+            id: 'titled',
+            metadata: { path: '/work/hapi', summary: { text: 'Fix sidebar' } }
+        }))).toBe(false)
+    })
+})
+
+describe('prepareSidebarSessions', () => {
+    it('hides inactive empty stubs but keeps real sessions', () => {
+        const sessions = [
+            makeSession({ id: 'stub', metadata: { path: '/work/hapi' } }),
+            makeSession({
+                id: 'real',
+                metadata: { path: '/work/hapi', agentSessionId: 'thread-1', summary: { text: 'Real chat' } }
+            })
+        ]
+
+        const result = prepareSidebarSessions(sessions)
+        expect(result.map(session => session.id)).toEqual(['real'])
+    })
+
+    it('keeps an archived Pi session with a native session id and no title', () => {
+        const piSession: Session = {
+            id: 'archived-pi',
+            namespace: 'default',
+            seq: 1,
+            createdAt: 50,
+            active: false,
+            activeAt: 0,
+            updatedAt: 100,
+            metadata: {
+                path: '/work/hapi',
+                host: 'local',
+                flavor: 'pi',
+                piSessionId: 'pi-session-1',
+                lifecycleState: 'archived'
+            },
+            metadataVersion: 1,
+            agentState: null,
+            agentStateVersion: 0,
+            thinking: false,
+            thinkingAt: 0,
+            model: null,
+            modelReasoningEffort: null,
+            effort: null,
+            serviceTier: null
+        }
+
+        const summary = toSessionSummary(piSession)
+
+        expect(summary.metadata?.agentSessionId).toBe('pi-session-1')
+        expect(prepareSidebarSessions([summary]).map(session => session.id)).toEqual(['archived-pi'])
+    })
+
+    it('keeps the selected inactive stub visible', () => {
+        const sessions = [
+            makeSession({ id: 'stub', metadata: { path: '/work/hapi' } }),
+            makeSession({
+                id: 'real',
+                metadata: { path: '/work/hapi', agentSessionId: 'thread-1' }
+            })
+        ]
+
+        const result = prepareSidebarSessions(sessions, 'stub')
+        expect(result.map(session => session.id).sort()).toEqual(['real', 'stub'])
+    })
+
+    it('keeps a pinned inactive stub visible', () => {
+        const sessions = [
+            makeSession({ id: 'pinned-stub', pinned: true, metadata: { path: '/work/hapi' } }),
+            makeSession({ id: 'stub', metadata: { path: '/work/hapi' } })
+        ]
+
+        const result = prepareSidebarSessions(sessions)
+        expect(result.map(session => session.id)).toEqual(['pinned-stub'])
+    })
+
+    it('deduplicates before filtering stubs', () => {
+        const sessions = [
+            makeSession({ id: 'stub', metadata: { path: '/work/hapi' } }),
+            makeSession({
+                id: 'older',
+                metadata: { path: '/work/hapi', agentSessionId: 'thread-1' },
+                updatedAt: 100
+            }),
+            makeSession({
+                id: 'newer',
+                metadata: { path: '/work/hapi', agentSessionId: 'thread-1' },
+                updatedAt: 200
+            })
+        ]
+
+        const result = prepareSidebarSessions(sessions)
+        expect(result.map(session => session.id)).toEqual(['newer'])
+    })
+})
+
+describe('shouldShowSessionInSidebar', () => {
+    it('always shows active, selected, and pinned sessions', () => {
+        const stub = makeSession({ id: 'stub', metadata: { path: '/work/hapi' } })
+        expect(shouldShowSessionInSidebar(stub)).toBe(false)
+        expect(shouldShowSessionInSidebar(stub, 'stub')).toBe(true)
+        expect(shouldShowSessionInSidebar({ ...stub, active: true })).toBe(true)
+        expect(shouldShowSessionInSidebar({ ...stub, pinned: true })).toBe(true)
+    })
+
+    it('keeps idle empty stubs with a running attached job (pre-title register)', () => {
+        const stub = makeSession({
+            id: 'job-stub',
+            active: false,
+            metadata: { path: '/work/hapi' },
+            attachedJob: {
+                key: 'beets',
+                label: 'beets import',
+                status: 'running',
+                heartbeatAt: 1_000,
+                startedAt: 1_000,
+                updatedAt: 1_000,
+                remaining: 10,
+            },
+        })
+        expect(isSidebarEmptySessionStub(stub)).toBe(true)
+        expect(shouldShowSessionInSidebar(stub)).toBe(true)
+        expect(prepareSidebarSessions([stub]).map((s) => s.id)).toEqual(['job-stub'])
+    })
+})
+
+describe('session list search helpers', () => {
+    it('normalizes whitespace and case before filtering', () => {
+        const session = makeSession({
+            id: 'session-1',
+            metadata: {
+                path: '/work/hapi',
+                name: 'Fix Bot Review',
+                flavor: 'codex',
+                machineId: 'machine-1'
+            }
+        })
+
+        expect(normalizeSearch('  BOT  ')).toBe('bot')
+        expect(sessionMatchesQuery(session, normalizeSearch('bot review'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('desktop'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('missing'), 'desktop')).toBe(false)
+    })
+
+    it('matches the displayed worktree label and worktree path', () => {
+        const session = makeSession({
+            id: 'worktree-session',
+            metadata: {
+                path: '/work/hapi',
+                worktree: {
+                    basePath: '/work/hapi',
+                    branch: 'fix/sidebar-search',
+                    name: 'sidebar-search',
+                    worktreePath: '/work/hapi-worktrees/fix-sidebar-search'
+                }
+            }
+        })
+
+        expect(sessionMatchesQuery(session, normalizeSearch('sidebar-search'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('hapi-worktrees'), 'desktop')).toBe(true)
+    })
+
+    it('keeps metadata search independent from message content', () => {
+        const session = makeSession({
+            id: 'metadata-session',
+            metadata: { path: '/work/hapi', name: 'Session title' }
+        })
+
+        expect(sessionMatchesQuery(session, normalizeSearch('session title'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('message-only phrase'), 'desktop')).toBe(false)
+    })
+
+    it('supports complete wildcard patterns without changing plain text matching', () => {
+        const session = makeSession({
+            id: 'session-123',
+            metadata: {
+                path: '/work/hapi',
+                name: 'Fix Bot Review',
+                flavor: 'codex'
+            }
+        })
+
+        expect(sessionMatchesQuery(session, normalizeSearch('*bot*'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('Fix*Review'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('session-???'), 'desktop')).toBe(true)
+        expect(sessionMatchesQuery(session, normalizeSearch('bot*review'), 'desktop')).toBe(false)
+        expect(sessionMatchesQuery(session, normalizeSearch('bot review'), 'desktop')).toBe(true)
+    })
+
+    it('negates the existing matcher in exclude mode and keeps empty queries neutral', () => {
+        const matching = makeSession({
+            id: 'matching-session',
+            metadata: { path: '/work/archive', name: 'Archive task' }
+        })
+        const nonMatching = makeSession({
+            id: 'non-matching-session',
+            metadata: { path: '/work/hapi', name: 'Current task' }
+        })
+
+        expect(sessionMatchesSearchMode(matching, 'archive', 'desktop', 'default')).toBe(true)
+        expect(sessionMatchesSearchMode(matching, 'archive', 'desktop', 'exclude')).toBe(false)
+        expect(sessionMatchesSearchMode(nonMatching, 'archive', 'desktop', 'exclude')).toBe(true)
+        expect(sessionMatchesSearchMode(matching, '', 'desktop', 'exclude')).toBe(true)
+    })
+
+    it('preserves wildcard matching when excluding sessions', () => {
+        const matching = makeSession({
+            id: 'session-123',
+            metadata: { path: '/work/hapi', name: 'Fix Bot Review' }
+        })
+
+        expect(sessionMatchesSearchMode(matching, '*bot*', 'desktop', 'exclude')).toBe(false)
+        expect(sessionMatchesSearchMode(matching, '*missing*', 'desktop', 'exclude')).toBe(true)
+    })
+})
+
+describe('getVisibleSessionPreview', () => {
+    it('keeps selected and pending sessions inside the collapsed preview without promoting them', () => {
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            active: index === 4,
+            pendingRequestsCount: index === 4 ? 1 : 0,
+            metadata: { path: '/work/hapi' },
+            updatedAt: 100 - index
+        }))
+
+        const preview = getVisibleSessionPreview(sessions, {
+            selectedSessionId: 's-6',
+            limit: 3
+        })
+
+        expect(preview.map(session => session.id)).toEqual(['s-1', 's-5', 's-6'])
+    })
+
+    it('keeps unread sessions inside the preview without promoting them', () => {
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            metadata: { path: '/work/hapi' },
+            updatedAt: 100 - index
+        }))
+
+        const preview = getVisibleSessionPreview(sessions, {
+            limit: 3,
+            isUnread: session => session.id === 's-5'
+        })
+
+        expect(preview.map(session => session.id)).toEqual(['s-1', 's-2', 's-5'])
+    })
+
+    it('does not let archived pending sessions displace active ones', () => {
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            active: index < 3,
+            pendingRequestsCount: index >= 4 ? 1 : 0,
+            metadata: { path: '/work/hapi' },
+            updatedAt: 100 - index
+        }))
+
+        const preview = getVisibleSessionPreview(sessions, { limit: 3 })
+
+        expect(preview.map(session => session.id)).toEqual(['s-1', 's-2', 's-3'])
+    })
+
+    it('does not exceed the limit just because many sessions are active', () => {
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            active: true,
+            metadata: { path: '/work/hapi' },
+            updatedAt: 100 - index
+        }))
+
+        const preview = getVisibleSessionPreview(sessions, { limit: 4 })
+
+        expect(preview.map(session => session.id)).toEqual(['s-1', 's-2', 's-3', 's-4'])
+    })
+
+    it('does not move an already-visible selected session to the top', () => {
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            metadata: { path: '/work/hapi' },
+            updatedAt: 100 - index
+        }))
+
+        const preview = getVisibleSessionPreview(sessions, {
+            selectedSessionId: 's-3',
+            limit: 4
+        })
+
+        expect(preview.map(session => session.id)).toEqual(['s-1', 's-2', 's-3', 's-4'])
+    })
+
+    it('returns all sessions when expanded', () => {
+        const sessions = Array.from({ length: 4 }, (_, index) => makeSession({
+            id: `s-${index + 1}`,
+            metadata: { path: '/work/hapi' }
+        }))
+
+        expect(getVisibleSessionPreview(sessions, { expanded: true, limit: 2 })).toHaveLength(4)
+    })
+})
+
+
+describe('filterActiveSessionsOnly', () => {
+    it('keeps only active sessions when no selection', () => {
+        const sessions = [
+            makeSession({ id: 'live', active: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'dead', metadata: { path: '/p' } })
+        ]
+        expect(filterActiveSessionsOnly(sessions).map(s => s.id)).toEqual(['live'])
+    })
+
+    it('keeps the selected inactive session visible', () => {
+        const sessions = [
+            makeSession({ id: 'live', active: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'dead', metadata: { path: '/p' } }),
+            makeSession({ id: 'selected-dead', metadata: { path: '/p' } })
+        ]
+        expect(filterActiveSessionsOnly(sessions, 'selected-dead').map(s => s.id).sort())
+            .toEqual(['live', 'selected-dead'])
+    })
+
+    it('preserves input order', () => {
+        const sessions = [
+            makeSession({ id: 'a', active: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'b', metadata: { path: '/p' } }),
+            makeSession({ id: 'c', active: true, metadata: { path: '/p' } })
+        ]
+        expect(filterActiveSessionsOnly(sessions).map(s => s.id)).toEqual(['a', 'c'])
+    })
+})
+
+describe('filterUnreadSessionsOnly', () => {
+    const lastSeen = (id: string): number => {
+        if (id === 'unread' || id === 'unread-a') return 1000
+        return 10_000
+    }
+    const isUnread = (session: SessionSummary) => sessionIsUnread(session, {
+        lastSeenAt: lastSeen(session.id),
+        manualUnreadAt: session.id === 'manual-thinking' ? 0 : null
+    })
+
+    it('keeps only sessions newer than lastSeen; drops seen and selected-only quiet rows stay when selected', () => {
+        const sessions = [
+            makeSession({ id: 'unread', contentRevision: 5000, metadata: { path: '/p' } }),
+            makeSession({ id: 'seen', contentRevision: 1000, metadata: { path: '/p' } }),
+            makeSession({
+                id: 'permission-but-seen',
+                pendingRequestKinds: ['permission'],
+                pendingRequestsCount: 1,
+                contentRevision: 1000,
+                metadata: { path: '/p' },
+            }),
+        ]
+        expect(filterUnreadSessionsOnly(sessions, isUnread).map(s => s.id))
+            .toEqual(['unread'])
+    })
+
+    it('keeps the selected session visible even when it would otherwise filter out', () => {
+        const sessions = [
+            makeSession({ id: 'unread', contentRevision: 5000, metadata: { path: '/p' } }),
+            makeSession({ id: 'selected-quiet', contentRevision: 1000, metadata: { path: '/p' } }),
+        ]
+        expect(filterUnreadSessionsOnly(sessions, isUnread, 'selected-quiet').map(s => s.id))
+            .toEqual(['unread', 'selected-quiet'])
+    })
+
+    it('composes with machine filter as empty intersection (unread after machine scope stays selected)', () => {
+        // Mirrors SessionList pipeline: unread on visibleSessions, then machine filter.
+        // Machine B selected + only machine A unread → empty list, not "all unread".
+        const sessions = [
+            makeSession({
+                id: 'unread-a',
+                contentRevision: 5000,
+                metadata: { path: '/a', machineId: 'machine-a' },
+            }),
+            makeSession({
+                id: 'seen-b',
+                contentRevision: 1000,
+                metadata: { path: '/b', machineId: 'machine-b' },
+            }),
+        ]
+        const unreadFiltered = filterUnreadSessionsOnly(sessions, isUnread)
+        const machineB = unreadFiltered.filter(
+            session => (session.metadata?.machineId ?? UNKNOWN_MACHINE_ID) === 'machine-b'
+        )
+        expect(unreadFiltered.map(s => s.id)).toEqual(['unread-a'])
+        expect(machineB).toEqual([])
+    })
+
+    it('keeps an explicitly unread generating session in the unread lens', () => {
+        const sessions = [
+            makeSession({ id: 'manual-thinking', active: true, thinking: true, contentRevision: 5000, metadata: { path: '/p' } })
+        ]
+
+        expect(filterUnreadSessionsOnly(
+            sessions,
+            isUnread
+        ).map(s => s.id)).toEqual(['manual-thinking'])
+    })
+
+    it('keeps only unread sessions when nothing is open', () => {
+        const sessions = [
+            makeSession({ id: 'unread', metadata: { path: '/p' } }),
+            makeSession({ id: 'read', metadata: { path: '/p' } }),
+            makeSession({ id: 'open', metadata: { path: '/p' } })
+        ]
+        const byId = (s: { id: string }) => s.id === 'unread'
+        expect(filterUnreadSessionsOnly(sessions, byId).map(s => s.id)).toEqual(['unread'])
+    })
+
+    it('keeps the open session visible even when read', () => {
+        const sessions = [
+            makeSession({ id: 'unread', metadata: { path: '/p' } }),
+            makeSession({ id: 'read', metadata: { path: '/p' } }),
+            makeSession({ id: 'open', metadata: { path: '/p' } })
+        ]
+        const byId = (s: { id: string }) => s.id === 'unread'
+        expect(filterUnreadSessionsOnly(sessions, byId, 'open').map(s => s.id)).toEqual(['unread', 'open'])
+    })
+})
+
+describe('filterScratchlistSessionsOnly', () => {
+    it('keeps sessions with scratchlist entries and drops empty sessions', () => {
+        const sessions = [
+            makeSession({ id: 'with-draft', metadata: { path: '/p' } }),
+            makeSession({ id: 'without-draft', metadata: { path: '/p' } }),
+        ]
+
+        expect(filterScratchlistSessionsOnly(sessions, null, new Set(['with-draft'])).map(s => s.id))
+            .toEqual(['with-draft'])
+    })
+
+    it('keeps the selected session visible even without a scratchlist entry', () => {
+        const sessions = [
+            makeSession({ id: 'with-draft', metadata: { path: '/p' } }),
+            makeSession({ id: 'selected-quiet', metadata: { path: '/p' } }),
+        ]
+
+        expect(filterScratchlistSessionsOnly(sessions, 'selected-quiet', new Set(['with-draft'])).map(s => s.id))
+            .toEqual(['with-draft', 'selected-quiet'])
+    })
+})
+describe('filterWorkingSessionsOnly', () => {
+    it('keeps connected thinking sessions and sessions with a running background task', () => {
+        const sessions = [
+            makeSession({ id: 'thinking', active: true, thinking: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'background-job', active: true, backgroundTaskCount: 1, metadata: { path: '/p' } }),
+            makeSession({ id: 'idle', active: true, metadata: { path: '/p' } }),
+        ]
+
+        expect(filterWorkingSessionsOnly(sessions).map(s => s.id).sort())
+            .toEqual(['background-job', 'thinking'])
+    })
+
+    it('keeps the selected session visible even when idle', () => {
+        const sessions = [
+            makeSession({ id: 'thinking', active: true, thinking: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'selected-idle', metadata: { path: '/p' } }),
+        ]
+
+        expect(filterWorkingSessionsOnly(sessions, 'selected-idle').map(s => s.id).sort())
+            .toEqual(['selected-idle', 'thinking'])
+    })
+
+    it('excludes a disconnected session with stale thinking/backgroundTaskCount data', () => {
+        const sessions = [
+            makeSession({ id: 'disconnected-stale-thinking', active: false, thinking: true, metadata: { path: '/p' } }),
+            makeSession({ id: 'disconnected-stale-job', active: false, backgroundTaskCount: 1, metadata: { path: '/p' } }),
+            makeSession({ id: 'connected-thinking', active: true, thinking: true, metadata: { path: '/p' } }),
+        ]
+
+        expect(filterWorkingSessionsOnly(sessions).map(s => s.id))
+            .toEqual(['connected-thinking'])
+    })
+})
+describe('getNextSessionVisibleCount', () => {
+    it('reveals one batch of step size per call', () => {
+        expect(getNextSessionVisibleCount(8, 8, 20)).toBe(16)
+        expect(getNextSessionVisibleCount(16, 8, 20)).toBe(20)
+    })
+
+    it('never exceeds the total session count', () => {
+        expect(getNextSessionVisibleCount(18, 8, 20)).toBe(20)
+        expect(getNextSessionVisibleCount(20, 8, 20)).toBe(20)
+    })
+
+    it('always advances by at least one even with a zero step', () => {
+        expect(getNextSessionVisibleCount(5, 0, 20)).toBe(6)
+    })
+})
+
+describe('getPreviousSessionVisibleCount', () => {
+    it('collapses one batch of step size per call', () => {
+        expect(getPreviousSessionVisibleCount(20, 8)).toBe(12)
+        expect(getPreviousSessionVisibleCount(12, 8)).toBe(8)
+    })
+
+    it('never goes below the preview limit', () => {
+        expect(getPreviousSessionVisibleCount(10, 8)).toBe(8)
+        expect(getPreviousSessionVisibleCount(8, 8)).toBe(8)
+    })
+
+    it('uses a minimum batch size of one', () => {
+        expect(getPreviousSessionVisibleCount(5, 0)).toBe(4)
+    })
+})
+
+describe('expandSelectedSessionCollapseOverrides', () => {
+    it('expands the collapsed project group, but preserves session preview folding', () => {
+        const overrides = new Map<string, boolean>([
+            ['machine-1::/work/hapi', true],
+            ['sessions::machine-1::/work/hapi', true]
+        ])
+
+        const result = expandSelectedSessionCollapseOverrides(overrides, {
+            key: 'machine-1::/work/hapi'
+        })
+
+        expect(result.get('machine-1::/work/hapi')).toBe(false)
+        expect(result.get('sessions::machine-1::/work/hapi')).toBe(true)
+    })
+
+    it('leaves missing session preview override unset', () => {
+        const overrides = new Map<string, boolean>()
+
+        const result = expandSelectedSessionCollapseOverrides(overrides, {
+            key: 'machine-1::/work/hapi'
+        })
+
+        expect(result.has('sessions::machine-1::/work/hapi')).toBe(false)
+    })
+})
+
+describe('getPullToRefreshState', () => {
+    it('requires a deliberate pull past the trigger distance', () => {
+        expect(getPullToRefreshState(15)).toBe('idle')
+        expect(getPullToRefreshState(16)).toBe('pulling')
+        expect(getPullToRefreshState(63)).toBe('pulling')
+        expect(getPullToRefreshState(64)).toBe('ready')
+    })
+})
+
+describe('getPullRefreshIndicatorRotation', () => {
+    it('turns the pull indicator upward once refresh is ready', () => {
+        expect(getPullRefreshIndicatorRotation('pulling')).toBe(0)
+        expect(getPullRefreshIndicatorRotation('ready')).toBe(180)
+    })
+})
+
+describe('bucketRunningSessions', () => {
+    // Quiet connected / keepalive-idle never float (#1404). Under mode `all`,
+    // only working / pending / running attachedJob reach the In progress section.
+    const quiet = makeSession({
+        id: 'quiet-1',
+        active: true,
+        updatedAt: 20,
+        metadata: { path: '/p', host: 'h', lifecycleState: 'running' } as SessionSummary['metadata']
+    })
+    const withJob = makeSession({
+        id: 'job-1',
+        active: false,
+        updatedAt: 30,
+        attachedJob: {
+            key: 'batch',
+            label: 'batch',
+            status: 'running',
+            heartbeatAt: Date.now(),
+            startedAt: 1,
+            updatedAt: 1,
+        },
+        attachedJobUpdatedAt: 1,
+    })
+
+    it('leaves quiet connected out of every pin bucket', () => {
+        const buckets = bucketRunningSessions([quiet], 'all')
+        expect(buckets.jobs).toHaveLength(0)
+        expect(buckets.working).toHaveLength(0)
+        expect(buckets.pending).toHaveLength(0)
+    })
+
+    it('keeps an archived session in Archived even if its job is still reporting', () => {
+        const archived = { ...withJob, metadata: { path: '/p', lifecycleState: 'archived' } }
+        expect(bucketRunningSessions([archived], 'jobs').jobs).toEqual([])
+        expect(bucketRunningSessions([archived], 'all').jobs).toEqual([])
+        expect(filterSessionsForListStatus([archived], 'active')).toEqual([])
+        const prepared = prepareSidebarSessions([archived])
+        expect(filterSessionsForListStatus(prepared, 'archived')).toEqual([archived])
+    })
+
+    it('removes a stale job from In progress without archiving the session', () => {
+        const stale = { ...withJob, attachedJob: { ...withJob.attachedJob!, heartbeatAt: 1 } }
+        expect(bucketRunningSessions([stale], 'jobs').jobs).toEqual([])
+        expect(filterSessionsForListStatus([stale], 'active')).toEqual([stale])
+        expect(filterSessionsForListStatus([stale], 'archived')).toEqual([])
+    })
+
+    it('keeps a session with another reporting job in progress when its primary meter expires', () => {
+        const mixed = { ...withJob, attachedJob: { ...withJob.attachedJob!, heartbeatAt: 1, latestRunningHeartbeatAt: Date.now() } }
+        expect(bucketRunningSessions([mixed], 'jobs').jobs).toEqual([mixed])
+    })
+
+    it('puts running attachedJob into jobs under mode jobs', () => {
+        const buckets = bucketRunningSessions([withJob, quiet], 'jobs')
+        expect(buckets.jobs.map((s) => s.id)).toEqual(['job-1'])
+        expect(buckets.working).toHaveLength(0)
+        expect(buckets.pending).toHaveLength(0)
+    })
+
+    it('buckets working and pending under mode all', () => {
+        expect(bucketRunningSessions([{ ...quiet, backgroundTaskCount: 1 }], 'all').working).toHaveLength(1)
+        expect(bucketRunningSessions([{ ...quiet, pendingRequestsCount: 1 }], 'all').pending).toHaveLength(1)
+    })
+
+    it('lets pending outrank jobs when both apply', () => {
+        const both = {
+            ...withJob,
+            active: true,
+            pendingRequestsCount: 1,
+        }
+        const buckets = bucketRunningSessions([both], 'all')
+        expect(buckets.pending.map((s) => s.id)).toEqual(['job-1'])
+        expect(buckets.jobs).toHaveLength(0)
+    })
+
+    it('ignores disconnected (no job) and pinned sessions', () => {
+        const buckets = bucketRunningSessions([
+            { ...quiet, active: false },
+            { ...withJob, id: 'job-pinned', pinned: true },
+        ], 'all')
+        expect(buckets.jobs).toHaveLength(0)
+        expect(buckets.working).toHaveLength(0)
+        expect(buckets.pending).toHaveLength(0)
+    })
+})
+
+describe('session list user-activity ordering', () => {
+    const session = (id: string, at: number, path = '/proj', extra: Partial<SessionSummary> = {}) =>
+        makeSession({ id, createdAt: at, lastUserMessageAt: at, metadata: { path }, ...extra })
+    const ids = (sessions: SessionSummary[]) => groupSessionsByDirectory(sessions).flatMap(g => g.sessions.map(s => s.id))
+
+    it('keeps rows and projects stable through output, completion and permission changes', () => {
+        const sessions = [session('a', 1_000, '/a'), session('b', 2_000, '/b'), session('c', 3_000, '/b')]
+        expect(ids(sessions)).toEqual(['c', 'b', 'a'])
+        const noisy = sessions.map(s => ({ ...s, updatedAt: 99_000, active: s.id === 'a', pendingRequestsCount: 4, thinking: true }))
+        expect(ids(noisy.reverse())).toEqual(['c', 'b', 'a'])
+        expect(ids(sessions.map(s => s.id === 'a' ? { ...s, lastUserMessageAt: 100_000 } : s))).toEqual(['a', 'c', 'b'])
+    })
+
+    it('keeps manual pins ahead of user recency', () => {
+        expect(ids([session('new', 9_000), session('pinned', 1_000, '/proj', { pinned: true })])).toEqual(['pinned', 'new'])
+        expect(ids([session('new', 9_000, '/new'), session('pinned', 1_000, '/old', { pinned: true })])).toEqual(['pinned', 'new'])
+    })
+
+    it('uses creation time before any user input and deterministic ties on refetch', () => {
+        const sessions = [session('b', 2_000, '/b', { lastUserMessageAt: undefined }), session('a', 2_000, '/a', { lastUserMessageAt: undefined })]
+        expect(ids(sessions)).toEqual(['a', 'b'])
+        expect(ids([...sessions].reverse())).toEqual(['a', 'b'])
+    })
+
+    it('keeps the optional in-progress layout, with stable order inside each bucket', () => {
+        const sessions = [session('old', 1_000, '/proj', { active: true, thinking: true, updatedAt: 90_000 }), session('new', 2_000, '/proj', { active: true, thinking: true, updatedAt: 1 })]
+        expect(bucketRunningSessions(sessions, 'all').working.map(s => s.id)).toEqual(['new', 'old'])
+        expect(bucketRunningSessions(sessions.map(s => ({ ...s, updatedAt: 200_000 })), 'all').working.map(s => s.id)).toEqual(['new', 'old'])
+    })
+
+    it('fixed created-at order keeps rows and workspaces when lastUserMessageAt moves', () => {
+        const createdView = { sort: 'created' as const, activeFirst: false }
+        const fixedIds = (sessions: SessionSummary[]) =>
+            groupSessionsByDirectory(sessions, createdView).flatMap(g => g.sessions.map(s => s.id))
+        const sessions = [session('old', 1_000, '/old'), session('new', 2_000, '/new')]
+        expect(fixedIds(sessions)).toEqual(['new', 'old'])
+        const bumped = sessions.map(s => s.id === 'old'
+            ? { ...s, lastUserMessageAt: 100_000 }
+            : s)
+        expect(fixedIds(bumped)).toEqual(['new', 'old'])
+        expect(groupSessionsByDirectory(bumped, createdView).map(g => g.directory)).toEqual(['/new', '/old'])
+    })
+})
+
+describe('session list sort and filter view', () => {
+    const session = (id: string, extra: Partial<SessionSummary> & { path?: string } = {}) => {
+        const { path = '/proj', ...rest } = extra
+        return makeSession({ id, createdAt: 1_000, lastUserMessageAt: 1_000, updatedAt: 1_000, metadata: { path }, ...rest })
+    }
+    const ids = (sessions: SessionSummary[], view: Parameters<typeof groupSessionsByDirectory>[1]) =>
+        groupSessionsByDirectory(sessions, view).flatMap(g => g.sessions.map(s => s.id))
+
+    it('orders by last message or creation time, never by agent output', () => {
+        const sessions = [
+            session('old-chatty', { createdAt: 1_000, lastUserMessageAt: 9_000, updatedAt: 9_000 }),
+            session('new-quiet', { createdAt: 5_000, lastUserMessageAt: 5_000, updatedAt: 5_000 }),
+            session('agent-busy', { createdAt: 2_000, lastUserMessageAt: 3_000, updatedAt: 20_000 })
+        ]
+        expect(ids(sessions, { sort: 'last-message', activeFirst: false })).toEqual(['old-chatty', 'new-quiet', 'agent-busy'])
+        expect(ids(sessions, { sort: 'created', activeFirst: false })).toEqual(['new-quiet', 'agent-busy', 'old-chatty'])
+    })
+
+    it('puts active sessions and projects ahead of archived ones when active-first is on', () => {
+        const sessions = [
+            session('archived-recent', { lastUserMessageAt: 9_000, path: '/a' }),
+            session('active-older', { lastUserMessageAt: 2_000, path: '/a', active: true }),
+            session('archived-project', { lastUserMessageAt: 8_000, path: '/b' }),
+            session('active-project', { lastUserMessageAt: 1_000, path: '/c', active: true })
+        ]
+        expect(ids(sessions, { sort: 'last-message', activeFirst: true }))
+            .toEqual(['active-older', 'archived-recent', 'active-project', 'archived-project'])
+        expect(ids(sessions, { sort: 'last-message', activeFirst: false }))
+            .toEqual(['archived-recent', 'active-older', 'archived-project', 'active-project'])
+    })
+
+    it('still keeps manual pins first when active-first is on', () => {
+        const sessions = [
+            session('active', { active: true }),
+            session('pinned-archived', { pinned: true })
+        ]
+        expect(ids(sessions, { sort: 'last-message', activeFirst: true })).toEqual(['pinned-archived', 'active'])
+    })
+})
+
+describe('filterSessionsForListStatus', () => {
+    const base = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =>
+        makeSession({ id, active: false, metadata: { path: '/p' }, ...extra })
+
+    it('keeps inactive running-job rows under the active status filter', () => {
+        const job = base('job', {
+            attachedJob: {
+                key: 'drain', label: 'drain', status: 'running',
+                heartbeatAt: Date.now(), startedAt: 1, updatedAt: 1
+            }
+        })
+        const idle = base('idle')
+        const ids = filterSessionsForListStatus([job, idle], 'active', null).map(s => s.id)
+        expect(ids).toEqual(['job'])
+    })
+
+    it('excludes running-job rows from the archived status filter', () => {
+        const job = base('job', {
+            attachedJob: {
+                key: 'drain', label: 'drain', status: 'running',
+                heartbeatAt: Date.now(), startedAt: 1, updatedAt: 1
+            }
+        })
+        const archived = base('archived')
+        const ids = filterSessionsForListStatus([job, archived], 'archived', null).map(s => s.id)
+        expect(ids).toEqual(['archived'])
+    })
+})
+
+describe('groupSessionsByDirectory archived sink', () => {
+    function dirSession(id: string, overrides: Partial<SessionSummary> = {}): SessionSummary {
+        return makeSession({ id, metadata: { path: '/proj' }, ...overrides })
+    }
+
+    it('sinks archived sessions to the bottom in activity sort', () => {
+        const groups = groupSessionsByDirectory([
+            dirSession('idle-b', { updatedAt: 1_000 }),
+            dirSession('archived', { updatedAt: 9_999, metadata: { path: '/proj', lifecycleState: 'archived' } }),
+            dirSession('idle-a', { updatedAt: 5_000 }),
+            dirSession('active', { updatedAt: 2_000, active: true })
+        ])
+        expect(groups[0]!.sessions.map((session) => session.id)).toEqual([
+            'active', 'idle-a', 'idle-b', 'archived'
+        ])
+    })
+
+    it('sinks archived sessions to the bottom even in fixed order', () => {
+        const groups = groupSessionsByDirectory([
+            dirSession('old-created-archived', {
+                createdAt: 1_000,
+                metadata: { path: '/proj', lifecycleState: 'archived' }
+            }),
+            dirSession('new-created', { createdAt: 3_000 }),
+            dirSession('mid-created', { createdAt: 2_000 })
+        ], { sort: 'created', activeFirst: false })
+        expect(groups[0]!.sessions.map((session) => session.id)).toEqual([
+            'new-created', 'mid-created', 'old-created-archived'
+        ])
+    })
+
+    it('keeps a pinned archived session floating (pin wins over archive)', () => {
+        const groups = groupSessionsByDirectory([
+            dirSession('normal', { updatedAt: 5_000 }),
+            dirSession('pinned-archived', {
+                pinned: true,
+                metadata: { path: '/proj', lifecycleState: 'archived' }
+            })
+        ])
+        expect(groups[0]!.sessions.map((session) => session.id)).toEqual([
+            'pinned-archived', 'normal'
+        ])
+    })
+
+    it('orders groups by newest creation, not activity, when fixed', () => {
+        const groups = groupSessionsByDirectory([
+            makeSession({ id: 'a-old-dir', createdAt: 1_000, updatedAt: 9_999, active: true, metadata: { path: '/dir-a' } }),
+            makeSession({ id: 'b-new-dir', createdAt: 2_000, updatedAt: 1, metadata: { path: '/dir-b' } })
+        ], { sort: 'created', activeFirst: false })
+
+        // dir-a is far more recently active, but dir-b holds the newest
+        // created session: dir-b must come first.
+        expect(groups.map((group) => group.directory)).toEqual(['/dir-b', '/dir-a'])
+    })
+
+    it('does not move a group when only its updatedAt advances (fixed)', () => {
+        const before = groupSessionsByDirectory([
+            makeSession({ id: 'a', createdAt: 1_000, updatedAt: 1_000, metadata: { path: '/dir-a' } }),
+            makeSession({ id: 'b', createdAt: 2_000, updatedAt: 2_000, metadata: { path: '/dir-b' } })
+        ], { sort: 'created', activeFirst: false })
+        const after = groupSessionsByDirectory([
+            makeSession({ id: 'a', createdAt: 1_000, updatedAt: 50_000, active: true, metadata: { path: '/dir-a' } }),
+            makeSession({ id: 'b', createdAt: 2_000, updatedAt: 2_000, metadata: { path: '/dir-b' } })
+        ], { sort: 'created', activeFirst: false })
+
+        expect(before.map((group) => group.directory)).toEqual(['/dir-b', '/dir-a'])
+        expect(after.map((group) => group.directory)).toEqual(['/dir-b', '/dir-a'])
+    })
+
+    it('moves a group up only when a newer session is created inside it (fixed)', () => {
+        const groups = groupSessionsByDirectory([
+            makeSession({ id: 'a', createdAt: 1_000, metadata: { path: '/dir-a' } }),
+            makeSession({ id: 'b', createdAt: 2_000, metadata: { path: '/dir-b' } }),
+            makeSession({ id: 'a-new', createdAt: 3_000, metadata: { path: '/dir-a' } })
+        ], { sort: 'created', activeFirst: false })
+
+        expect(groups.map((group) => group.directory)).toEqual(['/dir-a', '/dir-b'])
+    })
+
+    it('orders groups with equal latest-creation instants deterministically (fixed)', () => {
+        // Both directories' newest sessions were created in the same instant;
+        // without a key tie-break their order follows the incoming array
+        // order (which the hub may derive from activity) and shuffles on
+        // every refetch.
+        const dirA = makeSession({ id: 'a', createdAt: 2_000, updatedAt: 50_000, active: true, metadata: { path: '/dir-a' } })
+        const dirB = makeSession({ id: 'b', createdAt: 2_000, updatedAt: 1, metadata: { path: '/dir-b' } })
+
+        const oneWay = groupSessionsByDirectory([dirA, dirB], { sort: 'created', activeFirst: false })
+        const otherWay = groupSessionsByDirectory([dirB, dirA], { sort: 'created', activeFirst: false })
+
+        expect(oneWay.map((group) => group.directory)).toEqual(['/dir-a', '/dir-b'])
+        expect(otherWay.map((group) => group.directory)).toEqual(['/dir-a', '/dir-b'])
+    })
+
+    it('keeps pinned-session groups first when fixed', () => {
+        const groups = groupSessionsByDirectory([
+            makeSession({ id: 'plain', createdAt: 9_000, metadata: { path: '/dir-plain' } }),
+            makeSession({ id: 'pinned', createdAt: 1_000, pinned: true, metadata: { path: '/dir-pinned' } })
+        ], { sort: 'created', activeFirst: false })
+
+        expect(groups.map((group) => group.directory)).toEqual(['/dir-pinned', '/dir-plain'])
+    })
+
+    it('falls back to updatedAt when createdAt is missing (older hub)', () => {
+        const groups = groupSessionsByDirectory([
+            dirSession('no-created-stale', { createdAt: undefined, updatedAt: 1_000 }),
+            dirSession('no-created-busy', { createdAt: undefined, updatedAt: 8_000 })
+        ], { sort: 'created', activeFirst: false })
+
+        expect(groups[0]!.sessions.map((session) => session.id)).toEqual([
+            'no-created-busy',
+            'no-created-stale'
+        ])
+    })
+
+    it('orders by last-user-message key when the view is default (regression anchor)', () => {
+        const groups = groupSessionsByDirectory([
+            dirSession('older-input', { createdAt: 3_000, updatedAt: 1_000 }),
+            dirSession('newest-input', { createdAt: 1_000, updatedAt: 9_000, active: true })
+        ])
+
+        // Default list view: last-message recency (falling back to creation)
+        // drives the order; updatedAt/activity rank no longer does.
+        expect(groups[0]!.sessions.map((session) => session.id)).toEqual(['older-input', 'newest-input'])
+    })
+})
+
+// "Active first" (the default view) lists running groups above stopped ones, and an
+// archived row sinks to the bottom of its group. A row the hub is still answering
+// about keeps its place until it answers.
+describe('groupSessionsByDirectory keeps a row in place while the hub answers', () => {
+    const activeFirst = { sort: 'last-message', activeFirst: true } as const
+    const session = (id: string, path: string, overrides: Partial<SessionSummary> = {}) =>
+        makeSession({ id, metadata: { path }, ...overrides })
+    const directories = (sessions: SessionSummary[], settling?: Parameters<typeof groupSessionsByDirectory>[2]) =>
+        groupSessionsByDirectory(sessions, activeFirst, settling).map((group) => group.directory)
+
+    it('keeps the group of an archive in flight among the running groups until the hub answers', () => {
+        const other = session('other', '/old', { active: true, createdAt: 1_000 })
+        const stopped = session('stopped', '/stopped', { createdAt: 500 })
+        // The newest group holds one running session.
+        expect(directories([session('done', '/new', { active: true, createdAt: 3_000 }), other, stopped]))
+            .toEqual(['/new', '/old', '/stopped'])
+
+        // From the click on the row already reads as archived.
+        const clicked = session('done', '/new', { active: false, createdAt: 3_000, metadata: { path: '/new', lifecycleState: 'archived' } })
+        expect(directories([clicked, other, stopped])).toEqual(['/old', '/new', '/stopped'])
+        expect(directories([clicked, other, stopped], { archiving: new Set(['done']) })).toEqual(['/new', '/old', '/stopped'])
+        // Only the row being archived is held.
+        expect(directories([clicked, other, stopped], { archiving: new Set(['some-other']) })).toEqual(['/old', '/new', '/stopped'])
+    })
+
+    it('does not sink an archive in flight below the other rows of its group', () => {
+        const clicked = session('done', '/proj', { active: false, createdAt: 9_000, metadata: { path: '/proj', lifecycleState: 'archived' } })
+        const mate = session('mate', '/proj', { active: true, createdAt: 5_000 })
+        const order = (settling?: Parameters<typeof groupSessionsByDirectory>[2]) =>
+            groupSessionsByDirectory([clicked, mate], activeFirst, settling)[0]!.sessions.map((row) => row.id)
+        expect(order()).toEqual(['mate', 'done'])
+        expect(order({ archiving: new Set(['done']) })).toEqual(['done', 'mate'])
+    })
+
+    it('keeps the group of a reopen in flight among the stopped groups until the hub answers', () => {
+        const running = session('other', '/old', { active: true, createdAt: 1_000 })
+        const back = (active: boolean) => session('back', '/stopped', { active, createdAt: 5_000, metadata: { path: '/stopped', lifecycleState: 'archived' } })
+        expect(directories([running, back(false)])).toEqual(['/old', '/stopped'])
+        // The hub can report the session running (a push) before its answer to the request arrives.
+        expect(directories([running, back(true)])).toEqual(['/stopped', '/old'])
+        expect(directories([running, back(true)], { reopening: new Set(['back']) })).toEqual(['/old', '/stopped'])
+    })
+
+    it('keeps a reopen in flight with the archived rows, even once the hub no longer calls it archived', () => {
+        const mate = session('mate', '/proj', { createdAt: 1_000 })
+        const back = session('back', '/proj', { createdAt: 9_000, metadata: { path: '/proj' } })
+        const order = (settling?: Parameters<typeof groupSessionsByDirectory>[2]) =>
+            groupSessionsByDirectory([back, mate], { sort: 'last-message', activeFirst: false }, settling)[0]!.sessions.map((row) => row.id)
+        expect(order()).toEqual(['back', 'mate'])
+        expect(order({ reopening: new Set(['back']) })).toEqual(['mate', 'back'])
+    })
+})

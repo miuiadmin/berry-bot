@@ -1,0 +1,200 @@
+name: ios
+
+on:
+    push:
+        # `stack` is this fork's delivery branch: every release — the rolling
+        # `latest` and the pinned `vNN-stack` tags — is built from it by
+        # build.yml, so this gate has to run where the release comes from. Until
+        # now it only ran on the frozen legacy `main`, which is why the package
+        # tests and the three harnesses had never run on a delivered commit.
+        #
+        # What keeps this from running on every push is the `paths` filter
+        # below, not the branch list: a push to `stack` that touches nothing in
+        # it starts no job here. Pull requests are unchanged — `pull_request`
+        # has no branch filter, so a PR *into* `stack` already ran this.
+        #
+        # When verifying: the daily sync-upstream merge pushes `stack` with
+        # GITHUB_TOKEN, and GitHub does not start workflows from that token's
+        # pushes — a sync-only advance runs nothing here, by design. This fires
+        # on pushes a person makes (merging a branch or a PR).
+        branches:
+            - main
+            - main
+        paths:
+            - 'ios/**'
+            - 'shared/fixtures/**'
+            # The session-job liveness conformance pair: the Swift port
+            # (`HapiProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
+            # answer to the same JSON, so a change to either side alone must re-run
+            # the package tests *and* both harnesses below.
+            # Every hand-ported wire module lives here, not just the job one: a
+            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
+            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
+            # and Swift ports were copied from, and both ports have tests that say
+            # so by name. Listing two files let those changes open a gate-free PR.
+            - 'shared/src/**'
+            - '.github/workflows/ios.yml'
+    pull_request:
+        paths:
+            - 'ios/**'
+            - 'shared/fixtures/**'
+            # The session-job liveness conformance pair: the Swift port
+            # (`HapiProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
+            # answer to the same JSON, so a change to either side alone must re-run
+            # the package tests *and* both harnesses below.
+            # Every hand-ported wire module lives here, not just the job one: a
+            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
+            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
+            # and Swift ports were copied from, and both ports have tests that say
+            # so by name. Listing two files let those changes open a gate-free PR.
+            - 'shared/src/**'
+            - '.github/workflows/ios.yml'
+    # On demand, so the gate can be shown to fire on `stack` without inventing a
+    # push: `gh workflow run ios.yml --ref stack`. Also the way to re-run the
+    # audit after a hub-side or toolchain change with no diff to trigger it.
+    workflow_dispatch:
+
+concurrency:
+    group: ios-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    # Xcode 27.1+ is required: the app uses iOS 27.1 SDK APIs (e.g. UIHingeInteraction).
+    package-tests:
+        runs-on: xcode-27
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@v4
+            - name: Show toolchain versions
+              run: |
+                  xcodebuild -version
+                  swift --version
+            - name: Run HapiKit package tests
+              run: swift test --package-path ios/Packages/HapiKit
+            # The three harnesses. They exist because `swift test` is not the only
+            # way a machine can be short of a test framework, and because each pins
+            # a rule the package tests assert only through a fixture: the fixture
+            # pair (Swift `AttachedJob` vs `shared/src/sessionJobs.ts`), the list's
+            # `?jobStates=true` carry/age rules (real `SessionListModel`, scripted
+            # transport), and the clock the list read samples from its headers
+            # (`X-Hapi-Server-Time`, the only clock a `304` carries). All are serial
+            # steps in this one job — nothing here starts a hub, a simulator or a
+            # service — so they run after the build they reuse and are bounded
+            # individually; a hang names itself instead of holding the job to its
+            # 30-minute cap.
+            - name: Session-job liveness conformance (Swift port vs shared fixture)
+              timeout-minutes: 10
+              run: bash ios/scripts/session-jobs-fixture.sh
+            - name: Session list job verdict (real store, scripted transport)
+              timeout-minutes: 15
+              run: bash ios/scripts/session-list-job-states.sh
+            - name: Hub clock header (real store, scripted transport)
+              timeout-minutes: 10
+              run: bash ios/scripts/hub-clock-header.sh
+
+    ios-simulator:
+        runs-on: xcode-27
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@v4
+            - name: Show toolchain versions
+              run: xcodebuild -version
+            - name: Check manual localization catalog
+              env:
+                  PYTHONDONTWRITEBYTECODE: '1'
+              run: |
+                  python3 ios/scripts/localizations.py --check
+                  python3 -m unittest discover -s ios/scripts/tests -p 'test_localizations.py'
+            - name: Build Hapi app for iOS Simulator
+              run: xcodebuild build -project ios/Hapi.xcodeproj -scheme Hapi -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+            - name: Transcript layout regression tests
+              env:
+                  HAPI_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/iphone-transcript.xcresult
+              run: ios/scripts/test-transcript.sh
+            - name: iPad navigation and layout regression tests
+              if: ${{ !cancelled() }}
+              env:
+                  HAPI_TEST_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2
+                  HAPI_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/ipad-regression.xcresult
+              run: >-
+                  ios/scripts/test-transcript.sh
+                  -only-testing:HapiTests/SessionNavigationTests
+                  -only-testing:HapiTests/SessionSplitPresentationTests
+                  -only-testing:HapiTests/TranscriptTypographyTests
+                  -only-testing:HapiTests/TranscriptGeometryTests
+            - name: Upload regression test results
+              if: ${{ always() }}
+              uses: actions/upload-artifact@v4
+              with:
+                  name: ios-simulator-regression-test-results
+                  path: ${{ runner.temp }}/*.xcresult
+                  if-no-files-found: ignore
+                  retention-days: 7
+            - name: Verify localization catalog was not rewritten
+              run: git diff --exit-code -- ios/Hapi/Resources/Localizable.xcstrings
+
+    mac-catalyst:
+        runs-on: xcode-27
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@v4
+            - name: Show toolchain versions
+              run: xcodebuild -version
+            - name: Build Hapi app for Mac Catalyst
+              run: xcodebuild build -project ios/Hapi.xcodeproj -scheme Hapi -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
+            # Dynamic Type overrides do not scale Mac-idiom windows, so the
+            # typography suite stays on the iOS simulators above.
+            # Keep each suite in a separate bounded step so a hang identifies
+            # the responsible suite and cannot hold the job for hours.
+            - name: Mac navigation regression tests
+              timeout-minutes: 20
+              run: >-
+                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  -destination 'platform=macOS,variant=Mac Catalyst'
+                  -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+                  -resultBundlePath "$RUNNER_TEMP/mac-session-navigation.xcresult"
+                  -only-testing:HapiTests/SessionNavigationTests
+            - name: Mac split presentation regression tests
+              if: ${{ !cancelled() }}
+              timeout-minutes: 20
+              run: >-
+                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  -destination 'platform=macOS,variant=Mac Catalyst'
+                  -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+                  -resultBundlePath "$RUNNER_TEMP/mac-session-split-presentation.xcresult"
+                  -only-testing:HapiTests/SessionSplitPresentationTests
+            - name: Mac transcript geometry regression tests
+              if: ${{ !cancelled() }}
+              timeout-minutes: 20
+              run: >-
+                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  -destination 'platform=macOS,variant=Mac Catalyst'
+                  -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+                  -resultBundlePath "$RUNNER_TEMP/mac-transcript-geometry.xcresult"
+                  -only-testing:HapiTests/TranscriptGeometryTests
+            - name: Upload regression test results
+              if: ${{ always() }}
+              uses: actions/upload-artifact@v4
+              with:
+                  name: mac-catalyst-regression-test-results
+                  path: ${{ runner.temp }}/*.xcresult
+                  if-no-files-found: ignore
+                  retention-days: 7
+            - name: Verify localization catalog was not rewritten
+              run: git diff --exit-code -- ios/Hapi/Resources/Localizable.xcstrings
+
+    # Preserve the existing check name and require every job above it to pass —
+    # the package tests (which now own the two session-job harnesses) as well as
+    # both platform builds. Without `package-tests` in `needs`, a red harness
+    # would only be visible as a separate failing check.
+    app-build:
+        needs: [package-tests, ios-simulator, mac-catalyst]
+        if: ${{ always() }}
+        runs-on: ubuntu-latest
+        steps:
+            - name: Require the package tests and both platform jobs to succeed
+              env:
+                  PLATFORM_JOBS: ${{ toJSON(needs) }}
+              run: |
+                  jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$PLATFORM_JOBS"
+                  jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$PLATFORM_JOBS" > /dev/null

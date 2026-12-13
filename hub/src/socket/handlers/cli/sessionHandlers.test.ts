@@ -1,0 +1,1153 @@
+import { describe, expect, it, mock } from 'bun:test'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { Store, type StoredSession } from '../../../store'
+import type { SyncEvent } from '../../../sync/syncEngine'
+import type { CliSocketWithData } from '../../socketTypes'
+import { appendAgentTerminalOutput, getAgentTerminalReplay } from '../../agentTerminalBuffer'
+import { preserveHubOwnedMetadata, registerSessionHandlers } from './sessionHandlers'
+
+class FakeSocket {
+    readonly roomEvents: Array<{ room: string; event: string; data: unknown }> = []
+    private readonly handlers = new Map<string, (data: unknown, ack?: (response: unknown) => void) => void>()
+
+    on(event: string, handler: (data: unknown, ack?: (response: unknown) => void) => void): this {
+        this.handlers.set(event, handler)
+        return this
+    }
+
+    to(room: string): { emit: (event: string, data: unknown) => void } {
+        return {
+            emit: (event: string, data: unknown) => {
+                this.roomEvents.push({ room, event, data })
+            }
+        }
+    }
+
+    trigger(event: string, data: unknown, ack?: (response: unknown) => void): void {
+        this.handlers.get(event)?.(data, ack)
+    }
+}
+
+it('does not rebroadcast stored messages and retains repeated consumption acknowledgements', () => {
+    const store = new Store(':memory:')
+    const session = store.sessions.getOrCreateSession('dedupe-replay', {}, null, 'default')
+    const socket = new FakeSocket()
+    const events: SyncEvent[] = []
+    const progress = mock(() => {})
+    registerSessionHandlers(socket as unknown as CliSocketWithData, {
+        store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+        onWebappEvent: event => events.push(event), onAgentProgress: progress
+    })
+    const message = { sid: session.id, localId: 'stable-1', message: { role: 'user', content: { type: 'text', text: 'hello' } } }
+    socket.trigger('message', message)
+    socket.trigger('messages-consumed', { sid: session.id, localIds: ['stable-1'] })
+    socket.trigger('message', message)
+    socket.trigger('messages-consumed', { sid: session.id, localIds: ['stable-1'] })
+    expect(events.filter(event => event.type === 'message-received')).toHaveLength(1)
+    expect(events.filter(event => event.type === 'messages-consumed')).toHaveLength(2)
+    expect(progress).toHaveBeenCalledTimes(1)
+    expect(store.messages.getAllMessages(session.id)).toHaveLength(1)
+    store.close()
+})
+
+function redundantGoalStatusContent(message: string): unknown {
+    return {
+        role: 'agent',
+        content: {
+            id: `event-${message}`,
+            type: 'event',
+            data: { type: 'message', message }
+        }
+    }
+}
+
+function reasoningContent(streamId: string, text: string, live: boolean): unknown {
+    return {
+        role: 'agent',
+        content: {
+            type: AGENT_MESSAGE_PAYLOAD_TYPE,
+            data: { type: 'reasoning', message: text, id: streamId, ...(live ? { live: true } : {}) }
+        }
+    }
+}
+
+function reasoningTextOf(message: { content: unknown }): string {
+    return (message.content as { content: { data: { message: string } } }).content.data.message
+}
+
+type ToolCallFields = {
+    input?: unknown
+    status?: string
+    nativeTitle?: string
+}
+
+function toolCallContent(callId: string, fields: ToolCallFields = {}): unknown {
+    return {
+        role: 'agent',
+        content: {
+            type: AGENT_MESSAGE_PAYLOAD_TYPE,
+            data: {
+                type: 'tool-call',
+                callId,
+                name: 'Read',
+                ...(fields.input !== undefined ? { input: fields.input } : {}),
+                ...(fields.status !== undefined ? { status: fields.status } : {}),
+                ...(fields.nativeTitle !== undefined ? { nativeTitle: fields.nativeTitle } : {})
+            }
+        }
+    }
+}
+
+function toolCallResultContent(callId: string, output: unknown): unknown {
+    return {
+        role: 'agent',
+        content: {
+            type: AGENT_MESSAGE_PAYLOAD_TYPE,
+            data: { type: 'tool-call-result', callId, output }
+        }
+    }
+}
+
+describe('cli session handlers', () => {
+    it('advances the agent-progress clock when a tool-call tick merges into its row', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('merge-progress', {}, null, 'default')
+        const socket = new FakeSocket()
+        const progressTimes: number[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+            onAgentProgress: (sid, at) => progressTimes.push(at)
+        })
+        const now = Date.now()
+        // Two ticks of one live call, two minutes apart per the CLI's own
+        // transcript timestamps. The merged row keeps its first snapshot's
+        // createdAt for stable ordering — but each tick must still advance
+        // the keepalive-idle clock, or an ACP call with thinking=false and no
+        // background task can be marked idle despite fresh updates.
+        socket.trigger('message', {
+            sid: session.id,
+            message: toolCallContent('call-1', { status: 'running' }),
+            createdAt: now - 120_000
+        })
+        expect(progressTimes).toHaveLength(1)
+        socket.trigger('message', {
+            sid: session.id,
+            message: toolCallContent('call-1', { status: 'running', input: { file: 'b' } }),
+            createdAt: now - 60_000
+        })
+        expect(progressTimes).toHaveLength(2)
+        expect(progressTimes[1]!).toBeGreaterThan(progressTimes[0]!)
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(1)
+        store.close()
+    })
+    it.each([undefined, 'terminated', 'error'] as const)('preserves shared Codex pending input on execution exit (%s)', reason => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('shared-end', { flavor: 'codex', capabilities: { concurrentClients: true } }, null, 'default')
+        store.messages.addMessage(session.id, { text: 'pending' }, 'pending')
+        const socket = new FakeSocket(); const events: SyncEvent[] = []; const end = mock()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+            onWebappEvent: event => events.push(event), onSessionEnd: end
+        })
+        socket.trigger('session-end', { sid: session.id, time: Date.now(), reason })
+        expect(end).toHaveBeenCalledTimes(1)
+        expect(events.filter(event => event.type === 'messages-consumed')).toHaveLength(0)
+        expect(store.messages.getAllMessages(session.id)[0]).toMatchObject({ localId: 'pending', invokedAt: null })
+        store.close()
+    })
+    it.each([undefined, 'terminated', 'error'] as const)('preserves ordinary immediate queued user prompts uninvoked on session-end (%s)', reason => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('ordinary-end', { flavor: 'claude' }, null, 'default')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'never delivered' } }, 'local-unsent')
+        const socket = new FakeSocket(); const events: SyncEvent[] = []; const end = mock()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+            onWebappEvent: event => events.push(event), onSessionEnd: end
+        })
+        socket.trigger('session-end', { sid: session.id, time: Date.now(), reason })
+        expect(end).toHaveBeenCalledTimes(1)
+        expect(events.filter(event => event.type === 'messages-consumed')).toHaveLength(0)
+        expect(store.messages.getAllMessages(session.id)[0]).toMatchObject({ localId: 'local-unsent', invokedAt: null })
+        expect(store.messages.getImmediateQueuedLocalMessages(session.id).map(m => m.localId)).toEqual(['local-unsent'])
+        store.close()
+    })
+    it('mirrors native queued edits/removal without overwriting or deleting a consumed row', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('shared-queue', { capabilities: { concurrentClients: true } }, null, 'default')
+        const socket = new FakeSocket(); const events: SyncEvent[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {}, onWebappEvent: event => events.push(event)
+        })
+        const sync = (localId: string, text: string | null) => socket.trigger('native-queue-message', { sid: session.id, localId, text })
+        sync('queued', 'one'); sync('queued', 'edited')
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(1)
+        expect(store.messages.getAllMessages(session.id)[0]).toMatchObject({ invokedAt: null, content: {
+            content: { text: 'edited' }, meta: { sentFrom: 'cli', isNativeQueuedMessage: true }
+        } })
+        sync('queued', null); expect(events.at(-1)).toMatchObject({ type: 'message-cancelled', localId: 'queued' })
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'original', attachments: [{ name: 'image.png' }] }, meta: { sentFrom: 'web' } }, 'attachment')
+        sync('attachment', 'edited')
+        expect(store.messages.getAllMessages(session.id)[0]).toMatchObject({ content: { content: { attachments: [{ name: 'image.png' }], text: 'edited' }, meta: { sentFrom: 'web' } } })
+        sync('attachment', null)
+        sync('consumed', 'executed'); store.messages.markMessagesInvoked(session.id, ['consumed'], Date.now())
+        sync('consumed', 'stale'); sync('consumed', null)
+        expect(store.messages.getAllMessages(session.id)[0]).toMatchObject({ content: { content: { text: 'executed' } } })
+    })
+    it('preserves immediate queued rows for cleared handoff transfer', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('clear-end', {}, null, 'default')
+        store.messages.addMessage(session.id, { text: 'held' }, 'held-local')
+        const socket = new FakeSocket()
+        const events: SyncEvent[] = []
+        const end = mock()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {},
+            onWebappEvent: event => events.push(event),
+            onSessionEnd: end
+        })
+        socket.trigger('session-end', { sid: session.id, time: Date.now(), reason: 'cleared' })
+        expect(end).toHaveBeenCalledTimes(1)
+        expect(events.filter(event => event.type === 'messages-consumed')).toHaveLength(0)
+        expect(store.messages.getAllMessages(session.id)).toEqual([
+            expect.objectContaining({ localId: 'held-local', invokedAt: null })
+        ])
+    })
+
+    it('collapses a live reasoning stream into its settled message', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('reasoning-stream-session', {}, null, 'default')
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        for (const text of ['th', 'thin', 'think']) {
+            socket.trigger('message', { sid: session.id, message: reasoningContent('stream-1', text, true) })
+        }
+        socket.trigger('message', { sid: session.id, message: reasoningContent('stream-1', 'thinking', false) })
+        // A second stream in the same turn must survive the first one's cleanup.
+        socket.trigger('message', { sid: session.id, message: reasoningContent('stream-2', 'more', true) })
+
+        expect(store.messages.getAllMessages(session.id).map(reasoningTextOf)).toEqual(['thinking', 'more'])
+    })
+
+    it('collapses a live text stream into its settled boundary message', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('text-stream-session', {}, null, 'default')
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        // Idle flushes: the CLI re-sends the growing buffer under one id,
+        // marked live; the boundary flush re-sends the full text with only
+        // the snapshot marker. Only the settled row may survive.
+        const textContent = (streamId: string, text: string, live: boolean) => ({
+            role: 'agent',
+            content: {
+                type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                data: {
+                    type: 'message',
+                    message: text,
+                    id: streamId,
+                    streamSnapshot: true,
+                    ...(live ? { live: true } : {})
+                }
+            }
+        })
+        for (const text of ['He', 'Hello', 'Hello wor', 'Hello world, the ans']) {
+            socket.trigger('message', { sid: session.id, message: textContent('text-1', text, true) })
+        }
+        socket.trigger('message', { sid: session.id, message: textContent('text-1', 'Hello world, the answer.', false) })
+
+        const bodies = store.messages.getAllMessages(session.id)
+            .map((message) => (message.content as { content: { data: { message: string } } }).content.data.message)
+        expect(bodies).toEqual(['Hello world, the answer.'])
+    })
+
+    it('keeps plain text messages without a stream id untouched', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('plain-text-session', {}, null, 'default')
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        for (const text of ['one', 'two']) {
+            socket.trigger('message', {
+                sid: session.id,
+                message: { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: text } } }
+            })
+        }
+
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(2)
+    })
+
+    it('keeps every reasoning snapshot that carries no stream id', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('reasoning-idless-session', {}, null, 'default')
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        for (const text of ['one', 'two']) {
+            socket.trigger('message', {
+                sid: session.id,
+                message: { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'reasoning', message: text } } }
+            })
+        }
+
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(2)
+    })
+
+    it('drops redundant goal status events before persistence and broadcast', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('goal-status-session', {}, null, 'default')
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        for (const message of [
+            'Goal active · 8016 tokens',
+            'Goal blocked',
+            'Goal limited by usage · 8016 tokens'
+        ]) {
+            socket.trigger('message', {
+                sid: session.id,
+                message: redundantGoalStatusContent(message)
+            })
+        }
+
+        expect(store.messages.getMessages(session.id)).toHaveLength(0)
+        expect(socket.roomEvents).toHaveLength(0)
+        expect(webEvents).toHaveLength(0)
+    })
+
+    it('emits a structured todos patch when a TodoWrite message lands (closes second half of #884)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('todos-session', { path: '/tmp', host: 'h' }, null, 'default')
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger('message', {
+            sid: session.id,
+            message: {
+                role: 'agent',
+                content: {
+                    type: 'output',
+                    data: {
+                        type: 'assistant',
+                        message: {
+                            content: [
+                                {
+                                    type: 'tool_use',
+                                    name: 'TodoWrite',
+                                    input: {
+                                        todos: [
+                                            { content: 'pending thing', status: 'pending' },
+                                            { content: 'done thing', status: 'completed' }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        })
+
+        const sessionUpdated = webEvents.find((e) => e.type === 'session-updated')
+        expect(sessionUpdated).toBeDefined()
+        if (!sessionUpdated || sessionUpdated.type !== 'session-updated') return
+        expect(sessionUpdated.data).toMatchObject({
+            todos: {
+                version: expect.any(Number),
+                value: [
+                    { content: 'pending thing', status: 'pending' },
+                    { content: 'done thing', status: 'completed' }
+                ]
+            }
+        })
+        expect(typeof (sessionUpdated.data as { updatedAt?: number }).updatedAt).toBe('number')
+        expect((sessionUpdated.data as { updatedAt?: number }).updatedAt).toBeGreaterThan(0)
+    })
+
+    it('emits a structured metadata patch on update-metadata RPC (closes second half of #884)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession(
+            'metadata-patch-session',
+            { path: '/tmp/project', host: 'example' },
+            null,
+            'default'
+        )
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger(
+            'update-metadata',
+            {
+                sid: session.id,
+                expectedVersion: session.metadataVersion,
+                metadata: { lifecycleState: 'archived' }
+            },
+            () => {}
+        )
+
+        const sessionUpdated = webEvents.find((e) => e.type === 'session-updated')
+        expect(sessionUpdated).toBeDefined()
+        if (!sessionUpdated || sessionUpdated.type !== 'session-updated') return
+        const data = sessionUpdated.data as { metadata?: { version: number; value: Record<string, unknown> }; updatedAt?: number } | undefined
+        expect(data?.metadata?.version).toBe(session.metadataVersion + 1)
+        // Merged value: original path/host preserved + new lifecycleState applied.
+        expect(data?.metadata?.value).toMatchObject({
+            path: '/tmp/project',
+            host: 'example',
+            lifecycleState: 'archived'
+        })
+        expect(typeof data?.updatedAt).toBe('number')
+        // Same-ms create+update is common in unit tests; store still touches updated_at.
+        expect(data?.updatedAt).toBeGreaterThanOrEqual(session.updatedAt)
+    })
+
+    it('emits a structured agentState patch on update-state RPC (closes second half of #884)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession(
+            'agent-state-patch-session',
+            { path: '/tmp', host: 'h' },
+            null,
+            'default'
+        )
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger(
+            'update-state',
+            {
+                sid: session.id,
+                expectedVersion: session.agentStateVersion,
+                agentState: { controlledByUser: true }
+            },
+            () => {}
+        )
+
+        const sessionUpdated = webEvents.find((e) => e.type === 'session-updated')
+        expect(sessionUpdated).toBeDefined()
+        if (!sessionUpdated || sessionUpdated.type !== 'session-updated') return
+        const data = sessionUpdated.data as {
+            agentState?: { version: number; value: { controlledByUser?: boolean } }
+            updatedAt?: number
+        } | undefined
+        expect(data?.agentState?.version).toBe(session.agentStateVersion + 1)
+        expect(data?.agentState?.value).toMatchObject({ controlledByUser: true })
+        expect(typeof data?.updatedAt).toBe('number')
+        // Same-ms create+update is common in unit tests; store still touches updated_at.
+        expect(data?.updatedAt).toBeGreaterThanOrEqual(session.updatedAt)
+    })
+
+    it('update-metadata broadcasts the merged value, not the pre-merge payload', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession(
+            'broadcast-merged',
+            {
+                path: '/tmp/project',
+                host: 'example',
+                cursorSessionId: 'broadcast-survives'
+            },
+            null,
+            'default'
+        )
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        let ackResponse: unknown = null
+        socket.trigger(
+            'update-metadata',
+            {
+                sid: session.id,
+                expectedVersion: session.metadataVersion,
+                metadata: {
+                    lifecycleState: 'archived',
+                    archivedBy: 'cli',
+                    archiveReason: 'Session crashed'
+                }
+            },
+            (response) => {
+                ackResponse = response
+            }
+        )
+
+        // Ack: success and the version bumps; the persisted value carries the
+        // merged metadata so other CLIs can update their cache to the truth.
+        const ack = ackResponse as { result: string; version: number; metadata: unknown }
+        expect(ack.result).toBe('success')
+        const ackMetadata = ack.metadata as Record<string, unknown>
+        expect(ackMetadata.cursorSessionId).toBe('broadcast-survives')
+        expect(ackMetadata.path).toBe('/tmp/project')
+
+        // Broadcast: the room event must carry the same merged value.
+        const broadcast = socket.roomEvents.find((event) => event.event === 'update')
+        expect(broadcast).toBeDefined()
+        const broadcastBody = (broadcast?.data as { body: { metadata: { value: Record<string, unknown> } } }).body
+        expect(broadcastBody.metadata.value.cursorSessionId).toBe('broadcast-survives')
+        expect(broadcastBody.metadata.value.path).toBe('/tmp/project')
+        expect(broadcastBody.metadata.value.lifecycleState).toBe('archived')
+    })
+
+    // Agent messages used to be stamped with
+    // the hub's own Date.now() at receive time (see messages.ts addMessage),
+    // ignoring the transcript's own jsonl timestamp entirely. During a burst
+    // (e.g. resume replaying several transcript lines back-to-back), the CLI-side
+    // processing/emit order does not always match the jsonl append order, so the
+    // hub's arrival-time stamping could display messages out of jsonl order. The
+    // fix is for agent messages to respect a client-provided `createdAt` (the
+    // transcript entry's own timestamp) for BOTH created_at and invoked_at, so
+    // getMessagesByPosition's existing COALESCE(invoked_at, created_at) sort
+    // reproduces jsonl order regardless of arrival order.
+    it('agent messages: display order follows client-provided createdAt (jsonl order), not hub arrival order', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('order-drift', {}, null, 'default')
+        const socket = new FakeSocket()
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            }
+        })
+
+        // jsonl SSOT order is msg-1 (createdAt=1000) then msg-2 (createdAt=2000).
+        // Simulate the burst/resume drift by having the hub receive msg-2 FIRST.
+        socket.trigger('message', {
+            sid: session.id,
+            message: { role: 'agent', content: { type: 'output', data: { uuid: 'msg-2' } } },
+            createdAt: 2000
+        })
+        socket.trigger('message', {
+            sid: session.id,
+            message: { role: 'agent', content: { type: 'output', data: { uuid: 'msg-1' } } },
+            createdAt: 1000
+        })
+
+        const ordered = store.messages.getMessagesByPosition(session.id, 10)
+        const uuids = ordered.map((m) => (m.content as { content: { data: { uuid: string } } }).content.data.uuid)
+        expect(uuids).toEqual(['msg-1', 'msg-2'])
+    })
+
+it.each([
+        ['codexImportedAt', 1234],
+        ['supersededBySessionId', 'foreign-session'],
+        ['opencodeClearOperation', { replacementSessionId: 'foreign-session', state: 'reserved', updatedAt: Date.now() }],
+        ['opencodeForkPending', true],
+        ['titleSuggestionAutoAttemptedAt', 1234],
+        ['titleSuggestionTurn', { first: false, completed: true }],
+        ['promptTitle', 'Forged title'],
+        ['translateInput', true],
+        ['jobsAcceptedFromSessionIds', ['foreign-session']],
+        ['jobsTransferredToSessionId', 'foreign-session'],
+        ['jobKeyRedirects', { 'foreign-session/beets': 'beets.foreign' }],
+    ] as const)(
+        'ignores a forged hub-owned %s addition from CLI metadata',
+        (field, forged) => {
+            const store = new Store(':memory:')
+            const session = store.sessions.getOrCreateSession('forged-clear-link', { path: '/tmp/project' }, null, 'default')
+            const socket = new FakeSocket()
+            registerSessionHandlers(socket as unknown as CliSocketWithData, {
+                store,
+                resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+                emitAccessError: () => { throw new Error('unexpected access error') }
+            })
+            socket.trigger('update-metadata', {
+                sid: session.id,
+                expectedVersion: session.metadataVersion,
+                metadata: {
+                    path: '/tmp/project',
+                    [field]: forged
+                }
+            }, () => {})
+            expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata).not.toHaveProperty(field)
+        }
+    )
+
+    it('rejects malformed waiting without wiping prior metadata (#2616)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('waiting-ingress', {
+            path: '/tmp/project',
+            host: 'h',
+            lifecycleState: 'running',
+            waiting: { since: 1_700_000_000_000, reason: 'watch CI on tip' },
+        }, null, 'default')
+        const socket = new FakeSocket()
+        let reply: { result: string } | undefined
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({
+                ok: true,
+                value: store.sessions.getSessionByNamespace(session.id, 'default') as StoredSession,
+            }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            metadata: {
+                path: '/tmp/project',
+                host: 'h',
+                // Missing required `since` — must fail closed before persist.
+                waiting: { reason: 'watch CI' },
+            },
+        }, (ack: unknown) => { reply = ack as { result: string } })
+        expect(reply).toEqual({ result: 'error' })
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata).toMatchObject({
+            path: '/tmp/project',
+            waiting: { since: 1_700_000_000_000, reason: 'watch CI on tip' },
+        })
+    })
+
+    it('preserves the hub-owned translateInput toggle across CLI metadata replacements', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('preserve-translate', {
+            path: '/tmp/project', translateInput: true
+        }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            metadata: { path: '/tmp/project', translateInput: false }
+        }, () => {})
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata)
+            .toMatchObject({ translateInput: true })
+    })
+
+    it.each([1234, null])('preserves Codex import state %s across CLI bootstrap replacements', (codexImportedAt) => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession('preserve-import-state', {
+                path: '/tmp/project', codexImportedAt
+            }, null, 'default')
+            const socket = new FakeSocket()
+            registerSessionHandlers(socket as unknown as CliSocketWithData, {
+                store,
+                resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+                emitAccessError: () => { throw new Error('unexpected access error') }
+            })
+            socket.trigger('update-metadata', {
+                sid: session.id,
+                expectedVersion: session.metadataVersion,
+                metadata: { path: '/tmp/project' }
+            }, () => {})
+            expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata)
+                .toHaveProperty('codexImportedAt', codexImportedAt)
+        } finally {
+            store.close()
+        }
+    })
+
+    it('preserves existing hub-owned clear and job-redirect metadata across CLI metadata updates', () => {
+        const store = new Store(':memory:')
+        const operation = { replacementSessionId: 'owned-target', state: 'completed', updatedAt: Date.now() }
+        const restartPendingAt = { at: 1_765_000_000_000, runId: 'restart-run-1', by: 'operator' }
+        const session = store.sessions.getOrCreateSession('preserve-clear-link', {
+            supersededBySessionId: 'owned-target',
+            restartPendingAt,
+            opencodeClearOperation: operation,
+            opencodeForkPending: true,
+            jobsAcceptedFromSessionIds: ['old-session'],
+            jobsTransferredToSessionId: 'merge-target',
+            jobKeyRedirects: { 'old-session/beets': 'beets.oldsess1' },
+        }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            metadata: {
+                lifecycleState: 'archived',
+                supersededBySessionId: 'forged-target', opencodeForkPending: false,
+                opencodeClearOperation: { replacementSessionId: 'forged-target', state: 'reserved', updatedAt: 0 },
+                jobsAcceptedFromSessionIds: ['forged-session'],
+                jobsTransferredToSessionId: 'forged-target',
+                jobKeyRedirects: { 'forged/beets': 'beets.forged' },
+            }
+        }, () => {})
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata).toMatchObject({
+            supersededBySessionId: 'owned-target',
+            opencodeClearOperation: operation,
+            opencodeForkPending: true,
+            jobsAcceptedFromSessionIds: ['old-session'],
+            jobsTransferredToSessionId: 'merge-target',
+            jobKeyRedirects: { 'old-session/beets': 'beets.oldsess1' },
+            // Object-typed marker: the CLI snapshot never carries it, so the
+            // stored batch must come back whole.
+            restartPendingAt,
+            lifecycleState: 'archived',
+        })
+    })
+
+    it('keeps a manually locked name over agent rewrites while merging other keys', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('locked-name', {
+            path: '/tmp/project', host: 'example', name: 'Manual name', nameLocked: true
+        }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            // Agent snapshot rewrites the name and drops the lock — both must lose.
+            metadata: { path: '/tmp/project', host: 'example', name: 'Agent rewrite', summary: { text: 'wip' } }
+        }, () => {})
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata).toMatchObject({
+            name: 'Manual name',
+            nameLocked: true,
+            summary: { text: 'wip' }
+        })
+    })
+
+    it('applies agent name rewrites when the session is not locked', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('unlocked-name', {
+            path: '/tmp/project', host: 'example', name: 'Agent original'
+        }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            metadata: { path: '/tmp/project', host: 'example', name: 'Agent rewrite' }
+        }, () => {})
+        const metadata = store.sessions.getSessionByNamespace(session.id, 'default')?.metadata as Record<string, unknown>
+        expect(metadata).toMatchObject({ name: 'Agent rewrite' })
+        expect(metadata).not.toHaveProperty('nameLocked')
+    })
+
+    it('preserves the automatic title attempt marker across CLI metadata updates', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('preserve-auto-title-marker', {
+            path: '/tmp/project',
+            titleSuggestionAutoAttemptedAt: 1234,
+            titleSuggestionTurn: { first: true, completed: false },
+            promptTitle: 'Fix the login bug'
+        }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+
+        socket.trigger('update-metadata', {
+            sid: session.id,
+            expectedVersion: session.metadataVersion,
+            metadata: { path: '/tmp/project', titleSuggestionAutoAttemptedAt: 9999, titleSuggestionTurn: { first: false, completed: true } }
+        }, () => {})
+
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')?.metadata).toMatchObject({
+            titleSuggestionAutoAttemptedAt: 1234,
+            titleSuggestionTurn: { first: true, completed: false },
+            promptTitle: 'Fix the login bug'
+        })
+    })
+
+    it('keeps the gateway of the model catalog a session runs on when the agent sends a metadata snapshot that does not know of it', () => {
+        const store = new Store(':memory:')
+        const created = store.sessions.getOrCreateSession('keeps-model-source', { path: '/tmp/project', host: 'example' }, null, 'default')
+        // The hub wrote it when the session was started on another machine's gateway.
+        store.sessions.updateSessionMetadata(created.id, { ...(created.metadata as object), modelSourceId: 'src_aaaaaaaa' }, created.metadataVersion, 'default', { touchUpdatedAt: false })
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: store.sessions.getSessionByNamespace(created.id, 'default')! }),
+            emitAccessError: () => { throw new Error('unexpected access error') }
+        })
+        const current = store.sessions.getSessionByNamespace(created.id, 'default')!
+        socket.trigger('update-metadata', {
+            sid: created.id,
+            expectedVersion: current.metadataVersion,
+            // The agent's snapshot: what it knows of the session, and nothing of the hub's catalog.
+            metadata: { path: '/tmp/project', host: 'example', summary: { text: 'wip' } }
+        }, () => {})
+        expect(store.sessions.getSessionByNamespace(created.id, 'default')?.metadata).toMatchObject({ modelSourceId: 'src_aaaaaaaa', summary: { text: 'wip' } })
+    })
+
+    it('applies a refined TodoWrite snapshot merged into the same callId row', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('acp-todowrite-merge', {}, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {}
+        })
+        const todoCall = (todos: Array<{ content: string; status: string }>) => ({
+            role: 'agent',
+            content: {
+                type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                data: { type: 'tool-call', callId: 'todo-1', name: 'TodoWrite', input: { todos }, status: 'in_progress' }
+            }
+        })
+        const send = (content: unknown) => socket.trigger('message', { sid: session.id, message: content })
+
+        send(todoCall([{ content: 'first', status: 'pending' }]))
+        // The refined snapshot re-emits the same callId with a different valid
+        // todos array; the merged row must feed the session's todo list too.
+        send(todoCall([
+            { content: 'first', status: 'completed' },
+            { content: 'second', status: 'pending' }
+        ]))
+
+        const rows = store.messages.getAllMessages(session.id)
+        expect(rows).toHaveLength(1)
+        expect(store.sessions.getSession(session.id)?.todos).toEqual([
+            { content: 'first', status: 'completed', priority: 'medium', id: '' },
+            { content: 'second', status: 'pending', priority: 'medium', id: '' }
+        ])
+        store.close()
+    })
+
+    it('folds repeated ACP tool-call updates into one stored row and rebroadcasts the merged row', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('acp-toolcall-fold', {}, null, 'default')
+        const socket = new FakeSocket()
+        const events: SyncEvent[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+            onWebappEvent: event => events.push(event)
+        })
+        const send = (content: unknown) => socket.trigger('message', { sid: session.id, message: content })
+
+        send(toolCallContent('call-1', { input: { path: '/a' }, status: 'in_progress', nativeTitle: 'Reading /a' }))
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(1)
+        send(toolCallContent('call-1', { status: 'in_progress' }))
+        // The update replaces the row in place: no second row mid-stream.
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(1)
+        send(toolCallContent('call-1', { status: 'completed' }))
+        send(toolCallResultContent('call-1', 'done'))
+
+        const rows = store.messages.getAllMessages(session.id)
+        expect(rows).toHaveLength(2)
+
+        const received = events.filter((event): event is Extract<SyncEvent, { type: 'message-received' }> => event.type === 'message-received')
+        expect(received).toHaveLength(4)
+        const firstId = received[0]!.message.id
+        const firstSeq = received[0]!.message.seq
+        // Every update is broadcast under the FIRST row's id/seq so live
+        // clients replace the row in place instead of appending a duplicate.
+        expect(received[1]!.message.id).toBe(firstId)
+        expect(received[1]!.message.seq).toBe(firstSeq)
+        expect(received[2]!.message.id).toBe(firstId)
+        expect(received[2]!.message.seq).toBe(firstSeq)
+        // The result stays its own row with its own id.
+        expect(received[3]!.message.id).not.toBe(firstId)
+        // The final broadcast of the call carries the merged content.
+        const mergedData = (received[2]!.message.content as { content: { data: Record<string, unknown> } }).content.data
+        expect(mergedData.input).toEqual({ path: '/a' })
+        expect(mergedData.nativeTitle).toBe('Reading /a')
+        expect(mergedData.status).toBe('completed')
+
+        // The session-room socket broadcast re-emits the same existing id/seq.
+        const roomUpdates = socket.roomEvents.filter(event => event.event === 'update')
+        expect(roomUpdates).toHaveLength(4)
+        const updatedBody = (roomUpdates[1]!.data as {
+            body: { t: string; message: { id: string; seq: number | null; content: unknown } }
+        }).body
+        expect(updatedBody.t).toBe('new-message')
+        expect(updatedBody.message.id).toBe(firstId)
+        expect(updatedBody.message.seq).toBe(firstSeq)
+        expect((updatedBody.message.content as { content: { data: Record<string, unknown> } }).content.data.status).toBe('in_progress')
+        store.close()
+    })
+})
+
+describe('messages-consumed optional receipt callback', () => {
+    it('answers { ok: true } after stamping invoked_at, and stays silent when no callback is passed', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('consumed-receipt-ok', {}, null, 'default')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'hi' } }, 'lid-1')
+        const socket = new FakeSocket()
+        const events: SyncEvent[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store, resolveSessionAccess: () => ({ ok: true, value: session }), emitAccessError() {},
+            onWebappEvent: event => events.push(event)
+        })
+
+        // Legacy fire-and-forget caller (no callback): still stamps and broadcasts without throwing.
+        socket.trigger('messages-consumed', { sid: session.id, localIds: ['lid-1'] })
+        expect(store.messages.getAllMessages(session.id)[0]?.invokedAt).not.toBeNull()
+
+        // Receipt-requesting caller: receives { ok: true } after stamping.
+        const receipt = mock()
+        socket.trigger('messages-consumed', { sid: session.id, localIds: ['lid-1'] }, receipt)
+        expect(receipt).toHaveBeenCalledTimes(1)
+        expect(receipt).toHaveBeenCalledWith({ ok: true })
+        expect(events.filter(event => event.type === 'messages-consumed')).toHaveLength(2)
+
+        // Empty localIds: nothing to stamp, answers { ok: true } so caller does not retry.
+        const emptyReceipt = mock()
+        socket.trigger('messages-consumed', { sid: session.id, localIds: [] }, emptyReceipt)
+        expect(emptyReceipt).toHaveBeenCalledWith({ ok: true })
+        store.close()
+    })
+
+    it('answers { ok: false } when payload is malformed, access is denied, or DB write throws', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('consumed-receipt-err', {}, null, 'default')
+        const socket = new FakeSocket()
+        let allow = true
+        const accessErrors: string[] = []
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => allow ? { ok: true, value: session } : { ok: false, reason: 'access-denied' },
+            emitAccessError: (_scope, _id, reason) => accessErrors.push(reason)
+        })
+
+        const badPayload = mock()
+        socket.trigger('messages-consumed', { sid: 123, localIds: ['a'] }, badPayload)
+        expect(badPayload).toHaveBeenCalledWith({ ok: false })
+
+        allow = false
+        const denied = mock()
+        socket.trigger('messages-consumed', { sid: session.id, localIds: ['a'] }, denied)
+        expect(denied).toHaveBeenCalledWith({ ok: false })
+        expect(accessErrors).toEqual(['access-denied'])
+
+        allow = true
+        const original = store.recordMessagesConsumed.bind(store)
+        store.recordMessagesConsumed = () => { throw new Error('sqlite busy') }
+        const failed = mock()
+        try {
+            socket.trigger('messages-consumed', { sid: session.id, localIds: ['a'] }, failed)
+            expect(failed).toHaveBeenCalledWith({ ok: false })
+        } finally {
+            store.recordMessagesConsumed = original
+            store.close()
+        }
+    })
+
+    it('clears agentTerminalBuffer on session-end to prevent memory leaks (OPT-16)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('agent-buf-cleanup', { path: '/tmp' }, null, 'default')
+        const socket = new FakeSocket()
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session }),
+            emitAccessError: () => {}
+        })
+        appendAgentTerminalOutput(session.id, 'agent-screen-output')
+        expect(getAgentTerminalReplay(session.id)).toBe('agent-screen-output')
+
+        socket.trigger('session-end', { sid: session.id, time: Date.now() })
+        expect(getAgentTerminalReplay(session.id)).toBe('')
+        store.close()
+    })
+
+    it('routes message-stream-delta and message-stream-end with zero SQLite writes and cleans up on socket disconnect (R3-08)', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('stream-delta-handler', { path: '/tmp' }, null, 'default')
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+        const progressCalls: string[] = []
+        const accessErrors: string[] = []
+        let allow = true
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => allow
+                ? { ok: true, value: session as StoredSession }
+                : { ok: false, reason: 'access-denied' },
+            emitAccessError: (_scope, _id, reason) => { accessErrors.push(reason) },
+            onWebappEvent: (event) => { webEvents.push(event) },
+            onAgentProgress: (sid) => { progressCalls.push(sid) }
+        })
+
+        socket.trigger('message-stream-delta', {
+            sid: session.id,
+            streamId: 'st-1',
+            kind: 'text',
+            seq: 1,
+            offset: 0,
+            delta: 'Hello'
+        })
+        expect(store.messages.getAllMessages(session.id)).toHaveLength(0)
+        expect(progressCalls).toEqual([session.id])
+        expect(webEvents[0]).toMatchObject({
+            type: 'stream-delta',
+            sessionId: session.id,
+            streamId: 'st-1',
+            kind: 'text',
+            seq: 1,
+            offset: 0,
+            delta: 'Hello'
+        })
+
+        // Unauthorized stream-delta is rejected.
+        allow = false
+        socket.trigger('message-stream-delta', {
+            sid: session.id,
+            streamId: 'st-denied',
+            kind: 'text',
+            seq: 1,
+            offset: 0,
+            delta: 'nope'
+        })
+        expect(accessErrors).toEqual(['access-denied'])
+        expect(webEvents).toHaveLength(1)
+
+        // Disconnect flushes stream-end for active streams on this socket.
+        allow = true
+        socket.trigger('disconnect', undefined)
+        expect(webEvents[1]).toMatchObject({
+            type: 'stream-end',
+            sessionId: session.id,
+            streamId: 'st-1',
+            kind: 'text',
+            reason: 'session-ended'
+        })
+
+        // Explicit message-stream-end removes active tracking and emits completed.
+        socket.trigger('message-stream-delta', {
+            sid: session.id,
+            streamId: 'st-2',
+            kind: 'reasoning',
+            seq: 1,
+            offset: 0,
+            delta: 'hmm'
+        })
+        socket.trigger('message-stream-end', {
+            sid: session.id,
+            streamId: 'st-2',
+            kind: 'reasoning',
+            finalText: 'hmm'
+        })
+        expect(webEvents.at(-1)).toMatchObject({
+            type: 'stream-end',
+            sessionId: session.id,
+            streamId: 'st-2',
+            kind: 'reasoning',
+            finalText: 'hmm',
+            reason: 'completed'
+        })
+        store.close()
+    })
+})
+
+describe('preserveHubOwnedMetadata object-typed keys', () => {
+    // CLI metadata snapshots never carry the hub-owned restart-all marker, so
+    // the stored object has to come back untouched — including its identity, so
+    // a batch runId cannot be swapped by a late snapshot.
+    it('keeps the stored restartPendingAt when the CLI payload omits it', () => {
+        const pending = { at: 1_765_000_000_000, runId: 'run-1', by: 'operator' }
+        const next = preserveHubOwnedMetadata(
+            { path: '/tmp/project', lifecycleState: 'running' },
+            { path: '/tmp/project', restartPendingAt: pending }
+        ) as Record<string, unknown>
+
+        expect(next.restartPendingAt).toEqual(pending)
+        expect(next.lifecycleState).toBe('running')
+        expect(next.path).toBe('/tmp/project')
+    })
+
+    it('rejects a CLI-forged restartPendingAt instead of letting it through', () => {
+        const pending = { at: 1_765_000_000_000, runId: 'run-1' }
+        const next = preserveHubOwnedMetadata(
+            { path: '/tmp/project', restartPendingAt: { at: 1, runId: 'forged', by: 'cli' } },
+            { path: '/tmp/project', restartPendingAt: pending }
+        ) as Record<string, unknown>
+        expect(next.restartPendingAt).toEqual(pending)
+
+        // No stored marker: the forged one must not create one.
+        const cleared = preserveHubOwnedMetadata(
+            { path: '/tmp/project', restartPendingAt: { at: 1, runId: 'forged' } },
+            { path: '/tmp/project' }
+        ) as Record<string, unknown>
+        expect(cleared).not.toHaveProperty('restartPendingAt')
+    })
+})

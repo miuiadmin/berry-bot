@@ -1,0 +1,642 @@
+/**
+ * HAPI MCP STDIO Bridge
+ *
+ * Minimal STDIO MCP server exposing HAPI tools such as `change_title`, `display_image`, `display_video`, `display_media`, `list_peers`, `ping_peer`, `inspect_peer`, and `spawn_peer`.
+ * On invocation it forwards the tool call to an existing HAPI HTTP MCP server
+ * using the StreamableHTTPClientTransport.
+ *
+ * Configure the target HTTP MCP URL via env var `HAPI_HTTP_MCP_URL` or
+ * via CLI flag `--url <http://127.0.0.1:PORT>`.
+ *
+ * Note: This process must not print to stdout as it would break MCP STDIO.
+ */
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { z } from 'zod';
+import { PeerDeliveryModeSchema } from '@/modules/pingPeer/deliveryMode';
+import { DISPLAY_IMAGE_TOOL_DESCRIPTION, DISPLAY_MEDIA_TOOL_DESCRIPTION, DISPLAY_VIDEO_TOOL_DESCRIPTION } from '@/modules/common/displayToolDescriptions';
+import { buildChangeTitleToolDescription } from '@/modules/common/titleInstruction';
+import {
+  INSPECT_PEER_TOOL_DESCRIPTION,
+  LIST_PEERS_INCLUDE_INACTIVE_PARAM_DESCRIPTION,
+  LIST_PEERS_TOOL_DESCRIPTION,
+  PEER_DELIVERY_MODE_DESCRIPTION,
+  PEER_WAKE_PARAM_DESCRIPTION,
+  PEER_WAIT_FOR_REPLY_PARAM_DESCRIPTION,
+  PING_PEER_TOOL_DESCRIPTION,
+  SESSION_ID_PREFIX_PARAM_DESCRIPTION,
+  SPAWN_PEER_TOOL_DESCRIPTION,
+} from '@hapi/protocol/sessionCitation';
+import { SESSION_NAME_MAX_LENGTH } from '@hapi/protocol';
+import { CREATABLE_AGENT_FLAVORS } from '@hapi/protocol/modes';
+import { PermissionModeSchema } from '@hapi/protocol/schemas';
+import { isPeerToolsDisabled, PEER_TOOL_NAMES } from '@/modules/common/peerTools';
+import {
+  SESSION_JOB_TOOL_DESCRIPTION,
+  SESSION_JOB_TOOL_NAME,
+  sessionJobInputSchema,
+} from '@/modules/sessionJob/sessionJobMcp';
+import { PEER_REPLY_VIA_PARAM_DESCRIPTION } from '@/modules/bot/replyVia';
+import {
+  BOT_ITEM_TOOL_DESCRIPTION,
+  BOT_ITEM_TOOL_NAME,
+  botItemInputSchema,
+} from '@/modules/bot/botItemMcp';
+import {
+  BOT_TASK_TOOL_DESCRIPTION,
+  BOT_TASK_TOOL_NAME,
+  botTaskInputSchema,
+} from '@/modules/bot/botTaskMcp';
+import {
+  SESSION_WAITING_TOOL_DESCRIPTION,
+  SESSION_WAITING_TOOL_NAME,
+  sessionWaitingInputSchema,
+} from '@/modules/sessionWaiting/sessionWaitingMcp';
+
+const DEFAULT_TOOL_NAMES = [
+  'change_title',
+  // `link_pr` is opt-in; internal launchers add it via --tools after probing the hub.
+  'display_image',
+  'display_video',
+  'display_media',
+  'list_peers',
+  'ping_peer',
+  'inspect_peer',
+  'spawn_peer',
+  SESSION_JOB_TOOL_NAME,
+  SESSION_WAITING_TOOL_NAME,
+];
+
+function parseArgs(argv: string[]): { url: string | null; toolNames: Set<string> } {
+  let url: string | null = null;
+  let toolNames = new Set(DEFAULT_TOOL_NAMES);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--url' && i + 1 < argv.length) {
+      url = argv[i + 1];
+      i++;
+    } else if (a === '--tools' && i + 1 < argv.length) {
+      toolNames = new Set(argv[i + 1].split(',').map((name) => name.trim()).filter(Boolean));
+      i++;
+    } else if (a === '--hapi-session-id' && i + 1 < argv.length) {
+      // Orphan-reap stamp only (#2003); consume so the value is not left as a stray argv token.
+      i++;
+    } else if (a.startsWith('--hapi-session-id=')) {
+      // `--hapi-session-id=<uuid>` form — nothing further to consume.
+    }
+  }
+  return { url, toolNames };
+}
+
+export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
+  try {
+    // Resolve target HTTP MCP URL
+    const { url: urlFromArgs, toolNames } = parseArgs(argv);
+
+    // HAPI_DISABLE_PEER_TOOLS=1: drop peer tools even when explicitly listed,
+    // so a wrapped agent cannot re-enable them via a stale --tools value.
+    if (isPeerToolsDisabled()) {
+      for (const name of PEER_TOOL_NAMES) toolNames.delete(name);
+    }
+
+    const baseUrl = urlFromArgs || process.env.HAPI_HTTP_MCP_URL || '';
+
+    if (!baseUrl) {
+      // Write to stderr; never stdout.
+      process.stderr.write(
+        '[hapi-mcp] Missing target URL. Set HAPI_HTTP_MCP_URL or pass --url <http://127.0.0.1:PORT>\n'
+      );
+      process.exit(2);
+    }
+
+    let httpClient: Client | null = null;
+
+    async function ensureHttpClient(): Promise<Client> {
+      if (httpClient) return httpClient;
+      const client = new Client(
+        { name: 'hapi-stdio-bridge', version: '1.0.0' },
+        { capabilities: {} }
+      );
+
+      const transport = new StreamableHTTPClientTransport(new URL(baseUrl));
+      await client.connect(transport);
+      httpClient = client;
+      return client;
+    }
+
+    // Create STDIO MCP server
+    const server = new McpServer({
+      name: 'HAPI MCP Bridge',
+      version: '1.0.0',
+    });
+
+    // Register tools and forward to HTTP MCP
+    const changeTitleInputSchema: z.ZodTypeAny = z.object({
+      title: z.string().describe('The new title for the chat session'),
+    });
+
+    if (toolNames.has('change_title')) {
+      server.registerTool<any, any>(
+        'change_title',
+        {
+          description: buildChangeTitleToolDescription(),
+          title: 'Change Chat Title',
+          inputSchema: changeTitleInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'change_title', arguments: args });
+            // Pass-through response from HTTP server
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to change chat title: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const linkPrInputSchema: z.ZodTypeAny = z.object({
+      url: z.string().optional().describe('GitHub PR URL'),
+      repo: z.string().optional().describe('owner/repo'),
+      number: z.number().int().positive().optional().describe('PR number'),
+      role: z.enum(['primary', 'secondary']).optional(),
+    });
+
+    if (toolNames.has('link_pr')) {
+      const linkPrTool = server.registerTool<any, any>(
+        'link_pr',
+        {
+          description: 'Attach the current HAPI session to a GitHub pull request',
+          title: 'Link Pull Request',
+          inputSchema: linkPrInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            await syncLinkPrVisibilityFromHttp(client);
+            if (!linkPrTool.enabled) {
+              return {
+                content: [
+                  {
+                    type: 'text' as const,
+                    text: 'GitHub PR awareness is disabled in Settings → Features. Enable it, then retry link_pr.',
+                  },
+                ],
+                isError: true,
+              };
+            }
+            const response = await client.callTool({ name: 'link_pr', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to link PR: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+      // Start hidden until the first HTTP listTools sync confirms awareness.
+      linkPrTool.disable();
+
+      async function syncLinkPrVisibilityFromHttp(client: Client): Promise<void> {
+        try {
+          const listed = await client.listTools();
+          const visible = listed.tools.some((tool) => tool.name === 'link_pr');
+          // Guard: SDK enable/disable always emit list_changed even when unchanged.
+          if (visible === linkPrTool.enabled) return;
+          if (visible) linkPrTool.enable();
+          else linkPrTool.disable();
+        } catch {
+          // Keep prior visibility on transient HTTP errors.
+        }
+      }
+
+      // Periodic sync so Codex listTools tracks hub toggles without destroying
+      // the cached HTTP MCP session.
+      const visibilityTimer = setInterval(() => {
+        void ensureHttpClient()
+          .then((client) => syncLinkPrVisibilityFromHttp(client))
+          .catch(() => undefined);
+      }, 15_000);
+      visibilityTimer.unref?.();
+      void ensureHttpClient()
+        .then((client) => syncLinkPrVisibilityFromHttp(client))
+        .catch(() => undefined);
+    }
+
+    const displayImageInputSchema: z.ZodTypeAny = z.object({
+      path: z.string().describe('Absolute filesystem path of the local image to display to the human user. This file is sent for user display, not provided to the model for image inspection'),
+      title: z.string().optional().describe('Optional display title or filename shown to the human user'),
+    });
+
+    if (toolNames.has('display_image')) {
+      server.registerTool<any, any>(
+        'display_image',
+        {
+          description: DISPLAY_IMAGE_TOOL_DESCRIPTION,
+          title: 'Display Image',
+          inputSchema: displayImageInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'display_image', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to display image: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const displayVideoInputSchema: z.ZodTypeAny = z.object({
+      path: z.string().describe('Local filesystem path of the video to display inline (mp4 or webm)'),
+      title: z.string().optional().describe('Optional display title or filename for the video'),
+    });
+
+    if (toolNames.has('display_video')) {
+      server.registerTool<any, any>(
+        'display_video',
+        {
+          description: DISPLAY_VIDEO_TOOL_DESCRIPTION,
+          title: 'Display Video',
+          inputSchema: displayVideoInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'display_video', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to display video: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const displayMediaInputSchema: z.ZodTypeAny = z.object({
+      path: z.string().describe('Local filesystem path of the media or file to send to the user'),
+      title: z.string().trim().min(1).max(255).optional().describe('Optional display title or filename'),
+    });
+
+    if (toolNames.has('display_media')) {
+      server.registerTool<any, any>(
+        'display_media',
+        {
+          description: DISPLAY_MEDIA_TOOL_DESCRIPTION,
+          title: 'Display Media',
+          inputSchema: displayMediaInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            return await client.callTool({ name: 'display_media', arguments: args }) as any;
+          } catch (error) {
+            return {
+              content: [{ type: 'text' as const, text: `Failed to display media: ${error instanceof Error ? error.message : String(error)}` }],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    if (toolNames.has(SESSION_JOB_TOOL_NAME)) {
+      server.registerTool<any, any>(
+        SESSION_JOB_TOOL_NAME,
+        {
+          description: SESSION_JOB_TOOL_DESCRIPTION,
+          title: 'Session-Attached Job',
+          inputSchema: sessionJobInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: SESSION_JOB_TOOL_NAME, arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Failed to run session_job: ${error instanceof Error ? error.message : String(error)}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    if (toolNames.has(SESSION_WAITING_TOOL_NAME)) {
+      server.registerTool<any, any>(
+        SESSION_WAITING_TOOL_NAME,
+        {
+          description: SESSION_WAITING_TOOL_DESCRIPTION,
+          title: 'Session Waiting (External Block)',
+          inputSchema: sessionWaitingInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: SESSION_WAITING_TOOL_NAME, arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Failed to run session_waiting: ${error instanceof Error ? error.message : String(error)}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+    // A bot's ledger and schedules reach the HTTP server through this bridge
+    // too (DSH / Codex); the server registers them only for a bot home chat.
+    for (const botTool of [
+      { name: BOT_ITEM_TOOL_NAME, title: 'Bot Ledger', description: BOT_ITEM_TOOL_DESCRIPTION, schema: botItemInputSchema },
+      { name: BOT_TASK_TOOL_NAME, title: 'Bot Tasks', description: BOT_TASK_TOOL_DESCRIPTION, schema: botTaskInputSchema },
+    ] as const) {
+      if (!toolNames.has(botTool.name)) continue;
+      server.registerTool<any, any>(
+        botTool.name,
+        {
+          description: botTool.description,
+          title: botTool.title,
+          inputSchema: botTool.schema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            return await client.callTool({ name: botTool.name, arguments: args }) as any;
+          } catch (error) {
+            return {
+              content: [{ type: 'text' as const, text: `Failed to run ${botTool.name}: ${error instanceof Error ? error.message : String(error)}` }],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const pingPeerInputSchema: z.ZodTypeAny = z.object({
+      sessionIdPrefix: z.string().trim().min(1).describe(SESSION_ID_PREFIX_PARAM_DESCRIPTION),
+      message: z.string().min(1).describe('Message text to deliver to the target session'),
+      deliveryMode: PeerDeliveryModeSchema.optional().describe(PEER_DELIVERY_MODE_DESCRIPTION),
+      wake: z.boolean().optional().describe(PEER_WAKE_PARAM_DESCRIPTION),
+      waitForReply: z.boolean().optional().describe(PEER_WAIT_FOR_REPLY_PARAM_DESCRIPTION),
+      // Mirrors the HTTP server's schema so the field survives the hop.
+      replyVia: z.enum(['caller', 'hub']).optional().describe(PEER_REPLY_VIA_PARAM_DESCRIPTION),
+    });
+
+    if (toolNames.has('ping_peer')) {
+      server.registerTool<any, any>(
+        'ping_peer',
+        {
+          description: PING_PEER_TOOL_DESCRIPTION,
+          title: 'Ping Peer Session',
+          inputSchema: pingPeerInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'ping_peer', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to ping peer: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const spawnPeerInputSchema: z.ZodTypeAny = z.object({
+      directory: z.string().trim().min(1)
+        .describe('Working directory for the new session on the target machine (must exist there)'),
+      message: z.string().min(1).describe('Required first user message (the remit). Empty spawn is a failed spawn.'),
+      name: z.string().trim().min(1).max(SESSION_NAME_MAX_LENGTH).optional().describe('Session display name'),
+      machine: z.string().trim().min(1).optional()
+        .describe(
+          'Optional target runner: hub machine UUID or hostname (metadata.host / displayName from GET /api/machines). '
+          + 'Omit to spawn on this host.'
+        ),
+      agent: z.enum(CREATABLE_AGENT_FLAVORS as unknown as [string, ...string[]]).optional()
+        .describe('Agent flavor override. When omitted, uses hub peerSpawnDefaults then stock claude.'),
+      model: z.string().trim().min(1).optional()
+        .describe('Model override for the resolved agent flavor.'),
+      effort: z.string().trim().min(1).optional()
+        .describe('Effort override (flavor-dependent).'),
+      sessionType: z.enum(['simple', 'worktree']).optional()
+        .describe('simple or worktree. Default simple (use directory as cwd). worktree creates a new tree from directory.'),
+      permissionMode: PermissionModeSchema.optional()
+        .describe(
+          'Permission mode for the new session. Omit to use hub/stock default (yolo). '
+          + 'Pass only to tighten or when the operator names a mode — do not clone the parent session.'
+        ),
+      waitForReply: z.boolean().optional().describe(PEER_WAIT_FOR_REPLY_PARAM_DESCRIPTION),
+      replyVia: z.enum(['caller', 'hub']).optional().describe(PEER_REPLY_VIA_PARAM_DESCRIPTION),
+      item: z.union([z.number().int().positive(), z.string().trim().min(1)]).optional().describe(
+        'Bot only: ledger item (number or id) this worker delivers. The new session is attached as its worker.'
+      ),
+    });
+
+    if (toolNames.has('spawn_peer')) {
+      server.registerTool<any, any>(
+        'spawn_peer',
+        {
+          description: SPAWN_PEER_TOOL_DESCRIPTION,
+          title: 'Spawn Peer Session',
+          inputSchema: spawnPeerInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'spawn_peer', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to spawn peer: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const inspectPeerInputSchema: z.ZodTypeAny = z.object({
+      sessionIdPrefix: z.string().trim().min(1).describe(SESSION_ID_PREFIX_PARAM_DESCRIPTION),
+      messageLimit: z.number().int().min(1).max(100).optional().describe(
+        'Recent message page size (default 30, max 100). Text snippets only.'
+      ),
+    });
+
+    if (toolNames.has('inspect_peer')) {
+      server.registerTool<any, any>(
+        'inspect_peer',
+        {
+          description: INSPECT_PEER_TOOL_DESCRIPTION,
+          title: 'Inspect Peer Session',
+          inputSchema: inspectPeerInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'inspect_peer', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to inspect peer: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const listPeersInputSchema: z.ZodTypeAny = z.object({
+      limit: z.number().int().min(1).max(100).optional().describe(
+        'Max sessions to return (default 30, max 100). Newest updatedAt first.'
+      ),
+      includeInactive: z.boolean().optional().describe(LIST_PEERS_INCLUDE_INACTIVE_PARAM_DESCRIPTION),
+    });
+
+    if (toolNames.has('list_peers')) {
+      server.registerTool<any, any>(
+        'list_peers',
+        {
+          description: LIST_PEERS_TOOL_DESCRIPTION,
+          title: 'List Peer Sessions',
+          inputSchema: listPeersInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'list_peers', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to list peers: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    const skillLookupInputSchema: z.ZodTypeAny = z.object({
+      name: z.string().trim().min(1).max(128).describe('Exact skill name shown by HAPI skill autocomplete'),
+    });
+
+    const askUserInputSchema: z.ZodTypeAny = z.object({
+      questions: z.array(z.object({
+        id: z.string().min(1).max(64).describe('Stable id for this question; echoed in the answer'),
+        question: z.string().min(1).describe('The specific question to ask the user'),
+        header: z.string().min(1).max(64).optional().describe('Optional short heading, such as "Confirm" or "Choose Mode"'),
+        options: z.array(z.object({
+          label: z.string().min(1).describe('Short user-facing option label'),
+          description: z.string().optional().describe('One sentence explaining the tradeoff or impact'),
+        })).optional().describe('Optional choices; put the recommended one first and append "(Recommended)"'),
+        multi_select: z.boolean().optional().describe('Whether more than one option may be selected; defaults to false'),
+      })).min(1).max(8).describe('Questions to ask the user before continuing'),
+    });
+
+    // Only registered when the launching flavor passed the tool in --tools
+    // (DSH: its ACP profile ships no native ask-user tool, so the bridge
+    // provides it; the HTTP server escalates to the interactive card).
+    if (toolNames.has('ask_user_question')) {
+      server.registerTool<any, any>(
+        'ask_user_question',
+        {
+          description: 'Ask brief, direct, self-contained questions about missing information, preferences, or decisions when you need a human answer before proceeding. Use user-facing terms; assume no knowledge of background work or internal names. The user answers through the HAPI chat UI (interactive option cards). The result is an answer batch with one item per question id; an item with empty selected and no custom means the user skipped that question: continue without it, do not ask it again, and do not treat the skip as permission.',
+          title: 'Ask User Question',
+          inputSchema: askUserInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'ask_user_question', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to surface the questions: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    if (toolNames.has('skill_lookup')) {
+      server.registerTool<any, any>(
+        'skill_lookup',
+        {
+          description: 'Load a HAPI skill by exact name. When a user message starts with $name, call this tool with that name before acting.',
+          title: 'Look Up Skill',
+          inputSchema: skillLookupInputSchema,
+        },
+        async (args: Record<string, unknown>) => {
+          try {
+            const client = await ensureHttpClient();
+            const response = await client.callTool({ name: 'skill_lookup', arguments: args });
+            return response as any;
+          } catch (error) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Failed to look up skill: ${error instanceof Error ? error.message : String(error)}` },
+              ],
+              isError: true,
+            };
+          }
+        }
+      );
+    }
+
+    // Start STDIO transport
+    const stdio = new StdioServerTransport();
+    await server.connect(stdio);
+  } catch (err) {
+    try {
+      process.stderr.write(`[hapi-mcp] Fatal: ${err instanceof Error ? err.message : String(err)}\n`);
+    } finally {
+      process.exit(1);
+    }
+  }
+}

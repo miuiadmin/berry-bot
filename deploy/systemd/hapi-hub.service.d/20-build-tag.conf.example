@@ -1,0 +1,22 @@
+# 20-build-tag.conf — the build this hub is, as GET /health reports it.
+#
+# INSTALLED BY `deploy/scripts/swap-hub.sh`, not by hand: the script writes it
+# before it starts the new binary and rolls it back with the binary. Copy it
+# yourself only to repair a hub that was swapped by hand.
+#
+#   sudo install -D -m 644 20-build-tag.conf.example \
+#     /etc/systemd/system/hapi-hub.service.d/20-build-tag.conf
+#   sudo systemctl daemon-reload     # the value is read when the process starts
+#   sudo systemctl restart hapi-hub
+#
+# `/health` answers `version: process.env.HAPI_BUILD_TAG ?? null`
+# (`hub/src/web/server.ts`), and the page shows it in Settings → About. Without
+# this drop-in the value is whatever the operator happened to export in their
+# shell, which a `systemctl restart` does not carry: a hub that was restarted
+# then reported `null` and "which build is live" went back to comparing file
+# hashes by hand (2026-12-11 audit, D3).
+#
+# Keep the tag identical to the release name: the swap script refuses to call a
+# deployment done until /health reports the tag it was given.
+[Service]
+Environment=HAPI_BUILD_TAG=v29.246-stack

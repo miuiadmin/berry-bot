@@ -1,0 +1,597 @@
+# The `llm-pi-ai` row of a dsh configuration as dsh prints it: seven routes over four protocols
+# and four gateways, written by another tool on that machine. Shape taken from a real machine;
+# every name in it is an example.
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      gwA:
+        displayName: Gateway A, gpt models
+        apiKeyEnv: GW_A_DSH_KEY
+        api: openai-responses
+        baseURL: https://gw-a.example.com/v1
+        models:
+          - id: gpt-6.1-sol
+            name: gpt-6.1-sol (模型网关)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            contextWindow: 920000
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: gpt-6.1-terra (模型网关)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.1-terra
+            contextWindow: 920000
+          - name: gpt-6.2-astra (模型网关)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.2-astra
+            contextWindow: 920000
+          - name: gpt-6.2-sol (模型网关)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.2-sol
+            contextWindow: 920000
+      gwB:
+        displayName: Gateway B
+        apiKeyEnv: GW_B_API_KEY
+        api: anthropic-messages
+        baseURL: https://gw-b.example.com
+        models:
+          - name: deepseek-v4-flash-aipm
+            id: deepseek-v4-flash-aipm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: deepseek-v4-flash-dev
+            id: deepseek-v4-flash-dev
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: deepseek-v4-flash-hlf
+            id: deepseek-v4-flash-hlf
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: gemini-4-argon-aipm
+            id: gemini-4-argon-aipm
+            contextWindow: 1048576
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: glm-5.3-dev
+            id: glm-5.3-dev
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: glm-5.3-flash-dev
+            id: glm-5.3-flash-dev
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: glm-5.3-flash-glm
+            id: glm-5.3-flash-glm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: glm-5.3-glm
+            id: glm-5.3-glm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: kimi-k3-aipm
+            id: kimi-k3-aipm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: kimi-k3-dev
+            id: kimi-k3-dev
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: qwen3.8-flash-aipm
+            id: qwen3.8-flash-aipm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: qwen3.8-max-aipm
+            id: qwen3.8-max-aipm
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - name: glm-5.4-glm
+            id: glm-5.4-glm
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            input:
+              - text
+              - image
+            contextWindow: 1000000
+          - name: qwen4-max-aipm
+            id: qwen4-max-aipm
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            input:
+              - text
+              - image
+            contextWindow: 980000
+      gwAGemini:
+        displayName: Gateway A, gemini protocol
+        apiKeyEnv: GW_A_DSH_KEY
+        api: google-generative-ai
+        baseURL: https://gw-a.example.com/v1beta
+        reasoning: high
+        models:
+          - name: gemini-4-hydrogen
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              low: low
+              medium: medium
+              high: high
+              xhigh: high
+              max: high
+            id: gemini-4-hydrogen
+            contextWindow: 1000000
+          - name: gemini-4-neon
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              low: low
+              medium: medium
+              high: high
+              xhigh: high
+              max: high
+            id: gemini-4-neon
+            contextWindow: 1000000
+          - name: gemini-3.1-flash-lite-preview
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              low: low
+              medium: medium
+              high: high
+              xhigh: high
+              max: high
+            id: gemini-3.1-flash-lite-preview
+            contextWindow: 1000000
+      vendor-c:
+        models:
+          - name: Vendor C Pro (vendor C)
+            input:
+              - text
+              - image
+            maxTokens: 131072
+            compat:
+              supportsReasoningEffortAndThinkingFormatInStreaming: true
+              thinkingFormat: deepseek
+            contextWindow: 1048576
+            reasoningEfforts:
+              'off': null
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+            id: vendor-c-pro
+          - name: Vendor C Flash (vendor C)
+            input:
+              - text
+              - image
+            maxTokens: 131072
+            compat:
+              supportsToolCallsAndStructuredOutputInStreaming: true
+              thinkingFormat: deepseek
+            contextWindow: 1048576
+            reasoningEfforts:
+              'off': null
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+            id: vendor-c-flash
+          - name: Vendor C Pro UltraSpeed (vendor C)
+            input:
+              - text
+              - image
+            maxTokens: 131072
+            compat:
+              supportsUsageAndCacheReportingInStreamingResponses: true
+              thinkingFormat: deepseek
+            contextWindow: 1048576
+            reasoningEfforts:
+              'off': null
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+            id: vendor-c-pro-ultraspeed
+        api: openai-completions
+        displayName: Vendor C
+        baseURL: https://api.vendor-c.example.net/v1
+        apiKeyEnv: VENDOR_C_DSH_KEY
+      local-proxy:
+        displayName: A proxy on this machine
+        apiKeyEnv: LOCAL_PROXY_API_KEY
+        api: anthropic-messages
+        baseURL: http://127.0.0.1:18789
+        models:
+          - id: claude-opus-5.5
+            name: Claude Opus 5.5 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-sonnet-5.5
+            name: Claude Sonnet 5.5 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-haiku-5.5
+            name: Claude Haiku 5.5 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-opus-5
+            name: Claude Opus 5 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-sonnet-5
+            name: Claude Sonnet 5 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-opus-4.8
+            name: Claude Opus 4.8 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-opus-4.7
+            name: Claude Opus 4.7 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: claude-sonnet-4.6
+            name: Claude Sonnet 4.6 (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: gpt-6.2-astra
+            name: GPT 6.2 Astra (local proxy)
+            contextWindow: 986000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: gpt-6-luna
+            name: GPT 6 Luna (local proxy)
+            contextWindow: 986000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: grok-4.7
+            name: Grok 4.7 (local proxy)
+            contextWindow: 500000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoning: true
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+          - id: auto
+            name: Auto (local proxy)
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+              - image
+      gwAAnthropic:
+        displayName: Gateway A, anthropic protocol
+        apiKeyEnv: GW_A_DSH_KEY
+        api: anthropic-messages
+        baseURL: https://gw-a.example.com/v1
+        models:
+          - name: saas/glm-5.3 (模型网关)
+            maxTokens: 131072
+            input:
+              - text
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: saas/glm-5.3
+            contextWindow: 1000000
+          - name: saas/glm-5.3-flash (模型网关)
+            maxTokens: 131072
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: saas/glm-5.3-flash
+            contextWindow: 1000000
+          - name: saas/glm-5.4 (模型网关)
+            id: saas/glm-5.4
+            contextWindow: 1000000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+      gwASecondKey:
+        displayName: Gateway A, second key
+        apiKeyEnv: GW_A_DSH_KEY_SECOND
+        api: openai-responses
+        baseURL: https://gw-a.example.com/v1
+        models:
+          - name: gpt-6-astra (模型网关-微软)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6-astra
+            contextWindow: 1048576
+          - name: gpt-6-luna (模型网关-微软)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6-luna
+            contextWindow: 1048576
+          - name: gpt-6.1-sol (模型网关-微软)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.1-sol
+            contextWindow: 1048576
+          - name: gpt-6.2-astra (模型网关-微软)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.2-astra
+            contextWindow: 920000
+          - name: gpt-6.2-sol (模型网关-微软)
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+            id: gpt-6.2-sol
+            contextWindow: 920000
+          - name: gpt-image-2.5-flare (模型网关-微软)
+            id: gpt-image-2.5-flare
+          - name: gpt-image-2.5-sunburst (模型网关-微软)
+            id: gpt-image-2.5-sunburst

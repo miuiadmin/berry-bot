@@ -1,0 +1,131 @@
+import { memo } from 'react'
+import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
+import { Reasoning, ReasoningGroup } from '@/components/assistant-ui/reasoning'
+import { HappyToolMessage } from '@/components/AssistantChat/messages/ToolMessage'
+import { CliOutputBlock } from '@/components/CliOutputBlock'
+import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
+import { getAssistantCopyText } from '@/components/AssistantChat/messages/assistantCopyText'
+import { getConversationMessageAnchorId } from '@/chat/outline'
+import { CodexReviewCard } from '@/components/AssistantChat/messages/CodexReviewCard'
+import { MessageActions, isConversationHistoryBlocked } from '@/components/AssistantChat/messages/MessageActions'
+import { useHappyChatContext } from '@/components/AssistantChat/context'
+import { NotifySummaryText } from '@/components/AssistantChat/messages/NotifySummaryText'
+import { useSessionSummaryInChat } from '@/hooks/useSessionSummaryInChat'
+
+const TOOL_COMPONENTS = {
+    Fallback: HappyToolMessage
+} as const
+
+const MESSAGE_PART_COMPONENTS = {
+    Text: NotifySummaryText,
+    Reasoning: Reasoning,
+    ReasoningGroup: ReasoningGroup,
+    tools: TOOL_COMPONENTS
+} as const
+
+// Message rows are rendered with no props (assistant-ui resolves data via
+// context), so memo() makes each row bail out when the surrounding thread
+// re-renders for unrelated reasons (scroll state, dialogs, polling). Data
+// updates still flow through the useAuiState subscriptions below.
+export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
+    const ctx = useHappyChatContext()
+    const showSessionSummaryInChat = useSessionSummaryInChat()
+    const messageId = useAuiState((s) => s.message.id)
+    const isOptimisticPlaceholder = useAuiState(({ message }) => (
+        message.role === 'assistant' && message.metadata.isOptimistic === true && message.content.length === 0
+    ))
+    const elementId = getConversationMessageAnchorId(messageId)
+    const sourceMessageIds = useAuiState((s) => {
+        const custom = s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+        return custom?.sourceMessageIds
+    })
+    const isCliOutput = useAuiState((s) => {
+        const custom = s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+        return custom?.kind === 'cli-output'
+    })
+    const codexReview = useAuiState((s) => {
+        const custom = s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+        return custom?.kind === 'codex-review' ? custom.review : undefined
+    })
+    const cliText = useAuiState((s) => {
+        const custom = s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+        if (custom?.kind !== 'cli-output') return ''
+        return s.message.content.find((part): part is TextMessagePart => part.type === 'text')?.text ?? ''
+    })
+    const toolOnly = useAuiState((s) => {
+        if (s.message.role !== 'assistant') return false
+        const parts = s.message.content
+        return parts.length > 0 && parts.every((part) => part.type === 'tool-call')
+    })
+    const copyText = useAuiState((s) => {
+        if (s.message.role !== 'assistant') return ''
+        return getAssistantCopyText(s.message.content, {
+            stripNotifySummary: !showSessionSummaryInChat
+        })
+    })
+
+    const durationMs = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.durationMs)
+    const usage = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.usage)
+    const messageModel = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.model)
+    const turnCount = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.turnCount)
+    const roundSummary = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.roundSummary)
+
+    // The runtime inserts an empty optimistic assistant after the taken prompt until real
+    // output exists. Keep it in the runtime (the turn is running), not in the transcript.
+    // Rendering its footer plus the list gap would move the bubble's landing at pickup.
+    if (isOptimisticPlaceholder) return null
+
+    const metadata = { durationMs, usage, model: messageModel ?? null, turnCount, roundSummary }
+
+    const historyLocked = isConversationHistoryBlocked(ctx.metadata)
+    const history = historyLocked ? undefined : ctx.metadata?.capabilities?.conversationHistory
+    const historicalForkLocalId = ctx.assistantForkPoints?.get(messageId)
+    const showForkCurrent = Boolean(
+        !historyLocked
+        && (history?.forkCurrent || ctx.allowInactiveFork)
+        && ctx.isLatestCompletedBoundary?.(messageId)
+        && (!ctx.disabled || ctx.allowInactiveFork === true)
+        && ctx.onForkConversation
+    )
+    const showHistoricalFork = Boolean(
+        !showForkCurrent
+        && history?.forkAtMessage
+        && historicalForkLocalId
+        && (!ctx.disabled || ctx.allowInactiveFork === true || ctx.dshHistoricalFork === true)
+        && ctx.onForkConversation
+    )
+
+    const rootClass = toolOnly
+        ? 'py-1 min-w-0 max-w-full overflow-x-hidden'
+        : 'px-1 min-w-0 max-w-full overflow-x-hidden'
+
+    return (
+        <MessagePrimitive.Root
+            id={elementId}
+            data-hapi-message-role="assistant"
+            data-hapi-source-message-ids={sourceMessageIds?.join(' ') || undefined}
+            className={`happy-message ${rootClass} scroll-mt-4`}
+        >
+            {isCliOutput
+                ? <CliOutputBlock text={cliText} />
+                : codexReview
+                    ? <CodexReviewCard review={codexReview} />
+                    : <MessagePrimitive.Content components={MESSAGE_PART_COMPONENTS} />}
+            <MessageActions
+                align="start"
+                copyText={copyText || undefined}
+                metadata={metadata}
+                messageElementId={elementId}
+                onBranch={!historyLocked && ctx.onBranchConversation && ctx.isLatestCompletedBoundary?.(messageId) === true
+                    ? () => ctx.onBranchConversation?.() : undefined}
+                showFork={showForkCurrent || showHistoricalFork}
+                historyActionPending={ctx.historyActionPending}
+                onFork={showForkCurrent
+                    ? () => ctx.onForkConversation!()
+                    : showHistoricalFork
+                        ? () => ctx.onForkConversation!(historicalForkLocalId!)
+                        : undefined}
+            />
+        </MessagePrimitive.Root>
+    )
+})

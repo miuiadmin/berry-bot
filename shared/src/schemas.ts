@@ -1,0 +1,1295 @@
+import { z } from 'zod'
+import { SessionReadStateSchema } from './sessionReadState'
+import { COPILOT_AGENT_MODES, type CopilotAgentMode } from './copilotModes'
+import { CODEX_COLLABORATION_MODES, PERMISSION_MODES } from './modes'
+import { AgentConfigDescriptorSchema } from './agentConfig'
+import { githubPrIdentityKey, isValidGitHubHost } from './projectRegistry'
+import { StreamBaselineEventSchema, StreamDeltaEventSchema, StreamEndEventSchema } from './sse'
+
+export const PermissionModeSchema = z.enum(PERMISSION_MODES)
+export const CodexCollaborationModeSchema = z.enum(CODEX_COLLABORATION_MODES)
+/** Accept legacy `fleet` (was briefly a peer mode) and coerce to interactive. */
+export const CopilotAgentModeSchema = z.union([
+    z.enum(COPILOT_AGENT_MODES),
+    z.literal('fleet').transform((): CopilotAgentMode => 'interactive'),
+])
+export const SessionEndReasonSchema = z.enum(['completed', 'terminated', 'error', 'handoff', 'cleared'])
+/** OpenCode-only durable operation. No native identity change or filesystem rewind. */
+export const OpenCodeRewindSchema = z.object({
+    operationId: z.string().min(1), nativeSessionId: z.string().min(1), workerId: z.string().min(1),
+    workerPid: z.number().int().positive().optional(), workerStartMarker: z.string().min(1).optional(),
+    requestedLocalId: z.string().min(1), nativeMessageId: z.string().min(1),
+    cutoffSeq: z.number().int().positive(), sourceEpoch: z.number().int().nonnegative(),
+    sourceMaxSeq: z.number().int().nonnegative(), reservationVersion: z.number().int().nonnegative(),
+    sourceTranscriptHash: z.string().regex(/^[a-f0-9]{64}$/),
+    phase: z.enum(['reserved', 'prepared', 'unknown', 'committed', 'rejected']),
+    sourceHash: z.string().optional(), prefixHash: z.string().optional()
+})
+export type OpenCodeRewindOperation = z.infer<typeof OpenCodeRewindSchema>
+export type SessionEndReason = z.infer<typeof SessionEndReasonSchema>
+
+const MetadataSummarySchema = z.object({
+    text: z.string(),
+    updatedAt: z.number()
+})
+
+const ConversationHistoryCapabilitiesSchema = z.object({
+    forkCurrent: z.boolean().optional(),
+    forkLatestCompleted: z.boolean().optional(),
+    forkAtMessage: z.boolean().optional(),
+    rewindToMessage: z.boolean().optional(),
+    /** Runner answers fork-preview boundary questions for this session. */
+    forkPreview: z.boolean().optional(),
+    deleteMessage: z.boolean().optional()
+})
+
+// Written to an archived OpenCode source before the runner is asked to spawn.
+// The stable replacement id makes retrying a lost RPC acknowledgement safe.
+export const OpencodeClearOperationSchema = z.object({
+    replacementSessionId: z.string(),
+    state: z.enum(['reserved', 'abort-needed', 'cleanup-confirmed', 'finalizing', 'pending', 'failed', 'completed', 'aborted']),
+    updatedAt: z.number(),
+    error: z.string().optional()
+})
+export type OpencodeClearOperation = z.infer<typeof OpencodeClearOperationSchema>
+
+const SessionCapabilitiesSchema = z.object({
+    concurrentClients: z.boolean().optional(),
+    /** This DSH wrapper settles its own durable queued prompt reservation. */
+    dshDurableDelivery: z.boolean().optional(),
+    terminal: z.boolean().optional(),
+    /** This session's agent process can be started from what the hub's model catalog says (a wrapper of a CLI that knows launch plans). */
+    modelCatalogLaunch: z.boolean().optional(),
+    /** The wrapper's session proxy talks to the hub's entry for gateways whose key is on another machine, and reads framed answers (a wrapper of a CLI started from a keyless launch plan). */
+    modelRelay: z.boolean().optional(),
+    /**
+     * This session's wrapper writes dsh routes of the catalog beside the machine's own — it takes a launch plan
+     * that repeats the machine's `llm-pi-ai` row with both (a wrapper of an earlier build would refuse such a plan whole).
+     */
+    modelCatalogRoutes: z.boolean().optional(),
+    conversationHistory: ConversationHistoryCapabilitiesSchema.optional()
+})
+
+export type ConversationHistoryCapabilities = z.infer<typeof ConversationHistoryCapabilitiesSchema>
+
+export const WorktreeMetadataSchema = z.object({
+    basePath: z.string(),
+    branch: z.string(),
+    name: z.string(),
+    worktreePath: z.string().optional(),
+    createdAt: z.number().optional()
+})
+
+export type WorktreeMetadata = z.infer<typeof WorktreeMetadataSchema>
+
+/** owner/name — GitHub-style repo slug (no leading slash, exactly one slash). */
+export const GithubRepoSlugSchema = z.string()
+    .max(140, 'owner/name is too long')
+    .regex(
+        /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/,
+        'expected owner/name'
+    )
+
+/**
+ * Structured link from a HAPI session to an external contribution surface.
+ * v1: GitHub pull requests only. Do not parse session titles for this identity.
+ * tiann/hapi#1160 / #1163.
+ *
+ * Optional forge snapshot fields are GitHub-shaped facts only. Babysit / Meta
+ * vocabulary lives in estate display config (`pr-chip-display.json`), not here.
+ */
+
+/** PR open/closed/merged/draft as reported by GitHub (cached). */
+export const GithubPrOpenStateSchema = z.enum(['open', 'closed', 'merged', 'draft'])
+export type GithubPrOpenState = z.infer<typeof GithubPrOpenStateSchema>
+
+/** CI / status-check rollup (cached). */
+export const GithubPrChecksSchema = z.enum(['pass', 'fail', 'pending', 'none', 'unknown'])
+export type GithubPrChecks = z.infer<typeof GithubPrChecksSchema>
+
+/**
+ * Merge readiness subset of GitHub `mergeStateStatus` (cached).
+ * Not a babysit disposition — estate codes overlay presentation.
+ */
+export const GithubPrMergeSchema = z.enum([
+    'clean',
+    'conflicting',
+    'blocked',
+    'behind',
+    'unstable',
+    'draft',
+    'unknown'
+])
+export type GithubPrMerge = z.infer<typeof GithubPrMergeSchema>
+
+export const GithubPrExternalRefSchema = z.object({
+    kind: z.literal('github_pr'),
+    repo: GithubRepoSlugSchema,
+    number: z.number().int().positive(),
+    url: z.string().url(),
+    role: z.enum(['primary', 'secondary']),
+    // Optional provenance. Absent source reads as trusted ('user') for pre-#1162 refs.
+    source: z.enum(['agent', 'user', 'inferred']).optional(),
+    linkedAt: z.number().int().positive().optional(),
+    // Optional cached forge snapshot. Not live GitHub; browser never queries.
+    openState: GithubPrOpenStateSchema.optional(),
+    checks: GithubPrChecksSchema.optional(),
+    merge: GithubPrMergeSchema.optional(),
+    statusCheckedAt: z.number().int().positive().optional(),
+    // Opaque estate classifier code; only pr-chip-display estateCodes interpret it.
+    estateCode: z.string().min(1).max(64).optional()
+}).superRefine((ref, ctx) => {
+    let parsed: URL
+    try {
+        parsed = new URL(ref.url)
+    } catch {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['url'],
+            message: 'expected GitHub PR URL matching repo and number'
+        })
+        return
+    }
+    const pathOk = parsed.pathname === `/${ref.repo}/pull/${ref.number}`
+        || parsed.pathname === `/${ref.repo}/pull/${ref.number}/`
+    if (parsed.protocol !== 'https:' || !isValidGitHubHost(parsed.hostname) || !pathOk) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['url'],
+            message: 'expected GitHub PR URL matching repo and number'
+        })
+    }
+})
+
+export type GithubPrExternalRef = z.infer<typeof GithubPrExternalRefSchema>
+
+/** Expand with more kinds via discriminatedUnion when needed. */
+export const ExternalRefSchema = GithubPrExternalRefSchema
+export type ExternalRef = z.infer<typeof ExternalRefSchema>
+
+export const MAX_EXTERNAL_REFS = 32
+
+/** Array boundary: at most one github_pr with role primary; bounded count. */
+export const ExternalRefsSchema = z.array(ExternalRefSchema)
+    .max(MAX_EXTERNAL_REFS, `at most ${MAX_EXTERNAL_REFS} external refs are allowed`)
+    .superRefine((refs, ctx) => {
+    if (refs.filter((ref) => ref.kind === 'github_pr' && ref.role === 'primary').length > 1) {
+        ctx.addIssue({
+            code: 'custom',
+            message: 'at most one primary GitHub PR is allowed'
+        })
+    }
+    const identities = new Set<string>()
+    refs.forEach((ref, index) => {
+        const key = githubPrIdentityKey(ref.repo, ref.number, ref.url)
+        if (identities.has(key)) {
+            ctx.addIssue({
+                code: 'custom',
+                path: [index],
+                message: 'duplicate external ref identity'
+            })
+        }
+        identities.add(key)
+    })
+})
+export type ExternalRefs = z.infer<typeof ExternalRefsSchema>
+
+export const MetadataSchema = z.object({
+    path: z.string(),
+    host: z.string(),
+    version: z.string().optional(),
+    name: z.string().optional(),
+    titleLocked: z.boolean().optional(),
+    os: z.string().optional(),
+    // Set when the title was chosen via the hapi change_title MCP tool. ACP
+    // native session-title sync must not overwrite it, including after
+    // launcher recreation or session resume.
+    acpManualTitle: z.boolean().optional(),
+    summary: MetadataSummarySchema.optional(),
+    // Hub-owned marker: the automatic first-turn title fallback has been
+    // attempted for this session. It prevents silent retries after failures.
+    titleSuggestionAutoAttemptedAt: z.number().int().positive().optional(),
+    // Hub-owned lifecycle snapshot used to recognize a first turn after restart.
+    titleSuggestionTurn: z.object({ first: z.boolean(), completed: z.boolean() }).optional(),
+    // Hub-owned provisional title from the first user prompt. Shown only until
+    // `name` or `summary` exists; it never blocks generated/native titles.
+    promptTitle: z.string().optional(),
+    // Hub-owned per-session toggle: translate user prompts to English before
+    // they reach the agent (falls back to the original text on failure).
+    translateInput: z.boolean().optional(),
+    machineId: z.string().optional(),
+    claudeSessionId: z.string().optional(),
+    // Earlier Claude session ids of this HAPI session (Claude rotates the id on
+    // some resumes / local↔remote switches). Lets a resume by an older Claude
+    // id find the same HAPI session instead of minting a duplicate.
+    claudeSessionIdHistory: z.array(z.string()).optional(),
+    // Parent HAPI session id when this session was created by message-level fork
+    // (`claude --resume <id> --fork-session`). Lets the web list mark the new
+    // session as a branch of `<id>` instead of an unrelated duplicate.
+    forkedFrom: z.string().optional(),
+    // Portable branches carry visible reference context, never native session ids.
+    conversationBranch: z.object({
+        sourceSessionId: z.string(),
+        messageLocalId: z.string().optional(),
+        messageId: z.string().optional(),
+        boundary: z.enum(['before', 'after']),
+        mode: z.literal('visible-text'),
+        requestFingerprint: z.string(),
+        state: z.enum(['launching', 'started', 'uncertain']),
+        createdAt: z.number(),
+        messageCount: z.number().int().nonnegative(),
+        workspace: z.enum(['current', 'worktree'])
+    }).optional(),
+    codexSessionId: z.string().optional(),
+    // A bridge to an externally owned app-server, never an owned cold-resume target.
+    codexRuntime: z.object({
+        kind: z.literal('attached'),
+        bindingId: z.string().uuid(),
+        state: z.enum(['attached', 'detached', 'unavailable', 'history-changed'])
+    }).optional(),
+    // 原始 Codex thread id。导入 Codex 历史后，HAPI 会 fork 出自己的续写 thread；
+    // codexSessionId 保存 fork 后的 thread，codexSourceSessionId 保留来源 thread 便于同步/展示。
+    codexSourceSessionId: z.string().optional(),
+    codexImportedAt: z.number().nullable().optional(),
+    geminiSessionId: z.string().optional(),
+    opencodeSessionId: z.string().optional(),
+    grokSessionId: z.string().optional(),
+    agySessionId: z.string().optional(),
+    /** Set while an agy session runs on `agy acp`; absent otherwise. */
+    agyProtocol: z.literal('acp').optional(),
+    cursorSessionId: z.string().optional(),
+    cursorSessionProtocol: z.enum(['acp', 'stream-json']).optional(),
+    // Drives the web `CursorMigrationBanner`:
+    //   'in_progress' = legacy-to-ACP transplant currently running; banner shows spinner + "Upgrading..."
+    //   'ambiguous'   = migrator refused to transplant (ambiguous source drawer OR size mismatch);
+    //                   banner switches to "Manual review needed" until the operator resolves on disk.
+    //   undefined     = no migration in flight; banner hidden.
+    // tiann/hapi#873.
+    cursorMigrationState: z.enum(['in_progress', 'ambiguous']).optional(),
+    kimiSessionId: z.string().optional(),
+    copilotSessionId: z.string().optional(),
+    // Native Hermes gateway session id (persisted by the Hermes gateway
+    // daemon in its own state store). Resumed through ACP `session/resume`.
+    hermesSessionId: z.string().optional(),
+    // Native Berry Agent session id (persisted in Berry's SQLite sessions.db).
+    // Resumed through ACP `session/resume`.
+    berrySessionId: z.string().optional(),
+    // Native ZCode (zcode-acp-server bridge) session id. Lazy ids are stable
+    // across bridge restarts; resumed through ACP `session/resume`.
+    zcodeSessionId: z.string().optional(),
+    piSessionId: z.string().optional(),
+    // Native DeepSeek Harness ACP session id. Current DSH ACP profiles
+    // resume persisted sessions through the non-standard `session/resume`.
+    dshSessionId: z.string().optional(),
+    piResumeAttempt: z.object({
+        state: z.enum(['resuming', 'terminating', 'quarantined']),
+        machineId: z.string(),
+        startedAt: z.number(),
+        childSessionId: z.string().optional(),
+        archiveSnapshot: z.object({
+            lifecycleState: z.string().optional(),
+            lifecycleStateSince: z.number().optional(),
+            archivedBy: z.string().optional(),
+            archiveReason: z.string().optional(),
+        }).optional(),
+    }).optional(),
+    ptyResumeAttempt: z.object({
+        state: z.enum(['resuming', 'quarantined']),
+        machineId: z.string(),
+        startedAt: z.number(),
+        // Same durability as piResumeAttempt: clear-before-spawn +
+        // rollbackSafe:false quarantine must not lose archive fields (#1911).
+        archiveSnapshot: z.object({
+            lifecycleState: z.string().optional(),
+            lifecycleStateSince: z.number().optional(),
+            archivedBy: z.string().optional(),
+            archiveReason: z.string().optional(),
+        }).optional(),
+    }).optional(),
+    tools: z.array(z.string()).optional(),
+    slashCommands: z.array(z.string()).optional(),
+    homeDir: z.string().optional(),
+    happyHomeDir: z.string().optional(),
+    happyLibDir: z.string().optional(),
+    happyToolsDir: z.string().optional(),
+    startedFromRunner: z.boolean().optional(),
+    hostPid: z.number().optional(),
+    // Start marker of the reporting CLI process (cli getProcessStartMarker):
+    // lets the runner refuse to adopt a late webhook whose PID has since been
+    // reused by another process.
+    hostStartMarker: z.string().optional(),
+    hapiMcpUrl: z.string().url().optional(),
+    startedBy: z.enum(['runner', 'terminal']).optional(),
+    // 'running' | 'idle' | 'archived' (see shared/src/sessionLifecycle.ts).
+    // 'idle' is written by the hub's keepalive-idle reconciler (tiann/hapi#1820)
+    // and reverts to 'running' on the next agent progress.
+    lifecycleState: z.string().optional(),
+    lifecycleStateSince: z.number().optional(),
+    // Opt out of keepalive-idle reconciliation for sessions that are meant to
+    // sit quiet indefinitely (operator holding pens, sessions owning work the
+    // hub cannot see). Never reconciled to 'idle' while true.
+    idleReconcileExempt: z.boolean().optional(),
+    // Externally blocked work distinct from turn-scoped `thinking` (#2020):
+    // waiting on CI, a vendor, or a peer reply. Hub-visible so keepalive-idle
+    // reconcile (and any future destroy-state callers) cannot treat the row as
+    // an idle ghost between polls. Set/clear via MCP `session_waiting` or
+    // CLI update-metadata (`ApiSession.setWaiting` / `clearWaiting`).
+    waiting: z.object({
+        since: z.number(),
+        reason: z.string().optional(),
+    }).nullable().optional(),
+    archivedBy: z.string().optional(),
+    archiveReason: z.string().optional(),
+    // Set only after a completed fresh-session clear. The source row remains
+    // archived; web clients use this durable link to follow the replacement.
+    supersededBySessionId: z.string().optional(),
+    // After session merge/dedup transfers session_jobs: the target remembers
+    // which source ids it absorbed (so job REST can follow a deleted
+    // pre-merge $HAPI_SESSION_ID), and a kept-alive source points at the
+    // post-merge owner. Must be declared here — SessionCache.refreshSession
+    // parses via MetadataSchema and strips unknown keys (tiann/hapi#1404).
+    // Hub-owned: CLI update-metadata cannot forge/erase (HUB_OWNED_METADATA_KEYS).
+    jobsAcceptedFromSessionIds: z.array(z.string()).optional(),
+    jobsTransferredToSessionId: z.string().optional(),
+    // When merge remaps a live source job key (same-key dual-running), map
+    // `${fromSessionId}/${fromKey}` → toKey on the post-merge owner so
+    // pre-merge supervisors keep PATCHing the right row.
+    jobKeyRedirects: z.record(z.string(), z.string()).optional(),
+    // Durable in-progress state for runner-backed OpenCode /clear.
+    opencodeClearOperation: OpencodeClearOperationSchema.optional(),
+    preferredPermissionMode: PermissionModeSchema.optional(),
+    preferredCopilotAgentMode: CopilotAgentModeSchema.optional(),
+    flavor: z.string().nullish(),
+    // Launch mode, surfaced so the web can show the agent-terminal toggle only
+    // for PTY sessions (a 'remote'/SDK session has no agent PTY to view).
+    startingMode: z.enum(['local', 'remote', 'pty']).nullish(),
+    /** CLI binary mtime (ms) captured when a runner-started session process booted. */
+    startedCliMtimeMs: z.number().optional(),
+    // Hub-owned marker for a restart-all batch in flight: `runId` groups the
+    // sessions of one batch, `by` records who asked for it. Presence means a
+    // replacement process is owed for this session, so resume/spawn paths must
+    // not start a second one. Must be declared here or SessionCache.refreshSession
+    // strips it as an unknown key, and listed in HUB_OWNED_METADATA_KEYS so CLI
+    // metadata snapshots cannot forge or erase it.
+    restartPendingAt: z.object({ at: z.number(), runId: z.string(), by: z.string().optional(), hostPid: z.number().optional(), startedCliMtimeMs: z.number().optional() }).optional(),
+    capabilities: SessionCapabilitiesSchema.optional(),
+    conversationHistoryPoints: z.record(z.string(), z.literal(true)).optional(),
+    // Native locators for historical fork/rewind (e.g. Grok prompt indexes).
+    // Kept separately from the boolean UI markers above.
+    conversationHistoryIndexes: z.record(z.string(), z.number().int().nonnegative()).optional(),
+    opencodeHistoryCheckpoint: z.object({
+        sessionId: z.string().min(1),
+        messageIds: z.array(z.string().min(1)),
+        userMessageIds: z.array(z.string().min(1)),
+        // Present even when empty once local publication tracking is enabled.
+        localMessageIds: z.array(z.string().min(1)).optional(),
+        localPublicationPending: z.literal(true).optional()
+    }).optional(),
+    // Hub-owned until the child's first validated session-ready is committed.
+    opencodeForkPending: z.literal(true).optional(),
+    // Hub-owned native id expected by a DSH fork pending exact ACP resume.
+    dshForkPending: z.string().min(1).optional(),
+    opencodeWorkerId: z.string().optional(),
+    opencodeWorkerProcess: z.object({ workerId: z.string().min(1), pid: z.number().int().positive(),
+        startMarker: z.string().min(1) }).optional(),
+    opencodeRewind: OpenCodeRewindSchema.optional(),
+    // Codex localId → turnId mapping (durable across runner relaunches).
+    conversationHistoryTurns: z.record(z.string(), z.string().min(1)).optional(),
+    // Pi localId → append-only session entry id mapping. Pi entry ids are the
+    // only stable native boundary accepted by its fork API.
+    conversationHistoryEntryIds: z.record(z.string(), z.string().min(1)).optional(),
+    // Durable re-arm record for Claude's native rewind (--resume-session-at,
+    // v2.1.223+). Presence means the native branch is still pending: the hub
+    // already truncated at rewind-RPC success, and the CLI derives the
+    // boundary flag on every spawn until the dropped turns leave the native
+    // active chain. History RPCs (fork/rewind) must refuse while this is set.
+    // A malformed value (e.g. an older shape written by a previous hub) parses
+    // as undefined instead of failing MetadataSchema: the hub would otherwise
+    // drop the whole session metadata (flavor, machine, path, lifecycle).
+    claudeRewind: z.object({
+        targetLocalId: z.string().min(1),
+        truncateFromLocalId: z.string().min(1),
+        keepBoundary: z.string().min(1),
+        droppedPrompts: z.array(z.string().min(1)),
+        // Hub-owned confirmation that the transcript cut for this intent was
+        // applied. The CLI's native proof (the re-parented post-rewind input)
+        // only clears the intent once this marker is visible, so a lost RPC
+        // reply leaves the intent in place for the hub's timeout/reconnect
+        // reconcile instead of stranding the transcript mismatched.
+        hubCutApplied: z.boolean().optional(),
+        // Newest transcript seq at dispatch (echoed by the CLI from the RPC
+        // payload): the hub's cut never deletes rows created after it. Absent
+        // on intents written by an older CLI or hub, which cut unbounded.
+        discardedThroughSeq: z.number().int().nonnegative().optional()
+    }).optional().catch(undefined),
+    // Latest Pi append-log entry observed by HAPI. Import uses it as the
+    // incremental cursor so native history already streamed live is not copied twice.
+    piHistoryLeafEntryId: z.string().optional(),
+    piImportState: z.object({
+        state: z.enum(['importing', 'complete', 'failed', 'diverged']),
+        machineId: z.string(),
+        piSessionId: z.string(),
+        sourceFile: z.string(),
+        startedAt: z.number(),
+        updatedAt: z.number(),
+        leafEntryId: z.string().nullable().optional(),
+        error: z.string().optional()
+    }).optional(),
+    // Set when native rewind succeeded but HAPI truncate/hydrate failed.
+    conversationHistoryDiverged: z.boolean().optional(),
+    // Durable cold-fork reservation: retries reuse the same native/Hub child.
+    codexArchivedFork: z.object({
+        operationId: z.string().uuid(), childSessionId: z.string().uuid(),
+        boundaryLocalId: z.string().optional(), boundaryTurnId: z.string().optional(),
+        nativeSessionId: z.string().optional(), spawnAttempted: z.boolean().optional()
+    }).optional(),
+    // A timed-out resume can still activate later; retain until native ready or proven stopped.
+    codexResumePending: z.object({ machineId: z.string(), nativeSessionId: z.string() }).optional(),
+    worktree: WorktreeMetadataSchema.optional(),
+    // Cached Pi model list — written by CLI, read by web (inactive session fallback).
+    // Minimal shape: each entry must have modelId; other fields (provider, name, etc.) pass through.
+    piAvailableModels: z.array(z.object({ modelId: z.string() }).passthrough()).optional(),
+    // Pi-selected model with provider identity. The legacy `session.model`
+    // field stores only modelId (shared across all flavors); this preserves
+    // the provider so web can resolve the exact model when two providers
+    // share a modelId.
+    piSelectedModel: z.object({ provider: z.string(), modelId: z.string() }).nullable().optional(),
+    // Which gateway of the hub's model catalog `session.model` was chosen
+    // from (claude / dsh). Two gateways can offer the same model name.
+    modelSourceId: z.string().max(64).optional(),
+    // The session was started on another model than the one it is on, because
+    // that one's gateway was out of reach from its machine when it was
+    // started (the hub's model catalog): what it is on, what it runs on now,
+    // when that began, and the catalog's code for why. The hub's to write;
+    // gone once the owner picks a model, or a reopen starts the session on
+    // its own model again.
+    modelFallback: z.object({
+        from: z.string().max(512),
+        fromSourceId: z.string().max(64).nullable(),
+        to: z.string().max(512),
+        toSourceId: z.string().max(64).nullable(),
+        at: z.number(),
+        reasonCode: z.string().max(64),
+    }).optional(),
+    // The hub's model catalog changed under a running session in a way its
+    // process could not be given (`gateway-changed`: its gateway moved or
+    // went, or the catalog was switched off; `push-failed`: the new plan was
+    // refused). What the process runs on is from before the change; the
+    // session runs on the catalog's answer again once it is reopened.
+    modelPlanStale: z.object({
+        reasonCode: z.string().max(64),
+        at: z.number(),
+    }).optional(),
+    // Structured session↔contribution links (e.g. GitHub PRs). tiann/hapi#1160.
+    externalRefs: ExternalRefsSchema.optional(),
+    lastModelError: z.object({
+        /** Stable identity for this error event (not wall-clock order). */
+        eventId: z.string().min(1),
+        kind: z.string(),
+        transient: z.boolean(),
+        rawSnippet: z.string(),
+        /** Display / telemetry timestamp only — not used for notify/ack identity. */
+        atTs: z.number(),
+        priorAssistantClaimsDone: z.boolean(),
+        lastUserMessage: z.string().optional(),
+        bridgedForEventId: z.string().optional(),
+        retriedAndFailed: z.boolean().optional(),
+        /**
+         * Set when a non-bridge user turn starts after this error was recorded.
+         * Blocks Bridge so a later retry cannot replay work the newer turn already handled.
+         */
+        supersededByUserTurn: z.boolean().optional(),
+        /**
+         * Explicit false blocks Bridge (idle stderr after a successful turn).
+         * Omitted / true keeps the existing transient gate.
+         */
+        bridgeable: z.boolean().optional(),
+        acknowledgedAt: z.number().optional(),
+        /** Hub-owned: successful push/FCM/Telegram delivery watermark. */
+        notifiedAt: z.number().optional()
+    }).optional()
+})
+
+export type Metadata = z.infer<typeof MetadataSchema>
+
+export const AgentStatePermissionOptionSchema = z.object({
+    optionId: z.string(),
+    name: z.string().optional(),
+    kind: z.string().optional()
+})
+
+export type AgentStatePermissionOption = z.infer<typeof AgentStatePermissionOptionSchema>
+
+export const AgentStateRequestSchema = z.object({
+    tool: z.string(),
+    // Correlation only; replies use the request map key, never this tool id.
+    toolCallId: z.string().optional(),
+    arguments: z.unknown(),
+    createdAt: z.number().nullish(),
+    // The agent-side permission options (id/name/kind) the pending card
+    // offers, forwarded by the ACP bridge so clients can gate their footers
+    // on what the agent actually supports (e.g. no allow_always kind → no
+    // "Allow for session" button). Absent on flavors/entries without it.
+    options: z.array(AgentStatePermissionOptionSchema).optional()
+})
+
+export type AgentStateRequest = z.infer<typeof AgentStateRequestSchema>
+
+export const AgentStateCompletedRequestSchema = z.object({
+    tool: z.string(),
+    toolCallId: z.string().optional(),
+    arguments: z.unknown().optional(),
+    // Set by hub client projection when large non-interactive tool arguments are omitted.
+    argumentsOmitted: z.boolean().optional(),
+    createdAt: z.number().nullish(),
+    completedAt: z.number().nullish(),
+    status: z.enum(['canceled', 'denied', 'approved', 'resolved']),
+    reason: z.string().optional(),
+    mode: z.string().optional(),
+    decision: z.enum(['approved', 'approved_for_session', 'denied', 'abort']).optional(),
+    allowTools: z.array(z.string()).optional(),
+    // Permission options the card offered (see AgentStateRequestSchema);
+    // carried through completion so a resumed viewer sees the same shape.
+    options: z.array(AgentStatePermissionOptionSchema).optional(),
+    // Flat format: Record<string, string[]> (AskUserQuestion)
+    // Nested format: Record<string, { answers: string[] }> (request_user_input)
+    answers: z.union([
+        z.record(z.string(), z.array(z.string())),
+        z.record(z.string(), z.object({ answers: z.array(z.string()) }))
+    ]).optional()
+})
+
+export type AgentStateCompletedRequest = z.infer<typeof AgentStateCompletedRequestSchema>
+
+export const AgentStateSchema = z.object({
+    controlledByUser: z.boolean().nullish(),
+    // Current actionable shared Codex proposal; content remains in the transcript.
+    codexPlanProposalId: z.string().nullish(),
+    // Observed dequeue during live context compaction; not a consumption ACK.
+    codexCompactionPendingMessageIds: z.array(z.string()).nullish(),
+    // True while the CLI is delivering a queued message into the active turn
+    // (Steer). Surfaced so the web can reflect the inject in progress.
+    steeringActive: z.boolean().nullish(),
+    // The mode the session was started in. Persisted so reopen/resume can
+    // re-spawn in the same mode — notably 'pty', which has no agent terminal
+    // otherwise (a reopened PTY session would silently fall back to 'remote').
+    startingMode: z.enum(['local', 'remote', 'pty']).nullish(),
+    requests: z.record(z.string(), AgentStateRequestSchema).nullish(),
+    completedRequests: z.record(z.string(), AgentStateCompletedRequestSchema).nullish()
+})
+
+export type AgentState = z.infer<typeof AgentStateSchema>
+
+export const TodoItemSchema = z.object({
+    content: z.string(),
+    status: z.enum(['pending', 'in_progress', 'completed']),
+    priority: z.enum(['high', 'medium', 'low']).optional().default('medium'),
+    id: z.string().optional().default(''),
+    activeForm: z.string().optional()
+})
+
+export type TodoItem = z.infer<typeof TodoItemSchema>
+
+export const TodosSchema = z.array(TodoItemSchema)
+
+export const TeamMemberSchema = z.object({
+    name: z.string(),
+    agentType: z.string().optional(),
+    status: z.enum(['active', 'idle', 'shutdown']).optional()
+})
+
+export type TeamMember = z.infer<typeof TeamMemberSchema>
+
+export const TeamTaskSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+    status: z.enum(['pending', 'in_progress', 'completed', 'blocked']).optional(),
+    owner: z.string().optional()
+})
+
+export type TeamTask = z.infer<typeof TeamTaskSchema>
+
+export const TeamMessageSchema = z.object({
+    from: z.string(),
+    to: z.string(),
+    summary: z.string(),
+    type: z.enum(['message', 'broadcast', 'shutdown_request', 'shutdown_response']),
+    timestamp: z.number()
+})
+
+export type TeamMessage = z.infer<typeof TeamMessageSchema>
+
+export const TeamStateSchema = z.object({
+    teamName: z.string(),
+    description: z.string().optional(),
+    members: z.array(TeamMemberSchema).optional(),
+    tasks: z.array(TeamTaskSchema).optional(),
+    messages: z.array(TeamMessageSchema).optional(),
+    updatedAt: z.number().optional()
+})
+
+export type TeamState = z.infer<typeof TeamStateSchema>
+
+export const ThreadGoalStatusSchema = z.enum([
+    'active',
+    'paused',
+    'budgetLimited',
+    'complete',
+    'blocked',
+    'usageLimited'
+])
+export type ThreadGoalStatus = z.infer<typeof ThreadGoalStatusSchema>
+
+export const ThreadGoalSchema = z.object({
+    threadId: z.string(),
+    objective: z.string(),
+    status: ThreadGoalStatusSchema,
+    tokenBudget: z.number().nullable().optional(),
+    tokensUsed: z.number().optional().default(0),
+    timeUsedSeconds: z.number().optional().default(0),
+    createdAt: z.number().optional().default(0),
+    updatedAt: z.number().optional().default(0)
+})
+
+export type ThreadGoal = z.infer<typeof ThreadGoalSchema>
+
+export const AttachmentMetadataSchema = z.object({
+    id: z.string(),
+    filename: z.string(),
+    mimeType: z.string(),
+    size: z.number(),
+    path: z.string(),
+    /**
+     * Inline image preview as a data URL. Part of the stored message (the CLI
+     * materialises the file on the runner from it), but message pages served to
+     * the web drop large ones and set `hasPreview` instead — see
+     * GET /sessions/:id/messages/:messageId/attachments/:attachmentId/preview.
+     */
+    previewUrl: z.string().optional(),
+    /** Set by the hub on message pages whose large inline preview was removed. */
+    hasPreview: z.boolean().optional()
+})
+
+export type AttachmentMetadata = z.infer<typeof AttachmentMetadataSchema>
+
+export const DecryptedMessageSchema = z.object({
+    contentRevision: z.number().int().nonnegative().safe().optional(),
+    id: z.string(),
+    seq: z.number().nullable(),
+    localId: z.string().nullable(),
+    content: z.unknown(),
+    createdAt: z.number(),
+    invokedAt: z.number().nullable().optional(),
+    scheduledAt: z.number().nullable().optional(),
+    // The agent was sent the steer but its final outcome could not be proven.
+    // The row stays uninvoked and requires an explicit user resolution.
+    deliveryState: z.literal('indeterminate').optional(),
+    // A live dispatch is still unconfirmed, but is not an invitation to resend.
+    deliveryPending: z.literal(true).optional(),
+    // Live signal via messages-consumed (steered:true); not persisted by the hub.
+    steered: z.boolean().optional(),
+    /**
+     * Fingerprint of the row as the hub serves it. Only pages asked for it
+     * carry the field (`withRowHashes`): a client keeps it with the row and
+     * compares it with a manifest page to see which of its rows the hub would
+     * now serve differently.
+     */
+    rowHash: z.string().optional(),
+    /**
+     * Non-destructive truncation metadata attached when `GET /sessions/:id/messages?previewMode=1`
+     * shortens collapsible tool/thinking content for fast first paint.
+     */
+    truncatedContent: z.object({
+        originalBytes: z.number().int().nonnegative(),
+        fields: z.array(z.string())
+    }).optional()
+})
+
+export type DecryptedMessage = z.infer<typeof DecryptedMessageSchema>
+
+// One entry of Claude's `system/background_tasks_changed` snapshot.
+export const BackgroundTaskSchema = z.object({
+    id: z.string(),
+    type: z.string(),
+    description: z.string()
+})
+
+export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
+
+export const SessionSchema = z.object({
+    contentRevision: z.number().int().nonnegative().safe().optional(),
+    readState: SessionReadStateSchema.optional(),
+    lastUserMessageAt: z.number().optional(),
+    hasConversationContent: z.boolean().optional(),
+    id: z.string(),
+    namespace: z.string(),
+    seq: z.number(),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+    pinned: z.boolean().optional(),
+    globalPinned: z.boolean().optional(),
+    active: z.boolean(),
+    // Hub may still emit null for legacy SQLite rows; keep output type number.
+    activeAt: z.number().nullish().transform((value) => value ?? 0),
+    metadata: MetadataSchema.nullable(),
+    metadataVersion: z.number(),
+    agentState: AgentStateSchema.nullable(),
+    agentStateVersion: z.number(),
+    thinking: z.boolean(),
+    thinkingAt: z.number(),
+    activeTurnStartedAt: z.number().nullable().optional(),
+    backgroundTaskCount: z.number().optional(),
+    backgroundTasks: z.array(BackgroundTaskSchema).optional(),
+    // Hub-derived "open tool work exists in the transcript tail" signal
+    // (work-scoped liveness). Transient — never persisted, recomputed by the
+    // hub's inactivity tick; covers autonomous rounds the CLI's turn-scoped
+    // `thinking` flag misses.
+    derivedToolWork: z.boolean().optional(),
+    todos: TodosSchema.optional(),
+    teamState: TeamStateSchema.optional(),
+    // Watermarks for structured SSE patches (PR #897). Dual EventSource
+    // connections can deliver todos/teamState out of order; caches reject
+    // stale patches with version <= these fields. Optional so older
+    // full-session payloads and hand-built Session literals stay valid.
+    todosUpdatedAt: z.number().optional(),
+    teamStateUpdatedAt: z.number().optional(),
+    model: z.string().nullable().optional().default(null),
+    modelReasoningEffort: z.string().nullable().optional().default(null),
+    effort: z.string().nullable().optional().default(null),
+    serviceTier: z.string().nullable().optional().default(null),
+    permissionMode: PermissionModeSchema.optional(),
+    collaborationMode: CodexCollaborationModeSchema.optional(),
+    copilotAgentMode: CopilotAgentModeSchema.optional()
+})
+
+export type Session = z.infer<typeof SessionSchema>
+
+// Versioned wrappers mirror the socket.io `update-session` broadcast shape so
+// metadata/agentState always travel as an atomic (version, value) pair — the
+// version is the only safe way for downstream caches to reject stale patches.
+const VersionedMetadataPatchSchema = z.object({
+    version: z.number(),
+    value: MetadataSchema.nullable()
+})
+
+const VersionedAgentStatePatchSchema = z.object({
+    version: z.number(),
+    value: AgentStateSchema.nullable()
+})
+
+// Same dual-SSE race as metadata/agentState: global + session EventSources
+// have no shared order. Version = store `todos_updated_at` /
+// `team_state_updated_at`. Normal TodoWrite / team writes stamp message
+// `createdAt`; rewind/fork `replaceSessionTodos` ratchets the watermark
+// so a lagged pre-rewind patch cannot resurrect deleted todos.
+const VersionedTodosPatchSchema = z.object({
+    version: z.number(),
+    value: TodosSchema
+})
+
+const VersionedTeamStatePatchSchema = z.object({
+    version: z.number(),
+    // `null` value = TeamDelete clear. Discriminator remains "key present".
+    value: TeamStateSchema.nullable()
+})
+
+/** Opt-in long-running work owned by a session (tiann/hapi#1404). */
+export const AttachedJobStatusSchema = z.enum(['running', 'completed', 'failed'])
+
+export const AttachedJobSchema = z.object({
+    key: z.string().min(1).max(128),
+    label: z.string().min(1).max(200),
+    status: AttachedJobStatusSchema,
+    done: z.number().nonnegative().optional(),
+    total: z.number().positive().optional(),
+    remaining: z.number().nonnegative().optional(),
+    unit: z.string().min(1).max(64).optional(),
+    detail: z.string().max(500).optional(),
+    /** Opaque run generation — supervisors CAS against this on PATCH. */
+    runId: z.string().min(1).max(64).optional(),
+    /**
+     * Opt-in (tiann/hapi#1489): when the job hits completed/failed, hub resumes
+     * the owning session and posts a wake prompt. Default off.
+     */
+    wakeOnTerminal: z.boolean().optional(),
+    /** Optional prescription text appended to the hub wake message. */
+    wakePrompt: z.string().max(2000).optional(),
+    /** In list / primary projections, the newest heartbeat across running jobs. */
+    latestRunningHeartbeatAt: z.number().optional(),
+    heartbeatAt: z.number(),
+    startedAt: z.number(),
+    updatedAt: z.number()
+}).strict()
+
+export type AttachedJob = z.infer<typeof AttachedJobSchema>
+export type AttachedJobStatus = z.infer<typeof AttachedJobStatusSchema>
+
+export const AttachedJobUpsertSchema = z.object({
+    label: z.string().min(1).max(200),
+    status: AttachedJobStatusSchema.optional().default('running'),
+    done: z.number().nonnegative().optional(),
+    total: z.number().positive().optional(),
+    remaining: z.number().nonnegative().optional(),
+    unit: z.string().min(1).max(64).optional(),
+    detail: z.string().max(500).optional(),
+    startedAt: z.number().optional(),
+    /** Supervisor-owned generation; hub mints one when omitted. */
+    runId: z.string().min(1).max(64).optional(),
+    /** Opt-in job-complete wake (#1489). Default off when omitted. */
+    wakeOnTerminal: z.boolean().optional(),
+    wakePrompt: z.string().max(2000).optional()
+}).strict()
+
+export type AttachedJobUpsert = z.infer<typeof AttachedJobUpsertSchema>
+
+/** Progress/heartbeat only — no startedAt (use PUT upsert with explicit startedAt to correct). */
+export const AttachedJobPatchSchema = z.object({
+    label: z.string().min(1).max(200).optional(),
+    status: AttachedJobStatusSchema.optional(),
+    done: z.number().nonnegative().nullable().optional(),
+    total: z.number().positive().nullable().optional(),
+    remaining: z.number().nonnegative().nullable().optional(),
+    unit: z.string().min(1).max(64).nullable().optional(),
+    detail: z.string().max(500).nullable().optional(),
+    /**
+     * Run generation fence. Supervisors that stamped runId on PUT must send the
+     * same value so a stale process cannot mutate a newer key-reuse run.
+     * Date.now()/startedAt is not unique enough for concurrent supervisors.
+     */
+    expectedRunId: z.string().min(1).max(64).optional(),
+    wakeOnTerminal: z.boolean().optional(),
+    wakePrompt: z.string().max(2000).nullable().optional()
+}).strict()
+
+export type AttachedJobPatch = z.infer<typeof AttachedJobPatchSchema>
+
+// Dual SSE (global + per-session) has no shared delivery order. Version is a
+// monotonic per-session emit watermark (not primary.updatedAt — primary
+// switches can go backwards). Lagged heartbeats cannot resurrect a clear.
+const VersionedAttachedJobPatchSchema = z.object({
+    version: z.number(),
+    value: AttachedJobSchema.nullable()
+})
+
+export const SessionPatchSchema = z.object({
+    contentRevision: z.number().int().nonnegative().safe().optional(),
+    readState: SessionReadStateSchema.optional(),
+    lastUserMessageAt: z.number().optional(),
+    active: z.boolean().optional(),
+    thinking: z.boolean().optional(),
+    activeTurnStartedAt: z.number().nullable().optional(),
+    activeAt: z.number().optional(),
+    updatedAt: z.number().optional(),
+    // Structured-patch fields for the second half of #884. Letting the four
+    // hub-side emit-sites in cli/sessionHandlers.ts (todos, teamState,
+    // metadata, agentState writes) carry their delta means the web client's
+    // SSE handler can patch the cache in place instead of falling through to
+    // the invalidation fallback that triggers per-session REST refetches.
+    // Versioned wrappers for metadata/agentState mirror the socket.io
+    // `update-session` broadcast shape — the version field is the only safe
+    // way for downstream caches to reject stale patches.
+    metadata: VersionedMetadataPatchSchema.optional(),
+    agentState: VersionedAgentStatePatchSchema.optional(),
+    todos: VersionedTodosPatchSchema.optional(),
+    teamState: VersionedTeamStatePatchSchema.optional(),
+    model: z.string().nullable().optional(),
+    modelReasoningEffort: z.string().nullable().optional(),
+    effort: z.string().nullable().optional(),
+    serviceTier: z.string().nullable().optional(),
+    permissionMode: PermissionModeSchema.optional(),
+    collaborationMode: CodexCollaborationModeSchema.optional(),
+    copilotAgentMode: CopilotAgentModeSchema.optional(),
+    backgroundTaskCount: z.number().optional(),
+    backgroundTasks: z.array(BackgroundTaskSchema).optional(),
+    // Hub-derived open-tool-work signal (see SessionSchema). Emitted by the
+    // hub's derived-work sweep so list rows can render a working state for
+    // autonomous rounds that carry no `thinking` flag.
+    derivedToolWork: z.boolean().optional(),
+    // tiann/hapi#893 (scratchlist v2). Bumped whenever any entry on the
+    // session_scratchlist table mutates. Web client uses the change as a
+    // trigger to refetch the entries query - the timestamp itself is the
+    // signal, not the payload. Keep this minimal: per the operator's 80/20
+    // ruling, scratchlist mutations are rare relative to keep-alive
+    // patches, so a fresh event type would be overkill.
+    scratchlistUpdatedAt: z.number().optional(),
+    // tiann/hapi#1404 — session-attached long-running jobs. Unlike
+    // scratchlist (watermark → refetch), the list row needs the progress
+    // payload inline. Versioned like todos so dual-SSE reorder is safe.
+    attachedJob: VersionedAttachedJobPatchSchema.optional()
+}).strict()
+
+export type SessionPatch = z.infer<typeof SessionPatchSchema>
+
+// tiann/hapi#893: per-session scratchlist entries (operator notes /
+// drafts / parking-lot ideas). Hub-side typed-table source of truth;
+// web treats localStorage as offline cache only. Single-user notes -
+// no collaborative edit semantics (no version field, no conflict
+// resolution beyond last-write-wins).
+export const ScratchlistEntrySchema = z.object({
+    entryId: z.string().min(1),
+    text: z.string(),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+    attachments: z.array(z.object({
+        id: z.string(),
+        filename: z.string(),
+        mimeType: z.string(),
+        size: z.number(),
+        path: z.string(),
+    })).optional().default([])
+})
+
+export type ScratchlistEntry = z.infer<typeof ScratchlistEntrySchema>
+
+export const ScratchlistEntriesResponseSchema = z.object({
+    entries: z.array(ScratchlistEntrySchema)
+})
+
+export type ScratchlistEntriesResponse = z.infer<typeof ScratchlistEntriesResponseSchema>
+
+export const MachineMetadataSchema = z.object({
+    host: z.string(),
+    platform: z.string(),
+    happyCliVersion: z.string(),
+    displayName: z.string().optional(),
+    homeDir: z.string().optional(),
+    happyHomeDir: z.string().optional(),
+    happyLibDir: z.string().optional(),
+    workspaceRoots: z.array(z.string()).optional(),
+    /** Machine-scoped RPC capability ids this runner registers (see runnerCapabilities). */
+    capabilities: z.array(z.string()).optional(),
+    /** CLI binary/package mtime when this runner process started. */
+    startedCliMtimeMs: z.number().optional(),
+    /** Current on-disk CLI binary/package mtime (may differ after upgrade). */
+    installedCliMtimeMs: z.number().optional(),
+    /**
+     * Runner is under systemd/pm2 (HAPI_RUNNER_SUPERVISED=1). Banner Restart
+     * may stop-runner; unsupervised detached runners must not use that path.
+     */
+    supervisedRestart: z.boolean().optional(),
+})
+
+export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
+
+export const RunnerStateSchema = z.object({
+    status: z.union([z.enum(['running', 'shutting-down']), z.string()]),
+    pid: z.number().optional(),
+    httpPort: z.number().optional(),
+    startedAt: z.number().optional(),
+    capabilities: z.object({
+        codexSharedRuntime: z.literal(true).optional(),
+        piExistingSessionResume: z.literal(true).optional(),
+        agentConfigs: z.array(AgentConfigDescriptorSchema).optional()
+    }).optional(),
+    shutdownRequestedAt: z.number().optional(),
+    shutdownSource: z.union([z.enum(['mobile-app', 'cli', 'os-signal', 'unknown']), z.string()]).optional(),
+    lastSpawnError: z.object({
+        message: z.string(),
+        pid: z.number().optional(),
+        exitCode: z.number().nullable().optional(),
+        signal: z.string().nullable().optional(),
+        at: z.number()
+    }).nullable().optional()
+})
+
+export type RunnerState = z.infer<typeof RunnerStateSchema>
+
+export const MachineHealthSchema = z.object({
+    collectedAt: z.number(),
+    cpuCount: z.number().int().positive().optional(),
+    load1m: z.number().nonnegative().optional(),
+    cpuPercent: z.number().min(0).max(100).optional(),
+    memoryPercent: z.number().min(0).max(100).optional(),
+    uptimeSeconds: z.number().nonnegative().optional(),
+    /** Filesystem holding the runner user's home (where workspaces/uploads live), like `df`. */
+    diskTotalBytes: z.number().nonnegative().optional(),
+    diskUsedBytes: z.number().nonnegative().optional(),
+    /** Space available to unprivileged users (`df` "Avail"). */
+    diskAvailableBytes: z.number().nonnegative().optional()
+}).strict()
+
+export type MachineHealth = z.infer<typeof MachineHealthSchema>
+
+export const MachineSchema = z.object({
+    id: z.string(),
+    namespace: z.string(),
+    seq: z.number(),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+    active: z.boolean(),
+    activeAt: z.number(),
+    metadata: MachineMetadataSchema.nullable(),
+    metadataVersion: z.number(),
+    runnerState: RunnerStateSchema.nullable(),
+    runnerStateVersion: z.number(),
+    health: MachineHealthSchema.nullable().optional()
+})
+
+export type Machine = z.infer<typeof MachineSchema>
+
+export const MachinePatchSchema = z.object({
+    active: z.boolean().optional(),
+    activeAt: z.number().optional(),
+    updatedAt: z.number().optional()
+}).strict()
+
+export type MachinePatch = z.infer<typeof MachinePatchSchema>
+
+export const SessionUpdatedDataSchema = z.union([SessionSchema, SessionPatchSchema])
+export type SessionUpdatedData = z.infer<typeof SessionUpdatedDataSchema>
+
+export const MachineUpdatedDataSchema = z.union([MachineSchema, MachinePatchSchema, z.null()])
+export type MachineUpdatedData = z.infer<typeof MachineUpdatedDataSchema>
+
+const SessionEventBaseSchema = z.object({
+    namespace: z.string().optional()
+})
+
+const SessionChangedSchema = SessionEventBaseSchema.extend({
+    sessionId: z.string()
+})
+
+const MachineChangedSchema = SessionEventBaseSchema.extend({
+    machineId: z.string()
+})
+
+export const SyncEventSchema = z.discriminatedUnion('type', [
+    SessionChangedSchema.extend({
+        type: z.literal('session-added'),
+        data: z.unknown().optional()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('session-updated'),
+        data: SessionUpdatedDataSchema.optional()
+    }),
+    SessionEventBaseSchema.extend({
+        type: z.literal('session-removed'),
+        sessionId: z.string()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('message-received'),
+        message: DecryptedMessageSchema
+    }),
+    StreamDeltaEventSchema,
+    StreamBaselineEventSchema,
+    StreamEndEventSchema,
+    SessionChangedSchema.extend({
+        type: z.literal('messages-invalidated'),
+        reason: z.literal('rewind').optional(),
+        truncateFromLocalId: z.string().min(1).optional()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('scheduled-matured')
+    }),
+    /** A session's tasks changed; clients refetch `GET /sessions/:id/tasks`. */
+    SessionChangedSchema.extend({
+        type: z.literal('session-tasks-changed')
+    }),
+    /** A bot was created, changed, paused or archived; clients refetch `GET /bots`. */
+    SessionEventBaseSchema.extend({
+        type: z.literal('bots-changed'),
+        botId: z.string().optional()
+    }),
+    /** A bot's ledger changed; `sessionId` is the bot's home chat. Clients refetch `GET /bots/:botId/items`. */
+    SessionChangedSchema.extend({
+        type: z.literal('bot-items-changed'),
+        botId: z.string(),
+        itemId: z.string().optional()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('session-ended'),
+        reason: SessionEndReasonSchema.optional()
+    }),
+    MachineChangedSchema.extend({
+        type: z.literal('machine-updated'),
+        data: MachineUpdatedDataSchema.optional()
+    }),
+    /**
+     * The machine re-checked `agy models` in the background and the listing
+     * changed. Carries no catalog: clients refetch the machine's agy-models
+     * route, which answers from the machine's cache.
+     */
+    MachineChangedSchema.extend({
+        type: z.literal('machine-agy-models-updated')
+    }),
+    SessionEventBaseSchema.extend({
+        type: z.literal('toast'),
+        data: z.object({
+            title: z.string(),
+            body: z.string(),
+            sessionId: z.string(),
+            url: z.string()
+        })
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('messages-consumed'),
+        localIds: z.array(z.string()),
+        invokedAt: z.number(),
+        // True when messages were steered into an active turn (not a normal queue drain).
+        steered: z.boolean().optional()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('messages-indeterminate'),
+        localIds: z.array(z.string()),
+        // Older clients conservatively retain the unresolved row.
+        dispatching: z.literal(true).optional()
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('messages-requeued'),
+        localIds: z.array(z.string())
+    }),
+    SessionChangedSchema.extend({
+        type: z.literal('message-cancelled'),
+        messageId: z.string(),
+        localId: z.string().optional()
+    }),
+    SessionEventBaseSchema.extend({
+        type: z.literal('heartbeat'),
+        data: z.object({
+            timestamp: z.number()
+        }).optional()
+    }),
+    SessionEventBaseSchema.extend({
+        type: z.literal('connection-changed'),
+        data: z.object({
+            status: z.string(),
+            subscriptionId: z.string().optional(),
+            /**
+             * Reconnect verdict. 'ok' means the hub replayed every event the
+             * client missed (sent right after this one), so the client can skip
+             * its full refetch. 'gap' (or absence, on older hubs) means the
+             * client must resync from REST.
+             */
+            resume: z.enum(['ok', 'gap']).optional()
+        }).optional()
+    })
+])
+
+export type SyncEvent = z.infer<typeof SyncEventSchema>
+
+export const CancelMessageResponseSchema = z.discriminatedUnion('status', [
+    z.object({ status: z.literal('cancelled'), localId: z.string().nullable() }),
+    z.object({ status: z.literal('invoked'), message: DecryptedMessageSchema }),
+    // The row is inside an async steer: not removed, but not consumed either.
+    z.object({ status: z.literal('busy'), localId: z.string() }),
+])
+
+export type CancelMessageResponse = z.infer<typeof CancelMessageResponseSchema>
+
+export const SteerQueuedMessageResponseSchema = z.discriminatedUnion('status', [
+    z.object({ status: z.literal('steered'), localId: z.string() }),
+    z.object({ status: z.literal('invoked'), message: DecryptedMessageSchema }),
+    z.object({ status: z.literal('failed'), error: z.string(), localId: z.string().nullable() }),
+])
+
+export type SteerQueuedMessageResponse = z.infer<typeof SteerQueuedMessageResponseSchema>
+
+export const DeliverQueuedMessageNowResponseSchema = z.discriminatedUnion('status', [
+    // The CLI force-accepted the row; it will be consumed into a fresh turn
+    // and stamped invoked through the normal messages-consumed ack.
+    z.object({ status: z.literal('delivered'), localId: z.string() }),
+    z.object({ status: z.literal('invoked'), message: DecryptedMessageSchema }),
+    // Another deliver/steer attempt for the same row is still in flight.
+    z.object({ status: z.literal('busy'), localId: z.string() }),
+    // No single connected CLI accepted the re-delivery (offline / mid-reconnect
+    // / concurrent-client ambiguity). The row stays queued and unchanged.
+    z.object({ status: z.literal('unavailable'), localId: z.string() }),
+    // Future-scheduled rows mature through the scheduler, not manual delivery.
+    z.object({ status: z.literal('scheduled'), localId: z.string() }),
+    z.object({ status: z.literal('not-found') }),
+])
+
+export type DeliverQueuedMessageNowResponse = z.infer<typeof DeliverQueuedMessageNowResponseSchema>
+
+/**
+ * What the hub answers to a forced stop (`POST /api/sessions/:id/force-stop`):
+ * a stop for a session that an abort did not stop or cannot reach.
+ */
+export const ForceStopResponseSchema = z.object({
+    ok: z.literal(true),
+    /**
+     * - `already-idle`: the session was not running.
+     * - `aborted`: one more Abort did it; the process is still there.
+     * - `killed`: the Runner ended the process.
+     * - `detached`: the hub could not end it, and only marked the session stopped.
+     */
+    outcome: z.enum(['already-idle', 'aborted', 'killed', 'detached']),
+    /** How many scheduled tasks of the session were paused because their prompt was still waiting. */
+    pausedTasks: z.number().int().nonnegative(),
+})
+
+export type ForceStopResponse = z.infer<typeof ForceStopResponseSchema>
+export type ForceStopOutcome = ForceStopResponse['outcome']
+
+export const DeleteMessageRequestSchema = z.object({
+    mode: z.enum(['message', 'turn']).optional().default('message'),
+    expectedEpoch: z.number().int().nonnegative().optional(),
+    dryRun: z.boolean().optional()
+})
+export type DeleteMessageRequest = z.infer<typeof DeleteMessageRequestSchema>
+
+export const DeleteMessageResponseSchema = z.object({
+    ok: z.literal(true),
+    deletedMessageIds: z.array(z.string()),
+    deletedCount: z.number().int().nonnegative(),
+    epoch: z.number().int().nonnegative(),
+    nativeStrategy: z.enum(['in-process', 'restarted', 'on-disk']),
+    expandedReason: z.enum(['tool_pair', 'role_alternation', 'turn_root']).optional()
+})
+export type DeleteMessageResponse = z.infer<typeof DeleteMessageResponseSchema>
+
+export const NativeDeleteTargetSchema = z.object({
+    role: z.enum(['user', 'assistant', 'tool']),
+    messageId: z.string(),
+    localId: z.string().nullable().optional(),
+    nativeUuid: z.string().optional(),
+    anthropicMessageId: z.string().optional(),
+    nativeSeq: z.number().int().nonnegative().optional(),
+    turnIndex: z.number().int().nonnegative(),
+    stepIndex: z.number().int().nonnegative().optional(),
+    textDigest: z.string().optional(),
+    text: z.string().optional(),
+    toolCallIds: z.array(z.string()).optional()
+})
+export type NativeDeleteTarget = z.infer<typeof NativeDeleteTargetSchema>
+
+export const DeleteMessagesRpcRequestSchema = z.object({
+    mode: z.enum(['message', 'turn']),
+    targets: z.array(NativeDeleteTargetSchema).min(1),
+    totalUserTurns: z.number().int().nonnegative().optional()
+})
+export type DeleteMessagesRpcRequest = z.infer<typeof DeleteMessagesRpcRequestSchema>
+
+export const DeleteNativeMessagesRpcRequestSchema = DeleteMessagesRpcRequestSchema.extend({
+    flavor: z.enum(['dsh', 'claude']),
+    nativeSessionId: z.string().min(1),
+    directory: z.string().min(1)
+})
+export type DeleteNativeMessagesRpcRequest = z.infer<typeof DeleteNativeMessagesRpcRequestSchema>
+
+export const DeleteMessagesRpcErrorCodeSchema = z.enum([
+    'unsupported',
+    'not_found',
+    'pre_compaction',
+    'system_node_protected',
+    'role_alternation_invalid',
+    'ambiguous_match',
+    'busy',
+    'unavailable',
+    'failed'
+])
+export type DeleteMessagesRpcErrorCode = z.infer<typeof DeleteMessagesRpcErrorCodeSchema>
+
+export const DeleteMessagesRpcResponseSchema = z.discriminatedUnion('ok', [
+    z.object({
+        ok: z.literal(true),
+        nativeStrategy: z.enum(['in-process', 'restarted', 'on-disk'])
+    }),
+    z.object({
+        ok: z.literal(false),
+        error: z.string(),
+        code: DeleteMessagesRpcErrorCodeSchema.optional()
+    })
+])
+export type DeleteMessagesRpcResponse = z.infer<typeof DeleteMessagesRpcResponseSchema>

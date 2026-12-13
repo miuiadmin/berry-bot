@@ -1,0 +1,493 @@
+# Build hapi with the embedded tunwg/WireGuard tunnel component stripped, for all
+# platforms, and publish to a rolling "latest" release.
+#
+# Branch model (2026-10-23): `stack` is this fork's default branch — upstream
+# main merged with our customizations (sync-upstream.yml merges daily). ALL
+# releases build from it: the rolling `latest` (this workflow's push/daily
+# triggers) IS the fork's distribution line, not a pristine upstream mirror;
+# pinned stack tags come from manual dispatches with a `tag` input. The frozen
+# `main` branch is legacy and no longer built.
+#
+# Why: hapi embeds tunwg (github.com/tiann/tunwg, a WireGuard userspace tunnel) for
+# its optional public-relay feature. That binary makes network scanners flag the word
+# "wireguard", which some corporate infosec policies prohibit. Self-hosted-hub setups
+# don't use the relay, so stripping it costs nothing and produces a scanner-clean binary.
+#
+# Safety net: the verify step greps every produced exe for "wireguard" and fails the
+# build if any hit is found — so if a future hapi version re-introduces it, we notice.
+#
+# Android: alongside the CLI binaries, each release also ships TWO signed APKs,
+# both with the same fork upload keystore (constant signing identity):
+#  - berry-hapi-android-*.apk — the Berry-HAPI native client. It is built Firebase-free (no google-services.json → the
+# google-services plugin is skipped by design; all session features work, FCM
+# push is unavailable) and signed with this fork's own upload keystore, held in
+# repo secrets — the same HAPI_UPLOAD_KEYSTORE* hooks upstream's official build
+# uses, minus the hapiOfficialBuild Firebase validation. Persistent signing
+# identity matters: a stable key keeps the install/upgrade path intact across
+# releases (a fresh key per build would force uninstall/reinstall).
+#  - hapi-web-*.apk — the android-web/ WebView shell (fork-only, never PR'd
+#    upstream); its job builds web/dist itself for the bundled static layer.
+#
+# versionCode. The android job passes `-PberryVersionCode` = the Unix epoch second of
+# the build (date +%s): strictly monotonic and Int32-safe past 2038. Before
+# 2026-11-10 it was yyyymmddNN (date*100 + run_number%100), which regressed
+# whenever run_number crossed a 100 boundary inside one UTC day (seen
+# 2026-11-10: 2026111098 → 2026111000, Android then rejects the "downgrade")
+# and collided on same-day tagged builds (run_attempt is 1 on every fresh run:
+# v18/v19 both got 2026102401). No code parses the old format.
+# The WebView shell's build reads that property. The NATIVE app's build does
+# not: since upstream's 5f151648 it uses the number of commits reachable from
+# the built commit and falls back to 1 without a history, so the android job
+# checks out the whole history and fails if the APK still says 1. It did not
+# do that from v29.5x to v29.86: the clone was one commit deep and every
+# native APK carried versionCode 1 (equal codes still install over each other;
+# nothing stopped a downgrade).
+# Asset names carry the epoch second in any case — it only has to be unique
+# per build. versionName tracks the CLI/hub release train from cli/package.json.
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to (defaults to v<package.json version>, e.g. v0.1.0).'
+        default: ''
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  # Every event that can publish maps to the literal group `build-release`, which
+  # is the old `build` group under a new name — so the rolling `latest` release is
+  # still never written by two runs at once, and a scheduled build still waits for
+  # a manual dispatch to finish. A PR gets a group of its own (`build-refs/pull/N/merge`)
+  # so it does not sit behind a 30-minute release train, and a superseded PR run
+  # cancels itself; cancelling is off for the publishing events, as before.
+  group: build-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Release-line only (see the `pull_request:` note above): a PR never builds the
+  # seven executables, because only `release` consumes them.
+  binaries:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.ver.outputs.v }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: apply strip patch
+        run: git apply --verbose patches/strip-tunwg.patch
+
+      - name: install
+        run: bun install
+
+      - name: build all platforms
+        run: bun run build:single-exe:all
+
+      - name: verify wireguard stripped (fail if any hit)
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r f; do
+            [ -f "$f" ] || continue
+            n=$(grep -aci wireguard "$f" || true)
+            echo "::notice::$f wireguard hits = $n"
+            [ "$n" -ne 0 ] && { echo "::error::$f still contains wireguard"; fail=1; }
+          done < <(find cli/dist-exe -type f \( -name hapi -o -name 'hapi.exe' \))
+          exit "$fail"
+
+      - name: stage artifacts
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/stage"
+          cd cli/dist-exe
+          for d in bun-*/; do
+            plat="${d%/}"
+            short="${plat#bun-}"        # darwin-arm64, linux-x64, win32-x64, ...
+            if [ -f "${d}hapi" ]; then
+              cp "${d}hapi" "$GITHUB_WORKSPACE/stage/hapi-${short}"
+            fi
+            if [ -f "${d}hapi.exe" ]; then
+              cp "${d}hapi.exe" "$GITHUB_WORKSPACE/stage/hapi-${short}.exe"
+            fi
+          done
+          chmod +x "$GITHUB_WORKSPACE/stage"/hapi-* 2>/dev/null || true
+
+      - name: version
+        id: ver
+        run: |
+          v="$(jq -r .version cli/package.json)"
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              tag="${{ github.ref_name }}"
+            else
+              tag="v$v"
+            fi
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-binaries
+          if-no-files-found: error
+          path: stage/
+
+  # Release-line only: this job signs with the fork upload keystore and exists to
+  # produce the release APK asset. A PR's Android gate is `android.yml` (unit
+  # tests + `lintDebug` + the instrumented transcript audit), which needs no
+  # secrets and already runs on a PR.
+  android:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    env:
+      HAPI_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.HAPI_UPLOAD_KEYSTORE_PASSWORD }}
+      # Berry-HAPI signs as "berry"; upstream's app defaults to "upload".
+      HAPI_UPLOAD_KEY_ALIAS: ${{ secrets.HAPI_UPLOAD_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The app's build derives versionCode from the commit count
+          # (android/app/build.gradle.kts); a one-commit clone makes it 1.
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Android SDK is preinstalled on GitHub ubuntu runners (licenses
+      # accepted); AGP auto-installs any missing platform/build-tools.
+      - uses: gradle/actions/setup-gradle@v4
+      # Robolectric fetches its android-all jars from Maven Central the first
+      # time a test needs one, into ~/.m2, which the Gradle cache above does not
+      # cover. On 2026-12-01 three of four runs died in that download
+      # (MavenArtifactFetcher → IOException) and no release went out. What was
+      # fetched once is kept here, and fetched again only when the Android
+      # build's dependencies change. It is saved on a green job only, so a
+      # download that died is never what is kept.
+      - name: Keep the android-all jars Robolectric downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/**/build.gradle.kts', 'android/gradle.properties') }}
+          restore-keys: robolectric-
+      - name: Install fork upload keystore
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.HAPI_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$UPLOAD_KEYSTORE_BASE64"
+          test -n "$HAPI_UPLOAD_KEYSTORE_PASSWORD"
+          umask 077
+          keystore="$RUNNER_TEMP/hapi-upload.keystore"
+          printf '%s' "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          printf '%s\n' "HAPI_UPLOAD_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+      - name: version
+        id: aver
+        run: |
+          v="$(jq -r .version ../cli/package.json)"
+          vc="$(date +%s)"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "vc=$vc" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$vc versionName=$v"
+      - name: Test and build signed release APK
+        run: |
+          ./gradlew \
+            -PberryVersionCode="${{ steps.aver.outputs.vc }}" \
+            -PberryVersionName="${{ steps.aver.outputs.v }}" \
+            :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest \
+            :app:assembleRelease
+      - name: Verify APK signed with the Berry key
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)"
+          case "$apk" in
+            *unsigned*) echo "::error::unsigned APK produced: $apk"; exit 1 ;;
+          esac
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          "$apksigner" verify --print-certs "$apk" | tee certs.txt
+          # Identity is the certificate, not its subject: every APK published since 0.0.6
+          # carries this digest, and in-place upgrades only work while it stays the same
+          # (docs/UPSTREAM.md §5).
+          grep -qi 'dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905' certs.txt \
+            || { echo '::error::APK is not signed with the Berry-HAPI upload key'; exit 1; }
+      - name: Verify the APK's version code is not the no-history fallback
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)"
+          aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          test -n "$aapt2"
+          got="$("$aapt2" dump badging "$apk" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p")"
+          echo "versionCode in the APK: $got; commits reachable from HEAD: $(git -C .. rev-list --count HEAD)"
+          [ "${got:-0}" -gt 1 ] || { echo "::error::APK versionCode is '$got': the build fell back to 1 (it needs the whole history — fetch-depth: 0)"; exit 1; }
+      - name: stage APK
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/stage"
+          name="berry-hapi-android-${{ steps.aver.outputs.v }}-${{ steps.aver.outputs.vc }}.apk"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/stage/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          if-no-files-found: error
+          path: stage/
+
+  # WebView shell APK (android-web/, fork-only long line — never PR'd upstream).
+  # Mirrors the `android` job: same keystore secrets (constant signing
+  # identity), same latest/pinned naming scheme — but produces the
+  # hapi-web-*.apk alongside the native client. Its versionCode is the epoch
+  # second passed as `-PhapiVersionCode`, which this app's build reads (the
+  # native app's derives its own — see the note at the top). Needs web/dist for
+  # the bundled static layer, which the
+  # binaries job does not build, so it is built here the same way webapp.yml
+  # does it.
+  # Release-line only, for the same two reasons as `android` above: the keystore
+  # secret is not there on a fork PR, and the APK is a release asset.
+  android-web:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      HAPI_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.HAPI_UPLOAD_KEYSTORE_PASSWORD }}
+      HAPI_UPLOAD_KEY_ALIAS: ${{ secrets.HAPI_UPLOAD_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Bundled layer input: web/dist (checked fail-loud by checkWebDist).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Build web dist
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd web build
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Android SDK is preinstalled on GitHub ubuntu runners (licenses
+      # accepted); AGP auto-installs any missing platform/build-tools.
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install fork upload keystore
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.HAPI_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$UPLOAD_KEYSTORE_BASE64"
+          test -n "$HAPI_UPLOAD_KEYSTORE_PASSWORD"
+          umask 077
+          keystore="$RUNNER_TEMP/hapi-upload.keystore"
+          printf '%s' "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          printf '%s\n' "HAPI_UPLOAD_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+
+      - name: version
+        id: aver
+        working-directory: android-web
+        run: |
+          v="$(jq -r .version ../cli/package.json)"
+          vc="$(date +%s)"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "vc=$vc" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$vc versionName=$v"
+
+      - name: Test and build signed release APK
+        working-directory: android-web
+        run: |
+          ./gradlew \
+            -PhapiVersionCode="${{ steps.aver.outputs.vc }}" \
+            -PhapiVersionName="${{ steps.aver.outputs.v }}" \
+            :app:testDebugUnitTest \
+            :app:assembleRelease
+
+      - name: Verify APK signed with the fork key
+        working-directory: android-web
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)"
+          case "$apk" in
+              *unsigned*) echo "::error::unsigned APK produced: $apk"; exit 1 ;;
+          esac
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          "$apksigner" verify --print-certs "$apk" | tee certs.txt
+          grep -qi 'dc202da560c233bfe0338d877877feedd9a67dcca4152b33721c201978f57905' certs.txt \
+            || { echo '::error::APK not signed with the Berry-HAPI upload key'; exit 1; }
+
+      - name: stage APK
+        working-directory: android-web
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/stage"
+          name="hapi-web-${{ steps.aver.outputs.v }}-${{ steps.aver.outputs.vc }}.apk"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/stage/$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android-web
+          if-no-files-found: error
+          path: stage/
+
+  # The release line's own gate (2026-12-01): what is built here is tested here. The fork's
+  # customizations live in hub/, web/, shared/ and cli/, and until now only the Android unit tests
+  # ran on this line, so a red suite was found only when a hub built from it was run by hand.
+  #
+  # One leg per suite group, so that a red one is named in the run's summary and hides none of the
+  # others. Each runs on the tree `binaries` builds: the strip patch applied, the lockfile installed
+  # the same way. The Bun is the current one, as in the upstream's own CI, not the 1.3.14 the
+  # binaries are built with: on a Linux runner that one's bundler cannot read the installed store
+  # in passkey.bundle.test.ts ("Unexpected reading file … node_modules/.bun/…").
+  #
+  # `release` waits for it: all three legs held on a GitHub runner on 2026-12-01 (core 1.5 min,
+  # web 3 min, cli 3.5 min), and a release is not published from a line whose suites are red.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, web, cli]
+    name: tests (${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history: web's icon tests read what an earlier commit holds
+          # (web/src/hooks/designIcons.test.ts), and a one-commit clone cannot.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: apply strip patch
+        run: git apply --verbose patches/strip-tunwg.patch
+
+      - name: install
+        run: bun install
+
+      - name: typecheck
+        if: matrix.suite == 'core'
+        run: bun typecheck
+
+      - name: shared
+        if: matrix.suite == 'core'
+        run: bun run test:shared
+
+      - name: hub
+        if: matrix.suite == 'core'
+        run: bun run test:hub
+
+      - name: relay
+        if: matrix.suite == 'core'
+        run: bun run test:relay
+
+      # The self-test for the script that decides whether a *deployed* build is
+      # good (112 assertions; offline — a fake `curl` on PATH plus a fixture
+      # directory, so no hub, no token and no network; `bash` and `python3` only).
+      #
+      # Why it cannot live only in `test.yml` — the reason this step exists here:
+      # `test.yml` is `disabled_manually` on the fork and has run once, ever. A
+      # self-test in a workflow nobody starts has executed **zero** times on the
+      # delivered tree, and zero is how a step that cannot fail survives review:
+      # `SessionSummary.runningJob`, a member that has never existed, lived in
+      # `ios.yml` for two rounds because the gate that would have compiled it was
+      # switched off. This workflow runs on every push to `stack` and, since
+      # 2026-12-12, on every pull request, so neither the acceptance script nor
+      # its self-test can drift apart from the other without a red build.
+      #
+      # In the `core` leg rather than as a fourth matrix entry: it needs nothing
+      # that leg does not already have, and one `checkout && bun install` is too
+      # much to pay for ~90s of `bash`. It is also the leg that goes red first
+      # when the shared wire contract moves — the same contract the acceptance
+      # script asserts from the deployed side.
+      #
+      # `timeout-minutes: 10` against ~90s observed (61s on an M-series Mac,
+      # where process spawn is slower than on a runner): a hang here is a bug in
+      # the fixture queue, not a slow test, so it should fail rather than hold
+      # the queue.
+      - name: Deploy acceptance script self-test (fake hub, offline)
+        if: matrix.suite == 'core'
+        timeout-minutes: 10
+        run: bash deploy/scripts/acceptance-restart.test.sh
+
+      - name: web
+        if: matrix.suite == 'web'
+        run: bun run test:web
+
+      - name: fixtures are what the web pipeline generates
+        if: matrix.suite == 'web'
+        run: |
+          set -eu
+          bun run gen:fixtures
+          # Any difference at all counts: a new file, a changed one, a deleted one.
+          if [ -n "$(git status --porcelain -- shared/fixtures)" ]; then
+            git status --porcelain -- shared/fixtures
+            echo "::error::shared/fixtures is not what the web pipeline generates. Run 'bun run gen:fixtures' and commit it, so that the native ports see the change."
+            exit 1
+          fi
+
+      # The CLI suite checks a generated PowerShell under a real pwsh, and fails hard on CI
+      # without the image (cli/src/utils/windowsProcessTree.pwsh.test.ts).
+      - run: docker pull mcr.microsoft.com/powershell:latest
+        if: matrix.suite == 'cli'
+
+      - name: cli
+        if: matrix.suite == 'cli'
+        run: bun run test:cli
+
+  # Release-line only. `needs:` alone would already skip this on a PR (every job
+  # it needs is skipped), but the `if:` is here so that the one job which can
+  # move the rolling `latest` / pinned `vNN-stack` tag says so in its own
+  # definition instead of inheriting the property from three other jobs' filters.
+  release:
+    needs: [binaries, android, android-web, tests]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all
+      - name: stage and checksum
+        run: |
+          set -e
+          mkdir -p stage
+          cp all/dist-binaries/* all/dist-android/* all/dist-android-web/* stage/
+          chmod +x stage/hapi-* 2>/dev/null || true
+          cd stage
+          sha256sum berry-hapi-android-* hapi-* > checksums.sha256
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.binaries.outputs.tag }}
+          name: Berry Bot ${{ needs.binaries.outputs.tag == 'latest' && format('v{0} (latest)', needs.binaries.outputs.v) || needs.binaries.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry-HAPI Android 四端统一正式构建。
+
+            - Commit: `${{ github.repository }}` `${{ github.ref_name }}` @ `${{ github.sha }}`
+            - Unified App Version: `v${{ needs.binaries.outputs.v }}`
+            - API Contract Version: `v1`
+
+            ## 产物清单
+            - `hapi-linux-x64-baseline` / `hapi-linux-arm64` — Linux Hub & Runner
+            - `hapi-darwin-arm64` / `hapi-darwin-x64` — macOS Runner & CLI
+            - `hapi-windows-x64.exe` — Windows CLI
+            - `berry-hapi-android-*.apk` — Berry-HAPI 原生 Android 客户端（`com.berry.hapi`，Berry 密钥签名，可直接覆盖升级）
+            - `hapi-web-*.apk` — Android WebView 轻量外壳（`run.hapi.web`）
+            - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
+          files: |
+            stage/*
+          make_latest: 'true'
+          prerelease: false
