@@ -126,15 +126,20 @@ export class RecoveryCoordinator {
         this.guard(() => this.store.forgetCheckpoint(session.namespace, session.id))
     }
 
-    record(sessions: Session[], cause: RecoveryCause, version?: string): void {
+    record(sessions: Session[], cause: RecoveryCause, version?: string): string[] {
         const targets = sessions.map(s => this.snapshot(s)).filter((t): t is RecoveryTarget => t !== null)
         if (cause === 'upgrade' || cause === 'runner_restart') {
             // Unlike a lost connection, planned maintenance can still be stopped before the RPC.
             for (const key of this.waitingStops.keys()) this.flushStop(key)
-            this.store.record(targets, cause, this.now(), version?.replace(/^v(?=\d)/, ''))
-            return
+            return this.store.record(targets, cause, this.now(), version?.replace(/^v(?=\d)/, ''))
         }
         this.guard(() => this.store.record(targets, cause, this.now(), version))
+        return []
+    }
+
+    noteUpgradeReply(plans: string[], unchanged: boolean, target?: string): void {
+        if (!plans.length || (!unchanged && !target)) return
+        this.store.noteUpgradeReply(plans, unchanged, target?.replace(/^v(?=\d)/, ''), this.now())
     }
 
     private context(s: Session): string | null {

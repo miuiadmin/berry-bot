@@ -358,3 +358,32 @@ it('accepts the installed version for a v-prefixed release but requires a new ru
         expect(f.item().status).toBe('recovered')
     } finally { f.coordinator.stop(); f.store.close() }
 })
+
+it('an up-to-date reply still requires a live probe but never waits for a fictitious handoff', async () => {
+    const f = fixture()
+    try {
+        const plans = f.coordinator.record([f.session], 'upgrade')
+        expect(plans).toHaveLength(1)
+        f.coordinator.noteUpgradeReply(plans, true)
+        expect(f.item().status).toBe('pending')
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.probes()).toBe(1)
+        expect(f.item().status).toBe('recovered')
+    } finally { f.coordinator.stop(); f.store.close() }
+})
+
+it('a late upgrade reply cannot release the next restart or a newer stop', () => {
+    const f = fixture()
+    try {
+        const first = f.coordinator.record([f.session], 'upgrade')
+        const current = f.coordinator.record([f.session], 'upgrade')
+        f.coordinator.noteUpgradeReply(first, true)
+        expect(f.item().reason).toBe('upgrade')
+        f.coordinator.noteUpgradeReply(current, false, 'v0.2.1')
+        expect(f.store.due(1000)[0]?.targetBuild).toBe('0.2.1')
+        f.coordinator.cancel('s', 'stopped')
+        f.coordinator.noteUpgradeReply(current, true)
+        expect(f.item()).toMatchObject({status: 'cancelled', reason: 'stopped'})
+    } finally { f.coordinator.stop(); f.store.close() }
+})

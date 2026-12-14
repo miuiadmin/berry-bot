@@ -645,8 +645,8 @@ export class SyncEngine {
         return this.recovery.list(namespace, machineId)
     }
 
-    private recordMachineRecovery(machineId: string, namespace: string, cause: 'reconnect' | 'runner_restart' | 'upgrade', version?: string): void {
-        this.recovery?.record(this.sessionCache.getSessions().filter(s => s.namespace === namespace
+    private recordMachineRecovery(machineId: string, namespace: string, cause: 'reconnect' | 'runner_restart' | 'upgrade', version?: string): string[] {
+        return this.recovery.record(this.sessionCache.getSessions().filter(s => s.namespace === namespace
             && s.metadata?.machineId === machineId && s.active), cause, version)
     }
 
@@ -4369,8 +4369,11 @@ export class SyncEngine {
             }
         }
         try {
-            if (!request.check) this.recordMachineRecovery(machineId, namespace, 'upgrade', request.version)
+            const plans = request.check ? [] : this.recordMachineRecovery(machineId, namespace, 'upgrade', request.version)
             const result = await this.rpcGateway.upgradeRunner(machineId, request)
+            if (result.status === 'up-to-date' || result.status === 'upgraded') {
+                this.recovery.noteUpgradeReply(plans, result.status === 'up-to-date', result.targetVersion)
+            }
             if (result.status === 'error') {
                 return {
                     type: 'error',

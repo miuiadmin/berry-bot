@@ -116,10 +116,10 @@ export class RecoveryStore {
     }
 
     /** One batch per device. Repeated signals and Core restarts join outstanding work. */
-    record(targets: RecoveryTarget[], cause: RecoveryCause, now: number, targetBuild: string | null = null): void {
-        if (!targets.length) return
+    record(targets: RecoveryTarget[], cause: RecoveryCause, now: number, targetBuild: string | null = null): string[] {
+        if (!targets.length) return []
         this.recordsSincePrune += targets.length
-        this.db.transaction(() => {
+        const planIds = this.db.transaction(() => {
             const plans = new Map<string, string>()
             const seen = new Set<string>()
             for (const t of targets) {
@@ -160,6 +160,7 @@ export class RecoveryStore {
                     t.identity, t.originalRun, t.blocker ?? (old?.status !== 'recovered' ? old?.blocker : null) ?? null,
                     t.runnerStartedAt, (old?.intentVersion ?? this.lastVersion(t.namespace, t.sessionId)) + 1, randomUUID(), cause, now, now + 86_400_000, now])
             }
+            return [...plans.values()]
         }).immediate()
         if (this.recordsSincePrune >= AUTO_PRUNE_EVERY) {
             this.recordsSincePrune = 0
@@ -170,6 +171,22 @@ export class RecoveryStore {
                 console.warn('[recovery] history prune deferred', error instanceof Error ? error.message : String(error))
             }
         }
+        return planIds
+    }
+
+    /** A no-op upgrade still needs a session probe, but not a new process generation. */
+    noteUpgradeReply(plans: string[], unchanged: boolean, installed: string | undefined, now: number): void {
+        this.db.transaction(() => {
+            for (const planId of plans) {
+                const changed = this.db.run(`UPDATE recovery_plan SET cause=?,targetBuild=?
+                    WHERE planId=? AND cause='upgrade' AND phase='reconciling'`,
+                    [unchanged ? 'reconnect' : 'upgrade', unchanged ? null : installed ?? null, planId])
+                if (!changed.changes) continue
+                this.db.run(`UPDATE recovery_item SET generation=generation+1, status='pending',reason=?,
+                    updatedAt=?,nextCheckAt=? WHERE planId=? AND current=1 AND nextCheckAt IS NOT NULL`,
+                    [unchanged ? 'reconnect' : 'upgrade', now, now, planId])
+            }
+        }).immediate()
     }
 
     /** Superseded history ages out; the current row of a session is never touched. */
