@@ -402,6 +402,9 @@ public final class ChatInteractor {
     /// Dropdown tap: replace the token with `/name ` ready for arguments.
     public func selectSlashCommand(_ command: SlashCommand) {
         setComposerText("/\(command.name) ")
+        // The command picker may take UIKit focus while it dismisses. Selecting a
+        // command is an explicit editing intent; background draft restores are not.
+        focusComposer()
     }
 
     public func setComposerText(_ text: String) {
