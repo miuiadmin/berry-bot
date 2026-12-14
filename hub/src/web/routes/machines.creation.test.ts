@@ -165,3 +165,25 @@ test('rejects unproven device launches before RPC, while an explicitly capable b
         } finally { another.close() }
     } finally { store.close() }
 })
+
+
+test('legacy v0.36.7 reservation is accepted only for the exact adopted identity', async () => {
+    const store = new Store(':memory:')
+    const calls: string[] = []
+    try {
+        const req = fixture(store, async id => {
+            calls.push(id)
+            store.sessions.getOrCreateSession(`machine-spawn:${id}`, { path: '/tmp', machineId: 'm' }, null, 'dev', undefined, undefined, undefined, id)
+            const adopted = store.sessions.adoptPreallocatedSession(id, `cli-${id}`, {
+                path: '/tmp', machineId: 'm', host: 'fixture', flavor: 'claude', startedBy: 'runner'
+            }, null, 'dev')
+            return {type: 'success', sessionId: adopted.id}
+        }, false, '0.36.7')
+        const first = await req.post()
+        expect(calls).toHaveLength(1)
+        expect(await first.json()).toEqual({type: 'success', sessionId: calls[0]})
+        expect(await (await req.get()).json()).toEqual({type: 'success', sessionId: calls[0]})
+        expect(await (await req.post()).json()).toEqual({type: 'success', sessionId: calls[0]})
+        expect(calls).toHaveLength(1)
+    } finally { store.close() }
+})

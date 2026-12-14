@@ -399,9 +399,10 @@ export function createMachinesRoutes(
         const launchReserved = async (reserved: string): Promise<CreationReceipt> => {
             const caps = machine.metadata?.capabilities
             const version = machine.metadata?.happyCliVersion
-            // These released builds already adopt preallocations; verified by the mixed-version harness.
+            // No version ranges: 0.1.9/0.1.10/0.2.0 passed the mixed-version harness. The legacy
+            // v0.36.7 runner also forwards reservedSessionId and asserts the adopted UUID in sessionFactory.
             if (!caps?.includes(MACHINE_CAPABILITIES.AgentAvailability)
-                || (!caps.includes(MACHINE_CAPABILITIES.ReservedSpawn) && !['0.1.9', '0.1.10', '0.2.0'].includes(version ?? ''))) {
+                || (!caps.includes(MACHINE_CAPABILITIES.ReservedSpawn) && !['0.1.9', '0.1.10', '0.2.0', '0.36.7'].includes(version ?? ''))) {
                 return { type: 'error', code: 'runner_upgrade_required', childStarted: false,
                     message: 'Upgrade the device agent to support reserved session identities' }
             }
