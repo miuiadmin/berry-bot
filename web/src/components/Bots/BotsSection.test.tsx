@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BotSummary } from '@hapi/protocol'
+import type { BotSummary } from '@berry/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'
@@ -18,7 +18,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: 'Ship every week',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',
@@ -188,6 +188,24 @@ describe('BotsSection', () => {
         // The block lists bots and nothing else: no way to make one in here.
         expect(within(section).queryByRole('button', { name: 'New bot' })).toBeNull()
         expect(within(section).getByText('Bots')).toBeInTheDocument()
+        expect(within(section).getByTestId('section-header-bots')).toHaveTextContent('Bots(5)')
+        expect(within(rows[0]!).getByTestId('bot-row-icon-a')).toBeInTheDocument()
+    })
+
+    it('renders as a collapsible group header that toggles rows by click and keyboard', async () => {
+        setup({ bots: [bot({ id: 'a', name: 'Rel' }), bot({ id: 'b', name: 'Gardener' })] })
+        const header = await screen.findByTestId('section-header-bots')
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(header).toHaveTextContent('Bots(2)')
+        expect(screen.getAllByRole('listitem')).toHaveLength(2)
+
+        fireEvent.click(header)
+        expect(header).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+
+        fireEvent.keyDown(header, { key: 'Enter' })
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getAllByRole('listitem')).toHaveLength(2)
     })
 
     it('leaves a bot that has no home chat yet as a plain row', async () => {
@@ -401,7 +419,7 @@ describe('CreateBotDialog', () => {
         fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  Gardener  ' } })
         fireEvent.change(within(dialog).getByLabelText('What is it for (optional)'), { target: { value: ' Water the plants ' } })
         fireEvent.click(within(dialog).getByRole('button', { name: /Advanced/ }))
-        expect(await within(dialog).findByText('Default: ~/.hapi/bots/gardener. A leading ~ is resolved on the machine.')).toBeInTheDocument()
+        expect(await within(dialog).findByText('Default: ~/.berry-bot/bots/gardener. A leading ~ is resolved on the machine.')).toBeInTheDocument()
 
         const submit = await fillName(dialog, '  Gardener  ')
         fireEvent.click(submit)
@@ -418,7 +436,7 @@ describe('CreateBotDialog', () => {
     it('tells a name with no letters or digits apart from a name not typed yet (低 ④)', async () => {
         const { api, dialog } = await openDialog()
         fireEvent.click(within(dialog).getByRole('button', { name: /Advanced/ }))
-        expect(await within(dialog).findByText('Type a name to see the default folder (~/.hapi/bots/<name>).')).toBeInTheDocument()
+        expect(await within(dialog).findByText('Type a name to see the default folder (~/.berry-bot/bots/<name>).')).toBeInTheDocument()
         fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '!!!' } })
         expect(await within(dialog).findByText(/This name has no letters or digits to name its folder by/)).toBeInTheDocument()
         const submit = within(dialog).getByRole('button', { name: 'Create bot' })

@@ -154,4 +154,42 @@ describe('SessionList section folds', () => {
         expect(screen.getByTitle('Pinned sessions')).toHaveAttribute('aria-expanded', 'false')
         expect(localStorage.getItem('hapi.closed-sections.v1:null')).toBeNull()
     })
+
+    it('folds the Bots group like other sections and persists it across remounts', async () => {
+        const botApi = {
+            getReadStateScope: () => 'account-a',
+            listBots: vi.fn(async () => ({
+                bots: [{
+                    id: 'bot-1',
+                    name: 'Release manager',
+                    purpose: 'Ship releases',
+                    machineId: 'm1',
+                    machineOnline: true,
+                    homeDir: '/tmp/bot',
+                    agent: 'claude',
+                    state: 'running',
+                    homeChatSessionId: 'home-1',
+                    lastError: null,
+                    createdAt: 1,
+                    updatedAt: 1,
+                    counts: { needsYou: 0, working: 0, workers: 0 },
+                }],
+            })),
+        } as unknown as ApiClient
+
+        const first = renderSessionList([pinned], botApi)
+        const header = await screen.findByTestId('section-header-bots')
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(header).toHaveTextContent('Bots(1)')
+
+        fireEvent.click(header)
+        expect(header).toHaveAttribute('aria-expanded', 'false')
+        expect(localStorage.getItem('hapi.closed-sections.v1:account-a')).toBe(JSON.stringify(['bots']))
+        first.unmount()
+
+        renderSessionList([pinned], botApi)
+        const restored = await screen.findByTestId('section-header-bots')
+        expect(restored).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByTestId('bot-row-bot-1')).toBeNull()
+    })
 })

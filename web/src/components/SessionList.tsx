@@ -1,4 +1,4 @@
-import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
+import { isLiveLifecycleState } from '@berry/protocol/sessionLifecycle'
 import { Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { lazyWithRetry } from '@/lib/lazyWithRetry'
@@ -129,7 +129,7 @@ import {
 import {
     compareDescWithKeyTiebreak,
     compareSessionsByOrderKeyDesc
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { createSessionComparator, getSessionSortKey } from '@/lib/sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from '@/lib/sessionAttention'
 import {
@@ -683,7 +683,7 @@ function writeClosedProjects(storageKey: string, closed: Set<string>): void {
 }
 
 /** The list's own sections — pinned rows, and the running ones — fold like groups and stay folded across a reload. */
-type SessionListSectionKey = 'pinned' | 'running'
+type SessionListSectionKey = 'pinned' | 'running' | 'bots'
 
 export function expandSelectedSessionCollapseOverrides(
     overrides: Map<string, boolean>,
@@ -3871,9 +3871,16 @@ export function SessionList(props: {
             ) : null}
             <QuickUnpinFocusContext.Provider value={quickUnpinFocusRef}>
             <SessionListScrollAnchor sessions={props.sessions} className="mx-auto flex w-full max-w-content flex-col gap-1 pl-1.5 pr-2 pb-2">
-                {/* The bots' home chats are ordinary rows below; this is the shortcut to them, with what waits on the owner. */}
+                {/* The bots' home chats are ordinary rows below; this is the grouped shortcut to them, styled like every other section. */}
                 {isFiltering || contentSearchActive || activeMachineFilter !== null ? null : (
-                    <BotsSection api={api} onSelect={props.onSelect} />
+                    <BotsSection
+                        api={api}
+                        onSelect={props.onSelect}
+                        selectedSessionId={selectedSessionId}
+                        collapsed={isSectionCollapsed('bots')}
+                        onToggleCollapsed={() => setSectionCollapsed('bots', !isSectionCollapsed('bots'), true)}
+                        compactRows={listView.compactRows}
+                    />
                 )}
                 {props.sessions.length === 0 && !props.isLoading ? (
                     <SessionsEmptyState
