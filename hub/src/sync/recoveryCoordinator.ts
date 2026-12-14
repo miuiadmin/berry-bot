@@ -119,6 +119,8 @@ export class RecoveryCoordinator {
         if (this.checkpoints.get(key) === signature) return
         this.guard(() => {
             this.store.checkpoint(target)
+            // This entry point only runs on a session heartbeat, not a machine inventory.
+            if (target.blocker === null && !this.resumeBlocked(session.id)) this.store.observeIdle(target, this.now())
             this.checkpoints.set(key, signature)
         })
     }
@@ -130,6 +132,9 @@ export class RecoveryCoordinator {
 
     record(sessions: Session[], cause: RecoveryCause, version?: string): string[] {
         const targets = sessions.map(s => this.snapshot(s)).filter((t): t is RecoveryTarget => t !== null)
+        for (const target of targets) {
+            if (target.blocker === 'run_unconfirmed') this.checkpoints.delete(this.key(target.namespace, target.sessionId))
+        }
         if (cause === 'upgrade' || cause === 'runner_restart') {
             // Unlike a lost connection, planned maintenance can still be stopped before the RPC.
             for (const key of this.waitingStops.keys()) this.flushStop(key)

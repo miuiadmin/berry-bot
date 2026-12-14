@@ -439,3 +439,39 @@ it('a late upgrade reply cannot release the next restart or a newer stop', () =>
         expect(f.item()).toMatchObject({status: 'cancelled', reason: 'stopped'})
     } finally { f.coordinator.stop(); f.store.close() }
 })
+
+it('a later idle heartbeat in the same generation can re-enable only a read probe for a transient busy flag', async () => {
+    const f = fixture()
+    try {
+        f.coordinator.checkpoint(f.session)
+        f.session.thinking = true
+        f.coordinator.record([f.session], 'reconnect')
+        f.session.thinking = false
+        f.advance(1000)
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.probes()).toBe(0)
+        f.coordinator.checkpoint(f.session)
+        expect(f.item().status).toBe('pending')
+        await f.coordinator.tick()
+        expect(f.probes()).toBe(1)
+        expect(f.item().status).toBe('recovered')
+    } finally { f.coordinator.stop(); f.store.close() }
+})
+
+it('an idle checkpoint never clears an interrupted turn with a recorded start', async () => {
+    const f = fixture()
+    try {
+        f.session.thinking = true
+        f.session.activeTurnStartedAt = 1000
+        f.coordinator.record([f.session], 'disconnect')
+        f.session.thinking = false
+        f.session.activeTurnStartedAt = null
+        f.advance(2000)
+        f.coordinator.checkpoint(f.session)
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.probes()).toBe(0)
+        expect(f.item().status).toBe('uncertain')
+    } finally { f.coordinator.stop(); f.store.close() }
+})

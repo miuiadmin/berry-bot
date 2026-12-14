@@ -242,13 +242,18 @@ async function run() {
         await verify()
         console.log(JSON.stringify({ sid, report, inputs: inputs.length, processes: owned().length }))
     }
-    async function crash(child) {
+    async function confirmIdle(child) {
         const { DatabaseSync } = await import('node:sqlite')
         const db = new DatabaseSync(`${home}/core/db.sqlite`, { readOnly: true })
         try {
             const row = db.prepare(`SELECT active, length(namespace)>0 AS scoped,
                 json_extract(metadata,'$.machineId')=? AS bound FROM sessions WHERE id=?`).get(id, sid)
             console.log('before restart', child === core ? 'Core' : 'Agent', row)
+            if (process.env.BERRY_TEST_RECOVERY_HISTORY === '1') {
+                console.log('recovery history', JSON.stringify(db.prepare(`SELECT cause,status,reason,blocker,originalRun,
+                    action,current,updatedAt FROM recovery_item JOIN recovery_plan USING(planId)
+                    WHERE sessionId=? ORDER BY updatedAt`).all(sid)))
+            }
             assert.equal(row.scoped, 1)
             assert.equal(row.bound, 1)
             const writes = db.prepare(`SELECT local_id FROM messages WHERE session_id=?
@@ -262,6 +267,9 @@ async function run() {
                 return rows.length === 1 && rows[0].blocker === null && rows[0].originalRun === null
             })
         } finally { db.close() }
+    }
+    async function crash(child) {
+        await confirmIdle(child)
         const since = Date.now()
         const exited = once(child, 'exit')
         child.kill('SIGKILL')
@@ -295,6 +303,9 @@ async function run() {
         await turn(b, a, 'after-upgrade')
     }
     if (supervise) {
+        // A visible answer may precede the final idle receipt. Maintenance must not
+        // reinterpret an in-flight task as an automatically recoverable idle session.
+        await confirmIdle(agent)
         const exited = once(agent, 'exit', { signal: AbortSignal.timeout(15_000) })
         const since = Date.now()
         const result = await b(`${machine}/restart-runner`, {})

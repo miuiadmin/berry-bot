@@ -95,6 +95,18 @@ export class RecoveryStore {
             [target.namespace, target.sessionId, target.machineId, target.identity, target.originalRun, target.blocker, target.runnerStartedAt])
     }
 
+    /** A reconnect can overlap a new turn. Only a later real idle heartbeat for the very
+     * same wrapper may unblock a read-only probe. Never clear a tracked turn or resume. */
+    observeIdle(target: RecoveryTarget, now: number): void {
+        if (target.blocker !== null || target.originalRun !== null) return
+        this.db.run(`UPDATE recovery_item SET blocker=NULL, status='pending', reason='inventory_required',
+              nextCheckAt=?, updatedAt=?, generation=generation+1
+            WHERE namespace=? AND sessionId=? AND machineId=? AND identity=? AND current=1
+              AND action='verify' AND originalRun IS NULL AND blocker='run_unconfirmed'
+              AND nextCheckAt IS NOT NULL AND deadlineAt>? AND updatedAt<=?`,
+            [now, now, target.namespace, target.sessionId, target.machineId, target.identity, now, now])
+    }
+
     forgetCheckpoint(namespace: string, id: string): void {
         this.db.run('DELETE FROM recovery_active WHERE namespace=? AND sessionId=?', [namespace, id])
     }
