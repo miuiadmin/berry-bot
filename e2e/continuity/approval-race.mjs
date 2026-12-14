@@ -43,10 +43,11 @@ for (const first of ['approve', 'deny']) {
     const handler = new Adapter({rpcHandlerManager: {registerHandler: (_, fn) => { receive = fn }}, updateAgentState: fn => {state = fn(state)}})
     handler.ask()
     let store, engine, app, session, calls = 0
-    function open() {
+    function open(existing) {
         store = new Store(process.env.DB_PATH)
         engine = new SyncEngine(store, {}, new RpcRegistry(), {broadcast() {}})
-        session = engine.getOrCreateSession('fixture-'+first, {path: home, host:'fixture',flavor:'claude'}, state,'test')
+        session = existing ? engine.getSessionByNamespace(existing, 'test')
+            : engine.getOrCreateSession('fixture-'+first, {path: home, host:'fixture',flavor:'claude'}, state,'test')
         session.active = true
         // The transport exposes the same error envelope as the real socket manager.
         engine.rpcGateway.sessionRpc = async (id, method, payload) => {
@@ -75,11 +76,24 @@ for (const first of ['approve', 'deny']) {
         assert.equal((await winner).status, 503)
         assert.equal(state.requests.r, undefined)
         assert.equal(state.completedRequests.r.status, first === 'approve' ? 'approved' : 'denied')
-        engine.stop(); store.close(); open()
+        // Lose the RPC acknowledgement, not the independent agent-state channel. Write through
+        // the production versioned store and check what *both* clients actually read after restart.
+        const old = store.sessions.getSession(session.id)
+        store.sessions.updateSessionAgentState(id, state, old.agentStateVersion, 'test')
+        assert.equal(store.sessions.getSession(id).agentStateVersion, old.agentStateVersion + 1)
+        engine.stop(); store.close(); open(id)
+        for (const headers of clients) {
+            const response = await app.request(`/api/sessions/${id}`, { headers })
+            assert.equal(response.status, 200)
+            const { session: snapshot } = await response.json()
+            assert.equal(snapshot.agentState.requests?.r, undefined)
+            assert.equal(snapshot.agentState.completedRequests.r.status, first === 'approve' ? 'approved' : 'denied')
+        }
         assert.equal(session.id, id)
         assert.equal(calls, 2, 'restarting Core must not submit an answer')
         const stale = await submit(1, other)
-        assert.ok([404,409].includes(stale.status), `stale answer: ${stale.status}`)
+        assert.equal(stale.status, 404)
+        assert.equal(calls, 2, 'a settled decision cannot be dispatched again after restart')
         assert.deepEqual(outcomes, [first === 'approve' ? 'approved' : 'denied'])
         console.log('PASS',first,'first: concurrent conflict, lost ACK, Core reopened, one adapter resolution')
     } finally { release.resolve(); engine?.stop(); store?.close() }
