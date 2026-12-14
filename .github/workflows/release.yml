@@ -1,12 +1,12 @@
-name: Release
+name: Publish package channels after a verified release
 
 on:
-    push:
-        tags:
-            - 'v*'
+    # The only GitHub release writer is build.yml. Dispatch this against an existing
+    # stable vX.Y.Z tag, never concurrently with binary generation or Android signing.
+    workflow_dispatch:
 
 permissions:
-    contents: write
+    contents: read
     # npm Trusted Publishing (OIDC); no npm token is stored in the repo.
     id-token: write
 
@@ -31,40 +31,39 @@ jobs:
                       echo "::error::Tag $GITHUB_REF_NAME does not match cli/package.json version $VERSION"
                       exit 1
                   fi
+            - name: Require published stable assets at this exact commit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  test "$GITHUB_REF_TYPE" = tag
+                  test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+                  stable="$(gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == false')"
+                  test "$stable" = true
+                  gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/verified"
+                  cd "$RUNNER_TEMP/verified"
+                  sha256sum -c checksums.sha256
+                  version="${GITHUB_REF_NAME#v}"
+                  for platform in darwin-arm64 darwin-x64 linux-arm64 linux-x64-baseline windows-x64; do
+                      archive="berry-bot-$platform-$version.tar.gz"
+                      test -s "$archive"
+                      grep -Fqx "$(sha256sum "$archive")" checksums.sha256
+                      destination="$GITHUB_WORKSPACE/cli/dist-exe/bun-$platform"
+                      mkdir -p "$destination"
+                      name=berry-bot
+                      if [[ "$platform" == windows-* ]]; then name=berry-bot.exe; fi
+                      tar -xzOf "$archive" "$name" > "$destination/$name"
+                      chmod 755 "$destination/$name"
+                  done
+                  apk=(berry-bot-android-"$version"-*.apk)
+                  test "${#apk[@]}" = 1
+                  test -s "${apk[0]}"
+                  grep -Fqx "$(sha256sum "${apk[0]}")" checksums.sha256
             - run: bun install --frozen-lockfile
-            - run: bun run build:single-exe:all
             - name: Publish to npm
               env:
                   NPM_PUBLISH_WAIT_TIMEOUT_SECONDS: ${{ vars.NPM_PUBLISH_WAIT_TIMEOUT_SECONDS }}
               run: bun run --cwd cli publish-npm
-            - name: Package release artifacts
-              run: |
-                  cd cli/dist-exe
-                  mkdir -p ../release-artifacts
-
-                  for dir in bun-*/; do
-                      target="${dir%/}"
-                      # bun-darwin-arm64 -> berry-bot-darwin-arm64
-                      name="berry-bot-${target#bun-}"
-                      name="${name/windows/win32}"
-
-                      if [[ "$target" == *"windows"* ]]; then
-                          zip -j "../release-artifacts/${name}.zip" "$target"/berry-bot.exe
-                      else
-                          tar -czvf "../release-artifacts/${name}.tar.gz" -C "$target" berry-bot
-                      fi
-                  done
-
-                  cd ../release-artifacts
-                  sha256sum * > checksums.txt
-            - name: Create Release
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              run: |
-                  gh release create "${GITHUB_REF#refs/tags/}" \
-                      --title "Release ${GITHUB_REF#refs/tags/}" \
-                      --generate-notes \
-                      cli/release-artifacts/*
             - name: Update Homebrew formula
               continue-on-error: true
               env:

@@ -43,42 +43,32 @@ jobs:
           bun-version: 1.3.14
 
       - name: install
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: build all platforms
         run: bun run build:single-exe:all
 
-      - name: stage artifacts
-        run: |
-          set -e
-          mkdir -p "$GITHUB_WORKSPACE/stage"
-          cd cli/dist-exe
-          for d in bun-*/; do
-            plat="${d%/}"
-            short="${plat#bun-}"        # darwin-arm64, linux-x64, win32-x64, ...
-            if [ -f "${d}berry-bot" ]; then
-              cp "${d}berry-bot" "$GITHUB_WORKSPACE/stage/berry-bot-${short}"
-            fi
-            if [ -f "${d}berry-bot.exe" ]; then
-              cp "${d}berry-bot.exe" "$GITHUB_WORKSPACE/stage/berry-bot-${short}.exe"
-            fi
-          done
-          chmod +x "$GITHUB_WORKSPACE/stage"/berry-bot-* 2>/dev/null || true
-
       - name: version
         id: ver
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
           v="$(jq -r .version cli/package.json)"
-          tag="${{ inputs.tag }}"
-          if [ -z "$tag" ]; then
-            if [ "${{ github.ref_type }}" = "tag" ]; then
-              tag="${{ github.ref_name }}"
-            else
-              tag="v$v"
-            fi
-          fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for manifest in shared/package.json hub/package.json web/package.json; do
+            test "$(jq -r .version "$manifest")" = "$v"
+          done
+          tag="${DISPATCH_TAG:-v$v}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          [[ "$tag" == "v$v" ]] || { echo 'Tag must match the unified application version'; exit 1; }
           echo "v=$v" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Stage versioned archives accepted by the Agent updater
+        env:
+          VERSION: ${{ steps.ver.outputs.v }}
+        run: bash deploy/scripts/package-platforms.sh "$VERSION" cli/dist-exe web/dist stage
 
       - uses: actions/upload-artifact@v4
         with:
@@ -319,14 +309,19 @@ jobs:
           set -e
           mkdir -p stage
           cp all/dist-binaries/* all/dist-android/* stage/
-          chmod +x stage/berry-bot-* 2>/dev/null || true
+          shopt -s nullglob
+          apks=(stage/*.apk)
+          archives=(stage/*.tar.gz)
+          test "${#apks[@]}" -eq 1
+          test "${#archives[@]}" -eq 6
           cd stage
           sha256sum berry-bot-* > checksums.sha256
           ls -la
       - uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           tag_name: ${{ needs.binaries.outputs.tag }}
-          name: Berry Bot ${{ needs.binaries.outputs.tag == 'latest' && format('v{0} (latest)', needs.binaries.outputs.v) || needs.binaries.outputs.tag }}
+          name: Berry Bot ${{ needs.binaries.outputs.tag }}
           target_commitish: ${{ github.sha }}
           body: |
             **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
@@ -336,9 +331,9 @@ jobs:
             - API Contract Version: `v1`
 
             ## 产物清单
-            - `berry-bot-linux-x64-baseline` / `berry-bot-linux-arm64` — Linux Hub & Runner
-            - `berry-bot-darwin-arm64` / `berry-bot-darwin-x64` — macOS Runner & CLI
-            - `berry-bot-windows-x64.exe` — Windows CLI
+            - `berry-bot-linux-{x64-baseline,arm64}-<version>.tar.gz` — Linux Hub & Runner
+            - `berry-bot-darwin-{arm64,x64}-<version>.tar.gz` — macOS Runner & CLI
+            - `berry-bot-windows-x64-<version>.tar.gz` — Windows CLI（包含 berry-bot.exe）
             - `berry-bot-android-*.apk` — Berry Bot 原生 Android 客户端（`com.berry.bot`，Berry 密钥签名，可直接覆盖升级）
             - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
           files: |

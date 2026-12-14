@@ -61,22 +61,24 @@ export BERRY_UPLOAD_KEY_PASSWORD="$BERRY_UPLOAD_KEYSTORE_PASSWORD"
 任务末尾用 **证书摘要**（`dc202da5…`）校验签名身份，不看 subject；换密钥会让已有安装无法覆盖升级，
 见 [UPSTREAM.md](UPSTREAM.md) §5。
 
-## 手工发布（当前使用的路径）
+## 正式版：单一写入入口
+
+正式版以通过合入验收的 `main` 提交打 `vX.Y.Z` 标签，由 `.github/workflows/build.yml` 的 `release` 任务统一发布。GitHub Release 必须同时包含五个平台的版本化 tar 包、Web 包、历史签名 APK 和 `checksums.sha256`。平台文件名和 Agent OTA 契约必须一致，不能只上传裸二进制或单个 APK 就移动稳定版指针。
+
+1. 先完成上方 C1–C8 适用场景、目标提交检查和移动签名预检。缺少仓库签名配置时先恢复既有发布环境，不更换证书、不降低签名检查。独立测试预览应明确标记 `prerelease`，且不得移动 `latest`。
+2. 发布任务校验统一版本与标签、签名摘要和资源清单。`deploy/scripts/package-platforms.sh VERSION cli/dist-exe web/dist stage` 生成 OTA 包，并反解各文件逐字节比较。`checksums.sha256` 对应压缩包和 APK，**不是**解包后运行文件的摘要。
+3. 发布后下载回验；正式版本的 npm 和 Homebrew 分发是后置操作。只有 GitHub 稳定版已完成、对应版本存在且完整时，才在该 tag 上手动触发 `release.yml`。该工作流复用已经校验的二进制，不再创建第二份 Release。
 
 ```bash
-VC=$(date +%s)
-cd android && ./gradlew :app:assembleRelease -PberryVersionName=… -PberryVersionCode=$VC
-name="berry-bot-android-<versionName>-$VC.apk"
-shasum -a 256 "$name" > checksums.sha256
-gh release create "v<versionName>" "$name" checksums.sha256 --repo miuiadmin/berry-bot --target main
+TAG=vX.Y.Z
+VERIFY=$(mktemp -d)
+gh release download "$TAG" --repo miuiadmin/berry-bot --dir "$VERIFY"
+(cd "$VERIFY" && shasum -a 256 -c checksums.sha256)
+# 核对目标提交、附带的 APK 签名及实际解包版本后，在发布环境中执行：
+gh workflow run release.yml --ref "$TAG"
 ```
 
-发布后回拉一次校验：
-
-```bash
-gh release download <tag> --repo miuiadmin/berry-bot --dir /tmp/verify
-(cd /tmp/verify && shasum -a 256 -c checksums.sha256)
-```
+生产切换遵循 [部署脚本说明](../deploy/scripts/README.md)。切换前核实当前二进制与服务名；用临时 HOME 和测试数据库执行 `python3 deploy/scripts/verify-candidate.py BINARY VERSION SHA256`，其中 SHA256 为实际解包可执行文件摘要。部署后以运行进程、健康状态、逐会话验收为准。任何失败保留未决记录，核验真实回滚结果。
 
 ## 签名铁律
 
