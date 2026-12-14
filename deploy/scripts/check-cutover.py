@@ -18,8 +18,8 @@ def inspect(db, now):
                                       WHERE s.agent_state IS NOT NULL""",
             'jobs_with_heartbeat': """SELECT COUNT(*) FROM session_jobs
                                     WHERE status='running' AND heartbeat_at>=:now-120000""",
-            'recent_due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
-                                      AND created_at>=:now-120000 AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
+            'due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
+                                      AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
         }
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_creation_receipts'").fetchone():
             queries['pending_creations'] = "SELECT COUNT(*) FROM session_creation_receipts WHERE state='pending'"

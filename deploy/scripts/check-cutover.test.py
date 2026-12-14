@@ -26,6 +26,13 @@ with tempfile.TemporaryDirectory() as tmp:
     db.execute('INSERT INTO sessions VALUES(?)', ('{"requests":{}}',))
     db.commit()
     check(0)
+    # Time alone never confirms that a due message was consumed.
+    db.execute('INSERT INTO messages VALUES(?,NULL,NULL,?)', ('old', now-86400000))
+    db.commit()
+    assert check(1)['counts']['due_messages'] == 1
+    db.execute('UPDATE messages SET invoked_at=? WHERE local_id=?', (now, 'old'))
+    db.commit()
+    check(0)
     db.execute('INSERT INTO sessions VALUES(?)', ('{"requests":{"old":"PRIVATE_CONTENT"}}',))
     db.execute('INSERT INTO messages VALUES(?,NULL,NULL,?)', ('now', now))
     db.execute('INSERT INTO session_turns VALUES(NULL)')

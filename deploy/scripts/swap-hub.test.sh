@@ -89,6 +89,12 @@ case "${1:-}" in
             *) echo timestamp ;;
         esac ;;
     stop)
+        if [ "$FAULT" = auto-restarted ]; then
+            mkdir -p "$state/4243"
+            ln -f "$state/4242/exe" "$state/4243/exe"
+            echo 4243 > "$state/pid"
+            exit 1
+        fi
         [ "$FAULT" != stop ] || exit 1
         printf '0' > "$state/pid"
         if [ "$FAULT" = partial-stop ]; then exit 1; fi ;;
@@ -124,7 +130,7 @@ set -uo pipefail
 state="${FAKE_STATE:?}"
 version='"v-test-stack"'
 status=ok
-if [ "$(cat "$state/pid")" = 4242 ]; then
+if [ "$(cat "$state/pid")" = 4242 ] || [ "$FAULT" = auto-restarted ]; then
     version=null
     if [ "$FAULT" = old-health ] && [ -f "$state/restarted" ]; then status=error; fi
 else
@@ -262,6 +268,15 @@ run_swap
 status=$?
 [ "$status" -eq 5 ] && pass "exits 5 when the service does not stop" || fail "exit $status (expected 5)"
 [ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of "$FIX/asset")" ] && pass "installs nothing over a live process" || fail "installed over a running hub"
+teardown_fixture
+
+setup_fixture
+FAULT=auto-restarted
+run_swap
+status=$?
+[ "$status" -eq 5 ] && pass "supervisor replacement verified as the old binary" || fail "auto-restarted exit $status"
+[ "$(grep -c '^stop ' "$FIX/state/calls")" -eq 1 ] && pass "never stops the replacement again" || fail "issued a second stop"
+grep -qx 'databaseRollback=preserve-current-manual-snapshot-only' "$FIX/stage/RECEIPT.txt" && pass "database recovery policy in receipt" || fail "no database policy"
 teardown_fixture
 
 # ---- 5. a build that does not come up on its version --------------------------

@@ -376,11 +376,17 @@ restore_file() {
 }
 recover() {
     local failed=0
-    if [ "$phase" = stop ] && [ "$PREV_STATE" = active ] && [ "$(property MainPID)" = "$PREV_PID" ]; then
-        verify_running "$PREV_SHA" "$PREV_APP" "$PREV_VERSION"
-        return $?
+    # A failed stop may have raced a supervisor. We have not changed the installation
+    # yet, so do not stop a replacement process, even when its identity is unknown.
+    if [ "$phase" = stop ]; then
+        if ! stopped; then
+            [ "$PREV_STATE" = active ] || return 1
+            verify_running "$PREV_SHA" "$PREV_APP" "$PREV_VERSION"
+            return $?
+        fi
+    else
+        stopped || stop_service || return 1
     fi
-    stopped || stop_service || return 1
     if [ "$phase" != stop ]; then
         if [ -n "$PREV_SHA" ] && [ "$(sha256_of "$BACKUP_BIN")" != "$PREV_SHA" ]; then
             failed=1
@@ -419,7 +425,7 @@ finish_swap() {
     rm -rf "$LOCK_DIR"
     exit "$code"
 }
-printf 'tag=%s\npreviousState=%s\npreviousSha256=%s\npreviousVersion=%s\npreviousAppVersion=%s\nrollbackBinary=%s\nrollbackDropin=%s\nsettingsBackup=%s\ndatabaseBackup=%s\n' \
+printf 'tag=%s\npreviousState=%s\npreviousSha256=%s\npreviousVersion=%s\npreviousAppVersion=%s\nrollbackBinary=%s\nrollbackDropin=%s\nsettingsBackup=%s\ndatabaseBackup=%s\ndatabaseRollback=preserve-current-manual-snapshot-only\n' \
     "$TAG" "$PREV_STATE" "$PREV_SHA" "$PREV_VERSION" "$PREV_APP" "$BACKUP_BIN" "$PREV_DROPIN" "$SETTINGS_BACKUP" "$DB_BACKUP" > "$RECEIPT" || die "$EX_BACKUP" "receipt unavailable"
 [ "$(property MainPID)" = "$PREV_PID" ] && [ "$(property ActiveState)" = "$PREV_STATE" ] || die "$EX_BACKUP" "unit changed"
 check_idle
