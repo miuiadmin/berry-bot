@@ -9,15 +9,14 @@
 #
 # Every command that would touch the machine is a stub on `PATH`:
 #   systemctl — the unit, its MainPID and its state, in a file
-#   curl      — `/health`, read straight off the build-tag drop-in
+#   curl      — independent health responses selected by the running PID
+#   file      — fixtures are executable CLI scripts, not system binaries
 #   sqlite3   — the database backup (a file)
-# The asset is a real binary of this platform (`/bin/sh`), because the script
-# sniffs the file type before it installs anything.
-#
 # Run: bash deploy/scripts/swap-hub.test.sh        (exit 0 = every scenario held)
 set -uo pipefail
 
-readonly HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly HERE
 readonly SCRIPT="$HERE/swap-hub.sh"
 readonly TAG="v-test-stack"
 
@@ -33,28 +32,43 @@ sha256_of() {
 # ---- the stubs -----------------------------------------------------------------
 # One fixture directory per scenario, so a scenario cannot see another's state.
 setup_fixture() {
-    FIX="$(mktemp -d "${TMPDIR:-/tmp}/swap-hub-test.XXXXXX")"
-    mkdir -p "$FIX/bin" "$FIX/stub" "$FIX/data" "$FIX/stage" "$FIX/dropin" "$FIX/state"
+    FIX="$(mktemp -d "${TMPDIR:-/tmp}/swap-hub-test.XXXXXX")" || exit 1
+    mkdir -p "$FIX/bin" "$FIX/stub" "$FIX/data" "$FIX/stage" "$FIX/dropin" "$FIX/state/4242" "$FIX/state/99001" || exit 1
     : > "$FIX/state/calls"
-    printf '0' > "$FIX/state/pid"
-
-    # The binary that is running now: a file of its own, so "installed the asset" and "put the previous one back" are
-    # different hashes and a scenario cannot pass by accident.
-    printf '#!/bin/sh\n# the build that is live now\nexit 0\n' > "$FIX/bin/berry-bot"
-    chmod +x "$FIX/bin/berry-bot"
+    printf '4242' > "$FIX/state/pid"
+    printf '%s\n' '#!/bin/sh' 'echo "berry-bot version: 0.1.0 (api v1)"' > "$FIX/bin/berry-bot"
+    cat > "$FIX/asset" <<'CLI'
+#!/bin/sh
+version=0.2.0
+case "$FAULT:$0" in
+    cli:*|running-version:*/exe) version=0.2.1 ;;
+esac
+echo "berry-bot version: $version (api v1)"
+CLI
+    chmod +x "$FIX/bin/berry-bot" "$FIX/asset"
+    ln "$FIX/bin/berry-bot" "$FIX/state/4242/exe" || exit 1
     printf '{"cliApiToken":"kept-me","corsOrigins":["https://example.test"]}\n' > "$FIX/data/settings.json"
-
-    # A scenario sets these before it calls `run_swap`; a prefix assignment on a function call is not scoped in bash,
-    # and one scenario's stub behaviour leaking into the next is how a suite says "ok" about the wrong thing.
-    FAKE_STOP_FAILS=0
-    FAKE_START_FAILS=0
-    FAKE_HEALTH_IGNORE_DROPIN=0
-    FAKE_HEALTH_VERSION=""
-    SHA=""
-    EXTRA_ARGS=""
-    # The stubs read these: a plain assignment is not a child's environment.
-    export FAKE_STOP_FAILS FAKE_START_FAILS FAKE_HEALTH_IGNORE_DROPIN FAKE_HEALTH_VERSION
-
+    cp "$FIX/data/settings.json" "$FIX/state/initial"
+    SHA="" EXTRA_ARGS="" FAULT=""
+    export FAULT
+    cat > "$FIX/stub/file" <<'STUB'
+#!/bin/sh
+echo 'ELF executable'
+STUB
+    cat > "$FIX/stub/install" <<'STUB'
+#!/bin/sh
+[ "$FAULT" != install ] || exit 1
+if [ "$FAULT" = interrupt ]; then kill -TERM "$PPID"; exit 1; fi
+cp "$3" "$4" || exit 1
+if [ "$FAULT" = hash ]; then echo bad >> "$4"; fi
+STUB
+    cat > "$FIX/stub/mv" <<'STUB'
+#!/bin/sh
+case "$FAULT:$2" in
+    rename:*/berry-bot.new|backup:*/berry-bot.bak.*|restore:*/berry-bot.restore.*) exit 1 ;;
+esac
+exec /bin/mv "$@"
+STUB
     cat > "$FIX/stub/systemctl" <<'STUB'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -68,18 +82,37 @@ case "${1:-}" in
             -p*) prop="${2#-p}" ;;
             *) prop="MainPID" ;;
         esac
-        if [ "$prop" = "MainPID" ]; then cat "$state/pid"; else printf 'Fri 2026-12-11 09:42:24 CST\n'; fi
-        ;;
+        case "$prop" in
+            MainPID) cat "$state/pid" ;;
+            ActiveState) if [ "$(cat "$state/pid")" = 0 ]; then echo inactive; else echo active; fi ;;
+            *) echo timestamp ;;
+        esac ;;
     stop)
-        # A stop that does not take keeps the pid: the script must give up rather than install over a live process.
-        [ "${FAKE_STOP_FAILS:-0}" = "1" ] || printf '0' > "$state/pid"
-        ;;
+        [ "$FAULT" != stop ] || exit 1
+        printf '0' > "$state/pid"
+        if [ "$FAULT" = partial-stop ]; then exit 1; fi ;;
     start)
-        [ "${FAKE_START_FAILS:-0}" = "1" ] && exit 1
-        printf '%s' "${FAKE_NEW_PID:-99001}" > "$state/pid"
-        ;;
-    reset-failed|daemon-reload) ;;
-    *) : ;;
+        bin="$state/../bin/berry-bot"
+        if cmp -s "$bin" "$state/../asset"; then
+            echo '{}' > "$state/../data/settings.json"
+            case "$FAULT" in
+                start|restart|old-health|restore) exit 1 ;;
+                pid) exit 0 ;;
+                runtime-hash) echo '# changed' >> "$bin" ;;
+                wrong-exe) bin="$state/4242/exe" ;;
+            esac
+            pid=99001
+        else
+            [ "$FAULT" != restart ] || exit 1
+            pid=4242
+            touch "$state/restarted"
+        fi
+        [ "$bin" -ef "$state/$pid/exe" ] || ln -f "$bin" "$state/$pid/exe" || exit 1
+        echo "$pid" > "$state/pid" ;;
+    daemon-reload)
+        if [ "$FAULT" = reload ] && [ ! -f "$state/reloaded" ]; then touch "$state/reloaded"; exit 1; fi ;;
+    reset-failed) ;;
+    *) exit 1 ;;
 esac
 exit 0
 STUB
@@ -87,26 +120,21 @@ STUB
     cat > "$FIX/stub/curl" <<'STUB'
 #!/usr/bin/env bash
 set -uo pipefail
-# -o <file> <url>: a download. Otherwise: /health, which reports whatever build tag is installed.
-out=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -o) out="${2:?}"; shift 2 ;;
-        -*) shift ;;
-        *) break ;;
+state="${FAKE_STATE:?}"
+version='"v-test-stack"'
+status=ok
+if [ "$(cat "$state/pid")" = 4242 ]; then
+    version=null
+    if [ "$FAULT" = old-health ] && [ -f "$state/restarted" ]; then status=error; fi
+else
+    case "$FAULT" in
+        pid-race) echo 99002 > "$state/pid" ;;
+        health-tag) version='"v-other"' ;;
+        health-status) status=error ;;
+        invalid-json) echo '{"status":"ok","version":"v-test-stack"'; exit 0 ;;
     esac
-done
-if [ -n "$out" ]; then
-    cp "${FAKE_CURL_SOURCE:?}" "$out"
-    exit 0
 fi
-version="${FAKE_HEALTH_VERSION:-}"
-if [ -z "$version" ] && [ "${FAKE_HEALTH_IGNORE_DROPIN:-0}" != "1" ]; then
-    dropin="${FAKE_DROPIN_DIR:?}/20-build-tag.conf"
-    [ -f "$dropin" ] && version="$(sed -n 's/.*BERRY_BUILD_TAG=//p' "$dropin" | tail -1)"
-fi
-[ -n "$version" ] || version="none"
-printf '{"status":"ok","protocolVersion":1,"version":"%s","capabilities":{}}\n' "$version"
+printf '{"status":"%s", "version":%s}\n' "$status" "$version"
 STUB
 
     cat > "$FIX/stub/sqlite3" <<'STUB'
@@ -116,7 +144,7 @@ printf 'backed up\n' > "${FAKE_DB_BACKUP_LOG:-/dev/null}"
 exit 0
 STUB
 
-    chmod +x "$FIX/stub/"*
+    chmod +x "$FIX/stub/"* || exit 1
 }
 
 teardown_fixture() {
@@ -125,21 +153,23 @@ teardown_fixture() {
 
 # Run the swap script against the fixture. Everything it would touch is under $FIX.
 run_swap() {
+    [ -x "$FIX/stub/systemctl" ] && [ -x "$FIX/stub/curl" ] || exit 1
     PATH="$FIX/stub:$PATH" \
     FAKE_STATE="$FIX/state" \
-    FAKE_DROPIN_DIR="$FIX/dropin" \
+    DB_PATH="$FIX/data/berry.db" BERRY_HOME="$FIX/data" \
+    SWAP_PROC_ROOT="$FIX/state" SWAP_HEALTH_TIMEOUT_S=0 SWAP_STOP_TIMEOUT_S=0 \
     FAKE_DB_BACKUP_LOG="$FIX/state/db-backup" \
     SWAP_LOCK_DIR="$FIX/state/swap.lock.d" \
     SWAP_DROPIN_DIR="$FIX/dropin" \
     bash "$SCRIPT" \
         --tag "$TAG" \
-        --asset "${ASSET:-/bin/sh}" \
-        --sha256 "${SHA:-$(sha256_of /bin/sh)}" \
+        --asset "$FIX/asset" --expect-app-version 0.2.0 \
+        --sha256 "${SHA:-$(sha256_of "$FIX/asset")}" \
         --bin "$FIX/bin/berry-bot" \
         --service berry-hub \
         --data-dir "$FIX/data" \
         --stage-dir "$FIX/stage" \
-        --health-url "http://127.0.0.1:3006/health" \
+        --health-url "http://fixture.invalid/health" \
         ${EXTRA_ARGS:-} \
         >"$FIX/state/stdout" 2>"$FIX/state/stderr"
 }
@@ -153,7 +183,7 @@ setup_fixture
 run_swap
 status=$?
 [ "$status" -eq 0 ] && pass "exits 0 on a build that comes up" || { fail "exit $status (expected 0)"; cat "$FIX/state/stderr"; }
-[ "$(sha256_of "$FIX/bin/berry-bot")" = "$(sha256_of /bin/sh)" ] && pass "installs the asset" || fail "the asset is not what is at --bin"
+[ "$(sha256_of "$FIX/bin/berry-bot")" = "$(sha256_of "$FIX/asset")" ] && pass "installs the asset" || fail "the asset is not what is at --bin"
 grep -q "^Environment=BERRY_BUILD_TAG=$TAG$" "$FIX/dropin/20-build-tag.conf" 2>/dev/null \
     && pass "writes the build-tag drop-in" || fail "the drop-in does not carry the tag"
 grep -q "^tag=$TAG$" "$FIX/stage/RECEIPT.txt" 2>/dev/null && pass "leaves a receipt" || fail "no receipt"
@@ -170,7 +200,7 @@ run_swap
 status=$?
 [ "$status" -eq 3 ] && pass "exits 3 on a sha256 mismatch" || fail "exit $status (expected 3)"
 stopped && fail "stopped the service for an asset it had not verified" || pass "does not stop the service"
-[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing" || fail "installed an unverified asset"
+[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of "$FIX/asset")" ] && pass "installs nothing" || fail "installed an unverified asset"
 teardown_fixture
 
 # ---- 3. settings.json that does not parse --------------------------------------
@@ -185,18 +215,17 @@ teardown_fixture
 # ---- 4. a service that does not stop -------------------------------------------
 setup_fixture
 printf '4242' > "$FIX/state/pid"
-FAKE_STOP_FAILS=1
+FAULT=stop
 run_swap
 status=$?
 [ "$status" -eq 5 ] && pass "exits 5 when the service does not stop" || fail "exit $status (expected 5)"
-[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing over a live process" || fail "installed over a running hub"
+[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of "$FIX/asset")" ] && pass "installs nothing over a live process" || fail "installed over a running hub"
 teardown_fixture
 
 # ---- 5. a build that does not come up on its version --------------------------
 setup_fixture
 previous_sha="$(sha256_of "$FIX/bin/berry-bot")"
-FAKE_HEALTH_IGNORE_DROPIN=1
-FAKE_HEALTH_VERSION="v-old-stack"
+FAULT=health-tag
 run_swap
 status=$?
 [ "$status" -eq 6 ] && pass "exits 6 when /health reports another build" || fail "exit $status (expected 6)"
@@ -243,6 +272,44 @@ if bash "$SCRIPT" --tag v-x >/dev/null 2>&1; then
 else
     pass "refuses a swap with no --sha256"
 fi
+
+# A matching health label must not mask the wrong process, bytes or CLI version.
+for scenario in cli backup partial-stop reload install interrupt rename hash start pid pid-race wrong-exe runtime-hash running-version health-status invalid-json restart old-health restore inactive absent; do
+    setup_fixture
+    FAULT="$scenario"
+    previous_sha="$(sha256_of "$FIX/bin/berry-bot")"
+    printf '[Service]\nEnvironment=KEEP=old\n' > "$FIX/dropin/20-build-tag.conf"
+    cp "$FIX/dropin/20-build-tag.conf" "$FIX/state/original.conf"
+    expected=6 result=rolled-back pid=4242
+    case "$scenario" in
+        cli) expected=3 ;;
+        backup) expected=4 ;;
+        partial-stop) expected=5 result=stop-failed ;;
+        restart|restore|old-health) expected=8 result=rollback-failed ;;
+        inactive|absent)
+            pid=0 FAULT=health-status
+            echo 0 > "$FIX/state/pid"
+            if [ "$scenario" = absent ]; then rm "$FIX/bin/berry-bot" "$FIX/data/settings.json"; fi ;;
+    esac
+    run_swap
+    status=$?
+    receipt="$FIX/stage/RECEIPT.txt"
+    check_case() {
+        [ "$status" = "$expected" ] && [ ! -d "$FIX/state/swap.lock.d" ] || return 1
+        if [ "$expected" -lt 5 ]; then ! stopped || return 1
+        else grep -qx "result=$result" "$receipt" || return 1; fi
+        if [ "$expected" = 8 ]; then ! grep -qx 'result=rolled-back' "$receipt"; return $?; fi
+        cmp -s "$FIX/dropin/20-build-tag.conf" "$FIX/state/original.conf" && [ "$(cat "$FIX/state/pid")" = "$pid" ] || return 1
+        if [ "$scenario" = absent ]; then
+            [ ! -e "$FIX/bin/berry-bot" ] && [ ! -e "$FIX/data/settings.json" ]
+        else
+            cmp -s "$FIX/data/settings.json" "$FIX/state/initial" && [ "$(sha256_of "$FIX/bin/berry-bot")" = "$previous_sha" ]
+        fi
+    }
+    if check_case; then pass "$scenario: exit $expected and state verified"
+    else fail "$scenario: exit $status, expected $expected and matching state"; cat "$FIX/state/stderr"; fi
+    teardown_fixture
+done
 
 if [ "$failures" -ne 0 ]; then
     printf '\n%d scenario(s) failed\n' "$failures" >&2
