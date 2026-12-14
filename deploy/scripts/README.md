@@ -23,6 +23,10 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 
 批量重启不给 `--dry-run` 时脚本**直接拒跑**（退出 2，一个请求都不发）；它唯一会写的操作是 `--restart-session <id>` 那一个会话。
 
+## 生产空闲检查
+
+生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前和准备停机前各检查一次；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /path/to/hapi.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、近期待投递、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装须显式传 `--service hapi-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
+
 ## 一次换装
 
 ```bash

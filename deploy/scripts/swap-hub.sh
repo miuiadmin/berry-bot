@@ -47,6 +47,7 @@ PROC_ROOT="${SWAP_PROC_ROOT:-/proc}"
 KEEP=6
 DRY_RUN=0
 SKIP_DB_BACKUP=0
+REQUIRE_IDLE=0
 STOP_TIMEOUT_S=${SWAP_STOP_TIMEOUT_S:-45}
 HEALTH_TIMEOUT_S=${SWAP_HEALTH_TIMEOUT_S:-60}
 
@@ -82,6 +83,7 @@ swap-hub.sh — replace a running berry-bot hub with a build from a release asse
   --expect-version VER  The `version` /health must report. Default: --tag
   --expect-app-version V Required CLI version for non-semver tags; otherwise defaults to TAG without v.
   --keep N              How many .bak.pre-*-prev binaries to keep. Default: 6
+  --require-idle        Require quiet Core snapshots before backup and before stop.
   --skip-db-backup      Do not copy berry.db (it is backed up by default).
   --dry-run             Do everything that does not touch the installation, then
                         say what would happen. The service is not stopped.
@@ -107,6 +109,7 @@ while [ $# -gt 0 ]; do
         --expect-version) EXPECT_VERSION="${2:?--expect-version needs a value}"; shift 2 ;;
         --expect-app-version) EXPECT_APP="${2:?missing app version}"; shift 2 ;;
         --keep) KEEP="${2:?--keep needs a value}"; shift 2 ;;
+        --require-idle) REQUIRE_IDLE=1; shift ;;
         --skip-db-backup) SKIP_DB_BACKUP=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help) usage; exit "$EX_OK" ;;
@@ -275,6 +278,14 @@ PLAN
     exit "$EX_OK"
 fi
 
+check_idle() {
+    if [ "$REQUIRE_IDLE" = 1 ]; then
+        python3 "$(dirname "$(realpath "$0")")/check-cutover.py" "$DB" ||
+            die "$EX_BACKUP" "busy or unavailable Core snapshot; leaving service running"
+    fi
+}
+check_idle
+
 # ---- 5. backups: the only copy of settings.json is here -----------------------
 if [ -f "$SETTINGS" ]; then
     SETTINGS_BACKUP="${SETTINGS}.bak.pre-${TAG}-${STAMP}"
@@ -411,6 +422,7 @@ finish_swap() {
 printf 'tag=%s\npreviousState=%s\npreviousSha256=%s\npreviousVersion=%s\npreviousAppVersion=%s\nrollbackBinary=%s\nrollbackDropin=%s\nsettingsBackup=%s\ndatabaseBackup=%s\n' \
     "$TAG" "$PREV_STATE" "$PREV_SHA" "$PREV_VERSION" "$PREV_APP" "$BACKUP_BIN" "$PREV_DROPIN" "$SETTINGS_BACKUP" "$DB_BACKUP" > "$RECEIPT" || die "$EX_BACKUP" "receipt unavailable"
 [ "$(property MainPID)" = "$PREV_PID" ] && [ "$(property ActiveState)" = "$PREV_STATE" ] || die "$EX_BACKUP" "unit changed"
+check_idle
 phase=stop
 trap finish_swap EXIT
 trap 'exit 1' INT TERM HUP

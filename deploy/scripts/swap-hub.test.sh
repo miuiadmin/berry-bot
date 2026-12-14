@@ -213,6 +213,14 @@ status=$?
 stopped && fail "stopped before a usable backup" || pass "preserves service when backup check fails"
 teardown_fixture
 
+setup_fixture
+EXTRA_ARGS=--require-idle
+run_swap
+status=$?
+[ "$status" -eq 4 ] && pass "idle preflight fails closed for unknown database" || fail "idle guard returned $status"
+stopped && fail "idle preflight stopped the service" || pass "no stop on unreadable cutover state"
+teardown_fixture
+
 # ---- 2. a build that is not the one on the checksums ---------------------------
 setup_fixture
 SHA="0000000000000000000000000000000000000000000000000000000000000000"
