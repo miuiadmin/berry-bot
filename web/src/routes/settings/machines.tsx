@@ -1,3 +1,4 @@
+import { MachineRecoveryStatusSchema, type MachineRecoveryItem, type MachineRecoveryStatus } from '@berry/protocol/apiTypes'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -44,21 +45,8 @@ function ModelConfigBadge(props: { status: AgentModelConfigMachineStatus }) {
 // the false success RFC 002 §5 forbids. Authorization is the hub's to enforce per namespace: this
 // page asks only for machines its own `/api/machines` answer already scoped to the reader.
 
-export type MachineRecoveryStatus =
-    | 'pending' | 'executing' | 'verifying' | 'recovered' | 'waiting' | 'uncertain' | 'attention' | 'cancelled'
-
-const MACHINE_RECOVERY_STATUSES: ReadonlySet<MachineRecoveryStatus> = new Set<MachineRecoveryStatus>([
-    'pending', 'executing', 'verifying', 'recovered', 'waiting', 'uncertain', 'attention', 'cancelled',
-])
-
-export type MachineRecoveryItem = {
-    sessionId: string
-    status: MachineRecoveryStatus
-    reason: string
-    attempts: number
-    nextCheckAt: number | null
-    updatedAt: number
-}
+export type { MachineRecoveryItem, MachineRecoveryStatus }
+const MACHINE_RECOVERY_STATUSES: ReadonlySet<MachineRecoveryStatus> = new Set(MachineRecoveryStatusSchema.options)
 
 /** Review first, then waiting, then the work in hand; the settled kinds last (RFC 002 §2). */
 const RECOVERY_DISPLAY_ORDER: Record<MachineRecoveryStatus, number> = {
@@ -89,11 +77,11 @@ export function parseMachineRecoveryItems(payload: unknown): MachineRecoveryItem
         if (item === null || typeof item !== 'object') continue
         const row = item as Record<string, unknown>
         if (typeof row.sessionId !== 'string' || !row.sessionId) continue
-        if (!isMachineRecoveryStatus(row.status)) continue
+        if (typeof row.status !== 'string' || !row.status) continue
         if (typeof row.reason !== 'string') continue
         parsed.push({
             sessionId: row.sessionId,
-            status: row.status,
+            status: isMachineRecoveryStatus(row.status) ? row.status : 'attention',
             reason: row.reason,
             attempts: typeof row.attempts === 'number' && Number.isFinite(row.attempts)
                 ? Math.max(0, Math.trunc(row.attempts))

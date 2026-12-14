@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { openWithPatience } from './databaseOpen'
 
-export type RecoveryStatus = 'pending' | 'executing' | 'verifying' | 'recovered' | 'waiting' | 'uncertain' | 'attention' | 'cancelled'
+export type RecoveryStatus = import('@berry/protocol/apiTypes').MachineRecoveryStatus
 export type RecoveryCause = 'startup' | 'disconnect' | 'interrupted_restart' | 'upgrade' | 'runner_restart' | 'reconnect'
 export type RecoveryItem = {
     planId: string

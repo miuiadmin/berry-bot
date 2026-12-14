@@ -488,7 +488,7 @@ describe('the machine recovery report (RFC 002)', () => {
 })
 
 describe('reading the hub’s recovery items', () => {
-    it('drops rows it cannot make out, keeping the ones it can', () => {
+    it('keeps unsupported statuses visible for review and drops unidentifiable rows', () => {
         const items = parseMachineRecoveryItems({
             items: [
                 { sessionId: 'ok', status: 'waiting', reason: 'device_offline', attempts: 'not-a-number', nextCheckAt: null, updatedAt: 1 },
@@ -497,7 +497,9 @@ describe('reading the hub’s recovery items', () => {
                 'not-an-object',
             ],
         })
-        expect(items.map((item) => item.sessionId)).toEqual(['ok'])
+        expect(items.map((item) => item.sessionId)).toEqual(['ok', 'bad-status'])
+        expect(items[1].status).toBe('attention')
+        expect(summarizeMachineRecovery(items).review).toBe(1)
         expect(items[0].attempts).toBe(0)
         expect(parseMachineRecoveryItems(null)).toEqual([])
         expect(parseMachineRecoveryItems({ items: 'no' })).toEqual([])

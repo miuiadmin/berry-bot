@@ -1,3 +1,4 @@
+import type { MachineRecoveryResponse } from '@berry/protocol/apiTypes'
 import type { AgentDirectory, AgentProfile } from '@berry/protocol/agentDirectory'
 import { HUB_CLOCK_HEADER, HubClock, parseHubClockHeader } from '@/lib/hubClock'
 import { getConfiguredEndpointPool, isTransportFailureStatus, type EndpointPool } from '@/lib/endpointPool'
@@ -3923,16 +3924,7 @@ export class ApiClient {
     async getMachineRecovery(
         machineId: string,
         options?: { signal?: AbortSignal }
-    ): Promise<{
-        items: Array<{
-            sessionId: string
-            status: 'pending' | 'executing' | 'verifying' | 'recovered' | 'waiting' | 'uncertain' | 'attention' | 'cancelled'
-            reason: string
-            attempts: number
-            nextCheckAt: number | null
-            updatedAt: number
-        }>
-    }> {
+    ): Promise<MachineRecoveryResponse> {
         return await this.request(
             `/api/machines/${encodeURIComponent(machineId)}/recovery`,
             { signal: options?.signal, cache: 'no-store' }
