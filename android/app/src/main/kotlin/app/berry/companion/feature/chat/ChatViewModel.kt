@@ -4271,18 +4271,34 @@ class ChatViewModel internal constructor(
             receiptObserver?.cancel()
             receiptObserver = if (sendOutbox == null) null else scope.launch(workerContext) {
                 coldRecovery.join()
-                var initial = true
-                lifecycleForeground.collectLatest { active ->
-                    val resumed = !initial
-                    initial = false
-                    if (!active) return@collectLatest
-                    if (resumed) receiptSignals.trySend(Unit)
-                    while (isActive) {
-                        receiptSignals.receive()
-                        // Foreground and SSE reconnect often describe the same outage.
-                        delay(300)
-                        receiptSignals.tryReceive()
-                        checkPendingReceipts(store)
+                kotlinx.coroutines.coroutineScope {
+                    // A pending receipt may outlive the original HTTP request without any
+                    // lifecycle change. Bound the retries to one ladder per pending set;
+                    // foreground loss or settlement cancels its remaining delays.
+                    launch {
+                        combine(lifecycleForeground, pendingReceipts) { active, ids ->
+                            if (active) ids else emptySet()
+                        }.distinctUntilChanged().collectLatest { ids ->
+                            if (ids.isEmpty()) return@collectLatest
+                            for (pause in listOf(1_000L, 5_000L, 20_000L)) {
+                                delay(pause)
+                                receiptSignals.trySend(Unit)
+                            }
+                        }
+                    }
+                    var initial = true
+                    lifecycleForeground.collectLatest { active ->
+                        val resumed = !initial
+                        initial = false
+                        if (!active) return@collectLatest
+                        if (resumed) receiptSignals.trySend(Unit)
+                        while (isActive) {
+                            receiptSignals.receive()
+                            // Coalesce nearby taps, foreground and connection callbacks.
+                            delay(300)
+                            receiptSignals.tryReceive()
+                            checkPendingReceipts(store)
+                        }
                     }
                 }
             }
@@ -4344,7 +4360,8 @@ class ChatViewModel internal constructor(
                             router.route(subscriptionKey, event)
                         }
                         if (event is EngineEvent.Handshake) {
-                            if (hadHandshake) receiptSignals.trySend(Unit)
+                            // A chat opened offline has no earlier handshake to reconnect to.
+                            if (sendOutbox != null) receiptSignals.trySend(Unit)
                             hadHandshake = true
                         }
                     }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -452,6 +453,58 @@ class ChatViewModelOutboxTest {
         h.viewModel.start()
         outbox.version.first { outbox.list(SESSION_ID).isEmpty() }
         assertTrue(api.sentIds().isEmpty() && api.queuedStateAsks.value.isEmpty())
+        h.close()
+    }
+
+    @Test fun `late receipt settles while chat remains open without tapping or reconnecting`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        val h = harness(api, box)
+        h.viewModel.start()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val reads = MutableStateFlow(0)
+        api.recovery = { sid, key ->
+            reads.value++
+            if (reads.value == 1) throw java.io.IOException("offline")
+            app.berry.protocol.wire.SessionCommandReceipt(
+                kotlinx.serialization.json.JsonPrimitive(1), sid, key, "send", "completed",
+                kotlinx.serialization.json.JsonObject(mapOf("ok" to kotlinx.serialization.json.JsonPrimitive(true))),
+            )
+        }
+        box.remember(input("late", "preserved"))
+        box.markAttempted(SESSION_ID, "late", command = true)
+        box.markFailed(SESSION_ID, "late", "")
+        box.version.first { box.list(SESSION_ID).isEmpty() }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, reads.value)
+        assertTrue(api.sentIds().isEmpty())
+        h.close()
+    }
+
+    @Test fun `receipt reads stop at a bound and pause in background`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        val h = harness(api, box)
+        h.viewModel.start()
+        advanceTimeBy(2_000)
+        runCurrent()
+        var reads = 0
+        api.recovery = { _, _ -> reads++; null }
+        box.remember(input("pending", "kept"))
+        box.markAttempted(SESSION_ID, "pending", command = true)
+        box.markFailed(SESSION_ID, "pending", "")
+        h.viewModel.pendingReceipts.first { "pending" in it }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(3, reads)
+        h.lifecycleForeground.value = false
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(3, reads)
+        assertEquals("kept", box.list(SESSION_ID).single().input.text)
+        assertTrue(api.sentIds().isEmpty())
         h.close()
     }
 
