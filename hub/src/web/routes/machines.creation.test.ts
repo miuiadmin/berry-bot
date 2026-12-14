@@ -9,13 +9,13 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createMachinesRoutes } from './machines'
 
-function fixture(store: Store, launch: (id: string) => Promise<unknown>) {
+function fixture(store: Store, launch: (id: string) => Promise<unknown>, unavailable = false) {
     const app = new Hono<WebAppEnv>()
     const engine = {
         getMachine: () => ({ namespace: 'dev', metadata: { capabilities: [MACHINE_CAPABILITIES.AgentAvailability] } }),
         spawnSession: (...args: unknown[]) => launch((args.at(-1) as { reservedSessionId: string }).reservedSessionId),
         resolveSessionAccess: (sessionId: string) => ({ ok: true, sessionId }),
-        listRecoveryItems: () => [{ sessionId: 's', status: 'waiting', reason: 'device_offline', actionId: 'private' }]
+        listRecoveryItems: () => unavailable ? null : [{ sessionId: 's', status: 'waiting', reason: 'device_offline', actionId: 'private' }]
     } as unknown as SyncEngine
     app.use('*', async (c, next) => {
         c.set('namespace', c.req.header('ns') ?? 'dev')
@@ -122,5 +122,16 @@ test('a successful RPC with an unadopted session cannot accept the initial draft
         })
         expect((await req.post()).status).toBe(409)
         expect((await req.get()).status).toBe(409)
+    } finally { store.close() }
+})
+
+test('unreadable recovery report is not an empty successful inventory', async () => {
+    const store = new Store(':memory:')
+    try {
+        const r = await fixture(store, async () => undefined, true).recovery('dev')
+        expect(r.status).toBe(503)
+        expect(r.headers.get('Retry-After')).toBe('3')
+        expect(r.headers.get('Cache-Control')).toBe('no-store')
+        expect(await r.json()).toMatchObject({ code: 'recovery_unavailable' })
     } finally { store.close() }
 })

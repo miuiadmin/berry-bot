@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Machine, Session } from '@berry/protocol/types'
@@ -149,7 +150,7 @@ describe('recovery coordinator', () => {
             f.coordinator.cancel('s', 'stopped')
             f.coordinator.heartbeat(f.machine, ['s'], true)
             f.coordinator.registered('ns', 'm')
-            expect(f.coordinator.list('ns')).toEqual([])
+            expect(f.coordinator.list('ns')).toBeNull()
             // A fence that cannot be read counts as fenced: a stop outranks an automatic recycle.
             expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
             // The rounds the signals scheduled settle into the backoff circuit.
@@ -285,5 +286,49 @@ it('promotes the last active heartbeat into a durable recovery plan without asse
             expect(restarted.list('n')).toEqual(items)
             expect(restarted.list('other')).toEqual([])
         } finally { restarted.close() }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+it('retains manual intent during a transient SQLite write failure and persists it before checking recovery', async () => {
+    const f = fixture()
+    const stop = spyOn(f.store, 'stop').mockImplementation(() => { throw new Error('busy') })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+        f.coordinator.record([f.session], 'disconnect')
+        f.coordinator.cancel('s', 'stopped')
+        expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
+        expect(f.coordinator.list('ns', 'm')).toBeNull()
+        expect(f.coordinator.list('elsewhere', 'm')).toEqual([])
+        stop.mockRestore()
+        await f.coordinator.tick()
+        expect(f.probes()).toBe(0)
+        expect(f.store.stopVersion('ns', 's')).toBeGreaterThan(0)
+        expect(f.item()).toMatchObject({ status: 'cancelled', reason: 'stopped' })
+    } finally { stop.mockRestore(); warn.mockRestore(); f.coordinator.stop(); f.store.close() }
+})
+
+it('restores a manual stop after Core exits under a real competing SQLite writer', () => {
+    const dir = mkdtempSync(join(import.meta.dir, '.recovery-test-'))
+    const path = join(dir, 'fixture.db')
+    const target = { namespace: 'n', machineId: 'm', sessionId: 's', identity: 'hash', originalRun: null, blocker: null, runnerStartedAt: 1 }
+    try {
+        const initial = new RecoveryStore(path)
+        initial.checkpoint(target)
+        initial.record([target], 'disconnect', 1)
+        const lock = new Database(path)
+        lock.exec('BEGIN IMMEDIATE')
+        try {
+            expect(() => initial.stop(target, 'stopped', 2)).toThrow()
+            initial.close()
+        } finally { lock.exec('ROLLBACK'); lock.close() }
+        const after = new RecoveryStore(path)
+        try {
+            after.restoreCheckpoints(3)
+            expect(after.list('n')[0]).toMatchObject({ status: 'cancelled', reason: 'stopped' })
+            expect(after.due(10_000)).toHaveLength(0)
+            after.reopen('n', 's', after.stopVersion('n','s')!)
+            after.restoreCheckpoints(4)
+            expect(after.stopVersion('n', 's')).toBeUndefined()
+        } finally { after.close() }
     } finally { rmSync(dir, { recursive: true, force: true }) }
 })

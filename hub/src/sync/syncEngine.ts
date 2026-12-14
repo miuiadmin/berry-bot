@@ -641,7 +641,7 @@ function ownsDurableDelivery(flavor: string | null | undefined): boolean {
 export class SyncEngine {
     private readonly recovery: RecoveryCoordinator
 
-    listRecoveryItems(namespace: string, machineId?: string): RecoveryItem[] {
+    listRecoveryItems(namespace: string, machineId?: string): RecoveryItem[] | null {
         return this.recovery.list(namespace, machineId)
     }
 
@@ -1186,6 +1186,8 @@ export class SyncEngine {
                 return result.type === 'success' && result.sessionId === row.sessionId
             }
         })
+        // Apply deferred stop intents before any automatic wakes and reconciliation.
+        this.recovery.restore()
         this.sessionCache.closeTurnsLeftOpen()
         this.reloadAll()
         // Hub start: prompts a task cancelled without a CLI's confirmation are
@@ -1204,7 +1206,6 @@ export class SyncEngine {
         // Hub start: sessions a previous process was restarting when it went — see `resumeInterruptedRestarts` (it
         // never throws: a stale mark must not keep the hub from starting).
         void this.resumeInterruptedRestarts()
-        this.recovery.restore()
         this.recovery.record(this.sessionCache.getSessions().filter(s => s.active), 'startup')
         this.recovery.start()
     }
@@ -10966,7 +10967,9 @@ export class SyncEngine {
         // An automatic path refuses before it joins or starts a tail: a refusal must not be
         // joined by a person's own resume, and a person's resume in flight must not be joined
         // into an automatic one's answer.
-        if (opts?.origin === 'automatic' && this.recovery?.stopFenced(namespace, sessionId)) {
+        const initialFence = opts?.origin === 'automatic' ? this.recovery?.stopFenceVersion(namespace, sessionId) : undefined
+        if (initialFence === -1) return { type: 'error', message: 'Recovery state temporarily unavailable', code: 'resume_unavailable' }
+        if (initialFence !== undefined) {
             return { type: 'error', message: 'The session was stopped by its owner; it is opened again only by hand', code: 'user_stopped' }
         }
         const isPty = this.isPtySession(sessionId, namespace)
@@ -10983,6 +10986,7 @@ export class SyncEngine {
             try {
                 const stopVersion = this.recovery?.stopFenceVersion(namespace, sessionId)
                 // Before the work itself, not only before the queue: a stop may have landed since the caller asked.
+                if (stopVersion === -1) return { type: 'error', message: 'Recovery state temporarily unavailable', code: 'resume_unavailable' }
                 if (opts?.origin === 'automatic' && stopVersion !== undefined) {
                     return { type: 'error', message: 'The session was stopped by its owner; it is opened again only by hand', code: 'user_stopped' }
                 }

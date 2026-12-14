@@ -1,5 +1,7 @@
 import { Database } from 'bun:sqlite'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { openWithPatience } from './databaseOpen'
 
@@ -40,7 +42,10 @@ const AUTO_PRUNE_EVERY = 64
 export class RecoveryStore {
     private readonly db: Database
 
+    private readonly stopDir: string | null
+
     constructor(path: string) {
+        this.stopDir = path === ':memory:' || !path ? null : `${path}.recovery-stops`
         // The hub may be starting while a maintenance job still holds the file.
         // A start that dies here would take the whole hub down for a side table,
         // so the open waits for the lock the way the main store does — briefly:
@@ -95,6 +100,7 @@ export class RecoveryStore {
     }
 
     restoreCheckpoints(now: number): void {
+        this.replayStops()
         this.db.transaction(() => {
             const rows = this.db.query<RecoveryTarget, []>('SELECT * FROM recovery_active').all()
             this.record(rows, 'startup', now)
@@ -185,11 +191,46 @@ export class RecoveryStore {
             (SELECT 1 FROM recovery_item WHERE planId=? AND nextCheckAt IS NOT NULL)`, [planId, planId])
     }
 
+    // A separate, write-only-on-failure journal is necessary: a second SQLite connection
+    // to the same file cannot durably record an intent while the first has the write lock.
+    private stopPath(target: RecoveryTarget): string | null {
+        if (!this.stopDir) return null
+        const id = createHash('sha256').update(JSON.stringify([target.namespace, target.sessionId])).digest('hex')
+        return join(this.stopDir, `${id}.json`)
+    }
+
+    private replayStops(): void {
+        if (!this.stopDir || !existsSync(this.stopDir)) return
+        for (const file of readdirSync(this.stopDir)) {
+            if (!/^[a-f0-9]{64}\.json$/.test(file)) continue
+            const path = join(this.stopDir, file)
+            const { target, reason, at } = JSON.parse(readFileSync(path, 'utf8'))
+            if (!target || this.stopPath(target) !== path || !Number.isSafeInteger(at)
+                || !['stopped','aborted','archived','deleted'].includes(reason)) throw new Error('Invalid pending stop record')
+            this.stop(target, reason, at)
+        }
+    }
+
     stop(target: RecoveryTarget, reason: string, now: number): void {
-        this.db.transaction(() => {
-            this.record([target], 'disconnect', now)
-            this.cancel(target.namespace, target.sessionId, reason, now)
-        }).immediate()
+        const path = this.stopPath(target)
+        try {
+            this.db.transaction(() => {
+                this.record([target], 'disconnect', now)
+                this.cancel(target.namespace, target.sessionId, reason, now)
+                this.forgetCheckpoint(target.namespace, target.sessionId)
+            }).immediate()
+        } catch (error) {
+            if (path && this.stopDir) {
+                mkdirSync(this.stopDir, { recursive: true, mode: 0o700 })
+                const tmp = `${path}.${randomUUID()}`
+                try {
+                    writeFileSync(tmp, JSON.stringify({ target, reason, at: now }), { mode: 0o600, flag: 'wx', flush: true })
+                    renameSync(tmp, path)
+                } finally { rmSync(tmp, { force: true }) }
+            }
+            throw error
+        }
+        if (path) rmSync(path, { force: true })
     }
 
     cancel(namespace: string, sessionId: string, reason: string, now: number, observed?: RecoveryRow): void {

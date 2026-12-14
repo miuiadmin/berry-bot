@@ -253,6 +253,10 @@ export function createMachinesRoutes(
         if (machine instanceof Response) return machine
         c.header('Cache-Control', 'no-store')
         const items = engine.listRecoveryItems(c.get('namespace'), machineId)
+        if (items === null) {
+            c.header('Retry-After', '3')
+            return c.json({ code: 'recovery_unavailable', error: 'Recovery state is temporarily unavailable' }, 503)
+        }
         return c.json({ items: items.map(({ sessionId, status, reason, attempts, nextCheckAt, updatedAt }) => ({
             sessionId, status, reason, attempts, nextCheckAt, updatedAt
         })) })

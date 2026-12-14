@@ -150,6 +150,17 @@ export class RecoveryCoordinator {
         this.store.exit(target, context, this.now())
     }
 
+    // SQLite busy is not evidence that a person withdrew a stop. Preserve that veto in
+    // this process until the same durable stop can be read back, before any probe or resume.
+    private readonly waitingStops = new Map<string, { target: RecoveryTarget; reason: string; at: number }>()
+
+    private flushStop(key: string): void {
+        const pending = this.waitingStops.get(key)
+        if (!pending) return
+        this.store.stop(pending.target, pending.reason, pending.at)
+        this.waitingStops.delete(key)
+    }
+
     cancel(id: string, reason: string): void {
         let session: Session | undefined
         try {
@@ -164,7 +175,11 @@ export class RecoveryCoordinator {
         // a delayed heartbeat must not create a new plan after the stop.
         if (reason === 'stopped' || reason === 'aborted' || reason === 'archived' || reason === 'deleted') {
             const target = this.snapshot(session)
-            if (target) return this.guard(() => this.store.stop(target, reason, this.now()))
+            if (target) {
+                const key = this.key(session.namespace, id)
+                this.waitingStops.set(key, { target, reason, at: this.now() })
+                return this.guard(() => this.flushStop(key))
+            }
         }
         // An end report that follows a person's stop does not retire the stop: the process the
         // stop ended reports its own end, and that report is not a hand opening the session again.
@@ -172,13 +187,16 @@ export class RecoveryCoordinator {
         this.guard(() => this.store.cancel(session.namespace, id, reason, this.now()))
     }
 
-    /** What the routes read. A store that will not answer says "nothing to show", not an error. */
-    list(namespace: string, machineId?: string): RecoveryItem[] {
+    /** null indicates an unavailable snapshot, never an empty or successful inventory. */
+    list(namespace: string, machineId?: string): RecoveryItem[] | null {
+        for (const { target } of this.waitingStops.values()) {
+            if (target.namespace === namespace && (!machineId || target.machineId === machineId)) return null
+        }
         try {
             return this.store.list(namespace, machineId)
         } catch (error) {
             console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
-            return []
+            return null
         }
     }
 
@@ -194,6 +212,7 @@ export class RecoveryCoordinator {
 
     stopFenceVersion(namespace: string, sessionId: string): number | undefined {
         try {
+            this.flushStop(this.key(namespace, sessionId))
             return this.store.stopVersion(namespace, sessionId)
         } catch (error) {
             console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
@@ -238,6 +257,7 @@ export class RecoveryCoordinator {
     }
 
     private async round(): Promise<void> {
+        for (const key of this.waitingStops.keys()) this.flushStop(key)
         const checks: Promise<void>[] = []
         for (const row of this.store.due(this.now())) {
             if (this.inFlight.size >= 8) break
