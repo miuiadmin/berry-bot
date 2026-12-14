@@ -1,6 +1,7 @@
 package app.berry.data.send
 
 import java.nio.file.Files
+import app.berry.data.api.OutboxTransition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -284,7 +285,7 @@ class SendOutboxTest {
             val original = input(localId = "a").copy(scheduledAt = 88_000L)
             box.remember(original)
             box.markAttempted("s1", "a", command = true)
-            box.releaseCommand("s1", "a")
+            box.checkpoint("s1", "a", OutboxTransition.LegacyFallback)
             val released = disk.load().single()
             assertFalse(released.commandAttempt)
             assertEquals(clock, released.attemptedAt)
@@ -299,12 +300,29 @@ class SendOutboxTest {
             assertFalse(restarted.retryRejected(failed, original.copy(sessionId = "s2", localId = "c")))
             assertTrue(restarted.retryRejected(failed, original.copy(localId = "c")))
             assertFalse(restarted.retryRejected(failed, original.copy(localId = "d")))
-            restarted.putBehindTheLine("s1", "c")
+            assertEquals(listOf("b", "c"), restarted.list("s1").map { it.input.localId })
             val written = disk.load()
             assertEquals(listOf("b", "c"), written.map { it.input.localId })
             assertEquals(88_000L, written.last().input.scheduledAt)
             assertNull(written.last().attemptedAt)
             assertFalse(written.last().commandAttempt || written.last().rejectedCommand)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `a pre-dispatch refusal survives death before the error reaches the UI`() = runTest {
+        val dir = Files.createTempDirectory("command-refusal").toFile()
+        try {
+            val disk = SendOutboxStore.OnDisk(dir.resolve("outbox.json"))
+            val box = outbox(disk)
+            box.remember(input(localId = "busy"))
+            box.checkpoint("s1", "busy", OutboxTransition.Command)
+            box.checkpoint("s1", "busy", OutboxTransition.NotDispatched)
+            val restored = outbox(disk)
+            restored.whenLoaded()
+            val entry = restored.list("s1").single()
+            assertFalse(entry.commandAttempt || entry.rejectedCommand)
+            assertEquals("", entry.failed)
+            assertEquals("busy", entry.input.localId)
         } finally { dir.deleteRecursively() }
     }
 
@@ -318,7 +336,7 @@ class SendOutboxTest {
         box.remember(input(localId = "a"))
         box.markAttempted("s1", "a", command = true)
         fail = true
-        kotlin.test.assertFailsWith<java.io.IOException> { box.releaseCommand("s1", "a") }
+        kotlin.test.assertFailsWith<java.io.IOException> { box.checkpoint("s1", "a", OutboxTransition.LegacyFallback) }
         assertTrue(box.list("s1").single().commandAttempt)
     }
 

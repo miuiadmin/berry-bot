@@ -141,10 +141,9 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
         true
     }
 
-    /** Persist each actual route before sending. An explicit pre-dispatch rejection
-     * or withdrawal calls back with false to release the unused command marker. */
-    suspend fun postOutboxedMessage(sessionId: String, message: SendMessageRequest, beforeSend: suspend (Boolean) -> Unit): Boolean {
-        beforeSend(false)
+    /** A refusal must never be persisted as a legacy request in flight. */
+    suspend fun postOutboxedMessage(sessionId: String, message: SendMessageRequest, beforeSend: suspend (OutboxTransition) -> Unit): Boolean {
+        beforeSend(OutboxTransition.Legacy)
         return postMessage(sessionId, message)
     }
 
@@ -487,3 +486,6 @@ interface SessionConfigModesApi {
         throw UnsupportedOperationException("setCopilotAgentMode not wired")
     }
 }
+
+/** Distinct durable checkpoints, including both ways a command can leave the command path. */
+enum class OutboxTransition { Legacy, Command, LegacyFallback, NotDispatched }

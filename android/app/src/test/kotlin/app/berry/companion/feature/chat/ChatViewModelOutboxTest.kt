@@ -574,6 +574,24 @@ class ChatViewModelOutboxTest {
         h.close()
     }
 
+    @Test fun `cold start after explicit refusal waits for user action and never polls the old queue`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        box.remember(input("local-a", "not dispatched"))
+        box.markAttempted(SESSION_ID, "local-a", command = true)
+        box.checkpoint(SESSION_ID, "local-a", app.berry.data.api.OutboxTransition.NotDispatched)
+        val h = harness(api, box)
+        h.viewModel.start()
+        val store = h.messageWindows.open(SESSION_ID)
+        store.state.first { w -> w.messages.any { it.localId == "local-a" && it.status == MessageStatus.Failed } }
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(api.sentIds().isEmpty() && api.queuedStateAsks.value.isEmpty())
+        h.viewModel.retryFailedMessage("local-a")
+        assertEquals("not dispatched", api.sendCalls.first { it.isNotEmpty() }.single().second.text)
+        h.close()
+    }
+
     @Test fun `no receipt after cold start preserves the original message without replay`() = runTest {
         val api = OutboxApi()
         val outbox = outbox()

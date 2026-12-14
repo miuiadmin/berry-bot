@@ -5905,7 +5905,7 @@ class ChatViewModel internal constructor(
                 store.removeMessage(localId)
                 freshId
             } else localId
-            sendOutbox?.putBehindTheLine(sessionId, retryId)
+            if (retryId == localId) sendOutbox?.putBehindTheLine(sessionId, retryId)
             dispatchSend(
                 store,
                 SendAttempt(
@@ -6471,13 +6471,8 @@ class ChatViewModel internal constructor(
         val call = wireScope.async {
             val outbox = sendOutbox
             if (outbox == null) api.postMessage(target, request)
-            else {
-                var claimed = false
-                api.postOutboxedMessage(target, request) { command ->
-                    if (claimed && !command) outbox.releaseCommand(target, next.localId)
-                    else outbox.markAttempted(target, next.localId, command = command)
-                    claimed = command
-                }
+            else api.postOutboxedMessage(target, request) { transition ->
+                outbox.checkpoint(target, next.localId, transition)
             }
         }
         next.call = call

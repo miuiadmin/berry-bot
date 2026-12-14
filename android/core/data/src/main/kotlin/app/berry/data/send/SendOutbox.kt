@@ -1,5 +1,6 @@
 package app.berry.data.send
 
+import app.berry.data.api.OutboxTransition
 import app.berry.protocol.wire.AttachmentMetadata
 import app.berry.protocol.wire.BerryJson
 import app.berry.protocol.wire.boolOrNull
@@ -387,14 +388,23 @@ class SendOutbox(
         }
     }
 
-    /** Only the HTTP owner that saw an explicit non-dispatch answer may change
-     * the route. Persist it before fallback; a failed write leaves the old marker. */
-    suspend fun releaseCommand(sessionId: String, localId: String) {
-        whenLoaded()
-        synchronized(lock) {
-            val index = entries.indexOfFirst { it.input.sessionId == sessionId && it.input.localId == localId }
-            check(index >= 0 && entries[index].commandAttempt) { "Command no longer pending" }
-            persistReplacement(index, entries[index].copy(commandAttempt = false))
+    /** Each callback completes before the next HTTP action or error handling. */
+    suspend fun checkpoint(sessionId: String, localId: String, transition: OutboxTransition) {
+        when (transition) {
+            OutboxTransition.Command -> markAttempted(sessionId, localId, command = true)
+            OutboxTransition.Legacy -> markAttempted(sessionId, localId)
+            OutboxTransition.LegacyFallback, OutboxTransition.NotDispatched -> {
+                whenLoaded()
+                synchronized(lock) {
+                    val index = entries.indexOfFirst { it.input.sessionId == sessionId && it.input.localId == localId }
+                    check(index >= 0 && entries[index].commandAttempt) { "Command no longer pending" }
+                    val entry = entries[index]
+                    // A death before the UI records the refusal must restore a failed row,
+                    // never a legacy attempt eligible for automatic queue replay.
+                    val failed = if (transition == OutboxTransition.NotDispatched) entry.failed.orEmpty() else entry.failed
+                    persistReplacement(index, entry.copy(commandAttempt = false, failed = failed))
+                }
+            }
         }
     }
 
@@ -414,16 +424,20 @@ class SendOutbox(
         if (index < 0 || !expected.rejectedCommand || expected.commandAttempt || input.sessionId != expected.input.sessionId ||
             input.localId.isBlank() || entries.any { it.input.localId == input.localId }) return@synchronized false
         try {
-            persistReplacement(index, OutboxedSend(input, keptFrom = expected.keptFrom))
+            persistReplacement(index, OutboxedSend(input, keptFrom = expected.keptFrom), moveToEnd = true)
             true
         } catch (_: Exception) { false }
     }
 
-    private fun persistReplacement(index: Int, value: OutboxedSend) {
+    private fun persistReplacement(index: Int, value: OutboxedSend, moveToEnd: Boolean = false) {
         val next = entries.toMutableList()
-        next[index] = value
+        if (moveToEnd) {
+            next.removeAt(index)
+            next.add(value)
+        } else next[index] = value
         store.save(next)
-        entries[index] = value
+        entries.clear()
+        entries.addAll(next)
         changed()
     }
 

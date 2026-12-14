@@ -1643,11 +1643,11 @@ class BerryApi internal constructor(
     override suspend fun postOutboxedMessage(
         sessionId: String,
         message: SendMessageRequest,
-        beforeSend: suspend (Boolean) -> Unit,
+        beforeSend: suspend (OutboxTransition) -> Unit,
     ): Boolean {
         val payload = BerryJson.encodeToJsonElement(message).jsonObject
         val useCommands = supportsSessionCommands
-        beforeSend(useCommands)
+        beforeSend(if (useCommands) OutboxTransition.Command else OutboxTransition.Legacy)
         currentCoroutineContext().ensureActive()
         val command = if (useCommands) {
             try {
@@ -1655,13 +1655,13 @@ class BerryApi internal constructor(
             } catch (error: ApiError) {
                 // These responses explicitly precede dispatch (or release the claim).
                 // Do not infer non-delivery from auth, timeout, conflict or a bare error string.
-                if (error.isPreDispatchRejection()) beforeSend(false)
+                if (error.isPreDispatchRejection()) beforeSend(OutboxTransition.NotDispatched)
                 throw error
             }
         } else null
         if (useCommands && command == null) {
             // Explicit commands_unavailable. Persist the actual route before the legacy POST.
-            beforeSend(false)
+            beforeSend(OutboxTransition.LegacyFallback)
             currentCoroutineContext().ensureActive()
         }
         val answer: JsonElement = command ?: request("POST", url("api", "sessions", sessionId, "messages").build(), jsonBody(payload))

@@ -220,12 +220,12 @@ class BerryApiSessionCommandsTest {
         enable()
         reply("""{"code":"commands_unavailable"}""", 409)
         reply("""{"ok":true}""")
-        val routes = mutableListOf<Boolean>()
+        val routes = mutableListOf<OutboxTransition>()
         assertTrue(api.postOutboxedMessage("s", message) {
             routes += it
-            if (!it) assertEquals(2, server.requestCount)
+            if (it == OutboxTransition.LegacyFallback) assertEquals(2, server.requestCount)
         })
-        assertEquals(listOf(true, false), routes)
+        assertEquals(listOf(OutboxTransition.Command, OutboxTransition.LegacyFallback), routes)
         assertEquals(path, take().path)
         assertEquals("/api/sessions/s/messages", take().path)
     }
@@ -242,11 +242,11 @@ class BerryApiSessionCommandsTest {
             Triple("""{"code":"command_conflict"}""", 409, false),
             Triple("""{"code":"transcript_busy"}""", 403, false),
         )) {
-            val routes = mutableListOf<Boolean>()
+            val routes = mutableListOf<OutboxTransition>()
             reply(body, status)
             val error = assertFailsWith<ApiError> { api.postOutboxedMessage("s", message) { routes += it } }
             assertEquals(status, error.status)
-            assertEquals(if (release) listOf(true, false) else listOf(true), routes)
+            assertEquals(if (release) listOf(OutboxTransition.Command, OutboxTransition.NotDispatched) else listOf(OutboxTransition.Command), routes)
             assertEquals(path, take().path)
         }
     }

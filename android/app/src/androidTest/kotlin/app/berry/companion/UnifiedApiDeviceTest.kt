@@ -139,7 +139,7 @@ class UnifiedApiDeviceTest {
                             scheduledAt = System.currentTimeMillis() + 3600000L)
                         check(outbox.remember(input))
                         api.postOutboxedMessage(id, SendMessageRequest(input.text, localId = input.localId,
-                            scheduledAt = input.scheduledAt)) { command -> outbox.markAttempted(id, input.localId, command = command) }
+                            scheduledAt = input.scheduledAt)) { transition -> outbox.checkpoint(id, input.localId, transition) }
                         error("expected process termination after commit")
                     }
                     check(deathPhase == "recover" && pid.readText().toInt() != android.os.Process.myPid())
