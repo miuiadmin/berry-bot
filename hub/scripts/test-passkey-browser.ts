@@ -1,6 +1,5 @@
 /** Real Chromium WebAuthn + production Hub/bridge, entirely intercepted locally.
  * No DNS, requests to production, signed app, or central account service needed. */
-import { readHubEnv } from '../src/config/environment'
 import { chromium, type Page, type CDPSession } from '@playwright/test'
 import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -22,8 +21,8 @@ const webOrigin = 'https://app.test'
 const androidOrigin = 'android:apk-key-hash:browser-integration-test'
 const secret = randomBytes(32)
 const home = await mkdtemp(join(tmpdir(), 'berry-passkey-browser-'))
-const previousHome = readHubEnv('BERRY_HOME')
-readHubEnv('BERRY_HOME') = home
+const previousHome = process.env.BERRY_HOME
+process.env.BERRY_HOME = home
 await createConfiguration()
 const store = new Store(':memory:')
 const deps = {
@@ -36,7 +35,7 @@ app.route('/api', createPasskeyLoginRoutes(deps))
 app.use('/api/*', createAuthMiddleware(secret))
 app.route('/api', createPasskeyManagementRoutes(deps))
 const token = await signWebJwt(secret, 1, 'team')
-const bundle = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../web/scripts/passkey-e2e-entry.ts')], target: 'browser', minify: false })
+const bundle = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../web/scripts/passkey-e2e-entry.ts')], target: 'browser', define: { 'import.meta.env': '{}' }, minify: false })
 if (!bundle.success) throw new AggregateError(bundle.logs)
 const bundleJS = await bundle.outputs[0].text()
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
@@ -90,7 +89,7 @@ try {
             })
         } else { await route.abort() }
     })
-    const callbackBuild = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../web/src/lib/passkey.ts')], target: 'browser' })
+    const callbackBuild = await Bun.build({ entrypoints: [resolve(import.meta.dir, '../../web/src/lib/passkey.ts')], target: 'browser', define: { 'import.meta.env': '{}' } })
     if (!callbackBuild.success) throw new AggregateError(callbackBuild.logs)
     const callbackJS = await callbackBuild.outputs[0].text()
     const page = await context.newPage()
@@ -101,7 +100,11 @@ try {
         const popupEvent = page.waitForEvent('popup')
         await page.click(button)
         const popup = await popupEvent
-        await popup.waitForURL(`${PASSKEY_ORIGIN}/**`)
+        await popup.waitForURL(`${PASSKEY_ORIGIN}/**`).catch(async error => {
+            const reason = await page.locator('#result').textContent()
+            if (reason && !reason.startsWith('session:')) throw new Error(`Passkey popup failed: ${reason}`)
+            throw error
+        })
         cdp = await context.newCDPSession(popup)
         await cdp.send('WebAuthn.enable')
         const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -160,7 +163,7 @@ try {
 } finally {
     await browser?.close()
     store.close()
-    if (previousHome === undefined) delete readHubEnv('BERRY_HOME')
-    else readHubEnv('BERRY_HOME') = previousHome
+    if (previousHome === undefined) delete process.env.BERRY_HOME
+    else process.env.BERRY_HOME = previousHome
     await rm(home, { recursive: true, force: true })
 }
