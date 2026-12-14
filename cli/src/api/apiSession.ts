@@ -2310,6 +2310,9 @@ export class ApiSessionClient extends EventEmitter {
         if (options?.steered) {
             payload.steered = true
         }
+        // Each enqueue replaces the flags object. A delayed ACK may only retire the
+        // generation (and all flags) that actually went over this connection.
+        const sent = new Map(localIds.map(id => [id, this.pendingConsumedAcks.get(id)] as const))
         try {
             const response = await this.socket
                 .timeout(ApiSessionClient.MESSAGES_CONSUMED_ACK_TIMEOUT_MS)
@@ -2322,7 +2325,10 @@ export class ApiSessionClient extends EventEmitter {
                 return
             }
             for (const id of localIds) {
-                if (response?.ok === true) this.consumptionJournal?.confirm(id)
+                const flags = sent.get(id)
+                if (!flags || this.pendingConsumedAcks.get(id) !== flags || this.state !== 'active') continue
+                if ((flags.steered && !payload.steered) || (flags.clearQueuedThinkingGrace && !payload.clearQueuedThinkingGrace)) continue
+                this.consumptionJournal?.confirm(id)
                 this.pendingConsumedAcks.delete(id)
             }
         } catch (error) {

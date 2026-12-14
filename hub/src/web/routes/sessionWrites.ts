@@ -11,7 +11,7 @@ export type WriteOutcome = {
     retryable?: boolean
     uncertain?: boolean
 }
-export async function sendSessionMessage(engine: SyncEngine, sessionId: string, input: SendMessageRequest): Promise<WriteOutcome> {
+export async function sendSessionMessage(engine: SyncEngine, sessionId: string, input: SendMessageRequest, accept?: () => void): Promise<WriteOutcome> {
     if (!input.text && !input.attachments?.length) {
         return { status: 400, body: { error: 'Message requires text or attachments' } }
     }
@@ -19,7 +19,7 @@ export async function sendSessionMessage(engine: SyncEngine, sessionId: string, 
         const taken = await engine.sendMessage(sessionId, {
             text: input.text, localId: input.localId, attachments: input.attachments, sentFrom: 'webapp',
             scheduledAt: input.scheduledAt, deliveryMode: input.deliveryMode
-        })
+        }, ...(accept ? [accept] as const : []))
         return { status: 200, body: taken?.cancelledBeforeArrival ? { ok: true, cancelledBeforeArrival: true } : { ok: true } }
     } catch (error) {
         if (!isTranscriptHeldError(error)) throw error

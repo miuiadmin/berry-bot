@@ -3130,6 +3130,29 @@ describe('ApiSessionClient updateAgentState ack timeout and reconnect', () => {
 })
 
 describe('ApiSessionClient messages-consumed ACK retry & pendingConsumedAcks flush (OPT-13)', () => {
+    it('does not let an older successful ACK retire newer unconfirmed steering flags', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'consumed-stale-ack-'))
+        const init = () => new ApiSessionClient('token', createSession(), { persistConsumption: dir })
+        const first = init()
+        const socket = socketHarness.sockets.at(-1)!
+        let resolveOld!: (value: { ok: boolean }) => void
+        const pending = new Promise<{ ok: boolean }>(resolve => { resolveOld = resolve })
+        let attempts = 0
+        socket.emitWithAckImpl = async () => ++attempts === 1 ? pending : { ok: false }
+        try {
+            first.emitMessagesConsumed(['same-id'])
+            first.emitMessagesConsumed(['same-id'], { steered: true })
+            resolveOld({ ok: true })
+            await new Promise(resolve => setTimeout(resolve, 0))
+            expect(attempts).toBe(2)
+            first.close()
+            const next = init()
+            try {
+                expect((next as unknown as { pendingConsumedAcks: Map<string, unknown> }).pendingConsumedAcks.get('same-id')).toEqual({ steered: true })
+            } finally { next.close() }
+        } finally { first.close(); rmSync(dir, { recursive: true, force: true }) }
+    })
+
     it('restarts with an unconfirmed receipt and re-acks it without executing again', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'consumed-ack-restart-'))
         const init = () => new ApiSessionClient('token', createSession(), { persistConsumption: dir })

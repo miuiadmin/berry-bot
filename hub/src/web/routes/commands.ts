@@ -31,9 +31,9 @@ function fingerprint(command: SessionCommand): string {
     return createHash('sha256').update(text).digest('hex')
 }
 
-async function execute(engine: SyncEngine, session: Session, id: string, command: SessionCommand): Promise<WriteOutcome> {
+async function execute(engine: SyncEngine, session: Session, id: string, command: SessionCommand, accept: () => void): Promise<WriteOutcome> {
     switch (command.kind) {
-        case 'send': return sendSessionMessage(engine, id, command.payload)
+        case 'send': return sendSessionMessage(engine, id, command.payload, accept)
         case 'model': return changeSessionModel(engine, id, session, command.payload)
         case 'cancel': return { status: 200, body: await engine.cancelQueuedMessage(id, command.payload.messageId,
             command.payload.automatic ? { automatic: true } : {}) }
@@ -180,7 +180,20 @@ export function createCommandRoutes(getEngine: () => SyncEngine | null, store: S
             return c.json(unknown, 503)
         }
         try {
-            const outcome = await execute(engine, session, key.sessionId, command)
+            // The callback runs synchronously on the inserting connection, before any socket emit.
+            // Do not carry it in the wire payload. A thrown callback rolls back the new message.
+            let accepted = false
+            const outcome = await execute(engine, session, key.sessionId, command, () => {
+                if (!ledger.finish(key, claim.owner, { kind: 'send', state: 'completed', status: 200, body: { ok: true } })) {
+                    throw new Error('Lost send reservation')
+                }
+                accepted = true
+            })
+            if (accepted) {
+                const committed = ledger.get(key)
+                if (committed?.state !== 'completed') return c.json(unknown, 503)
+                return reply(c, engine, key, committed, false)
+            }
             if (outcome.retryable) {
                 if (!ledger.release(key, claim.owner)) return c.json(unknown, 503)
                 return c.json(outcome.body, outcome.status)

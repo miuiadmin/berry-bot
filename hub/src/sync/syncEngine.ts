@@ -4669,7 +4669,8 @@ export class SyncEngine {
             sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
-        }
+        },
+        accept?: () => void
     ): Promise<{ cancelledBeforeArrival: true } | void> {
         // The session is in use: the token it reaches other machines' gateways with is not idle. When the hub
         // has none for it any more (it lay unused past the relay's limit), the session's process is given a new
@@ -4701,7 +4702,7 @@ export class SyncEngine {
         if (!duplicateOfInvoked && !this.sessionCache.getSession(sessionId)?.thinking) {
             this.automaticTitleSuggestionService.onTurnStarted(sessionId)
         }
-        const { actualSessionId, createdAt: activeTurnStartedAt, cancelledBeforeArrival, alreadyInvoked } = await this.messageService.sendMessage(sessionId, payload)
+        const { actualSessionId, createdAt: activeTurnStartedAt, cancelledBeforeArrival, alreadyInvoked } = await this.messageService.sendMessage(sessionId, payload, accept)
         if (cancelledBeforeArrival) return { cancelledBeforeArrival: true }
         if (alreadyInvoked) return
         const current = this.store.sessions.getSession(actualSessionId)

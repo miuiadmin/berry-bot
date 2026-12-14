@@ -252,3 +252,33 @@ describe('session commands', () => {
         expect(inputs).toHaveLength(1)
     })
 })
+
+
+it('commits a real queued message and its completed receipt in one transaction before delivery', async () => {
+    const h = harness()
+    const db = (h.store as unknown as { db: Database }).db
+    const finish = h.store.commandLedger.finish.bind(h.store.commandLedger)
+    let atomic = false
+    h.store.commandLedger.finish = (...args) => {
+        atomic = db.inTransaction
+        return finish(...args)
+    }
+    const result = await h.request({ ...send, payload: { ...send.payload, scheduledAt: Date.now() + 60_000 } })
+    expect(result.status).toBe(200)
+    expect(atomic).toBe(true)
+    expect((await parse(await h.request())).state).toBe('completed')
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 1 })
+})
+
+it('rolls the message back when a receipt update is rejected and does not retry on reconnect', async () => {
+    const h = harness()
+    const db = (h.store as unknown as { db: Database }).db
+    const finish = h.store.commandLedger.finish.bind(h.store.commandLedger)
+    h.store.commandLedger.finish = (...args) => args[2].state === 'completed' ? false : finish(...args)
+    expect((await h.request(send)).status).toBe(503)
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 0 })
+    expect((await parse(await h.request())).state).toBe('unknown')
+    h.store.commandLedger.finish = finish
+    expect((await h.request(send)).status).toBe(503)
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 0 })
+})

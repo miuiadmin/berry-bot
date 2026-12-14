@@ -425,7 +425,8 @@ export class Store {
         sessionId: string,
         content: unknown,
         localId?: string,
-        scheduledAt?: number | null
+        scheduledAt?: number | null,
+        accept?: () => void
     ): { sessionId: string; message: StoredMessage; inserted: boolean } {
         return this.db.transaction(() => {
             const redirect = this.messageRedirectOf(sessionId)
@@ -438,11 +439,10 @@ export class Store {
                 ? Boolean(this.db.prepare('SELECT 1 FROM messages WHERE session_id = ? AND local_id = ? LIMIT 1')
                     .get(targetSessionId, localId))
                 : false
-            return {
-                sessionId: targetSessionId,
-                message: addMessage(this.db, targetSessionId, content, localId, scheduledAt),
-                inserted: !alreadyExists
-            }
+            const message = addMessage(this.db, targetSessionId, content, localId, scheduledAt)
+            // A previously existing local id follows the existing idempotent reconciliation path.
+            if (!alreadyExists) accept?.()
+            return { sessionId: targetSessionId, message, inserted: !alreadyExists }
         })()
     }
 
