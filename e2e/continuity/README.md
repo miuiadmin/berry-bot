@@ -10,7 +10,7 @@ node e2e/continuity/run.mjs
 
 - C1–C5、C7 部分覆盖：从零创建，代理截断创建和首条消息的 HTTP 回包，按原请求 ID 查证并复核创建防重；关闭并重开客户端，另一端同文独立输入；比较两端消息、实际执行流水及数据库写入。
 - C6、C8 部分覆盖：在空闲心跳持久化后分别强杀并重启 Agent、Core。要求原设备、会话及执行进程不变，恢复报告时间不早于本次故障且为 `recovered/live_session_verified`，之后再验证新输入。`processes: 4` 指 Core、Agent、CLI 会话包装进程和合成适配器，不含两个客户端和测试主进程。进程存在或报告成功单独都不算业务通过。
-- 成功以最后 `PASS` 且退出码 0 为准。未覆盖真机 UI、真实模型、多设备、审批、升级回滚和 Desktop 安装交接；不代表这些场景通过。
+- 成功以最后 `PASS` 且退出码 0 为准。四轮默认场景未覆盖真机 UI、真实模型、多设备、审批、升级回滚和 Desktop 安装交接；不代表这些场景通过。
 
 ## 混合版本与同库回退
 
@@ -29,3 +29,7 @@ git worktree remove "$base"
 ## 受监督远程重启
 
 `BERRY_CONTINUITY_SUPERVISOR=1 node e2e/continuity/run.mjs` 在四轮演练之后让客户端通过真实 `/restart-runner` 发起重启。测试进程模拟 supervisor：等原进程以 75 退出，检查没有生成 `.stopped`，再启动同设备 Agent。要求恢复单时间新于本次重启、原会话可用，追加的第五轮只执行一次。实际的服务管理器需配置为对异常退出重启（或有等价的显式重启策略），手动停止须保留停机标记。此演练不操作系统服务管理器。
+
+## 相反审批与回执丢失
+
+在仓库根目录运行 `bun e2e/continuity/approval-race.mjs`。真实 Hono 鉴权路由、SQLite、SyncEngine、RpcGateway 与 CLI `BasePermissionHandler` 之间，用内存传输注入首条回执超时。两个独立 JWT 分别提交相反答案，交换先后顺序再测。每组须看到并发者 409、已履约却丢回执者 503；Core 重新开库后迟到答复仍被拒，真实处理器只向合成适配器交付一个决策。此项不需要真实模型或生产权限。
