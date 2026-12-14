@@ -413,8 +413,11 @@ fun BerryNavigation() {
     // A bind deep link arrived (cold start or onNewIntent): surface the
     // pairing screen; the landing destination consumes the link itself.
     val pendingBind by graph.pendingBindLink.collectAsState()
-    LaunchedEffect(pendingBind) {
-        if (pendingBind != null) {
+    LaunchedEffect(pendingBind, currentEntry) {
+        if (pendingBind == null || currentEntry == null) return@LaunchedEffect
+        // Never replace the pairing graph while its landing screen is consuming
+        // the link: doing so destroys the ViewModel that owns the confirm card.
+        if (navController.currentDestination?.route != Routes.PAIRING_LANDING) {
             navController.navigateClearingBackStack(Routes.PAIRING)
         }
     }
@@ -1793,10 +1796,11 @@ fun BerryNavigation() {
                 val pairingLanguage by graph.appLanguage.collectAsState()
 
                 // Consume the deep link into the shared pairing ViewModel.
-                LaunchedEffect(pendingBind) {
-                    pendingBind?.let { link ->
+                LaunchedEffect(pendingBind, currentEntry, entry) {
+                    val link = pendingBind ?: return@LaunchedEffect
+                    if (navController.currentBackStackEntry !== entry) return@LaunchedEffect
+                    if (graph.pendingBindLink.compareAndSet(link, null)) {
                         viewModel.prefillFromLink(link)
-                        graph.pendingBindLink.value = null
                     }
                 }
                 NavigateHomeOnSuccess(navController, state)
