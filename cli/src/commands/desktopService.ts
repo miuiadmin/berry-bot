@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, constants, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -10,7 +10,7 @@ import { initializeToken } from '@/ui/tokenInit'
 import { authAndSetupMachineIfNeeded } from '@/ui/auth'
 import { checkIfRunnerRunningAndCleanupStaleState, stopRunner } from '@/runner/controlClient'
 import { authorizeDesktopTransfer, readRunnerInstallation, withDesktopStart, rollbackInterruptedDesktopStart, runnerScope,
-    transferRunnerInstallation, runnerManuallyStopped, markRunnerStopped, withRunnerUpdate,
+    transferRunnerInstallation, runnerManuallyStopped, withRunnerUpdate,
     acknowledgeDesktopUpdate } from '@/runner/installation'
 import type { CommandDefinition } from './types'
 import { version } from '../../package.json'
@@ -34,8 +34,10 @@ export function parseRegistration(text: string) {
     return { apiUrl: core.origin, cliApiToken: token }
 }
 
+const invalidPathCharacters = /[\p{Cc}\p{Cf}\p{Cs}\uFFFE\uFFFF]/u
+
 export function serviceManifest(binary: string, root: string, home: string) {
-    if ([binary, root, home].some(path => !isAbsolute(path) || /[\x00-\x1f]/.test(path)) || root === '/') throw new Error('Invalid service path')
+    if ([binary, root, home].some(path => !isAbsolute(path) || invalidPathCharacters.test(path)) || root === '/') throw new Error('Invalid service path')
     const args = [binary, 'runner', 'start-sync', '--workspace-root', root]
     // launchd starts only the background agent. No credentials are put in the manifest or argv.
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -55,8 +57,36 @@ export function serviceManifest(binary: string, root: string, home: string) {
 </dict></plist>`
 }
 
+function displayOrigin(raw?: string): string {
+    if (!raw) return '默认地址'
+    try {
+        const url = new URL(raw)
+        if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin
+    } catch { /* never echo raw settings */ }
+    return '地址无效'
+}
+
+const pollMs = 200
+
+export function startConfirmBudgetMs(env: NodeJS.ProcessEnv = process.env): number {
+    const value = env.BERRY_DESKTOP_START_TIMEOUT_MS ?? ''
+    const ms = Number(value)
+    return /^\d+$/.test(value) && ms >= pollMs ? Math.min(ms, 600_000) : 10_000
+}
+
 function launchctl(...args: string[]) {
-    return spawnSync('/bin/launchctl', args, { stdio: 'ignore', timeout: 15_000 }).status === 0
+    const result = spawnSync('/bin/launchctl', args, { encoding: 'utf8', timeout: 15_000 })
+    if (result.error || result.status === null) throw new Error('系统服务操作结果未知，请核对后重试。')
+    return result
+}
+
+function serviceLoaded(): boolean {
+    const { status, stdout } = launchctl('print', `${domain}/${label}`)
+    if (status === 113) return false // launchd: service not found; other failures are not absence.
+    if (status !== 0) throw new Error('后台注册状态未知，请核对后重试。')
+    const path = stdout.match(/^\s*path = (.+)$/m)?.[1]
+    if (path && path !== plist) throw new Error('未知的服务注册。')
+    return true
 }
 
 function bundleBinary() {
@@ -68,22 +98,64 @@ function bundleBinary() {
     return path
 }
 
+function hasManagedPlist(): boolean {
+    const dir = lstatSync(base, { throwIfNoEntry: false })
+    if (!dir) return false
+    if (!dir.isDirectory() || dir.uid !== process.getuid?.() || (dir.mode & 0o022)) {
+        throw new Error('请核对 LaunchAgents 目录及权限。')
+    }
+    const file = lstatSync(plist, { throwIfNoEntry: false })
+    if (!file) return false
+    if (!file.isFile() || file.uid !== dir.uid || (file.mode & 0o022)) throw new Error('未知的服务文件。')
+    const parsed = spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8', timeout: 5000 })
+    const manifest: unknown = parsed.status === 0 ? JSON.parse(parsed.stdout) : null
+    const managed = z.object({
+        Label: z.literal(label),
+        Program: z.never().optional(),
+        ProgramArguments: z.tuple([
+            z.string().endsWith('.app/Contents/Helpers/berry-bot').refine(isAbsolute),
+            z.literal('runner'), z.literal('start-sync'), z.literal('--workspace-root'), z.string().refine(isAbsolute)
+        ]),
+        EnvironmentVariables: z.object({
+            BERRY_HOME: z.literal(configuration.happyHomeDir), BERRY_AGENT_DISTRIBUTION: z.literal('desktop')
+        })
+    })
+    if (!managed.safeParse(manifest).success) throw new Error('未知的服务注册。')
+    return true
+}
+
 function unload() {
-    if (!existsSync(plist)) return
-    if (!readFileSync(plist, 'utf8').includes(`<string>${label}</string>`)) throw new Error('未知的服务注册。')
-    if (launchctl('print', `${domain}/${label}`) && !launchctl('bootout', `${domain}/${label}`)) throw new Error('无法卸载后台注册，请复查。')
-    rmSync(plist)
+    const installed = hasManagedPlist()
+    if (serviceLoaded()) {
+        if (!installed) throw new Error('未知的服务注册。')
+        const result = launchctl('bootout', `${domain}/${label}`)
+        if (result.status !== 0 || serviceLoaded()) throw new Error('无法卸载后台注册，请复查。')
+    }
+    if (installed) rmSync(plist)
 }
 
 async function run(args: string[]) {
     const [action, flag, root] = args
     if (process.platform !== 'darwin' || (action === 'start' ? args.length !== 3 || flag !== '--workspace-root' : args.length !== 1)) throw new Error('无效的服务操作。')
+    if (action === 'start' && (!root || root === '/' || invalidPathCharacters.test(root) ||
+        !statSync(root, { throwIfNoEntry: false })?.isDirectory() || realpathSync(root) !== root)) {
+        throw new Error('请重新选择有效的工作目录。')
+    }
     const state = readRunnerInstallation()
     const settings = await readSettings()
-    if (action === 'status') {
+    const core = settings.apiUrl || settings.serverUrl || 'http://localhost:3006'
+    if (action === 'status' || action === 'stop') {
         const running = await readRunnerState()
-        console.log(`服务归属：${state?.owner ?? (settings.machineId ? '已有设备，需确认归属' : '尚未登记')}\n设备 Core：${settings.apiUrl ?? settings.serverUrl ?? '默认地址'}\n内置版本：${version}\n后台进程：${running && await checkIfRunnerRunningAndCleanupStaleState() ? `运行中 ${running.startedWithCliVersion}` : runnerManuallyStopped() ? '已手动停止' : '未运行或状态未知'}\n待处理更新：${state?.updateRequest ? state.updateRequest.version ?? '已请求检查' : '无'}`)
-        return
+        // Lost credentials must not prevent a local stop, but conflicting identities must.
+        if ((state && settings.machineId && settings.cliApiToken && runnerScope(settings.machineId, core, settings.cliApiToken) !== state.scope) ||
+            (running?.startedWithMachineId && settings.machineId && running.startedWithMachineId !== settings.machineId) ||
+            (running?.startedWithApiUrl && (settings.apiUrl || settings.serverUrl) && running.startedWithApiUrl !== core)) {
+            throw new Error('本机身份与登记不符，已停止操作。')
+        }
+        if (action === 'status') {
+            console.log(`服务归属：${state?.owner ?? (settings.machineId ? '已有设备，需确认归属' : '尚未登记')}\n设备 Core：${displayOrigin(settings.apiUrl ?? settings.serverUrl)}\n内置版本：${version}\n后台进程：${running && await checkIfRunnerRunningAndCleanupStaleState() ? `运行中 ${running.startedWithCliVersion}` : runnerManuallyStopped() ? '已手动停止' : '未运行或状态未知'}\n待处理更新：${state?.updateRequest ? state.updateRequest.version ?? '已请求检查' : '无'}`)
+            return
+        }
     }
     const binary = bundleBinary()
     if (action === 'register') {
@@ -121,8 +193,12 @@ async function run(args: string[]) {
         return
     }
     if (!settings.cliApiToken) throw new Error('请先登记本机设备凭据。')
+    if (state && !settings.machineId) throw new Error('已登记的设备标识缺失，请核对原有配置。')
     await initializeToken()
-    const { machineId } = await authAndSetupMachineIfNeeded()
+    if (configuration.apiUrl !== core || configuration.cliApiToken !== settings.cliApiToken) {
+        throw new Error('环境配置与已保存的设备凭据冲突。')
+    }
+    const machineId = settings.machineId || (await authAndSetupMachineIfNeeded()).machineId
     const scope = runnerScope(machineId)
     if (state && state.scope !== scope) throw new Error('本机身份与登记不符，已停止操作。')
     if (await checkIfRunnerRunningAndCleanupStaleState()) throw new Error('已有后台进程，保留现有服务和目录权限。交接前请在原管理器安全停机。')
@@ -133,21 +209,27 @@ async function run(args: string[]) {
         return
     }
     if (action === 'detach') {
-        if (!state || state.owner !== 'desktop' || !runnerManuallyStopped() || existsSync(plist)) throw new Error('请先停止桌面后台服务。')
+        if (!state || state.owner !== 'desktop' || !runnerManuallyStopped() || hasManagedPlist() || serviceLoaded()) throw new Error('请先停止桌面后台服务。')
         const targetDir = join(configuration.happyHomeDir, 'headless', randomUUID())
         const target = join(targetDir, 'berry-bot')
         mkdirSync(targetDir, { recursive: true, mode: 0o700 })
-        copyFileSync(binary, target, constants.COPYFILE_EXCL)
-        await transferRunnerInstallation({ scope, to: 'headless', expectedGeneration: state.generation,
-            confirmed: true, rollbackPath: binary, verify: async () => {
-                const check = spawnSync('/usr/bin/codesign', ['--verify', '--strict', target], { timeout: 10000 })
-                const probe = spawnSync(target, ['--version'], { encoding: 'utf8', timeout: 10000 })
-                return check.status === 0 && probe.status === 0 && probe.stdout.includes(`version: ${version} (`)
-            } })
+        try {
+            copyFileSync(binary, target, constants.COPYFILE_EXCL)
+            await transferRunnerInstallation({ scope, to: 'headless', expectedGeneration: state.generation,
+                confirmed: true, rollbackPath: binary, verify: async () => {
+                    const check = spawnSync('/usr/bin/codesign', ['--verify', '--strict', target], { timeout: 10000 })
+                    const probe = spawnSync(target, ['--version'], { encoding: 'utf8', timeout: 10000 })
+                    return check.status === 0 && probe.status === 0 && probe.stdout.includes(`version: ${version} (`)
+                } })
+        } catch (error) {
+            // A lock release can fail after ownership has already committed.
+            if (readRunnerInstallation()?.owner === 'desktop') rmSync(targetDir, { recursive: true, force: true })
+            throw error
+        }
         console.log(`已移交独立无头版，设备身份保留。服务仍按要求停止。独立程序：${target}`)
         return
     }
-    if (action !== 'start' || !root || !statSync(root).isDirectory() || realpathSync(root) !== root) throw new Error('请重新选择有效的工作目录。')
+    if (action !== 'start' || !root) throw new Error('请重新选择有效的工作目录。')
     const manifest = serviceManifest(binary, root, configuration.happyHomeDir)
     if (state?.owner === 'headless' && !state.desktopConsent) throw new Error('已有独立安装，请先确认交接。')
     process.env.BERRY_AGENT_DISTRIBUTION = 'desktop'
@@ -155,27 +237,32 @@ async function run(args: string[]) {
         unload()
         mkdirSync(base, { recursive: true, mode: 0o700 })
         const tmp = `${plist}.${randomUUID()}`
-        writeFileSync(tmp, manifest, { mode: 0o600, flag: 'wx' })
-        renameSync(tmp, plist)
-        if (!launchctl('bootstrap', domain, plist)) {
-            markRunnerStopped()
-            rmSync(plist, { force: true })
+        try {
+            writeFileSync(tmp, manifest, { mode: 0o600, flag: 'wx', flush: true })
+            renameSync(tmp, plist)
+        } finally {
+            rmSync(tmp, { force: true })
+        }
+        // A failed bootstrap may have taken effect. Leave the plist for the transaction's undo.
+        if (launchctl('bootstrap', domain, plist).status !== 0) {
             throw new Error('后台服务注册失败。请检查系统登录项设置。')
         }
-        for (let i = 0; i < 50; i++) {
-            await Bun.sleep(200)
+        const rounds = Math.floor(startConfirmBudgetMs() / pollMs)
+        for (let i = 0; i < rounds; i++) {
+            await Bun.sleep(pollMs)
             const current = await readRunnerState()
             if (current?.startedWithMachineId === machineId && current.startedWithCliVersion === version
+                && current.startedWithApiUrl === core && current.startedWithVersionHandoffDisabled === true
                 && 'installationGeneration' in current && current.installationGeneration === generation
                 && JSON.stringify(current.startedWithArgv) === JSON.stringify(['runner', 'start-sync', '--workspace-root', root])
                 && await checkIfRunnerRunningAndCleanupStaleState()) {
                 if (state?.updateRequest?.version === version) await acknowledgeDesktopUpdate(state.updateRequest.id)
-                console.log('后台进程已启动，请在设备列表核实与 Core 的连接。')
                 return
             }
         }
         throw new Error('后台启动未确认，已停止本次交接，请核对设备状态。')
     }, async () => { unload() })
+    console.log('后台进程已启动，请在设备列表核实与 Core 的连接。')
 }
 
 export const desktopServiceCommand: CommandDefinition = {
