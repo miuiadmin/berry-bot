@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { DshResumeBinding } from '@berry/protocol/rpcMethods'
 import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore, type RecoveryCause, type RecoveryItem, type RecoveryRow, type RecoveryTarget } from '../store/recoveryStore'
 
@@ -7,7 +8,8 @@ type Sources = {
     machine(id: string): Machine | undefined
     authorized(namespace: string, machineId: string, sessionId: string): boolean
     nativeId(session: Session): string | undefined
-    probe(row: RecoveryRow): Promise<boolean>
+    probe(row: RecoveryRow, expected?: DshResumeBinding): Promise<boolean | 'native_ready'>
+    resumeBlocked?(sessionId: string): boolean
     resumeIdle?(row: RecoveryRow): Promise<boolean>
     busy(session: Session): boolean
     now?: () => number
@@ -282,9 +284,11 @@ export class RecoveryCoordinator {
 
     private defer(row: RecoveryRow, reason: string, uncertain = false): void {
         const now = this.now()
+        // Once reserved, no deadline or number of wrapper replies proves the native outcome.
+        const pendingResume = row.action === 'resume_requested'
         const attention = now >= row.deadlineAt || (reason === 'probe_unconfirmed' && row.attempts >= 8)
         const delay = Math.min(30_000, Math.round(1000 * 2 ** Math.min(5, row.attempts - 1) * (1 + Math.random() * 0.2)))
-        if (this.store.report(row, attention ? 'attention' : uncertain ? 'uncertain' : 'waiting', reason, now,
+        if (this.store.report(row, pendingResume ? 'uncertain' : attention ? 'attention' : uncertain ? 'uncertain' : 'waiting', reason, now,
             attention ? null : Math.min(row.deadlineAt, now + delay)) && attention) {
             console.warn('[recovery] manual review required', row.actionId, reason)
         }
@@ -328,6 +332,14 @@ export class RecoveryCoordinator {
         return false
     }
 
+    private resumeBlocked(sessionId: string): boolean {
+        try {
+            return this.sources.resumeBlocked?.(sessionId) ?? false
+        } catch {
+            return true
+        }
+    }
+
     private async checkExit(row: RecoveryRow): Promise<void> {
         const { machineId, sessionId, namespace } = row
         const session = this.sources.session(sessionId)
@@ -343,20 +355,35 @@ export class RecoveryCoordinator {
         if (!inventory || inventory.at < row.createdAt || this.now() - inventory.at > 30_000) return this.defer(row, 'inventory_required')
         if (!live || !row.evidenceRef || row.evidenceRef !== this.context(session) || !session.metadata?.hostPid) return this.defer(row, 'identity_unverified', true)
         if (row.blocker || live.blocker || live.originalRun !== null || row.originalRun !== null) return this.defer(row, 'run_unconfirmed', true)
+        // This check and the durable reservation must share one synchronous turn.
+        // A busy queue or competing resume must not consume the one-shot lease.
+        if (this.resumeBlocked(sessionId)) return this.defer(row, 'run_unconfirmed', true)
         if (row.action === 'verified_exit') {
             if (session.active || inventory.ids.has(sessionId) || live.identity !== row.identity || !this.sources.resumeIdle
                 || row.cause !== 'disconnect' || row.runnerStartedAt !== machine.runnerState.startedAt) return this.defer(row, 'process_unconfirmed', true)
             if (!this.store.reserveResume(row, this.now())) return this.defer(row, 'restart_outcome_unknown', true)
             const started = await this.sources.resumeIdle(row).catch(() => false)
-            if (!this.stopped) this.store.report(row, started ? 'waiting' : 'uncertain', started ? 'inventory_required' : 'restart_outcome_unknown', this.now(), this.now() + 2000)
+            if (!this.stopped) this.store.report(row, 'uncertain', started ? 'inventory_required' : 'restart_outcome_unknown', this.now(), this.now() + 2000)
             return
         }
         if (!session.active || !inventory.ids.has(sessionId) || live.identity === row.identity || session.activeAt < row.createdAt) return this.defer(row, 'process_unconfirmed', true)
-        const confirmed = await this.sources.probe(row).catch(() => false)
+        const { hostPid, hostStartMarker, dshSessionId } = session.metadata
+        if (!hostStartMarker || !dshSessionId) return this.defer(row, 'identity_unverified', true)
+        const proof = await this.sources.probe(row, { hostPid, hostStartMarker, dshSessionId }).catch(() => false)
         if (this.stopped) return
         const current = this.sources.session(sessionId)
-        if (!confirmed || !current?.active || !this.sources.authorized(namespace, machineId, sessionId)
-            || this.snapshot(current)?.identity !== live.identity || this.snapshot(current)?.blocker) return this.defer(row, 'probe_unconfirmed', true)
+        const after = current && this.snapshot(current)
+        const runner = this.machineOf(machineId)
+        const latest = this.inventory.get(this.key(namespace, machineId))
+        if (proof !== 'native_ready' || !current?.active || current.activeAt < row.createdAt
+            || !this.sources.authorized(namespace, machineId, sessionId) || this.stopFenced(namespace, sessionId)
+            || !runner?.active || runner.namespace !== namespace || runner.runnerState?.status !== 'running'
+            || runner.runnerState.startedAt !== live.runnerStartedAt || !latest?.ids.has(sessionId)
+            || latest.at < row.createdAt || this.now() - latest.at > 30_000
+            || this.context(current) !== row.evidenceRef || after?.identity !== live.identity
+            || after.blocker || after.originalRun !== null || this.resumeBlocked(sessionId)) {
+            return this.defer(row, 'probe_unconfirmed', true)
+        }
         this.store.report(row, 'recovered', 'live_session_verified', this.now(), null)
     }
 

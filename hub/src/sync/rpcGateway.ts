@@ -21,6 +21,8 @@ import {
     LIST_RPC_TIMEOUT_MS,
     PERMISSION_REQUEST_NOT_FOUND_MESSAGE,
     RPC_METHODS,
+    type DshResumeBinding,
+    type DshResumeProof,
     type SessionStopPreparationLease
 } from '@berry/protocol/rpcMethods'
 import {
@@ -1276,12 +1278,25 @@ export class RpcGateway {
         return await this.machineRpc(machineId, RPC_METHODS.ListClaudeModels, {}, MODEL_LIST_RPC_TIMEOUT_MS) as RpcListClaudeModelsResponse
     }
 
-    async probeRecoverySession(row: { sessionId: string; namespace: string; actionId: string; generation: number }): Promise<boolean> {
+    async probeRecoverySession(
+        row: { sessionId: string; namespace: string; actionId: string; generation: number },
+        expected?: DshResumeBinding
+    ): Promise<boolean | 'native_ready'> {
         const method = `${row.sessionId}:${RPC_METHODS.Ping}`
         const socketId = this.rpcRegistry.getSocketIdForMethod(method)
         if (!socketId) return false
-        const result = await this.rpcCall(method, { actionId: row.actionId, generation: row.generation }, 4000, row.namespace)
-        return this.rpcRegistry.getSocketIdForMethod(method) === socketId && (result as { ok?: unknown } | null)?.ok === true
+        const probe = { actionId: row.actionId, generation: row.generation }
+        const result = await this.rpcCall(method, probe, 4000, row.namespace)
+        const owned = (name: string) => this.rpcRegistry.getSocketIdForMethod(name) === socketId
+        if (!owned(method) || (result as { ok?: unknown } | null)?.ok !== true) return false
+        if (!expected) return true // wrapper only
+        const native = `${row.sessionId}:${RPC_METHODS.ProbeDshResume}`
+        if (!owned(native)) return false
+        const proof = await this.rpcCall(native, probe, 4000, row.namespace) as Partial<DshResumeProof> | null
+        return owned(method) && owned(native) && proof?.ready === true && proof.sessionId === row.sessionId
+            && proof.actionId === row.actionId && proof.generation === row.generation
+            && proof.hostPid === expected.hostPid && proof.hostStartMarker === expected.hostStartMarker
+            && proof.dshSessionId === expected.dshSessionId ? 'native_ready' : false
     }
 
     private async sessionRpc(

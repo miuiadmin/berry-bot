@@ -10,15 +10,18 @@ import {
     RpcTimeoutError
 } from './rpcGateway'
 
-function createGateway() {
+function createGateway(resumeProof?: () => unknown, owner = () => 'socket-1') {
     const timeouts: number[] = []
     const calls: Array<{ method: string; params: string }> = []
     const socket = {
+        data: { namespace: 'ns' },
         timeout(timeoutMs: number) {
             timeouts.push(timeoutMs)
             return {
                 async emitWithAck(_event: string, payload: { method: string; params: string }) {
                     calls.push(payload)
+                    if (payload.method === `s:${RPC_METHODS.Ping}`) return JSON.stringify({ ok: true })
+                    if (payload.method === `s:${RPC_METHODS.ProbeDshResume}`) return JSON.stringify(resumeProof?.())
                     if (payload.method.endsWith(':stop-session')) return JSON.stringify({ status: 'already_gone' })
                     if (payload.method.endsWith(':cursor-chat-store-status')) {
                         return JSON.stringify({ onDisk: false, store: null })
@@ -50,7 +53,7 @@ function createGateway() {
 
     const rpcRegistry = {
         getSocketIdForMethod() {
-            return 'socket-1'
+            return owner()
         }
     } as unknown as RpcRegistry
 
@@ -60,6 +63,32 @@ function createGateway() {
         calls
     }
 }
+
+describe('DSH recovery readiness', () => {
+    const row = { sessionId: 's', namespace: 'ns', actionId: 'a', generation: 7 }
+    const expected = { hostPid: 21, hostStartMarker: 'new', dshSessionId: 'native' }
+    const proof = { ...row, ...expected, ready: true }
+
+    it('only accepts the same wrapper and native session for this probe', async () => {
+        const { gateway, calls } = createGateway(() => proof)
+        expect(await gateway.probeRecoverySession(row, expected)).toBe('native_ready')
+        expect(calls.map(c => c.method)).toEqual([`s:${RPC_METHODS.Ping}`, `s:${RPC_METHODS.ProbeDshResume}`])
+        expect(JSON.parse(calls[1]!.params)).toEqual({ actionId: 'a', generation: 7 })
+        for (const mismatch of [
+            { hostPid: 42 }, { hostStartMarker: 'old' }, { sessionId: 'other' }, { dshSessionId: 'other' },
+            { generation: 6 }, { actionId: 'other' }, { ready: false }
+        ]) {
+            const bad = createGateway(() => ({ ...proof, ...mismatch }))
+            expect(await bad.gateway.probeRecoverySession(row, expected)).toBe(false)
+        }
+    })
+
+    it('discards a reply when the socket changes during native verification', async () => {
+        let owner = 'first'
+        const { gateway } = createGateway(() => { owner = 'next'; return proof }, () => owner)
+        expect(await gateway.probeRecoverySession(row, expected)).toBe(false)
+    })
+})
 
 describe('RpcGateway RPC timeouts', () => {
     it('allows Codex startup and preflight to finish before the outer RPC expires', async () => {

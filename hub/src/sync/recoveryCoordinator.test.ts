@@ -6,7 +6,7 @@ import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore } from '../store/recoveryStore'
 import { RecoveryCoordinator } from './recoveryCoordinator'
 
-function fixture(probe = async () => true, resumeIdle?: () => Promise<boolean>) {
+function fixture(probe: () => Promise<boolean | 'native_ready'> = async () => true, resumeIdle?: () => Promise<boolean>, resumeBlocked?: () => boolean) {
     let now = 1_000
     let authorized = true
     let probes = 0
@@ -17,7 +17,7 @@ function fixture(probe = async () => true, resumeIdle?: () => Promise<boolean>) 
     const machine = { namespace: 'ns', id: 'm', active: true, runnerState: { status: 'running', startedAt: 10 } } as Machine
     const store = new RecoveryStore(':memory:')
     const coordinator = new RecoveryCoordinator(store, {
-        resumeIdle, now: () => now, session: () => session, machine: () => machine,
+        resumeIdle, resumeBlocked, now: () => now, session: () => session, machine: () => machine,
         authorized: () => authorized, nativeId: s => s.metadata?.dshSessionId,
         busy: () => false, probe: async () => { probes++; return probe() }
     })
@@ -216,9 +216,61 @@ describe('recovery coordinator', () => {
 
 
 describe('automatic recovery requires positive exit proof', () => {
+    it('leaves the lease untouched while blocked, then keeps wrapper-only replies uncertain', async () => {
+        let blocked = true
+        let launches = 0
+        const f = fixture(async () => true, async () => { launches++; return true }, () => blocked)
+        const reserve = spyOn(f.store, 'reserveResume')
+        try {
+            f.session.metadata!.hostPid = 21
+            f.coordinator.recordExit(f.session)
+            f.session.active = false
+            f.coordinator.heartbeat(f.machine, [], false)
+            await Bun.sleep(5)
+            expect(reserve).not.toHaveBeenCalled()
+            expect(f.item().status).toBe('uncertain')
+            blocked = false
+            f.advance(5000)
+            await f.coordinator.tick()
+            expect(f.item().status).toBe('uncertain')
+            f.session.active = true
+            Object.assign(f.session.metadata!, { hostPid: 42, hostStartMarker: 'new' })
+            for (let i = 0; i < 9; i++) {
+                f.advance(31_000)
+                f.coordinator.heartbeat(f.machine, ['s'], false)
+                await f.coordinator.tick()
+                expect(f.item().status).toBe('uncertain')
+            }
+            expect(f.probes()).toBeGreaterThan(0)
+            expect(reserve).toHaveBeenCalledTimes(1)
+            expect(launches).toBe(1)
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+
+    it('discards native-ready evidence if ownership changes during the probe', async () => {
+        const f = fixture(async () => {
+            f.session.metadata!.hostStartMarker = 'third'
+            return 'native_ready' as const
+        }, async () => true)
+        try {
+            f.session.metadata!.hostPid = 21
+            f.coordinator.recordExit(f.session)
+            f.session.active = false
+            f.coordinator.heartbeat(f.machine, [], false)
+            await Bun.sleep(5)
+            f.session.active = true
+            Object.assign(f.session.metadata!, { hostPid: 42, hostStartMarker: 'second' })
+            f.advance(5000)
+            f.coordinator.heartbeat(f.machine, ['s'], false)
+            await f.coordinator.tick()
+            expect(f.probes()).toBe(1)
+            expect(f.item().status).toBe('uncertain')
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+
     it('reserves one resume per generation and verifies the same native context before declaring recovery', async () => {
         let launches = 0
-        const f = fixture(async () => true, async () => { launches++; return true })
+        const f = fixture(async () => 'native_ready' as const, async () => { launches++; return true })
         try {
             f.session.metadata!.hostPid = 21
             f.coordinator.recordExit(f.session)

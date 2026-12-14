@@ -1177,11 +1177,11 @@ export class SyncEngine {
             },
             nativeId: s => this.resolveAgentResumeId(s, s.namespace, { persist: false }) ?? undefined,
             busy: s => this.sessionCache.hasInterruptedTurn(s.id) || !!store.sessionJobs.getPrimaryLiveRunning(s.id),
-            probe: row => this.rpcGateway.probeRecoverySession(row),
+            probe: (row, expected) => this.rpcGateway.probeRecoverySession(row, expected),
+            resumeBlocked: id => this.historyActionsInFlight.has(id) || this.inFlightDshRecycles.has(id)
+                || this.restartInFlight.has(id) || this.resumeTails.has(id) || this.endsInFlight.has(id)
+                || store.messages.getUninvokedLocalMessages(id, { limit: 1 }).length > 0,
             resumeIdle: async row => {
-                if (this.historyActionsInFlight.has(row.sessionId) || this.inFlightDshRecycles.has(row.sessionId)
-                    || this.restartInFlight.has(row.sessionId) || this.resumeTails.has(row.sessionId)
-                    || store.messages.getUninvokedLocalMessages(row.sessionId, { limit: 1 }).length) return false
                 const result = await this.resumeSession(row.sessionId, row.namespace, { origin: 'automatic' })
                 return result.type === 'success' && result.sessionId === row.sessionId
             }
