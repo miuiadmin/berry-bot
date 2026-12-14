@@ -13,6 +13,15 @@ import app.berry.data.sse.AndroidNetworkMonitor
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.withTimeout
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.berry.companion.feature.newsession.DataStoreNewSessionPrefs
+import app.berry.companion.feature.newsession.NewSessionForm
+import app.berry.companion.feature.newsession.NewSessionLogic
+import app.berry.companion.feature.newsession.PendingCreation
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.util.UUID
 import app.berry.data.api.BerryApi
 import app.berry.data.send.OutboxSendInput
 import app.berry.data.send.SendOutbox
@@ -67,19 +76,108 @@ class UnifiedApiDeviceTest {
         }
     }
 
+    private fun fixtureClient(encodedCert: String): OkHttpClient.Builder {
+        val cert = CertificateFactory.getInstance("X.509").generateCertificate(
+            Base64.decode(encodedCert, Base64.URL_SAFE).inputStream(),
+        )
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("fixture", cert) }
+        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
+        val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        return OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust)
+            .followRedirects(false).followSslRedirects(false)
+    }
+
+    /** continuity-device.mjs starts each phase in a fresh instrumentation process. */
+    @Test fun coldStartAcrossClients() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeNotNull(args.getString("continuityPhase"))
+        fun arg(key: String) = requireNotNull(args.getString(key))
+        val phase = arg("continuityPhase")
+        val port = arg("fixturePort").toInt().also { require(it in 1..65535) }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = fixtureClient(arg("fixtureCert")).addInterceptor { chain ->
+            val request = chain.request().newBuilder().header("Authorization", "Bearer ${arg("fixtureToken")}").build()
+            val response = chain.proceed(request)
+            val path = request.url.encodedPath
+            if (request.method == "POST" && response.isSuccessful &&
+                ((phase == "create" && path.endsWith("/spawn")) || (phase == "send" && path.endsWith("/commands")))) {
+                // The server committed, but neither response body reaches BerryApi.
+                android.os.Process.killProcess(android.os.Process.myPid())
+                error("instrumentation survived kill")
+            }
+            response
+        }.build()
+        val api = BerryApi("https://10.0.2.2:$port", client)
+        val data = PreferenceDataStoreFactory.create { File(context.filesDir, "continuity.preferences_pb") }
+        val prefs = DataStoreNewSessionPrefs(data, "device")
+        val journal = File(context.filesDir, "continuity-outbox.json")
+        val text = "Android 首发 🍓"
+        runBlocking {
+            val outbox = SendOutbox(scopedSendStore(journal, 1, "device"), this)
+            outbox.whenLoaded()
+            check(DataStoreNewSessionPrefs(data, "other").creations().isEmpty())
+            check(scopedSendStore(journal, 2, "device").load().isEmpty())
+            when (phase) {
+                "create" -> {
+                    check(api.getSessions().sessions.isEmpty() && outbox.size() == 0)
+                    val machine = api.getMachines().machines.single { it.active }
+                    val models = api.getMachineDshModels(machine.id)
+                    check(models.success)
+                    val form = NewSessionForm(machine.id, "/work", "dsh", models.availableModels!!.single().modelId,
+                        firstDraft = text)
+                    val request = NewSessionLogic.buildSpawnRequest(form, false).copy(requestId = UUID.randomUUID().toString())
+                    prefs.begin(PendingCreation(form, request), emptyList())
+                    api.spawnSession(machine.id, request)
+                    error("expected process death at create ACK")
+                }
+                "send" -> {
+                    val item = prefs.creations().single()
+                    assertEquals(text, item.form.firstDraft)
+                    val receipt = api.lookupSpawn(item.machineId, item.requestId)
+                    assertEquals("success", receipt.type)
+                    val id = requireNotNull(receipt.sessionId)
+                    prefs.confirm(item, id)
+                    val draft = requireNotNull(prefs.chatDrafts.load(id))
+                    assertEquals(text, draft)
+                    api.health()
+                    check(api.supportsSessionCommands && outbox.size() == 0)
+                    val input = OutboxSendInput(id, draft, UUID.randomUUID().toString(), System.currentTimeMillis())
+                    check(outbox.remember(input))
+                    prefs.chatDrafts.afterOutboxCommit(id, clearDraft = true)
+                    api.postOutboxedMessage(id, SendMessageRequest(draft, localId = input.localId)) {
+                        outbox.checkpoint(id, input.localId, it)
+                    }
+                    error("expected process death at send ACK")
+                }
+                "verify" -> {
+                    val id = arg("targetSession")
+                    check(prefs.creations().isEmpty() && prefs.chatDrafts.load(id) == null)
+                    val entry = outbox.list(id).single()
+                    check(entry.commandAttempt && entry.attemptedAt != null && entry.input.text == text)
+                    assertEquals(RecoveredCommand.Unresolved, api.resolveOutboxedCommand(entry))
+                    assertEquals(entry, scopedSendStore(journal, 1, "device").load().single())
+                    assertEquals(RecoveredCommand.Accepted, api.resolveOutboxedCommand(entry))
+                    val messages = api.getMessages(id, limit = 20).messages.sortedBy { it.seq }
+                    assertEquals(listOf(entry.input.localId, "peer-followup"), messages.map { it.localId })
+                    assertEquals(listOf(text, "Web 追问"), messages.map {
+                        it.content.jsonObject.getValue("content").jsonObject.getValue("text").jsonPrimitive.content
+                    })
+                    check(messages.map { it.id }.distinct().size == 2 && messages[0].seq!! < messages[1].seq!!)
+                    outbox.forget(id, entry.input.localId)
+                    check(scopedSendStore(journal, 1, "device").load().isEmpty())
+                }
+                else -> error("unknown continuity phase")
+            }
+        }
+    }
+
     @Test fun pairedReadsAndLostReceipt() {
         val args = InstrumentationRegistry.getArguments()
         assumeNotNull(args.getString("fixturePort"))
         fun arg(key: String) = requireNotNull(args.getString(key))
         val port = arg("fixturePort").toInt()
         require(port in 1..65535)
-        val cert = CertificateFactory.getInstance("X.509").generateCertificate(
-            Base64.decode(arg("fixtureCert"), Base64.URL_SAFE).inputStream(),
-        )
-        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("fixture", cert) }
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
-        val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
-        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val deathPhase = args.getString("deathPhase")
         val rounds = arg("rounds").toInt().also { require(it in 1..3600) }
         val intervalMs = arg("intervalMs").toLong().also { require(it in 0..60_000) }
@@ -92,8 +190,7 @@ class UnifiedApiDeviceTest {
         val report = AtomicReference<String?>()
         val drop = AtomicBoolean(false)
         val interruptRead = AtomicBoolean(false)
-        val client = OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust)
-            .followRedirects(false).followSslRedirects(false)
+        val client = fixtureClient(arg("fixtureCert"))
             .addInterceptor { chain ->
                 val request = chain.request()
                 val builder = request.newBuilder().header("Authorization", "Bearer ${arg("fixtureToken")}")

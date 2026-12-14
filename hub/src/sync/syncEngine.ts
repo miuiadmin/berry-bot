@@ -6751,6 +6751,8 @@ export class SyncEngine {
 
     private releaseOfflineTaskHolds(sessionId: string): void {
         if (this.stops.offlineTaskHolds.size === 0) return
+        const session = this.sessionCache.getSession(sessionId)
+        if (session && this.recovery?.stopFenced(session.namespace, sessionId)) return
         for (const [taskId, heldFor] of this.stops.offlineTaskHolds) {
             if (heldFor !== sessionId) continue
             this.sessionTaskRunner.release(taskId)
@@ -10988,6 +10990,7 @@ export class SyncEngine {
                     // The session is open again by someone's hand: the stop it was fenced by is answered for.
                     // A stop that landed while the resume was under way wrote a newer version and keeps its fence.
                     this.recovery.reopen(namespace, sessionId, stopVersion)
+                    this.releaseOfflineTaskHolds(sessionId)
                 }
                 return result
             } finally {
