@@ -21,6 +21,15 @@ with tempfile.TemporaryDirectory() as tmp:
       CREATE TABLE sessions(agent_state); CREATE TABLE session_jobs(status, heartbeat_at);
       CREATE TABLE messages(local_id, invoked_at, scheduled_at, created_at);''')
     assert check(0)['status'] == 'quiet_snapshot'
+    db.execute('DROP TABLE command_ledger')
+    db.commit()
+    assert check(0)['status'] == 'quiet_snapshot'
+    db.execute('CREATE TABLE command_ledger(unexpected)')
+    db.commit()
+    check(2)
+    db.execute('DROP TABLE command_ledger')
+    db.execute('CREATE TABLE command_ledger(state)')
+    db.commit()
     now = int(time.time()*1000)
     db.execute('INSERT INTO messages VALUES(?,NULL,?,?)', ('later', now+60000, now))
     db.execute('INSERT INTO sessions VALUES(?)', ('{"requests":{}}',))

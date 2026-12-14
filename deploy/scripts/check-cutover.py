@@ -13,7 +13,6 @@ def inspect(db, now):
     try:
         queries = {
             'open_turns': 'SELECT COUNT(*) FROM session_turns WHERE ended_at IS NULL',
-            'pending_commands': "SELECT COUNT(*) FROM command_ledger WHERE state='pending'",
             'pending_permissions': """SELECT COUNT(*) FROM sessions s, json_each(s.agent_state, '$.requests')
                                       WHERE s.agent_state IS NOT NULL""",
             'jobs_with_heartbeat': """SELECT COUNT(*) FROM session_jobs
@@ -21,8 +20,11 @@ def inspect(db, now):
             'due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
                                       AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
         }
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_creation_receipts'").fetchone():
-            queries['pending_creations'] = "SELECT COUNT(*) FROM session_creation_receipts WHERE state='pending'"
+        # Installed lazily on first claim. A new Core can have neither ledger. A
+        # table with an unexpected schema must still fail the whole snapshot.
+        for label, table in [('pending_commands', 'command_ledger'), ('pending_creations', 'session_creation_receipts')]:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                queries[label] = f"SELECT COUNT(*) FROM {table} WHERE state='pending'"
         return {name: db.execute(query, {'now': now}).fetchone()[0] for name, query in queries.items()}
     finally:
         db.rollback()
