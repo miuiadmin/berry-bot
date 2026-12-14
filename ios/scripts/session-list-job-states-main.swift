@@ -136,6 +136,7 @@ final class HubSession {
     let machineStore: any MachineListStoring
     let lastSeenStore: LastSeenStore
     let hubUrl: String
+    var localScope: String { "\(hubUrl):fixture-account" }
 
     init(
         sessionStore: any SessionListStoring,

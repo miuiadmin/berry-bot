@@ -264,3 +264,26 @@ describe('automatic recovery requires positive exit proof', () => {
         })
     }
 })
+
+it('promotes the last active heartbeat into a durable recovery plan without asserting online state', () => {
+    const dir = mkdtempSync(join(import.meta.dir, '.recovery-test-'))
+    const path = join(dir, 'fixture.db')
+    const target = { namespace: 'n', machineId: 'm', sessionId: 's', identity: 'hash', originalRun: null, blocker: null, runnerStartedAt: 1 }
+    try {
+        const initial = new RecoveryStore(path)
+        initial.checkpoint(target)
+        initial.checkpoint({ ...target, sessionId: 'closed' })
+        initial.forgetCheckpoint('n', 'closed')
+        initial.close()
+        const restarted = new RecoveryStore(path)
+        try {
+            restarted.restoreCheckpoints(100)
+            const items = restarted.list('n')
+            expect(items).toHaveLength(1)
+            expect(items[0]).toMatchObject({ sessionId: 's', status: 'pending' })
+            restarted.restoreCheckpoints(200)
+            expect(restarted.list('n')).toEqual(items)
+            expect(restarted.list('other')).toEqual([])
+        } finally { restarted.close() }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+})
