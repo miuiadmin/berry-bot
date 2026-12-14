@@ -39,7 +39,7 @@ data class WorkflowPlan(
     val phases: List<WorkflowPhase>,
     /** Agent labels with no phase sibling (rendered outside the checklist). */
     val strayAgents: List<String>,
-    /** True when the script carried a `[hapi: truncated N chars]` marker. */
+    /** True when the script carried a `[berry: truncated N chars]` or legacy marker marker. */
     val truncated: Boolean,
 )
 
@@ -50,7 +50,7 @@ sealed interface WorkflowOutcome {
 }
 
 /** Truncation markers injected when the runner clips oversized payloads. */
-private val TRUNCATION_MARKER_RE = Regex("""\[hapi:\s*truncated\s+\d+\s+chars?\s*\]""", RegexOption.IGNORE_CASE)
+private val TRUNCATION_MARKER_RE = Regex("""\[(?:berry|hapi):\s*truncated\s+\d+\s+chars?\s*\]""", RegexOption.IGNORE_CASE)
 
 fun stripWorkflowTruncationMarkers(script: String): Pair<String, Boolean> {
     if (!TRUNCATION_MARKER_RE.containsMatchIn(script)) return script to false

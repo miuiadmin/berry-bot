@@ -14,15 +14,15 @@ import kotlin.test.assertTrue
 /**
  * Wire-decoding conformance against the golden fixtures in
  * `shared/fixtures/` (path injected by the Gradle test task as
- * `hapi.fixtures.dir`). Every `.json` file under `chat/` must have its
+ * `berry.fixtures.dir`). Every `.json` file under `chat/` must have its
  * `input.messages` array decode into `List<DecryptedMessage>` — newly added
  * fixtures are picked up automatically and must never break wire decoding.
  */
 class FixtureDecodingTest {
 
     private val fixturesDir: File by lazy {
-        val path = System.getProperty("hapi.fixtures.dir")
-        assertNotNull(path, "hapi.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
+        val path = System.getProperty("berry.fixtures.dir")
+        assertNotNull(path, "berry.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
         val dir = File(path)
         assertTrue(dir.isDirectory, "fixtures dir does not exist: $dir")
         dir

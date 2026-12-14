@@ -151,6 +151,15 @@ class SseEngine(
      * watchdog's food and nothing else; this only lets a [app.berry.data.clock.HubClock] hear it.
      */
     private val onHeartbeatTimestamp: (SseSubscriptionKey, Long) -> Unit = { _, _ -> },
+    /**
+     * The optional `heartbeat.data.timeline` marker, when the frame carried a
+     * well-formed one (session-scoped pipes of hubs with timeline recovery
+     * enabled; null/absent on old hubs). Still engine-consumed food — never
+     * emitted downstream — surfaced here the same way the timestamp is, so
+     * whoever owns message-window recovery can re-enter it on a first or
+     * changed stamp.
+     */
+    private val onHeartbeatTimeline: (SseSubscriptionKey, SyncEvent.Heartbeat.Timeline) -> Unit = { _, _ -> },
 ) {
     constructor(
         baseUrl: String,
@@ -708,6 +717,7 @@ class SseEngine(
             is SyncEvent.Heartbeat -> {
                 // Watchdog food (activity recorded above) and the hub's clock sample; no emission.
                 parsed.data?.timestamp?.let { onHeartbeatTimestamp(key, it) }
+                parsed.data?.timeline?.let { onHeartbeatTimeline(key, it) }
             }
             is SyncEvent.ConnectionChanged -> {
                 // One handshake per connection normally; surface a repeat the

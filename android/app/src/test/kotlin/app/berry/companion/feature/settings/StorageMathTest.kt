@@ -10,7 +10,7 @@ class StorageMathTest {
 
     private fun usage(db: Long, wal: Long, shm: Long): SqliteStorageUsageResponse =
         SqliteStorageUsageResponse(
-            path = "/x/hapi.db",
+            path = "/x/berry.db",
             databaseBytes = db,
             walBytes = wal,
             shmBytes = shm,

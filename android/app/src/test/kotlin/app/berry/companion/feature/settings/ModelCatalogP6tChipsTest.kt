@@ -59,7 +59,7 @@ class ModelCatalogP6tChipsTest {
     // ------------------------------------------------------------- chips --
 
     @Test
-    fun `a hapi that cannot relay and a machine that is away say so first`() {
+    fun `a berry that cannot relay and a machine that is away say so first`() {
         val old = modelCatalogChip(machine(capable = false), model)
         assertEquals(ModelCatalogChipKind.MUTED, old.kind)
         assertEquals(ModelCatalogChipNote.OldRunner, old.note)

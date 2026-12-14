@@ -10,9 +10,9 @@ import kotlinx.serialization.json.doubleOrNull
 
 /**
  * Voice personality / delivery controls shared by Settings and the realtime
- * sessions. Port of the web's `@hapi/protocol/voice-personality`
+ * sessions. Port of the web's `@berry/protocol/voice-personality`
  * (`shared/src/voicePersonality.ts`) and of the language block the web keeps
- * in `@hapi/protocol/voice` (`shared/src/voice.ts`).
+ * in `@berry/protocol/voice` (`shared/src/voice.ts`).
  *
  * @see docs/plans/voice-personality-config.md
  */

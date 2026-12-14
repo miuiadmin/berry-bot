@@ -104,7 +104,7 @@ class UsageDecodingTest {
             SqliteStorageUsageResponse.serializer(),
             """
             {
-              "path": "/home/hapi/.hapi/hapi.db",
+              "path": "/home/berry/.berry-bot/berry.db",
               "databaseBytes": 84930560,
               "walBytes": 4194304,
               "shmBytes": 32768,
@@ -114,7 +114,7 @@ class UsageDecodingTest {
             """.trimIndent(),
         )
 
-        assertEquals("/home/hapi/.hapi/hapi.db", storage.path)
+        assertEquals("/home/berry/.berry-bot/berry.db", storage.path)
         assertEquals(84_930_560, storage.databaseBytes)
         assertEquals(4_194_304, storage.walBytes)
         assertEquals(32_768, storage.shmBytes)

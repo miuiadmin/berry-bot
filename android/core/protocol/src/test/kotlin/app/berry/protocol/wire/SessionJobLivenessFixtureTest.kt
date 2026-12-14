@@ -28,13 +28,13 @@ import kotlin.test.assertTrue
  * `SessionJobLivenessFixtureTests.swift`).
  *
  * It lives beside the owner of the predicate, half a directory up from the
- * `shared/fixtures` tree `hapi.fixtures.dir` points at — the file sits next to
+ * `shared/fixtures` tree `berry.fixtures.dir` points at — the file sits next to
  * the TS module that owns it, not in the generated fixtures tree.
  */
 class SessionJobLivenessFixtureTest {
     private val fixture: JsonObject by lazy {
-        val fixturesDir = System.getProperty("hapi.fixtures.dir")
-            ?: error("hapi.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
+        val fixturesDir = System.getProperty("berry.fixtures.dir")
+            ?: error("berry.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
         val file = File(File(fixturesDir).parentFile, "src/sessionJobs.fixtures.json")
         assertTrue(file.isFile, "liveness fixture is missing: $file")
         BerryJson.parseToJsonElement(file.readText()).jsonObject

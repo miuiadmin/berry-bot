@@ -62,7 +62,7 @@ data class SessionPatch(
     /** Bare refetch trigger for `GET /sessions/:id/scratchlist`; carries no data. */
     val scratchlistUpdatedAt: Long? = null,
     /**
-     * tiann/hapi#1404: the list row's primary attached job; a null value
+     * upstream #1404: the list row's primary attached job; a null value
      * clears it. Summary-only — the detail [Session] has no such field.
      */
     val attachedJob: VersionedValue<AttachedJob>? = null,

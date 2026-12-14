@@ -198,7 +198,7 @@ class SessionListFilterPersistenceTest {
     }
 
     // ------------------------------------- machine pick (P6k, web
-    // `hapi-session-list-machine-filter`): restored on launch, and a machine
+    // `berry-session-list-machine-filter`): restored on launch, and a machine
     // that no longer answers falls back to All for good.
 
     @Test

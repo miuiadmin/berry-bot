@@ -61,7 +61,7 @@ import app.berry.companion.ui.components.ZoomableImageContent
 import app.berry.companion.ui.components.ZoomableImageViewerDialog
 import app.berry.companion.ui.theme.BerryExtendedColors
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -362,7 +362,7 @@ internal fun MermaidDiagramView(
     modifier: Modifier = Modifier,
     streamingPending: Boolean = false,
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val contentColor = LocalContentColor.current
     val diagramId = remember { MERMAID_DIAGRAM_IDS.incrementAndGet().toString() }
     val spec = remember(code, colors.isDark, diagramId) {

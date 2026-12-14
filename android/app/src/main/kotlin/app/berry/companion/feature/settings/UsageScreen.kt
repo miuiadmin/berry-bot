@@ -33,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.berry.companion.R
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.UsageSummaryBucket
 import app.berry.protocol.wire.UsageSummaryResponse
@@ -192,7 +192,7 @@ internal fun UsageSummaryContent(
         Text(
             text = stringResource(R.string.settings_usage_sessions, summary.totals.sessions),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
     }
 }
@@ -234,7 +234,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -264,7 +264,7 @@ private fun DailyUsageRow(row: UsageSummaryBucket, maxDaily: Long) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text = row.key, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint, modifier = Modifier.width(88.dp))
+        Text(text = row.key, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint, modifier = Modifier.width(88.dp))
         SettingsMeter(fraction = shareOf(row.totalTokens, maxDaily), height = 8.dp, modifier = Modifier.weight(1f))
         Text(
             text = UsageMath.formatTokens(row.totalTokens),
@@ -307,7 +307,7 @@ internal fun UsageBarList(rows: List<UsageSummaryBucket>) {
                 Text(
                     text = UsageMath.formatTokens(row.totalTokens),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             }
             SettingsMeter(fraction = shareOf(row.totalTokens, maxTokens), height = 6.dp, modifier = Modifier.padding(top = 8.dp))
@@ -319,7 +319,7 @@ internal fun UsageBarList(rows: List<UsageSummaryBucket>) {
                     UsageMath.formatTokens(row.outputTokens),
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }

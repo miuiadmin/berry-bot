@@ -99,9 +99,9 @@ import app.berry.companion.feature.chat.rememberMessageTimestamp
 import app.berry.companion.ui.markdown.LocalMarkdownLinkHandler
 import app.berry.companion.ui.markdown.LocalMarkdownRainbow
 import app.berry.companion.ui.markdown.Markdown
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.companion.feature.chat.attachments.AttachmentPolicy
 import app.berry.companion.feature.chat.attachments.PreviewImage
@@ -330,7 +330,8 @@ internal fun UserTextBlockView(
             )
         }
         if (showLeftFailedRetry && localId != null) {
-            val retryLabel = stringResource(R.string.chat_retry_send)
+            val pending = localId in interactions?.pendingReceipts?.collectAsState()?.value.orEmpty()
+            val retryLabel = stringResource(if (pending) R.string.send_receipt_check else R.string.chat_retry_send)
             Box(
                 modifier = Modifier
                     .padding(end = 6.dp)
@@ -390,7 +391,7 @@ internal fun UserTextBlockView(
 @Composable
 private fun BubbleAnnotations(block: UserTextBlock, presentation: UserTextPresentation) {
     Column {
-        val hint = MaterialTheme.hapi.hint
+        val hint = MaterialTheme.berry.hint
         when (presentation.translation) {
             UserTextTranslationState.TRANSLATED -> {
                 val action = stringResource(
@@ -438,7 +439,7 @@ private fun BubbleAnnotations(block: UserTextBlock, presentation: UserTextPresen
  */
 @Composable
 private fun SystemNoteLine(block: UserTextBlock, presentation: UserTextPresentation, modifier: Modifier) {
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val text = presentation.text.ifEmpty { block.text }
     val timestamp = rememberMessageTimestamp(block.invokedAt ?: block.createdAt)
     Box(modifier.fillMaxWidth().testTag("chat-system-note"), contentAlignment = Alignment.TopCenter) {
@@ -451,7 +452,7 @@ private fun SystemNoteLine(block: UserTextBlock, presentation: UserTextPresentat
             Text(text = "•", style = BerryTypography.caption, color = hint, modifier = Modifier.alpha(0.8f))
             Text(
                 text = text,
-                style = LocalHapiTypeStyles.current.caption,
+                style = LocalBerryTypeStyles.current.caption,
                 color = hint.copy(alpha = 0.8f),
                 modifier = Modifier.weight(1f, fill = false),
             )
@@ -592,7 +593,7 @@ private fun PromptMarkdown(text: String, observation: PromptDrawObservation?) {
 private fun PlainPrompt(text: String, observation: PromptDrawObservation?) {
     val target = LocalSearchMatch.current?.takeIf { it.active }
     val anchor = LocalSearchWordAnchor.current
-    val style = LocalHapiTypeStyles.current.body
+    val style = LocalBerryTypeStyles.current.body
     val tag = Modifier.testTag("chat-user-prompt-plain")
         .then(observation?.bodyModifier(PromptDrawRoute.Plain) ?: Modifier)
     val hasRainbow = remember(text) { promptHasRainbowWord(text) }
@@ -747,6 +748,7 @@ private fun FailedSendLine(block: UserTextBlock) {
     val canEdit = block.attachments.isNullOrEmpty() && !awaitingCancel
     // Why it failed, after the word for it (web `getSendFailure`) — or why it waits, as a kept copy does.
     val failures = interactions.sendFailures?.collectAsState()?.value.orEmpty()
+    val pending = localId in interactions.pendingReceipts?.collectAsState()?.value.orEmpty()
     // A send whose session could not come back says the page's sentence for that (web `resumeFailure.message`), not the line's message.
     val resumeFailure = interactions.sendResumeFailures?.collectAsState()?.value?.get(localId)
     val awaitingWords = stringResource(R.string.send_awaiting_cancel)
@@ -754,7 +756,8 @@ private fun FailedSendLine(block: UserTextBlock) {
     UserSendLine(
         phase = SendPhase.Failed,
         surface = SendLineSurface.Bubble,
-        failure = if (awaitingCancel) awaitingWords else resumeWords ?: failures[localId],
+        checkingReceipt = pending,
+        failure = if (awaitingCancel) awaitingWords else if (pending) null else resumeWords ?: failures[localId],
         onRetry = { interactions.retryFailedMessage(localId) }.takeIf { !awaitingCancel },
     ) {
         SendLineButton(
@@ -922,7 +925,7 @@ private fun rememberMessageGallery(viewer: MessageImageViewer, tapped: ZoomableI
 @Composable
 private fun DirectiveChip(value: String, modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.berryTokens
-    val fontSize = LocalHapiTypeStyles.current.body.fontSize
+    val fontSize = LocalBerryTypeStyles.current.body.fontSize
     // The sparkle is `0.92em` of that size.
     val glyph = with(LocalDensity.current) { (fontSize * 0.92f).toDp() }
     Surface(
@@ -1038,7 +1041,7 @@ private fun AttachmentChip(attachment: ChatAttachment) {
                     Text(
                         text = size,
                         style = BerryTypography.caption,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("chat-attachment-size"),

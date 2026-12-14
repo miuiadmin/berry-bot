@@ -33,7 +33,7 @@ data class NewSessionForm(
     val modelReasoningEffort: String = "default",
     /** Native permission mode for the flavors whose control is the mode select ([NewSessionLogic.usesNativePermissionSelect]). */
     val permissionMode: String = "default",
-    /** HAPI YOLO preference for the one flavor still on the YOLO toggle ([NewSessionLogic.usesYoloToggleCreateForm]: Berry). */
+    /** Berry Bot YOLO preference for the one flavor still on the YOLO toggle ([NewSessionLogic.usesYoloToggleCreateForm]: Berry). */
     val yolo: Boolean = false,
     /** `'simple' | 'worktree'`. */
     val sessionType: String = SESSION_TYPE_SIMPLE,

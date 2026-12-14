@@ -141,6 +141,15 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
         true
     }
 
+    /** Persist each actual route before sending. An explicit pre-dispatch rejection
+     * or withdrawal calls back with false to release the unused command marker. */
+    suspend fun postOutboxedMessage(sessionId: String, message: SendMessageRequest, beforeSend: suspend (Boolean) -> Unit): Boolean {
+        beforeSend(false)
+        return postMessage(sessionId, message)
+    }
+
+    suspend fun readOutboxReceipt(sessionId: String, commandId: String): app.berry.protocol.wire.SessionCommandReceipt? = null
+
     /** Shared root creation; only the initiating client navigates. */
     suspend fun clearConversation(sessionId: String): ResumeSessionResponse
 
@@ -296,6 +305,10 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
      * session, null clears back to the account default.
      */
     suspend fun setServiceTier(sessionId: String, serviceTier: String?)
+
+    /** Optional UI hints. Implementations without an independently negotiated grant remain local. */
+    val agentDirectoryGrant: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
+    suspend fun getAgentProfile(sessionId: String, flavor: String): app.berry.protocol.wire.AgentProfile? = null
 
     /** `GET /api/sessions/:id/codex-models` (RPC-wrapped: check `success`). */
     suspend fun getSessionCodexModels(sessionId: String): CodexModelsResponse

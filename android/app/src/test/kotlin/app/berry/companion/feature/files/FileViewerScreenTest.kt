@@ -126,10 +126,10 @@ class FileViewerScreenTest {
     @Test
     fun `workspace loader accepts only its synthetic URI and preserves escaped source`() {
         val source = "../图%20像.png"
-        val uri = Uri.Builder().scheme("hapi-file-preview").authority("workspace").appendQueryParameter("src", source).build()
+        val uri = Uri.Builder().scheme("berry-file-preview").authority("workspace").appendQueryParameter("src", source).build()
         assertEquals(source, workspacePreviewImageSource(uri))
         assertNull(workspacePreviewImageSource(Uri.parse("https://elsewhere.example/image.png")))
-        assertNull(workspacePreviewImageSource(Uri.parse("hapi-file-preview://another/some-image?src=image.png")))
+        assertNull(workspacePreviewImageSource(Uri.parse("berry-file-preview://another/some-image?src=image.png")))
     }
 
     @Test

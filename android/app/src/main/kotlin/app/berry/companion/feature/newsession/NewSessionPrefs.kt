@@ -21,7 +21,7 @@ import kotlinx.serialization.Serializable
 data class NewSessionPrefsData(
     val lastMachineId: String? = null,
     /**
-     * The agent picked last (web `hapi:newSession:agent`, saved on every pick): the form opens on it, and while
+     * The agent picked last (web `berry:newSession:agent`, saved on every pick): the form opens on it, and while
      * it is there the hub's default agent is not applied (2026-12-04, batch 44).
      */
     val lastAgent: String? = null,
@@ -29,7 +29,7 @@ data class NewSessionPrefsData(
     val recentPaths: Map<String, List<String>> = emptyMap(),
     /**
      * Machine id → agent flavor → remembered launch defaults (web
-     * `hapi:newSession:launchSettings:v1:<machine>:<agent>`). Written only
+     * `berry:newSession:launchSettings:v1:<machine>:<agent>`). Written only
      * after a successful spawn; stale shapes degrade field-by-field in
      * [NewSessionLogic.resolvePreferredLaunchSettings], never crash.
      */

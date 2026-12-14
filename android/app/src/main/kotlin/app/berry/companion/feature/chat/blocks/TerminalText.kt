@@ -14,13 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
+import app.berry.companion.ui.theme.berry
 
 /** A terminal-look text panel for tool stdout that is not shown as a code block. */
 @Composable
 internal fun TerminalText(text: String, modifier: Modifier = Modifier, isError: Boolean = false) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -31,7 +31,7 @@ internal fun TerminalText(text: String, modifier: Modifier = Modifier, isError: 
         SelectionContainer {
             Text(
                 text = text,
-                style = LocalHapiTypeStyles.current.code,
+                style = LocalBerryTypeStyles.current.code,
                 softWrap = false,
                 color = if (isError) MaterialTheme.colorScheme.error else colors.inlineCodeForeground,
                 modifier = Modifier.padding(12.dp),

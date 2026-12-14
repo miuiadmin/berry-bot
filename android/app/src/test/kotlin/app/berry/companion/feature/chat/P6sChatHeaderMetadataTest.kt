@@ -18,7 +18,7 @@ class P6sChatHeaderMetadataTest {
     private fun everything(): List<HeaderSecondary> = listOf(
         item(HeaderSecondary.Kind.WORKTREE, "fix/insets"),
         item(HeaderSecondary.Kind.MACHINE, "Beef box"),
-        item(HeaderSecondary.Kind.PROJECT, "github/hapi"),
+        item(HeaderSecondary.Kind.PROJECT, "github/berry"),
         item(HeaderSecondary.Kind.MODEL, "Opus"),
         item(HeaderSecondary.Kind.LAST_ACTIVE, at = 1_700_000_000_000),
     )
@@ -40,9 +40,9 @@ class P6sChatHeaderMetadataTest {
 
     @Test
     fun `one item per kind even when the same item arrives twice`() {
-        val row = selectHeaderSecondaryRow(everything() + item(HeaderSecondary.Kind.PROJECT, "github/hapi"))
+        val row = selectHeaderSecondaryRow(everything() + item(HeaderSecondary.Kind.PROJECT, "github/berry"))
         assertEquals(HeaderSecondary.Kind.entries.count { kind -> row.any { it.kind == kind } }, row.size)
-        assertEquals("github/hapi", row.first().value)
+        assertEquals("github/berry", row.first().value)
     }
 
     @Test

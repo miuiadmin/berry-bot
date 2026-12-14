@@ -34,8 +34,8 @@ class ChatFixtureTest(private val fixtureName: String, private val file: File) {
         const val SUPPORTED_FIXTURE_VERSION = 1
 
         val fixturesDir: File by lazy {
-            val path = System.getProperty("hapi.fixtures.dir")
-                ?: error("hapi.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
+            val path = System.getProperty("berry.fixtures.dir")
+                ?: error("berry.fixtures.dir system property not set (see core/protocol/build.gradle.kts)")
             File(path).also { require(it.isDirectory) { "fixtures dir does not exist: $it" } }
         }
 

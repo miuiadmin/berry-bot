@@ -166,7 +166,7 @@ class FilesPageSpecimenTest {
         assertTabs(open = "directories")
         val rows = all("files-dir-row")
         assertEquals(
-            listOf("hapi", ".git", "android", "docs", "web", "dist", "src", "components", "lib", "routes"),
+            listOf("berry", ".git", "android", "docs", "web", "dist", "src", "components", "lib", "routes"),
             rows.map { textsOf(it).last() },
             "a folder row says its state (收起 / 展开), then its name",
         )
@@ -176,7 +176,7 @@ class FilesPageSpecimenTest {
         val root = rows[0]
         assertBox(part(root, "files-chevron").rect(), left = 12f, top = 183f, width = 16f, height = 16f, "the chevron's box: 16, 12 in, centred in the row's 24")
         assertBox(part(root, "files-folder-glyph").rect(), left = 40f, top = 180f, width = 22f, height = 22f, "the folder glyph: 22, 12 after the chevron, centred in the row's 24")
-        assertClose(74.dp, textNode(root, "hapi").rect().left, "the folder's name: 12 + 16 + 12 + 22 + 12", slack = 1.5f)
+        assertClose(74.dp, textNode(root, "berry").rect().left, "the folder's name: 12 + 16 + 12 + 22 + 12", slack = 1.5f)
         assertClose(26.dp, part(rows[1], "files-chevron").rect().left, "one level in: 14 further", slack = 1f)
         assertClose(54.dp, part(rows[7], "files-chevron").rect().left, "three levels in: 12 + 3 × 14", slack = 1f)
         // The first file is `web/src`'s first, right under the last folder of that level.
@@ -275,7 +275,7 @@ class FilesPageSpecimenTest {
                 view = LocalView.current
                 FilesPage(
                     header = HEADER, tab = FilesTab.DIRECTORIES, changes = STATUS, browse = TREE, search = SearchUiState(query = query), sort = DirectorySort.DEFAULT,
-                    downloads = DownloadsUiState(), workspacePath = "/Users/me/code/hapi",
+                    downloads = DownloadsUiState(), workspacePath = "/Users/me/code/berry",
                     onBack = { back += 1 }, onOpenFile = { path, staged -> picked += "open:$path:$staged" },
                     onSelectTab = { picked += "tab:${it.storageKey}" }, onQueryChange = { query = it; picked += "query:$it" }, onSortChange = { picked += "sort:${it.field.storageKey}" },
                     onRefresh = { picked += "refresh" }, onToggle = { picked += "toggle:$it" }, onDownload = { _, name -> picked += "download:$name" },
@@ -314,23 +314,23 @@ class FilesPageSpecimenTest {
                 view = LocalView.current
                 FilesPage(
                     header = HEADER, tab = FilesTab.CHANGES, changes = STATUS, browse = BrowseUiState(), search = SearchUiState(), sort = DirectorySort.DEFAULT,
-                    downloads = DownloadsUiState(), workspacePath = "/Users/me/code/hapi",
+                    downloads = DownloadsUiState(), workspacePath = "/Users/me/code/berry",
                     onBack = {}, onOpenFile = { _, _ -> }, onSelectTab = {}, onQueryChange = {}, onSortChange = {}, onRefresh = {}, onToggle = {}, onDownload = { _, _ -> },
                     onAddFileToComposer = { added = it },
                 )
             }
         }
         compose.waitForIdle()
-        assertEquals(0, all("hapi-action-menu").size)
+        assertEquals(0, all("berry-action-menu").size)
         val row = compose.onAllNodesWithTag("files-change-row", useUnmergedTree = true)[0]
         row.performTouchInput { longClick(percentOffset(0.15f, 0.1f)) }
         compose.waitForIdle()
-        val menu = tag("hapi-action-menu")
+        val menu = tag("berry-action-menu")
         assertEquals(listOf("文件操作", "复制路径", "复制绝对路径", "添加到对话框"), listOf(menu).flatMap { textsOf(it.fetchSemanticsNode()) })
         compose.onAllNodesWithText("添加到对话框", useUnmergedTree = true).onLast().performClick()
         compose.waitForIdle()
         assertEquals("`web/src/routes/sessions/files.tsx`", added)
-        assertEquals(0, all("hapi-action-menu").size, "choosing closes it")
+        assertEquals(0, all("berry-action-menu").size, "choosing closes it")
     }
 
     // ------------------------------------------------------------------ the data --
@@ -388,7 +388,7 @@ class FilesPageSpecimenTest {
      */
     private val TREE = BrowseUiState(
         rows = listOf(
-            dir("", "hapi", 0, true),
+            dir("", "berry", 0, true),
             dir(".git", ".git", 1, false),
             dir("android", "android", 1, false),
             dir("docs", "docs", 1, false),
@@ -413,7 +413,7 @@ class FilesPageSpecimenTest {
     )
     private val TREE_LOADING = BrowseUiState(
         rows = listOf(
-            dir("", "hapi", 0, true), dir(".git", ".git", 1, false), dir("android", "android", 1, false), dir("docs", "docs", 1, false), dir("web", "web", 1, true),
+            dir("", "berry", 0, true), dir(".git", ".git", 1, false), dir("android", "android", 1, false), dir("docs", "docs", 1, false), dir("web", "web", 1, true),
             BrowseRow.Loading("web", 2),
             file("CHANGELOG.md", "CHANGELOG.md", 1, 48213, M - DAY), file("package.json", "package.json", 1, 1840, M), file("README.md", "README.md", 1, 6432, M),
             file("yarn.lock", "yarn.lock", 1, 412884, M - DAY * 40),
@@ -460,7 +460,7 @@ class FilesPageSpecimenTest {
                     search = search,
                     sort = DirectorySort(DirectorySortField.NAME, DirectorySortDirection.ASC),
                     downloads = DownloadsUiState(),
-                    workspacePath = "/Users/me/code/hapi",
+                    workspacePath = "/Users/me/code/berry",
                     onBack = {},
                     onOpenFile = { _, _ -> },
                     onSelectTab = {},

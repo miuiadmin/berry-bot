@@ -18,7 +18,7 @@ import app.berry.companion.feature.chat.HistoryActionKind
 import app.berry.companion.feature.chat.LocalChatInteractions
 import app.berry.companion.feature.chat.messageHistoryActions
 import app.berry.companion.ui.components.BerryIcons
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 /**
  * The fork / rewind buttons in the row under a message — the Android analogue
@@ -44,7 +44,7 @@ fun HistoryActionsRow(
         gate = interactions.historyGate,
     )
     if (actions.isEmpty) return
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val forkLabel = stringResource(R.string.chat_history_fork)
     val rewindLabel = stringResource(R.string.chat_history_rewind)
     Row(

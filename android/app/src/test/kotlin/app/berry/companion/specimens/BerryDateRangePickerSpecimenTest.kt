@@ -75,7 +75,7 @@ class BerryDateRangePickerSpecimenTest {
     @Test
     fun thePanelIsTheWebPanel() {
         show(SpecimenTheme.Light, start = null, end = null)
-        val panel = tag("hapi-date-picker")
+        val panel = tag("berry-date-picker")
         assertClose(62.dp, panel.left, "the panel's left edge")
         assertClose(412.dp, panel.top, "its top edge")
         assertClose(288.dp, panel.width(), "`w-72`")
@@ -131,7 +131,7 @@ class BerryDateRangePickerSpecimenTest {
         compose.onNodeWithTag("date-picker-previous").performClick()
         compose.onNodeWithTag("date-picker-previous").performClick()
         assertEquals("2026年8月", text("date-picker-month"))
-        assertClose(332.dp, tag("hapi-date-picker").height(), "six rows")
+        assertClose(332.dp, tag("berry-date-picker").height(), "six rows")
         val first = tag("date-picker-day-${LocalDate.of(2026, 8, 1).toEpochDay()}")
         assertClose((75f + 6f * dayPitch).dp, first.left, "in the seventh column")
         assertClose(496.dp, first.top, "on the first row")

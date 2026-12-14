@@ -22,7 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The files page's tab, remembered as the web remembers it (`hapi-files-tab`): round-trips and starts at 变更 on anything else. */
+/** The files page's tab, remembered as the web remembers it (`berry-files-tab`): round-trips and starts at 变更 on anything else. */
 class FilesTabPrefsTest {
 
     @get:Rule

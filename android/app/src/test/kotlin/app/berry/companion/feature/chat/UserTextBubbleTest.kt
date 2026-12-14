@@ -193,11 +193,11 @@ class UserTextBubbleTest {
         )
         // The links are the walker's: the session citation, the web URL.
         val tags = paragraph.getLinkAnnotations(0, paragraph.text.length).map { (it.item as LinkAnnotation.Clickable).tag }
-        assertTrue(tags.contains("hapi-session:full/peer-id"), tags.toString())
+        assertTrue(tags.contains("berry-session:full/peer-id"), tags.toString())
         assertTrue(tags.contains("url:https://example.test"), tags.toString())
 
         compose.onNodeWithText(paragraph.text).performFirstLinkClick {
-            (it.item as? LinkAnnotation.Clickable)?.tag == "hapi-session:full/peer-id"
+            (it.item as? LinkAnnotation.Clickable)?.tag == "berry-session:full/peer-id"
         }
         compose.runOnIdle { assertEquals(listOf("full/peer-id"), opened) }
 

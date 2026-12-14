@@ -76,10 +76,10 @@ val BerryDarkExtendedColors: BerryExtendedColors
 val BerryOledExtendedColors: BerryExtendedColors
     get() = BerryTokensOled.toExtendedColors()
 
-val LocalHapiExtendedColors = staticCompositionLocalOf { BerryLightExtendedColors }
+val LocalBerryExtendedColors = staticCompositionLocalOf { BerryLightExtendedColors }
 
-/** `MaterialTheme.hapi.codeBackground` etc. -- provided by [BerryTheme]. */
-val MaterialTheme.hapi: BerryExtendedColors
+/** `MaterialTheme.berry.codeBackground` etc. -- provided by [BerryTheme]. */
+val MaterialTheme.berry: BerryExtendedColors
     @Composable
     @ReadOnlyComposable
-    get() = LocalHapiExtendedColors.current
+    get() = LocalBerryExtendedColors.current

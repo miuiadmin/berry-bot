@@ -165,7 +165,7 @@ class HomeTopBarFueTest {
         // first-sighting badge waits until the view is uncustomized again — the
         // web's `!customized && fue.status !== 'acknowledged'`.
         assertEquals(0, dots())
-        compose.onNodeWithTag("hapi-header-dot").assertExists()
+        compose.onNodeWithTag("berry-header-dot").assertExists()
     }
 
     @Test

@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * The web's `hapi-dir-scroll-<sessionId>:<activeTab>` entry
+ * The web's `berry-dir-scroll-<sessionId>:<activeTab>` entry
  * (`web/src/routes/sessions/files.tsx`): one place per list, keyed by the session
  * and the tab, with the hub in front of it here so two hubs' sessions of the same
  * id cannot share one.
@@ -16,11 +16,11 @@ class FilesListScrollMemoryTest {
     fun keyIsTheWebEntryWithTheHubInFront() {
         val memory = FilesListScrollMemory()
         assertEquals(
-            "hapi-dir-scroll-https%3A//hub.example%3A8443:sess-1:directories",
+            "berry-dir-scroll-https%3A//hub.example%3A8443:sess-1:directories",
             memory.key("https://hub.example:8443", "sess-1", FilesTab.DIRECTORIES.storageKey),
         )
         assertEquals(
-            "hapi-dir-scroll-https%3A//hub.example%3A8443:sess-1:changes",
+            "berry-dir-scroll-https%3A//hub.example%3A8443:sess-1:changes",
             memory.key("https://hub.example:8443", "sess-1", FilesTab.CHANGES.storageKey),
         )
     }
@@ -33,7 +33,7 @@ class FilesListScrollMemoryTest {
         assertEquals(memory.key("https://hub.example:8443", "sess-1", "directories"), keys.key(FilesTab.DIRECTORIES))
         // The search list is its own scroller: a query replaces the list under it
         // rather than scrolling the tab's list, so it keeps its own place.
-        assertEquals("hapi-dir-scroll-https%3A//hub.example%3A8443:sess-1:search", keys.searchKey())
+        assertEquals("berry-dir-scroll-https%3A//hub.example%3A8443:sess-1:search", keys.searchKey())
         assertEquals(3, setOf(keys.key(FilesTab.CHANGES), keys.key(FilesTab.DIRECTORIES), keys.searchKey()).size)
     }
 
@@ -48,7 +48,7 @@ class FilesListScrollMemoryTest {
         )
         assertEquals(4, keys.size)
         assertEquals(
-            "hapi-dir-scroll-https%3A//a.example:sess%3A1:changes",
+            "berry-dir-scroll-https%3A//a.example:sess%3A1:changes",
             memory.key("https://a.example", "sess:1", "changes"),
         )
     }

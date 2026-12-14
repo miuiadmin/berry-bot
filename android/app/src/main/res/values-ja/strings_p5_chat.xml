@@ -9,7 +9,7 @@
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
     <string name="runner_skew_restart_needs_newer_binary">再起動が有効なのは、そのホストに新しい Berry Bot CLI がインストールされた後のみです。パッケージのダウンロードは行いません。</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
-    <string name="runner_skew_restart_needs_supervisor">再起動が機能するのは、runner が監視されている場合（HAPI_RUNNER_SUPERVISED=1 / systemd）のみです。監視なしで停止すると、ホストがオフラインのままになります。</string>
+    <string name="runner_skew_restart_needs_supervisor">再起動が機能するのは、runner が監視されている場合（BERRY_RUNNER_SUPERVISED=1 / systemd）のみです。監視なしで停止すると、ホストがオフラインのままになります。</string>
     <!-- dialog.uri.description -->
     <string name="chat_link_open_description">このリンクはカスタム URI スキームを使用しています。開く前に、信頼できるリンクであることを確認してください。</string>
     <!-- dialog.uri.alwaysAllow -->

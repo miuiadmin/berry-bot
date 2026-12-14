@@ -46,6 +46,19 @@ class EagerSessionPrefetcher(
     private val warmCache: WarmSessionCache? = null,
     private val reconcileWarm: ((Map<String, String>) -> Unit)? = null,
     private val warmSession: (suspend (SessionSummary, String) -> Unit)? = null,
+    /**
+     * Batched preview prewarm (`POST /api/sessions/previews`, `previewBatch`
+     * capability): one request for the plan's head instead of one GET per
+     * session. Receives the *gated* candidate map (targets that pass the
+     * attempted/cooldown rules below, in priority order) plus the original
+     * plan's sessionId → version table for the prefix-budget check, and
+     * returns the sessionIds to record as warm attempts — sessions that now
+     * hold a provisional warm page, plus `deferred`/`unavailable` answers
+     * that must not be retried through the per-session GET this pass. The
+     * 20-row preview is provisional cold-paint material only, never a full
+     * read; the callback owns the capability and budget/foreground gates.
+     */
+    private val warmBatch: (suspend (Map<String, String>, Map<String, String>) -> Set<String>)? = null,
     private val foregroundPollMs: Long = DEFAULT_FOREGROUND_POLL_MS,
 ) {
     private data class AttemptedWarm(
@@ -127,6 +140,45 @@ class EagerSessionPrefetcher(
         targets: List<SessionSummary>,
         activeVersions: Map<String, String>,
     ) {
+        // Batched preview prewarm first: one request for the plan's head when
+        // the hub offers `previewBatch`. Only candidates the per-session loop
+        // below would itself consider (not already attempted at this version,
+        // past the page cooldown) are handed over — background repeats,
+        // unrelated rows and the selected session never reach the batch. The
+        // original plan table still drives the prefix-budget check.
+        warmBatch?.let { batch ->
+            awaitForegroundIdle()
+            val now = nowMs()
+            if (now < backoffUntilMs) return
+            val candidateVersions = LinkedHashMap<String, String>()
+            for (summary in targets) {
+                val sessionId = summary.id
+                val version = activeVersions[sessionId] ?: sessionWarmVersion(summary)
+                val last = attempted[sessionId]
+                if (last != null) {
+                    if (last.version == version) continue
+                    if (now < last.atMs + PAGE_COOLDOWN_MS) continue
+                }
+                candidateVersions[sessionId] = version
+            }
+            if (candidateVersions.isNotEmpty()) {
+                try {
+                    val warmed = batch(candidateVersions, activeVersions)
+                    val atMs = nowMs()
+                    for (sessionId in warmed) {
+                        candidateVersions[sessionId]?.let { version ->
+                            recordAttempt(sessionId, version, atMs)
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                    consecutiveFailures += 1
+                    backoffUntilMs = nowMs() + backoffDelayMs(consecutiveFailures)
+                    return
+                }
+            }
+        }
         var pending = targets
         while (pending.isNotEmpty()) {
             val deferredForCooldown = mutableListOf<SessionSummary>()

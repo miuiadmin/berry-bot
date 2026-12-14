@@ -14,7 +14,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryExtendedColors
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 /**
  * Context-remaining indicator in the session config sheet. With a known
@@ -37,7 +37,7 @@ internal fun ContextUsageChip(
     Text(
         text = label,
         style = BerryTypography.caption.copy(fontWeight = FontWeight.Medium),
-        color = contextUsageColor(value.warning, MaterialTheme.hapi, MaterialTheme.colorScheme),
+        color = contextUsageColor(value.warning, MaterialTheme.berry, MaterialTheme.colorScheme),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.semantics { contentDescription = detailsLabel },
@@ -52,10 +52,10 @@ internal fun ContextUsageChip(
  */
 internal fun contextUsageColor(
     warning: ContextUsageWarning,
-    hapi: BerryExtendedColors,
+    berry: BerryExtendedColors,
     scheme: ColorScheme,
 ): Color = when (warning) {
     ContextUsageWarning.NORMAL -> scheme.onSurfaceVariant
-    ContextUsageWarning.ELEVATED -> hapi.warning
+    ContextUsageWarning.ELEVATED -> berry.warning
     ContextUsageWarning.CRITICAL -> scheme.error
 }

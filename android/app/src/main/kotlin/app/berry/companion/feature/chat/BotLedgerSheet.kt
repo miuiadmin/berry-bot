@@ -128,7 +128,7 @@ import app.berry.companion.ui.theme.BerryCountBadge
 import app.berry.companion.ui.theme.BerryDesign
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTokenSet
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.Flavors
 import app.berry.protocol.catalog.PermissionMode
@@ -232,7 +232,7 @@ fun BotLedgerBar(
                     Icon(
                         imageVector = BerryIcons.Ledger,
                         contentDescription = null,
-                        tint = if (active) tokens.link else MaterialTheme.hapi.hint,
+                        tint = if (active) tokens.link else MaterialTheme.berry.hint,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -310,7 +310,7 @@ private fun LedgerStatChip(text: String, tag: String) {
             text = text,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             maxLines = 1,
         )
     }
@@ -813,7 +813,7 @@ private fun EditBotPurposeDialog(
     val countColor = if (overLimit) {
         if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
     } else {
-        MaterialTheme.hapi.hint
+        MaterialTheme.berry.hint
     }
 
     BerryAlertDialog(
@@ -831,7 +831,7 @@ private fun EditBotPurposeDialog(
                         text = stringResource(R.string.bots_ledger_purpose),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     Text(
                         text = stringResource(R.string.berry_bot_char_count, draft.length, BOT_PURPOSE_MAX_LENGTH),
@@ -1014,7 +1014,7 @@ private fun BotConfigCard(
                     Icon(
                         imageVector = BerryIcons.Info,
                         contentDescription = null,
-                        tint = MaterialTheme.hapi.hint,
+                        tint = MaterialTheme.berry.hint,
                         modifier = Modifier.size(15.dp),
                     )
                 }
@@ -1035,7 +1035,7 @@ private fun BotConfigCard(
                         text = agentLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                     )
                 }
@@ -1061,7 +1061,7 @@ private fun BotConfigCard(
                         Text(
                             text = stringResource(R.string.berry_bot_config_machine),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                         Row(
                             modifier = Modifier
@@ -1094,7 +1094,7 @@ private fun BotConfigCard(
                             Text(
                                 text = stringResource(R.string.berry_bot_config_home_dir),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                             )
                             Text(
                                 text = bot.homeDir,
@@ -1118,7 +1118,7 @@ private fun BotConfigCard(
                                 contentDescription = stringResource(
                                     if (copied) R.string.berry_bot_copied else R.string.berry_bot_copy_home_dir,
                                 ),
-                                tint = if (copied) tokens.badgeSuccessText else MaterialTheme.hapi.hint,
+                                tint = if (copied) tokens.badgeSuccessText else MaterialTheme.berry.hint,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
@@ -1140,7 +1140,7 @@ private fun ConfigInfoRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         Text(
             text = value,
@@ -1443,7 +1443,7 @@ private fun LedgerStatusCapsule(bot: BotSummary) {
                 Text(
                     text = "· $reason",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("bot-ledger-last-error"),
@@ -1573,7 +1573,7 @@ private fun LedgerTabButton(
                 ),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                color = if (selected) tokens.fg else MaterialTheme.hapi.hint,
+                color = if (selected) tokens.fg else MaterialTheme.berry.hint,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -1607,7 +1607,7 @@ private fun LedgerTabButton(
                     color = when {
                         badgeUrgent -> Color.White
                         selected -> tokens.fg.copy(alpha = 0.72f)
-                        else -> MaterialTheme.hapi.hint
+                        else -> MaterialTheme.berry.hint
                     },
                     maxLines = 1,
                 )
@@ -1646,12 +1646,12 @@ private fun LedgerInitialState(loading: Boolean, error: String?, onRetry: () -> 
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Text(stringResource(R.string.app_loading), color = MaterialTheme.hapi.hint)
+                Text(stringResource(R.string.app_loading), color = MaterialTheme.berry.hint)
             } else {
                 val label = stringResource(R.string.bots_ledger_load_failed)
                 LedgerErrorText(label, Modifier.testTag("bot-ledger-load-error"), textAlign = TextAlign.Center)
                 error?.takeIf { it.isNotBlank() && it != label }?.let {
-                    Text(it, textAlign = TextAlign.Center, color = MaterialTheme.hapi.hint, style = MaterialTheme.typography.bodySmall)
+                    Text(it, textAlign = TextAlign.Center, color = MaterialTheme.berry.hint, style = MaterialTheme.typography.bodySmall)
                 }
                 LedgerRetry(onRetry, Modifier.testTag("bot-ledger-retry"))
             }
@@ -1682,7 +1682,7 @@ private fun LedgerFeedback(
                     tint = tokens.link,
                     modifier = Modifier.size(14.dp),
                 )
-                Text(stringResource(R.string.bots_ledger_refreshing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                Text(stringResource(R.string.bots_ledger_refreshing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
             }
         }
         if (state.loadFailed) {
@@ -1742,7 +1742,7 @@ private fun LedgerNotice(
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             LedgerErrorText(text, maxLines = 3)
             detail?.takeIf { it.isNotBlank() && it != text }?.let { message ->
-                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (onRetry != null) LedgerRetry(onRetry, retryTag?.let { Modifier.testTag(it) } ?: Modifier)
@@ -1891,7 +1891,7 @@ private fun LedgerPurposeContent(
                     Text(
                         text = purpose,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { overflows = it.hasVisualOverflow },
@@ -1906,7 +1906,7 @@ private fun LedgerPurposeContent(
                     Icon(
                         imageVector = BerryIcons.Edit,
                         contentDescription = stringResource(R.string.berry_bot_edit_purpose),
-                        tint = MaterialTheme.hapi.hint,
+                        tint = MaterialTheme.berry.hint,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -1919,7 +1919,7 @@ private fun LedgerPurposeContent(
             Text(
                 text = purpose,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
         }
@@ -1942,7 +1942,7 @@ private fun LedgerChevron(expanded: Boolean, size: Dp = 18.dp) {
     Icon(
         imageVector = BerryIcons.Chevron,
         contentDescription = null,
-        tint = MaterialTheme.hapi.hint,
+        tint = MaterialTheme.berry.hint,
         modifier = Modifier.size(size).rotate(rotation),
     )
 }
@@ -2039,7 +2039,7 @@ private fun LedgerSectionHeading(text: String, modifier: Modifier = Modifier) {
         modifier = modifier.padding(horizontal = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
     )
 }
 
@@ -2077,7 +2077,7 @@ private fun LedgerEmpty(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -2092,7 +2092,7 @@ private fun LedgerEmpty(
                 text = stringResource(description),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
             if (ctaLabel != null && onCta != null) {
                 BerryButton(
@@ -2145,7 +2145,7 @@ private fun RequestEntryCard(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(sessionLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = tokens.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 entry.tool?.takeIf { it.isNotBlank() }?.let { tool ->
-                    Text(tool, style = MaterialTheme.typography.bodySmall, fontFamily = app.berry.companion.ui.theme.BerryTypography.monoFamily, color = MaterialTheme.hapi.hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(tool, style = MaterialTheme.typography.bodySmall, fontFamily = app.berry.companion.ui.theme.BerryTypography.monoFamily, color = MaterialTheme.berry.hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             BerryButton(
@@ -2220,7 +2220,7 @@ private fun QuestionCard(
                         .border(0.5.dp, BerryDesign.whisperRim(tokens), BerryDesign.ControlShape)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                 }
             }
             options.forEachIndexed { index, option ->
@@ -2421,11 +2421,11 @@ private fun ItemMetadata(number: Int?, status: String, updatedAt: Long) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         number?.let {
-            Text("#$it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint, modifier = Modifier.align(Alignment.CenterVertically))
+            Text("#$it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint, modifier = Modifier.align(Alignment.CenterVertically))
         }
         StatusPill(status)
         if (updatedAt > 0L) {
-            Text(formatLedgerTime(updatedAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint, modifier = Modifier.align(Alignment.CenterVertically))
+            Text(formatLedgerTime(updatedAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint, modifier = Modifier.align(Alignment.CenterVertically))
         }
     }
 }
@@ -2481,7 +2481,7 @@ private fun BotItemCardView(
                         Text(
                             text = stringResource(R.string.bots_ledger_item_snoozed_until, formatLedgerTime(until)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                 }
@@ -2503,7 +2503,7 @@ private fun BotItemCardView(
                         LedgerSectionHeading(stringResource(R.string.bots_ledger_item_activity))
                         ItemActivity(item.id, eventsUi, onExpand)
                         if (closed) {
-                            Text(stringResource(R.string.bots_ledger_item_closed_read_only), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                            Text(stringResource(R.string.bots_ledger_item_closed_read_only), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
                         } else {
                             BotCommentBox(draftText, busy, commentError, onDraftChange, onComment)
                         }
@@ -2518,7 +2518,7 @@ private fun BotItemCardView(
 private fun ItemActivity(itemId: String, ui: BotItemEventsUi?, onRetry: () -> Unit) {
     val events = remember(ui?.events) { ui?.events.orEmpty().sortedBy { it.seq } }
     if (ui == null || ui.loading) {
-        Text(stringResource(R.string.app_loading), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+        Text(stringResource(R.string.app_loading), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
     } else if (ui.failed) {
         LedgerNotice(
             text = stringResource(R.string.bots_ledger_events_failed),
@@ -2527,7 +2527,7 @@ private fun ItemActivity(itemId: String, ui: BotItemEventsUi?, onRetry: () -> Un
             retryTag = "bot-item-events-retry-$itemId",
         )
     } else if (events.isEmpty()) {
-        Text(stringResource(R.string.bots_ledger_events_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+        Text(stringResource(R.string.bots_ledger_events_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
     }
     if (events.isNotEmpty()) {
         Column(modifier = Modifier.fillMaxWidth().testTag("bot-item-timeline-$itemId")) {
@@ -2801,7 +2801,7 @@ private fun BotWorkersFooter(
                         Icon(
                             BerryIcons.ToolUsers,
                             contentDescription = null,
-                            tint = MaterialTheme.hapi.hint,
+                            tint = MaterialTheme.berry.hint,
                             modifier = Modifier.size(15.dp),
                         )
                     }
@@ -2827,7 +2827,7 @@ private fun BotWorkersFooter(
                             Text(
                                 text = stringResource(R.string.bots_ledger_workers_empty),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         } else {
@@ -2868,7 +2868,7 @@ private fun LedgerWorkerRow(worker: BotWorker, sessionLabel: String, onOpenSessi
     val activityDotColor = when (activity) {
         BotWorkerActivity.BUSY -> tokens.badgeSuccessText
         BotWorkerActivity.IDLE -> tokens.link
-        BotWorkerActivity.STOPPED -> MaterialTheme.hapi.hint
+        BotWorkerActivity.STOPPED -> MaterialTheme.berry.hint
     }
     Row(
         modifier = Modifier
@@ -2889,9 +2889,9 @@ private fun LedgerWorkerRow(worker: BotWorker, sessionLabel: String, onOpenSessi
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(sessionLabel, style = MaterialTheme.typography.bodyMedium, color = tokens.fg, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(activityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                Text(activityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
                 worker.itemNumber?.let { number ->
-                    Text(stringResource(R.string.bots_ledger_worker_item, number), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                    Text(stringResource(R.string.bots_ledger_worker_item, number), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
                 }
                 if (worker.pendingRequests > 0) {
                     Text(
@@ -2923,8 +2923,8 @@ private fun StatusPill(status: String) {
             R.string.bots_ledger_item_status_needs_you,
         )
         "done" -> Triple(tokens.badgeSuccessBg, tokens.badgeSuccessText, R.string.bots_ledger_item_status_done)
-        "canceled" -> Triple(BerryDesign.badgeFill(tokens), MaterialTheme.hapi.hint, R.string.bots_ledger_item_status_canceled)
-        else -> Triple(BerryDesign.badgeFill(tokens), MaterialTheme.hapi.hint, R.string.bots_ledger_item_status_planned)
+        "canceled" -> Triple(BerryDesign.badgeFill(tokens), MaterialTheme.berry.hint, R.string.bots_ledger_item_status_canceled)
+        else -> Triple(BerryDesign.badgeFill(tokens), MaterialTheme.berry.hint, R.string.bots_ledger_item_status_planned)
     }
     Box(
         modifier = Modifier
@@ -3042,7 +3042,7 @@ private fun BotEventLine(
                     Text(
                         text = formatLedgerTime(event.createdAt),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         textAlign = TextAlign.End,
                     )
                 }

@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
 
 /**
  * The 54 distinct entries in Web's `lib/settingsTransfer.ts` v1, not every
- * `hapi*` key — plus the P6q mention fold, kept under the web's own
+ * `berry*` key — plus the P6q mention fold, kept under the web's own
  * localStorage key so a backup of either client can carry it.
  */
 internal enum class WebSettingsKey(val storageKey: String, val webOnly: Boolean = false) {

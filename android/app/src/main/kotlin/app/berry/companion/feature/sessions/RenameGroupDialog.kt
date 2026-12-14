@@ -20,7 +20,7 @@ import app.berry.companion.ui.components.BerryDialogConfirmButton
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 /**
  * Rename a directory group (web `RenameGroupDialog`): the name in a field,
@@ -69,7 +69,7 @@ fun RenameGroupDialog(
                     Text(
                         text = stringResource(R.string.sessions_group_rename_hint, directory),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

@@ -36,7 +36,7 @@ android {
             // dir); the pagination conformance suite replays them against the
             // real MessageWindowStore (same wiring as :core:protocol).
             test.systemProperty(
-                "hapi.fixtures.dir",
+                "berry.fixtures.dir",
                 rootDir.parentFile.resolve("shared/fixtures").absolutePath,
             )
         }
@@ -56,7 +56,7 @@ dependencies {
     api(libs.okhttp)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
-    // MachineLabelStore: the machine id → name cache is one `hapi_prefs` entry
+    // MachineLabelStore: the machine id → name cache is one `berry_prefs` entry
     // (the key the settings backup transfers), so it shares the app-wide store.
     api(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)

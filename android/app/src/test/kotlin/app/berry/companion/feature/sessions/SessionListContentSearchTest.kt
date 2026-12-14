@@ -172,7 +172,7 @@ class SessionListContentSearchTest {
         viewModel.setSearchMode(SessionSearchMode.CONTENT)
         runCurrent()
         viewModel.setSearchQuery("ha")
-        viewModel.setSearchQuery("hapi")
+        viewModel.setSearchQuery("berry")
         runCurrent()
 
         // Web turns loading on for the whole debounce window — the previous
@@ -186,9 +186,9 @@ class SessionListContentSearchTest {
 
         advanceTimeBy(2)
         runCurrent()
-        assertEquals(listOf("hapi"), gateway.calls.map { it.query }, "Only the last query fires")
+        assertEquals(listOf("berry"), gateway.calls.map { it.query }, "Only the last query fires")
         assertEquals(
-            ContentSearchState.Ready(emptyList(), hasPotentiallyIncompleteResults = false, query = "hapi"),
+            ContentSearchState.Ready(emptyList(), hasPotentiallyIncompleteResults = false, query = "berry"),
             viewModel.contentSearch.value,
             "The Ready carries the query it answered",
         )

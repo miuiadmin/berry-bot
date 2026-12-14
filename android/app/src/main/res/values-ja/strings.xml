@@ -258,7 +258,7 @@
     <string name="settings_auto_title_per_turn_desc">デフォルトではオフです。有効にすると、対応するエージェントは、ユーザーとの各ターンの終了時にセッションのタイトルを書き直し、話題の変化に合わせて更新します。手動で変更したタイトルは固定されますが、この設定を再びオンにするとすべての固定が解除されます。新規または再開したセッションに適用されます。</string>
     <string name="settings_section_peer_tools">他のセッションと連携するツール</string>
     <string name="settings_disable_peer_tools">他のセッションと連携するツールを無効にする</string>
-    <string name="settings_disable_peer_tools_desc">デフォルトではオフです。有効にすると、新規セッションのエージェントには list_peers / inspect_peer / ping_peer ツールも、それらへの誘導プロンプトも表示されず、別セッションの情報がコンテキストに混入するのを防ぎます。ターミナルの hapi ping-peer コマンドは引き続き使えます。ランナーごとの環境変数 HAPI_DISABLE_PEER_TOOLS がこの設定より優先されます。</string>
+    <string name="settings_disable_peer_tools_desc">デフォルトではオフです。有効にすると、新規セッションのエージェントには list_peers / inspect_peer / ping_peer ツールも、それらへの誘導プロンプトも表示されず、別セッションの情報がコンテキストに混入するのを防ぎます。ターミナルの berry-bot ping-peer コマンドは引き続き使えます。ランナーごとの環境変数 BERRY_DISABLE_PEER_TOOLS がこの設定より優先されます。</string>
     <string name="settings_hub_save_failed">保存できませんでした: %1$s</string>
 
     <string name="settings_section_insights">インサイト</string>
@@ -419,7 +419,7 @@
     <string name="settings_models_machines_synced">全マシン同期済み</string>
     <string name="settings_models_machines_waiting">%1$s を待機中</string>
     <string name="settings_models_broken_migration_title">モデル一覧が壊れています</string>
-    <string name="settings_models_broken_migration_body">hub は、旧バージョンの hapi が一覧に保存していた鍵を消せませんでした（2 回試しました）。手動で直すまで、一覧は読み込まれず、変更もされず、使用もされません。どの段階で失敗したかは hub のログにあります。</string>
+    <string name="settings_models_broken_migration_body">hub は、旧バージョンの Berry Bot が一覧に保存していた鍵を消せませんでした（2 回試しました）。手動で直すまで、一覧は読み込まれず、変更もされず、使用もされません。どの段階で失敗したかは hub のログにあります。</string>
     <!-- Web `settings.models.broken.unreadable-not-set-aside`: 一覧が読める形ではなく、退避もできなかった状態。対応する語がまだない broken 値は下の汎用 `settings_models_broken_unreadable_*` にフォールバック。 -->
     <string name="settings_models_broken_not_set_aside_title">モデル一覧を読み込めず、退避もできませんでした</string>
     <string name="settings_models_broken_not_set_aside_body">hub の設定に保存されている一覧は、このバージョンが読める形ではなく、hub はそれを別の場所へ移そうとして書き込めませんでした（ディスクがいっぱい、または書き込み不可）。何も変更されていません。一覧は元のまま残っています。空き容量を確保するか、ディスクを書き込み可能にしてから、hub を再起動してください。その後、ページで確認を求め、一覧が再作成されます。</string>
@@ -487,7 +487,7 @@
     <string name="settings_models_agent_status_legacy">独自の設定を維持</string>
     <string name="settings_models_agent_status_unconfigured">このマシンでは未設定</string>
     <string name="settings_models_agent_status_unsupported">このマシンでは利用できません</string>
-    <string name="settings_models_agent_status_old_runner">hapi の更新が必要</string>
+    <string name="settings_models_agent_status_old_runner">Berry Bot の更新が必要</string>
     <string name="settings_models_agent_status_not_collected">未読み取り</string>
     <string name="settings_models_collect_all">すべてのマシンを再読み込み</string>
     <string name="settings_models_collecting_all">読み込み中…</string>
@@ -781,7 +781,7 @@
     <string name="bots_create_advanced">詳細設定</string>
     <string name="bots_create_home_dir">ホームフォルダ</string>
     <string name="bots_create_home_dir_hint">既定: %1$s（~ はマシン上で展開されます）</string>
-    <string name="bots_create_home_dir_pending">名前を入力すると既定のフォルダ（~/.hapi/bots/&lt;name&gt;）が表示されます。</string>
+    <string name="bots_create_home_dir_pending">名前を入力すると既定のフォルダ（~/.berry-bot/bots/&lt;name&gt;）が表示されます。</string>
     <string name="bots_create_home_dir_no_slug">名前にフォルダ名に使える英数字がありません。上でホームフォルダを指定してください。</string>
     <string name="bots_create_submit">ボットを作成</string>
     <string name="bots_create_creating">作成中…</string>
@@ -1255,6 +1255,8 @@
     <string name="send_blocked_outbox_full_kept">このタブには未送信のメッセージが多すぎます。先にいくつか再送か削除してください。このメッセージは入力欄に残っています。</string>
     <string name="chat_outbox_history_load_failed">メッセージを読み込めませんでした</string>
     <!-- What a failed row kept for an edit of a stopped send says while the hub has not answered for the original (web `queuedMessages.editAwaitingCancel`). -->
+    <string name="send_receipt_unknown">送信結果は未確認です</string>
+    <string name="send_receipt_check">送信結果を確認</string>
     <string name="send_awaiting_cancel">未送信 — 元のメッセージのキャンセルが確認されるまで再送信できません</string>
     <string name="send_action_dismiss_failed">このメッセージを削除</string>
     <!-- What is said of a send the user stopped while it was still on its wire, and of an edit of one (web `queuedMessages.cancel*`, `queuedMessages.edit*`). -->
@@ -2342,7 +2344,7 @@
     <!-- The hub's switches on the General page (batch 53; web `settings.general.githubPrAwareness*`, `.inputTranslation*`, `.peerTools*`, `.developerMode*`, `.sessionSummary.description`, `.sessionTitles.description`). -->
     <string name="settings_github_pr_awareness">GitHub PR 連携</string>
     <string name="settings_github_pr_awareness_desc">PR チップを表示し、セッションを GitHub のプルリクエストに紐付けられるようにします。デフォルトはオフです。</string>
-    <string name="settings_github_pr_awareness_env_pinned">HAPI_GITHUB_PR_AWARENESS によって固定されています</string>
+    <string name="settings_github_pr_awareness_env_pinned">BERRY_GITHUB_PR_AWARENESS によって固定されています</string>
     <string name="settings_section_input_translation">入力の翻訳</string>
     <string name="settings_translate_input_by_default">メッセージをデフォルトで英語に翻訳</string>
     <string name="settings_translate_input_by_default_desc">個別に設定していないすべてのセッションに適用されます。各セッションは入力欄上の EN ボタンまたは ⋮ メニューで切り替えられます。</string>
@@ -2353,13 +2355,13 @@
     <string name="settings_developer_mode_description">パフォーマンス分析とトラブルシューティングのためのオプトイン診断。オフの間は何も収集しません。</string>
     <string name="settings_telemetry">診断テレメトリを共有</string>
     <string name="settings_telemetry_desc">デフォルトはオフです。有効にすると、このデバイスとハブはパフォーマンスの計測値（API のレイテンシ、P95/P99）、エラー、セッション遷移のメタデータを記録し、分析のためにハブへ送信します。メッセージの内容とタイトルは決して収集されず、認証情報は送信前に取り除かれます。レベル：1 メタデータ / 2 詳細 / 3 デバッグ（24 時間後に自動でオフ）。</string>
-    <string name="settings_telemetry_env_pinned">レベルはハブの HAPI_TELEMETRY_LEVEL 環境変数によって固定されています。</string>
+    <string name="settings_telemetry_env_pinned">レベルはハブの BERRY_TELEMETRY_LEVEL 環境変数によって固定されています。</string>
     <string name="settings_summaries_description">対応するエージェントがステータスサマリーを出力するか、チャットに表示するかを選択します。</string>
     <string name="settings_titles_description">エージェントのセッションにタイトルを付ける方法を設定します。</string>
 
     <!-- The agents block of the General page: the hub's spawn defaults (batch 54; web `settings.general.agents.*`, `settings.general.peerSpawn.*`). -->
     <string name="settings_section_agents">Agent</string>
-    <string name="settings_agents_description">新規セッションの作成とピアの起動（MCP spawn_peer / hapi spawn-peer）に対する、Hub 全体のデフォルト。</string>
+    <string name="settings_agents_description">新規セッションの作成とピアの起動（MCP spawn_peer / berry-bot spawn-peer）に対する、Hub 全体のデフォルト。</string>
     <string name="settings_spawn_agent">デフォルトの Agent</string>
     <string name="settings_spawn_permission_mode">デフォルトの権限モード</string>
     <string name="settings_spawn_model">デフォルトのモデル</string>
@@ -2369,7 +2371,7 @@
     <string name="model_catalog_reason_unreachable">このマシンから接続できません</string>
     <string name="model_catalog_reason_unavailable">このマシンでは使えません</string>
     <string name="model_catalog_reason_machine_offline">そのマシンはオフラインです</string>
-    <string name="model_catalog_reason_machine_old_runner">そのマシンの hapi を更新してください</string>
+    <string name="model_catalog_reason_machine_old_runner">そのマシンの Berry Bot を更新してください</string>
     <string name="model_catalog_reason_started_before_catalog">このセッションはモデル一覧ができる前に開始されました。一度開き直すと、別のゲートウェイのモデルに切り替えられます。</string>
     <string name="model_catalog_reason_started_locally">このセッションはターミナルで再開されました。一度開き直すと、別のゲートウェイのモデルに切り替えられます。</string>
     <string name="model_catalog_reason_model_missing">ゲートウェイは前回このモデルを一覧しませんでした</string>

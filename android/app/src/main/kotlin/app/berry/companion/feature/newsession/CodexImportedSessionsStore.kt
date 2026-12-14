@@ -19,7 +19,7 @@ import kotlinx.serialization.Serializable
 /**
  * Which local Codex threads have already been imported, and when (epoch ms) —
  * the Android twin of `web/src/lib/codexImportedSessions.ts` (localStorage
- * `hapi.codexImportedSessions` → a DataStore JSON blob here). Powers the
+ * `berry.codexImportedSessions` → a DataStore JSON blob here). Powers the
  * dialog's "Imported" badge and the selection-clearing rule after a bulk
  * import. Added for slice A (codex session import).
  */

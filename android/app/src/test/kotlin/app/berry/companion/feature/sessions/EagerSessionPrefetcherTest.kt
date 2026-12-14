@@ -316,6 +316,49 @@ class EagerSessionPrefetcherTest {
     }
 
     @Test
+    fun `preview batches exclude selected or cooling rows and suppress same-pass GETs`() = runTest(StandardTestDispatcher()) {
+        val first = summary("a", active = true, updatedAt = 500L, contentRevision = 1L)
+        val second = summary("b", active = false, updatedAt = 400L, contentRevision = 1L)
+        val sessions = MutableStateFlow(listOf(first, second))
+        val selected = MutableStateFlow<String?>("a")
+        val profile = MutableStateFlow(NetworkProfile.FAST)
+        val batches = mutableListOf<Set<String>>()
+        val direct = mutableListOf<String>()
+        val prefetcher = EagerSessionPrefetcher(
+            sessionsFlow = sessions,
+            displaySettingsFlow = MutableStateFlow(DisplaySettings(eagerLoading = true)),
+            networkProfileFlow = profile,
+            prefetchSession = { direct.add(it) },
+            scope = backgroundScope,
+            nowMs = { testScheduler.currentTime },
+            staggerMs = 0L,
+            selectedSessionIdFlow = selected,
+            warmBatch = { candidates, plan ->
+                assertTrue(plan.keys.containsAll(candidates.keys))
+                batches += candidates.keys.toSet()
+                candidates.keys
+            },
+        )
+        runCurrent()
+        assertEquals(listOf(setOf("b")), batches)
+        selected.value = null
+        runCurrent()
+        assertEquals(listOf(setOf("b"), setOf("a")), batches)
+        sessions.value = listOf(first.copy(contentRevision = 2L), second)
+        runCurrent()
+        assertEquals(2, batches.size)
+        profile.value = NetworkProfile.SAVE_DATA
+        runCurrent()
+        advanceTimeBy(EagerSessionPrefetcher.PAGE_COOLDOWN_MS + 1)
+        assertEquals(2, batches.size)
+        profile.value = NetworkProfile.FAST
+        runCurrent()
+        assertEquals(listOf(setOf("b"), setOf("a"), setOf("a")), batches)
+        assertTrue(direct.isEmpty())
+        prefetcher.stop()
+    }
+
+    @Test
     fun `reconciles active warm versions on change, selected session exclusion, save data, and stop`(): Unit = runTest(StandardTestDispatcher()) {
         val s1 = summary("s1", active = true, updatedAt = 500L, contentRevision = 1L)
         val s2 = summary("s2", active = false, updatedAt = 400L, contentRevision = 1L)

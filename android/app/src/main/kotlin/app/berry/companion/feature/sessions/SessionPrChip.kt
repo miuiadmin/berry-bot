@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.berry.companion.R
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.DEFAULT_PR_CHIP_DISPLAY
 import app.berry.protocol.wire.GithubPrExternalRef
@@ -102,7 +102,7 @@ fun linkedPrMenuInfo(
 @Composable
 private fun prToneColors(tone: String?): Pair<Color, Color> {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val dark = tokens.isDark
     return when (tone) {
         "ok" -> Color(0x6610B981) to if (dark) Color(0xFF6EE7B7) else Color(0xFF047857)
@@ -187,7 +187,7 @@ fun LinkedPrMenuSection(
 ) {
     val uriHandler = LocalUriHandler.current
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     Column(
         modifier = Modifier
             .fillMaxWidth()

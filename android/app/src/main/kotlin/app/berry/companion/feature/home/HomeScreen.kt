@@ -69,7 +69,7 @@ internal fun headerMachineLine(widthDp: Int, state: SessionListUiState): Pair<St
 
 /**
  * The top of Home: the status strips, then the list — or the strips over the
- * list (web `StatusStack`, `hapi-status-stack-mode`).
+ * list (web `StatusStack`, `berry-status-stack-mode`).
  *
  * The four connection notices (`Offline`, `Reconnecting`, `AuthRefresh`,
  * `Syncing`) and the runner-skew card are blocks of **one** column, so they can
@@ -140,7 +140,7 @@ fun HomeScreen(
     /** Runner version-skew banner state; null hides the banner (slice C-②). */
     runnerSkewChrome: RunnerSkewChrome? = null,
     /**
-     * Where the status strips sit (Settings → Display, web `hapi-status-stack-mode`):
+     * Where the status strips sit (Settings → Display, web `berry-status-stack-mode`):
      * their own band above the list ([StatusStackMode.INLINE], the default), or
      * floating over it ([StatusStackMode.FLOAT]). The host route supplies the
      * stored preference; a test or a preview that does not simply gets `inline`.

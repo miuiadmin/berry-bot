@@ -57,7 +57,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.components.rememberReducedMotion
 import app.berry.companion.ui.theme.BerryDesign
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.CatalogOption
 import app.berry.protocol.catalog.PermissionModeTone
@@ -363,7 +363,7 @@ internal fun ModelPickerRows(
         Text(
             text = stringResource(R.string.chat_config_model_filter_empty),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(vertical = 6.dp),
         )
     }
@@ -577,7 +577,7 @@ internal fun OptionRow(
             Text(
                 text = reason,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(start = 10.dp),
             )
         }

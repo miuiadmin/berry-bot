@@ -7,7 +7,7 @@ import java.net.URISyntaxException
  * Scanner-side pairing-link parsing, accepting **both** QR codes the hub
  * prints (`hub/src/startHub.ts`, `docs/api/client-contract/auth.md#pairing`):
  *
- * 1. the companion deeplink `hapicompanion://bind?hub=<url>&code=<accessToken>`
+ * 1. the companion deeplink `berrybot://bind?hub=<url>&code=<accessToken>`
  *    (canonical for natives — [BindLink.parse]), and
  * 2. the web direct-access URL `https://app.berry.run/?hub=<url>&token=<accessToken>`
  *    — same credentials under `token=` instead of `code=`. Users will

@@ -15,7 +15,7 @@ package app.berry.data.update
 /** The suffix an installable release asset has to carry. */
 private const val APK_SUFFIX = ".apk"
 
-/** The asset the fork publishes next to the APK (`sha256sum hapi-*` output). */
+/** The asset the fork publishes next to the APK (`sha256sum berry-*` output). */
 const val CHECKSUMS_ASSET_NAME: String = "checksums.sha256"
 
 /**

@@ -38,7 +38,7 @@ internal fun modelCatalogReadErrorRes(code: String?): Int? = when (code) {
 /**
  * The chip's short reason for a probe's code, under a model's row (web
  * `formatChipUnavailableReason`): a refused key, a gateway the machine cannot
- * connect to, no key anywhere, a machine that is away, a hapi that cannot relay
+ * connect to, no key anywhere, a machine that is away, a berry that cannot relay
  * — and "can't use" for a code this build has no words of its own for, as the
  * web says it too. `null`/blank keeps the generic words.
  */

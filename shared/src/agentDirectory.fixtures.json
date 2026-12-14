@@ -1,0 +1,446 @@
+[
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "dsh",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": true,
+        "combinedEffort": false,
+        "steer": false,
+        "label": "DeepSeek Harness",
+        "permissionModes": [
+          "default",
+          "read-only",
+          "safe-yolo",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "models",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "[\"provider\", \"模型-α\"]",
+          "label": "中文",
+          "extra": {
+            "sourceId": "gateway-1",
+            "reasoningEfforts": [
+              {
+                "value": "max"
+              }
+            ]
+          }
+        },
+        {
+          "id": "offline",
+          "extra": {
+            "available": false,
+            "unavailableReason": "missing"
+          }
+        }
+      ],
+      "meta": {
+        "catalogRevision": 8,
+        "currentModelId": null,
+        "currentEffortId": null,
+        "effortOptions": []
+      }
+    },
+    "raw": {
+      "success": true,
+      "catalogRevision": 8,
+      "availableModels": [
+        {
+          "modelId": "[\"provider\", \"模型-α\"]",
+          "name": "中文",
+          "sourceId": "gateway-1",
+          "reasoningEfforts": [
+            {
+              "value": "max"
+            }
+          ]
+        },
+        {
+          "modelId": "offline",
+          "available": false,
+          "unavailableReason": "missing"
+        }
+      ],
+      "currentModelId": null,
+      "currentEffortId": null,
+      "effortOptions": []
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "codex",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": true,
+        "combinedEffort": false,
+        "steer": true,
+        "label": "Codex",
+        "permissionModes": [
+          "default",
+          "read-only",
+          "autoReview",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "models",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "opaque",
+          "label": "Demo",
+          "extra": {
+            "isDefault": true,
+            "supportedReasoningEfforts": [
+              "low",
+              "high"
+            ],
+            "serviceTiers": [
+              "fast"
+            ]
+          }
+        }
+      ],
+      "meta": {}
+    },
+    "raw": {
+      "success": true,
+      "models": [
+        {
+          "id": "opaque",
+          "displayName": "Demo",
+          "isDefault": true,
+          "supportedReasoningEfforts": [
+            "low",
+            "high"
+          ],
+          "serviceTiers": [
+            "fast"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "claude",
+      "capabilities": {
+        "modelChange": true,
+        "effort": true,
+        "reasoningEffort": false,
+        "combinedEffort": true,
+        "steer": true,
+        "label": "Claude",
+        "permissionModes": [
+          "default",
+          "acceptEdits",
+          "auto",
+          "bypassPermissions",
+          "plan"
+        ]
+      },
+      "scope": "machine",
+      "id": "fixture",
+      "section": "models",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "src_abc:family-v1",
+          "label": "Alias",
+          "extra": {
+            "effortLevels": []
+          }
+        }
+      ],
+      "meta": {}
+    },
+    "raw": {
+      "success": true,
+      "availableModels": [
+        {
+          "value": "src_abc:family-v1",
+          "effortLevels": [],
+          "displayName": "Alias"
+        }
+      ]
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "pi",
+      "capabilities": {
+        "modelChange": true,
+        "effort": true,
+        "reasoningEffort": false,
+        "combinedEffort": false,
+        "steer": true,
+        "label": "Pi",
+        "permissionModes": []
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "models",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "same",
+          "extra": {
+            "provider": "one",
+            "thinkingLevelMap": {
+              "low": null
+            }
+          }
+        },
+        {
+          "id": "same",
+          "extra": {
+            "provider": "two"
+          }
+        }
+      ],
+      "meta": {}
+    },
+    "raw": {
+      "success": true,
+      "availableModels": [
+        {
+          "modelId": "same",
+          "provider": "one",
+          "thinkingLevelMap": {
+            "low": null
+          }
+        },
+        {
+          "modelId": "same",
+          "provider": "two"
+        }
+      ]
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "cursor",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": false,
+        "combinedEffort": false,
+        "steer": true,
+        "label": "Cursor",
+        "permissionModes": [
+          "default",
+          "plan",
+          "ask",
+          "debug",
+          "autoReview",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "models",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "base",
+          "extra": {}
+        }
+      ],
+      "meta": {
+        "parameterized": true,
+        "cliModelSkus": [
+          {
+            "modelId": "base[fast]"
+          }
+        ]
+      }
+    },
+    "raw": {
+      "success": true,
+      "availableModels": [
+        {
+          "modelId": "base"
+        }
+      ],
+      "parameterized": true,
+      "cliModelSkus": [
+        {
+          "modelId": "base[fast]"
+        }
+      ]
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "opencode",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": true,
+        "combinedEffort": false,
+        "steer": true,
+        "label": "OpenCode",
+        "permissionModes": [
+          "default",
+          "plan",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "efforts",
+      "success": true,
+      "hasItems": true,
+      "items": [
+        {
+          "id": "max",
+          "label": "Max",
+          "extra": {}
+        }
+      ],
+      "meta": {
+        "currentModelId": "old",
+        "targetModelId": "new"
+      }
+    },
+    "raw": {
+      "success": true,
+      "currentModelId": "old",
+      "targetModelId": "new",
+      "options": [
+        {
+          "value": "max",
+          "name": "Max"
+        }
+      ]
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "opencode",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": true,
+        "combinedEffort": false,
+        "steer": true,
+        "label": "OpenCode",
+        "permissionModes": [
+          "default",
+          "plan",
+          "yolo"
+        ]
+      },
+      "scope": "machine",
+      "id": "fixture",
+      "section": "variants",
+      "success": true,
+      "hasItems": false,
+      "items": [],
+      "meta": {
+        "variants": {
+          "provider/sku": [
+            "low",
+            "high"
+          ]
+        }
+      }
+    },
+    "raw": {
+      "success": true,
+      "variants": {
+        "provider/sku": [
+          "low",
+          "high"
+        ]
+      }
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "kimi",
+      "capabilities": {
+        "modelChange": true,
+        "effort": true,
+        "reasoningEffort": false,
+        "combinedEffort": false,
+        "steer": false,
+        "label": "Kimi",
+        "permissionModes": [
+          "default",
+          "read-only",
+          "safe-yolo",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "efforts",
+      "success": true,
+      "hasItems": true,
+      "items": [],
+      "meta": {
+        "currentValue": null
+      }
+    },
+    "raw": {
+      "success": true,
+      "options": [],
+      "currentValue": null
+    }
+  },
+  {
+    "directory": {
+      "contract": 1,
+      "flavor": "hermes",
+      "capabilities": {
+        "modelChange": true,
+        "effort": false,
+        "reasoningEffort": true,
+        "combinedEffort": false,
+        "steer": false,
+        "label": "Hermes",
+        "permissionModes": [
+          "default",
+          "safe-yolo",
+          "yolo"
+        ]
+      },
+      "scope": "session",
+      "id": "fixture",
+      "section": "models",
+      "success": false,
+      "hasItems": false,
+      "items": [],
+      "meta": {
+        "error": "unavailable"
+      }
+    },
+    "raw": {
+      "success": false,
+      "error": "unavailable"
+    }
+  }
+]

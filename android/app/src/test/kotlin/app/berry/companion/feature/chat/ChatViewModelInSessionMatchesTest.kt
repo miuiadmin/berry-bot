@@ -363,6 +363,7 @@ class ChatViewModelInSessionMatchesTest {
         assertEquals("find", api.entered.receive())
         assertEquals("m-1", api.contextRequests.receive(), "the locate is held on its context request")
 
+        val beforeJump = h.viewModel.jumpToken.value
         h.viewModel.dismissInSessionMatches()
         runCurrent()
         assertEquals(1, api.cancelled, "closing cancels the word's request with the locate")
@@ -372,6 +373,9 @@ class ChatViewModelInSessionMatchesTest {
         // Nothing was retained — the search was the only context — so closing
         // restores the ordinary tail instead of stranding an empty thread.
         h.viewModel.uiState.first { it.blocks.isNotEmpty() }
+        // syncTail publishes rows before the worker commits Tail mode. The jump
+        // token is emitted only after setViewMode completes, not at first paint.
+        h.viewModel.jumpToken.first { it > beforeJump }
         val store = h.messageWindows.open(SESSION_ID)
         assertEquals(MessageViewMode.Tail, store.state.value.viewMode)
         assertEquals(listOf("latest"), store.state.value.messages.map { it.id })

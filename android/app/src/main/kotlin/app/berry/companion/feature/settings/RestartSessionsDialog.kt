@@ -39,7 +39,7 @@ import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.protocol.wire.SessionRestartRunResult
@@ -291,7 +291,7 @@ private fun RestartProgress(
     onResumeWatching: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     // The countdown to the next attempt is read against a clock that moves a minute at a time — never a
     // second: the dialog already has the run's one-second poll for what it says, and a minute is what the
     // retry button counts in ([SESSION_RESTART_RETRY_TICK_MS]).
@@ -451,14 +451,14 @@ private fun ProgressLine(state: RestartSessionsState, sessionName: (String) -> S
         Text(
             text = visible,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.testTag("restart-progress"),
         )
         // The one live region: out of the layout's way, still in the semantics tree.
         Text(
             text = announcement,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier
                 .height(1.dp)
                 .clipToBounds()
@@ -518,7 +518,7 @@ private fun RestartRow(
             BerryPalette.emerald700
         }
         RestartRowTone.WORKING -> MaterialTheme.berryTokens.fg
-        RestartRowTone.SKIPPED -> MaterialTheme.hapi.hint
+        RestartRowTone.SKIPPED -> MaterialTheme.berry.hint
     }
     val detail = restartRowLine(result, machineName)
     Row(
@@ -572,7 +572,7 @@ private fun errorColor(): Color =
 
 /** The colour of a sentence that is not an error: the plan's numbers, its reasons, and what a clear came to. */
 @Composable
-private fun hintColor(): Color = MaterialTheme.hapi.hint
+private fun hintColor(): Color = MaterialTheme.berry.hint
 
 /**
  * One stale background-job record the plan named, with the one button that

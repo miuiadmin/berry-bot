@@ -115,7 +115,7 @@ class ChatViewModelLocateTargetTest {
     @Test
     fun `warm target uses the loaded window and temporarily reveals concise-hidden rows`() = runTest {
         val api = ContextApi()
-        val fixtures = File(checkNotNull(System.getProperty("hapi.fixtures.dir")))
+        val fixtures = File(checkNotNull(System.getProperty("berry.fixtures.dir")))
         val fixture = BerryJson.parseToJsonElement(fixtures.resolve("chat/claude-tool-use-result-pair.json").readText())
         val messages = fixture.jsonObject.getValue("input").jsonObject.getValue("messages").jsonArray.map {
             BerryJson.decodeFromJsonElement(DecryptedMessage.serializer(), it)
@@ -169,7 +169,7 @@ class ChatViewModelLocateTargetTest {
     @Test
     fun `an old pending tool falls back to context under its tool-call id`() = runTest {
         val api = ContextApi()
-        val fixtures = File(checkNotNull(System.getProperty("hapi.fixtures.dir")))
+        val fixtures = File(checkNotNull(System.getProperty("berry.fixtures.dir")))
         val fixture = BerryJson.parseToJsonElement(fixtures.resolve("chat/claude-tool-use-result-pair.json").readText())
         val wire = fixture.jsonObject.getValue("input").jsonObject.getValue("messages").jsonArray[1]
         val toolMessage = BerryJson.decodeFromJsonElement(DecryptedMessage.serializer(), wire).copy(createdAt = 3_000)

@@ -14,7 +14,7 @@ import app.berry.protocol.wire.ModelCatalogSourceView
  * only one machine can reach says so before the operator ticks it and finds out
  * in a session that it cannot run: green when some agent on that machine
  * reaches the gateway, red when none does (and why), grey when there is nothing
- * to say yet — the machine is away, was never asked, runs a hapi too old to
+ * to say yet — the machine is away, was never asked, runs a berry too old to
  * relay, or keeps its own setup for that agent.
  *
  * Pure Kotlin so JVM tests pin the precedence without Compose (P6t E).
@@ -31,13 +31,13 @@ sealed interface ModelCatalogChipNote {
     /** The machine was never asked about this gateway (`reachability[sourceId]` absent, or `checkedAt` null). */
     data object NotCheckedYet : ModelCatalogChipNote
 
-    /** The machine's hapi cannot relay through the hub at all (`!capable`, `machineStatus.old-runner`). */
+    /** The machine's Berry Bot runner cannot relay through the hub at all (`!capable`, `machineStatus.old-runner`). */
     data object OldRunner : ModelCatalogChipNote
 
     /** The machine is away. */
     data object Offline : ModelCatalogChipNote
 
-    /** The machine's hapi does not provision that agent at all (`unsupported`). */
+    /** The machine's Berry Bot runner does not provision that agent at all (`unsupported`). */
     data object Unsupported : ModelCatalogChipNote
 
     /** The machine runs that agent on its own settings (`legacy`): the hub's list is not in question. */
@@ -62,7 +62,7 @@ private val ModelCatalogModel.decidingAgents: List<String>
 /**
  * What [machine] can do with [model] (web `chipForMachine`), in that order:
  *
- * 1. a hapi that cannot relay says so before anything else (`old-runner`);
+ * 1. a berry that cannot relay says so before anything else (`old-runner`);
  * 2. a machine that is away says that;
  * 3. an agent this machine does not provision for (or runs on its own settings)
  *    says so, and when that is every agent of the model the chip says so;

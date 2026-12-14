@@ -246,7 +246,7 @@ class PairingViewModel(
      * the main thread: when the body arrives in a later read than the headers
      * (the hub's headers and body are separate writes), that read is network on
      * the main thread, which Android throws `NetworkOnMainThreadException` for —
-     * shown as "not like a HAPI hub" below. So every pairing call goes to
+     * shown as "not like a Berry Bot hub" below. So every pairing call goes to
      * [ioDispatcher]; only storing the credential did before.
      */
     private suspend fun probeHub(client: PairingClient, hubUrl: String): PairingUiState.Error? {
@@ -258,7 +258,7 @@ class PairingViewModel(
             return PairingUiState.Error(PairingError.Unreachable(hubUrl))
         } catch (_: Exception) {
             // Non-2xx or a body that is not the health schema: something
-            // answered, but it does not look like a HAPI hub.
+            // answered, but it does not look like a Berry Bot hub.
             return PairingUiState.Error(PairingError.NotAHub(hubUrl))
         }
         if (health.protocolVersion != SUPPORTED_PROTOCOL_VERSION) {

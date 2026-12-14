@@ -67,7 +67,7 @@ import app.berry.companion.di.LocalAppGraph
 import app.berry.companion.di.localizedForAppLanguage
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryDesign
 import app.berry.companion.ui.theme.berryTokens
@@ -86,7 +86,7 @@ import kotlinx.coroutines.withContext
 internal fun SettingsAboutScreen(gateway: SettingsBackupGateway, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<Int?>(null) }
     // The hub's own build, as its `/health` names it (P6s): asked once per entry through the bare pre-pairing client,
@@ -203,7 +203,7 @@ internal fun SettingsAboutScreen(gateway: SettingsBackupGateway, onBack: () -> U
         onExportBackup = {
             error = null
             try {
-                export.launch("hapi-settings-${LocalDate.now()}.json")
+                export.launch("berry-settings-${LocalDate.now()}.json")
             } catch (_: Exception) {
                 error = R.string.settings_about_backup_export_error
             }

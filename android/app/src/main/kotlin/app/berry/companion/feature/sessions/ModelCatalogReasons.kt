@@ -14,7 +14,7 @@ import app.berry.companion.R
  * - `network` / `timeout`: the machine cannot connect;
  * - `machine-offline`: the key is on another machine, and no machine holding
  *   one is connected;
- * - `machine-old-runner`: one is, but its hapi is of a build that cannot make
+ * - `machine-old-runner`: one is, but its Berry Bot runner is of a build that cannot make
  *   the call;
  * - `session-started-before-catalog`: the session's agent process was started
  *   before the catalog existed and cannot be moved (a refusal only);
@@ -54,7 +54,7 @@ fun modelUnavailableReasonEn(reasonCode: String?): String = when (reasonCode) {
     "http-401", "http-403" -> "Wrong key"
     "network", "timeout" -> "This machine can't connect"
     "machine-offline" -> "That machine is offline"
-    "machine-old-runner" -> "That machine's hapi needs an update"
+    "machine-old-runner" -> "That machine's Berry Bot needs an update"
     "session-started-before-catalog" ->
         "This session was started before the model list existed. Reopen it once to switch to a model of another gateway."
     "session-started-locally" ->

@@ -90,7 +90,7 @@ import app.berry.companion.ui.components.BerrySwitch
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerrySurfaceSpec
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -248,7 +248,7 @@ internal fun SettingsHeader(title: String, onBack: (() -> Unit)?) {
 /** The line a page opens with (`text-sm text-[var(--app-hint)]`). */
 @Composable
 internal fun SettingsDescription(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint, modifier = modifier)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint, modifier = modifier)
 }
 
 // -------------------------------------------------------------- the index --
@@ -328,14 +328,14 @@ internal fun SettingsIndexRow(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
-        Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(16.dp))
+        Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -453,7 +453,7 @@ internal fun SettingsEmptyRow(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = modifier.padding(horizontal = 12.dp, vertical = 16.dp),
     )
 }
@@ -576,7 +576,7 @@ internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = modifier.padding(top = 2.dp),
     )
 }
@@ -631,7 +631,7 @@ internal fun SettingsRow(
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
@@ -661,7 +661,7 @@ internal fun SettingsLinkRow(
         value = value,
         onClick = onClick,
         trailing = {
-            Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(16.dp))
+            Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(16.dp))
         },
     )
 }

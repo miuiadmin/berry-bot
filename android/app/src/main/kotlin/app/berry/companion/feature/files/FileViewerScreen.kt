@@ -87,7 +87,7 @@ import app.berry.companion.di.LocalAppGraph
 import app.berry.companion.ui.components.DownloadGlyph
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.components.WebDialogScrim
 import app.berry.companion.ui.components.DiffTextSize
@@ -98,7 +98,7 @@ import app.berry.companion.ui.components.ZoomableImageViewerDialog
 import app.berry.companion.ui.markdown.CodeBlock
 import app.berry.companion.ui.markdown.LocalCodeWrap
 import app.berry.companion.ui.markdown.Markdown
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import coil.Coil
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -150,7 +150,7 @@ fun FileViewerScreen(
     val htmlDocument by viewModel.htmlDocument.collectAsState()
     val state = if (showDiff) viewerState else viewerState.copy(mode = ViewerMode.FILE, diff = DiffUiState.Empty)
     val download by viewModel.download.collectAsState()
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     // Web `fileScrollKey` (session : path : staged side) — one entry per file.
     val scrollKey = remember(viewModel.sessionId, state.path, state.staged) {
         scrollMemory.key(viewModel.sessionId, state.path, state.staged)
@@ -160,7 +160,7 @@ fun FileViewerScreen(
     val resolvedImageLoader = imageLoader ?: remember(context) { Coil.imageLoader(context) }
     val scope = rememberCoroutineScope()
     // Said into the app's toasts, as the web's download failure is (web `DirectoryTree`'s `addToast`).
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     val downloadFailedTitle = stringResource(R.string.files_download_failed)
     val downloadFailedDefault = stringResource(R.string.files_download_failed_default)
     val downloadPicker = rememberLauncherForActivityResult(CreateDocumentNamed()) { uri ->
@@ -281,7 +281,7 @@ internal fun MissingFileViewerScreen(onBack: () -> Unit) {
                 title = {
                     Column {
                         Text(stringResource(R.string.files_viewer_file))
-                        Text(stringResource(R.string.files_viewer_unknown_path), fontSize = 11.sp, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.files_viewer_unknown_path), fontSize = 11.sp, color = MaterialTheme.berry.hint)
                     }
                 },
             )
@@ -356,7 +356,7 @@ internal fun FileViewerBody(
 
 @Composable
 private fun PathRow(path: String) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     // Sync clipboard API is the deliberate choice, matching CodeBlock's copy.
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -417,17 +417,17 @@ private fun ModeToggleRow(state: FileViewerUiState, viewModel: FileViewerViewMod
             ModeChip(stringResource(R.string.files_viewer_file), state.mode == ViewerMode.FILE) { viewModel.setMode(ViewerMode.FILE) }
         }
         if (hasDiff && state.mode == ViewerMode.DIFF) {
-            Text("·", color = MaterialTheme.hapi.hint)
+            Text("·", color = MaterialTheme.berry.hint)
             ModeChip(stringResource(R.string.files_viewer_unstaged), !state.staged) { viewModel.setStaged(false) }
             ModeChip(stringResource(R.string.files_viewer_staged), state.staged) { viewModel.setStaged(true) }
         }
         if (isMarkdownFile && state.mode == ViewerMode.FILE) {
-            if (hasDiff) Text("·", color = MaterialTheme.hapi.hint)
+            if (hasDiff) Text("·", color = MaterialTheme.berry.hint)
             ModeChip(stringResource(R.string.files_viewer_source), !state.markdownPreview) { viewModel.setMarkdownPreview(false) }
             ModeChip(stringResource(R.string.files_viewer_preview), state.markdownPreview) { viewModel.setMarkdownPreview(true) }
         }
         if (isHtmlFile && state.mode == ViewerMode.FILE) {
-            if (hasDiff) Text("·", color = MaterialTheme.hapi.hint)
+            if (hasDiff) Text("·", color = MaterialTheme.berry.hint)
             ModeChip(stringResource(R.string.files_viewer_source), !state.htmlPreview) { viewModel.setHtmlPreview(false) }
             ModeChip(stringResource(R.string.files_viewer_preview), state.htmlPreview) { viewModel.setHtmlPreview(true) }
         }
@@ -435,7 +435,7 @@ private fun ModeToggleRow(state: FileViewerUiState, viewModel: FileViewerViewMod
             Text(
                 text = stringResource(R.string.files_viewer_line, line),
                 fontSize = 11.sp,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(start = 4.dp),
             )
         }
@@ -449,7 +449,7 @@ private fun ModeToggleRow(state: FileViewerUiState, viewModel: FileViewerViewMod
  */
 @Composable
 internal fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     Text(
         text = label,
         fontSize = 12.sp,
@@ -591,7 +591,7 @@ internal fun isCopyableFileText(text: String): Boolean =
 
 @Composable
 private fun FileContentHeader(label: String, copyText: String?, showWrap: Boolean) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val codeWrap = LocalCodeWrap.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -663,7 +663,7 @@ private fun ExpandableFileError(message: String, diff: Boolean) {
     val preview = remember(message) { fileErrorPreview(message) }
     var expanded by remember(message) { mutableStateOf(false) }
     val toggle = stringResource(if (expanded) R.string.files_viewer_collapse_error else R.string.files_viewer_expand_error)
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     Text(
         text = if (expanded || preview == null) message else preview,
         fontSize = if (diff) 12.sp else 13.sp,
@@ -943,7 +943,7 @@ private fun HtmlPreviewWebView(html: String, modifier: Modifier = Modifier) {
                                 }
                             },
                         )
-                        loadDataWithBaseURL("https://hapi-preview.invalid/", html, "text/html", "utf-8", null)
+                        loadDataWithBaseURL("https://berry-preview.invalid/", html, "text/html", "utf-8", null)
                     }
                 }.getOrElse { error ->
                     runCatching { Log.e("FileViewerScreen", "Failed to create HtmlPreviewWebView", error) }
@@ -1052,7 +1052,7 @@ private fun HintBlock(text: String) {
     Text(
         text = text,
         fontSize = 13.sp,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
     )
 }

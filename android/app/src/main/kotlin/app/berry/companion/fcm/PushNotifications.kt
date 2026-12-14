@@ -129,7 +129,7 @@ object PushNotifications {
         hubUrl: String? = null,
     ) =
         NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_stat_hapi)
+            .setSmallIcon(R.drawable.ic_stat_berry)
             .apply { sessionId?.let { setContentIntent(openSessionIntent(context, it, hubUrl)) } }
 
     private fun notify(context: Context, tag: String, notification: Notification) {

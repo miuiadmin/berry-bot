@@ -110,7 +110,7 @@ class FilesRowContextMenuTest {
         mount()
         firstFileRow().performMouseInput { rightClick() }
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-action-menu").assertExists()
+        compose.onNodeWithTag("berry-action-menu").assertExists()
         assertTrue(opened.isEmpty(), "the right click opened the menu, not the file")
     }
 
@@ -120,7 +120,7 @@ class FilesRowContextMenuTest {
         firstFileRow().performMouseInput { click() }
         compose.waitForIdle()
         assertEquals(listOf("web/app.css"), opened)
-        compose.onNodeWithTag("hapi-action-menu").assertDoesNotExist()
+        compose.onNodeWithTag("berry-action-menu").assertDoesNotExist()
     }
 
     @Test
@@ -128,7 +128,7 @@ class FilesRowContextMenuTest {
         mount()
         firstFileRow().performTouchInput { longClick() }
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-action-menu").assertExists()
+        compose.onNodeWithTag("berry-action-menu").assertExists()
         assertTrue(opened.isEmpty(), "a long press opens the menu, not the file")
     }
 
@@ -138,6 +138,6 @@ class FilesRowContextMenuTest {
         firstFileRow().performTouchInput { click() }
         compose.waitForIdle()
         assertEquals(listOf("web/app.css"), opened)
-        compose.onNodeWithTag("hapi-action-menu").assertDoesNotExist()
+        compose.onNodeWithTag("berry-action-menu").assertDoesNotExist()
     }
 }

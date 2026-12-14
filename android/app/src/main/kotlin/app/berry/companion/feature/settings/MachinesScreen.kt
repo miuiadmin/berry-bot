@@ -40,7 +40,7 @@ import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.MACHINE_DISPLAY_NAME_MAX_LENGTH
 import app.berry.protocol.wire.Machine
@@ -193,7 +193,7 @@ private fun RestartAllHeader(onlineCount: Int, enabled: Boolean, onRestartAll: (
         Text(
             text = stringResource(R.string.restart_all_online_count, onlineCount),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier
                 .weight(1f)
                 .testTag("restart-online-count")
@@ -231,7 +231,7 @@ internal fun MachineListContent(
             Text(
                 text = stringResource(R.string.machines_empty),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(12.dp),
             )
         } else {
@@ -392,7 +392,7 @@ internal fun MachineRow(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -467,7 +467,7 @@ private fun ModelConfigBadge(state: String, onOpen: (() -> Unit)?, modifier: Mod
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier

@@ -43,7 +43,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -119,7 +119,7 @@ fun PendingPermissionFooter(
             text = stringResource(R.string.tool_waiting_for_approval),
             // Whole line boxes, as a browser keeps them: the answers are measured to the 16px line.
             style = BerryTypography.wholeLines(BerryTypography.caption.copy(fontWeight = FontWeight.Medium)),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             // A block-level line on the web: as wide as the card's content.
             modifier = Modifier.fillMaxWidth(),
         )

@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.chat.ChatToolCall
 import app.berry.protocol.chat.ToolCallBlock
 import app.berry.protocol.chat.ToolState
@@ -43,7 +43,7 @@ internal fun ToolTiming(tool: ChatToolCall, modifier: Modifier = Modifier) {
     Text(
         text = formatToolDuration(durationMs),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = modifier.testTag("tool-timing"),
     )
 }
@@ -69,7 +69,7 @@ internal fun ToolGroupTiming(tools: List<ToolCallBlock>, modifier: Modifier = Mo
     Text(
         text = formatToolDuration(durationMs),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = modifier.testTag("tool-group-timing"),
     )
 }

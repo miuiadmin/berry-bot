@@ -53,7 +53,7 @@ fun BerrySwitch(
 ) {
     val tokens = MaterialTheme.berryTokens
     val reducedMotion = rememberReducedMotion()
-    val haptics = rememberHapiHaptics()
+    val haptics = rememberBerryHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val interactive = enabled && onCheckedChange != null
@@ -63,12 +63,12 @@ fun BerrySwitch(
     val thumbWidth by animateDpAsState(
         targetValue = targetThumbWidth,
         animationSpec = BerryMotion.expressiveSpatialFast(reducedMotion),
-        label = "hapi-switch-thumb-width",
+        label = "berry-switch-thumb-width",
     )
     val thumb by animateDpAsState(
         targetValue = if (on) 42.dp - targetThumbWidth else 2.dp,
         animationSpec = BerryMotion.expressiveSpatialFast(reducedMotion),
-        label = "hapi-switch-thumb",
+        label = "berry-switch-thumb",
     )
     Box(
         contentAlignment = Alignment.CenterStart,

@@ -32,7 +32,7 @@ class ReducerDshNativeQuestionTest {
             id = messageId, localId = null, createdAt = createdAt,
             content = listOf(
                 NormalizedAgentContent.ToolUse(
-                    id = callId, name = "mcp__hapi__ask_user_question", input = input,
+                    id = callId, name = "mcp__berry__ask_user_question", input = input,
                     description = null, uuid = "u-$messageId",
                 )
             ),
@@ -58,6 +58,7 @@ class ReducerDshNativeQuestionTest {
             isDshNativeQuestion(buildJsonObject { put("berryDshQuestionVersion", value ?: JsonNull) })
 
         assertTrue(marker(JsonPrimitive(1)))
+        assertTrue(isDshNativeQuestion(buildJsonObject { put("hapiDshQuestionVersion", 1) }))
         assertFalse(marker(JsonPrimitive("1")), "a JSON string is not the marker")
         assertFalse(marker(JsonPrimitive(2)))
         assertFalse(marker(JsonPrimitive(1.5)))
@@ -166,7 +167,7 @@ class ReducerDshNativeQuestionTest {
             id = "m-side", localId = null, createdAt = 1_100L, isSidechain = true, parentToolUseId = "task-1",
             content = listOf(
                 NormalizedAgentContent.ToolUse(
-                    id = "call-native", name = "mcp__hapi__ask_user_question", input = buildJsonObject {},
+                    id = "call-native", name = "mcp__berry__ask_user_question", input = buildJsonObject {},
                     description = null, uuid = "u-side",
                 )
             ),

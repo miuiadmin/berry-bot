@@ -135,6 +135,11 @@ class HubSession internal constructor(
         client = apiClient,
         imageClient = imageClient,
         authClient = baseClient,
+        pairedClient = true,
+        scopeTokenProvider = {
+            val claims = authenticator.currentJwt()?.let(app.berry.data.auth.JwtPeek::peek)
+            "${endpointRouter?.currentBaseUrl ?: hubUrl}|${claims?.uid}|${claims?.ns}"
+        },
         hubClock = hubClock,
     )
 

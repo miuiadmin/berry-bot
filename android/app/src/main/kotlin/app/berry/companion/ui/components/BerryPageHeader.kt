@@ -51,7 +51,7 @@ fun BerryPageHeader(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     titleSize: BerryPageTitleSize = BerryPageTitleSize.Large,
-    tag: String = "hapi-page-header",
+    tag: String = "berry-page-header",
 ) {
     val tokens = MaterialTheme.berryTokens
     val backLabel = stringResource(R.string.settings_back)

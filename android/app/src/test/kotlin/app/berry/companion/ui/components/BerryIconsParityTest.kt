@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * The Android icons against the web client's own. `shared/icons/hapi-icons.json`
+ * The Android icons against the web client's own. `shared/icons/berry-icons.json`
  * is generated from the web's JSX (`bun run gen:icons`): the path data of each
  * SVG with the stroke or fill its shapes are painted with. This suite goes red
  * when an icon the app draws is not the web's — a hand edit to the generated
@@ -27,8 +27,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class BerryIconsParityTest {
 
     private val document: JsonObject by lazy {
-        val path = System.getProperty("hapi.icons.file")
-            ?: error("hapi.icons.file is not set (see the unitTests block in app/build.gradle.kts)")
+        val path = System.getProperty("berry.icons.file")
+            ?: error("berry.icons.file is not set (see the unitTests block in app/build.gradle.kts)")
         Json.parseToJsonElement(File(path).readText()).jsonObject.getValue("icons").jsonObject
     }
 

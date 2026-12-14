@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The local push switch (web `hapi.push.disabled` in localStorage, read as
+ * The local push switch (web `berry.push.disabled` in localStorage, read as
  * its inverse): on until the user turns it off. Off closes the registrar's
  * token source (AppGraph), so nothing re-registers this install behind the
  * user's back — not the roster observer, not a rotated FCM token, not the

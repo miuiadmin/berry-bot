@@ -198,7 +198,7 @@ class P7aPendingMarkTest {
             activeAt = 0,
             updatedAt = 1_700_000_000_000,
             metadata = SessionSummaryMetadata(
-                path = "/data/github/hapi",
+                path = "/data/github/berry",
                 flavor = "claude",
                 summary = SummaryText("Porting the session list to Compose"),
             ),
@@ -209,7 +209,7 @@ class P7aPendingMarkTest {
         val row = SessionRowUi(
             summary = summary,
             title = "Waiting on a tool",
-            projectLabel = "github/hapi",
+            projectLabel = "github/berry",
             worktreeLabel = null,
             flavor = "claude",
             unread = false,
@@ -220,7 +220,7 @@ class P7aPendingMarkTest {
                     Box(Modifier.fillMaxSize()) {
                         SessionRows(
                             sections = listOf(
-                                SessionSectionUi(SessionSectionKind.DIRECTORY, listOf(row), title = "github/hapi", key = "k"),
+                                SessionSectionUi(SessionSectionKind.DIRECTORY, listOf(row), title = "github/berry", key = "k"),
                             ),
                             onOpen = { _, _ -> },
                             onLongPress = { _, _ -> },

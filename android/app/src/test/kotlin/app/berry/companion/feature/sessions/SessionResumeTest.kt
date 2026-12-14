@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  * Port of `web/src/lib/sessionResume.test.ts` — the full state matrix for
  * flavor × agent-id × cursor `onDisk`, and the reopen-gate precedence
  * (only a definitive `onDisk:false` disables; probe errors soft-allow,
- * tiann/hapi#1084).
+ * upstream #1084).
  */
 class SessionResumeTest {
 

@@ -226,8 +226,10 @@ private fun FailedUserMessageFooter(
     val resumeFailure = localId?.let { interactions?.sendResumeFailures?.collectAsState()?.value?.get(it) }
     val awaitingWords = stringResource(R.string.send_awaiting_cancel)
     val resumeWords = resumeFailure?.let { stringResource(it.message) }
+    val pending = localId != null && localId in interactions?.pendingReceipts?.collectAsState()?.value.orEmpty()
     val reason = when {
         awaitingCancel -> awaitingWords
+        pending -> stringResource(R.string.send_receipt_unknown)
         !resumeWords.isNullOrBlank() -> resumeWords
         localId != null && !failures[localId].isNullOrBlank() -> failures[localId]!!
         else -> stringResource(R.string.send_status_failed)

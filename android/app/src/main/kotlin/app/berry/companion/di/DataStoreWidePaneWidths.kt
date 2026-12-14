@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.map
 
 /**
  * The wide workspace's rail widths over the app-wide `berry_prefs` DataStore —
- * the Android twin of the web's two localStorage keys `hapi-sidebar-width` and
- * `hapi-files-panel-width` (written by `useSidebarResize` when a drag ends).
+ * the Android twin of the web's two localStorage keys `berry-sidebar-width` and
+ * `berry-files-panel-width` (written by `useSidebarResize` when a drag ends).
  *
  * App-wide, not per hub or per session: the web has one width per rail for the
  * whole browser profile, and a rail dragged on one hub's session list stays that

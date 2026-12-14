@@ -61,7 +61,7 @@ class ManualEntryPasteTest {
     @Test
     fun `a pasted companion link fills both fields`() {
         show()
-        hub().performTextInput("hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com&code=tok%3Ateam")
+        hub().performTextInput("berrybot://bind?hub=https%3A%2F%2Fhub.example.com&code=tok%3Ateam")
 
         assertEquals("https://hub.example.com", textOf("pairing-manual-hub"))
         assertEquals("tok:team", textOf("pairing-manual-token"))
@@ -71,9 +71,9 @@ class ManualEntryPasteTest {
     @Test
     fun `the web QR form pasted into the token field fills both too`() {
         show()
-        token().performTextInput("https://app.berry.run/?hub=https%3A%2F%2Fdemo.hapi.run&" + "tok" + "en=tok_9f8%3Adefault")
+        token().performTextInput("https://app.berry.run/?hub=https%3A%2F%2Fdemo.example.com&" + "tok" + "en=tok_9f8%3Adefault")
 
-        assertEquals("https://demo.hapi.run", textOf("pairing-manual-hub"))
+        assertEquals("https://demo.example.com", textOf("pairing-manual-hub"))
         assertEquals("tok_9f8:default", textOf("pairing-manual-token"))
         assertEquals(1, prefilled.size)
     }

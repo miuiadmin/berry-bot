@@ -62,7 +62,7 @@ class P6yHtmlPreviewPolicyTest {
         assertTrue(HtmlPreviewPolicy.allowsResource("data:image/png;base64,iVBORw0KGgo="))
         assertTrue(HtmlPreviewPolicy.allowsResource("DATA:text/css;base64,Ym9keXt9"))
         // Script-minted object URLs (what the web iframe may create too).
-        assertTrue(HtmlPreviewPolicy.allowsResource("blob:https://hapi-preview.invalid/6f1c2b0e-uuid"))
+        assertTrue(HtmlPreviewPolicy.allowsResource("blob:https://berry-preview.invalid/6f1c2b0e-uuid"))
         assertTrue(HtmlPreviewPolicy.allowsResource("about:blank"))
     }
 
@@ -74,7 +74,7 @@ class P6yHtmlPreviewPolicyTest {
         assertFalse(HtmlPreviewPolicy.allowsResource("http://cdn.example/x.css"))
         assertFalse(HtmlPreviewPolicy.allowsResource("HTTP://cdn.example/x.css"))
         assertFalse(HtmlPreviewPolicy.allowsResource("file:///work/fixture.txt"))
-        assertFalse(HtmlPreviewPolicy.allowsResource("file:///data/data/app.berry.companion/databases/hapi"))
+        assertFalse(HtmlPreviewPolicy.allowsResource("file:///data/data/app.berry.companion/databases/berry"))
         assertFalse(HtmlPreviewPolicy.allowsResource("content://com.android.providers.media.documents/x"))
         assertFalse(HtmlPreviewPolicy.allowsResource("ftp://files.example/x.css"))
         assertFalse(HtmlPreviewPolicy.allowsResource("intent://scan/#Intent;scheme=zxing;end"))

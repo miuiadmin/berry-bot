@@ -228,7 +228,7 @@ data class MessageWindowState(
 
 /**
  * Snapshot shape persisted per session (web `PersistedMessageWindowState`,
- * storage key `hapi:message-window:v3:`): messages + cursors + verified cursor
+ * storage key `berry:message-window:v3:`): messages + cursors + verified cursor
  * + epoch only — transient flags and counters never survive a restart.
  */
 @Serializable

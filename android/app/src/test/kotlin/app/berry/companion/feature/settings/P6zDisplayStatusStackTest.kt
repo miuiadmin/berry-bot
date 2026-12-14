@@ -65,7 +65,7 @@ class P6zDisplayStatusStackTest {
         assertEquals(StatusStackMode.INLINE, StatusStackMode.fromStorageKey(""))
         assertEquals(StatusStackMode.FLOAT, StatusStackMode.fromStorageKey("float"))
         assertEquals(StatusStackMode.INLINE, StatusStackMode.fromStorageKey("inline"))
-        // The stored words are the web's (`hapi-status-stack-mode`).
+        // The stored words are the web's (`berry-status-stack-mode`).
         assertEquals(listOf("inline", "float"), StatusStackMode.entries.map { it.storageKey })
     }
 

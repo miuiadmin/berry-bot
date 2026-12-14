@@ -138,7 +138,7 @@ class LocalImportSpecimenTest {
     @Test
     fun theDialogIsTheWebDialog() {
         showDialog(SpecimenTheme.Light, LocalImportFlavor.Claude, claudeDialog())
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         assertClose(12.dp, dialog.left, "the web's place: 12px from the screen's edge")
         assertClose(388.dp, dialog.width(), "the screen less 24")
         assertClose(593.dp, dialog.height(), "its height with pillowy 20dp dialog padding")
@@ -176,7 +176,7 @@ class LocalImportSpecimenTest {
         assertClose(8.dp, confirm.left - cancel.right, "8 apart")
         assertClose(368.dp, confirm.right, "the last ends 20 inside")
         assertClose(20.dp, dialog.height() - confirm.bottom, "and 20 above the bottom")
-        val close = rel(tag("hapi-dialog-close"))
+        val close = rel(tag("berry-dialog-close"))
         assertBox(close, left = 342f, top = 14f, width = 32f, height = 32f, "the close button: 14 inside the edge")
     }
 
@@ -187,13 +187,13 @@ class LocalImportSpecimenTest {
     @Test
     fun dshsDialogHasNoWarningAndTwoRows() {
         showDialog(SpecimenTheme.Light, LocalImportFlavor.Dsh, dshDialog())
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         assertEquals(0, compose.onAllNodesWithTag("local-import-warning", useUnmergedTree = true).fetchSemanticsNodes().size, "DSH has no warning")
         assertClose(443.dp, dialog.height(), "dialog height with 20dp padding")
         fun rel(node: SemanticsNode): DpRect = node.rect().let { DpRect(it.left - dialog.left, it.top - dialog.top, it.right - dialog.left, it.bottom - dialog.top) }
         fun rel(node: androidx.compose.ui.test.SemanticsNodeInteraction): DpRect = rel(node.fetchSemanticsNode())
         assertClose(368.dp, rel(tag("local-import-select-all")).right, "select-all ends 20dp inside")
-        assertEquals("/data/github/hapi", compose.onAllNodesWithText("/data/github/hapi", useUnmergedTree = true).onLast().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text, "the filter is the form's directory")
+        assertEquals("/data/github/berry", compose.onAllNodesWithText("/data/github/berry", useUnmergedTree = true).onLast().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text, "the filter is the form's directory")
         assertClose(145.dp, rel(tag("local-import-list")).height(), "two rows and the hairline between")
         assertEquals(2, compose.onAllNodesWithTag("local-import-row", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals("已选择 0 个", text("已选择 0 个").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text)
@@ -203,7 +203,7 @@ class LocalImportSpecimenTest {
     @Test
     fun theEmptyDialogSaysSo() {
         showDialog(SpecimenTheme.Light, LocalImportFlavor.Claude, LocalImportUiState(open = true, machineId = REF))
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         assertClose(382.dp, dialog.height(), "empty dialog height with 20dp padding")
         fun rel(node: SemanticsNode): DpRect = node.rect().let { DpRect(it.left - dialog.left, it.top - dialog.top, it.right - dialog.left, it.bottom - dialog.top) }
         fun rel(node: androidx.compose.ui.test.SemanticsNodeInteraction): DpRect = rel(node.fetchSemanticsNode())
@@ -217,15 +217,15 @@ class LocalImportSpecimenTest {
     // ------------------------------------------------------------------ the data --
 
     /** The web reference's three local sessions (`import-dialog-shoot.cjs`). */
-    private fun session(id: String, title: String, last: String?, cwd: String, modifiedAt: Long, hapi: String? = null, state: String? = null) = LocalSessionItem(
+    private fun session(id: String, title: String, last: String?, cwd: String, modifiedAt: Long, berry: String? = null, state: String? = null) = LocalSessionItem(
         id = id, title = title, lastUserMessage = last, cwd = cwd, file = "/tmp/$id.jsonl", modifiedAt = modifiedAt, messageCount = 18,
-        berrySessionId = hapi, importState = state,
+        berrySessionId = berry, importState = state,
     )
 
     private val sessions = listOf(
-        session("sess-1", "Refactor auth middleware", "Split JWT verification into a separate module and add tests.", "/data/github/hapi", 1_796_380_000_000L),
-        session("sess-2", "Fix SSE reconnect timeout", "Check idleTimeout on Bun.serve and compare with client heartbeat.", "/data/github/hapi", 1_796_370_000_000L, hapi = "hapi-existing-2", state = "complete"),
-        session("sess-3", "Notes sync cleanup", null, "/data/github/notes", 1_796_360_000_000L, hapi = "hapi-existing-3", state = "diverged"),
+        session("sess-1", "Refactor auth middleware", "Split JWT verification into a separate module and add tests.", "/data/github/berry", 1_796_380_000_000L),
+        session("sess-2", "Fix SSE reconnect timeout", "Check idleTimeout on Bun.serve and compare with client heartbeat.", "/data/github/berry", 1_796_370_000_000L, berry = "berry-existing-2", state = "complete"),
+        session("sess-3", "Notes sync cleanup", null, "/data/github/notes", 1_796_360_000_000L, berry = "berry-existing-3", state = "diverged"),
     )
 
     private fun claudeDialog() = LocalImportUiState(
@@ -240,19 +240,19 @@ class LocalImportSpecimenTest {
         open = true,
         sessions = sessions.take(2),
         machineId = REF,
-        directory = "/data/github/hapi",
+        directory = "/data/github/berry",
     )
 
     private fun wordsOf(flavor: LocalImportFlavor) = localImportStrings(context, flavor)
 
     /** The web reference's form: the Ref Mac, two recent paths — and the five agents its OpenCode and DSH pages list. */
     private fun claudeState(): NewSessionUiState = NewSessionUiState(
-        form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "claude"),
+        form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "claude"),
         machines = listOf(MachineOptionUi(REF, "Ref Mac (darwin) · CLI 0.36.5")),
         machinesLoading = false,
         runnerSpawnError = null,
         suggestions = emptyList(),
-        recentPaths = listOf("/data/github/hapi", "/data/github/notes"),
+        recentPaths = listOf("/data/github/berry", "/data/github/notes"),
         directoryStatus = null,
         agents = listOf(OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("cursor", "Cursor")),
         agentAvailabilityLoading = false,
@@ -284,7 +284,7 @@ class LocalImportSpecimenTest {
      */
     private fun flavorState(flavor: LocalImportFlavor): NewSessionUiState {
         val base = claudeState().copy(
-            form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = flavor.route, permissionMode = "yolo"),
+            form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = flavor.route, permissionMode = "yolo"),
             agents = listOf("claude", "codex", "dsh", "cursor", "opencode").map { OptionItem(it, agentLabel(it)) },
             effortOptions = null,
             permission = PermissionUi.NativeSelect(PermissionModes.forFlavor(flavor.route).map { OptionItem(it.wireId, it.label) }),

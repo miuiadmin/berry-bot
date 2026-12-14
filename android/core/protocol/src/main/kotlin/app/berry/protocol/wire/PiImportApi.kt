@@ -1,6 +1,8 @@
 package app.berry.protocol.wire
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 /**
  * One local Pi session as listed by `GET /api/pi/sessions`
@@ -24,6 +26,8 @@ data class PiLocalSessionSummary(
     /** How many messages the scanner counted; absent where it counted none (web: shown after the date only where it came). */
     val messageCount: Long? = null,
     /** Present once this local session was already imported into Berry. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionId")
     val berrySessionId: String? = null,
     /**
      * `'importing' | 'complete' | 'failed' | 'diverged'` — raw enum-string;
@@ -80,6 +84,8 @@ data class PiImportError(
 @Serializable
 data class PiImportResult(
     val piSessionId: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionId")
     val berrySessionId: String? = null,
     /** `'created' | 'updated' | 'unchanged'` — raw enum-string. */
     val action: String? = null,

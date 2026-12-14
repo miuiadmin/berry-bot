@@ -19,7 +19,7 @@ import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRunResult
@@ -70,7 +70,7 @@ internal fun RestartSessionDialog(
                     Text(
                         text = stringResource(R.string.restart_one_busy),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.testTag("restart-one-busy"),
                     )
                 }
@@ -98,7 +98,7 @@ internal fun RestartSessionDialog(
                             color = when (tone) {
                                 RestartRowTone.FAILED -> restartErrorColor()
                                 RestartRowTone.RESTARTED -> restartOkColor()
-                                else -> MaterialTheme.hapi.hint
+                                else -> MaterialTheme.berry.hint
                             },
                             modifier = Modifier
                                 .testTag("restart-one-outcome")

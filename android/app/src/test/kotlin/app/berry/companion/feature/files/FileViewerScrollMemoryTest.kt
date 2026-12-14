@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * The web's `hapi-file-scroll-…` `sessionStorage` entry
+ * The web's `berry-file-scroll-…` `sessionStorage` entry
  * (`web/src/routes/sessions/file.tsx`): one position per file, keyed by session,
  * path and diff side, living as long as the session and dropped when the tab
  * closes — here, the process.
@@ -16,11 +16,11 @@ class FileViewerScrollMemoryTest {
     fun keyMatchesTheWebEntryShape() {
         val memory = FileViewerScrollMemory()
         assertEquals(
-            "hapi-file-scroll-sess-1:src/routes%3Asessions/file.tsx:staged",
+            "berry-file-scroll-sess-1:src/routes%3Asessions/file.tsx:staged",
             memory.key("sess-1", "src/routes:sessions/file.tsx", staged = true),
         )
         assertEquals(
-            "hapi-file-scroll-sess-1:README.md:unstaged",
+            "berry-file-scroll-sess-1:README.md:unstaged",
             memory.key("sess-1", "README.md", staged = false),
         )
         // An unknown side is the unstaged side, as an absent web `staged` is.

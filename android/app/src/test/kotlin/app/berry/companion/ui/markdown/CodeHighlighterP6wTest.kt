@@ -55,7 +55,7 @@ class CodeHighlighterP6wTest {
     fun `yaml keys, strings, literals and comments`() {
         val code = """
             # what this is
-            name: "hapi"
+            name: "berry"
             port: 8080
             debug: true
             list:
@@ -63,7 +63,7 @@ class CodeHighlighterP6wTest {
         """.trimIndent()
         val tokens = coloured(code, "yaml")
         assertEquals("entity", tokens["name"])
-        assertEquals("string", tokens["\"hapi\""])
+        assertEquals("string", tokens["\"berry\""])
         assertEquals("constant", tokens["8080"])
         assertEquals("constant", tokens["true"])
         assertEquals("comment", tokens["# what this is"])
@@ -146,12 +146,12 @@ class CodeHighlighterP6wTest {
 
     @Test
     fun `toml sections, keys and literals`() {
-        val code = "[server]\nport = 8080\nname = \"hapi\"\non = true\n"
+        val code = "[server]\nport = 8080\nname = \"berry\"\non = true\n"
         val tokens = coloured(code, "toml")
         assertEquals("entity", tokens["[server]"])
         assertEquals("entity", tokens["port"])
         assertEquals("constant", tokens["8080"])
-        assertEquals("string", tokens["\"hapi\""])
+        assertEquals("string", tokens["\"berry\""])
         assertEquals("constant", tokens["true"])
     }
 
@@ -224,7 +224,7 @@ class CodeHighlighterP6wTest {
 
     @Test
     fun `the shared card draws the same spans, because knows() gates both`() {
-        val code = "name: \"hapi\"\nport: 8080\n"
+        val code = "name: \"berry\"\nport: 8080\n"
         val cardSpans = ShareCardCodeStyle.spansOf(code.split("\n"), "yaml")
         assertTrue(cardSpans.any { it.isNotEmpty() }, "card spans=$cardSpans")
         val chat = spans(code, "yaml")

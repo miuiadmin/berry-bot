@@ -46,7 +46,7 @@ data class SessionSummary(
     val activeTaskCount: Int = 0,
     /** Epoch ms of the earliest next run among those tasks, or null. */
     val nextTaskRunAt: Long? = null,
-    /** Primary session-attached job (tiann/hapi#1404), or null. */
+    /** Primary session-attached job (upstream #1404), or null. */
     val attachedJob: AttachedJob? = null,
     /** Watermark for versioned `attachedJob` patches; absent (older hub) gates as 0. */
     val attachedJobUpdatedAt: Long = 0,

@@ -288,7 +288,7 @@ class StorageSpecimenTest {
 
 /** The web reference's numbers (shot with `webref/canned-storage.json`). */
 internal val USAGE: SqliteStorageUsageResponse = SqliteStorageUsageResponse(
-    path = "/home/hapi/.hapi/hapi.db",
+    path = "/home/berry/.berry-bot/berry.db",
     databaseBytes = 1_258_291,
     walBytes = 1_992_294,
     shmBytes = 32_768,
@@ -296,7 +296,7 @@ internal val USAGE: SqliteStorageUsageResponse = SqliteStorageUsageResponse(
 )
 
 private val EMPTY = SqliteStorageUsageResponse(
-    path = "/home/hapi/.hapi/hapi.db",
+    path = "/home/berry/.berry-bot/berry.db",
     databaseBytes = 0,
     walBytes = 0,
     shmBytes = 0,

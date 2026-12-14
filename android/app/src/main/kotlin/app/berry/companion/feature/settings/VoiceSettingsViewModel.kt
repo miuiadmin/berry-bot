@@ -38,7 +38,7 @@ interface VoicePreviewPlayer {
 /** What the credentials panel says of its last request that went well (web `message` / `maxDurationMessage`). */
 enum class CredentialNotice { SAVED, CLEARED, MAX_DURATION_SAVED }
 
-/** Web `VOICE_MAX_DURATION_*` (`@hapi/protocol/voice`). */
+/** Web `VOICE_MAX_DURATION_*` (`@berry/protocol/voice`). */
 const val VOICE_MAX_DURATION_MIN_SECONDS = 60
 const val VOICE_MAX_DURATION_MAX_SECONDS = 7200
 const val VOICE_MAX_DURATION_DEFAULT_SECONDS = 1800

@@ -596,7 +596,7 @@ class CodexImportControllerTest {
     }
 
     @Test
-    fun `import at create without a hapi session id fails loudly`() = runTest {
+    fun `import at create without a berry session id fails loudly`() = runTest {
         val gateway = FakeGateway().apply {
             syncResult = CodexDesktopScriptResponse(success = true, berrySessionIds = emptyList())
         }
@@ -740,7 +740,7 @@ class CodexImportControllerTest {
         assertFalse(state.open, "import succeeded and the dialog closed")
         assertTrue(state.duplicateMergeConfirmOpen, "duplicates arm the confirm")
         assertEquals(listOf("a", "b"), state.pendingDuplicateSessionIds, "pending batch == the imported batch")
-        assertEquals(listOf("h1", "h2"), state.pendingDuplicateHapiSessionIds)
+        assertEquals(listOf("h1", "h2"), state.pendingDuplicateBerrySessionIds)
         assertEquals(groups, state.duplicateSessionGroups)
         assertNull(state.duplicateDetectError)
 
@@ -839,8 +839,8 @@ class CodexImportControllerTest {
         assertTrue(state.duplicateSessionGroups.isEmpty())
         assertEquals(
             listOf("h1"),
-            state.pendingDuplicateHapiSessionIds,
-            "web keeps the newest import's hapi ids armed unconditionally",
+            state.pendingDuplicateBerrySessionIds,
+            "web keeps the newest import's berry ids armed unconditionally",
         )
     }
 
@@ -883,7 +883,7 @@ class CodexImportControllerTest {
     }
 
     @Test
-    fun `merge success falls back to the first imported hapi session`() = runTest {
+    fun `merge success falls back to the first imported berry session`() = runTest {
         val gateway = FakeGateway().apply {
             syncResult = CodexDesktopScriptResponse(success = true, berrySessionIds = listOf("h1", "h2"))
             duplicateResult = CodexDuplicateSessionsResponse(
@@ -957,7 +957,7 @@ class CodexImportControllerTest {
         controller.closeDuplicateMergeDialog()
         val state = controller.state.value
         assertTrue(state.pendingDuplicateSessionIds.isEmpty())
-        assertTrue(state.pendingDuplicateHapiSessionIds.isEmpty())
+        assertTrue(state.pendingDuplicateBerrySessionIds.isEmpty())
         assertTrue(state.duplicateSessionGroups.isEmpty())
         assertNull(state.duplicateMergeError)
     }

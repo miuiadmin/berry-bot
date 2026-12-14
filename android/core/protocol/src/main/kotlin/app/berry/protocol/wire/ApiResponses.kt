@@ -2,6 +2,7 @@ package app.berry.protocol.wire
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /** One entry of `MessagesPage.rowHashes` on a manifest response (`rowHashes=1`). */
 @Serializable
@@ -91,7 +92,7 @@ data class SessionResponse(
 )
 
 /**
- * `GET /api/sessions/:id/jobs` (tiann/hapi#1404) — the session's whole job
+ * `GET /api/sessions/:id/jobs` (upstream #1404) — the session's whole job
  * list plus the primary (earliest-started running) job the list row shows.
  * The summary row carries only the primary, but the delete flow must clear
  * every `running` job before the hub's `DELETE /sessions/:id` will agree;
@@ -172,7 +173,7 @@ data class HubHealthResponse(
     val apiVersion: Int? = null,
     /**
      * The build the hub runs, as the one who installed it named it
-     * (`HAPI_BUILD_TAG`, `v29.247-stack`). Null on a hub installed without a
+     * (`BERRY_BUILD_TAG`, `v29.247-stack`). Null on a hub installed without a
      * tag, and absent on one from before the field: the page then says nothing
      * rather than the app's own version, which is a different program's number
      * (2026-12-11 audit, D8).
@@ -190,7 +191,29 @@ data class HubCapabilities(
     val titleSuggestion: Boolean? = null,
     /** Calls between runners: a hub of a build that relays them says so. */
     val modelRelay: Boolean? = null,
-)
+    val timelineRead: kotlinx.serialization.json.JsonElement? = null,
+    /**
+     * Range reads of `POST /api/sessions/:id/timeline/query` (before/after/
+     * around). Independent of [timelineRead]: each surface is switched and
+     * revoked on its own.
+     */
+    val timelineRange: kotlinx.serialization.json.JsonElement? = null,
+    /** `POST /api/sessions/previews` batched 20-row preview prewarm. */
+    val previewBatch: kotlinx.serialization.json.JsonElement? = null,
+    /** `POST /api/sync/check` batched tail-page baseline checks. */
+    val changeCheck: kotlinx.serialization.json.JsonElement? = null,
+    val sessionCommands: kotlinx.serialization.json.JsonElement? = null,
+    val agentDirectory: JsonElement? = null,
+    val scopedCapabilities: JsonElement? = null,
+) {
+    val supportsAgentDirectory: Boolean get() = agentDirectory == kotlinx.serialization.json.JsonPrimitive(1)
+    val supportsSessionCommands: Boolean get() = sessionCommands == kotlinx.serialization.json.JsonPrimitive(1)
+    // Do not enable on a quoted "1", true, or an unknown future version.
+    val supportsTimelineRead: Boolean get() = timelineRead == kotlinx.serialization.json.JsonPrimitive(1)
+    val supportsTimelineRange: Boolean get() = timelineRange == kotlinx.serialization.json.JsonPrimitive(1)
+    val supportsPreviewBatch: Boolean get() = previewBatch == kotlinx.serialization.json.JsonPrimitive(1)
+    val supportsChangeCheck: Boolean get() = changeCheck == kotlinx.serialization.json.JsonPrimitive(1)
+}
 
 /**
  * `POST /api/sessions/:id/resume` — `{type: 'success', sessionId}`. The
@@ -1009,6 +1032,8 @@ data class FeaturesResponse(
      * self-disables. Absent ⇒ not capable.
      */
     val telemetry: Boolean? = null,
+    /** Opaque tool semantics directory supplied by the hub. */
+    val toolSemantics: JsonElement? = null,
 ) {
     val inputTranslationAvailable: Boolean get() = inputTranslation?.available == true
 }
@@ -1017,7 +1042,7 @@ data class FeaturesResponse(
 @Serializable
 data class GithubPrAwarenessFeature(
     val enabled: Boolean,
-    /** `env` (pinned by `HAPI_GITHUB_PR_AWARENESS`, not to be changed here), `file` or `default`. */
+    /** `env` (pinned by `BERRY_GITHUB_PR_AWARENESS`, not to be changed here), `file` or `default`. */
     val source: String,
 )
 

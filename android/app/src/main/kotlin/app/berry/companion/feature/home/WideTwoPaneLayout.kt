@@ -67,7 +67,7 @@ import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.Machine
 
@@ -663,7 +663,7 @@ private fun WideSidebarToggle(show: Boolean, onClick: () -> Unit, modifier: Modi
         Icon(
             imageVector = BerryIcons.Chevron,
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             // The glyph points into the app; folding points back at the rail.
             modifier = Modifier.size(16.dp).rotate(if (show) 0f else 180f),
         )
@@ -876,7 +876,7 @@ fun WideEmptySessionPane(
                 Icon(
                     imageVector = BerryIcons.PlusCircle,
                     contentDescription = null,
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -890,7 +890,7 @@ fun WideEmptySessionPane(
             Text(
                 text = stringResource(R.string.sessions_wide_empty_body),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 textAlign = TextAlign.Center,
             )
             // Web: the two buttons share one row, `gap-2`.

@@ -25,10 +25,14 @@ object PushEnvelope {
 /** A present encrypted marker never falls back to trusting plaintext fields. */
 class PushMessageDecoder(private val existingKey: () -> ByteArray?) {
     fun decode(data: Map<String, String>): PushPayload? {
-        if ("berry_v" !in data && "berry_e" !in data) return PushPayload.parse(data)
-        if (data["berry_v"] != "1") return null
+        // Relay wire keys predate the branding change. Never combine two envelopes.
+        val relay = "hapi_v" in data || "hapi_e" in data
+        val native = "berry_v" in data || "berry_e" in data
+        if (!relay && !native) return PushPayload.parse(data)
+        if (relay && native) return null
+        if (data[if (relay) "hapi_v" else "berry_v"] != "1") return null
         return try {
-            val envelope = data["berry_e"] ?: return null
+            val envelope = data[if (relay) "hapi_e" else "berry_e"] ?: return null
             val key = existingKey() ?: return null
             val fields = Json.parseToJsonElement(PushEnvelope.decrypt(envelope, key).toString(Charsets.UTF_8)).jsonObject
             val plaintext = fields.mapValues { (_, value) ->

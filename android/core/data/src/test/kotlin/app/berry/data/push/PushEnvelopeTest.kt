@@ -29,7 +29,7 @@ class PushEnvelopeTest {
 
     @Test
     fun `matches the same normative vector as hub and iOS`() {
-        val file = File(System.getProperty("hapi.fixtures.dir"), "push/envelope-v1.json")
+        val file = File(System.getProperty("berry.fixtures.dir"), "push/envelope-v1.json")
         val vector = Json.parseToJsonElement(file.readText()).jsonObject
         val vectorKey = vector.getValue("key_hex").jsonPrimitive.content.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val plaintext = vector.getValue("plaintext").jsonPrimitive.content
@@ -63,6 +63,9 @@ class PushEnvelopeTest {
                 "title" to "请求权限", "body" to "完成 😀", "severity" to "warning")
             val encrypted = mapOf("berry_v" to "1", "berry_e" to encrypt(Json.encodeToString(plain)))
             val payload = decoder.decode(encrypted)
+            val relay = mapOf("hapi_v" to "1", "hapi_e" to encrypted.getValue("berry_e"))
+            assertEquals(payload, decoder.decode(relay))
+            assertNull(decoder.decode(relay + encrypted))
             assertEquals(PushPayload.parse(plain), payload)
             assertEquals(type != "input-request", payload!!.supportsActions)
             assertEquals("$type-s1", payload.notificationTag)
@@ -75,6 +78,7 @@ class PushEnvelopeTest {
         val forged = mapOf("sessionId" to "spoof", "title" to "spoof")
         val decoder = PushMessageDecoder { key }
         for (marker in listOf(
+            mapOf("hapi_v" to "1"), mapOf("hapi_e" to "broken"),
             mapOf("berry_v" to "2"), mapOf("berry_e" to encrypt("{}")), mapOf("berry_v" to "1"),
             mapOf("berry_v" to "1", "berry_e" to "broken"),
             mapOf("berry_v" to "1", "berry_e" to encrypt("{\"sessionId\":123}")),

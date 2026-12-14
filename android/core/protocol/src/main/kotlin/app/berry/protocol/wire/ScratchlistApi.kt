@@ -3,7 +3,7 @@ package app.berry.protocol.wire
 import kotlinx.serialization.Serializable
 
 /*
- * Scratchlist wire surface (tiann/hapi#893, B-M4d).
+ * Scratchlist wire surface (upstream #893, B-M4d).
  *
  * Shapes mirror `ScratchlistEntrySchema` / `ScratchlistEntriesResponseSchema`
  * (`shared/src/schemas.ts`), the request schemas in `shared/src/apiTypes.ts`

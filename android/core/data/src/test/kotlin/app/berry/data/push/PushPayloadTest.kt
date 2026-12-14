@@ -19,11 +19,11 @@ class PushPayloadTest {
         val base = mutableMapOf(
             "type" to "permission-request",
             "sessionId" to "11111111-2222-3333-4444-555555555555",
-            "sessionName" to "Claude - hapi",
+            "sessionName" to "Claude - berry",
             "url" to "/sessions/11111111-2222-3333-4444-555555555555",
             "requestId" to "req-1",
             "title" to "Permission Request",
-            "body" to "Claude Edit: hub/server.ts\nSession: Claude - hapi",
+            "body" to "Claude Edit: hub/server.ts\nSession: Claude - berry",
             "severity" to "warning",
             "contractVersion" to "1",
         )
@@ -40,7 +40,7 @@ class PushPayloadTest {
         assertEquals(PushType.PERMISSION_REQUEST, payload.type)
         assertEquals("permission-request", payload.rawType)
         assertEquals("11111111-2222-3333-4444-555555555555", payload.sessionId)
-        assertEquals("Claude - hapi", payload.sessionName)
+        assertEquals("Claude - berry", payload.sessionName)
         assertEquals("/sessions/11111111-2222-3333-4444-555555555555", payload.url)
         assertEquals("req-1", payload.requestId)
         assertEquals("Permission Request", payload.title)
@@ -129,7 +129,7 @@ class PushPayloadTest {
         assertFalse(payload.supportsActions) // v2 action semantics are unknowable
         assertEquals(PushPayload.CHANNEL_OTHER, payload.channelId) // never heads-up
         assertEquals("Permission Request", payload.displayTitle)
-        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - hapi", payload.displayBody)
+        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - berry", payload.displayBody)
     }
 
     @Test
@@ -232,7 +232,7 @@ class PushPayloadTest {
             permissionData("type" to "ready", "notifySummary" to "{not json"),
         )!!
         assertNull(payload.notifySummary)
-        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - hapi", payload.displayBody)
+        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - berry", payload.displayBody)
     }
 
     @Test
@@ -240,13 +240,13 @@ class PushPayloadTest {
         val payload = PushPayload.parse(
             permissionData("notifySummary" to """{"summary":"irrelevant"}"""),
         )!!
-        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - hapi", payload.displayBody)
+        assertEquals("Claude Edit: hub/server.ts\nSession: Claude - berry", payload.displayBody)
     }
 
     @Test
     fun `blank title falls back to session name`() {
         val payload = PushPayload.parse(permissionData("title" to ""))!!
-        assertEquals("Claude - hapi", payload.displayTitle)
+        assertEquals("Claude - berry", payload.displayTitle)
     }
 
     // ---------------------------------------------------- suppress-when-open --

@@ -5,7 +5,7 @@
 // from the repo root with `bun run gen:icons`. Two suites go red when this file
 // drifts from the web: web `src/hooks/designIcons.test.ts`, and
 // `BerryIconsParityTest`, which checks every spec below against
-// shared/icons/hapi-icons.json.
+// shared/icons/berry-icons.json.
 //
 // An icon is its viewBox (24 units square unless it says otherwise) with the
 // SVG's shapes as paths, stroked or filled the way the SVG paints them. Every
@@ -127,7 +127,7 @@ object BerryIcons {
     val CliOutput: ImageVector by lazy { webIcon(Specs.CliOutput) }
     val ReasoningChevron: ImageVector by lazy { webIcon(Specs.ReasoningChevron) }
 
-    /** Every spec by the icon's name in `shared/icons/hapi-icons.json`; `BerryIconsParityTest` reads it. */
+    /** Every spec by the icon's name in `shared/icons/berry-icons.json`; `BerryIconsParityTest` reads it. */
     internal val specs: Map<String, WebIconSpec> = mapOf(
         "close" to Specs.Close,
         "arrow-left" to Specs.ArrowLeft,

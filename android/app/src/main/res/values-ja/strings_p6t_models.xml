@@ -19,12 +19,12 @@
     <string name="settings_models_chip_reason_unreachable">接続できない</string>
     <string name="settings_models_chip_reason_no_key">キーがない</string>
     <string name="settings_models_chip_reason_machine_offline">マシンがオフライン</string>
-    <string name="settings_models_chip_reason_machine_old_runner">hapi の更新が必要</string>
+    <string name="settings_models_chip_reason_machine_old_runner">Berry Bot の更新が必要</string>
     <string name="settings_models_chip_reason_unavailable">使えない</string>
     <string name="settings_models_chip_not_checked">未確認</string>
     <string name="settings_models_chip_unsupported">使えない</string>
     <string name="settings_models_chip_own_setup">独自の設定を使う</string>
-    <string name="settings_models_chip_old_runner">hapi の更新が必要</string>
+    <string name="settings_models_chip_old_runner">Berry Bot の更新が必要</string>
     <string name="settings_models_chip_offline">オフライン</string>
 
     <string name="settings_models_fold_collapse">このゲートウェイを折りたたむ</string>

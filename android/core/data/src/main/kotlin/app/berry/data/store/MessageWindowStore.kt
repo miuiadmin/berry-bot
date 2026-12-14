@@ -21,6 +21,8 @@ import app.berry.protocol.window.NewerLoadOutcome
 import app.berry.protocol.window.OlderLoadOutcome
 import app.berry.protocol.window.OLDER_LOAD_WINDOW_SIZE
 import app.berry.protocol.window.PAGE_SIZE
+import app.berry.protocol.window.TailBase
+import app.berry.protocol.window.TailReconciliation
 import app.berry.protocol.window.VISIBLE_WINDOW_SIZE
 import app.berry.protocol.window.WindowMessage
 import app.berry.protocol.window.asWindowMessage
@@ -33,6 +35,7 @@ import app.berry.protocol.wire.MessagesResponse
 import app.berry.protocol.wire.SyncEvent
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -515,7 +518,7 @@ class MessageWindowStore(
                         requestBaseline = requestBaseline,
                         olderPageRows = olderPageRows,
                         isTargetLocked = targetLocked,
-                    ).copy(preferLatestOnActivation = false, pendingGapRecovery = false)
+                    ).copy(preferLatestOnActivation = false, pendingGapRecovery = false).also { tailBase = latest.nextBase }
                 }
                 if (replacedReader) cancelActiveReaderJob()
                 finishTailSync(generation, warning = null)
@@ -695,7 +698,7 @@ class MessageWindowStore(
                             trimLimit = trimLimit,
                             olderPageRows = olderPageRows,
                             isTargetLocked = targetLocked,
-                        ).copy(preferLatestOnActivation = false)
+                        ).copy(preferLatestOnActivation = false).also { tailBase = latest.nextBase }
                     }
                     if (replacedReader) cancelActiveReaderJob()
 
@@ -1749,6 +1752,14 @@ class MessageWindowStore(
         persist()
     }
 
+    /** A request already in flight can have sampled the database before a heartbeat.
+     * Drain that work without cancelling foreground reads or confirming its older snapshot. */
+    internal suspend fun drainBeforeTimelineRecovery(): Boolean {
+        val (epoch, pending) = synchronized(controllerLock) { controllerEpoch to running?.job }
+        if (pending != null) drainTailSync(pending)
+        return synchronized(controllerLock) { controllerEpoch == epoch }
+    }
+
     suspend fun recoverAfterGapResume() {
         if (targetLocked) return
         val previous = _rawState.value
@@ -1874,6 +1885,7 @@ class MessageWindowStore(
         update { previous ->
             activeStreams.clear()
             olderPageRows.clear()
+            tailBase = null
             coldPaintRows = null
             MessageWindowLogic.createState(sessionId).copy(
                 syncGeneration = previous.syncGeneration + 1,
@@ -2045,9 +2057,14 @@ class MessageWindowStore(
         }
     }
 
+    // The store is bound to one API, session and preview mode. Never persist or seed this token.
+    private data class RecentTail(val base: TailBase, val receivedAt: Long = System.nanoTime())
+    @Volatile private var tailBase: RecentTail? = null
+
     private data class ReconciledLatestPage(
         val messages: List<WindowMessage>,
         val page: MessagesPage,
+        val nextBase: RecentTail? = null,
     )
 
     /**
@@ -2085,69 +2102,70 @@ class MessageWindowStore(
             return ReconciledLatestPage(response.windowMessages(), response.page)
         }
 
-        val manifestResponse = api.getMessages(
-            sessionId,
-            MessagesQuery.Manifest(
-                limit = PAGE_SIZE,
-                knownEpoch = knownEpoch,
-                manifestAnyEpoch = true,
-            ),
-        )
-        if (!isCurrentTailSync(generation)) return null
-
-        val manifest = manifestResponse.page.rowHashes
-            // Older hub or explicit reset full page: the response already carries the rows.
-            ?: return ReconciledLatestPage(manifestResponse.windowMessages(), manifestResponse.page)
-
-        val changedIds = manifest
-            .filter { entry -> cachedHashes[entry.id] != entry.hash }
-            .map { it.id }
-
-        if (changedIds.size > RECONCILE_MAX_IDS) {
-            val full = api.getMessages(
-                sessionId,
-                MessagesQuery.Latest(limit = PAGE_SIZE, previewMode = previewMode),
-            )
+        // A single direct GET, never a promoted warm response, another manifest, or a retry loop.
+        suspend fun recover(): ReconciledLatestPage? {
+            if (!isCurrentTailSync(generation)) return null
+            val full = api.refetchLatest(sessionId, MessagesQuery.Latest(PAGE_SIZE, previewMode = previewMode))
             if (!isCurrentTailSync(generation)) return null
             return ReconciledLatestPage(full.windowMessages(), full.page)
         }
 
-        val fetchedById: Map<String, WindowMessage> = if (changedIds.isEmpty()) {
-            emptyMap()
-        } else {
-            val idsResponse = api.getMessages(
-                sessionId,
-                MessagesQuery.ByIds(
-                    limit = PAGE_SIZE,
-                    knownEpoch = manifestResponse.page.epoch,
-                    ids = changedIds,
-                    previewMode = previewMode,
-                ),
-            )
+        if (api.supportsTimelineRead) {
+            val base = tailBase?.takeIf {
+                it.base.epoch == knownEpoch && System.nanoTime() - it.receivedAt < TAIL_BASE_TTL_NANOS
+            }?.base
+            val query = TailReconciliation.query(previewMode, base)
+            val response = try {
+                api.queryTail(sessionId, query)
+            } catch (_: SerializationException) {
+                null
+            } ?: return recover()
             if (!isCurrentTailSync(generation)) return null
-            if (idsResponse.page.epoch != manifestResponse.page.epoch) {
+            val rows = TailReconciliation.timeline(sessionId, query, base, response, requestBaseline)
+                ?: return recover()
+            return ReconciledLatestPage(
+                rows, response.page,
+                RecentTail(TailBase(response.next, checkNotNull(response.page.rowHashes), response.page.epoch)),
+            )
+        }
+
+        val manifestResponse = try {
+            api.getMessages(sessionId, MessagesQuery.Manifest(PAGE_SIZE, knownEpoch))
+        } catch (_: SerializationException) {
+            return recover()
+        }
+        if (!isCurrentTailSync(generation)) return null
+        val page = manifestResponse.page
+        // Older hubs return the full page in the same response.
+        if (page.rowHashes == null) return ReconciledLatestPage(manifestResponse.windowMessages(), page)
+        val manifest = TailReconciliation.manifest(page) ?: return recover()
+        val changedIds = manifest.filter { cachedHashes[it.id] != it.hash }.map { it.id }
+        if (changedIds.size > RECONCILE_MAX_IDS) return recover()
+
+        val fetched = if (changedIds.isEmpty()) {
+            emptyList()
+        } else {
+            val idsResponse = try {
+                api.getMessages(sessionId, MessagesQuery.ByIds(PAGE_SIZE, page.epoch, changedIds, previewMode))
+            } catch (_: SerializationException) {
+                return recover()
+            }
+            if (!isCurrentTailSync(generation)) return null
+            if (idsResponse.page.epoch != page.epoch) {
                 // Epoch moved between manifest and ByIds: hub returned the full page.
                 return ReconciledLatestPage(idsResponse.windowMessages(), idsResponse.page)
             }
-            idsResponse.windowMessages().associateBy { it.id }
+            idsResponse.messages
         }
-
-        val reconstructed = manifest.mapNotNull { entry ->
-            val baselineRow = requestBaseline[entry.id]
-            val fetchedRow = fetchedById[entry.id]
-            when {
-                fetchedRow != null -> MessageWindowLogic.preserveLocalFullRow(baselineRow, fetchedRow)
-                baselineRow != null -> baselineRow
-                else -> null
-            }
-        }
-        return ReconciledLatestPage(reconstructed, manifestResponse.page)
+        val rows = TailReconciliation.byIds(page, fetched, requestBaseline, changedIds) ?: return recover()
+        return ReconciledLatestPage(rows, page)
     }
 
     private companion object {
         const val QUEUED_STATE_BATCH_SIZE = 1000
         const val FIRST_PAINT_MIN_CONVERSATION = 1
         const val RECONCILE_MAX_IDS = 64
+        const val TAIL_BASE_TTL_NANOS = 5L * 60 * 1_000_000_000
         const val LIVE_STREAM_ID_PREFIX = "live-stream:"
 
         /** Gap recovery refreshes at most this many retained non-terminal

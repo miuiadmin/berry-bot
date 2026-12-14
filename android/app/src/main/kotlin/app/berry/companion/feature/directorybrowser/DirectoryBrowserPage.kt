@@ -65,7 +65,7 @@ import app.berry.companion.ui.theme.berryTokens
  *
  * Under the page header (back and "浏览"): a bar with 12px at the sides and 8 above and under and a hairline under
  * it — the machine, a 16px screen glyph beside a bare select whose row says the machine's name and its roots
- * ("Ref Mac — /data/github/hapi (+1)"), 14/20; with more than one root, 8px under it the root, a bare select at 12/16
+ * ("Ref Mac — /data/github/berry (+1)"), 14/20; with more than one root, 8px under it the root, a bare select at 12/16
  * in the hint colour; and once a folder is open, 8px under that the way back: a 20px button with the 16px chevron
  * (at the root it is at 30%), the crumbs at 12/16 — the root's last name, a `/`, each folder; the open one in the
  * foreground and medium, the others in the hint colour —, and at the end "显示隐藏项" (a 14px checkbox, filled with
@@ -455,7 +455,7 @@ private fun NoRoots() {
         )
         Text(text = stringResource(R.string.browse_no_root_hint), style = MaterialTheme.typography.bodyMedium, color = tokens.hint, textAlign = TextAlign.Center)
         Text(
-            text = "hapi runner start --workspace-root /path/a --workspace-root /path/b",
+            text = "berry-bot runner start --workspace-root /path/a --workspace-root /path/b",
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             color = tokens.fg,
             textAlign = TextAlign.Center,

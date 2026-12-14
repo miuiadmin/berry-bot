@@ -17,15 +17,15 @@ import kotlin.test.assertTrue
 class ModelCatalogOptionsTest {
 
     private val home = DshModelSummary(
-        modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up",
+        modelId = """["berry-11111111","made-up-model"]""", name = "Made-up",
         sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true,
     )
     private val away = DshModelSummary(
-        modelId = """["hapi-22222222","made-up-model"]""", name = "Made-up",
+        modelId = """["berry-22222222","made-up-model"]""", name = "Made-up",
         sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = false, unavailableReason = "machine-offline",
     )
     private val awaySecond = DshModelSummary(
-        modelId = """["hapi-22222222","made-up-small"]""", name = null,
+        modelId = """["berry-22222222","made-up-small"]""", name = null,
         sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true,
     )
 
@@ -71,7 +71,7 @@ class ModelCatalogOptionsTest {
         assertEquals(listOf(true, false, false), ModelCatalog.dshModelOptions(readOnce, catalogRevision = 7, currentModel = null)!!.map { it.isCurrent })
         assertEquals(listOf(true, false, false), ModelCatalog.dshModelOptions(readOnce, catalogRevision = 7, currentModel = "default")!!.map { it.isCurrent })
         // Two rows the hub marked alike (same-named models on two routes of the machine's own): the value picks one.
-        val twin = away.copy(modelId = """["hapi-33333333","made-up-model"]""", name = "Made-up", isCurrent = true)
+        val twin = away.copy(modelId = """["berry-33333333","made-up-model"]""", name = "Made-up", isCurrent = true)
         assertEquals(
             listOf(false, false, false, true),
             ModelCatalog.dshModelOptions(listOf(home.copy(isCurrent = true), away, twin), catalogRevision = 7, currentModel = twin.modelId)!!.map { it.isCurrent },

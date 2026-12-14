@@ -105,7 +105,7 @@ class BotLedgerTest {
         id = "b1",
         name = "Release Ops",
         machineId = "m1",
-        homeDir = "~/.hapi/bots/release-ops",
+        homeDir = "~/.berry-bot/bots/release-ops",
         agent = "claude",
         homeChatSessionId = "s-home",
         state = "active",
@@ -453,7 +453,7 @@ class BotLedgerTest {
             compose.onNodeWithTag("bot-ledger-archive-dialog").assertIsDisplayed()
             compose.onNodeWithTag("bot-ledger-archive-confirm").performClick()
             compose.waitForIdle()
-            compose.onNodeWithTag("hapi-dialog-error").assertIsDisplayed()
+            compose.onNodeWithTag("berry-dialog-error").assertIsDisplayed()
             compose.onNodeWithText("Archive refused").assertIsDisplayed()
         } finally {
             scope.cancel()

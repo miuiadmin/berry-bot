@@ -157,19 +157,19 @@ class ShareTurnMetadataTest {
     @Test fun projectFollowsTheAgentInTheCaption() {
         // Web `SESSION_HEADER_METADATA_ORDER`: agent, project, machine, …
         assertEquals(
-            listOf("Codex", "hapi-web-style", "MacBook", "rel:1234567890", "gpt-5.4", "reasoning xhigh", "fast", "main"),
-            labels(info(project = "hapi-web-style")),
+            listOf("Codex", "berry-web-style", "MacBook", "rel:1234567890", "gpt-5.4", "reasoning xhigh", "fast", "main"),
+            labels(info(project = "berry-web-style")),
         )
     }
 
     @Test fun projectIsOnByDefaultAndTheSwitchDropsIt() {
         assertTrue(ShareTurnMetadataPreferences().project, "the project fact ships on, like the header's switch")
-        assertEquals("hapi-web-style", labels(info(project = "hapi-web-style"))[1])
+        assertEquals("berry-web-style", labels(info(project = "berry-web-style"))[1])
 
         val off = ShareTurnMetadataPreferences(project = false)
-        val withoutProject = labels(info(project = "hapi-web-style"), off)
+        val withoutProject = labels(info(project = "berry-web-style"), off)
         assertEquals(listOf("Codex", "MacBook", "rel:1234567890", "gpt-5.4", "reasoning xhigh", "fast", "main"), withoutProject)
-        assertFalse(withoutProject.contains("hapi-web-style"))
+        assertFalse(withoutProject.contains("berry-web-style"))
     }
 
     @Test fun projectStaysRightAfterTheAgentWhateverElseIsSwitchedOff() {
@@ -182,7 +182,7 @@ class ShareTurnMetadataTest {
             lastActive = false,
             worktree = false,
         )
-        assertEquals(listOf("Codex", "hapi-web-style"), labels(info(project = "hapi-web-style"), preferences))
+        assertEquals(listOf("Codex", "berry-web-style"), labels(info(project = "berry-web-style"), preferences))
     }
 
     @Test fun anUnknownOrBlankProjectAddsNothing() {

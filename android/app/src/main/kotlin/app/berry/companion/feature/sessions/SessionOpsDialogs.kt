@@ -59,7 +59,7 @@ import app.berry.companion.ui.components.FueCalloutShadowInset
 import app.berry.companion.ui.components.FueCalloutTexts
 import app.berry.companion.ui.components.FueDot
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.data.api.ApiError
 import app.berry.data.api.isAttachedJobDeleteConflict
 import kotlinx.coroutines.CancellationException
@@ -289,7 +289,7 @@ fun RenameSessionDialog(
                                 Icon(
                                     imageVector = if (titleLocked) TitleLockedGlyph else TitleUnlockedGlyph,
                                     contentDescription = null,
-                                    tint = MaterialTheme.hapi.hint,
+                                    tint = MaterialTheme.berry.hint,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 if (lockFue.status != FueStatus.ACKNOWLEDGED) {
@@ -336,7 +336,7 @@ fun RenameSessionDialog(
                     Text(
                         text = stringResource(R.string.sessions_rename_clear_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 }
             }

@@ -66,7 +66,7 @@ class UpdateReleaseNamesTest {
         val hostile = listOf(
             // No trailing code.
             "berry-bot-android-0.0.1.apk",
-            "berry-hapi-android.apk",
+            "berry-bot-android.apk",
             // Not an APK at all, however it is dressed up.
             "berry-bot-android-3284.apk.exe",
             "berry-bot-android-3284.zip",

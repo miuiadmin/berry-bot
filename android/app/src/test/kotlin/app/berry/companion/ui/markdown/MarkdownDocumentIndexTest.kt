@@ -32,7 +32,7 @@ class MarkdownDocumentIndexTest {
         assertEquals(listOf("first", "denied", "last"), parsed.imageOrdinals.keys.map(::imageAltText))
         assertEquals(listOf(0, 1, 2), parsed.imageOrdinals.values.toList())
         val gallery = markdownImageEntries(parsed.imageOrdinals)
-        assertEquals(listOf("hapi-md-img:0", "hapi-md-img:2"), gallery.map { it.id })
+        assertEquals(listOf("berry-md-img:0", "berry-md-img:2"), gallery.map { it.id })
         assertEquals(listOf("first", "last"), gallery.map { it.alt })
         assertSame(parsed.document.lastChild, parsed.trailingMermaidFence)
     }

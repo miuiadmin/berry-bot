@@ -25,11 +25,11 @@
 
     <string name="settings_models_machine_last_read_failed">上一次读取（%1$s）失败：%2$s。</string>
     <string name="settings_models_machine_read_error_timeout">机器没有按时回答</string>
-    <string name="settings_models_machine_read_error_runner_not_connected">它的 hapi 没连上</string>
+    <string name="settings_models_machine_read_error_runner_not_connected">它的 Berry Bot 没连上</string>
     <string name="settings_models_machine_read_error_bad_answer">它答的内容看不懂</string>
-    <string name="settings_models_machine_read_error_runner_error">它的 hapi 出错了</string>
+    <string name="settings_models_machine_read_error_runner_error">它的 Berry Bot 出错了</string>
     <string name="settings_models_machine_read_error_busy">它正在被读取</string>
-    <string name="settings_models_machine_read_error_not_capable">它的 hapi 要升级</string>
+    <string name="settings_models_machine_read_error_not_capable">它的 Berry Bot 要升级</string>
     <string name="settings_models_machine_notice_handlers_not_registered">这台机器的 runner 还没连上；连上后会自动探测。没有把任何网关标成「连不上」。</string>
 
     <string name="settings_models_calls_end_ok">成</string>

@@ -60,10 +60,10 @@ class BrowsePageSpecimenTest {
     private val context: android.content.Context = ApplicationProvider.getApplicationContext()
     private var view: View? = null
 
-    @Test fun rootLight() = page("browse", SpecimenTheme.Light, MACHINES, at = "/data/github/hapi")
-    @Test fun rootDark() = page("browse", SpecimenTheme.Dark, MACHINES, at = "/data/github/hapi")
-    @Test fun subLight() = page("browse-sub", SpecimenTheme.Light, MACHINES, at = "/data/github/hapi/web")
-    @Test fun hiddenLight() = page("browse-hidden", SpecimenTheme.Light, MACHINES, at = "/data/github/hapi", hidden = true)
+    @Test fun rootLight() = page("browse", SpecimenTheme.Light, MACHINES, at = "/data/github/berry")
+    @Test fun rootDark() = page("browse", SpecimenTheme.Dark, MACHINES, at = "/data/github/berry")
+    @Test fun subLight() = page("browse-sub", SpecimenTheme.Light, MACHINES, at = "/data/github/berry/web")
+    @Test fun hiddenLight() = page("browse-hidden", SpecimenTheme.Light, MACHINES, at = "/data/github/berry", hidden = true)
     @Test fun emptyLight() = page("browse-empty", SpecimenTheme.Light, MACHINES, at = "/data/github/notes/daily")
     @Test fun otherMachineLight() = page("browse-machine", SpecimenTheme.Light, MACHINES, machineId = "laptop", at = "/Users/dev/proj")
     @Test fun noRootsLight() = page("browse-noroot", SpecimenTheme.Light, MACHINES, machineId = "box")
@@ -79,16 +79,16 @@ class BrowsePageSpecimenTest {
      */
     @Test
     fun theRootIsTheWebPage() {
-        show(SpecimenTheme.Light, MACHINES, at = "/data/github/hapi")
+        show(SpecimenTheme.Light, MACHINES, at = "/data/github/berry")
         val title = box(text("浏览"))
         assertEquals("浏览", words(text("浏览")))
         assertBox(box(tag("browse-header")), left = 0f, top = 0f, width = 412f, height = 57f, "the header: 56 and its hairline")
         assertBox(title, left = 52f, top = 16f, width = title.width().value, height = 24f, "the title: 8 after the 32px back button, a 16/24 line")
         assertBox(box(tag("browse-bar")), left = 0f, top = 57f, width = 412f, height = 101f, "the bar: 8 + 24 + 8 + 24 + 8 + 20 + 8 + its hairline")
         assertBox(box(tag("browse-machine")), left = 36f, top = 68f, width = 364f, height = 20f, "the machine's select: 8 after the 16px glyph, 40 kept at the end for the chevron")
-        assertEquals("Ref Mac — /data/github/hapi (+1)", wordsIn(tag("browse-machine")), "its name and the summary of its roots")
+        assertEquals("Ref Mac — /data/github/berry (+1)", wordsIn(tag("browse-machine")), "its name and the summary of its roots")
         assertBox(box(tag("browse-root")), left = 12f, top = 103f, width = 388f, height = 16f, "the root's select: 8 under the machine, 12/16")
-        assertEquals("/data/github/hapi", wordsIn(tag("browse-root")))
+        assertEquals("/data/github/berry", wordsIn(tag("browse-root")))
         // The chevron of the machine's select, read from the page: 16dp with its point 12dp inside the row's end — the point
         // is 8dp in and 2dp under the icon's middle (`m6 9 6 6 6-6` in a 24 box) — and nothing drawn at the start of the words.
         val machineSheet = compose.pixelsOf(requireNotNull(view), "browse-machine")
@@ -101,7 +101,7 @@ class BrowsePageSpecimenTest {
         assertTrue(disabled(tag("browse-go-up")), "at the root it takes no press")
         val crumb = box(tag("browse-crumb-0"))
         assertBox(crumb, left = 36f, top = 131f, width = crumb.width().value, height = 16f, "the first crumb: the root's last name, 4 after the button, a 12/16 line")
-        assertEquals("hapi", words(tag("browse-crumb-0")))
+        assertEquals("berry", words(tag("browse-crumb-0")))
         val hidden = box(tag("browse-hidden"))
         assertClose(129.dp, hidden.top, "Show hidden: on the crumbs' row", slack = 1.5f)
         assertClose(20.dp, hidden.height(), "20 tall")
@@ -119,7 +119,7 @@ class BrowsePageSpecimenTest {
         assertBox(box(tag("browse-footer")), left = 0f, top = 866f, width = 412f, height = 49f, "the footer: the screen's last 49 — 8 + 32 + 8 + its hairline")
         val path = box(tag("browse-path"))
         assertBox(path, left = 12f, top = 883f, width = path.width().value, height = 16f, "the open folder's path: 12/16 at 12")
-        assertEquals("/data/github/hapi", words(tag("browse-path")))
+        assertEquals("/data/github/berry", words(tag("browse-path")))
         val start = box(tag("browse-start"))
         assertClose(875.dp, start.top, "the button: 8 under the footer's top")
         assertClose(32.dp, start.height(), "32 tall")
@@ -135,15 +135,15 @@ class BrowsePageSpecimenTest {
         assertTrue(pillGround.red > 245f / 255f && pillGround.green in 225f / 255f..250f / 255f && pillGround.blue < 240f / 255f, "the pill's ground is orange at a tenth over white: $pillGround")
     }
 
-    /** A folder under the root (web `browse-sub`): the crumbs read "hapi / web", the open one last; the way back takes a press; the footer names the folder. */
+    /** A folder under the root (web `browse-sub`): the crumbs read "berry / web", the open one last; the way back takes a press; the footer names the folder. */
     @Test
     fun theFolderUnderTheRootIsTheWebPage() {
-        show(SpecimenTheme.Light, MACHINES, at = "/data/github/hapi/web")
-        assertEquals(listOf("hapi", "web"), listOf("browse-crumb-0", "browse-crumb-1").map { words(tag(it)) })
+        show(SpecimenTheme.Light, MACHINES, at = "/data/github/berry/web")
+        assertEquals(listOf("berry", "web"), listOf("browse-crumb-0", "browse-crumb-1").map { words(tag(it)) })
         val first = box(tag("browse-crumb-0"))
         val slash = box(text("/"))
         val last = box(tag("browse-crumb-1"))
-        assertTrue(first.right < slash.left && slash.right <= last.left, "hapi, then /, then web (${first.right}, ${slash.left}, ${last.left})")
+        assertTrue(first.right < slash.left && slash.right <= last.left, "berry, then /, then web (${first.right}, ${slash.left}, ${last.left})")
         assertClose(4f.dp, slash.left - first.right, "4 between a crumb and the slash")
         assertClose(4f.dp, last.left - slash.right, "4 between the slash and the next")
         assertClose(131.dp, last.top, "on the crumbs' row")
@@ -151,14 +151,14 @@ class BrowsePageSpecimenTest {
         assertFalse(disabled(tag("browse-go-up")), "under the root the way back takes a press")
         assertFalse(disabled(tag("browse-crumb-0")), "and the root's crumb is a way to it")
         assertEquals(listOf("dist", "node_modules", "src"), entryNames())
-        assertEquals("/data/github/hapi/web", words(tag("browse-path")))
+        assertEquals("/data/github/berry/web", words(tag("browse-path")))
         assertBox(box(tag("browse-footer")), left = 0f, top = 866f, width = 412f, height = 49f, "the footer stays at the end of the screen")
     }
 
     /** Hidden folders shown (web `browse-hidden`): `.idea` comes first, as the listing is by name. */
     @Test
     fun hiddenFoldersAreListed() {
-        show(SpecimenTheme.Light, MACHINES, at = "/data/github/hapi", hidden = true)
+        show(SpecimenTheme.Light, MACHINES, at = "/data/github/berry", hidden = true)
         assertEquals(listOf(".idea", "app", "docs", "web"), entryNames())
     }
 
@@ -199,7 +199,7 @@ class BrowsePageSpecimenTest {
         // Each part as its whole box (the command's padding included): the merged node, not the paragraph inside it.
         val title = boxOf("未启用 workspace 浏览")
         val hint = boxOf("浏览功能是可选的。带一个或多个 --workspace-root 参数重启 runner，即可启用文件树浏览和受限的会话启动。")
-        val command = boxOf("hapi runner start --workspace-root /path/a --workspace-root /path/b")
+        val command = boxOf("berry-bot runner start --workspace-root /path/a --workspace-root /path/b")
         val foot = boxOf("你仍然可以在「新建会话」页面直接创建会话。")
         assertEquals("未启用 workspace 浏览", words(text("未启用 workspace 浏览")))
         for (part in listOf(title, hint, command, foot)) assertClose(506f.dp, part.midY(), "each part on the screen's middle line", slack = 90f)
@@ -237,7 +237,7 @@ class BrowsePageSpecimenTest {
             BerryTheme(darkTheme = false, dynamicColor = false) {
                 view = LocalView.current
                 DirectoryBrowserPage(
-                    state = state(MACHINES, at = "/data/github/hapi"),
+                    state = state(MACHINES, at = "/data/github/berry"),
                     onBack = { backed += 1 },
                     onMachineSelected = { machine = it },
                     onRootSelected = { root = it },
@@ -279,10 +279,10 @@ class BrowsePageSpecimenTest {
         val open = mutableStateOf(false)
         compose.setContent {
             BerryTheme(darkTheme = false, dynamicColor = false) {
-                OutlinedTextField(value = "/data/github/hapi/da", onValueChange = {}, modifier = Modifier.testTag("under"))
+                OutlinedTextField(value = "/data/github/berry/da", onValueChange = {}, modifier = Modifier.testTag("under"))
                 if (open.value) {
                     DirectoryBrowserPage(
-                        state = state(MACHINES, at = "/data/github/hapi"),
+                        state = state(MACHINES, at = "/data/github/berry"),
                         onBack = {},
                         onMachineSelected = {},
                         onRootSelected = {},
@@ -310,8 +310,8 @@ class BrowsePageSpecimenTest {
     private fun state(machines: List<Machine>, machineId: String? = "mac", at: String, hidden: Boolean = false): RemoteDirectoryBrowserState {
         val roots = RemoteDirectoryPath.workspaceRoots(machines.firstOrNull { it.id == machineId })
         val entries = when (at) {
-            "/data/github/hapi" -> listOf("app" to true, "docs" to false, "web" to false) + if (hidden) listOf(".idea" to false) else emptyList()
-            "/data/github/hapi/web" -> listOf("dist" to false, "node_modules" to false, "src" to false)
+            "/data/github/berry" -> listOf("app" to true, "docs" to false, "web" to false) + if (hidden) listOf(".idea" to false) else emptyList()
+            "/data/github/berry/web" -> listOf("dist" to false, "node_modules" to false, "src" to false)
             "/Users/dev/proj" -> listOf("api" to true, "web" to false)
             else -> emptyList()
         }.sortedBy { it.first }.map { (name, git) -> MachineDirectoryEntry(name, "directory", isGitRepo = git) }
@@ -351,7 +351,7 @@ class BrowsePageSpecimenTest {
 
     /** The web reference's machines. */
     private val MACHINES = listOf(
-        machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/hapi", "/data/github/notes")),
+        machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/berry", "/data/github/notes")),
         machine("laptop", host = "ref-laptop", name = "Ref Laptop", roots = listOf("/Users/dev/proj")),
         machine("box", host = "ref-box", name = "Ref Box", roots = emptyList()),
     )

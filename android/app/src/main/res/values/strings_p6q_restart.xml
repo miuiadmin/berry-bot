@@ -40,7 +40,7 @@
     <string name="restart_all_failed_invalid_permission_mode">That permission mode is not one this session\'s flavor has</string>
 
     <string name="restart_error_namespace_forbidden">Restarting every session is only available to the hub owner.</string>
-    <string name="restart_error_restart_disabled">Restarting sessions is switched off on this hub (HAPI_SESSION_RESTART=off).</string>
+    <string name="restart_error_restart_disabled">Restarting sessions is switched off on this hub (BERRY_SESSION_RESTART=off).</string>
     <string name="restart_error_run_in_progress">A run of restarting sessions is already under way here; open it again in a moment.</string>
     <string name="restart_error_run_not_found">That run is gone: the hub no longer keeps it, or the hub was restarted.</string>
     <string name="restart_error_run_not_running">That run had already finished, so there was nothing to stop.</string>

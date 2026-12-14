@@ -92,7 +92,7 @@ class SessionListOrderPrefsTest {
 
     @Test
     fun `the machine pick is outside the settings backup`() = runTest {
-        // The web does not export `hapi-session-list-machine-filter` either: a
+        // The web does not export `berry-session-list-machine-filter` either: a
         // backup would carry one hub's machine ids to another hub. Nothing in
         // the backup's key table names it, and the export writes no such entry.
         val webKeys = app.berry.companion.feature.settings.WebSettingsKey.entries.map { it.storageKey }

@@ -40,7 +40,7 @@ Edit `web/src/lib/remark-repair-tables.ts` or jump to hub/src/startHub.ts:345 di
 Links: [docs](https://example.com/docs), [guide](docs/guide.md#install),
 [blocked](/settings), vscode://file/readme.md, and https://example.com/a，中文标点。
 
-Images: ![HAPI banner](https://example.com/banner.png) absolute, plus a
+Images: ![Berry Bot banner](https://example.com/banner.png) absolute, plus a
 hub-relative ![chart](/api/sessions/demo/generated-images/plot) and a denied ![data](data:image/png;base64,AAAA).
 
 ## Checklist
@@ -80,7 +80,7 @@ fun greet(name: String): String {
 
 ```mermaid
 flowchart LR
-    Prompt[User prompt] --> Agent[HAPI agent]
+    Prompt[User prompt] --> Agent[Berry Bot agent]
     Agent --> Review{Approved?}
     Review -- yes --> Ship[Ship it]
     Review -- no --> Agent

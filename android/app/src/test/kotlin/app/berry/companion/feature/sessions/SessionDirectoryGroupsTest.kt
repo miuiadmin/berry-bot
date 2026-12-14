@@ -75,7 +75,7 @@ class SessionDirectoryGroupsTest {
         assertEquals("Other", SessionDirectoryGroups.pathDisplayName("Other"))
         assertEquals("app", SessionDirectoryGroups.pathDisplayName("app"))
         assertEquals("repo/app", SessionDirectoryGroups.pathDisplayName("/repo/app"))
-        assertEquals("hapi/android", SessionDirectoryGroups.pathDisplayName("/Users/me/code/hapi/android"))
+        assertEquals("berry/android", SessionDirectoryGroups.pathDisplayName("/Users/me/code/berry/android"))
         // Mixed and trailing separators collapse; empty segments drop.
         assertEquals("repo/app", SessionDirectoryGroups.pathDisplayName("\\repo\\app\\"))
         assertEquals("repo/app", SessionDirectoryGroups.pathDisplayName("/repo//app"))

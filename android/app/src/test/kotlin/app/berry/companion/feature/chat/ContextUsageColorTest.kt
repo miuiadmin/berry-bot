@@ -26,13 +26,13 @@ class ContextUsageColorTest {
     private val tealTertiaryDark = Color(0xFFA0CFD2)
 
     @Test fun elevatedUsesTheWarningAmberNotTheSchemeTertiary() {
-        for ((hapi, scheme) in listOf(
+        for ((berry, scheme) in listOf(
             BerryLightExtendedColors to lightColorScheme(),
             BerryDarkExtendedColors to darkColorScheme(),
             BerryOledExtendedColors to darkColorScheme(),
         )) {
-            val color = contextUsageColor(ContextUsageWarning.ELEVATED, hapi, scheme)
-            assertEquals(hapi.warning, color)
+            val color = contextUsageColor(ContextUsageWarning.ELEVATED, berry, scheme)
+            assertEquals(berry.warning, color)
             assertNotEquals(scheme.tertiary, color)
         }
     }
@@ -65,10 +65,10 @@ class ContextUsageColorTest {
     }
 
     @Test fun neutralAndCriticalKeepTheirSchemeRoles() {
-        val hapi = BerryLightExtendedColors
+        val berry = BerryLightExtendedColors
         val scheme = lightColorScheme()
-        assertEquals(scheme.onSurfaceVariant, contextUsageColor(ContextUsageWarning.NORMAL, hapi, scheme))
-        assertEquals(scheme.error, contextUsageColor(ContextUsageWarning.CRITICAL, hapi, scheme))
+        assertEquals(scheme.onSurfaceVariant, contextUsageColor(ContextUsageWarning.NORMAL, berry, scheme))
+        assertEquals(scheme.error, contextUsageColor(ContextUsageWarning.CRITICAL, berry, scheme))
     }
 
     // -------------------------------------------------- WCAG contrast math --

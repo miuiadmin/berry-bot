@@ -2821,7 +2821,7 @@ class ChatViewModelInteractionTest {
 
     @Test
     fun `a model switch the hub refused as unavailable is said with the hub's reason code, not its sentence`() = runTest {
-        val harness = InteractionHarness(this, detail(flavor = "dsh", model = """["hapi-11111111","made-up-model"]"""))
+        val harness = InteractionHarness(this, detail(flavor = "dsh", model = """["berry-11111111","made-up-model"]"""))
         harness.api.configFailure = ApiError(
             status = 409,
             code = "model_unavailable",
@@ -2834,13 +2834,13 @@ class ChatViewModelInteractionTest {
         val collector = launch(start = CoroutineStart.UNDISPATCHED) {
             notice = harness.viewModel.events.filterIsInstance<ChatEvent.Notice>().first().notice
         }
-        harness.viewModel.setModel("""["hapi-22222222","made-up-model"]""")
+        harness.viewModel.setModel("""["berry-22222222","made-up-model"]""")
         collector.join()
 
         val said = assertIs<ChatNotice.ChangeNotConfirmed>(notice)
         assertEquals(DialogRefusal.ModelUnavailable("machine-offline"), said.refusal)
         // The session did not move.
-        assertEquals("""["hapi-11111111","made-up-model"]""", harness.sessionStore.currentDetail(IX_SESSION)?.model)
+        assertEquals("""["berry-11111111","made-up-model"]""", harness.sessionStore.currentDetail(IX_SESSION)?.model)
     }
 
     @Test
@@ -3326,12 +3326,12 @@ class ChatViewModelInteractionTest {
     fun `the dsh and claude lists are asked for on the wire dispatcher, not on the screen's`() = runTest {
         val screen = StandardTestDispatcher(testScheduler, name = "screen")
         val wire = StandardTestDispatcher(testScheduler, name = "wire")
-        val session = detail(flavor = "dsh", model = """["hapi-11111111","made-up-model"]""", machineId = "m1")
+        val session = detail(flavor = "dsh", model = """["berry-11111111","made-up-model"]""", machineId = "m1")
         val harness = InteractionHarness(this, session, screenDispatcher = screen, wireDispatcher = wire)
         harness.api.dshModelsResult = DshModelsResponse(
             success = true,
             catalogRevision = 7,
-            availableModels = listOf(DshModelSummary(modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up")),
+            availableModels = listOf(DshModelSummary(modelId = """["berry-11111111","made-up-model"]""", name = "Made-up")),
         )
         harness.viewModel.start()
         harness.sessionStore.calls.first { calls -> calls.any { it.startsWith("loadDetail") } }
@@ -3361,7 +3361,7 @@ class ChatViewModelInteractionTest {
      */
     @Test
     fun `the notes the hub keeps on the session's model are shown, with the gateways' names, and can be closed`() = runTest {
-        val session = detail(flavor = "dsh", model = """["hapi-11111111","made-up-model"]""").copy(
+        val session = detail(flavor = "dsh", model = """["berry-11111111","made-up-model"]""").copy(
             metadata = BerryJson.decodeFromString(
                 """{"path":"/repo/app","host":"devbox","flavor":"dsh",
                     "modelFallback":{"from":"src_bbbbbbbb:made-up-big","fromSourceId":"src_bbbbbbbb","to":"","toSourceId":null,"at":1000,"reasonCode":"machine-offline"},
@@ -3373,8 +3373,8 @@ class ChatViewModelInteractionTest {
             success = true,
             catalogRevision = 7,
             availableModels = listOf(
-                DshModelSummary(modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true),
-                DshModelSummary(modelId = """["hapi-22222222","made-up-big"]""", name = "Made-up Big", sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true),
+                DshModelSummary(modelId = """["berry-11111111","made-up-model"]""", name = "Made-up", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true),
+                DshModelSummary(modelId = """["berry-22222222","made-up-big"]""", name = "Made-up Big", sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true),
             ),
         )
         harness.viewModel.start()
@@ -3454,17 +3454,17 @@ class ChatViewModelInteractionTest {
             catalogRevision = 7,
             availableModels = listOf(
                 DshModelSummary(
-                    modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up",
+                    modelId = """["berry-11111111","made-up-model"]""", name = "Made-up",
                     sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true,
                 ),
                 DshModelSummary(
-                    modelId = """["hapi-22222222","made-up-model"]""", name = "Made-up",
+                    modelId = """["berry-22222222","made-up-model"]""", name = "Made-up",
                     sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = false,
                     unavailableReason = "machine-old-runner",
                 ),
                 // The session's model, under the route the hub points now; the hub did not mark it.
                 DshModelSummary(
-                    modelId = """["hapi-33333333","made-up-small"]""", name = "Made-up Small",
+                    modelId = """["berry-33333333","made-up-small"]""", name = "Made-up Small",
                     sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true,
                 ),
             ),
@@ -3475,7 +3475,7 @@ class ChatViewModelInteractionTest {
         harness.viewModel.loadModelOptions()
         val config = harness.viewModel.config.first { it.modelOptions != null }
         val options = config.modelOptions.orEmpty()
-        assertEquals(listOf(null, """["hapi-11111111","made-up-model"]""", """["hapi-22222222","made-up-model"]""", """["hapi-33333333","made-up-small"]"""), options.map { it.value })
+        assertEquals(listOf(null, """["berry-11111111","made-up-model"]""", """["berry-22222222","made-up-model"]""", """["berry-33333333","made-up-small"]"""), options.map { it.value })
         // Gateway names head their rows; the unreachable row is greyed out with the hub's code.
         assertEquals(listOf(null, "gw-home", "gw-away", "gw-away"), options.map { it.group })
         assertEquals(listOf(true, true, false, true), options.map { it.enabled })
@@ -3486,13 +3486,13 @@ class ChatViewModelInteractionTest {
 
     @Test
     fun `dsh rows the hub marked are taken as they stand`() = runTest {
-        val harness = InteractionHarness(this, detail(flavor = "dsh", model = """["hapi-22222222","made-up-model"]"""))
+        val harness = InteractionHarness(this, detail(flavor = "dsh", model = """["berry-22222222","made-up-model"]"""))
         harness.api.dshModelsResult = DshModelsResponse(
             success = true,
             catalogRevision = 7,
             availableModels = listOf(
                 DshModelSummary(
-                    modelId = """["hapi-22222222","made-up-model"]""", name = "Made-up",
+                    modelId = """["berry-22222222","made-up-model"]""", name = "Made-up",
                     sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true, isCurrent = true,
                 ),
             ),
@@ -3518,11 +3518,11 @@ class ChatViewModelInteractionTest {
             catalogRevision = 7,
             availableModels = listOf(
                 DshModelSummary(
-                    modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up",
+                    modelId = """["berry-11111111","made-up-model"]""", name = "Made-up",
                     sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true,
                 ),
                 DshModelSummary(
-                    modelId = """["hapi-22222222","made-up-model"]""", name = "Made-up",
+                    modelId = """["berry-22222222","made-up-model"]""", name = "Made-up",
                     sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true, isCurrent = true,
                 ),
             ),
@@ -3533,7 +3533,7 @@ class ChatViewModelInteractionTest {
         harness.viewModel.config.first { it.modelOptions != null }
 
         val options = harness.viewModel.config.value.modelOptions.orEmpty()
-        assertEquals(listOf(null, """["hapi-11111111","made-up-model"]""", """["hapi-22222222","made-up-model"]"""), options.map { it.value })
+        assertEquals(listOf(null, """["berry-11111111","made-up-model"]""", """["berry-22222222","made-up-model"]"""), options.map { it.value })
         assertEquals(listOf(false, false, true), options.map { it.isCurrent })
     }
 
@@ -3547,8 +3547,8 @@ class ChatViewModelInteractionTest {
      */
     @Test
     fun `after a dsh model switch succeeds the session's row is the one switched to, and stays so when the sheet opens again`() = runTest {
-        val from = """["hapi-11111111","made-up-model"]"""
-        val to = """["hapi-22222222","made-up-small"]"""
+        val from = """["berry-11111111","made-up-model"]"""
+        val to = """["berry-22222222","made-up-small"]"""
         val harness = InteractionHarness(this, detail(flavor = "dsh", model = from))
         harness.api.dshModelsResult = DshModelsResponse(
             success = true,
@@ -3593,7 +3593,7 @@ class ChatViewModelInteractionTest {
      */
     @Test
     fun `after a dsh session is switched back to Default the Default row is the one marked`() = runTest {
-        val from = """["hapi-11111111","made-up-model"]"""
+        val from = """["berry-11111111","made-up-model"]"""
         val harness = InteractionHarness(this, detail(flavor = "dsh", model = from))
         harness.api.dshModelsResult = DshModelsResponse(
             success = true,

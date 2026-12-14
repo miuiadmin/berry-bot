@@ -70,14 +70,14 @@ private fun ColorScheme.withNeutralSurfaces(dark: Boolean): ColorScheme = if (da
 }
 
 /**
- * Material3 theme for the HAPI companion app.
+ * Material3 theme for the Berry Bot companion app.
  *
  * The built-in light/dark/OLED themes are the web client's: their Material
  * roles come from the generated token sets ([BerryTokensLight] and siblings,
  * through [BerryTokenSet.toColorScheme]). Dynamic color (Material You) is an
  * opt-in on Android 12+ instead. Also provides the theme's tokens twice:
- * [LocalHapiTokens], named after the web stylesheet, and
- * [LocalHapiExtendedColors] (markdown/code/diff reading colors, see
+ * [LocalBerryTokens], named after the web stylesheet, and
+ * [LocalBerryExtendedColors] (markdown/code/diff reading colors, see
  * [BerryExtendedColors]).
  *
  * [oled] selects the pure-black variant (implies dark, disables dynamic
@@ -202,8 +202,8 @@ fun BerryTheme(
     // scroll and stays unaffected.
     CompositionLocalProvider(
         LocalOverscrollFactory provides null,
-        LocalHapiExtendedColors provides extendedColors,
-        LocalHapiTokens provides tokens,
+        LocalBerryExtendedColors provides extendedColors,
+        LocalBerryTokens provides tokens,
         LocalThemeColors provides themeColors,
         LocalThemeSchemeSource provides schemeSource,
         LocalLineBoxes provides lineBoxes,

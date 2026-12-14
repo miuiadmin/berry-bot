@@ -77,7 +77,7 @@ import org.commonmark.node.OrderedList
 import org.commonmark.node.Paragraph
 import org.commonmark.node.ThematicBreak
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.AgentReasoningBlock
 import app.berry.protocol.chat.AgentTextBlock
@@ -102,7 +102,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
 import app.berry.companion.feature.chat.SearchMatchTarget
 import app.berry.companion.feature.chat.searchMatchRanges
 import kotlinx.coroutines.Dispatchers
@@ -563,7 +563,7 @@ private fun AgentProsePageText(text: String) {
     val target = LocalSearchMatch.current?.takeIf { it.active }
     val anchor = LocalSearchWordAnchor.current
     val tokens = MaterialTheme.berryTokens
-    val style = LocalHapiTypeStyles.current.body
+    val style = LocalBerryTypeStyles.current.body
     val highlighted = remember(text, target?.query, tokens.searchMatchBg, tokens.searchMatchFg) {
         target?.let {
             highlightSearchMatches(AnnotatedString(text), it.query, emptyList(), tokens.searchMatchBg, tokens.searchMatchFg)
@@ -679,7 +679,7 @@ internal fun NotifySummaryFooter(summary: NotifySummary, modifier: Modifier = Mo
     val dotColor = when (rawStatus) {
         "failed" -> tokens.badgeErrorText
         "blocked", "needs_review", "needs_decision", "stalled" -> tokens.badgeWarningText
-        else -> MaterialTheme.hapi.hint
+        else -> MaterialTheme.berry.hint
     }
 
     Column(
@@ -711,7 +711,7 @@ internal fun NotifySummaryFooter(summary: NotifySummary, modifier: Modifier = Mo
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 }
             }
@@ -727,7 +727,7 @@ internal fun NotifySummaryFooter(summary: NotifySummary, modifier: Modifier = Mo
             Text(
                 text = "→ $actionText",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
     }
@@ -774,9 +774,9 @@ fun AgentReasoningBlockView(block: AgentReasoningBlock, modifier: Modifier = Mod
     LaunchedEffect(block.id, expanded) {
         if (expanded) interactions?.ensureFullMessage?.invoke(block.id)
     }
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val chevronRotation by animateFloatAsState(if (expanded) 90f else 0f, label = "reasoning-chevron")
-    val divider = MaterialTheme.hapi.divider
+    val divider = MaterialTheme.berry.divider
     val stateLabel = stringResource(if (expanded) R.string.chat_reasoning_state_expanded else R.string.chat_reasoning_state_collapsed)
     // web: `max-h-[60vh]` — three fifths of the window.
     val bodyMaxHeight = with(LocalDensity.current) {
@@ -803,7 +803,7 @@ fun AgentReasoningBlockView(block: AgentReasoningBlock, modifier: Modifier = Mod
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.hapi.reasoningBackground),
+            .background(MaterialTheme.berry.reasoningBackground),
     ) {
         // web: `flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-[var(--app-hint)]`.
         Row(
@@ -873,16 +873,16 @@ fun AgentReasoningBlockView(block: AgentReasoningBlock, modifier: Modifier = Mod
                             hasUnclosedFence = unclosedFence,
                         ),
                     ) {
-                        val typeStyles = LocalHapiTypeStyles.current
+                        val typeStyles = LocalBerryTypeStyles.current
                         val readingTypeStyles = remember(typeStyles) {
                             typeStyles.copy(body = markdownReadingBodyStyle(typeStyles.body))
                         }
-                        CompositionLocalProvider(LocalHapiTypeStyles provides readingTypeStyles) {
-                            val baseTypes = LocalHapiTypeStyles.current
+                        CompositionLocalProvider(LocalBerryTypeStyles provides readingTypeStyles) {
+                            val baseTypes = LocalBerryTypeStyles.current
                             val readingTypes = remember(baseTypes) {
                                 baseTypes.copy(body = markdownReadingBodyStyle(baseTypes.body))
                             }
-                            CompositionLocalProvider(LocalHapiTypeStyles provides readingTypes) {
+                            CompositionLocalProvider(LocalBerryTypeStyles provides readingTypes) {
                                 Markdown(text = block.text, modifier = Modifier.fillMaxWidth())
                             }
                         }

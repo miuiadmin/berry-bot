@@ -26,6 +26,13 @@ class ApiError(
     message: String = "HTTP $status${if (body.isNullOrEmpty()) "" else ": $body"}",
 ) : Exception(message) {
 
+    /** Only an explicit protocol code may influence whether a write is safe to retry. */
+    val machineCode: String?
+        get() {
+            val raw = body ?: return code
+            return runCatching { Json.parseToJsonElement(raw).objOrNull?.get("code").stringOrNull }.getOrNull()
+        }
+
     companion object {
         /** Builds an [ApiError] from a response's status + raw body text. */
         fun from(status: Int, body: String?): ApiError = ApiError(
@@ -88,7 +95,7 @@ private fun hubErrorSentence(body: String?): String? {
 }
 
 /**
- * tiann/hapi#1404, the native twin of web `isAttachedJobDeleteConflict`
+ * upstream #1404, the native twin of web `isAttachedJobDeleteConflict`
  * (`web/src/lib/deleteSessionError.ts`): the hub refuses
  * `DELETE /sessions/:id` with 409 while a running attached job outlives the
  * session — both in the route guard (`attached_job_running`) and in
@@ -167,3 +174,11 @@ private const val JOB_CHANGED_CODE = "job_changed"
 /** The 409 `job_changed` of `clear-stale`: the job's generation or heartbeat no longer matches what the operator confirmed. */
 fun isJobChanged(error: Throwable): Boolean =
     error is ApiError && error.status == 409 && error.code == JOB_CHANGED_CODE
+
+/** Only named pre-dispatch failures can release a submitted command marker. */
+internal fun ApiError.isPreDispatchRejection(): Boolean = when (status) {
+    400 -> machineCode == "invalid_command"
+    409 -> machineCode == "session_inactive" || machineCode == "transcript_busy"
+    413 -> machineCode == "command_too_large"
+    else -> false
+}

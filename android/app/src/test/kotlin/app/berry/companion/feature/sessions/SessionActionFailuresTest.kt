@@ -66,7 +66,7 @@ class SessionActionFailuresTest {
         var closed = 0
         show { SessionActionFailureDialog(SessionActionFailure.Archive("s1", "Archive cleanup failed"), onClose = { closed += 1 }) }
 
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         val title = box("Archive could not be confirmed")
         val description = box("Archive cleanup failed")
         val close = tagButton("Close")
@@ -77,7 +77,7 @@ class SessionActionFailuresTest {
         assertClose(24.dp, title.height(), "a 17/24 bold title")
         assertClose(60.dp, description.top - dialog.top, "20 + 24 + 8 + 8 under the top")
         assertClose(40.dp, description.left, "from the left edge of the content")
-        compose.onAllNodesWithTag("hapi-button").assertCountEquals(1)
+        compose.onAllNodesWithTag("berry-button").assertCountEquals(1)
         compose.onAllNodesWithText("Cancel").assertCountEquals(0)
         assertClose(18.dp + 8.dp, close.top - description.bottom, "the button 18px under the description")
         assertClose(20.dp + 24.dp + 16.dp + description.height() + 18.dp + 36.dp + 20.dp, dialog.height(), "the box wraps its description")
@@ -85,7 +85,7 @@ class SessionActionFailuresTest {
 
         compose.onNodeWithText("Close").performClick()
         assertEquals(1, closed)
-        compose.onNodeWithTag("hapi-dialog-close").performClick()
+        compose.onNodeWithTag("berry-dialog-close").performClick()
         assertEquals(2, closed)
     }
 
@@ -117,7 +117,7 @@ class SessionActionFailuresTest {
                 })
             }
         }
-        compose.onAllNodesWithTag("hapi-dialog").assertCountEquals(0)
+        compose.onAllNodesWithTag("berry-dialog").assertCountEquals(0)
 
         failures.report(SessionActionFailure.Archive("s1", "Archive cleanup failed"))
         failures.report(SessionActionFailure.Reopen("s2", "Cannot reopen (missing: cursorSessionId)"))
@@ -130,7 +130,7 @@ class SessionActionFailuresTest {
         compose.onAllNodesWithText("Archive could not be confirmed").assertCountEquals(0)
 
         compose.onNodeWithText("Close").performClick()
-        compose.onAllNodesWithTag("hapi-dialog").assertCountEquals(0)
+        compose.onAllNodesWithTag("berry-dialog").assertCountEquals(0)
         assertEquals(2, closed)
     }
 

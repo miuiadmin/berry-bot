@@ -30,7 +30,7 @@ private class FakeBotApi : BotApi {
         id = "b1",
         name = "Ops",
         machineId = "m1",
-        homeDir = "~/.hapi/bots/ops",
+        homeDir = "~/.berry-bot/bots/ops",
         agent = "claude",
         state = "active",
     )

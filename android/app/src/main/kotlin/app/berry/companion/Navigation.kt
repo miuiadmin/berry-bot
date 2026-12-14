@@ -2203,7 +2203,7 @@ private fun HomeBrowseRoute(
         val store = hubGraph.machineStore
         var refreshing = true
         showHidden.value = graph.directoryBrowserPrefs.readShowHidden()
-        // Web `WorkspaceBrowser` reads `hapi:lastMachineId` on mount: the page opens on the machine the new-session
+        // Web `WorkspaceBrowser` reads `berry:lastMachineId` on mount: the page opens on the machine the new-session
         // form used last (`NewSessionPrefs.lastMachineId`), falling back to the first browsable machine when that name
         // no longer exists — a stale id is not an error, it is just a machine that is not here.
         val rememberedMachineId = try {
@@ -2410,6 +2410,9 @@ private class SessionListViewModelHolder : ViewModel() {
                         } ?: false
                     },
                 )
+            },
+            warmBatch = { candidates, planVersions ->
+                hubGraph.warmSessionPreviews(candidates, planVersions)
             },
         )
         return SessionListViewModel(
@@ -2911,8 +2914,8 @@ private class FilesViewModelHolder(
     hubGraph: HubGraph,
     sessionId: String,
     strings: FilesStrings,
-    // What the web keeps in localStorage (`hapi-directory-sort`, `hapi-files-tab`) and in sessionStorage
-    // (`hapi-dir-expanded-<session>`): the page reads them on start and writes on every change.
+    // What the web keeps in localStorage (`hapi-directory-sort`, `berry-files-tab`) and in sessionStorage
+    // (`berry-dir-expanded-<session>`): the page reads them on start and writes on every change.
     sortPrefs: DirectorySortPrefs,
     tabPrefs: FilesTabPrefs,
     expandPrefs: DirectoryExpandPrefs,

@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
  *   [SessionExportTooLarge.fromBody].
  */
 
-/** `HAPI_SESSION_EXPORT_SCHEMA_VERSION` — v2 adds scratchlist + attachment metadata. */
+/** `BERRY_SESSION_EXPORT_SCHEMA_VERSION` — v2 adds scratchlist + attachment metadata. */
 const val SESSION_EXPORT_SCHEMA_VERSION: Int = 2
 
 /** `SESSION_EXPORT_MESSAGE_LIMIT` — over this the hub answers the warning (unless forced). */

@@ -53,7 +53,7 @@ class ClockWiringTest {
 
     /** Repository root, reached the way every fixture-reading suite here reaches it. */
     private fun repoRoot(): File =
-        File(checkNotNull(System.getProperty("hapi.fixtures.dir"))).parentFile.parentFile
+        File(checkNotNull(System.getProperty("berry.fixtures.dir"))).parentFile.parentFile
 
     private fun source(relative: String): String = repoRoot().resolve(relative).readText()
 

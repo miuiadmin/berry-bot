@@ -19,12 +19,12 @@
     <string name="settings_models_chip_reason_unreachable">连不上</string>
     <string name="settings_models_chip_reason_no_key">没有密钥</string>
     <string name="settings_models_chip_reason_machine_offline">机器离线</string>
-    <string name="settings_models_chip_reason_machine_old_runner">hapi 需要更新</string>
+    <string name="settings_models_chip_reason_machine_old_runner">Berry Bot 需要更新</string>
     <string name="settings_models_chip_reason_unavailable">用不了</string>
     <string name="settings_models_chip_not_checked">尚未检查</string>
     <string name="settings_models_chip_unsupported">用不了</string>
     <string name="settings_models_chip_own_setup">保留自己的配置</string>
-    <string name="settings_models_chip_old_runner">hapi 需要更新</string>
+    <string name="settings_models_chip_old_runner">Berry Bot 需要更新</string>
     <string name="settings_models_chip_offline">离线</string>
 
     <string name="settings_models_fold_collapse">收起这个网关</string>

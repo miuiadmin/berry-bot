@@ -26,7 +26,7 @@ import app.berry.companion.R
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryDesign
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.data.update.UpdateFailure
 
@@ -109,7 +109,7 @@ internal fun SettingsUpdateSection(panel: UpdatePanel) {
                             Text(
                                 text = notes,
                                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 maxLines = NOTES_MAX_LINES,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("settings-update-notes"),
@@ -247,7 +247,7 @@ private fun UpdateLine(text: String, tag: String, error: Boolean = false, dim: B
         style = MaterialTheme.typography.bodyMedium,
         color = when {
             error -> MaterialTheme.colorScheme.error
-            dim -> MaterialTheme.hapi.hint
+            dim -> MaterialTheme.berry.hint
             else -> MaterialTheme.berryTokens.fg
         },
         modifier = Modifier

@@ -20,7 +20,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The diff body's own place (web `file.tsx` restores its scroller once the diff
  * has parsed; here the diff is a virtualized list of its own, so it keeps one
- * entry per file side — `hapi-file-scroll-<session>:<path>:<side>:diff`):
+ * entry per file side — `berry-file-scroll-<session>:<path>:<side>:diff`):
  * restored only when the diff is ready, and recorded from then on. The source
  * view's entry is its own and is not written while the diff is up.
  */

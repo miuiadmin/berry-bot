@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.sp
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.companion.feature.chat.blocks.ChecklistItem
 import app.berry.companion.feature.chat.blocks.ChecklistList
@@ -155,7 +155,7 @@ internal fun SessionStatusPanel(
             Text(
                 text = "▼",
                 style = MarkerStyle,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier
                     .weight(1f)
                     .wrapContentWidth(Alignment.End)
@@ -280,7 +280,7 @@ private fun SectionContent(kind: StatusSectionKind, status: SessionStatusData, n
                 Text(
                     text = goalStatusLabel(goal.status) + used,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -332,14 +332,14 @@ private fun SectionContent(kind: StatusSectionKind, status: SessionStatusData, n
                             status.undiscoveredTerminalCount,
                         ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     if (status.possibleTerminalCommands.isNotEmpty()) {
                         Column {
                             Text(
                                 text = stringResource(R.string.session_status_terminals_possible),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                             )
                             status.possibleTerminalCommands.forEach { command ->
                                 Text(
@@ -375,7 +375,7 @@ private fun goalStatusLabel(status: String): String = when (status) {
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column {
-        Text(text = title.uppercase(), style = HeadingStyle, color = MaterialTheme.hapi.hint)
+        Text(text = title.uppercase(), style = HeadingStyle, color = MaterialTheme.berry.hint)
         Column(modifier = Modifier.padding(top = 4.dp)) {
             content()
         }
@@ -419,7 +419,7 @@ private fun SubagentRow(subagent: SessionStatusSubagent, nowMs: Long) {
             Text(
                 text = detail,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(start = 14.dp, top = 1.dp),
             )
         }
@@ -441,7 +441,7 @@ private fun TerminalRow(command: String, secondLine: String?) {
             Text(
                 text = secondLine,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

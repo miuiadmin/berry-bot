@@ -28,7 +28,7 @@ import app.berry.companion.R
  * bar (there is no phase data; a fake percentage would lie), just an
  * indeterminate spinner + a short explanation.
  *
- * tiann/hapi#873: `'ambiguous'` means the migrator refused to transplant the
+ * upstream #873: `'ambiguous'` means the migrator refused to transplant the
  * legacy store (duplicate workspace drawers or a size sanity mismatch) — the
  * banner switches to a "manual review needed" surface instead of silently
  * disappearing.

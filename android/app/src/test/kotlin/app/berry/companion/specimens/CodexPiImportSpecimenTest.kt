@@ -74,7 +74,7 @@ class CodexPiImportSpecimenTest {
     @Test
     fun pisDialogIsTheSharedOneInItsWords() {
         show(SpecimenTheme.Light) { PiSessionImportDialog(piDialog(), {}, {}, {}, {}, {}, {}, {}) }
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         assertDialog(dialog, 388f, 593f, slack = 2.0f)
         fun rel(node: SemanticsNode): DpRect = node.rect().let { DpRect(it.left - dialog.left, it.top - dialog.top, it.right - dialog.left, it.bottom - dialog.top) }
         fun rel(node: SemanticsNodeInteraction): DpRect = rel(node.fetchSemanticsNode())
@@ -116,7 +116,7 @@ class CodexPiImportSpecimenTest {
             view = LocalView.current
             CodexSessionSyncDialog(codexDialog(), {}, {}, {}, {}, {}, {}, {}, {}, {})
         }
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         assertClose(388.dp, dialog.width(), "the dialog width")
         fun rel(node: SemanticsNode): DpRect = node.rect().let { DpRect(it.left - dialog.left, it.top - dialog.top, it.right - dialog.left, it.bottom - dialog.top) }
         fun rel(node: SemanticsNodeInteraction): DpRect = rel(node.fetchSemanticsNode())
@@ -150,7 +150,7 @@ class CodexPiImportSpecimenTest {
     @Test
     fun theEmptyCodexDialogHasNoControls() {
         show(SpecimenTheme.Light) { CodexSessionSyncDialog(CodexImportUiState(open = true), {}, {}, {}, {}, {}, {}, {}, {}, {}) }
-        val dialog = box(tag("hapi-dialog"))
+        val dialog = box(tag("berry-dialog"))
         fun rel(node: SemanticsNodeInteraction): DpRect = node.fetchSemanticsNode().rect().let { DpRect(it.left - dialog.left, it.top - dialog.top, it.right - dialog.left, it.bottom - dialog.top) }
         assertEquals(0, compose.onAllNodes(hasTestTag("codex-import-workdir") or hasTestTag("codex-import-search"), useUnmergedTree = true).fetchSemanticsNodes().size, "no select and no search without a list")
         assertEquals("未找到本地 Codex 会话", words(tag("codex-import-empty")))
@@ -201,17 +201,17 @@ class CodexPiImportSpecimenTest {
     /** The web reference's three histories (`webref/codex-pi-shoot.cjs`): every directory, the first ticked. */
     private fun piDialog(): PiImportUiState {
         val sessions = listOf(
-            PiLocalSessionSummary(id = "pi-1", title = "Refactor auth middleware", lastUserMessage = "Split JWT verification into a separate module and add tests.", cwd = "/data/github/hapi", file = "/tmp/pi-1.jsonl", modifiedAt = 1796380000000L, messageCount = 18),
-            PiLocalSessionSummary(id = "pi-2", title = "Fix SSE reconnect timeout", lastUserMessage = "Check idleTimeout on Bun.serve and compare with client heartbeat.", cwd = "/data/github/hapi", file = "/tmp/pi-2.jsonl", modifiedAt = 1796370000000L, messageCount = 7, berrySessionId = "hapi-existing-2", importState = "complete"),
-            PiLocalSessionSummary(id = "pi-3", title = "Notes sync cleanup", lastUserMessage = null, cwd = "/data/github/notes", file = "/tmp/pi-3.jsonl", modifiedAt = 1796360000000L, berrySessionId = "hapi-existing-3", importState = "diverged"),
+            PiLocalSessionSummary(id = "pi-1", title = "Refactor auth middleware", lastUserMessage = "Split JWT verification into a separate module and add tests.", cwd = "/data/github/berry", file = "/tmp/pi-1.jsonl", modifiedAt = 1796380000000L, messageCount = 18),
+            PiLocalSessionSummary(id = "pi-2", title = "Fix SSE reconnect timeout", lastUserMessage = "Check idleTimeout on Bun.serve and compare with client heartbeat.", cwd = "/data/github/berry", file = "/tmp/pi-2.jsonl", modifiedAt = 1796370000000L, messageCount = 7, berrySessionId = "berry-existing-2", importState = "complete"),
+            PiLocalSessionSummary(id = "pi-3", title = "Notes sync cleanup", lastUserMessage = null, cwd = "/data/github/notes", file = "/tmp/pi-3.jsonl", modifiedAt = 1796360000000L, berrySessionId = "berry-existing-3", importState = "diverged"),
         )
         return PiImportUiState(open = true, sessions = sessions, dialogSelection = setOf("pi-1"), directoryFilter = PiImportLogic.ALL_DIRECTORIES)
     }
 
     private fun codexDialog(): CodexImportUiState {
         val sessions = listOf(
-            CodexLocalSessionSummary(id = "codex-1", title = "Refactor auth middleware", lastUserMessage = "Split JWT verification into a separate module and add tests.", cwd = "/data/github/hapi", file = "/tmp/codex-1.jsonl", modifiedAt = 1796380000000L, originator = "codex_cli_rs", cliVersion = "0.42.0", source = "cli", threadSource = "user", forkedFromId = null),
-            CodexLocalSessionSummary(id = "codex-2", title = "Fix SSE reconnect timeout", lastUserMessage = "Check idleTimeout on Bun.serve and compare with client heartbeat.", cwd = "/data/github/hapi", file = "/tmp/codex-2.jsonl", modifiedAt = 1796370000000L, originator = "codex_cli_rs", cliVersion = "0.42.0", source = "cli", threadSource = "user", forkedFromId = "codex-1"),
+            CodexLocalSessionSummary(id = "codex-1", title = "Refactor auth middleware", lastUserMessage = "Split JWT verification into a separate module and add tests.", cwd = "/data/github/berry", file = "/tmp/codex-1.jsonl", modifiedAt = 1796380000000L, originator = "codex_cli_rs", cliVersion = "0.42.0", source = "cli", threadSource = "user", forkedFromId = null),
+            CodexLocalSessionSummary(id = "codex-2", title = "Fix SSE reconnect timeout", lastUserMessage = "Check idleTimeout on Bun.serve and compare with client heartbeat.", cwd = "/data/github/berry", file = "/tmp/codex-2.jsonl", modifiedAt = 1796370000000L, originator = "codex_cli_rs", cliVersion = "0.42.0", source = "cli", threadSource = "user", forkedFromId = "codex-1"),
             CodexLocalSessionSummary(id = "codex-3", title = "Notes sync cleanup", lastUserMessage = null, cwd = "/data/github/notes", file = "/tmp/codex-3.jsonl", modifiedAt = 1796360000000L, originator = "Codex Desktop", cliVersion = null, source = "vscode", threadSource = "user", forkedFromId = null),
         )
         return CodexImportUiState(

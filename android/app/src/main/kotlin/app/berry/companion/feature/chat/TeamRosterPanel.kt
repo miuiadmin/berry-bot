@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.berry.companion.R
 import app.berry.companion.ui.components.BerrySquareCheckGlyph
 import app.berry.companion.ui.components.BerrySquareGlyph
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.chat.TeamMemberDot
 import app.berry.protocol.chat.TeamRosterModel
 import app.berry.protocol.chat.TeamTaskMark
@@ -74,7 +74,7 @@ internal fun TeamRosterPanel(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.hapi.divider),
+        border = BorderStroke(1.dp, MaterialTheme.berry.divider),
     ) {
         Column {
             Row(
@@ -92,7 +92,7 @@ internal fun TeamRosterPanel(
                 Text(
                     text = rosterCountsLine(roster),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = 8.dp),
@@ -100,12 +100,12 @@ internal fun TeamRosterPanel(
                 Text(
                     text = "▼",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.rotate(if (expanded) 180f else 0f),
                 )
             }
             if (expanded) {
-                HorizontalDivider(color = MaterialTheme.hapi.divider)
+                HorizontalDivider(color = MaterialTheme.berry.divider)
                 RosterBody(roster = roster)
             }
         }
@@ -149,7 +149,7 @@ private fun RosterBody(roster: TeamRosterModel) {
             Text(
                 text = description,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
         if (roster.members.isNotEmpty()) {
@@ -196,7 +196,7 @@ private fun RosterSection(title: String, content: @Composable () -> Unit) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         Column(modifier = Modifier.padding(top = 4.dp)) {
             content()
@@ -210,7 +210,7 @@ private fun MemberChip(name: String, agentType: String?, dot: TeamMemberDot) {
     val dotColor = when (dot) {
         TeamMemberDot.ACTIVE -> ActiveMemberTone
         TeamMemberDot.SHUTDOWN -> MaterialTheme.colorScheme.error
-        TeamMemberDot.NEUTRAL -> MaterialTheme.hapi.hint
+        TeamMemberDot.NEUTRAL -> MaterialTheme.berry.hint
     }
     Surface(
         shape = RoundedCornerShape(50),
@@ -235,7 +235,7 @@ private fun MemberChip(name: String, agentType: String?, dot: TeamMemberDot) {
                 Text(
                     text = "($type)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             }
         }
@@ -247,9 +247,9 @@ private fun MemberChip(name: String, agentType: String?, dot: TeamMemberDot) {
 private fun TaskRow(title: String, owner: String?, mark: TeamTaskMark) {
     val tone = when (mark) {
         TeamTaskMark.COMPLETED -> CompletedTaskTone
-        TeamTaskMark.IN_PROGRESS -> MaterialTheme.hapi.link
+        TeamTaskMark.IN_PROGRESS -> MaterialTheme.berry.link
         TeamTaskMark.BLOCKED -> MaterialTheme.colorScheme.error
-        TeamTaskMark.PENDING -> MaterialTheme.hapi.hint
+        TeamTaskMark.PENDING -> MaterialTheme.berry.hint
     }
     // Status mark follows the batch-11 glyph ruling: OEM emoji fonts
     // colorize ☑/☐ and ▶/⚠ read as emoji glyphs, so the mark renders as
@@ -269,7 +269,7 @@ private fun TaskRow(title: String, owner: String?, mark: TeamTaskMark) {
         val text = buildAnnotatedString {
             append(title)
             owner?.let {
-                withStyle(SpanStyle(color = MaterialTheme.hapi.hint)) {
+                withStyle(SpanStyle(color = MaterialTheme.berry.hint)) {
                     append(" [$it]")
                 }
             }
@@ -297,6 +297,6 @@ private fun MessageRow(from: String, to: String, summary: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
     )
 }

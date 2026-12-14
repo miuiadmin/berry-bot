@@ -50,7 +50,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.berry.companion.CrashLogStore
 import app.berry.companion.R
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -306,7 +306,7 @@ internal fun KaTeXMathBlock(
     }
 
     if (degradedToSource) {
-        val colors = MaterialTheme.hapi
+        val colors = MaterialTheme.berry
         Column(
             modifier = modifier
                 .fillMaxWidth()

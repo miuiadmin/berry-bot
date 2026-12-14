@@ -49,7 +49,7 @@ class NewSessionPrefsTest {
         val file = storeFile("launch")
         val data = NewSessionPrefsData(
             lastMachineId = "m1",
-            recentPaths = mapOf("m1" to listOf("/data/github/hapi")),
+            recentPaths = mapOf("m1" to listOf("/data/github/berry")),
             launchSettings = sampleLaunchSettings(),
         )
 
@@ -80,11 +80,11 @@ class NewSessionPrefsTest {
             // The pre-launch-prefs shape: no `launchSettings` field at all.
             dataStore.edit {
                 it[DataStoreNewSessionPrefs.PREFS_KEY] =
-                    """{"lastMachineId":"m1","recentPaths":{"m1":["/data/github/hapi"]}}"""
+                    """{"lastMachineId":"m1","recentPaths":{"m1":["/data/github/berry"]}}"""
             }
             val prefs = DataStoreNewSessionPrefs(dataStore)
             assertEquals("m1", prefs.readPrefs().lastMachineId)
-            assertEquals(mapOf("m1" to listOf("/data/github/hapi")), prefs.readPrefs().recentPaths)
+            assertEquals(mapOf("m1" to listOf("/data/github/berry")), prefs.readPrefs().recentPaths)
             assertEquals(emptyMap(), prefs.readPrefs().launchSettings)
         } finally {
             scope.coroutineContext[Job]?.cancelAndJoin()

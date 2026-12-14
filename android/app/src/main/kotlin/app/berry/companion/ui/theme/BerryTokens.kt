@@ -5,7 +5,7 @@
 // `bun run gen:tokens`, which also appends the palette colors of the installed
 // Tailwind. Two suites go red when this file drifts from the web:
 // web `src/hooks/designTokens.test.ts`, and `BerryTokensParityTest`, which checks
-// every value below against shared/tokens/hapi-tokens.json. Where the web
+// every value below against shared/tokens/berry-tokens.json. Where the web
 // uses each palette color is in the comment above it.
 //
 // Each property is the CSS custom property without its --app- prefix, in camel

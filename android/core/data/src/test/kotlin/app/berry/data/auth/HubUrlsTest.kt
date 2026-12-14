@@ -38,7 +38,7 @@ class HubUrlsTest {
         assertNull(HubUrls.normalize("http://hub.example"))
         assertNull(HubUrls.normalize("http://192.168.1.10:3006"))
         assertNull(HubUrls.normalize("ftp://hub.example"))
-        assertNull(HubUrls.normalize("hapicompanion://bind?hub=x"))
+        assertNull(HubUrls.normalize("berrybot://bind?hub=x"))
         assertNull(HubUrls.normalize("not a url"))
         assertNull(HubUrls.normalize("hub.example"))
         assertNull(HubUrls.normalize(""))

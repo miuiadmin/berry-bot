@@ -142,7 +142,7 @@ object BerryTypography {
     /**
      * The Material type scale the whole app renders with. `bodyLarge` keeps
      * Material's 16/24, which is the web's `text-base`; reading text is [body]
-     * through [LocalHapiTypeStyles], not this slot. [caption] drives
+     * through [LocalBerryTypeStyles], not this slot. [caption] drives
      * `bodySmall`. Body slots drop Material's 0.25–0.5sp tracking, which reads
      * loose next to CJK and system UI text; title and label slots keep their
      * platform defaults.

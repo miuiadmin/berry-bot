@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Replays two local, sideload-only candidate APKs. Replaces the existing preview
-# on SERIAL, not the regular HAPI app. Use a separate output directory per run.
-# HAPI_BENCH_CLEAN_EMULATOR=1 deletes only the preview data between arms,
+# on SERIAL, not the regular Berry Bot app. Use a separate output directory per run.
+# BERRY_BENCH_CLEAN_EMULATOR=1 deletes only the preview data between arms,
 # on a confirmed emulator; use it when the version codes differ.
 set -euo pipefail
 
@@ -18,21 +18,21 @@ pairs=${6:-6}
 control=${7:-previous}
 [[ "$pairs" =~ ^[1-9][0-9]?$ ]] || { printf 'PAIRS must be 1-99\n' >&2; exit 2; }
 [[ "$control" == rc1 || "$control" == rc2 || "$control" == rc3 || "$control" == previous ]] || { printf 'Use rc1, rc2, rc3, or previous as control\n' >&2; exit 2; }
-clean=${HAPI_BENCH_CLEAN_EMULATOR:-0}
-with_link=${HAPI_LIVE_TRANSCRIPT_LINK:-false}
-with_code=${HAPI_LIVE_TRANSCRIPT_CODE:-false}
-[[ "$clean" == 0 || "$clean" == 1 ]] || { printf 'HAPI_BENCH_CLEAN_EMULATOR must be 0 or 1\n' >&2; exit 2; }
-[[ "$with_link" == false || "$with_link" == true ]] || { printf 'HAPI_LIVE_TRANSCRIPT_LINK must be false or true\n' >&2; exit 2; }
-[[ "$with_code" == false || "$with_code" == true ]] || { printf 'HAPI_LIVE_TRANSCRIPT_CODE must be false or true\n' >&2; exit 2; }
+clean=${BERRY_BENCH_CLEAN_EMULATOR:-0}
+with_link=${BERRY_LIVE_TRANSCRIPT_LINK:-false}
+with_code=${BERRY_LIVE_TRANSCRIPT_CODE:-false}
+[[ "$clean" == 0 || "$clean" == 1 ]] || { printf 'BERRY_BENCH_CLEAN_EMULATOR must be 0 or 1\n' >&2; exit 2; }
+[[ "$with_link" == false || "$with_link" == true ]] || { printf 'BERRY_LIVE_TRANSCRIPT_LINK must be false or true\n' >&2; exit 2; }
+[[ "$with_code" == false || "$with_code" == true ]] || { printf 'BERRY_LIVE_TRANSCRIPT_CODE must be false or true\n' >&2; exit 2; }
 
-if [[ -n "${HAPI_AAPT2:-}" ]]; then
-    aapt2=$HAPI_AAPT2
+if [[ -n "${BERRY_AAPT2:-}" ]]; then
+    aapt2=$BERRY_AAPT2
 else
     aapt2=$(python3 - "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" <<'PY'
 import os, sys
 from pathlib import Path
 if not sys.argv[1]:
-    raise SystemExit("Set ANDROID_HOME, ANDROID_SDK_ROOT, or HAPI_AAPT2")
+    raise SystemExit("Set ANDROID_HOME, ANDROID_SDK_ROOT, or BERRY_AAPT2")
 root = Path(sys.argv[1]) / "build-tools"
 tools = [p for p in root.glob("*/aapt2") if os.access(p, os.X_OK)]
 if not tools:
@@ -42,7 +42,7 @@ PY
 )
 fi
 
-package=run.hapi.companion.candidate
+package=com.berry.bot.candidate
 verify_package() {
     local apk=$1 expected=$2 actual
     actual=$("$aapt2" dump badging "$apk" | awk -F"'" '/^package: name=/{print $2}')
@@ -56,7 +56,7 @@ verify_package "$current_apk" "$package"
 verify_package "$test_apk" "$package.test"
 version_code() { "$aapt2" dump badging "$1" | awk -F"'" '/^package: name=/{print $4}'; }
 if [[ "$clean" == 0 && "$(version_code "$control_apk")" != "$(version_code "$current_apk")" ]]; then
-    printf 'Different version codes require a disposable emulator and HAPI_BENCH_CLEAN_EMULATOR=1\n' >&2
+    printf 'Different version codes require a disposable emulator and BERRY_BENCH_CLEAN_EMULATOR=1\n' >&2
     exit 2
 fi
 if [[ "$clean" == 1 ]]; then
@@ -98,9 +98,9 @@ run_arm() {
     if [[ "$clean" == 1 ]]; then adb -s "$serial" install -r -t "$test_apk" >"$out/$name-test-install.txt"; fi
     adb -s "$serial" shell am force-stop "$package"
     adb -s "$serial" shell am instrument -w \
-        -e class app.hapi.companion.feature.chat.LiveTranscriptFrameProfileTest \
-        -e hapiLiveTranscriptProfile true -e hapiLiveTranscriptLink "$with_link" \
-        -e hapiLiveTranscriptCode "$with_code" -e hapiProfileArm "$arm" \
+        -e class app.berry.companion.feature.chat.LiveTranscriptFrameProfileTest \
+        -e berryLiveTranscriptProfile true -e berryLiveTranscriptLink "$with_link" \
+        -e berryLiveTranscriptCode "$with_code" -e berryProfileArm "$arm" \
         "$package.test/androidx.test.runner.AndroidJUnitRunner" >"$out/$name-instrumentation.txt"
     awk '/^OK \(1 test\)/{ok=1} END{exit !ok}' "$out/$name-instrumentation.txt" || {
         printf 'Instrumentation did not pass; inspect %s\n' "$out/$name-instrumentation.txt" >&2

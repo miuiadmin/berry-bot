@@ -97,7 +97,7 @@ class FlavorModelOptionsTest {
     // ------------------------------------------------------------------ dsh --
     @Test
     fun `dsh options with no catalog to list keep a selection no row has as a row after Default, named by its model`() {
-        val remembered = """["hapi-cccccccc","made-up-gone"]"""
+        val remembered = """["berry-cccccccc","made-up-gone"]"""
         // The machine's list could not be read: Default, then the remembered pair.
         assertEquals(
             listOf(OptionItem("auto", "Default"), OptionItem(remembered, "made-up-gone")),

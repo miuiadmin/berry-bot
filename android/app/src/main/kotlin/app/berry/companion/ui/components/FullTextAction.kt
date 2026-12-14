@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -94,7 +94,7 @@ internal fun rememberFullTextCopyOnClick(
                         val chunks = exportChunks?.invoke() ?: sequenceOf(readSource() ?: return@withContext null)
                         val directory = File(context.cacheDir, "text-exports").apply { mkdirs() }
                         directory.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }?.forEach { it.delete() }
-                        val file = File.createTempFile("hapi-", ".txt", directory)
+                        val file = File.createTempFile("berry-", ".txt", directory)
                         writeUtf8TextExport(file, chunks) { coroutineContext.ensureActive() }
                     } ?: return@launch
                     val uri = FileProvider.getUriForFile(context, context.packageName + ".attachments", file)
@@ -133,7 +133,7 @@ internal fun rememberFullTextCopyOnClick(
 @Composable
 internal fun FullTextCopyIcon(state: FullTextCopyState, size: Dp, contentDescription: String? = state.label) {
     val iconModifier = Modifier.size(size)
-    val tint = if (state.copied && !state.export) BerryPalette.green500 else MaterialTheme.hapi.textSecondary
+    val tint = if (state.copied && !state.export) BerryPalette.green500 else MaterialTheme.berry.textSecondary
     when {
         state.export -> Icon(BerryIcons.Share, contentDescription, iconModifier, tint = tint)
         state.copied -> Icon(BerryIcons.Check, contentDescription, iconModifier, tint = tint)

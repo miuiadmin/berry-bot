@@ -23,7 +23,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The files page's lists across a remount — the wide workspace's third column
  * swaps the browser for a file viewer and back, which rebuilds every
- * `rememberLazyListState` — and the web's `hapi-dir-scroll-*` entry on both
+ * `rememberLazyListState` — and the web's `berry-dir-scroll-*` entry on both
  * sides of that swap: a list opens where it was left and records every stop.
  */
 @RunWith(RobolectricTestRunner::class)

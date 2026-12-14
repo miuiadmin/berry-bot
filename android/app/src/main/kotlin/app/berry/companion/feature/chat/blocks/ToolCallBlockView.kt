@@ -53,9 +53,9 @@ import app.berry.companion.feature.settings.ToolCardDisplayMode
 import app.berry.companion.ui.components.rememberSpinnerTurns
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.ChatToolCall
 import app.berry.protocol.chat.ToolCallBlock
@@ -89,13 +89,12 @@ fun ToolCallBlockView(block: ToolCallBlock, basePath: String?, modifier: Modifie
 private fun ActivityToolCard(block: ToolCallBlock, basePath: String?, modifier: Modifier, processSteps: Int?) {
     val tool = block.tool
     val resources = LocalContext.current.resources
-    val presentation = remember(tool.name, tool.input, tool.description, basePath, resources) {
-        app.berry.companion.feature.chat.toolSummaryPresentation(tool, basePath, resources)
-    }
+    val presentation = app.berry.companion.feature.chat.rememberToolSummary(tool, basePath, resources)
+    val semantic = app.berry.companion.feature.chat.LocalToolCatalog.current?.project(tool)
     val inspection = app.berry.companion.feature.chat.LocalChatInspection.current
     val steps = processSteps ?: block.children.size.takeIf { app.berry.companion.feature.chat.opensToolProcess(block) }
     val planProposal = isPlanProposalTool(tool.name)
-    val terminal = isTerminalToolCard(block)
+    val terminal = semantic?.category == "shell" || isTerminalToolCard(block)
     val inlineTerminal = terminal && LocalChatSettings.current.toolCardDisplayMode == ToolCardDisplayMode.DETAILED
     val pendingApproval = tool.permission?.takeIf { it.status == "pending" }
     val interactions = LocalChatInteractions.current
@@ -215,7 +214,7 @@ private fun ActivityToolCard(block: ToolCallBlock, basePath: String?, modifier: 
 internal fun ToolCardSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.hapi.cardSurface,
+        color = MaterialTheme.berry.cardSurface,
         modifier = modifier.fillMaxWidth(),
         content = content,
     )
@@ -233,13 +232,13 @@ private fun ToolCardLink(text: String, onClick: () -> Unit, modifier: Modifier =
             .padding(horizontal = 12.dp),
     ) {
         Text(
-            text, style = BerryTypography.rowSubtitle, color = MaterialTheme.hapi.textSecondary,
+            text, style = BerryTypography.rowSubtitle, color = MaterialTheme.berry.textSecondary,
             modifier = Modifier.weight(1f),
         )
         // web `DetailsIcon`: a 16px chevron.
         Icon(
             BerryIcons.ToolDetails, contentDescription = null,
-            tint = MaterialTheme.hapi.textSecondary, modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.berry.textSecondary, modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -304,7 +303,7 @@ internal fun ToolSummaryLayout(
 ) {
     val stacked = LocalDensity.current.fontScale >= 1.5f
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     // What TalkBack says of the header's button (P6f): a card that folds says
     // whether it is open; one that opens the inspector says so.
     val headerState = stringResource(
@@ -389,7 +388,7 @@ private fun SummaryTrailing(
         Icon(
             imageVector = if (expanded == true) BerryIcons.ChevronDown else BerryIcons.ToolDetails,
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -410,7 +409,7 @@ internal fun ToolStatusIndicator(state: String) {
         ToolState.RUNNING -> Icon(
             imageVector = BerryIcons.ToolStatusRunning,
             contentDescription = stringResource(R.string.chat_tool_status_running),
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(12.dp).rotate(turn),
         )
         ToolState.PENDING -> Icon(
@@ -485,10 +484,8 @@ private fun SubagentTracePeek(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         peek.visible.forEach { child ->
-            val label = remember(child.tool.name, child.tool.input, child.tool.description, basePath, resources) {
-                val presentation = app.berry.companion.feature.chat.toolSummaryPresentation(child.tool, basePath, resources)
-                taskChildLabel(presentation.title, presentation.subtitle)
-            }
+            val presentation = app.berry.companion.feature.chat.rememberToolSummary(child.tool, basePath, resources)
+            val label = taskChildLabel(presentation.title, presentation.subtitle)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -503,7 +500,7 @@ private fun SubagentTracePeek(
                 Text(
                     text = label,
                     style = BerryTypography.code.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp),
@@ -514,7 +511,7 @@ private fun SubagentTracePeek(
             Text(
                 text = stringResource(R.string.chat_task_more_tools, peek.remaining),
                 style = BerryTypography.caption.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(start = 24.dp).testTag("tool-subagent-peek-more"),
             )
         }
@@ -550,7 +547,7 @@ private fun PermissionStateFooter(permission: ToolPermission, tool: ChatToolCall
         else -> return
     }
     Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
-        Text(text = summary, style = BerryTypography.wholeLines(BerryTypography.caption), color = MaterialTheme.hapi.hint)
+        Text(text = summary, style = BerryTypography.wholeLines(BerryTypography.caption), color = MaterialTheme.berry.hint)
     }
 }
 

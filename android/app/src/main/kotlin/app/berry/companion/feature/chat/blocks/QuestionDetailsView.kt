@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
 import app.berry.companion.ui.markdown.Markdown
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 /** Static answer cards; no selection or submit callbacks, and no draft/prefill state. */
 @Composable
@@ -31,9 +31,9 @@ internal fun QuestionDetailsView(questions: List<QuestionDetail>) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         questions.forEachIndexed { index, question ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                question.header?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint) }
+                question.header?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint) }
                 if (question.question.isNotEmpty()) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.hapi.blockquoteBackground) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.berry.blockquoteBackground) {
                         Column(Modifier.fillMaxWidth().padding(10.dp)) { QuestionMarkdown(question.question) }
                     }
                 }
@@ -76,7 +76,7 @@ private fun QuestionAnswerCard(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.hapi.divider),
+        border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.berry.divider),
         modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {
             if (showControl) selected = isSelected
         },
@@ -88,7 +88,7 @@ private fun QuestionAnswerCard(
                 else RadioButton(selected = isSelected, onClick = null, modifier = Modifier.clearAndSetSemantics {})
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                caption?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hapi.hint) }
+                caption?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.berry.hint) }
                 when {
                     markdown -> QuestionMarkdown(text)
                     text.length > TOOL_TEXT_PAGE_SIZE -> ToolTextContent(code = text)

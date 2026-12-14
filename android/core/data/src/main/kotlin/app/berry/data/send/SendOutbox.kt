@@ -99,6 +99,10 @@ data class OutboxedSend(
      * carries. Should that message turn out to have gone out after all, the copy goes.
      */
     val keptFrom: String? = null,
+    /** Set durably before POST /commands. A restart must never downgrade this attempt. */
+    val commandAttempt: Boolean = false,
+    val rejectedCommand: Boolean = false,
+    val owner: String? = null,
 )
 
 /** [OutboxSendInput] as the web writes it (see the class doc). */
@@ -159,6 +163,9 @@ object OutboxedSendSerializer : KSerializer<OutboxedSend> {
             failed = obj["failed"].stringOrNull,
             attemptedAt = obj["attemptedAt"].longOrNull,
             keptFrom = obj["keptFrom"].stringOrNull,
+            commandAttempt = obj["commandAttempt"].boolOrNull == true,
+            rejectedCommand = obj["rejectedCommand"].boolOrNull == true,
+            owner = obj["owner"].stringOrNull,
         )
     }
 
@@ -168,6 +175,9 @@ object OutboxedSendSerializer : KSerializer<OutboxedSend> {
             buildJsonObject {
                 put("input", output.json.encodeToJsonElement(OutboxSendInput.serializer(), value.input))
                 put("failed", value.failed)
+                if (value.commandAttempt) put("commandAttempt", true)
+                if (value.rejectedCommand) put("rejectedCommand", true)
+                value.owner?.let { put("owner", it) }
                 value.attemptedAt?.let { put("attemptedAt", it) }
                 value.keptFrom?.let { put("keptFrom", it) }
             },
@@ -221,9 +231,13 @@ interface SendOutboxStore {
             runCatching {
                 file.parentFile?.mkdirs()
                 val temporary = java.io.File(file.parentFile, file.name + ".tmp")
-                temporary.writeText(BerryJson.encodeToString(ListSerializer(OutboxedSend.serializer()), stripLargePreviews(entries)))
+                val text = BerryJson.encodeToString(ListSerializer(OutboxedSend.serializer()), stripLargePreviews(entries))
+                temporary.outputStream().use { stream ->
+                    stream.write(text.toByteArray(Charsets.UTF_8))
+                    stream.fd.sync()
+                }
                 check(temporary.renameTo(file)) { "Cannot keep the unsent messages" }
-            }
+            }.getOrThrow()
         }
 
         private companion object {
@@ -319,6 +333,7 @@ class SendOutbox(
                 failed = null,
                 attemptedAt = before?.attemptedAt,
                 keptFrom = keptFrom ?: before?.keptFrom,
+                commandAttempt = before?.commandAttempt == true,
             )
             if (before != null) {
                 entries[index] = again
@@ -372,6 +387,46 @@ class SendOutbox(
         }
     }
 
+    /** Only the HTTP owner that saw an explicit non-dispatch answer may change
+     * the route. Persist it before fallback; a failed write leaves the old marker. */
+    suspend fun releaseCommand(sessionId: String, localId: String) {
+        whenLoaded()
+        synchronized(lock) {
+            val index = entries.indexOfFirst { it.input.sessionId == sessionId && it.input.localId == localId }
+            check(index >= 0 && entries[index].commandAttempt) { "Command no longer pending" }
+            persistReplacement(index, entries[index].copy(commandAttempt = false))
+        }
+    }
+
+    /** An immutable failed receipt will reject its key forever. Keep the original
+     * failed row until a deliberate user retry replaces it with a fresh local ID. */
+    fun rejectCommand(expected: OutboxedSend): Boolean = synchronized(lock) {
+        val index = entries.indexOf(expected)
+        if (index < 0 || !expected.commandAttempt) return@synchronized false
+        entries[index] = expected.copy(commandAttempt = false, rejectedCommand = true, failed = expected.failed.orEmpty())
+        changed()
+        writeThrough()
+        true
+    }
+
+    fun retryRejected(expected: OutboxedSend, input: OutboxSendInput): Boolean = synchronized(lock) {
+        val index = entries.indexOf(expected)
+        if (index < 0 || !expected.rejectedCommand || expected.commandAttempt || input.sessionId != expected.input.sessionId ||
+            input.localId.isBlank() || entries.any { it.input.localId == input.localId }) return@synchronized false
+        try {
+            persistReplacement(index, OutboxedSend(input, keptFrom = expected.keptFrom))
+            true
+        } catch (_: Exception) { false }
+    }
+
+    private fun persistReplacement(index: Int, value: OutboxedSend) {
+        val next = entries.toMutableList()
+        next[index] = value
+        store.save(next)
+        entries[index] = value
+        changed()
+    }
+
     /** The copies kept for an edit of the message sent under this local id (web `keptCopiesOf`). */
     fun keptCopiesOf(sessionId: String, localId: String): List<OutboxedSend> = synchronized(lock) {
         entries.filter { it.input.sessionId == sessionId && it.keptFrom == localId }.map { it.copy() }
@@ -389,14 +444,30 @@ class SendOutbox(
      * request goes out, or such a process would take the send for one no request of which had
      * ever left, and post it again without asking the hub first. On disk when this returns.
      */
-    suspend fun markAttempted(sessionId: String, localId: String) {
+    suspend fun markAttempted(sessionId: String, localId: String, command: Boolean = false) {
         whenLoaded()
         synchronized(lock) {
             val index = entries.indexOfFirst { it.input.sessionId == sessionId && it.input.localId == localId }
-            if (index == -1) return
-            entries[index] = entries[index].copy(attemptedAt = now())
+            if (index == -1) {
+                check(!command) { "Send no longer pending" }
+                return
+            }
+            val entry = entries[index]
+            entries[index] = entry.copy(attemptedAt = now(), commandAttempt = command || entry.commandAttempt)
             changed()
-            writeThrough()
+            // A stale on-disk entry with no attempt marker could replay after death.
+            // Fail the send rather than accepting a command without its marker.
+            if (command) {
+                try {
+                    store.save(entries.toList())
+                } catch (error: Exception) {
+                    // The HTTP call has not started. Do not strand this failed local
+                    // write behind a receipt check for a command that never left.
+                    entries[index] = entry
+                    changed()
+                    throw error
+                }
+            } else writeThrough()
         }
     }
 

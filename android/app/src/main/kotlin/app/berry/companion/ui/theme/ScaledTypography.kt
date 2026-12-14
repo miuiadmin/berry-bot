@@ -77,7 +77,7 @@ object BerryTypeScale {
  * `MainActivity` puts this above the theme, so settings pages, the session
  * list, the home and the new-session form follow the Display setting exactly
  * as the chat already did; because the reading tokens
- * ([LocalHapiTypeStyles]) stay at their base sizes, the chat grows by the
+ * ([LocalBerryTypeStyles]) stay at their base sizes, the chat grows by the
  * factor once, not twice. The ambient density is kept when the factor is 1 or
  * nonsense, so the default composition is untouched.
  */
@@ -89,9 +89,9 @@ fun BerryFontScale(factor: Float, content: @Composable () -> Unit) {
 }
 
 /**
- * The reading tokens for the current composition (`LocalHapiExtendedColors`
+ * The reading tokens for the current composition (`LocalBerryExtendedColors`
  * is the same pattern): the base tiers, unscaled — the app's font scale lives
  * in the density ([BerryFontScale]), so a consumer must not apply it again.
  * Default = the stock sizes, so previews and tests render them without setup.
  */
-val LocalHapiTypeStyles = staticCompositionLocalOf { BerryTypeScale.stylesFor(1f) }
+val LocalBerryTypeStyles = staticCompositionLocalOf { BerryTypeScale.stylesFor(1f) }

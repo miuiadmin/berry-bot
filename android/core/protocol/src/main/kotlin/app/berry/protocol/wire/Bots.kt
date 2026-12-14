@@ -15,7 +15,7 @@ const val BOT_PURPOSE_MAX_LENGTH = 500
 const val BOT_ITEM_TITLE_MAX_LENGTH = 200
 const val BOT_ITEM_DETAIL_MAX_LENGTH = 4000
 const val BOT_ITEM_COMMENT_MAX_LENGTH = 4000
-const val BOT_HOME_DEFAULT_ROOT = "~/.hapi/bots"
+const val BOT_HOME_DEFAULT_ROOT = "~/.berry-bot/bots"
 
 val BOT_AGENT_FLAVORS: List<String> = listOf("claude")
 

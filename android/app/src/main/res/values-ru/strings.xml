@@ -286,7 +286,7 @@
     <string name="settings_auto_title_per_turn_desc">По умолчанию выключено. При включении поддерживаемые агенты переписывают заголовок сессии в конце каждого хода пользователя, а не лишь изредка, сохраняя его актуальным при смене фокуса. Сессии, переименованные вручную, блокируются и не переименовываются; повторное включение этого переключателя снимает все блокировки. Применяется к новым/возобновлённым сессиям.</string>
     <string name="settings_section_peer_tools">Инструменты peer-сессий</string>
     <string name="settings_disable_peer_tools">Отключить инструменты peer-сессий</string>
-    <string name="settings_disable_peer_tools_desc">По умолчанию выключено. При включении агенты в новых сессиях больше не видят инструменты list_peers / inspect_peer / ping_peer, а указание в системном приглашении удаляется, что предотвращает загрязнение контекста между сессиями. Терминальная команда hapi ping-peer продолжает работать. Переменная окружения HAPI_DISABLE_PEER_TOOLS на машине имеет приоритет над этим значением.</string>
+    <string name="settings_disable_peer_tools_desc">По умолчанию выключено. При включении агенты в новых сессиях больше не видят инструменты list_peers / inspect_peer / ping_peer, а указание в системном приглашении удаляется, что предотвращает загрязнение контекста между сессиями. Терминальная команда berry-bot ping-peer продолжает работать. Переменная окружения BERRY_DISABLE_PEER_TOOLS на машине имеет приоритет над этим значением.</string>
     <string name="settings_hub_save_failed">Не удалось сохранить: %1$s</string>
 
     <string name="settings_section_insights">Аналитика</string>
@@ -437,7 +437,7 @@
     <string name="settings_models_machines_synced">все машины синхронизированы</string>
     <string name="settings_models_machines_waiting">ожидание %1$s</string>
     <string name="settings_models_broken_migration_title">Список моделей повреждён</string>
-    <string name="settings_models_broken_migration_body">hub не смог удалить ключи, которые старая версия hapi хранила в списке (попытался дважды). Пока это не исправлено вручную, список не читается, не меняется и не используется; в журнале hub сказано, на каком шаге произошёл сбой.</string>
+    <string name="settings_models_broken_migration_body">hub не смог удалить ключи, которые старая версия Berry Bot хранила в списке (попытался дважды). Пока это не исправлено вручную, список не читается, не меняется и не используется; в журнале hub сказано, на каком шаге произошёл сбой.</string>
     <!-- Web `settings.models.broken.unreadable-not-set-aside`: список не той формы, и hub не смог даже отложить его в сторону. Значение без собственной пары по-прежнему падает в общий `settings_models_broken_unreadable_*` ниже. -->
     <string name="settings_models_broken_not_set_aside_title">Список моделей не удалось прочитать и отложить</string>
     <string name="settings_models_broken_not_set_aside_body">Список в настройках hub имеет не ту форму, которую читает эта версия, и hub не смог перенести его в сторону (диск заполнен или недоступен для записи). Ничего не изменено: список остался на месте как был. Освободите место или сделайте диск доступным для записи и перезапустите hub; затем страница попросит подтверждение, и список будет создан заново.</string>
@@ -505,7 +505,7 @@
     <string name="settings_models_agent_status_legacy">Свои настройки</string>
     <string name="settings_models_agent_status_unconfigured">На этой машине не настроено</string>
     <string name="settings_models_agent_status_unsupported">На этой машине недоступно</string>
-    <string name="settings_models_agent_status_old_runner">нужно обновить hapi</string>
+    <string name="settings_models_agent_status_old_runner">нужно обновить Berry Bot</string>
     <string name="settings_models_agent_status_not_collected">Ещё не прочитано</string>
     <string name="settings_models_collect_all">Перечитать все машины</string>
     <string name="settings_models_collecting_all">Чтение…</string>
@@ -852,7 +852,7 @@
     <string name="bots_create_advanced">Дополнительно</string>
     <string name="bots_create_home_dir">Домашняя папка</string>
     <string name="bots_create_home_dir_hint">По умолчанию: %1$s. Начальная ~ раскрывается на машине.</string>
-    <string name="bots_create_home_dir_pending">Введите имя, чтобы увидеть папку по умолчанию (~/.hapi/bots/&lt;name&gt;).</string>
+    <string name="bots_create_home_dir_pending">Введите имя, чтобы увидеть папку по умолчанию (~/.berry-bot/bots/&lt;name&gt;).</string>
     <string name="bots_create_home_dir_no_slug">В имени нет букв или цифр для папки; укажите домашнюю папку выше.</string>
     <string name="bots_create_submit">Создать бота</string>
     <string name="bots_create_creating">Создание…</string>
@@ -1259,6 +1259,8 @@
     <string name="send_blocked_outbox_full_kept">В этой вкладке слишком много неотправленных сообщений. Сначала повторите или удалите часть из них; это сообщение осталось в поле ввода.</string>
     <string name="chat_outbox_history_load_failed">Не удалось загрузить сообщения</string>
     <!-- What a failed row kept for an edit of a stopped send says while the hub has not answered for the original (web `queuedMessages.editAwaitingCancel`). -->
+    <string name="send_receipt_unknown">Отправка не подтверждена</string>
+    <string name="send_receipt_check">Проверить статус</string>
     <string name="send_awaiting_cancel">Не отправлено — можно отправить снова, только когда подтвердится отмена исходного</string>
     <string name="send_action_dismiss_failed">Удалить это сообщение</string>
     <!-- What is said of a send the user stopped while it was still on its wire, and of an edit of one (web `queuedMessages.cancel*`, `queuedMessages.edit*`). -->
@@ -1874,7 +1876,7 @@
     <string name="settings_dictation_provider">Провайдер транскрипции</string>
     <string name="settings_dictation_language">Язык</string>
     <string name="settings_dictation_language_auto">Автоопределение</string>
-    <!-- Cursor reopen gate + migration banner (tiann/hapi#1084, #873; slice C) -->
+    <!-- Cursor reopen gate + migration banner (upstream #1084, #873; slice C) -->
     <string name="sessions_reopen_cursor_missing">Данные чата Cursor больше недоступны на записанной машине.</string>
     <string name="sessions_reopen_cursor_checking">Проверка доступности данных чата Cursor на записанной машине.</string>
     <string name="sessions_reopen_cursor_unverified">Не удалось проверить данные чата Cursor (раннер может быть устаревшим). Повторное открытие всё ещё доступно — обновите CLI на той машине, если оно не сработает.</string>
@@ -2365,7 +2367,7 @@
     <!-- The hub's switches on the General page (batch 53; web `settings.general.githubPrAwareness*`, `.inputTranslation*`, `.peerTools*`, `.developerMode*`, `.sessionSummary.description`, `.sessionTitles.description`). -->
     <string name="settings_github_pr_awareness">Интеграция с пул-реквестами GitHub</string>
     <string name="settings_github_pr_awareness_desc">Показывает метки PR и позволяет привязывать пул-реквесты GitHub к сессиям. По умолчанию отключено.</string>
-    <string name="settings_github_pr_awareness_env_pinned">Задано переменной HAPI_GITHUB_PR_AWARENESS</string>
+    <string name="settings_github_pr_awareness_env_pinned">Задано переменной BERRY_GITHUB_PR_AWARENESS</string>
     <string name="settings_section_input_translation">Перевод ввода</string>
     <string name="settings_translate_input_by_default">По умолчанию переводить мои сообщения на английский</string>
     <string name="settings_translate_input_by_default_desc">Действует во всех сессиях, где вы не задали это вручную. Для отдельной сессии используйте кнопку EN над полем ввода или меню ⋮.</string>
@@ -2376,13 +2378,13 @@
     <string name="settings_developer_mode_description">Диагностика производительности и устранение неполадок по вашему выбору. Пока режим выключен, данные не собираются.</string>
     <string name="settings_telemetry">Отправлять диагностическую телеметрию</string>
     <string name="settings_telemetry_desc">По умолчанию выключено. При включении это устройство и хаб регистрируют показатели производительности (задержки API, P95/P99), ошибки и метаданные переходов между сессиями и отправляют их на ваш хаб для анализа. Текст сообщений и заголовки не собираются; учётные данные удаляются перед отправкой. Уровни: 1 — метаданные, 2 — подробные данные, 3 — отладка (отключается через 24 ч).</string>
-    <string name="settings_telemetry_env_pinned">Уровень задан переменной окружения HAPI_TELEMETRY_LEVEL на хабе.</string>
+    <string name="settings_telemetry_env_pinned">Уровень задан переменной окружения BERRY_TELEMETRY_LEVEL на хабе.</string>
     <string name="settings_summaries_description">Выберите, будут ли поддерживаемые агенты формировать сводки статуса и отображаться ли они в чате.</string>
     <string name="settings_titles_description">Управляйте тем, как агенты задают заголовки сессий.</string>
 
     <!-- The agents block of the General page: the hub's spawn defaults (batch 54; web `settings.general.agents.*`, `settings.general.peerSpawn.*`). -->
     <string name="settings_section_agents">Агенты</string>
-    <string name="settings_agents_description">Настройки по умолчанию на хабе для новых сессий, в том числе запущенных через MCP spawn_peer или hapi spawn-peer.</string>
+    <string name="settings_agents_description">Настройки по умолчанию на хабе для новых сессий, в том числе запущенных через MCP spawn_peer или berry-bot spawn-peer.</string>
     <string name="settings_spawn_agent">Агент по умолчанию</string>
     <string name="settings_spawn_permission_mode">Режим разрешений по умолчанию</string>
     <string name="settings_spawn_model">Модель по умолчанию</string>
@@ -2392,7 +2394,7 @@
     <string name="model_catalog_reason_unreachable">Эта машина не может подключиться</string>
     <string name="model_catalog_reason_unavailable">Эта машина не может это использовать</string>
     <string name="model_catalog_reason_machine_offline">Та машина не в сети</string>
-    <string name="model_catalog_reason_machine_old_runner">На той машине нужно обновить hapi</string>
+    <string name="model_catalog_reason_machine_old_runner">На той машине нужно обновить Berry Bot</string>
     <string name="model_catalog_reason_started_before_catalog">Этот сеанс был начат до того, как появился список моделей. Переоткройте его один раз, чтобы переключиться на модель другого шлюза.</string>
     <string name="model_catalog_reason_started_locally">Этот сеанс был возобновлён из терминала. Переоткройте его один раз, чтобы переключиться на модель другого шлюза.</string>
     <string name="model_catalog_reason_model_missing">В прошлый раз шлюз не указал эту модель</string>

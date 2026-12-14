@@ -48,7 +48,7 @@ import app.berry.companion.feature.chat.permissions.parseRequestUserInputQuestio
 import app.berry.companion.feature.sessions.words
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.ChatToolCall
 import app.berry.protocol.chat.ToolPermission
@@ -231,7 +231,7 @@ internal fun AsyncQuestionsPanel(
                 Text(
                     text = stringResource(R.string.chat_async_questions_hint),
                     style = BerryTypography.wholeLines(MaterialTheme.typography.bodySmall),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.testTag("async-questions-hint"),
                 )
                 for (question in questions) {

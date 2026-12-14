@@ -20,7 +20,7 @@ class ChatHeaderMetadataTest {
             listOf(
                 item(HeaderSecondary.Kind.WORKTREE, "fix/insets"),
                 item(HeaderSecondary.Kind.MACHINE, "Beef box"),
-                item(HeaderSecondary.Kind.PROJECT, "github/hapi"),
+                item(HeaderSecondary.Kind.PROJECT, "github/berry"),
             ),
         )
         assertEquals(HeaderSecondary.Kind.PROJECT, picked?.kind)
@@ -114,7 +114,7 @@ class ChatHeaderMetadataTest {
         // first — dsh stores its own (route, model) pair, a Claude session sits on
         // a catalog value (`src_…:model`) until its process claims it — and only
         // then looked up for a friendly label. The encoding itself is never shown.
-        assertEquals("made-up-model", sessionModelLabel("""["hapi-0a1b2c3d","made-up-model"]"""))
+        assertEquals("made-up-model", sessionModelLabel("""["berry-0a1b2c3d","made-up-model"]"""))
         assertEquals("made-up-model", sessionModelLabel("""["deepseek-official","made-up-model"]"""))
         assertEquals("made-up-model", sessionModelLabel("src_0a1b2c3d:made-up-model"))
         // A known alias behind the prefix gets its label, as a bare alias does.

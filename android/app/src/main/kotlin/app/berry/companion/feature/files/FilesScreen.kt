@@ -121,7 +121,7 @@ import app.berry.companion.ui.components.BerryMenuAnchor
 import app.berry.companion.ui.components.BerryPageHeader
 import app.berry.companion.ui.components.BerryPageTitleSize
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.SortGlyph
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.components.shape
@@ -168,7 +168,7 @@ fun FilesScreen(
     onAddFileToComposer: ((path: String) -> Unit)? = null,
     /** The hub this session lives on: the scroll memory's key is hub + session + tab (null keeps no places). */
     hubUrl: String? = null,
-    /** Web `hapi-dir-scroll-<sessionId>:<tab>` twin: where each of the three lists was left. */
+    /** Web `berry-dir-scroll-<sessionId>:<tab>` twin: where each of the three lists was left. */
     scrollMemory: FilesListScrollMemory = FilesListScrollMemory.shared,
     /**
      * Web `filesPanel?.inPanel` (`files.tsx:538-552`): this page is the wide workspace's third
@@ -205,7 +205,7 @@ fun FilesScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Said into the app's toasts, as the web's download failure is (web `DirectoryTree`'s `addToast`).
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     val downloadFailedTitle = stringResource(R.string.files_download_failed)
     val downloadFailedDefault = stringResource(R.string.files_download_failed_default)
     val downloadPicker = rememberLauncherForActivityResult(CreateDocumentNamed()) { uri ->
@@ -285,7 +285,7 @@ internal fun FilesPage(
     onDownload: (path: String, fileName: String) -> Unit,
     onAddFileToComposer: ((path: String) -> Unit)?,
     modifier: Modifier = Modifier,
-    /** Where each list was left (web `hapi-dir-scroll-<sessionId>:<tab>`); null keeps no places. */
+    /** Where each list was left (web `berry-dir-scroll-<sessionId>:<tab>`); null keeps no places. */
     scrollKeys: FilesListScrollKeys? = null,
     /** Web `filesPanel?.inPanel`: draw the third column's own 40dp head instead of a header. */
     inPanel: Boolean = false,

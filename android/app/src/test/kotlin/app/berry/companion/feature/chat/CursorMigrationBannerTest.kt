@@ -6,7 +6,7 @@ import kotlin.test.assertNull
 
 /**
  * CursorMigrationBanner state machine (port of
- * `web/src/components/CursorMigrationBanner.tsx` predicates; tiann/hapi#873):
+ * `web/src/components/CursorMigrationBanner.tsx` predicates; upstream #873):
  * metadata-only source, `in_progress` → spinner, `ambiguous` → manual
  * review, everything else (absent, cleared, unknown future value) → no
  * banner.

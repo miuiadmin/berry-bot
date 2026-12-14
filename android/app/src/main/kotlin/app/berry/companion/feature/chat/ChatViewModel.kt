@@ -97,6 +97,8 @@ import app.berry.data.send.AbortedSendWord
 import app.berry.data.send.KeptSend
 import app.berry.data.send.OutboxSendInput
 import app.berry.data.send.OutboxedSend
+import app.berry.data.send.RecoveredCommand
+import app.berry.data.send.resolveOutboxedCommand
 import app.berry.data.send.SendOutbox
 import app.berry.data.sse.SyncTargets
 import app.berry.data.store.LastSeenStore
@@ -202,6 +204,8 @@ import app.berry.protocol.wire.KimiModelSummary
 import app.berry.protocol.wire.LastModelError
 import app.berry.protocol.wire.ModelErrorBridgeFailure
 import app.berry.protocol.wire.Session
+import app.berry.data.store.agentProfileHints
+import app.berry.data.store.matchingCapabilities
 import app.berry.protocol.wire.isModelErrorBridgeSettling
 import app.berry.protocol.wire.modelErrorShown
 import app.berry.protocol.wire.shouldKeepPendingBridge
@@ -1680,6 +1684,11 @@ class ChatViewModel internal constructor(
     private val mutableAgentQuota = MutableStateFlow<List<AgentQuotaBucket>?>(null)
     val agentQuotaBuckets: StateFlow<List<AgentQuotaBucket>?> get() = mutableAgentQuota
 
+    // Share one advisory read between the configuration sheet and queued rows.
+    private val profileHints = sessionStore.sessionDetail(sessionId)
+        .agentProfileHints(sessionId, api.agentDirectoryGrant ?: flowOf(false)) { flavor -> api.getAgentProfile(sessionId, flavor) }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
     private val localFeatures = MutableStateFlow<FeaturesResponse?>(null)
     /** Hub `/api/features` (`githubPrAwareness`, `prChipDisplay`) for Link PR + overflow menu. */
     val hubFeatures: StateFlow<FeaturesResponse?> = sharedFeatures ?: localFeatures.asStateFlow()
@@ -1840,6 +1849,9 @@ class ChatViewModel internal constructor(
         }
     }
 
+    private var receiptObserver: Job? = null
+    private val receiptSignals = Channel<Unit>(Channel.CONFLATED)
+    private val receiptLock = Mutex()
     private var sseJob: Job? = null
     private var initJob: Job? = null
     private var olderJob: Job? = null
@@ -1978,7 +1990,7 @@ class ChatViewModel internal constructor(
     }.stateIn(scope, SharingStarted.Eagerly, CursorReopenGate(disabledReason = null, probeUnverified = false))
 
     /**
-     * Cursor migration banner state (tiann/hapi#873) — rides the session
+     * Cursor migration banner state (upstream #873) — rides the session
      * metadata via SSE `session-updated`, so this reacts within one patch of
      * the hub flipping/clearing `cursorMigrationState`. Dedicated flow (not
      * the throttled pipeline): like the web banner it must appear promptly,
@@ -3397,8 +3409,16 @@ class ChatViewModel internal constructor(
         combine(configOpPending, switchRemoteProgress, mutableCanEditCatalog) { pending, progress, canEdit ->
             ConfigSideState(pending, progress, canEdit)
         },
-    ) { detail, summary, catalogs, side ->
-        buildConfigUi(detail, summary, catalogs, switchRemote = side.progress, canEditCatalog = side.canEditCatalog)
+        profileHints,
+    ) { detail, summary, catalogs, side, hints ->
+        val local = buildConfigUi(detail, summary, catalogs, switchRemote = side.progress, canEditCatalog = side.canEditCatalog)
+        val caps = hints.matchingCapabilities(detail)
+        if (caps == null) local else local.copy(
+            permissionModes = local.permissionModes.filter { mode -> caps.permissionModes?.contains(mode.wireId) != false },
+            modelChangeEnabled = local.modelChangeEnabled && caps.modelChange,
+            effortOptions = local.effortOptions.takeIf { caps.effort || caps.reasoningEffort },
+            variantOptions = local.variantOptions.takeIf { caps.modelChange },
+        )
     }.stateIn(scope, SharingStarted.Eagerly, buildConfigUi(null, null, ConfigCatalogs()))
 
     private data class ConfigSideState(val pending: Boolean, val progress: SwitchRemoteProgress, val canEditCatalog: Boolean)
@@ -4247,7 +4267,25 @@ class ChatViewModel internal constructor(
             // `recoverSends`): failed ones come back as their failed rows, on-their-way ones
             // are sent again in their order — the hub asked first about those whose request
             // had already left a process.
-            launch(workerContext) { recoverOutboxedSends(store) }
+            val coldRecovery = launch(workerContext) { recoverOutboxedSends(store) }
+            receiptObserver?.cancel()
+            receiptObserver = if (sendOutbox == null) null else scope.launch(workerContext) {
+                coldRecovery.join()
+                var initial = true
+                lifecycleForeground.collectLatest { active ->
+                    val resumed = !initial
+                    initial = false
+                    if (!active) return@collectLatest
+                    if (resumed) receiptSignals.trySend(Unit)
+                    while (isActive) {
+                        receiptSignals.receive()
+                        // Foreground and SSE reconnect often describe the same outage.
+                        delay(300)
+                        receiptSignals.tryReceive()
+                        checkPendingReceipts(store)
+                    }
+                }
+            }
             historyObserver?.cancel()
             historyObserver = uiScope.launch {
                 store.state.collect { window ->
@@ -4305,7 +4343,10 @@ class ChatViewModel internal constructor(
                         } else {
                             router.route(subscriptionKey, event)
                         }
-                        if (event is EngineEvent.Handshake) hadHandshake = true
+                        if (event is EngineEvent.Handshake) {
+                            if (hadHandshake) receiptSignals.trySend(Unit)
+                            hadHandshake = true
+                        }
                     }
             }
 
@@ -4480,6 +4521,8 @@ class ChatViewModel internal constructor(
         reasoningOptionsJob?.cancel()
         reasoningOptionsJob = null
         reasoningOptionsFlavor = null
+        receiptObserver?.cancel()
+        receiptObserver = null
         sseJob?.cancel()
         sseJob = null
         initJob?.cancel()
@@ -5809,6 +5852,12 @@ class ChatViewModel internal constructor(
      * the same localId, behind what is on its hands (web `retryMessage`).
      */
     fun retryFailedMessage(localId: String) {
+        // A legacy retry after capability withdrawal would lose the original command key.
+        // Even a tap before the first Flow emission may only query an attempted command.
+        if (sendOutbox?.list(sessionId)?.any { it.commandAttempt && it.input.localId == localId } == true) {
+            receiptSignals.trySend(Unit)
+            return
+        }
         // A send to a session that is not live is refused while one is on its hands; a live one queues.
         if (composerLocked()) return
         // A copy kept for an edit, with the original's fate still unknown from the hub: not yet —
@@ -5821,6 +5870,8 @@ class ChatViewModel internal constructor(
             val row = store.state.value.messages
                 .firstOrNull { it.localId == localId && it.status == MessageStatus.Failed }
                 ?: return@launch
+            val original = sendOutbox?.list(sessionId)?.firstOrNull { it.input.localId == localId }
+            if (original?.commandAttempt == true) return@launch
             val payload = sendPayloadOf(row) ?: return@launch
             // What the row's files lost on their way to this page is fetched
             // back before the retry leaves (web `hydrateRetry`) — before the
@@ -5830,14 +5881,21 @@ class ChatViewModel internal constructor(
             // Its entry takes its place at the end of the line, behind what was typed since
             // (web `putSendBehindTheLine`): that is where the wire posts it, and where a
             // process that comes after a restart finds it.
-            sendOutbox?.putBehindTheLine(sessionId, localId)
+            val retryId = if (original?.rejectedCommand == true) {
+                val freshId = localIdGenerator()
+                val input = original.input.copy(localId = freshId, createdAt = now(), deliveryMode = "queue", attachments = attachments)
+                if (sendOutbox?.retryRejected(original, input) != true) return@launch
+                store.removeMessage(localId)
+                freshId
+            } else localId
+            sendOutbox?.putBehindTheLine(sessionId, retryId)
             dispatchSend(
                 store,
                 SendAttempt(
-                    localId = localId,
+                    localId = retryId,
                     request = SendMessageRequest(
                         text = payload.text,
-                        localId = localId,
+                        localId = retryId,
                         // A retry cannot prove the original turn is still live —
                         // steer degrades to queue (web `getRetryDeliveryMode`).
                         deliveryMode = "queue",
@@ -5853,6 +5911,12 @@ class ChatViewModel internal constructor(
             )
         }
     }
+
+    val pendingReceipts: StateFlow<Set<String>> = sendOutbox?.let { box ->
+        box.version.map {
+            box.list(sessionId).filter { it.commandAttempt && it.failed != null }.mapTo(mutableSetOf()) { it.input.localId }
+        }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+    } ?: MutableStateFlow(emptySet())
 
     private val sendFailuresState = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -6387,8 +6451,18 @@ class ChatViewModel internal constructor(
         // a process dying between the two would leave the send looking like no request of it
         // had ever left, and the recovery after it would post the message again without asking
         // the hub first (web `markSendAttempted`, before `fetch`).
-        sendOutbox?.markAttempted(target, next.localId)
-        val call = wireScope.async { api.postMessage(target, request) }
+        val call = wireScope.async {
+            val outbox = sendOutbox
+            if (outbox == null) api.postMessage(target, request)
+            else {
+                var claimed = false
+                api.postOutboxedMessage(target, request) { command ->
+                    if (claimed && !command) outbox.releaseCommand(target, next.localId)
+                    else outbox.markAttempted(target, next.localId, command = command)
+                    claimed = command
+                }
+            }
+        }
         next.call = call
         // Stopped in the ticks between its request starting and its handle being noted.
         if (next.stopped) call.cancel()
@@ -6665,6 +6739,62 @@ class ChatViewModel internal constructor(
     private fun spokenFor(localId: String): Boolean =
         wire.value?.localId == localId || synchronized(typedBehind) { typedBehind.any { it.localId == localId && !it.stopped } }
 
+    /** Revisit only command receipts. Never re-enter the legacy queue replay loop. */
+    private suspend fun checkPendingReceipts(store: MessageWindowStore) {
+        val outbox = sendOutbox ?: return
+        var accepted = false
+        for (entry in outbox.list(sessionId)) {
+            if (!started || !lifecycleForeground.value) return
+            if (entry.commandAttempt && entry.failed != null && reconcileCommand(store, outbox, entry)) accepted = true
+        }
+        if (accepted && started && lifecycleForeground.value && locateTarget.value.messageAnchorId == null &&
+            store.state.value.viewMode == MessageViewMode.Tail) {
+            store.syncTail(ensureAfterCurrent = true)
+        }
+    }
+
+    private suspend fun reconcileCommand(
+        store: MessageWindowStore, outbox: SendOutbox, entry: OutboxedSend,
+    ): Boolean = receiptLock.withLock {
+        val input = entry.input
+        val id = input.localId
+        if (spokenFor(id) || entry !in outbox.list(sessionId)) return@withLock false
+        val answer = if (lifecycleForeground.value) {
+            withTimeoutOrNull(5_000L) { api.resolveOutboxedCommand(entry) } ?: RecoveredCommand.Unresolved
+        } else RecoveredCommand.Unresolved
+        if (!started || !scope.isActive || spokenFor(id) || entry !in outbox.list(sessionId)) return@withLock false
+        val row = store.state.value.messages.firstOrNull { it.localId == id }
+        when {
+            row != null && row.id != id -> {
+                if (row.status == MessageStatus.Failed) store.updateStatus(id, MessageStatus.Sent)
+                forgetSendFailure(id)
+                outbox.forget(sessionId, id)
+                false
+            }
+            answer == RecoveredCommand.Accepted -> {
+                if (row != null) store.updateStatus(id, MessageStatus.Sent)
+                forgetSendFailure(id)
+                outbox.forget(sessionId, id)
+                true
+            }
+            answer == RecoveredCommand.Rejected -> {
+                if (outbox.rejectCommand(entry) && row?.status != MessageStatus.Failed) bringBackFailed(store, input)
+                false
+            }
+            answer == RecoveredCommand.Cancelled -> {
+                forgetSendFailure(id)
+                dropRecovered(store, input)
+                false
+            }
+            else -> {
+                if (row?.status != MessageStatus.Failed) bringBackFailed(store, input)
+                if (entry.failed == null) outbox.markFailed(sessionId, id, "")
+                else if (!entry.failed.isNullOrBlank()) sendFailuresState.update { it + (id to entry.failed.orEmpty()) }
+                false
+            }
+        }
+    }
+
     /**
      * The conversation is opened: what a process before this one left in the outbox is dealt
      * with (web `recoverSends`). What was on its way goes out again, in the order it was sent;
@@ -6686,6 +6816,10 @@ class ChatViewModel internal constructor(
         outboxRecoveryGate = gate
         try {
             for (send in sends) {
+                if (send.commandAttempt) reconcileCommand(store, outbox, send)
+            }
+            val remaining = sends.filterNot { it.commandAttempt }
+            for (send in remaining) {
                 // Dealt with below, in their order and one after another.
                 val failedReason = send.failed
                 if (failedReason == null) continue
@@ -6723,7 +6857,7 @@ class ChatViewModel internal constructor(
                     sendFailuresState.value = sendFailuresState.value + (input.localId to failedReason)
                 }
             }
-            for (send in sends) {
+            for (send in remaining) {
                 if (send.failed != null) continue
                 try {
                     askBeforeReplaying(store, send)
@@ -7373,7 +7507,7 @@ class ChatViewModel internal constructor(
 
     /**
      * As [deleteSession], with the job-record clearing the row asked for
-     * (tiann/hapi#1404): `clearAttachedJobs` is true when the row still holds
+     * (upstream #1404): `clearAttachedJobs` is true when the row still holds
      * a `running` attached job. The store erases only the records that stopped
      * reporting (a live meter is the hub's to refuse, 2026-12-11 audit); false
      * — the web's "just delete" — lists nothing and lets the 409 flow say so.
@@ -10199,7 +10333,8 @@ class ChatViewModel internal constructor(
         return SessionLiveState(
             active = detail.active,
             thinking = detail.thinking,
-            canSteer = detail.active && detail.thinking && !terminalControlled(detail) &&
+            canSteer = profileHints.value.matchingCapabilities(detail)?.steer != false &&
+                detail.active && detail.thinking && !terminalControlled(detail) &&
                 Flavors.hasActiveSteeringTurn(metadata?.flavor, metadata, detail.thinking, detail.agentState?.steeringActive),
             sharedNative = metadata?.capabilities?.concurrentClients == true,
             compactionPendingMessageIds = if (
@@ -10222,7 +10357,8 @@ class ChatViewModel internal constructor(
     private fun sessionStateFlow() = combine(
         sessionStore.sessionDetail(sessionId),
         summaryFlow(),
-    ) { detail, summary ->
+        profileHints,
+    ) { detail, summary, _ ->
         if (detail != null) {
             liveStateOf(detail)
         } else {
@@ -11097,7 +11233,7 @@ class ChatViewModel internal constructor(
         )
 
         fun Exception.isSessionInactive(): Boolean =
-            this is ApiError && status == 409 && code == "session_inactive"
+            this is ApiError && status == 409 && machineCode == "session_inactive"
 
         /**
          * Codex-style approval UX (`PermissionFooter.isCodexSession`): codex

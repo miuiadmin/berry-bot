@@ -35,7 +35,7 @@ import org.robolectric.annotation.GraphicsMode
 class ShowMoreModelsTest {
     @get:Rule val compose = createComposeRule()
 
-    private val claude = CatalogOption(value = """["hapi-11111111","made-up-model"]""", label = "Made-up", group = "gw-home", isCurrent = true)
+    private val claude = CatalogOption(value = """["berry-11111111","made-up-model"]""", label = "Made-up", group = "gw-home", isCurrent = true)
 
     private fun config(
         flavor: String = "claude",

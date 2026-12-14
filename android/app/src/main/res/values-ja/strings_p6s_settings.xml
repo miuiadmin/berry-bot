@@ -26,11 +26,11 @@
 
     <string name="settings_models_machine_last_read_failed">前回の読み取り（%1$s）に失敗しました：%2$s。</string>
     <string name="settings_models_machine_read_error_timeout">マシンが時間内に応答しませんでした</string>
-    <string name="settings_models_machine_read_error_runner_not_connected">その hapi が接続されていません</string>
+    <string name="settings_models_machine_read_error_runner_not_connected">その Berry Bot が接続されていません</string>
     <string name="settings_models_machine_read_error_bad_answer">返ってきた内容を理解できませんでした</string>
-    <string name="settings_models_machine_read_error_runner_error">その hapi でエラーが起きました</string>
+    <string name="settings_models_machine_read_error_runner_error">その Berry Bot でエラーが起きました</string>
     <string name="settings_models_machine_read_error_busy">すでに読み取り中でした</string>
-    <string name="settings_models_machine_read_error_not_capable">その hapi は更新が必要です</string>
+    <string name="settings_models_machine_read_error_not_capable">その Berry Bot は更新が必要です</string>
     <string name="settings_models_machine_notice_handlers_not_registered">このマシンの runner はまだ接続されていません。接続されると自動的に試されます。「接続できない」の印はどこにも付きません。</string>
 
     <string name="settings_models_calls_end_ok">成功</string>

@@ -21,7 +21,7 @@ class PasskeyHubBindingTest {
         val challenge = b64.encodeToString("""{"v":1,"hub":"$origin","id":"${"a".repeat(43)}","nonce":"${"b".repeat(43)}","operation":"$operation","channel":"$channel"}""".toByteArray())
         val authority = java.net.URI(accountHub).rawAuthority.toByteArray()
         val user = b64.encodeToString(byteArrayOf(2, authority.size.toByte()) + authority + ByteArray(16))
-        return """{"challenge":"$challenge","rp":{"id":"auth.hapi.run"},"user":{"id":"$user","name":"hapi@hub.example.com"}}"""
+        return """{"challenge":"$challenge","rp":{"id":"auth.hapi.run"},"user":{"id":"$user","name":"berry@hub.example.com"}}"""
     }
 
     private fun handleFor(origin: String): ByteArray {

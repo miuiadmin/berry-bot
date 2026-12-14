@@ -54,7 +54,7 @@ fun attachedJobVerdict(job: AttachedJob?, nowMs: Long): AttachedJobPrimaryState 
 }
 
 /**
- * Session-attached long-running work (tiann/hapi#1404): the primary job on a
+ * Session-attached long-running work (upstream #1404): the primary job on a
  * [SessionSummary], independent of agent `active` / `thinking` — work that
  * outlives the agent. Mirrors `AttachedJobSchema` (`shared/src/schemas.ts`);
  * wake options are ignored on decode. [status] stays a string so a status

@@ -33,7 +33,7 @@ class NewSessionModelOutOfReachTest {
 
     private fun show(outOfReach: String?) {
         val state = NewSessionUiState(
-            form = NewSessionForm(machineId = "m1", directory = "/repo", agent = "dsh", model = """["hapi-bbbbbbbb","made-up-small"]"""),
+            form = NewSessionForm(machineId = "m1", directory = "/repo", agent = "dsh", model = """["berry-bbbbbbbb","made-up-small"]"""),
             machines = listOf(MachineOptionUi("m1", "Ref Mac")),
             machinesLoading = false,
             runnerSpawnError = null,
@@ -45,7 +45,7 @@ class NewSessionModelOutOfReachTest {
             agentAvailabilityError = null,
             modelOptions = listOf(
                 OptionItem("auto", "Default"),
-                OptionItem("""["hapi-bbbbbbbb","made-up-small"]""", "Made-up Small", enabled = false, unavailableReason = "machine-offline"),
+                OptionItem("""["berry-bbbbbbbb","made-up-small"]""", "Made-up Small", enabled = false, unavailableReason = "machine-offline"),
             ),
             modelsLoading = false,
             modelsError = null,

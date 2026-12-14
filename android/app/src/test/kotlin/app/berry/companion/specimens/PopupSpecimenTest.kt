@@ -184,19 +184,19 @@ class PopupSpecimenTest {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Box(Modifier.fillMaxSize()) }
             DeleteSessionDialog(sessionTitle = "fx: event-compact-summary", onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
         }
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         assertClose(20.dp, dialog.left, "20px from the screen's edge")
         assertClose(392.dp, dialog.right, "as wide as the screen less 20px at either side")
         val title = box("Delete Session")
         assertClose(20.dp, title.top - dialog.top, "the title 20px under the top")
         assertClose(24.dp, title.height(), "a 17/24 bold title")
         assertClose(206.dp, (title.left + title.right) / 2, "centered in the box")
-        val close = tag("hapi-dialog-close")
+        val close = tag("berry-dialog-close")
         assertClose(dialog.right - 14.dp, close.right, "the close button ends 14px inside")
         assertClose(32.dp, close.width(), "the close button is 32px round")
         assertClose(32.dp, close.height(), "the close button is 32px tall")
         assertClose(14.dp, close.top - dialog.top, "14px under the top")
-        compose.onNodeWithTag("hapi-dialog-close").performClick()
+        compose.onNodeWithTag("berry-dialog-close").performClick()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.waitForIdle()
@@ -211,7 +211,7 @@ class PopupSpecimenTest {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Box(Modifier.fillMaxSize()) }
             RenameSessionDialog(initialName = "fx: event-compact-summary", onConfirm = { name, _ -> saved = name }, onLockChange = {}, onDismiss = {})
         }
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         val field = tag("rename-session-field")
         assertClose(dialog.left + 20.dp, field.left, "20px inside")
         assertClose(46.dp, field.height(), "10px above and below 16/24 text")

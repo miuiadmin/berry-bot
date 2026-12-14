@@ -105,7 +105,7 @@ class HomeFilterWindowTest {
     }
 
     private fun pickerPanel(): AccessibilityNodeInfo? = descendants().firstOrNull {
-        it.viewIdResourceName == "hapi-date-picker" && it.isVisibleToUser
+        it.viewIdResourceName == "berry-date-picker" && it.isVisibleToUser
     }
 
     @RequiresApi(29)
@@ -174,7 +174,7 @@ class HomeFilterWindowTest {
      * visible to a finger (or to this test) until the rows are scrolled.
      */
     private fun dragMenuRows(up: Boolean) {
-        val panel = if (Build.VERSION.SDK_INT >= 29) laidOutTag("hapi-dialog") else null
+        val panel = if (Build.VERSION.SDK_INT >= 29) laidOutTag("berry-dialog") else null
         checkNotNull(panel) { "the menu's dialog is not on the screen:\n${windowInventory()}" }
         val x = panel.exactCenterX()
         val from = panel.top + panel.height() * (if (up) 0.8f else 0.3f)
@@ -453,7 +453,7 @@ class HomeFilterWindowTest {
             // The menu's own surface: the dialog (its rows scroll inside it, so
             // the rows' column reaches past the dialog's bottom edge).
             val menuBox = boxAtRest("the menu's dialog before the outside touch") {
-                if (Build.VERSION.SDK_INT >= 29) laidOutTag("hapi-dialog") else rowBox
+                if (Build.VERSION.SDK_INT >= 29) laidOutTag("berry-dialog") else rowBox
             }
             click(dateRow)
             await("picker open again") { visible(pickStart) }

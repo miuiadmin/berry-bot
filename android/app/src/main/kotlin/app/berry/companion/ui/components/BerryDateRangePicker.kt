@@ -56,7 +56,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.berry.companion.R
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -151,7 +151,7 @@ fun BerryDateRangePickerPanel(
     maxHeight: Dp = Dp.Unspecified,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     // It opens on the start's month, else the current one.
     var month by remember { mutableStateOf(YearMonth.from(LocalDate.ofEpochDay(start ?: today))) }
     val locale = Locale.getDefault()
@@ -167,7 +167,7 @@ fun BerryDateRangePickerPanel(
     Column(
         // The tag comes first, so that the node it names is the whole box, its hairline included.
         modifier
-            .testTag("hapi-date-picker")
+            .testTag("berry-date-picker")
             .semantics {
                 paneTitle = label
                 testTagsAsResourceId = true
@@ -314,7 +314,7 @@ private fun MonthArrow(label: String, glyph: String, modifier: Modifier, onClick
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier) {
-            Text(text = glyph, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.hapi.hint, maxLines = 1)
+            Text(text = glyph, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.berry.hint, maxLines = 1)
         }
     }
 }

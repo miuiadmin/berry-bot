@@ -82,7 +82,7 @@ import androidx.compose.ui.window.PopupProperties
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTokenSet
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import kotlin.math.max
 
@@ -158,7 +158,7 @@ fun BerryMenuSurface(kind: BerryMenuKind, modifier: Modifier = Modifier, content
     val subtleRim = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
     Column(
         modifier = modifier
-            .testTag(if (kind == BerryMenuKind.Actions) "hapi-action-menu" else "hapi-view-menu")
+            .testTag(if (kind == BerryMenuKind.Actions) "berry-action-menu" else "berry-view-menu")
             .shadow(
                 elevation = 20.dp,
                 shape = shape,
@@ -377,7 +377,7 @@ fun BerryMenuHeading(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = BerryMenuDefaults.HeadingStyle,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 4.dp),
@@ -419,7 +419,7 @@ fun BerryMenuItem(
     destructive: Boolean = false,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val color = menuLabelColor(checked, destructive, tokens)
     Row(
         modifier = modifier
@@ -588,7 +588,7 @@ fun BerryMenuDetailItem(
             if (detail != null) {
                 Box(Modifier.padding(top = 2.dp)) {
                     CompositionLocalProvider(
-                        LocalContentColor provides MaterialTheme.hapi.hint,
+                        LocalContentColor provides MaterialTheme.berry.hint,
                         LocalTextStyle provides MaterialTheme.typography.bodySmall,
                     ) { detail() }
                 }
@@ -656,7 +656,7 @@ fun BerryMenuDateRow(
             Icon(
                 imageVector = BerryIcons.DateChevron,
                 contentDescription = null,
-                tint = MaterialTheme.hapi.hint,
+                tint = MaterialTheme.berry.hint,
                 modifier = Modifier.size(12.dp),
             )
         }
@@ -671,7 +671,7 @@ fun BerryActionMenuHeading(modifier: Modifier = Modifier, text: String = stringR
     Text(
         text = text,
         style = BerryActionMenuDefaults.HeadingStyle,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -751,7 +751,7 @@ fun BerryActionMenuItem(
             Text(
                 text = hint,
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.5.sp),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp).widthIn(max = 288.dp),
             )
         }

@@ -83,8 +83,8 @@ import app.berry.companion.ui.markdown.Markdown
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.ChatToolCall
 import app.berry.protocol.chat.ToolCallBlock
@@ -225,7 +225,7 @@ private fun QuestionSummary(tool: ChatToolCall, details: QuestionToolDetails, st
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (count > 1) {
                             (q.header ?: q.question).takeIf { it.isNotEmpty() }?.let {
-                                Text(it, style = BerryTypography.caption, color = MaterialTheme.hapi.hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(it, style = BerryTypography.caption, color = MaterialTheme.berry.hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         (questionAnswerSummary(q, otherLabel, emptyLabel) ?: if (q.skipped) skipLabel else null)?.let { answer ->
@@ -321,7 +321,7 @@ internal fun QuestionAnswerFormView(
         Text(
             text = stringResource(R.string.tool_waiting_for_reply),
             style = BerryTypography.wholeLines(BerryTypography.caption),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(bottom = 8.dp).testTag("question-waiting"),
         )
         // `flex items-center gap-2`: the badge, and the step — a pill for AskUserQuestion, plain type for request_user_input.
@@ -343,7 +343,7 @@ internal fun QuestionAnswerFormView(
                     Text(
                         text = "[${index + 1}/$steps]",
                         style = BerryTypography.wholeLines(BerryTypography.code.copy(fontSize = 12.sp, lineHeight = 16.sp)),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = said,
                     )
                 } else {
@@ -365,7 +365,7 @@ internal fun QuestionAnswerFormView(
         if (field == null) {
             Text(
                 stringResource(R.string.chat_question_unavailable),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(top = 12.dp),
             )
             return@Column
@@ -464,7 +464,7 @@ internal fun QuestionAnswerFormView(
                         Text(
                             text = stringResource(R.string.tool_request_user_input_note_label),
                             style = BerryTypography.wholeLines(BerryTypography.caption),
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.padding(bottom = 4.dp).testTag("question-note-label"),
                         )
                         QuestionTextArea(
@@ -585,7 +585,7 @@ private fun QuestionBadge(text: String, modifier: Modifier = Modifier, mono: Boo
         style = BerryTypography.wholeLines(
             if (mono) BerryTypography.code.copy(fontSize = 11.sp, lineHeight = 16.5.sp) else BerryTypography.caption.copy(fontWeight = FontWeight.SemiBold),
         ),
-        color = if (mono) MaterialTheme.hapi.hint else tokens.fg,
+        color = if (mono) MaterialTheme.berry.hint else tokens.fg,
         modifier = modifier
             .border(1.dp, tokens.border, CircleShape)
             .background(tokens.subtleBg, CircleShape)
@@ -599,7 +599,7 @@ private fun QuestionBadge(text: String, modifier: Modifier = Modifier, mono: Boo
  */
 @Composable
 private fun QuestionQuote(text: String, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val style = BerryTypography.body.scaled(displayScale(), 14f, 24f)
     Row(
         modifier
@@ -611,7 +611,7 @@ private fun QuestionQuote(text: String, modifier: Modifier = Modifier) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(colors.blockquoteBar))
         CompositionLocalProvider(
             LocalContentColor provides colors.blockquoteForeground,
-            LocalHapiTypeStyles provides LocalHapiTypeStyles.current.copy(body = style),
+            LocalBerryTypeStyles provides LocalBerryTypeStyles.current.copy(body = style),
         ) {
             Markdown(text, Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp))
         }
@@ -620,7 +620,7 @@ private fun QuestionQuote(text: String, modifier: Modifier = Modifier) {
 
 /** How much the display setting scales the reading style by (1 = as the web sizes it). */
 @Composable
-private fun displayScale(): Float = LocalHapiTypeStyles.current.body.fontSize.value / 15f
+private fun displayScale(): Float = LocalBerryTypeStyles.current.body.fontSize.value / 15f
 
 /** The style at another size and line height in the web's pixels, scaled by the display setting as the reading style is. */
 private fun TextStyle.scaled(factor: Float, size: Float, lineHeight: Float): TextStyle =
@@ -662,7 +662,7 @@ private fun QuestionOptionRow(
         val ink = if (markdown || checked) tokens.fg else tokens.toolCardSubtitle
         val scale = displayScale()
         CompositionLocalProvider(
-            LocalHapiTypeStyles provides LocalHapiTypeStyles.current.copy(
+            LocalBerryTypeStyles provides LocalBerryTypeStyles.current.copy(
                 body = BerryTypography.body.scaled(scale, 15f, 24f).copy(fontWeight = FontWeight.Medium),
                 code = BerryTypography.code.scaled(scale, 15f, 24f),
             ),
@@ -699,7 +699,7 @@ private fun QuestionOptionRow(
                         if (markdown) {
                             CompositionLocalProvider(
                                 LocalContentColor provides tokens.fg,
-                                LocalHapiTypeStyles provides LocalHapiTypeStyles.current.copy(
+                                LocalBerryTypeStyles provides LocalBerryTypeStyles.current.copy(
                                     body = BerryTypography.wholeLines(BerryTypography.code.scaled(scale, 15f, 24f)),
                                 ),
                             ) {
@@ -819,7 +819,7 @@ private fun QuestionTextArea(
             decorationBox = { field ->
                 Box {
                     if (value.isEmpty()) {
-                        Text(text = placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(text = placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                     }
                     field()
                 }
@@ -845,7 +845,7 @@ private fun QuestionPillButton(
     spinning: Boolean = false,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val ink = if (quiet) MaterialTheme.hapi.hint else tokens.fg
+    val ink = if (quiet) MaterialTheme.berry.hint else tokens.fg
     Row(
         modifier
             .height(32.dp)

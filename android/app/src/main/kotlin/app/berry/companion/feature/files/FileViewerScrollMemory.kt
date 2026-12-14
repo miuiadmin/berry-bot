@@ -6,7 +6,7 @@ data class FileViewerScrollPosition(val index: Int, val offset: Int)
 /**
  * Remembers where each file's preview was left, so re-opening it lands where
  * the reader stopped — the Android twin of the web's `sessionStorage` entry
- * `hapi-file-scroll-<sessionId>:<encodeURIComponent(path)>:<staged|unstaged>`
+ * `berry-file-scroll-<sessionId>:<encodeURIComponent(path)>:<staged|unstaged>`
  * (`web/src/routes/sessions/file.tsx`, `getFileScrollStorageKey`).
  *
  * Web `sessionStorage` lives exactly as long as the browsing session and dies
@@ -56,7 +56,7 @@ class FileViewerScrollMemory(private val capacity: Int = MAX_ENTRIES) {
         /** App-wide map, the stand-in for one browsing session's `sessionStorage`. */
         val shared = FileViewerScrollMemory()
 
-        internal const val KEY_PREFIX = "hapi-file-scroll-"
+        internal const val KEY_PREFIX = "berry-file-scroll-"
         internal const val MAX_ENTRIES = 64
 
         /** What [diffKey] appends: the diff body is a list of its own (see there). */

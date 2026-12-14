@@ -315,7 +315,7 @@ class CodeSpecimenTest {
         near(24.dp, note.h(), "11px text in a 16px line, 4px above and below")
         compose.onNodeWithTag("cli-output-card").performClick()
 
-        val dialog = one(hasTestTag("hapi-dialog"))
+        val dialog = one(hasTestTag("berry-dialog"))
         fun inDialog(matcher: SemanticsMatcher): DpRect =
             compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().single { it.root == dialog.root }.rect()
         val box = dialog.rect()
@@ -331,8 +331,8 @@ class CodeSpecimenTest {
         val body = inDialog(hasTestTag("code-body"))
         near(14.dp + 16.dp * 34 + 14.dp, body.h(), "the whole output: 34 lines, not cut")
         near(20.dp, box.bottom - body.bottom, "20px under the body, and no row of buttons")
-        compose.onNodeWithTag("hapi-dialog-close").performClick()
-        assertTrue(compose.onAllNodesWithTag("hapi-dialog").fetchSemanticsNodes().isEmpty(), "closed")
+        compose.onNodeWithTag("berry-dialog-close").performClick()
+        assertTrue(compose.onAllNodesWithTag("berry-dialog").fetchSemanticsNodes().isEmpty(), "closed")
     }
 
     @Test

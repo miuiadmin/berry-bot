@@ -9,7 +9,7 @@
     <!-- runner.skew.banner.restartNeedsNewerBinary -->
     <string name="runner_skew_restart_needs_newer_binary">Перезапуск поможет только после установки более новой версии Berry Bot CLI на этом хосте. Он не скачивает пакеты.</string>
     <!-- runner.skew.banner.restartNeedsSupervisor -->
-    <string name="runner_skew_restart_needs_supervisor">Перезапуск работает только когда раннер под наблюдением (HAPI_RUNNER_SUPERVISED=1 / systemd). Остановка без наблюдателя оставит хост офлайн.</string>
+    <string name="runner_skew_restart_needs_supervisor">Перезапуск работает только когда раннер под наблюдением (BERRY_RUNNER_SUPERVISED=1 / systemd). Остановка без наблюдателя оставит хост офлайн.</string>
     <!-- dialog.uri.description -->
     <string name="chat_link_open_description">Эта ссылка использует пользовательскую схему URI. Убедитесь, что доверяете этой ссылке, прежде чем открывать её.</string>
     <!-- dialog.uri.alwaysAllow -->

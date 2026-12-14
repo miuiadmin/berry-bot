@@ -60,7 +60,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTypography
 import app.berry.companion.ui.theme.LocalLineBoxes
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import dev.snipme.highlights.model.BoldHighlight
 import dev.snipme.highlights.model.CodeHighlight
@@ -302,7 +302,7 @@ fun CodeBlock(
     startLine: Int = 1,
     fallbackLabel: String = stringResource(R.string.code_block_fallback),
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val tokens = MaterialTheme.berryTokens
     val codeWrap = LocalCodeWrap.current
     val textColor = LocalContentColor.current
@@ -656,7 +656,7 @@ private fun highlightedCode(code: String, language: String?, textColor: Color): 
     val end = remember(code) { highlightSliceEnd(code) }
     val prefix = remember(code, end) { if (end == code.length) code else code.substring(0, end) }
     val text = textColor.toArgb()
-    val dark = MaterialTheme.hapi.isDark
+    val dark = MaterialTheme.berry.isDark
     val normalizedLanguage = language?.lowercase()
     val hasCode = remember(prefix) { prefix.isNotBlank() }
     if (normalizedLanguage == null || !hasCode || !CodeHighlighter.knows(normalizedLanguage)) {

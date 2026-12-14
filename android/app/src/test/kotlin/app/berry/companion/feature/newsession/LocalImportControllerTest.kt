@@ -50,7 +50,7 @@ class LocalImportControllerTest {
         var importResult: LocalImportResponse = LocalImportResponse(success = true)
         var importThrows: Exception? = null
         var importWait: CompletableDeferred<Unit>? = null
-        var reopenResult = ReopenSessionResponse(sessionId = "hapi-reopened", resumed = true)
+        var reopenResult = ReopenSessionResponse(sessionId = "berry-reopened", resumed = true)
 
         override suspend fun localSessions(flavor: LocalImportFlavor, cwd: String?, machineId: String?): LocalSessionsResponse {
             listCalls.add(Triple(flavor, cwd, machineId))
@@ -96,7 +96,7 @@ class LocalImportControllerTest {
 
     private fun session(
         id: String,
-        cwd: String? = "/data/github/hapi",
+        cwd: String? = "/data/github/berry",
         berrySessionId: String? = null,
         importState: String? = null,
     ): LocalSessionItem = LocalSessionItem(
@@ -113,7 +113,7 @@ class LocalImportControllerTest {
 
     private fun result(
         id: String,
-        berrySessionId: String? = "hapi-$id",
+        berrySessionId: String? = "berry-$id",
         action: String = "created",
         error: LocalImportError? = null,
     ) = LocalImportResult(sessionId = id, claudeSessionId = id, cursorSessionId = id, opencodeSessionId = id, dshSessionId = id, berrySessionId = berrySessionId, action = action, error = error)
@@ -210,14 +210,14 @@ class LocalImportControllerTest {
             machineId = "m1",
         )
         // The strip's choice from an earlier opening.
-        rig.controller.openDialog("/data/github/hapi", "m1")
+        rig.controller.openDialog("/data/github/berry", "m1")
         advanceUntilIdle()
         rig.controller.toggle("a")
         rig.controller.setQuery("old")
         rig.controller.setDirectory("/data/github/notes")
         rig.controller.close()
 
-        rig.controller.openDialog("/data/github/hapi", "m1")
+        rig.controller.openDialog("/data/github/berry", "m1")
         assertEquals(emptySet(), rig.controller.state.value.dialogSelection, "nothing is chosen on the strip yet")
         assertEquals(LocalImportLogic.ALL_DIRECTORIES, rig.controller.state.value.directory)
         assertEquals("", rig.controller.state.value.query)
@@ -228,12 +228,12 @@ class LocalImportControllerTest {
         val rig = Rig(LocalImportFlavor.Claude, this)
         rig.gateway.listResult = LocalSessionsResponse(
             success = true,
-            sessions = listOf(session("a", cwd = "/data/github/hapi"), session("b", cwd = "/data/github/notes")),
+            sessions = listOf(session("a", cwd = "/data/github/berry"), session("b", cwd = "/data/github/notes")),
             machineId = "m1",
         )
-        rig.controller.openDialog("/data/github/hapi", "m1")
+        rig.controller.openDialog("/data/github/berry", "m1")
         advanceUntilIdle()
-        assertEquals("/data/github/hapi", rig.controller.state.value.directory)
+        assertEquals("/data/github/berry", rig.controller.state.value.directory)
         assertEquals(listOf("a"), LocalImportLogic.filterSessions(rig.controller.state.value.sessions, rig.controller.state.value.directory, "").map { it.id })
     }
 
@@ -241,7 +241,7 @@ class LocalImportControllerTest {
     fun `the filter stays on every directory when the form's directory has no sessions`() = runTest {
         val rig = Rig(LocalImportFlavor.Claude, this)
         rig.gateway.listResult = LocalSessionsResponse(success = true, sessions = listOf(session("a", cwd = "/elsewhere")), machineId = "m1")
-        rig.controller.openDialog("/data/github/hapi", "m1")
+        rig.controller.openDialog("/data/github/berry", "m1")
         advanceUntilIdle()
         assertEquals(LocalImportLogic.ALL_DIRECTORIES, rig.controller.state.value.directory)
     }
@@ -251,12 +251,12 @@ class LocalImportControllerTest {
         val rig = Rig(LocalImportFlavor.Claude, this)
         rig.gateway.listWait = CompletableDeferred()
         rig.gateway.listResult = LocalSessionsResponse(success = true, sessions = listOf(session("a")), machineId = "m1")
-        rig.controller.openDialog("/data/github/hapi", "m1")
+        rig.controller.openDialog("/data/github/berry", "m1")
         assertTrue(rig.controller.state.value.loading)
-        rig.controller.setDirectory("/data/github/hapi")
+        rig.controller.setDirectory("/data/github/berry")
         rig.gateway.listWait!!.complete(Unit)
         advanceUntilIdle()
-        assertEquals("/data/github/hapi", rig.controller.state.value.directory, "the user's own pick")
+        assertEquals("/data/github/berry", rig.controller.state.value.directory, "the user's own pick")
     }
 
     @Test
@@ -304,7 +304,7 @@ class LocalImportControllerTest {
         assertFalse(state.open)
         assertEquals("a", state.selectedSessionId)
         assertEquals("Session a", state.selectedSession?.title)
-        assertEquals(listOf("/data/github/hapi"), rig.adopted)
+        assertEquals(listOf("/data/github/berry"), rig.adopted)
         assertTrue(rig.gateway.importCalls.isEmpty(), "nothing is imported yet: Create imports it")
     }
 
@@ -338,7 +338,7 @@ class LocalImportControllerTest {
         rig.controller.selectAll()
         rig.gateway.importResult = LocalImportResponse(
             success = true,
-            results = listOf(result("a"), result("b", action = "updated", berrySessionId = "hapi-b", error = null).copy(appended = 4)),
+            results = listOf(result("a"), result("b", action = "updated", berrySessionId = "berry-b", error = null).copy(appended = 4)),
             machineId = "m-echo",
         )
         rig.controller.confirm()
@@ -384,7 +384,7 @@ class LocalImportControllerTest {
         advanceUntilIdle()
         rig.controller.selectAll()
         rig.gateway.importResult = LocalImportResponse(
-            results = listOf(result("a", action = "unchanged"), result("b", berrySessionId = "hapi-b", action = "unchanged")),
+            results = listOf(result("a", action = "unchanged"), result("b", berrySessionId = "berry-b", action = "unchanged")),
         )
         rig.controller.confirm()
         advanceUntilIdle()
@@ -436,10 +436,10 @@ class LocalImportControllerTest {
     @Test
     fun `the import of a Create sends the request, and reopens what it made`() = runTest {
         val rig = Rig(LocalImportFlavor.Dsh, this)
-        rig.gateway.importResult = LocalImportResponse(results = listOf(result("d1", berrySessionId = "hapi-d1", action = "created")))
+        rig.gateway.importResult = LocalImportResponse(results = listOf(result("d1", berrySessionId = "berry-d1", action = "created")))
         val outcome = rig.controller.importAtCreate(LocalImportRequest(sessionIds = listOf("d1"), cwd = "/repo", machineId = "m1"))
-        assertEquals(LocalImportAtCreateResult.Imported("hapi-reopened"), outcome)
-        assertEquals(listOf("hapi-d1"), rig.gateway.reopenCalls)
+        assertEquals(LocalImportAtCreateResult.Imported("berry-reopened"), outcome)
+        assertEquals(listOf("berry-d1"), rig.gateway.reopenCalls)
         assertFalse(rig.controller.state.value.importingAtCreate)
     }
 

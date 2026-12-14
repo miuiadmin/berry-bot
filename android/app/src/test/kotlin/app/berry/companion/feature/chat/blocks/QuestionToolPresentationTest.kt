@@ -53,7 +53,7 @@ class QuestionToolPresentationTest {
                 answers = answers?.let(::json), presence = emptySet()))
 
     @Test fun askFlatNestedAndAliasesShowChoicesAndCustomAnswersWithoutChangingWireData() {
-        for (name in listOf("AskUserQuestion", "ask_user_question", "functions.AskUserQuestion", "mcp__hapi__ask_user_question")) {
+        for (name in listOf("AskUserQuestion", "ask_user_question", "functions.AskUserQuestion", "mcp__berry__ask_user_question")) {
             for (answers in listOf("""{"0":[" SQLite ","Postgres","Redis"],"1":["Keep it simple"]}""",
                 """{"0":{"answers":[" SQLite ","Postgres","Redis"]},"1":{"answers":["Keep it simple"]}}""")) {
                 val call = tool(name, askInput, answers)

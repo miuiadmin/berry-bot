@@ -102,7 +102,7 @@ class ChatChromeSpecimenTest {
      */
     @Test fun headerSitsWhereTheWebPutsIt() {
         val header = ChatHeaderUi(
-            title = "分页修复说明", agentLabel = "claude", secondary = HeaderSecondary(Kind.PROJECT, "hapi/ref-text"),
+            title = "分页修复说明", agentLabel = "claude", secondary = HeaderSecondary(Kind.PROJECT, "berry/ref-text"),
             flavor = "claude", active = false, thinking = false,
         )
         compose.setContent {
@@ -196,7 +196,7 @@ class ChatChromeSpecimenTest {
         fun bar(agent: String?, item: HeaderSecondary?) =
             ChatHeaderUi(title = "分页修复说明", agentLabel = agent, secondary = item, flavor = agent, active = false, thinking = false)
         val bars = listOf(
-            bar("claude", HeaderSecondary(Kind.PROJECT, "hapi/ref-text")),
+            bar("claude", HeaderSecondary(Kind.PROJECT, "berry/ref-text")),
             bar("codex", HeaderSecondary(Kind.MACHINE, "Beef box")),
             bar("claude", HeaderSecondary(Kind.LAST_ACTIVE, at = now - 5 * 60_000)),
             bar("claude", HeaderSecondary(Kind.MODEL, "Opus")),

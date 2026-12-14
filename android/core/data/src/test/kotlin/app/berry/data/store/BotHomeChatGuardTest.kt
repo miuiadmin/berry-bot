@@ -65,7 +65,7 @@ private fun guardBot(
     id = id,
     name = name,
     machineId = "m1",
-    homeDir = "~/.hapi/bots/release-manager",
+    homeDir = "~/.berry-bot/bots/release-manager",
     agent = "claude",
     homeChatSessionId = homeChatSessionId,
     state = state,

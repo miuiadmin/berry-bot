@@ -171,14 +171,14 @@ import app.berry.protocol.wire.AttachedJobPrimaryState
 import app.berry.protocol.wire.jobClaim
 import app.berry.companion.ui.markdown.LocalMarkdownRenderCache
 import app.berry.companion.ui.markdown.LocalMarkdownLinkHandler
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.BerryToastAction
 import app.berry.companion.ui.components.BerryToastHostState
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.BerryToastWords
 
 import app.berry.companion.ui.components.AgentFlavorIcon
@@ -358,7 +358,7 @@ internal fun isAttachmentDrag(event: DragAndDropEvent): Boolean =
  */
 @Composable
 private fun ChatComposerDropOverlay(block: AttachmentIntakeBlock?, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val text = when (block) {
         null -> stringResource(R.string.chat_composer_drop_hint)
         else -> stringResource(attachmentIntakeBlockNoticeRes(block))
@@ -391,7 +391,7 @@ internal fun ChatScreen(
      * Where what is said in this conversation is shown: the app's toasts (web `ToastProvider`, one strip
      * `AppToasts` draws over every page) unless the caller has its own, as tests do.
      */
-    toasts: BerryToastHostState = LocalHapiToasts.current,
+    toasts: BerryToastHostState = LocalBerryToasts.current,
     /** null ⇒ mic button hidden (tests / previews without a controller). */
     dictation: DictationController? = null,
     /** null ⇒ voice assistant mode unavailable (tests / previews). */
@@ -952,6 +952,7 @@ internal fun ChatScreen(
             permissionOverrides = state.permissionOverrides,
             resolvePermission = viewModel::resolvePermission,
             retryFailedMessage = viewModel::retryFailedMessage,
+            pendingReceipts = viewModel.pendingReceipts,
             codexPlanActions = codexPlanActions,
             implementCodexPlan = viewModel::implementCodexPlan,
             continueCodexPlan = viewModel::continueCodexPlan,
@@ -1993,7 +1994,7 @@ internal fun SessionActionsDialogs(
     actions: SessionActionsState,
     viewModel: ChatViewModel,
     sessionExport: SessionExportSupport?,
-    toasts: BerryToastHostState = LocalHapiToasts.current,
+    toasts: BerryToastHostState = LocalBerryToasts.current,
     /** First-sighting acknowledgements (web `useFue`): the rename dialog's padlock badge. */
     fuePrefs: FuePrefs? = null,
 ) {
@@ -2542,7 +2543,7 @@ internal fun ChatHeader(
                     BerryIcons.SessionBack,
                     contentDescription = stringResource(R.string.chat_back),
                     modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                 )
             }
         },
@@ -2613,7 +2614,7 @@ internal fun HeaderAction(
                     role = Role.Button
                 },
         ) {
-            Icon(icon, contentDescription = null, tint = if (active) tokens.buttonText else MaterialTheme.hapi.hint, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = if (active) tokens.buttonText else MaterialTheme.berry.hint, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -2727,7 +2728,7 @@ internal fun ChatTitle(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val hint = MaterialTheme.hapi.hint
+            val hint = MaterialTheme.berry.hint
             header.agentLabel?.let { agent ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // web: `AgentFlavorIcon` at 14px, a pixel up (`-translate-y-px`).
@@ -2736,7 +2737,7 @@ internal fun ChatTitle(
                             AgentFlavorIcon(header.flavor, modifier = Modifier.size(14.dp))
                         }
                     }
-                    Text(agent, style = LocalHapiTypeStyles.current.caption, color = hint, maxLines = 1, softWrap = false)
+                    Text(agent, style = LocalBerryTypeStyles.current.caption, color = hint, maxLines = 1, softWrap = false)
                 }
             }
             val status = when {
@@ -2755,7 +2756,7 @@ internal fun ChatTitle(
             if (status != null || items.isEmpty()) {
                 Text(
                     status.orEmpty(),
-                    style = LocalHapiTypeStyles.current.caption,
+                    style = LocalBerryTypeStyles.current.caption,
                     // web: Fast mode's one item is the success green.
                     color = itemColor,
                     maxLines = 1,
@@ -2779,7 +2780,7 @@ internal fun ChatTitle(
                         if (index > 0) {
                             Text(
                                 "·",
-                                style = LocalHapiTypeStyles.current.caption,
+                                style = LocalBerryTypeStyles.current.caption,
                                 color = hint,
                                 maxLines = 1,
                                 softWrap = false,
@@ -2787,7 +2788,7 @@ internal fun ChatTitle(
                         }
                         Text(
                             headerSecondaryText(item, header.showLabels, now),
-                            style = LocalHapiTypeStyles.current.caption,
+                            style = LocalBerryTypeStyles.current.caption,
                             color = if (item.kind == HeaderSecondary.Kind.FAST_MODE) StatusColors.Green else itemColor,
                             maxLines = 1,
                             softWrap = false,
@@ -2798,7 +2799,7 @@ internal fun ChatTitle(
             } else {
                 Text(
                     headerSecondaryText(items.first(), header.showLabels, now),
-                    style = LocalHapiTypeStyles.current.caption,
+                    style = LocalBerryTypeStyles.current.caption,
                     color = itemColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2842,7 +2843,7 @@ internal fun ModelChangingStatus(hint: Color) {
         )
         Text(
             stringResource(R.string.chat_header_model_changing),
-            style = LocalHapiTypeStyles.current.caption,
+            style = LocalBerryTypeStyles.current.caption,
             color = hint,
             maxLines = 1,
             softWrap = false,
@@ -2928,7 +2929,7 @@ internal fun ChatScreenMatchNavigation(
                 Text(
                     text = "“$query”",
                     color = tokens.hint,
-                    style = LocalHapiTypeStyles.current.caption,
+                    style = LocalBerryTypeStyles.current.caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -2955,7 +2956,7 @@ internal fun ChatScreenMatchNavigation(
                     Text(
                         text = searchMatchPositionLabel(matches),
                         color = tokens.hint,
-                        style = LocalHapiTypeStyles.current.caption.copy(fontFeatureSettings = "tnum"),
+                        style = LocalBerryTypeStyles.current.caption.copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -3094,7 +3095,7 @@ internal fun DegradedBanner(@androidx.annotation.StringRes warningRes: Int, onRe
 @Composable
 internal fun ChatSkeleton(modifier: Modifier = Modifier) {
     val tokens = MaterialTheme.berryTokens
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val loading = stringResource(R.string.chat_loading_messages)
     // The transcript's own box: 12dp at either side, the first message 12 under
     // the top (TRANSCRIPT_VERTICAL_PADDING_DP), messages 12 apart.

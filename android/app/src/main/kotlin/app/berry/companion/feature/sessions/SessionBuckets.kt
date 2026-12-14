@@ -14,7 +14,7 @@ import app.berry.protocol.wire.jobClaim
  * three buckets: sessions with a running attached job, sessions whose agent
  * is working, sessions waiting on the operator. A session that is merely
  * connected — the socket is up, nothing is being done — never floats: that
- * is not in-progress work (tiann/hapi#1404), and keepalive-idle zombies
+ * is not in-progress work (upstream #1404), and keepalive-idle zombies
  * must not read as a fleet of ready sessions (#1820). Explicit pins stay
  * where pins go.
  */
