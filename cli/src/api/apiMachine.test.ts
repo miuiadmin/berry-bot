@@ -1217,6 +1217,50 @@ describe('ApiMachineClient child-exit notices', () => {
         ioMock.mockReset()
     })
 
+    it('replays original evidence after offline restart until explicit durable ACK, scoped by credentials', async () => {
+        const { configuration } = await import('@/configuration')
+        const originalHome = configuration.happyHomeDir
+        const home = mkdtempSync(join(tmpdir(), 'berry-exit-'))
+        Object.defineProperty(configuration, 'happyHomeDir', { value: home, configurable: true })
+        vi.useFakeTimers()
+        const notice = { sid: 's', pid: 42, processStartMarker: 'g', exitKind: 'unexpected_exit', time: 123 } as const
+        const received = vi.fn().mockRejectedValueOnce(new Error('lost ACK')).mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true })
+        const start = async (token: string) => {
+            let connected = () => {}
+            const emitWithAck = (event: string, payload: unknown) => event === 'session-child-exited'
+                ? received(payload) : Promise.resolve({ result: 'success', version: 2 })
+            ioMock.mockReturnValue({
+                connected: true, emit: vi.fn(), close: vi.fn(), timeout: () => ({ emitWithAck }),
+                on: (event: string, fn: () => void) => { if (event === 'connect') connected = fn }
+            })
+            const client = new ApiMachineClient(token, makeMachine('device'))
+            client.connect()
+            connected()
+            await vi.advanceTimersByTimeAsync(100)
+            return client
+        }
+        try {
+            const offline = new ApiMachineClient('token', makeMachine('device'))
+            offline.reportSessionChildExited(notice)
+            offline.shutdown()
+            ;(await start('different')).shutdown()
+            expect(received).not.toHaveBeenCalled()
+            ;(await start('token')).shutdown()
+            expect(received).toHaveBeenCalledTimes(1)
+            const client = await start('token')
+            expect(received).toHaveBeenCalledTimes(2)
+            await vi.advanceTimersByTimeAsync(20_000)
+            client.shutdown()
+            ;(await start('token')).shutdown()
+            expect(received).toHaveBeenCalledTimes(3)
+            for (const [payload] of received.mock.calls) expect(payload).toEqual({ ...notice, machineId: 'device' })
+        } finally {
+            vi.useRealTimers()
+            Object.defineProperty(configuration, 'happyHomeDir', { value: originalHome, configurable: true })
+            rmSync(home, { recursive: true, force: true })
+        }
+    })
+
     it('reports a dead child on the machine socket with its process generation', () => {
         const machine = makeMachine('machine-child-exit')
         const socket = {

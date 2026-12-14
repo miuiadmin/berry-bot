@@ -558,6 +558,7 @@ internal class Harness(
     botApi: FakeChatBotApi? = null,
     /** The hub's persistent send outbox; null ⇒ nothing is carried across restarts. */
     val sendOutbox: SendOutbox? = null,
+    drafts: app.berry.companion.feature.chat.composer.ChatDrafts? = null,
     /** The wall clock the model reads (tests of the outbox's replay age inject theirs). */
     now: () -> Long = System::currentTimeMillis,
     /** The local id maker; the outbox tests want deterministic ids. */
@@ -594,6 +595,7 @@ internal class Harness(
         initialTarget = initialTarget,
         botStore = botStore,
         sendOutbox = sendOutbox,
+        drafts = drafts,
         now = now,
         localIdGenerator = localIdGenerator,
     )

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
 import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
-import type { ApiClient } from '@/api/client'
+import { ApiError, type ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
@@ -35,6 +35,260 @@ function ModelConfigBadge(props: { status: AgentModelConfigMachineStatus }) {
     )
 }
 
+// ── RFC 002: the machine's recovery report ─────────────────────────────────────
+//
+// Read-only, one line of truth per machine: what the hub's recovery coordinator still owes this
+// machine's sessions. Reading the report (`GET /api/machines/:id/recovery`) starts nothing —
+// "Check again" re-reads it, it does not retry a recovery (RFC 002 §6). A hub from before the
+// route answers `404`; that is "cannot say", never "nothing outstanding" — a silent zero would be
+// the false success RFC 002 §5 forbids. Authorization is the hub's to enforce per namespace: this
+// page asks only for machines its own `/api/machines` answer already scoped to the reader.
+
+export type MachineRecoveryStatus =
+    | 'pending' | 'executing' | 'verifying' | 'recovered' | 'waiting' | 'uncertain' | 'attention' | 'cancelled'
+
+const MACHINE_RECOVERY_STATUSES: ReadonlySet<MachineRecoveryStatus> = new Set<MachineRecoveryStatus>([
+    'pending', 'executing', 'verifying', 'recovered', 'waiting', 'uncertain', 'attention', 'cancelled',
+])
+
+export type MachineRecoveryItem = {
+    sessionId: string
+    status: MachineRecoveryStatus
+    reason: string
+    attempts: number
+    nextCheckAt: number | null
+    updatedAt: number
+}
+
+/** Review first, then waiting, then the work in hand; the settled kinds last (RFC 002 §2). */
+const RECOVERY_DISPLAY_ORDER: Record<MachineRecoveryStatus, number> = {
+    attention: 0,
+    uncertain: 1,
+    waiting: 2,
+    verifying: 3,
+    executing: 4,
+    pending: 5,
+    recovered: 6,
+    cancelled: 7,
+}
+
+export function isMachineRecoveryStatus(value: unknown): value is MachineRecoveryStatus {
+    return typeof value === 'string' && MACHINE_RECOVERY_STATUSES.has(value as MachineRecoveryStatus)
+}
+
+/**
+ * The hub's items, read defensively: a row this page cannot make out is dropped, not guessed at —
+ * one malformed entry must not cost the report the entries it can read.
+ */
+export function parseMachineRecoveryItems(payload: unknown): MachineRecoveryItem[] {
+    if (payload === null || typeof payload !== 'object') return []
+    const items = (payload as { items?: unknown }).items
+    if (!Array.isArray(items)) return []
+    const parsed: MachineRecoveryItem[] = []
+    for (const item of items) {
+        if (item === null || typeof item !== 'object') continue
+        const row = item as Record<string, unknown>
+        if (typeof row.sessionId !== 'string' || !row.sessionId) continue
+        if (!isMachineRecoveryStatus(row.status)) continue
+        if (typeof row.reason !== 'string') continue
+        parsed.push({
+            sessionId: row.sessionId,
+            status: row.status,
+            reason: row.reason,
+            attempts: typeof row.attempts === 'number' && Number.isFinite(row.attempts)
+                ? Math.max(0, Math.trunc(row.attempts))
+                : 0,
+            nextCheckAt: typeof row.nextCheckAt === 'number' && Number.isFinite(row.nextCheckAt)
+                ? row.nextCheckAt
+                : null,
+            updatedAt: typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : 0,
+        })
+    }
+    return parsed
+}
+
+export type MachineRecoveryCounts = {
+    total: number
+    /** Back and verified: the session is usable again — not a finished task. */
+    recovered: number
+    /** Still being checked: pending, executing or verifying. */
+    inProgress: number
+    waiting: number
+    /** Needs a person: uncertain or attention (RFC 002 §2 — 待确认 / 需处理). */
+    review: number
+    cancelled: number
+}
+
+export function summarizeMachineRecovery(items: MachineRecoveryItem[]): MachineRecoveryCounts {
+    const counts: MachineRecoveryCounts = { total: items.length, recovered: 0, inProgress: 0, waiting: 0, review: 0, cancelled: 0 }
+    for (const item of items) {
+        if (item.status === 'recovered') counts.recovered++
+        else if (item.status === 'cancelled') counts.cancelled++
+        else if (item.status === 'waiting') counts.waiting++
+        else if (item.status === 'uncertain' || item.status === 'attention') counts.review++
+        else counts.inProgress++
+    }
+    return counts
+}
+
+/** The open recovery items, needs-check first; the settled kinds are the counts' to report. */
+export function outstandingMachineRecovery(items: MachineRecoveryItem[]): MachineRecoveryItem[] {
+    return items
+        .filter((item) => item.status !== 'recovered' && item.status !== 'cancelled')
+        .sort((a, b) => (
+            RECOVERY_DISPLAY_ORDER[a.status] - RECOVERY_DISPLAY_ORDER[b.status]
+            || a.sessionId.localeCompare(b.sessionId)
+        ))
+}
+
+function machineRecoveryStatusKey(status: MachineRecoveryStatus): string {
+    return `settings.machines.recovery.status.${status}`
+}
+
+/**
+ * The item's reason in the reader's words when a sentence exists for the code the hub wrote,
+ * and the code itself when it does not: evidence, never a paraphrase the hub did not give.
+ */
+function machineRecoveryReasonLabel(t: (key: string, params?: Record<string, string | number>) => string, reason: string): string {
+    const key = `settings.machines.recovery.reason.${reason}`
+    const translated = t(key)
+    return translated !== key ? translated : reason
+}
+
+function MachineRecoveryReport(props: {
+    api: ApiClient | null
+    machineId: string
+    /** The session's own name, the one the list and its page show it under; unknown names are omitted. */
+    sessionTitleOf: (sessionId: string) => string | undefined
+}) {
+    const { t, locale } = useTranslation()
+    const [showRest, setShowRest] = useState(false)
+    const query = useQuery({
+        queryKey: ['machines', 'recovery', props.machineId],
+        queryFn: async ({ signal }) => {
+            if (!props.api) throw new Error('API unavailable')
+            return parseMachineRecoveryItems(await props.api.getMachineRecovery(props.machineId, { signal }))
+        },
+        enabled: Boolean(props.api),
+        retry: false,
+        // While the hub still owes this machine sessions, the page asks for the report again —
+        // a read, never a command. Nothing open: it stops asking.
+        refetchInterval: (current) => (outstandingMachineRecovery(current.state.data ?? []).length > 0 ? 10_000 : false),
+    })
+
+    // 404 is a hub that cannot speak of recovery (an older one, or a machine it no longer knows):
+    // said as that, not as a report of zero items.
+    const unknownToThisHub = query.error instanceof ApiError && query.error.status === 404
+    const readFailed = query.error !== null
+    // "Check again" reads the report a moment sooner; it reruns nothing (RFC 002 §6).
+    const recheckButton = (
+        <button
+            type="button"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+            className="rounded text-[var(--app-link)] hover:underline disabled:opacity-60"
+        >
+            {query.isFetching ? t('settings.machines.recovery.checking') : t('settings.machines.recovery.recheck')}
+        </button>
+    )
+    const errorLine = (
+        <div role="alert" className="mt-0.5 text-xs leading-snug text-red-600 dark:text-red-400">
+            {t('settings.machines.recovery.error')}
+            {' '}
+            {recheckButton}
+        </div>
+    )
+    const items = query.data
+    // The report is only what the hub said. No answer yet, or nothing open: no line — and a read
+    // that failed is said as a failure, never as an empty tally (a silent zero would be the false
+    // success RFC 002 §5 forbids). A refetch that fails keeps the last report beside the failure.
+    if (items === undefined || items.length === 0) {
+        if (unknownToThisHub && items === undefined) {
+            return (
+                <div className="mt-0.5 text-xs leading-snug text-[var(--app-hint)]">
+                    {t('settings.machines.recovery.unavailable')}
+                </div>
+            )
+        }
+        return readFailed ? errorLine : null
+    }
+
+    const counts = summarizeMachineRecovery(items)
+    const outstanding = outstandingMachineRecovery(items)
+    const needsCheck = outstanding.filter((item) => item.status === 'uncertain' || item.status === 'attention')
+    const rest = outstanding.filter((item) => item.status !== 'uncertain' && item.status !== 'attention')
+    const fmt = (count: number) => new Intl.NumberFormat(locale).format(count)
+    const countSegments = [
+        counts.inProgress > 0 ? t('settings.machines.recovery.count.inProgress', { count: fmt(counts.inProgress) }) : '',
+        counts.waiting > 0 ? t('settings.machines.recovery.count.waiting', { count: fmt(counts.waiting) }) : '',
+        counts.review > 0 ? t('settings.machines.recovery.count.review', { count: fmt(counts.review) }) : '',
+        counts.cancelled > 0 ? t('settings.machines.recovery.count.cancelled', { count: fmt(counts.cancelled) }) : '',
+    ].filter(Boolean)
+    const timeOf = (at: number) => new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(at)
+
+    const renderItem = (item: MachineRecoveryItem) => {
+        const name = props.sessionTitleOf(item.sessionId)
+        const segments = [
+            name ?? '',
+            t(machineRecoveryStatusKey(item.status)),
+            machineRecoveryReasonLabel(t, item.reason),
+            item.nextCheckAt !== null ? t('settings.machines.recovery.nextCheck', { time: timeOf(item.nextCheckAt) }) : '',
+        ].filter(Boolean)
+        return (
+            <li
+                key={item.sessionId}
+                data-testid={`machine-recovery-item-${item.sessionId}`}
+                className={item.status === 'uncertain' || item.status === 'attention'
+                    ? 'text-[var(--app-fg)]'
+                    : 'text-[var(--app-hint)]'}
+            >
+                {segments.join(' · ')}
+            </li>
+        )
+    }
+
+    return (
+        <div className="mt-0.5 text-xs leading-snug text-[var(--app-hint)]" data-testid={`machine-recovery-${props.machineId}`}>
+            {/* Plain text, like the online count: a tally that moves as the hub works is not a status
+                to announce once per change (2026-12-11 audit). */}
+            <span>
+                {t('settings.machines.recovery.summary', { recovered: fmt(counts.recovered), total: fmt(counts.total) })}
+                {countSegments.length > 0 ? ` · ${countSegments.join(' · ')}` : ''}
+            </span>
+            {' '}
+            {recheckButton}
+            {/* A recovered session is interactive again, not a finished task: the last turn's result may
+                still be unknown. The report says so under the tally, once (RFC 002 §5, 宪法 C2). */}
+            <p className="mt-0.5">{t('settings.machines.recovery.hint')}</p>
+            {needsCheck.length > 0 ? (
+                <ul className="mt-1 space-y-0.5">
+                    {needsCheck.map(renderItem)}
+                </ul>
+            ) : null}
+            {rest.length > 0 ? (
+                <div className="mt-1">
+                    <button
+                        type="button"
+                        aria-expanded={showRest}
+                        onClick={() => setShowRest((value) => !value)}
+                        className="rounded text-[var(--app-link)] hover:underline"
+                    >
+                        {showRest
+                            ? t('settings.machines.recovery.hideOthers')
+                            : t('settings.machines.recovery.showOthers', { count: fmt(rest.length) })}
+                    </button>
+                    {showRest ? (
+                        <ul className="mt-1 space-y-0.5">
+                            {rest.map(renderItem)}
+                        </ul>
+                    ) : null}
+                </div>
+            ) : null}
+            {readFailed ? errorLine : null}
+        </div>
+    )
+}
+
 function MachineRow(props: {
     api: ApiClient | null
     machine: Machine
@@ -45,6 +299,7 @@ function MachineRow(props: {
     /** A restart of many is under way: the row's button is here, but not for pressing. */
     restartDisabled?: boolean
     canUpgradeRunner?: boolean
+    sessionTitleOf: (sessionId: string) => string | undefined
 }) {
     const { t } = useTranslation()
     const queryClient = useQueryClient()
@@ -67,7 +322,17 @@ function MachineRow(props: {
         },
         onMutate: () => setUpgradeNotice(null),
         onSuccess: (result) => {
-            setUpgradeNotice({ tone: 'ok', text: result.message })
+            // `phase: 'pending'` is the runner saying the new build is in place but its sessions on it are
+            // not verified; `phase: 'installed'` says a restart or handoff is still owed. Neither is a
+            // completed upgrade, and the hub's own message alone would read as one (RFC 002 §5: 已安装
+            // 不是已恢复). An older runner without `phase` keeps the answer it always gave.
+            const unverified = (result.phase === 'pending' || result.phase === 'installed') && result.status !== 'error'
+            setUpgradeNotice({
+                tone: 'ok',
+                text: unverified
+                    ? t('settings.machines.upgradeRunnerPending', { message: result.message })
+                    : result.message,
+            })
             void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
         },
         onError: (err) => {
@@ -164,6 +429,11 @@ function MachineRow(props: {
                         <div className="mt-0.5 truncate text-xs leading-snug text-[var(--app-hint)]">{subtitle}</div>
                     ) : null}
                     {props.modelConfig ? <ModelConfigBadge status={props.modelConfig} /> : null}
+                    <MachineRecoveryReport
+                        api={props.api}
+                        machineId={props.machine.id}
+                        sessionTitleOf={props.sessionTitleOf}
+                    />
                 </div>
                 {/* One machine's sessions only: the same dialog, asked about this machine. The button is here whatever
                     the run is doing and says so with `disabled` — a button that vanishes moves the row and takes the
@@ -311,6 +581,13 @@ export default function SettingsMachinesPage() {
                                 && machine.active
                                 && machine.metadata?.capabilities?.includes('upgrade-runner')
                             )}
+                            // The same name the session list and the session's own page show a
+                            // recovery item's session under; a session this list no longer holds is
+                            // named by no one here (2026-12-11 audit).
+                            sessionTitleOf={(sessionId) => {
+                                const session = sessions.find((candidate) => candidate.id === sessionId)
+                                return session ? getSessionTitle(session) : undefined
+                            }}
                         />
                     ))
                 )}

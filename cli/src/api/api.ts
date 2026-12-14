@@ -506,7 +506,7 @@ export class ApiClient {
             this.explicitHubEntryManager && !options?.hubEntryManager
                 ? { ...options, hubEntryManager: this.explicitHubEntryManager }
                 : options
-        return new ApiSessionClient(this.token, session, mergedOptions)
+        return new ApiSessionClient(this.token, session, { persistConsumption: true, ...mergedOptions })
     }
 
     machineSyncClient(machine: Machine, options?: {

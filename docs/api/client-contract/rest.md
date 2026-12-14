@@ -439,10 +439,16 @@ Source: `hub/src/web/routes/machines.ts`; schemas `SpawnSessionRequestSchema`, `
 | `GET /api/machines` | — | `{machines: Machine[]}` (online machines in the caller's namespace) |
 | `PATCH /api/machines/:id` | `{displayName}` (trimmed; ≤ 64 chars; empty clears back to hostname) | `{ok: true}` |
 | `GET /api/machines/:id/agent-availability` | — | `{agents: {agent, available, reason?: 'not_found'\|'invalid_configuration'}[]}`; 409 `runner_upgrade_required` on old runners |
-| `POST /api/machines/:id/spawn` | `{directory, agent?, model?, effort?, modelReasoningEffort?, yolo?, permissionMode?, sessionType?: 'simple'\|'worktree', worktreeName?, serviceTier?, collaborationMode?, copilotAgentMode?, startingMode?: 'remote'\|'pty'}` | `{type: 'success', sessionId}` \| `{type: 'error', message, code?, agent?}` (agy accepts only `remote`) |
+| `POST /api/machines/:id/spawn` | `{directory, requestId?, agent?, model?, effort?, modelReasoningEffort?, yolo?, permissionMode?, sessionType?: 'simple'\|'worktree', worktreeName?, serviceTier?, collaborationMode?, copilotAgentMode?, startingMode?: 'remote'\|'pty'}` | `{type: 'success', sessionId}` \| `{type: 'error', message, code?, agent?}` (agy accepts only `remote`) |
+| `GET /api/machines/:id/spawn/:requestId` | — | Original creation result, or 409 `spawn_pending`, `spawn_conflict`, `spawn_unknown`; 404 when no receipt is available. |
+| `GET /api/machines/:id/recovery` | — | `{items: [{sessionId,status,reason,attempts,nextCheckAt,updatedAt}]}` scoped to the signed-in namespace and this machine. `recovered` confirms a session, not its previous task. |
 | `POST /api/machines/:id/list-directory` | `{path, includeHidden?}` | `{success, entries?: (DirectoryEntry & {isGitRepo?})[], error?}` |
 | `POST /api/machines/:id/paths/exists` | `{paths: string[]}` (≤ 1000) | `{exists: Record<string, boolean>, outsideWorkspaceRoots?: string[]}` |
 | `POST /api/machines/:id/restart-runner` | `{}` | `{message}`; errors carry `code`: 404 `machine_not_found`, 503 `machine_offline`, other Runner failures 500 |
+
+Persist one `requestId` per creation intent before submitting. It is scoped to the Core, namespace and user. Do not use a different target or payload under the same key. Query the original device after timeout. Neither a missing receipt nor a preallocated session is authorization to launch again. Submit the first draft separately with its own `localId`, only to the confirmed session. `childStarted: false` is a definitive pre-launch rejection. Older Core builds may not expose either GET; retain the original intent for review.
+
+Upgrade results may include `phase: installed | pending | verified`. An installed binary or a queued desktop update request does not prove the agent restarted. Verify sessions individually. See [recovery policy](../../ARCHITECTURE_RFC_002.md).
 
 Agent quota queries are optional machine-scoped RPCs. The Runner resolves the
 selected Claude Code/Codex/Kimi credentials locally; these endpoints never

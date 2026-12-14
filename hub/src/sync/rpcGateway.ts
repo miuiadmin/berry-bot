@@ -1276,6 +1276,14 @@ export class RpcGateway {
         return await this.machineRpc(machineId, RPC_METHODS.ListClaudeModels, {}, MODEL_LIST_RPC_TIMEOUT_MS) as RpcListClaudeModelsResponse
     }
 
+    async probeRecoverySession(row: { sessionId: string; namespace: string; actionId: string; generation: number }): Promise<boolean> {
+        const method = `${row.sessionId}:${RPC_METHODS.Ping}`
+        const socketId = this.rpcRegistry.getSocketIdForMethod(method)
+        if (!socketId) return false
+        const result = await this.rpcCall(method, { actionId: row.actionId, generation: row.generation }, 4000, row.namespace)
+        return this.rpcRegistry.getSocketIdForMethod(method) === socketId && (result as { ok?: unknown } | null)?.ok === true
+    }
+
     private async sessionRpc(
         sessionId: string,
         method: string,

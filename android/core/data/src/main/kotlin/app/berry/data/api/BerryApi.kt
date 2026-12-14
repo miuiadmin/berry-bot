@@ -96,6 +96,7 @@ import app.berry.protocol.wire.MachineListDirectoryRequest
 import app.berry.protocol.wire.MachineListDirectoryResponse
 import app.berry.protocol.wire.MachinePathsExistsRequest
 import app.berry.protocol.wire.MachinePathsExistsResponse
+import app.berry.protocol.wire.MachineRecoveryResponse
 import app.berry.protocol.wire.MachinesResponse
 import app.berry.protocol.wire.RestartRunnerResponse
 import app.berry.protocol.wire.MessagesResponse
@@ -2436,12 +2437,43 @@ class BerryApi internal constructor(
         )
 
     /**
+     * `GET /api/machines/:id/recovery` (RFC 002): the read-only recovery
+     * report of one device, scoped by the hub to this account's namespace.
+     * No write, no retry of anything — the caller renders what the hub says.
+     *
+     * A 404 is an older Core without the route (or a machine the Core does
+     * not list): it stays an [ApiError]; the caller must not read it as
+     * "nothing to recover" — silence is not an empty report, let alone a
+     * clean one.
+     */
+    suspend fun getMachineRecovery(machineId: String): MachineRecoveryResponse =
+        request("GET", url("api", "machines", machineId, "recovery").build())
+
+    /**
      * `POST /api/machines/:id/spawn`. The response discriminates on `type`,
      * not HTTP status — a failed spawn is still HTTP 200 with `type: 'error'`.
      */
     suspend fun spawnSession(machineId: String, spawn: SpawnSessionRequest): SpawnResponse {
         val withRequestId = if (spawn.requestId != null) spawn else spawn.copy(requestId = UUID.randomUUID().toString())
-        return request("POST", url("api", "machines", machineId, "spawn").build(), withRequestId.toJsonBody())
+        val body = withRequestId.toJsonBody()
+        // A 503 with Retry-After: 0 can replay even with connection retries disabled.
+        val oneShot = object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+        val text = executeRawWith(
+            "POST", url("api", "machines", machineId, "spawn").build(), oneShot,
+            client, CallTimeoutTier.DEFAULT, cancellableBodyRead = false, singleAttempt = true,
+            read = ::readResponseText,
+        )
+        return BerryJson.decodeFromString(text)
+    }
+
+    /** Read-only reconciliation. A 404 (including an old Core) is not permission to repeat a spawn. */
+    suspend fun lookupSpawn(machineId: String, requestId: String): SpawnResponse {
+        return request("GET", url("api", "machines", machineId, "spawn", requestId).build())
     }
 
     /** Installed/static-configured Agents reported by the selected runner. */

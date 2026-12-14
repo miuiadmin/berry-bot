@@ -1,0 +1,266 @@
+import { describe, expect, it, spyOn } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Machine, Session } from '@berry/protocol/types'
+import { RecoveryStore } from '../store/recoveryStore'
+import { RecoveryCoordinator } from './recoveryCoordinator'
+
+function fixture(probe = async () => true, resumeIdle?: () => Promise<boolean>) {
+    let now = 1_000
+    let authorized = true
+    let probes = 0
+    const session = {
+        namespace: 'ns', id: 's', active: true, activeAt: now, createdAt: 1,
+        metadata: { machineId: 'm', path: '/fixture', flavor: 'dsh', startedBy: 'runner', hostStartMarker: 'start-1', dshSessionId: 'native' }
+    } as Session
+    const machine = { namespace: 'ns', id: 'm', active: true, runnerState: { status: 'running', startedAt: 10 } } as Machine
+    const store = new RecoveryStore(':memory:')
+    const coordinator = new RecoveryCoordinator(store, {
+        resumeIdle, now: () => now, session: () => session, machine: () => machine,
+        authorized: () => authorized, nativeId: s => s.metadata?.dshSessionId,
+        busy: () => false, probe: async () => { probes++; return probe() }
+    })
+    return {
+        machine, session, coordinator, store, item: () => store.list('ns')[0]!, probes: () => probes,
+        advance: (ms: number) => { now += ms; session.activeAt = now }, revoke: () => { authorized = false }
+    }
+}
+
+describe('recovery coordinator', () => {
+    it('reopens an interrupted lease in the same SQLite plan and fences stale or competing reports', () => {
+        const dir = mkdtempSync(join(import.meta.dir, '.recovery-test-'))
+        const path = join(dir, 'fixture.db')
+        const first = new RecoveryStore(path)
+        try {
+            const target = { namespace: 'n', machineId: 'm', sessionId: 's', identity: 'hash', originalRun: null, blocker: null, runnerStartedAt: null }
+            first.record([target, target], 'disconnect', 0)
+            const [old] = first.due(0)
+            expect(first.claim(old!, 0)).toBe(true)
+            first.close()
+            const second = new RecoveryStore(path)
+            try {
+                second.record([target], 'startup', 1)
+                expect(second.due(9999)).toHaveLength(0)
+                const [next] = second.due(10000)
+                expect(next!.actionId).toBe(old!.actionId)
+                expect(second.claim(next!, 10000)).toBe(true)
+                expect(second.claim(old!, 10000)).toBe(false)
+                expect(second.report(old!, 'recovered', 'late', 10001, null)).toBe(false)
+                second.cancel('n', 's', 'archived', 10002)
+                expect(second.report(next!, 'recovered', 'late', 10003, null)).toBe(false)
+                expect(second.list('n')).toMatchObject([{ status: 'cancelled', intentVersion: 2 }])
+                expect(second.list('other')).toEqual([])
+                expect(second.list('n', 'other')).toEqual([])
+            } finally { second.close() }
+        } finally { first.close(); rmSync(dir, { recursive: true, force: true }) }
+    })
+
+    it('wakes an offline plan on an inventory report, requiring a session probe', async () => {
+        const f = fixture()
+        f.machine.active = false
+        f.coordinator.record([f.session], 'startup')
+        await f.coordinator.tick()
+        expect(f.item()).toMatchObject({ status: 'waiting', reason: 'device_offline' })
+        expect(f.item().nextCheckAt).toBeGreaterThan(1000)
+        f.machine.active = true
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.probes()).toBe(1)
+        expect(f.item().status).toBe('recovered')
+    })
+
+    for (const change of ['stop', 'revoke', 'archive', 'workspace'] as const) {
+        it(`ignores a late ping after ${change}`, async () => {
+            let finish!: (answer: boolean) => void
+            const f = fixture(() => new Promise<boolean>(resolve => { finish = resolve }))
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            f.coordinator.record([f.session], 'disconnect')
+            const tick = f.coordinator.tick()
+            expect(f.item().status).toBe('verifying')
+            if (change === 'stop') f.coordinator.cancel('s', 'stopped')
+            if (change === 'revoke') f.revoke()
+            if (change === 'archive') f.session.metadata!.lifecycleState = 'archived'
+            if (change === 'workspace') f.session.metadata!.path = '/another'
+            finish(true)
+            await tick
+            expect(f.item().status).toBe(change === 'workspace' ? 'uncertain' : 'cancelled')
+            expect(f.probes()).toBe(1)
+        })
+    }
+
+    it('does not infer task completion or restart on missing capabilities or empty inventory', async () => {
+        const f = fixture()
+        f.session.thinking = true
+        f.coordinator.record([f.session], 'disconnect')
+        f.session.thinking = false
+        await f.coordinator.tick()
+        expect(f.item().reason).toBe('inventory_required')
+        f.coordinator.heartbeat(f.machine, [], true)
+        expect(f.item().reason).toBe('run_unconfirmed')
+        expect(f.probes()).toBe(0)
+    })
+
+    it('does not report installation as handoff; retries probes with a cap and opens the circuit', async () => {
+        const f = fixture(async () => false)
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        f.coordinator.record([f.session], 'upgrade')
+        await f.coordinator.tick()
+        expect(f.item().reason).toBe('handoff_unverified')
+        f.machine.runnerState!.startedAt = 11
+        for (let i = 0; i < 12; i++) {
+            f.advance(30_000)
+            f.coordinator.heartbeat(f.machine, ['s'], false)
+            await f.coordinator.tick()
+        }
+        expect(f.item()).toMatchObject({ status: 'attention', nextCheckAt: null })
+        expect(f.probes()).toBeLessThanOrEqual(8)
+        expect(f.probes()).toBeGreaterThan(1)
+    })
+
+    it('keeps a stop a person asked for fenced until the resume that answers for it', () => {
+        const f = fixture()
+        f.coordinator.cancel('s', 'stopped')
+        const version = f.coordinator.stopFenceVersion('ns', 's')
+        expect(version).toBeGreaterThan(0)
+        expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
+        // The end report of the process the stop ended is not a hand opening the session again.
+        f.coordinator.cancel('s', 'terminated')
+        expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
+        // A resume that began before a newer stop may not retire that stop.
+        f.coordinator.cancel('s', 'stopped')
+        f.coordinator.reopen('ns', 's', version!)
+        expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
+        // The resume of the current stop answers for exactly that stop.
+        f.coordinator.reopen('ns', 's', f.coordinator.stopFenceVersion('ns', 's')!)
+        expect(f.coordinator.stopFenced('ns', 's')).toBe(false)
+        // A stop of another session, or of another namespace's session, is not this one's fence.
+        f.coordinator.cancel('s', 'stopped')
+        expect(f.coordinator.stopFenced('ns', 'other')).toBe(false)
+        expect(f.coordinator.stopFenced('other', 's')).toBe(false)
+    })
+
+    it('never takes a hub path down with it when its store will not answer', async () => {
+        const f = fixture()
+        f.store.close()
+        const warns: string[] = []
+        const warn = spyOn(console, 'warn').mockImplementation((line: unknown) => warns.push(String(line)))
+        try {
+            f.coordinator.record([f.session], 'disconnect')
+            f.coordinator.cancel('s', 'stopped')
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            f.coordinator.registered('ns', 'm')
+            expect(f.coordinator.list('ns')).toEqual([])
+            // A fence that cannot be read counts as fenced: a stop outranks an automatic recycle.
+            expect(f.coordinator.stopFenced('ns', 's')).toBe(true)
+            // The rounds the signals scheduled settle into the backoff circuit.
+            await new Promise<void>(resolve => setImmediate(resolve))
+            const deferred = (): number => warns.filter((line) => line.includes('reconciliation deferred')).length
+            expect(deferred()).toBeGreaterThanOrEqual(1)
+            // A paused coordinator does not hammer the broken store: the count holds while the pause holds.
+            const settled = deferred()
+            await f.coordinator.tick()
+            await f.coordinator.tick()
+            expect(deferred()).toBe(settled)
+            // Past the pause it tries one more round, not a tight loop.
+            f.advance(120_000)
+            await f.coordinator.tick()
+            expect(deferred()).toBe(settled + 1)
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
+    it('ages superseded history out and leaves the row a device still owes', () => {
+        const f = fixture()
+        f.coordinator.record([f.session], 'disconnect')
+        f.advance(1)
+        // A maintenance outage supersedes the first item outright.
+        f.coordinator.record([f.session], 'upgrade')
+        expect(f.item().reason).toBe('upgrade')
+        const removed = f.store.pruneExpired(1_000 + 8 * 24 * 60 * 60_000)
+        expect(removed).toBeGreaterThanOrEqual(1)
+        expect(f.item()).toMatchObject({ sessionId: 's', reason: 'upgrade' })
+    })
+
+    it('names the process by its pid: another one answering the ping is not the one recorded', async () => {
+        const f = fixture()
+        f.session.metadata!.hostPid = 4242
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        f.coordinator.record([f.session], 'disconnect')
+        // The process that answers now is a different number: a wrapper that was replaced, not resumed.
+        f.session.metadata!.hostPid = 5151
+        await f.coordinator.tick()
+        expect(f.item()).toMatchObject({ status: 'uncertain', reason: 'identity_unverified' })
+        expect(f.probes()).toBe(0)
+    })
+
+    it('does not claim the run the item was recorded of is recovered when another one runs now', async () => {
+        const f = fixture()
+        f.session.activeTurnStartedAt = 2_000
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        f.coordinator.record([f.session], 'disconnect')
+        // The session is back, idle, same process — but the turn it was recording is gone.
+        f.session.activeTurnStartedAt = 3_500
+        await f.coordinator.tick()
+        expect(f.item()).toMatchObject({ status: 'uncertain', reason: 'run_superseded' })
+        expect(f.probes()).toBe(0)
+        // The run the item was of still running: the ping verifies it, nothing more.
+        f.session.activeTurnStartedAt = 2_000
+        f.advance(31_000)
+        f.coordinator.heartbeat(f.machine, ['s'], false)
+        await f.coordinator.tick()
+        expect(f.item().status).toBe('recovered')
+    })
+})
+
+
+describe('automatic recovery requires positive exit proof', () => {
+    it('reserves one resume per generation and verifies the same native context before declaring recovery', async () => {
+        let launches = 0
+        const f = fixture(async () => true, async () => { launches++; return true })
+        try {
+            f.session.metadata!.hostPid = 21
+            f.coordinator.recordExit(f.session)
+            f.coordinator.recordExit(f.session)
+            f.session.active = false
+            f.coordinator.heartbeat(f.machine, [], false)
+            await Bun.sleep(5)
+            await f.coordinator.tick()
+            expect(launches).toBe(1)
+            expect(f.item().status).not.toBe('recovered')
+            f.advance(5000)
+            await f.coordinator.tick()
+            expect(launches).toBe(1)
+            f.session.active = true
+            f.session.metadata!.hostPid = 42
+            f.session.metadata!.hostStartMarker = 'new-generation'
+            f.advance(20_000)
+            f.coordinator.heartbeat(f.machine, ['s'], false)
+            await f.coordinator.tick()
+            expect(f.item().status).toBe('recovered')
+            expect(launches).toBe(1)
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+    for (const risk of ['manual stop', 'lost contact', 'in flight', 'access removed', 'native context changed']) {
+        it(`does not respawn after ${risk}`, async () => {
+            let launches = 0
+            const f = fixture(async () => true, async () => { launches++; return true })
+            try {
+                f.session.metadata!.hostPid = 21
+                if (risk === 'in flight') f.session.thinking = true
+                if (risk === 'lost contact') f.coordinator.record([f.session], 'disconnect')
+                else f.coordinator.recordExit(f.session)
+                if (risk === 'manual stop') f.coordinator.cancel(f.session.id, 'stopped')
+                if (risk === 'access removed') f.revoke()
+                if (risk === 'native context changed') f.session.metadata!.dshSessionId = 'new'
+                f.session.active = false
+                f.coordinator.heartbeat(f.machine, [], false)
+                await Bun.sleep(5)
+                f.advance(5000)
+                await f.coordinator.tick()
+                expect(launches).toBe(0)
+                expect(f.item().status).not.toBe('recovered')
+            } finally { f.coordinator.stop(); f.store.close() }
+        })
+    }
+})

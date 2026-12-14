@@ -14,6 +14,11 @@ interface ChatDrafts {
 
     suspend fun clear(sessionId: String)
 
+    /** Only after the send has its own durable outbox entry. Never for ordinary draft edits. */
+    suspend fun afterOutboxCommit(sessionId: String, clearDraft: Boolean) {
+        if (clearDraft) clear(sessionId)
+    }
+
     /** Resume/reopen returned a different id: carry the draft across. */
     suspend fun move(fromSessionId: String, toSessionId: String)
 

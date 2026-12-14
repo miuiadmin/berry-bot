@@ -804,6 +804,66 @@ describe('stale background-job meter copy', () => {
     })
 })
 
+describe('machine recovery report copy (RFC 002)', () => {
+    const english: Record<string, string> = en
+    const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()
+    const keys = Object.keys(english).filter((key) => key.startsWith('settings.machines.recovery.'))
+        .concat('settings.machines.upgradeRunnerPending')
+
+    it('ships every recovery key in every locale, with the same placeholders, translated rather than copied', () => {
+        // The report is the only place a reader learns what became of their sessions after an
+        // interruption; a key missing from a locale falls back to English silently.
+        expect(keys.length).toBeGreaterThanOrEqual(40)
+        for (const [locale, dict] of shippedLocales) {
+            const missing = keys.filter((key) => !(key in dict))
+            expect(missing, `${locale} is missing recovery keys`).toEqual([])
+            for (const key of keys) {
+                expect(placeholders(dict[key] ?? ''), `${locale} ${key}`).toEqual(placeholders(english[key]))
+                expect(dict[key], `${locale} ${key} should not ship the English copy`).not.toBe(english[key])
+            }
+        }
+    })
+
+    it('names every status the hub reports a recovery item in, in every locale', () => {
+        for (const status of ['pending', 'executing', 'verifying', 'recovered', 'waiting', 'uncertain', 'attention', 'cancelled']) {
+            const key = `settings.machines.recovery.status.${status}`
+            expect(english[key], `en should describe the ${status} status`).toBeTruthy()
+            for (const [locale, dict] of shippedLocales) {
+                expect(dict[key], `${locale} should describe the ${status} status`).toBeTruthy()
+            }
+        }
+    })
+
+    it('never lets the tally read a recovery as a finished task, or an install as a done upgrade', () => {
+        // The hint carries the constitutional line: a session being usable again is not the task
+        // having finished (RFC 002 §5 — 恢复会话不等于恢复任务).
+        expect(english['settings.machines.recovery.hint']).toContain('not that its task finished')
+        for (const [locale, dict] of [...shippedLocales, ['en', english]] as Array<[string, Record<string, string>]>) {
+            expect(dict['settings.machines.recovery.hint'], `${locale} should say it`).toBeTruthy()
+            expect(english['settings.machines.recovery.summary'], 'the tally counts sessions, not tasks').toContain('{total}')
+        }
+        // And the upgrade notice withholds completion, in every locale, with the hub's message in it.
+        expect(placeholderNames(english['settings.machines.upgradeRunnerPending'])).toEqual(['message'])
+        for (const [locale, dict] of shippedLocales) {
+            expect(placeholderNames(dict['settings.machines.upgradeRunnerPending'] ?? ''), `${locale}`).toEqual(['message'])
+            expect(dict['settings.machines.upgradeRunnerPending'], `${locale} should not ship the English copy`)
+                .not.toBe(english['settings.machines.upgradeRunnerPending'])
+        }
+    })
+
+    it('has a translation for every recovery key the source asks for (a missing one shows as the key itself)', () => {
+        const used = new Set<string>()
+        for (const file of sourceFiles(SRC)) {
+            const text = readFileSync(file, 'utf8')
+            for (const match of text.matchAll(/\bt\(\s*'(settings\.machines\.recovery\.[A-Za-z0-9_.]*)'/g)) {
+                used.add(match[1])
+            }
+        }
+        expect(used.size).toBeGreaterThanOrEqual(3)
+        expect([...used].filter((key) => !(key in english)), 'keys used in source but missing from en').toEqual([])
+    })
+})
+
 describe('the gap-filling translations are written in the target language', () => {
     const english: LocaleDict = en
     // Keys a translator cannot leave in English; product names and PR chips are

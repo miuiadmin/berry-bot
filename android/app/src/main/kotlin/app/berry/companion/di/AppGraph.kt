@@ -19,8 +19,6 @@ import app.berry.companion.feature.files.MarkdownPreviewPrefs
 import app.berry.companion.feature.files.filesDirExpandDataStore
 import app.berry.companion.feature.newsession.CodexImportedSessionsStore
 import app.berry.companion.feature.newsession.DataStoreCodexImportedSessionsStore
-import app.berry.companion.feature.newsession.DataStoreNewSessionPrefs
-import app.berry.companion.feature.newsession.NewSessionPrefs
 import app.berry.companion.feature.telemetry.telemetryAppVersion
 import app.berry.companion.feature.telemetry.telemetryIdentity
 import app.berry.companion.feature.sessions.SessionDisplayPrefs
@@ -183,13 +181,6 @@ class AppGraph(context: Context) {
     val hubRegistry: HubRegistry = HubRegistry(hubRegistryStorage)
 
     /**
-     * Create-form persistence (last machine / recent paths / draft), app-wide
-     * like the web's localStorage twin — machine ids are globally unique, so
-     * hub scoping is unnecessary.
-     */
-    val newSessionPrefs: NewSessionPrefs = DataStoreNewSessionPrefs(appContext.berryDataStore)
-
-    /**
      * Directory-browser show-hidden choice (web
      * `hapi:workspaceBrowserShowHidden` localStorage twin), read at every
      * browser open and written on every toggle.
@@ -239,7 +230,7 @@ class AppGraph(context: Context) {
     /**
      * Codex import markers (thread id → imported-at), the DataStore twin of
      * the web's localStorage `berry.codexImportedSessions`. App-wide
-     * for the same reason as [newSessionPrefs].
+     * for this installation.
      */
     val codexImportedSessionsStore: CodexImportedSessionsStore =
         DataStoreCodexImportedSessionsStore(appContext.berryDataStore, scope)

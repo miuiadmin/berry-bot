@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { buildChildExitNotices } from './childExitNotice'
 
 describe('buildChildExitNotices', () => {
+    it('requires unambiguous ownership and a definite nonzero exit', () => {
+        const owner = { pid: 42, confirmedSessionId: 's', processStartMarker: 'g' }
+        const options = { intentional: false, exitCode: 1, time: 123 }
+        expect(buildChildExitNotices(owner, options)[0]).toMatchObject({ exitKind: 'unexpected_exit', time: 123 })
+        for (const patch of [
+            { processStartMarker: ' ' }, { processStartMarker: undefined }, { requestedSessionId: 'other' },
+            { tracked: { sharedSessions: {} } },
+            { tracked: { happySessionMetadataFromLocalWebhook: { hostStartMarker: 'different' } } }
+        ]) {
+            expect(buildChildExitNotices({ ...owner, ...patch }, options)[0]).not.toHaveProperty('exitKind')
+        }
+        for (const exitCode of [0, undefined, null, NaN]) {
+            expect(buildChildExitNotices(owner, { ...options, exitCode })[0]).not.toHaveProperty('exitKind')
+        }
+    })
+
     it('reports every Berry Bot root owned by one runner child exactly once', () => {
         const notices = buildChildExitNotices({
             pid: 4321,

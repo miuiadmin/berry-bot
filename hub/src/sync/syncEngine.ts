@@ -7,6 +7,8 @@
  * - No E2E encryption; data is stored as JSON in SQLite
  */
 
+import { RecoveryStore, type RecoveryItem } from '../store/recoveryStore'
+import { RecoveryCoordinator } from './recoveryCoordinator'
 import { readHubEnv } from '../config/environment'
 import {
     isBotHubMessageLocalId, type SessionReadStateRequest, isKnownFlavor, matchesClaudeSessionId, isLiveLifecycleState, isSteeringSupportedForSession, MACHINE_CAPABILITIES, type LocalResumeTarget, type ResumableSession, type SessionEndReason, type UpgradeRunnerRequest, type UpgradeRunnerResponse } from '@berry/protocol'
@@ -280,11 +282,11 @@ import type { SpawnPlanOutcome } from './rpcGateway'
 
 export type ResumeSessionResult =
     | { type: 'success'; sessionId: string }
-    | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'rpc_target_missing' | 'engine_unresponsive'; rollbackSafe?: boolean }
+    | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'rpc_target_missing' | 'engine_unresponsive' | 'user_stopped'; rollbackSafe?: boolean }
 
 export type ReopenSessionResult =
     | { type: 'success'; sessionId: string; resumed: boolean; cursorSessionProtocol?: 'acp' | 'stream-json' }
-    | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'metadata_conflict' | 'rpc_target_missing' | 'engine_unresponsive' }
+    | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'metadata_conflict' | 'rpc_target_missing' | 'engine_unresponsive' | 'user_stopped' }
     | { type: 'incomplete'; message: string; missing: [string, ...string[]] }
 
 export type LocalResumeTargetResult =
@@ -637,6 +639,17 @@ function ownsDurableDelivery(flavor: string | null | undefined): boolean {
 }
 
 export class SyncEngine {
+    private readonly recovery: RecoveryCoordinator
+
+    listRecoveryItems(namespace: string, machineId?: string): RecoveryItem[] {
+        return this.recovery.list(namespace, machineId)
+    }
+
+    private recordMachineRecovery(machineId: string, namespace: string, cause: 'reconnect' | 'runner_restart' | 'upgrade', version?: string): void {
+        this.recovery?.record(this.sessionCache.getSessions().filter(s => s.namespace === namespace
+            && s.metadata?.machineId === machineId && s.active), cause, version)
+    }
+
     private readonly archiveRequests = new Map<string, Promise<void>>()
     // KillSession's beforeKill drain completes before the CLI's async cleanup
     // closes the session socket, so a runner prepare-stop that loses that race
@@ -1097,6 +1110,7 @@ export class SyncEngine {
         private readonly io: Server,
         rpcRegistry: RpcRegistry,
         sseManager: SSEManager,
+        recoveryStore = new RecoveryStore(store.dbPath ?? ':memory:'),
     ) {
         this.sseManager = sseManager
         this.eventPublisher = new EventPublisher(sseManager, (event) => this.resolveNamespace(event))
@@ -1104,6 +1118,7 @@ export class SyncEngine {
             this.getActiveStreamBaselines(namespace, sessionId, all)
         )
         this.sessionCache = new SessionCache(store, this.eventPublisher, {
+            beforeExpire: session => this.recovery?.record([session], 'disconnect'),
             // mergeSessionData is the single choke point that deletes rows for
             // merges — resume-id rotation here and sessionCache's internal
             // dedup alike — so enumeration cleanup rides on one hook.
@@ -1151,6 +1166,26 @@ export class SyncEngine {
             }
         )
         this.rpcGateway = new RpcGateway(io, rpcRegistry)
+        this.recovery = new RecoveryCoordinator(recoveryStore, {
+            session: id => this.sessionCache.getSession(id),
+            machine: id => this.machineCache.getMachine(id),
+            authorized: (namespace, machineId, sessionId) => {
+                const session = store.sessions.getSessionByNamespace(sessionId, namespace)
+                const metadata = session?.metadata as Session['metadata'] | undefined
+                return metadata?.machineId === machineId && metadata.lifecycleState !== 'archived'
+                    && store.machines.getMachineByNamespace(machineId, namespace) !== null
+            },
+            nativeId: s => this.resolveAgentResumeId(s, s.namespace, { persist: false }) ?? undefined,
+            busy: s => this.sessionCache.hasInterruptedTurn(s.id) || !!store.sessionJobs.getPrimaryLiveRunning(s.id),
+            probe: row => this.rpcGateway.probeRecoverySession(row),
+            resumeIdle: async row => {
+                if (this.historyActionsInFlight.has(row.sessionId) || this.inFlightDshRecycles.has(row.sessionId)
+                    || this.restartInFlight.has(row.sessionId) || this.resumeTails.has(row.sessionId)
+                    || store.messages.getUninvokedLocalMessages(row.sessionId, { limit: 1 }).length) return false
+                const result = await this.resumeSession(row.sessionId, row.namespace, { origin: 'automatic' })
+                return result.type === 'success' && result.sessionId === row.sessionId
+            }
+        })
         this.sessionCache.closeTurnsLeftOpen()
         this.reloadAll()
         // Hub start: prompts a task cancelled without a CLI's confirmation are
@@ -1169,6 +1204,9 @@ export class SyncEngine {
         // Hub start: sessions a previous process was restarting when it went — see `resumeInterruptedRestarts` (it
         // never throws: a stale mark must not keep the hub from starting).
         void this.resumeInterruptedRestarts()
+        this.recovery.restore()
+        this.recovery.record(this.sessionCache.getSessions().filter(s => s.active), 'startup')
+        this.recovery.start()
     }
 
     setHubOwnerUserId(ownerUserId: string | number): void {
@@ -1177,6 +1215,7 @@ export class SyncEngine {
 
     stop(): void {
         this.stopped = true
+        this.recovery?.stop()
         this.automaticTitleSuggestionService.stop()
         this.titleTurnCompletedIds.clear()
         if (this.inactivityTimer) {
@@ -1961,6 +2000,7 @@ export class SyncEngine {
         this.sessionCache.handleSessionAlive(payload)
         // Every heartbeat is the session reporting itself; receipts may only conclude from these.
         const reported = this.sessionCache.getSession(payload.sid)
+        if (reported?.active) this.recovery?.checkpoint(reported)
         this.receiptService?.observe(payload.sid, {
             thinking: reported?.thinking === true,
             active: reported?.active === true,
@@ -2228,6 +2268,14 @@ export class SyncEngine {
             && before.metadata.cursorSessionProtocol === 'acp'
         const shouldRetryDedup = !ownsPiAttempt && !isPiAttemptChild && (!isCursorAcp || this.sessionReadyIds.has(payload.sid))
 
+        if (payload.reason === 'error' || payload.reason === 'handoff') {
+            if (before) {
+                this.recovery?.record([before], 'disconnect')
+                this.recovery?.forget(before)
+            }
+        } else if (!this.restartInFlight?.has(payload.sid) && !this.inFlightDshRecycles?.has(payload.sid)) {
+            this.recovery?.cancel(payload.sid, payload.reason ?? 'ended')
+        }
         this.sessionCache.handleSessionEnd(payload)
         const clearedStreams = this.activeStreamBuffer?.clearSession(payload.sid) ?? []
         this.emitStreamEndForEntries(clearedStreams, 'session-ended')
@@ -2302,6 +2350,7 @@ export class SyncEngine {
         namespace: string
         sid: string
         pid: number
+        exitKind?: 'unexpected_exit'
         processStartMarker?: string
         time: number
     }): boolean {
@@ -2322,6 +2371,12 @@ export class SyncEngine {
         } else {
             const ownerRegisteredAt = session.metadata?.lifecycleStateSince
             if (ownerRegisteredAt === undefined || payload.time < ownerRegisteredAt) return false
+        }
+        if (payload.exitKind === 'unexpected_exit' && ownerStartMarker && payload.processStartMarker === ownerStartMarker
+            && !this.inFlightDshRecycles.has(session.id) && !this.restartInFlight.has(session.id)
+            && !this.endsInFlight.has(session.id) && !this.historyActionsInFlight.has(session.id)) {
+            this.recovery.recordExit(session)
+            if (!session.active && !session.thinking) return true
         }
         if (!session.active && !session.thinking) return false
 
@@ -2622,7 +2677,8 @@ export class SyncEngine {
             id: session.id,
             namespace: session.namespace,
             active: session.active,
-            archived: session.metadata?.lifecycleState === 'archived'
+            archived: session.metadata?.lifecycleState === 'archived',
+            stopped: this.recovery?.stopFenced(session.namespace, session.id) ?? false
         }
     }
 
@@ -2633,7 +2689,7 @@ export class SyncEngine {
     private get deliveryWakeGate(): SessionWakeGate {
         this.wakeGate ??= new SessionWakeGate({
             getSession: (sessionId) => this.wakeableSession(sessionId),
-            resumeSession: (sessionId, namespace) => this.resumeSession(sessionId, namespace),
+            resumeSession: (sessionId, namespace) => this.resumeSession(sessionId, namespace, { origin: 'automatic' }),
             // The hub's processes are one budget, not one per caller: a run of session restarts is ending and opening
             // processes on the same runners this gate resumes on, so what it has in flight counts here. Without this the
             // two limits added up (2 restarts on a machine + 3 wakes + a job wake) and a runner was asked for far more
@@ -3882,8 +3938,22 @@ export class SyncEngine {
             }
 
             if (!session.active) {
-                const resume = await this.resumeSession(ownerSessionId, namespace)
+                const resume = await this.resumeSession(ownerSessionId, namespace, { origin: 'automatic' })
                 if (resume.type !== 'success') {
+                    if (resume.code === 'user_stopped') {
+                        // A stop a person asked for is not a delivery failure: the claim is let go
+                        // without a retry of its own, and the wake is asked for again by the ordinary
+                        // cadence once a hand has opened the session (C6: 人工停止优先).
+                        console.warn('[session-job-wake] delivery held: the session was stopped by its owner', {
+                            sessionId: ownerSessionId,
+                            jobKey: ownerJobKey,
+                        })
+                        this.store.sessionJobs.releaseTerminalWake(ownerSessionId, ownerJobKey, claimId)
+                        if (ownerSessionId !== sessionId || ownerJobKey !== job.key) {
+                            this.store.sessionJobs.releaseTerminalWake(sessionId, job.key, claimId)
+                        }
+                        return
+                    }
                     releaseAndRetry({
                         reason: 'resume_failed',
                         code: resume.code,
@@ -3929,8 +3999,19 @@ export class SyncEngine {
                 }
                 // Re-check active after pi wait (mid-wait flips).
                 if (this.sessionCache.getSession(targetId)?.active !== true) {
-                    const resume = await this.resumeSession(targetId, namespace)
+                    const resume = await this.resumeSession(targetId, namespace, { origin: 'automatic' })
                     if (resume.type !== 'success') {
+                        if (resume.code === 'user_stopped') {
+                            console.warn('[session-job-wake] delivery held: the session was stopped by its owner', {
+                                sessionId: ownerSessionId,
+                                jobKey: ownerJobKey,
+                            })
+                            this.store.sessionJobs.releaseTerminalWake(ownerSessionId, ownerJobKey, claimId)
+                            if (ownerSessionId !== sessionId || ownerJobKey !== job.key) {
+                                this.store.sessionJobs.releaseTerminalWake(sessionId, job.key, claimId)
+                            }
+                            return
+                        }
                         releaseAndRetry({
                             reason: 're_resume_failed',
                             sessionId: targetId,
@@ -4148,6 +4229,8 @@ export class SyncEngine {
         // machine.active never flipped false): reconcile stale plans, pending
         // wakes, and pending receipts immediately so live sessions self-heal.
         if (event.method === RPC_METHODS.UpgradeRunner || event.method === RPC_METHODS.StopRunner) {
+            this.recordMachineRecovery(event.machineId, event.namespace, 'reconnect')
+            this.recovery?.registered(event.namespace, event.machineId)
             this.reconcileAfterRunnerRecovery()
         }
     }
@@ -4214,6 +4297,7 @@ export class SyncEngine {
             this.sessionCache.noteRunnerDeclaredSessions(payload.machineId, payload.aliveSessions)
         }
         if (machine) {
+            this.recovery?.heartbeat(machine, payload.aliveSessions, !wasActive && nowActive)
             this.agentModelConfig.handleMachineAlive(
                 payload.machineId,
                 machine.namespace,
@@ -4247,6 +4331,7 @@ export class SyncEngine {
             }
         }
         try {
+            this.recordMachineRecovery(machineId, namespace, 'runner_restart')
             await this.rpcGateway.stopRunner(machineId)
             return { type: 'success', message: 'Runner stop requested; supervisor will relaunch' }
         } catch (error) {
@@ -4283,6 +4368,7 @@ export class SyncEngine {
             }
         }
         try {
+            if (!request.check) this.recordMachineRecovery(machineId, namespace, 'upgrade', request.version)
             const result = await this.rpcGateway.upgradeRunner(machineId, request)
             if (result.status === 'error') {
                 return {
@@ -4771,6 +4857,7 @@ export class SyncEngine {
      */
     async abortSession(sessionId: string, timeoutMs: number = ABORT_RPC_TIMEOUT_MS): Promise<void> {
         if (this.openCodeRewindPending(sessionId)) throw new Error(OPENCODE_REWIND_PENDING_MESSAGE)
+        this.recovery?.cancel(sessionId, 'aborted')
         this.sessionCache.clearQueuedThinkingGrace(sessionId)
         await this.rpcGateway.abortSession(sessionId, timeoutMs)
     }
@@ -4792,6 +4879,7 @@ export class SyncEngine {
         if (this.openCodeRewindPending(sessionId)) throw new Error(OPENCODE_REWIND_PENDING_MESSAGE)
         const existing = this.stops.requests.get(sessionId)
         if (existing) return existing
+        this.recovery?.cancel(sessionId, 'stopped')
         const operation = this.forceStopOnce(sessionId, options.kill === true)
         this.stops.requests.set(sessionId, operation)
         try {
@@ -5034,6 +5122,7 @@ export class SyncEngine {
      */
     private dshProcessMayBeEndedNow(session: Session): boolean {
         if (!session.active || !this.dshProcessIsIdle(session)) return false
+        if (this.recovery?.stopFenced(session.namespace, session.id)) return false
         if (this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)) return false
         if (session.metadata?.lifecycleState === 'archived') return false
         if (this.historyActionsInFlight.has(session.id) || this.archivedForkPending(session.id, session.namespace) || this.openCodeRewindPending(session.id)) return false
@@ -5148,6 +5237,9 @@ export class SyncEngine {
         if (session.metadata.capabilities?.concurrentClients === true) return 'shared_process'
         if (this.resolveLocalResumeTarget(session.id, session.namespace).type !== 'success') return 'no_resume_target'
         if (this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)) return 'stop_in_flight'
+        // A stop, an abort, an archive or a delete a person asked for is durable until they open the session again
+        // (C6: 人工停止优先). The fence is retired by `resumeSession`, which reopens the session by a hand.
+        if (this.recovery?.stopFenced(session.namespace, session.id)) return 'user_stopped'
         if (opts.busy !== 'none') {
             // The plan's word for what holds it, not one broad `busy`: the page has a sentence per gate, and the two
             // `includeBusy` does not release are the two it must not be told are released (2026-12-11 audit, R-05).
@@ -5444,7 +5536,11 @@ export class SyncEngine {
             console.info(`[dsh-recycle] session ${session.id}: it was archived while its process was ended; it is not opened again`)
             return false
         }
-        const resumed = await this.resumeSession(session.id, session.namespace, opts.permissionMode ? { permissionMode: opts.permissionMode } : undefined)
+        if (this.recovery?.stopFenced(session.namespace, session.id)) return false
+        const resumed = await this.resumeSession(session.id, session.namespace, {
+            origin: 'automatic',
+            ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+        })
         if (resumed.type !== 'success') {
             console.warn(`[MODEL CATALOG] dsh session ${session.id} was to be opened again on the installed build and did not come back (${resumed.code}); it takes a reopen`)
             return false
@@ -6209,78 +6305,20 @@ export class SyncEngine {
         return true
     }
 
-    /**
-     * Hub start: the sessions a previous process was in the middle of restarting when it went. Its processes came back
-     * to it from the runner on their own — a session whose row says it is running again in a process of now is taken as
-     * restarted, and one that is not is restarted once more, if the mark is recent (a restart owed from hours ago is not
-     * something to do behind the user's back). Either way the mark goes: nothing is owed any more. Never throws — this
-     * runs in the constructor, and a hub that will not start because of a stale mark is worse than a mark left behind.
-     */
+    // The old marker was written before stopping. It cannot distinguish a lost
+    // acknowledgement from a lost process. Transfer it before clearing it; never
+    // replay restartSessionNow (which could abort a still-running turn).
     private async resumeInterruptedRestarts(): Promise<void> {
         try {
-            const owed = this.sessionCache.getSessions().filter((session) => session.metadata?.restartPendingAt !== undefined)
-            if (owed.length === 0) return
-            const notBefore = this.restartConfig.startedAt + this.restartConfig.startGraceMs
-            const startedAt = this.restartConfig.now()
-            if (startedAt < notBefore) {
-                // The sessions' processes are still coming back to the hub: one that is not up yet is not one that failed.
-                console.info(`[restart-all] ${owed.length} session(s) a previous hub was restarting: looked at in ${notBefore - startedAt} ms`)
-                await new Promise((resolve) => {
-                    const timer = setTimeout(resolve, notBefore - this.restartConfig.now())
-                    timer.unref?.()
-                })
-                if (this.stopped) return
-            }
-            // Read after the wait, not before it: a run started while the hub was waiting has its own idea of which
-            // sessions are owed, and the sessions it is in the middle of are not this one's to touch.
-            const pending = owed
-                .map((session) => this.sessionCache.getSession(session.id) ?? session)
-                .filter((session) => session.metadata?.restartPendingAt !== undefined)
-            for (const session of pending) {
-                const owedAt = session.metadata?.restartPendingAt?.at ?? 0
-                // A restart of this session is under way right now: it will clear the mark itself, and a second end of
-                // one process is what leaves a session with none.
-                if (this.restartInFlight.has(session.id) || this.inFlightDshRecycles.has(session.id)) {
-                    console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: a restart is on its way for it; what it was owed is that one's to settle`)
-                    continue
-                }
-                if (this.restartRunByNamespace.has(session.namespace)) {
-                    console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: a run is restarting sessions of ${session.namespace}; what it was owed is left to it`)
-                    continue
-                }
-                try {
-                    const owedPid = session.metadata?.restartPendingAt?.hostPid
-                    const owedBuild = session.metadata?.restartPendingAt?.startedCliMtimeMs
-                    const livePid = typeof session.metadata?.hostPid === 'number' ? session.metadata.hostPid : undefined
-                    const liveBuild = session.metadata?.startedCliMtimeMs
-                    // A process of its own: another number, or — where the row names none — one of the build the restart
-                    // was for. A row that names nothing is not evidence of a process that came (2026-12-11 audit).
-                    const cameBack = session.active === true
-                        && ((livePid !== undefined && (owedPid === undefined || livePid !== owedPid))
-                            || (livePid === undefined && owedPid === undefined
-                                && typeof liveBuild === 'number' && (owedBuild === undefined || liveBuild !== owedBuild)))
-                    if (cameBack) {
-                        console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: it came back in a process of its own; nothing is owed`)
-                        this.clearRestartPending(session.id, session.namespace)
-                        continue
-                    }
-                    if (this.restartConfig.now() - owedAt < this.restartConfig.interruptedWindowMs) {
-                        console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: a restart was owed and did not come off; it is restarted once more`)
-                        await this.restartSessionNow(session.id, session.namespace, { includeBusy: true, runId: `resume-${owedAt}` })
-                            .then((outcome) => console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: owed restart ${outcome.outcome}${outcome.reason ? ` (${outcome.reason})` : ''}`))
-                            .catch((error: unknown) => console.warn(`[restart-all] run=resume-${owedAt} session ${session.id}: owed restart not done (${error instanceof Error ? error.message : String(error)})`))
-                        continue
-                    }
-                    console.info(`[restart-all] run=resume-${owedAt} session ${session.id}: a restart owed since ${owedAt} is too old; it is left as it is`)
-                } finally {
-                    // Whatever came of it, the mark goes: a session left owing a restart is one every later hub start
-                    // ends and opens again for no reason. `restartSessionNow` clears it too when it ran; this is the
-                    // path where it returned early or threw before it could.
+            const owed = this.sessionCache.getSessions().filter(s => s.metadata?.restartPendingAt !== undefined)
+            this.recovery.record(owed, 'interrupted_restart')
+            for (const session of owed) {
+                if (session.metadata?.machineId || session.metadata?.lifecycleState === 'archived') {
                     this.clearRestartPending(session.id, session.namespace)
                 }
             }
         } catch (error) {
-            console.warn(`[restart-all] the restarts a previous hub left owed could not be looked at (${error instanceof Error ? error.message : String(error)})`)
+            console.warn('[recovery] interrupted restart transfer deferred', error)
         }
     }
 
@@ -8664,6 +8702,7 @@ export class SyncEngine {
         // was gone, and the archive answered 409 (2026-12-11 audit).
         const existing = this.archiveRequests.get(sessionId)
         if (existing) return existing
+        this.recovery?.cancel(sessionId, 'archived')
         const operation = this.archiveSessionOnce(sessionId)
         this.archiveRequests.set(sessionId, operation)
         try { await operation } finally {
@@ -9145,6 +9184,7 @@ export class SyncEngine {
         if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
         }
+        this.recovery?.cancel(sessionId, 'deleted')
         await this.sessionCache.deleteSession(sessionId)
         this.modelRelay?.revokeSession(sessionId)
         this.titleTurnCompletedIds.delete(sessionId)
@@ -10910,9 +10950,21 @@ export class SyncEngine {
         }
     }
 
-    async resumeSession(sessionId: string, namespace: string, opts?: { permissionMode?: PermissionMode }): Promise<ResumeSessionResult> {
+    /**
+     * `origin` says whose hand a resume is: `'manual'` (a person opening the session again —
+     * the only thing that answers for a stop, see `stopFenced`) or `'automatic'` (a background
+     * wake, a job's delivery, a recycle — which stands back from a session its owner stopped,
+     * before it queues and again before it executes, and never clears the fence itself).
+     */
+    async resumeSession(sessionId: string, namespace: string, opts?: { permissionMode?: PermissionMode; origin?: 'manual' | 'automatic' }): Promise<ResumeSessionResult> {
         if (this.archivedForkPending(sessionId, namespace)) {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
+        }
+        // An automatic path refuses before it joins or starts a tail: a refusal must not be
+        // joined by a person's own resume, and a person's resume in flight must not be joined
+        // into an automatic one's answer.
+        if (opts?.origin === 'automatic' && this.recovery?.stopFenced(namespace, sessionId)) {
+            return { type: 'error', message: 'The session was stopped by its owner; it is opened again only by hand', code: 'user_stopped' }
         }
         const isPty = this.isPtySession(sessionId, namespace)
         if (!isPty) {
@@ -10924,9 +10976,20 @@ export class SyncEngine {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
         }
         this.historyActionsInFlight.add(sessionId)
-        const promise = (async () => {
+        const promise = (async (): Promise<ResumeSessionResult> => {
             try {
-                return await this.resumeSessionUnlocked(sessionId, namespace, opts)
+                const stopVersion = this.recovery?.stopFenceVersion(namespace, sessionId)
+                // Before the work itself, not only before the queue: a stop may have landed since the caller asked.
+                if (opts?.origin === 'automatic' && stopVersion !== undefined) {
+                    return { type: 'error', message: 'The session was stopped by its owner; it is opened again only by hand', code: 'user_stopped' }
+                }
+                const result = await this.resumeSessionUnlocked(sessionId, namespace, opts)
+                if (result.type === 'success' && stopVersion !== undefined && stopVersion > 0 && opts?.origin !== 'automatic') {
+                    // The session is open again by someone's hand: the stop it was fenced by is answered for.
+                    // A stop that landed while the resume was under way wrote a newer version and keeps its fence.
+                    this.recovery.reopen(namespace, sessionId, stopVersion)
+                }
+                return result
             } finally {
                 this.historyActionsInFlight.delete(sessionId)
                 this.resumeTails.delete(sessionId)

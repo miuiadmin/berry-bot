@@ -104,9 +104,11 @@ describe('runner watchdog heartbeat during startup registration retries', () => 
     let runnerPromise: Promise<void>
     let home: string
     let captured: Error
+    let originalStateFile: string
 
     beforeAll(async () => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-registration-heartbeat-'))
+        originalStateFile = configuration.runnerStateFile
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -141,6 +143,7 @@ describe('runner watchdog heartbeat during startup registration retries', () => 
         await expect(runnerPromise).rejects.toBe(captured)
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
         rmSync(home, { recursive: true, force: true })
     })
 

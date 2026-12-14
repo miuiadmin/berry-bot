@@ -469,7 +469,7 @@ if (process.argv[2] === 'claude') {
     const sessionId = randomUUID();
     const spawnRequest = fetch(`http://127.0.0.1:${state!.httpPort}/spawn-session`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', authorization: `Bearer ${JSON.parse(readFileSync(`${configuration.runnerStateFile}.control`, 'utf8')).secret}` },
       body: JSON.stringify({ directory: '/tmp', sessionId }),
     }).then(async response => ({ status: response.status, body: await response.json() as { error?: string } }));
     // Teardown may stop the runner while a deliberately failing Red assertion

@@ -226,7 +226,7 @@ final class SessionListModel {
         self.init(
             sessionStore: session.sessionStore, machineStore: session.machineStore,
             lastSeenStore: session.lastSeenStore, orderPrefs: .shared, hubUrl: session.hubUrl,
-            drafts: UserDefaultsChatDrafts(scope: session.hubUrl)
+            drafts: UserDefaultsChatDrafts(scope: session.localScope)
         )
     }
 

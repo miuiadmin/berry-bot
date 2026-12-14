@@ -44,8 +44,13 @@ import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.MACHINE_DISPLAY_NAME_MAX_LENGTH
 import app.berry.protocol.wire.Machine
+import app.berry.protocol.wire.MachineRecoveryItem
+import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.RunnerSkew
 import app.berry.protocol.wire.SessionRestartStaleJob
+import app.berry.protocol.wire.UpgradeRunnerResponse
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.launch
 
 /**
@@ -80,6 +85,7 @@ fun MachinesScreen(
     val online by viewModel.online.collectAsState()
     val restart by viewModel.restart.state.collectAsState()
     val upgradeStates by viewModel.upgradeStates.collectAsState()
+    val recoveryStates by viewModel.recoveryStates.collectAsState()
     val scope = rememberCoroutineScope()
 
     MachinesScreenContent(
@@ -104,6 +110,8 @@ fun MachinesScreen(
         onDismiss = viewModel.restart::dismiss,
         upgradeStates = upgradeStates,
         onUpgradeRunner = viewModel::upgradeRunner,
+        recoveryStates = recoveryStates,
+        onCheckRecovery = viewModel::checkRecovery,
     )
 }
 
@@ -138,6 +146,10 @@ internal fun MachinesScreenContent(
     onDismiss: () -> Unit = {},
     upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
     onUpgradeRunner: ((String) -> Unit)? = null,
+    /** RFC 002's read-only recovery report per machine, by machine id. */
+    recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
+    /** Asks the hub for one machine's report again (a probe, never a rerun); null hides the check. */
+    onCheckRecovery: ((String) -> Unit)? = null,
 ) {
     // The restart controls stand down while a run of this page's own is open (web `restart.stage === 'idle'`).
     val idle = restart.stage == RestartStage.IDLE
@@ -166,6 +178,9 @@ internal fun MachinesScreenContent(
             restartEnabled = idle,
             upgradeStates = upgradeStates,
             onUpgradeRunner = if (isOwner) onUpgradeRunner else null,
+            recoveryStates = recoveryStates,
+            onCheckRecovery = onCheckRecovery,
+            sessionName = sessionName,
         )
     }
 
@@ -234,6 +249,10 @@ internal fun MachineListContent(
     restartEnabled: Boolean = true,
     upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
     onUpgradeRunner: ((String) -> Unit)? = null,
+    recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
+    onCheckRecovery: ((String) -> Unit)? = null,
+    /** A session's name for the recovery report's rows, when the list still holds it. */
+    sessionName: (String) -> String? = { null },
 ) {
     SettingsSection(title = stringResource(R.string.machines_your)) {
         if (machines.isEmpty()) {
@@ -266,6 +285,9 @@ internal fun MachineListContent(
                         } else {
                             null
                         },
+                        recoveryState = recoveryStates[machine.id],
+                        onCheckRecovery = onCheckRecovery?.let { check -> { check(machine.id) } },
+                        sessionName = sessionName,
                     )
                 }
             }
@@ -303,6 +325,12 @@ internal fun MachineRow(
     restartEnabled: Boolean = true,
     upgradeState: RunnerUpgradeUiState? = null,
     onUpgradeRunner: (() -> Unit)? = null,
+    /** This machine's read-only recovery report state (RFC 002); null = never asked. */
+    recoveryState: MachineRecoveryUiState? = null,
+    /** Asks the hub for the report again; null hides the check entirely. */
+    onCheckRecovery: (() -> Unit)? = null,
+    /** A session's name as the report's rows say it, when the list still holds it. */
+    sessionName: (String) -> String? = { null },
 ) {
     var editing by rememberSaveable(machine.id) { mutableStateOf(false) }
     var draft by rememberSaveable(machine.id) { mutableStateOf("") }
@@ -460,10 +488,27 @@ internal fun MachineRow(
             }
         }
         upgradeState?.takeIf { !it.upgrading }?.let { state ->
+            val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
+            // RFC 002 `phase`: only `verified` is a finished upgrade. `pending`
+            // (or `installed`) says so in its own words — the hub's "upgraded"
+            // status alone is never read here as permission to call it done.
+            val phaseWords = when (state.phase) {
+                UpgradeRunnerResponse.PHASE_PENDING -> stringResource(R.string.machines_upgrade_phase_pending)
+                UpgradeRunnerResponse.PHASE_INSTALLED -> stringResource(R.string.machines_upgrade_phase_installed)
+                UpgradeRunnerResponse.PHASE_VERIFIED -> stringResource(R.string.machines_upgrade_phase_verified)
+                else -> null
+            }
+            if (phaseWords != null) {
+                Text(
+                    text = phaseWords,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isError) red else MaterialTheme.berry.hint,
+                    modifier = Modifier.padding(top = 4.dp).testTag("machine-upgrade-phase"),
+                )
+            }
             val msg = state.message?.takeIf { it.isNotBlank() }
                 ?: if (state.isError) stringResource(R.string.machines_upgrade_runner_failed) else null
             if (msg != null) {
-                val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodySmall,
@@ -472,6 +517,11 @@ internal fun MachineRow(
                 )
             }
         }
+        MachineRecoverySection(
+            state = recoveryState,
+            onCheck = onCheckRecovery,
+            sessionName = sessionName,
+        )
         if (editing && error) {
             // web: `mt-1 text-xs text-red-600 dark:text-red-400`
             val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
@@ -504,6 +554,225 @@ internal fun modelConfigStateLabel(state: String): Int? = when (state) {
     "unsupported" -> R.string.settings_models_state_unsupported
     else -> null
 }
+
+/**
+ * One recovery-ticket status in words (RFC 002's own vocabulary): a value this
+ * version has no words for is `null`-verdict and the row says "Unknown" — it
+ * is never folded into recovered or cancelled, because silence is unverified.
+ */
+@StringRes
+internal fun recoveryStatusWords(status: RecoveryItemStatus?): Int = when (status) {
+    RecoveryItemStatus.PENDING -> R.string.machines_recovery_status_pending
+    RecoveryItemStatus.EXECUTING -> R.string.machines_recovery_status_executing
+    RecoveryItemStatus.VERIFYING -> R.string.machines_recovery_status_verifying
+    RecoveryItemStatus.RECOVERED -> R.string.machines_recovery_status_recovered
+    RecoveryItemStatus.WAITING -> R.string.machines_recovery_status_waiting
+    RecoveryItemStatus.UNCERTAIN -> R.string.machines_recovery_status_uncertain
+    RecoveryItemStatus.ATTENTION -> R.string.machines_recovery_status_attention
+    RecoveryItemStatus.CANCELLED -> R.string.machines_recovery_status_cancelled
+    null -> R.string.machines_recovery_status_unknown
+}
+
+/**
+ * The device page's read-only recovery report (RFC 002 §6): one check that
+ * only asks, the totals of how far the Core's own tickets are, the tickets
+ * themselves — what needs a human first — and the sentence that keeps the
+ * report honest: a restored session is not a completed task.
+ *
+ * A 404 from an older Core says exactly that (`unsupported`), never "nothing
+ * to recover": the absent route is not an empty report, let alone a clean
+ * one. A machine the Core no longer lists retires the last report rather
+ * than dress an offline device up in stale numbers.
+ */
+@Composable
+internal fun MachineRecoverySection(
+    state: MachineRecoveryUiState?,
+    onCheck: (() -> Unit)?,
+    sessionName: (String) -> String?,
+    modifier: Modifier = Modifier,
+) {
+    if (
+        onCheck == null && state?.report == null && state?.error == null &&
+        state?.unsupported != true && state?.machineMissing != true
+    ) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag("machine-recovery"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.machines_recovery_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.berry.hint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onCheck != null) {
+                val checking = state?.checking == true
+                BerryButton(
+                    label = stringResource(
+                        if (checking) R.string.machines_recovery_checking else R.string.machines_recovery_check,
+                    ),
+                    onClick = onCheck,
+                    enabled = !checking,
+                    variant = BerryButtonVariant.Outline,
+                    size = BerryButtonSize.Small,
+                    modifier = Modifier.testTag("machine-recovery-check"),
+                )
+            }
+        }
+        if (state?.unsupported == true) {
+            Text(
+                text = stringResource(R.string.machines_recovery_unsupported),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.berry.hint,
+                modifier = Modifier.padding(top = 4.dp).testTag("machine-recovery-unsupported"),
+            )
+        }
+        if (state?.machineMissing == true) {
+            Text(
+                text = stringResource(R.string.machines_recovery_machine_missing),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.berry.hint,
+                modifier = Modifier.padding(top = 4.dp).testTag("machine-recovery-machine-missing"),
+            )
+        }
+        state?.error?.takeIf { it.isNotBlank() }?.let { error ->
+            val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
+            val detail = stringResource(R.string.machines_recovery_failed)
+            Text(
+                text = "$detail: $error",
+                style = MaterialTheme.typography.bodySmall,
+                color = red,
+                modifier = Modifier.padding(top = 4.dp).testTag("machine-recovery-error"),
+            )
+        }
+        state?.report?.let { report ->
+            if (report.items.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.machines_recovery_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.berry.hint,
+                    modifier = Modifier.padding(top = 4.dp).testTag("machine-recovery-summary"),
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.machines_recovery_summary,
+                        report.total,
+                        report.recovered,
+                        report.inProgress,
+                        report.waiting,
+                        report.needsReview,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.berryTokens.fg,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("machine-recovery-summary")
+                        // The web's status line: totals that change as the hub
+                        // answers say themselves, politely.
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (report.cancelled > 0) {
+                    Text(
+                        text = stringResource(R.string.machines_recovery_cancelled, report.cancelled),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.berry.hint,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            // The report's one invariant sentence (RFC 002: "恢复会话不等于
+            // 恢复任务"): it is drawn with every report, empty or not, so no
+            // count of "recovered" is ever read as tasks that finished.
+            Text(
+                text = stringResource(R.string.machines_recovery_task_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.berry.hint,
+                modifier = Modifier.padding(top = 2.dp).testTag("machine-recovery-task-note"),
+            )
+            report.ordered.forEach { item ->
+                MachineRecoveryItemRow(item = item, sessionName = sessionName)
+            }
+        }
+    }
+}
+
+/**
+ * One ticket of the recovery report: the session it belongs to and the hub's
+ * status word on the first line, the hub's own reason under it, and — when
+ * the hub said so — how many attempts were made and when it checks again.
+ */
+@Composable
+private fun MachineRecoveryItemRow(
+    item: MachineRecoveryItem,
+    sessionName: (String) -> String?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("machine-recovery-item"),
+    ) {
+        val label = sessionName(item.sessionId)?.takeIf { it.isNotBlank() } ?: item.sessionId.take(8)
+        val status = stringResource(recoveryStatusWords(item.verdict))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.berryTokens.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = when (item.verdict) {
+                    RecoveryItemStatus.RECOVERED, RecoveryItemStatus.CANCELLED -> MaterialTheme.berry.hint
+                    RecoveryItemStatus.UNCERTAIN, RecoveryItemStatus.ATTENTION -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.berryTokens.fg
+                },
+                maxLines = 1,
+            )
+        }
+        item.reason.takeIf { it.isNotBlank() }?.let { reason ->
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.berry.hint,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        val facts = buildList {
+            if (item.attempts > 0) add(stringResource(R.string.machines_recovery_attempts, item.attempts))
+            item.nextCheckAt?.let { at ->
+                add(stringResource(R.string.machines_recovery_next_check, nextCheckWords(at)))
+            }
+        }
+        if (facts.isNotEmpty()) {
+            Text(
+                text = facts.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.berry.hint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The hub's next-check stamp in the device's own clock words (Core time rendered as a local time). */
+internal fun nextCheckWords(epochMs: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(epochMs))
 
 /**
  * Web `ModelConfigBadge`: read-only, `mt-0.5 truncate text-xs` in the hint

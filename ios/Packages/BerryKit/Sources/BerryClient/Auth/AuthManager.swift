@@ -48,6 +48,7 @@ public actor AuthManager {
     private let performer: any HTTPPerforming
     private let now: @Sendable () -> Date
 
+    private let expectedIdentity: JWTClaims?
     private var jwt: String?
     private var claims: JWTClaims?
     private var didLoadPersistedJWT = false
@@ -59,12 +60,14 @@ public actor AuthManager {
         baseURL: URL,
         credentialStore: any CredentialStoring,
         performer: any HTTPPerforming = URLSessionHTTPPerformer.shared,
+        expectedIdentity: JWTClaims? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.baseURL = baseURL
         self.storageKey = HubURLNormalization.normalize(baseURL.absoluteString) ?? baseURL.absoluteString
         self.credentialStore = credentialStore
         self.performer = performer
+        self.expectedIdentity = expectedIdentity
         self.now = now
     }
 
@@ -87,7 +90,7 @@ public actor AuthManager {
         if authFailed {
             throw AuthError.reauthenticationRequired
         }
-        loadPersistedJWTIfNeeded()
+        try loadPersistedJWTIfNeeded()
         guard let current = jwt else {
             return try await singleFlightRefresh()
         }
@@ -119,7 +122,7 @@ public actor AuthManager {
         if authFailed {
             throw AuthError.reauthenticationRequired
         }
-        loadPersistedJWTIfNeeded()
+        try loadPersistedJWTIfNeeded()
         if let current = jwt, current != failedToken {
             return current
         }
@@ -145,13 +148,25 @@ public actor AuthManager {
 
     // MARK: - Internals
 
-    private func loadPersistedJWTIfNeeded() {
+    // A hub session owns exactly one account's local drafts, outbox and windows.
+    // Refreshing its bearer must not silently switch that account.
+    private func checkIdentity(_ token: String) throws {
+        guard let expectedIdentity else { return }
+        guard let incoming = JWT.claims(from: token), incoming.uid == expectedIdentity.uid,
+              incoming.ns.utf8.elementsEqual(expectedIdentity.ns.utf8) else {
+            authFailed = true
+            throw AuthError.reauthenticationRequired
+        }
+    }
+
+    private func loadPersistedJWTIfNeeded() throws {
         guard !didLoadPersistedJWT else { return }
         didLoadPersistedJWT = true
         guard jwt == nil,
               let stored = try? credentialStore.credentials(forHub: storageKey),
               let persisted = stored.jwt,
               !persisted.isEmpty else { return }
+        try checkIdentity(persisted)
         jwt = persisted
         claims = JWT.claims(from: persisted)
     }
@@ -196,6 +211,7 @@ public actor AuthManager {
             switch response.statusCode {
             case 200:
                 let auth = try BerryJSON.decoder.decode(AuthResponse.self, from: data)
+                try checkIdentity(auth.token)
                 adopt(token: auth.token, credentials: credentials)
                 return auth.token
             case 401:

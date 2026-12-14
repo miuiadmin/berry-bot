@@ -18,12 +18,32 @@ import type { SendMessageInput } from '@/hooks/mutations/useSendMessage'
  *  - the text went back into the composer, the user cancelled the send, or dropped the failed
  *    row: the entry goes.
  *
- * Persisted to `localStorage` (with one-time migration from legacy `sessionStorage`, large inline
- * image `previewUrl`s stripped before serialization, 500ms write debouncing with immediate flush
- * on `pagehide` / `visibilitychange:hidden`, and cross-tab sync via the `storage` event). At most
- * SEND_OUTBOX_CAPACITY are kept. One more is not carried by dropping the oldest — that may be a
- * message the user has no other copy of: a send is refused before it leaves the composer instead
- * (see useSendMessage), which keeps it.
+ * Persisted to `localStorage`, each account under its own key: a page binds whose account it
+ * speaks for (`bindSendOutboxScope`, from the api's `getOperationScope()`), and another
+ * account's page finds none of this one's sends — the old account's pending items are never
+ * handed to a new account (constitution C4). What an earlier, unscoped version of this page
+ * kept is left exactly where it is: its owner cannot be proven, so no page of a named account
+ * takes it over — an unproven record is kept, never sent (constitution rule 2). A page bound to
+ * an api that cannot name its account (`getOperationScope()` null) keeps its own key too, apart
+ * from the named accounts' and from the unowned record alike.
+ *
+ * The facts a crash must not lose are written to storage the moment they happen, not on a
+ * timer: a send the composer let go of (`rememberSend`), its request leaving the page
+ * (`markSendAttempted`), and its failure (`markSendFailed`). A crashed page fires no
+ * `pagehide` and no `visibilitychange`, and a debounced write was a window in which the
+ * message — or the mark that keeps a page after a reload from posting a request that may have
+ * reached the hub — was nowhere at all. The rest (an entry going, a retry taking its place in
+ * the line) still debounces at OUTBOX_PERSIST_DEBOUNCE_MS, flushed by the timer or by
+ * `pagehide` / `visibilitychange:hidden`: losing one of those to a crash leaves an older
+ * recoverable state — an entry the next page asks the hub about — never a wrong delivery.
+ *
+ * Large inline image `previewUrl`s are stripped before serialization, and cross-tab updates
+ * arrive via the `storage` event, of this account's key only. At most SEND_OUTBOX_CAPACITY
+ * are kept. One more is not carried by dropping the oldest — that may be a message the user
+ * has no other copy of: a send is refused before it leaves the composer instead (see
+ * useSendMessage), which keeps it. Storage that will not take a send says so — the write
+ * returns false — and the sender keeps the message home rather than sending what no crash or
+ * reload could recover.
  */
 const STORAGE_KEY = 'berry:send-outbox:v1'
 /** How many sends one page keeps here at most. */
@@ -32,6 +52,12 @@ export const SEND_OUTBOX_CAPACITY = 50
 export const OUTBOX_PERSIST_DEBOUNCE_MS = 500
 /** Maximum inline `previewUrl` length kept when serializing to `localStorage`. */
 export const MAX_PERSISTED_PREVIEW_URL_CHARS = 32 * 1024
+/**
+ * What a send is refused with when storage would not take it: the message is kept — in the
+ * composer it came from, or as its failed row — and its request does not leave the page
+ * (useSendMessage). Shown to the user as the send's reason, in the sender's own words.
+ */
+export const SEND_OUTBOX_STORAGE_REFUSED = 'This device could not save the outgoing message; it was kept, not sent'
 
 export type OutboxedSend = {
     input: SendMessageInput
@@ -51,12 +77,56 @@ export type OutboxedSend = {
 }
 
 let cache: OutboxedSend[] | null = null
+/** The storage key `cache` belongs to: the account the page last read or wrote for. */
+let cacheKey: string | null = null
 /** Counts the writes, for what is derived from the entries (see `sendOrderRank`): an entry can change in place. */
 let version = 0
 let pendingTimer: ReturnType<typeof setTimeout> | null = null
 let dirty = false
 let isPageHiding = false
 let lifecycleListenersInstalled = false
+/** Whose account this page's outbox holds, once a page has said so (see `bindSendOutboxScope`). */
+let scopeSource: { getOperationScope: () => string | null } | null = null
+
+/**
+ * Says whose account this page's outbox is: the api the page speaks for, whose
+ * `getOperationScope()` names the hub, namespace and user of its writes. Bound by the page that
+ * owns the session's sends (useSendMessage) as it renders, before anything of the session reads
+ * or writes the outbox; unbinding is the page that has not said. Another account's page reads
+ * and writes its own key, and finds none of this one's sends.
+ */
+export function bindSendOutboxScope(source: { getOperationScope: () => string | null } | null): void {
+    scopeSource = source
+}
+
+/** The key one named account's outbox is kept under. */
+function keyForScope(scope: string): string {
+    return `${STORAGE_KEY}#${encodeURIComponent(scope)}`
+}
+
+/**
+ * The key of a page bound to an api that could not name its account (`getOperationScope()` null):
+ * apart from every named account's key — a named account's scope is JSON, whose encoding never
+ * contains a raw `:` — and from the unowned record, which such a page reads no more than a named
+ * account's page does. Nothing of the unowned record is this page's to send either.
+ */
+const UNNAMED_SCOPE_KEY = `${STORAGE_KEY}#:unnamed`
+
+/**
+ * The key of the account the page speaks for now, whether or not any page has said whose it is.
+ * A page that has not said (no binding) reads the unowned record — the store of the pages before
+ * accounts — and writes nothing of its own: every send goes through a page that has said.
+ */
+function currentStorageKey(): string {
+    if (scopeSource === null) return STORAGE_KEY
+    let scope: unknown = null
+    try {
+        scope = scopeSource.getOperationScope()
+    } catch {
+        scope = null
+    }
+    return typeof scope === 'string' ? keyForScope(scope) : UNNAMED_SCOPE_KEY
+}
 
 function localStore(): Storage | null {
     try {
@@ -121,21 +191,23 @@ function sanitizeEntriesForPersistence(
     })
 }
 
-function persistEntriesToStorage(entries: readonly OutboxedSend[]): void {
+function persistEntriesToStorage(entries: readonly OutboxedSend[], key: string): boolean {
     const store = localStore()
-    if (!store) return
+    if (!store) return false
     const strippedLarge = sanitizeEntriesForPersistence(entries, MAX_PERSISTED_PREVIEW_URL_CHARS)
     try {
-        store.setItem(STORAGE_KEY, JSON.stringify(strippedLarge))
-        return
+        store.setItem(key, JSON.stringify(strippedLarge))
+        return true
     } catch {
         // Quota exceeded: strip all inline previewUrl payloads and retry once.
     }
     try {
         const strippedAll = sanitizeEntriesForPersistence(entries, 0)
-        store.setItem(STORAGE_KEY, JSON.stringify(strippedAll))
+        store.setItem(key, JSON.stringify(strippedAll))
+        return true
     } catch {
         // Full or blocked storage: the entry works for this page only, never throw.
+        return false
     }
 }
 
@@ -173,9 +245,13 @@ function ensureLifecycleListeners(): void {
         }
     }
     const handleStorage = (event: StorageEvent) => {
-        if (event.key !== null && event.key !== STORAGE_KEY) return
+        // Another account's key is not this page's to take an update from: the tabs of this
+        // browser may be signed into more than one, and each keeps its own outbox.
+        const key = currentStorageKey()
+        if (event.key !== null && event.key !== key) return
         if (event.storageArea && event.storageArea !== localStore()) return
-        cache = parseEntriesRaw(event.newValue ?? localStore()?.getItem(STORAGE_KEY) ?? null)
+        cache = parseEntriesRaw(event.newValue ?? localStore()?.getItem(key) ?? null)
+        cacheKey = key
         version += 1
         notifyListeners()
     }
@@ -205,41 +281,59 @@ function ensureLifecycleListeners(): void {
 
 function load(): OutboxedSend[] {
     ensureLifecycleListeners()
-    if (cache) return cache
+    const key = currentStorageKey()
+    if (cache && cacheKey === key) return cache
+
+    if (cache && dirty && cacheKey !== null) {
+        // The page now speaks for another account: what this one still holds is written where it
+        // belongs before the outbox is read for the new one.
+        persistEntriesToStorage(cache, cacheKey)
+        dirty = false
+    }
 
     let entries: OutboxedSend[] = []
     try {
-        entries = parseEntriesRaw(localStore()?.getItem(STORAGE_KEY) ?? null)
+        entries = parseEntriesRaw(localStore()?.getItem(key) ?? null)
     } catch {
         entries = []
     }
 
-    // One-time backward-compatible migration of legacy sessionStorage outbox entries.
+    // What an earlier version kept in sessionStorage, whose owner no key can prove either: moved
+    // to the unowned store — kept beyond its tab, and never sent — never into this account's
+    // outbox, which would make the entries this account's to replay (constitution rule 2). A
+    // page reading the unowned store itself, as the pages before accounts did, sees them move in.
     try {
         const legacyStore = legacySessionStore()
         const legacyRaw = legacyStore?.getItem(STORAGE_KEY) ?? null
         if (legacyRaw !== null) {
             const legacyEntries = parseEntriesRaw(legacyRaw)
-            const seen = new Set(entries.map((entry) => `${entry.input.sessionId}\u0000${entry.input.localId}`))
-            let migratedAny = false
+            const into: OutboxedSend[] = key === STORAGE_KEY
+                ? entries
+                : parseEntriesRaw(localStore()?.getItem(STORAGE_KEY) ?? null)
+            const seen = new Set(into.map((entry) => `${entry.input.sessionId}\u0000${entry.input.localId}`))
+            let movedAny = false
             for (const entry of legacyEntries) {
-                const key = `${entry.input.sessionId}\u0000${entry.input.localId}`
-                if (!seen.has(key)) {
-                    seen.add(key)
-                    entries.push(entry)
-                    migratedAny = true
-                }
+                const id = `${entry.input.sessionId}\u0000${entry.input.localId}`
+                if (seen.has(id)) continue
+                seen.add(id)
+                into.push(entry)
+                movedAny = true
             }
-            if (migratedAny) {
-                persistEntriesToStorage(entries)
+            // The record goes only when it has landed somewhere: a write that fails leaves it to
+            // be moved again, not lost.
+            let landed = true
+            if (movedAny) {
+                landed = persistEntriesToStorage(into, STORAGE_KEY)
             }
-            legacyStore?.removeItem(STORAGE_KEY)
+            if (landed && localStore() !== null) legacyStore?.removeItem(STORAGE_KEY)
         }
     } catch {
         // Ignore legacy migration errors
     }
 
     cache = entries
+    cacheKey = key
+    version += 1
     return cache
 }
 
@@ -252,27 +346,36 @@ function shouldFlushImmediately(): boolean {
 }
 
 /**
- * Immediately flushes any pending debounced outbox write to `localStorage`.
- * Called automatically on `pagehide` and `visibilitychange:hidden`.
+ * Immediately flushes any pending debounced outbox write to `localStorage`, under the key of the
+ * account the outbox was last read or written for. Called automatically on `pagehide` and
+ * `visibilitychange:hidden`. Returns whether the write landed; there being nothing pending
+ * counts as landed.
  */
-export function flushSendOutbox(): void {
+export function flushSendOutbox(): boolean {
     if (pendingTimer !== null) {
         clearTimeout(pendingTimer)
         pendingTimer = null
     }
-    if (!dirty || !cache) return
+    if (!dirty || !cache || cacheKey === null) return true
     dirty = false
-    persistEntriesToStorage(cache)
+    return persistEntriesToStorage(cache, cacheKey)
 }
 
-function write(entries: OutboxedSend[], immediate = false): void {
+/**
+ * Takes the outbox as these entries. An immediate write — one whose loss to a crash would lose a
+ * message or invite a wrong delivery — returns whether it landed in storage; a debounced one
+ * returns true, its flush the timer's or the page's going away. Either way the entries are this
+ * page's from here on, under the key of the account they were loaded for.
+ */
+function write(entries: OutboxedSend[], immediate = false): boolean {
     ensureLifecycleListeners()
+    if (cacheKey === null) {
+        cacheKey = currentStorageKey()
+    }
     cache = entries
     version += 1
-    dirty = true
-    if (immediate || shouldFlushImmediately()) {
-        flushSendOutbox()
-    } else {
+    if (!immediate && !shouldFlushImmediately()) {
+        dirty = true
         if (pendingTimer !== null) {
             clearTimeout(pendingTimer)
         }
@@ -280,8 +383,18 @@ function write(entries: OutboxedSend[], immediate = false): void {
             pendingTimer = null
             flushSendOutbox()
         }, OUTBOX_PERSIST_DEBOUNCE_MS)
+        notifyListeners()
+        return true
     }
+    if (pendingTimer !== null) {
+        clearTimeout(pendingTimer)
+        pendingTimer = null
+    }
+    dirty = false
+    const key = cacheKey
+    const persisted = persistEntriesToStorage(entries, key)
     notifyListeners()
+    return persisted
 }
 
 /** Told whenever an entry is added or goes: whether the page is full may have changed. */
@@ -297,8 +410,13 @@ export function subscribeSendOutbox(listener: () => void): () => void {
  * A send left the composer: it is the hub's once its request is answered, and this page's until then.
  * Nothing is dropped to make room for it; a full outbox refuses the send before this (see
  * `outboxIsFull`), so that no message is lost by being the oldest.
+ *
+ * Written to storage at once — a send is the one thing a crash must not lose, and no `pagehide`
+ * fires on a crash — and whether that landed is the answer: false says storage would not take
+ * the message, and the sender keeps it home rather than sending what no crash or reload could
+ * recover (useSendMessage's refusal).
  */
-export function rememberSend(input: SendMessageInput, kept?: { keptFrom: string }): void {
+export function rememberSend(input: SendMessageInput, kept?: { keptFrom: string }): boolean {
     const entries = load()
     const before = entries.find((entry) => entry.input.sessionId === input.sessionId && entry.input.localId === input.localId)
     // Sent again — a retry, or a send found in the outbox — the request of its earlier attempt may have
@@ -317,7 +435,7 @@ export function rememberSend(input: SendMessageInput, kept?: { keptFrom: string 
     } else {
         entries.push(again)
     }
-    write(entries)
+    return write(entries, true)
 }
 
 /**
@@ -348,21 +466,31 @@ export function outboxIsFull(): boolean {
     return load().length >= SEND_OUTBOX_CAPACITY
 }
 
-/** The send's request is leaving this page: a page that comes after a reload will not know what it came to. */
-export function markSendAttempted(sessionId: string, localId: string): void {
-    const entry = load().find((item) => item.input.sessionId === sessionId && item.input.localId === localId)
-    if (!entry) return
-    entry.attemptedAt = Date.now()
-    write(load())
-}
-
-/** Its request failed and the row stayed in the thread: it must come back as that failed row. */
-export function markSendFailed(sessionId: string, localId: string, reason: string): void {
+/**
+ * The send's request is leaving this page: a page that comes after a reload will not know what it came to.
+ * Written to storage before the request goes out — a crash between the two leaves the mark, and no
+ * page replays a request that may have reached the hub without asking the hub first. Returns whether
+ * that landed; a send this outbox is not carrying is nothing to mark, and goes on as carried.
+ */
+export function markSendAttempted(sessionId: string, localId: string): boolean {
     const entries = load()
     const entry = entries.find((item) => item.input.sessionId === sessionId && item.input.localId === localId)
-    if (!entry) return
+    if (!entry) return true
+    entry.attemptedAt = Date.now()
+    return write(entries, true)
+}
+
+/**
+ * Its request failed and the row stayed in the thread: it must come back as that failed row — after a
+ * crash as after a reload, and never as one on its way again, which a page would re-post. Returns
+ * whether that landed; a send this outbox is not carrying is nothing to mark.
+ */
+export function markSendFailed(sessionId: string, localId: string, reason: string): boolean {
+    const entries = load()
+    const entry = entries.find((item) => item.input.sessionId === sessionId && item.input.localId === localId)
+    if (!entry) return true
     entry.failed = reason
-    write(entries)
+    return write(entries, true)
 }
 
 /** Its fate is no longer this page's to carry: the hub has it, the composer has it, or it is dropped. */
@@ -430,15 +558,32 @@ export function failedSends(sessionId: string): ReadonlySet<string> {
 export function reloadSendOutboxForTests(): void {
     flushSendOutbox()
     cache = null
+    cacheKey = null
     version += 1
 }
 
-/** Test seam: nothing is waiting. */
+/** Test seam: nothing is waiting, no account is bound, and no key holds an outbox. */
 export function resetSendOutbox(): void {
     try {
         legacySessionStore()?.removeItem(STORAGE_KEY)
     } catch {
         // Ignore storage errors
     }
+    const store = localStore()
+    if (store) {
+        for (let at = store.length - 1; at >= 0; at -= 1) {
+            const key = store.key(at)
+            if (key === STORAGE_KEY || (key !== null && key.startsWith(`${STORAGE_KEY}#`))) {
+                try {
+                    store.removeItem(key)
+                } catch {
+                    // Ignore storage errors
+                }
+            }
+        }
+    }
+    scopeSource = null
+    cache = null
+    cacheKey = null
     write([], true)
 }

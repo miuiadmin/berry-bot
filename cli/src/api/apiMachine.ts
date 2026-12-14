@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { logger } from '@/ui/logger'
 import { DshHistoricalForkRequestSchema, ForkArchivedCodexRequestSchema } from '@berry/protocol/apiTypes'
 import { configuration } from '@/configuration'
+import type { ChildExitNotice } from '@/runner/childExitNotice'
+import { ChildExitNoticeJournal } from '@/runner/childExitNoticeJournal'
 import { DeleteNativeMessagesRpcRequestSchema, type ClientToServerEvents, type DeleteMessagesRpcResponse, type ServerToClientEvents, type Update, type UpdateMachineBody } from '@berry/protocol'
 import {
     ArchiveCodexSessionRpcRequestSchema,
@@ -139,7 +141,7 @@ type MachineRpcHandlers = {
         sessionId: string,
         opts?: { processStartMarker?: string }
     ) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>
-    requestShutdown: () => void
+    requestShutdown: (reason?: 'upgrade') => void
     requestHandoff?: () => Promise<'started' | 'already_current' | 'disabled' | 'busy'>
 }
 
@@ -929,15 +931,17 @@ export class ApiMachineClient {
                 return {
                     ...result,
                     handoffTriggered: true,
-                    message: `Runner upgraded to ${result.targetVersion}; handing over cleanly`,
+                    phase: 'pending',
+                    message: `Runner installed ${result.targetVersion}; handing over cleanly`,
                 }
             }
             if (process.env.BERRY_RUNNER_SUPERVISED === '1') {
-                setTimeout(() => requestShutdown(), 150)
+                setTimeout(() => requestShutdown('upgrade'), 150)
                 return {
                     ...result,
                     handoffTriggered: true,
-                    message: `Runner upgraded to ${result.targetVersion}; restarting via supervisor`,
+                    phase: 'pending',
+                    message: `Runner installed ${result.targetVersion}; restarting via supervisor`,
                 }
             }
             return {
@@ -1147,17 +1151,31 @@ export class ApiMachineClient {
         }
     }
 
-    /**
-     * Tell the hub a runner-owned child died without the CLI's normal
-     * session-end handshake. Best effort: the hub also has the child socket
-     * and its keep-alive expiry as a backstop if this frame is lost.
-     */
-    reportSessionChildExited(payload: {
-        sid: string
-        pid: number
-        processStartMarker?: string
-        time?: number
-    }): void {
+    private exitJournal?: ChildExitNoticeJournal
+
+    private childExits(): ChildExitNoticeJournal {
+        return this.exitJournal ??= new ChildExitNoticeJournal(
+            configuration.happyHomeDir, configuration.apiUrl, this.token, this.machine.id
+        )
+    }
+
+    private flushChildExits(): void {
+        const socket = this.socket
+        const active = () => socket === this.socket && socket?.connected && !this.shutdownAbortController.signal.aborted
+        this.exitJournal?.flush(active() ? async notice => {
+            const ack = await socket.timeout(8_000).emitWithAck('session-child-exited', {
+                ...notice, machineId: this.machine.id
+            })
+            return active() && ack?.ok === true
+        } : undefined)
+    }
+
+    reportSessionChildExited(payload: ChildExitNotice): void {
+        if (payload.exitKind === 'unexpected_exit') {
+            this.childExits().record({ ...payload, time: payload.time ?? Date.now() })
+            this.flushChildExits()
+            return
+        }
         if (!this.socket) return
         this.socket.emit('session-child-exited', {
             machineId: this.machine.id,
@@ -1434,8 +1452,10 @@ export class ApiMachineClient {
 
     private startKeepAlive(): void {
         this.stopKeepAlive()
+        this.childExits().restore()
         const emitAlive = () => {
             this.emitKeepAliveNow()
+            this.flushChildExits()
         }
         // Prime CPU sampling so the first heartbeat already includes CPU %.
         collectMachineHealth()

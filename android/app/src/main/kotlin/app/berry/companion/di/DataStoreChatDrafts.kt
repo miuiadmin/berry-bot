@@ -58,6 +58,14 @@ class DataStoreChatDrafts(
     override suspend fun load(sessionId: String): String? =
         dataStore.data.first()[key(sessionId)]?.takeIf { it.isNotEmpty() }
 
+    /** Called in the creation journal transaction, never on a replay of a confirmed receipt. */
+    internal fun bindFirstDraft(prefs: MutablePreferences, sessionId: String, text: String) {
+        if (text.isBlank()) return
+        val target = key(sessionId)
+        prefs[target] = appendSharedText(prefs[target].orEmpty(), text)
+        touchAndPrune(prefs, sessionId)
+    }
+
     override suspend fun save(sessionId: String, text: String) {
         dataStore.edit { prefs ->
             if (text.isBlank()) {
@@ -71,10 +79,12 @@ class DataStoreChatDrafts(
     }
 
     override suspend fun clear(sessionId: String) {
-        dataStore.edit { prefs ->
-            prefs.remove(key(sessionId))
-            removeFromIndex(prefs, sessionId)
-        }
+        dataStore.edit { clearInTransaction(it, sessionId) }
+    }
+
+    internal fun clearInTransaction(prefs: MutablePreferences, sessionId: String) {
+        prefs.remove(key(sessionId))
+        removeFromIndex(prefs, sessionId)
     }
 
     override suspend fun move(fromSessionId: String, toSessionId: String) {

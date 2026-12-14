@@ -99,6 +99,11 @@ struct NewSessionPrefsStore {
     var defaults: UserDefaults = .standard
 
     private var prefsKey: String { "newSession.prefs.\(hubUrl)" }
+    private var firstTextKey: String { "newSession.firstText.\(hubUrl)" }
+    var firstText: String {
+        get { defaults.string(forKey: firstTextKey) ?? "" }
+        nonmutating set { defaults.set(newValue, forKey: firstTextKey) }
+    }
     private var draftKey: String { "newSession.draft.\(hubUrl)" }
 
     func readPrefs() -> NewSessionPrefsData {
@@ -193,6 +198,22 @@ final class NewSessionModel {
 
     // MARK: Wiring
 
+    var firstText = "" { didSet { prefsStore.firstText = firstText } }
+    var pendingCreation: ContinuityJournal.Creation? { session.journal.creation }
+    private(set) var createdSessionId: String?
+    private var boundFirstId: String?
+    var pendingFirst: ContinuityJournal.Send? {
+        guard let boundFirstId, session.journal.available else { return nil }
+        return session.journal.sends.first { $0.id == boundFirstId && $0.sessionId == createdSessionId }
+    }
+
+    private var openedCreatedSession = false
+    func openCreatedSession() {
+        guard session.journal.available, !spawnInFlight, !openedCreatedSession, let id = createdSessionId else { return }
+        openedCreatedSession = true
+        onCreated(id)
+    }
+
     private let session: HubSession
     private let prefsStore: NewSessionPrefsStore
     /// Fired once with the new session id — navigate-replace to the chat.
@@ -220,7 +241,7 @@ final class NewSessionModel {
         onCreated: @escaping @MainActor (String) -> Void
     ) {
         self.session = session
-        self.prefsStore = NewSessionPrefsStore(hubUrl: session.hubUrl, defaults: defaults)
+        self.prefsStore = NewSessionPrefsStore(hubUrl: session.localScope, defaults: defaults)
         self.onCreated = onCreated
         self.directoryInput = NewSessionDirectoryModel(
             requester: session.api,
@@ -241,6 +262,7 @@ final class NewSessionModel {
         if !hasStarted {
             hasStarted = true
             prefsData = prefsStore.readPrefs()
+            firstText = pendingCreation?.firstText ?? prefsStore.firstText
             let draft = prefsStore.readDraft().map(NewSessionLogic.sanitizeDraft)
             form = draft ?? NewSessionForm()
             // A saved empty path can be intentional; never replace it on refresh.
@@ -558,7 +580,7 @@ final class NewSessionModel {
     }
 
     var canCreate: Bool {
-        selectedMachine != nil
+        createdSessionId == nil && pendingCreation == nil && selectedMachine != nil
             && !normalizedDirectory.isEmpty
             && !isSpawning
             && !missingWorktreeDirectory
@@ -770,6 +792,8 @@ final class NewSessionModel {
             spawnError = agentAvailabilityError ?? Self.msgSelectedAgentUnavailable
             return
         }
+        let initialText = firstText
+        persistDraft()
         spawnInFlight = true
         isSpawning = true
         spawnError = nil
@@ -810,16 +834,33 @@ final class NewSessionModel {
                     form: current,
                     codexFastTierVisible: self.codexFastTierVisible(current)
                 )
-                switch try await api.spawnSession(machineId: machineId, request) {
-                case .success(let sessionId):
-                    self.persistOnSuccess(machineId: machineId, directory: directory)
-                    self.onCreated(sessionId)
-                case .error(let message, let code, _):
-                    self.spawnError = Self.spawnErrorMessage(code: code, reasonCode: nil, fallback: message)
-                    if code == "model_unavailable" {
-                        self.refreshModelLists()
-                    }
+                var latest = self.form
+                latest.directory = self.normalizedDirectory
+                guard self.firstText == initialText, latest == current, self.selectedAgentAvailable,
+                      self.session.journal.available else {
+                    self.spawnError = String(localized: "Check the target and local storage before creating a session.")
+                    return
                 }
+                let intent: ContinuityJournal.Creation
+                do {
+                    intent = try self.session.journal.begin(machineId: machineId, request: request, firstText: initialText)
+                } catch {
+                    self.spawnError = String(localized: "Creation not saved. Check local storage.")
+                    return
+                }
+                let response: SpawnResponse
+                do {
+                    response = try await api.spawnSession(machineId: machineId, intent.request)
+                } catch let rejection as APIError where ["model_unavailable", "outside_workspace_roots",
+                    "runner_upgrade_required", "agent_unavailable"].contains(rejection.code ?? "") {
+                    guard self.session.journal.available, self.pendingCreation == intent, !Task.isCancelled else { return }
+                    try self.session.journal.dismiss(intent)
+                    throw rejection
+                } catch {
+                    await self.lookup(intent)
+                    return
+                }
+                await self.finish(intent, response)
             } catch let error as APIError {
                 self.spawnError = Self.spawnErrorMessage(
                     code: error.code,
@@ -836,6 +877,74 @@ final class NewSessionModel {
                 self.spawnError = (error as? LocalizedError)?.errorDescription
                     ?? String(localized: "Failed to create session")
             }
+        }
+    }
+
+    func checkCreation() {
+        guard let intent = pendingCreation, !spawnInFlight else { return }
+        spawnInFlight = true
+        isSpawning = true
+        Task {
+            defer { spawnInFlight = false; isSpawning = false }
+            await lookup(intent)
+        }
+    }
+
+    func discardCreation() {
+        guard !spawnInFlight, let intent = pendingCreation else { return }
+        do { try session.journal.dismiss(intent); spawnError = nil }
+        catch { spawnError = String(localized: "Check local storage.") }
+    }
+
+    private func lookup(_ intent: ContinuityJournal.Creation) async {
+        guard session.journal.available, session.journal.creation == intent, !Task.isCancelled else { return }
+        do {
+            let result = try await session.api.spawnResult(machineId: intent.machineId, requestId: intent.requestId)
+            await finish(intent, result, fromLookup: true)
+        } catch {
+            guard session.journal.available, session.journal.creation == intent, !Task.isCancelled else { return }
+            spawnError = String(localized: "Creation unconfirmed. Check the original request before starting another session.")
+        }
+    }
+
+    private func finish(_ intent: ContinuityJournal.Creation, _ result: SpawnResponse, fromLookup: Bool = false) async {
+        guard session.journal.available, session.journal.creation == intent, !Task.isCancelled else { return }
+        do {
+            switch result {
+            case .success(let id):
+                let first = try session.journal.bind(intent, sessionId: id)
+                firstText = ""
+                persistOnSuccess(machineId: intent.machineId, directory: intent.request.directory)
+                spawnError = nil
+                if let first {
+                    do {
+                        try await session.journal.submitFirst(first, api: session.api)
+                    } catch {
+                        // Creation is final. Keep the original send visible, never spawn again.
+                        guard session.journal.available, !Task.isCancelled else { return }
+                        createdSessionId = id
+                        boundFirstId = first.id
+                        session.sessionStore.scheduleRefresh()
+                        return
+                    }
+                }
+                guard session.journal.available, !Task.isCancelled else { return }
+                session.sessionStore.scheduleRefresh()
+                onCreated(id)
+            case .error(let message, let code, _, let childStarted):
+                let preflight = ["model_unavailable", "agent_unavailable", "outside_workspace_roots",
+                                 "runner_upgrade_required"].contains(code ?? "")
+                guard childStarted == false || (!fromLookup && childStarted == nil && preflight) else {
+                    spawnError = String(localized: "Creation unconfirmed. Check the original request before starting another session.")
+                    return
+                }
+                firstText = intent.firstText
+                try session.journal.dismiss(intent)
+                spawnError = Self.spawnErrorMessage(code: code, reasonCode: nil, fallback: message)
+                if code == "model_unavailable" { refreshModelLists() }
+            }
+        } catch {
+            spawnError = String(localized: "Creation not saved. Check local storage.")
         }
     }
 

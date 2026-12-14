@@ -22,6 +22,8 @@ final class HubSession {
     let baseURL: URL
     let authManager: AuthManager
     let api: APIClient
+    let localScope: String
+    let journal: ContinuityJournal
 
     /// Session list + detail cache, snapshot-backed per hub.
     let sessionStore: SessionListStore
@@ -99,10 +101,13 @@ final class HubSession {
         guard let baseURL = URL(string: hubUrl) else { return nil }
         self.hubUrl = hubUrl
         self.baseURL = baseURL
+        let storedJWT = (try? credentialStore.credentials(forHub: hubUrl))?.jwt
+        let claims = storedJWT.flatMap { JWT.claims(from: $0) }
         let authManager = AuthManager(
             baseURL: baseURL,
             credentialStore: credentialStore,
-            performer: performer
+            performer: performer,
+            expectedIdentity: claims
         )
         self.authManager = authManager
         let api = APIClient(baseURL: baseURL, authManager: authManager, performer: performer)
@@ -110,13 +115,18 @@ final class HubSession {
 
         // Per-hub snapshot directory: cold starts render the last known list
         // instantly, then SSE/REST reconcile.
+        // Unknown identities must never inherit another account's private data.
+        let identity = claims.map { "\($0.uid):\($0.ns)" } ?? UUID().uuidString
+        let account = APIClient.sendCommandId(localId: identity)
+        self.localScope = "\(hubUrl):\(account)"
         let snapshotDirectory = SnapshotLocations.directory(forHub: hubUrl)
+            .appendingPathComponent(account, isDirectory: true)
+        self.journal = ContinuityJournal(directory: snapshotDirectory)
         let sessionStore = SessionListStore(api: api, snapshotDirectory: snapshotDirectory)
         let machineStore = MachineStore(api: api, snapshotDirectory: snapshotDirectory)
         self.sessionStore = sessionStore
         self.machineStore = machineStore
-        let storedJWT = (try? credentialStore.credentials(forHub: hubUrl))?.jwt
-        let readNamespace = storedJWT.flatMap { JWT.claims(from: $0)?.ns }
+        let readNamespace = claims?.ns
         self.readNamespace = readNamespace
         self.lastSeenStore = LastSeenStore(snapshotDirectory: snapshotDirectory,
                                           namespace: readNamespace)
@@ -210,7 +220,8 @@ final class HubSession {
             api: api,
             sessionStore: sessionStore,
             windows: windows,
-            drafts: UserDefaultsChatDrafts(scope: hubUrl),
+            drafts: UserDefaultsChatDrafts(scope: localScope),
+            journal: journal,
             machineStore: machineStore,
             attachments: composer?.attachments
         )
@@ -270,6 +281,7 @@ final class HubSession {
             if !Task.isCancelled {
                 self?.capabilityRevision += 1
                 self?.warmRecentWindows()
+                self?.checkDeliveries()
             }
         }
         if let sse {
@@ -328,6 +340,7 @@ final class HubSession {
     /// Tears everything down. The session is unusable afterwards.
     func shutdown() {
         isShutDown = true
+        journal.close()
         discovery?.cancel()
         warmTask?.cancel()
         Task { [api] in await api.previews.clear() }
@@ -385,6 +398,11 @@ final class HubSession {
         }
     }
 
+    private func checkDeliveries() {
+        guard foreground, !isShutDown, !journal.sends.isEmpty else { return }
+        Task { [journal, api, windows] in await journal.reconcile(api: api, windows: windows) }
+    }
+
     private func handle(_ event: SSEClientEvent) {
         switch event {
         case .stateChanged(let state):
@@ -397,6 +415,7 @@ final class HubSession {
             // the REST resync is skipped; `.gap` triggers the full refetch
             // (session list + cached details + machines).
             router.handleHandshake(resume: resume)
+            checkDeliveries()
         case .event(let syncEvent):
             router.route(syncEvent, scope: .global)
         }

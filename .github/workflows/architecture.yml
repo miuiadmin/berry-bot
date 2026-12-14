@@ -1,0 +1,47 @@
+name: Architecture
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+jobs:
+    imports:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - run: bun install --frozen-lockfile --ignore-scripts
+            - run: bun test scripts/architecture/graph.test.ts
+            - run: bun scripts/architecture/check.ts
+              env:
+                  ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+    desktop:
+        runs-on: macos-15
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - run: bun install --frozen-lockfile
+            - name: Verify helper trust and isolated app signing
+              run: |
+                  for mode in production preview; do
+                    flags=()
+                    if [[ "$mode" == preview ]]; then flags=(-D BERRY_DESKTOP_ADHOC); fi
+                    swiftc -swift-version 6 -parse-as-library "${flags[@]}" desktop/macos/Sources/DesktopPolicy.swift desktop/macos/Tests/*.swift -o "$RUNNER_TEMP/check-$mode"
+                    "$RUNNER_TEMP/check-$mode"
+                  done
+                  desktop/macos/build.sh "$RUNNER_TEMP/preview"

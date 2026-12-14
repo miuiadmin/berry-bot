@@ -6,6 +6,154 @@ import XCTest
 
 @MainActor
 final class NewSessionDirectoryTests: XCTestCase {
+    func testLookupChildNotStartedReleasesCreationAndRestoresOriginal() async throws {
+        let h = try NewSessionDirectoryHarness()
+        defer { h.model.stopDirectoryWork() }
+        _ = try await h.restoreIntent()
+        await h.http.setLookupResult(#"{"type":"error","message":"Not launched","childStarted":false}"#)
+        h.model.checkCreation()
+        try await newSessionEventually { !h.model.isSpawning }
+        XCTAssertNil(h.model.pendingCreation)
+        XCTAssertEqual(h.model.firstText, "original")
+        XCTAssertEqual(h.prefs.firstText, "original")
+        XCTAssertEqual(h.model.spawnError, "Not launched")
+        XCTAssertTrue(h.session.journal.sends.isEmpty)
+        let posts = await h.http.spawns
+        XCTAssertTrue(posts.isEmpty)
+    }
+
+    func testLookupMissingOrPositiveLaunchEvidenceRemainsPending() async throws {
+        let h = try NewSessionDirectoryHarness()
+        defer { h.model.stopDirectoryWork() }
+        let intent = try await h.restoreIntent()
+        for json in [#"{"type":"error","message":"timeout"}"#,
+                     #"{"type":"error","code":"agent_unavailable"}"#,
+                     #"{"type":"error","code":"agent_unavailable","childStarted":true}"#] {
+            await h.http.setLookupResult(json)
+            h.model.checkCreation()
+            try await newSessionEventually { !h.model.isSpawning }
+            XCTAssertEqual(h.model.pendingCreation, intent)
+            XCTAssertFalse(h.model.canCreate)
+            XCTAssertTrue(h.session.journal.sends.isEmpty)
+        }
+    }
+
+    func testLostFirstReplyRequiresExplicitOpenAndNeverRespawns() async throws {
+        var opened: [String] = []
+        let h = try NewSessionDirectoryHarness { opened.append($0) }
+        defer { h.model.stopDirectoryWork() }
+        let intent = try await h.restoreIntent()
+        await h.http.loseMessageReply()
+        h.model.checkCreation()
+        try await newSessionEventually { !h.model.isSpawning }
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertNil(h.model.pendingCreation)
+        XCTAssertFalse(h.model.canCreate)
+        XCTAssertEqual(h.model.createdSessionId, "confirmed")
+        let first = try XCTUnwrap(h.model.pendingFirst)
+        XCTAssertEqual(first.firstRequestId, intent.requestId)
+        XCTAssertEqual(first.message.text, intent.firstText)
+        XCTAssertFalse(first.unsent)
+        XCTAssertNil(first.rejectionStatus)
+        h.model.create()
+        h.model.checkCreation()
+        h.model.openCreatedSession()
+        h.model.openCreatedSession()
+        XCTAssertEqual(opened, ["confirmed"])
+        let messages = await h.http.messages
+        XCTAssertEqual(messages, [first.message])
+    }
+
+    func testFirstMessageRejectionIsNotCreationFailure() async throws {
+        let h = try NewSessionDirectoryHarness { _ in XCTFail("Unexpected navigation") }
+        defer { h.model.stopDirectoryWork() }
+        let intent = try await h.restoreIntent()
+        await h.http.rejectMessage()
+        h.model.checkCreation()
+        try await newSessionEventually { !h.model.isSpawning }
+        XCTAssertNil(h.model.pendingCreation)
+        XCTAssertEqual(h.model.createdSessionId, "confirmed")
+        XCTAssertEqual(h.model.pendingFirst?.rejectionStatus, 403)
+        XCTAssertEqual(h.model.pendingFirst?.message.text, intent.firstText)
+        XCTAssertFalse(h.model.canCreate)
+    }
+
+    func testClosedAccountIgnoresLateLookupAndLateFirstReply() async throws {
+        for stage in ["lookup", "first"] {
+            var opened: [String] = []
+            let h = try NewSessionDirectoryHarness { opened.append($0) }
+            defer { h.model.stopDirectoryWork() }
+            let intent = try await h.restoreIntent()
+            await h.http.holdPath(stage)
+            h.model.checkCreation()
+            try await newSessionEventually { await h.http.waitingPaths.contains(stage) }
+            h.session.shutdown()
+            await h.http.releasePaths()
+            try await newSessionEventually { !h.model.isSpawning }
+            h.model.openCreatedSession()
+            XCTAssertTrue(opened.isEmpty)
+            XCTAssertNil(h.model.createdSessionId)
+            let messages = await h.http.messages
+            if stage == "lookup" {
+                XCTAssertEqual(h.session.journal.creation, intent)
+                XCTAssertTrue(messages.isEmpty)
+            } else {
+                XCTAssertEqual(messages.count, 1)
+                XCTAssertEqual(h.session.journal.sends.first?.firstRequestId, intent.requestId)
+            }
+        }
+    }
+
+    func testLostSpawnReplyQueriesOriginalKeyAndSendsOnlyToConfirmedSession() async throws {
+        let harness = try NewSessionDirectoryHarness()
+        defer { harness.model.stopDirectoryWork() }
+        await harness.http.loseSpawnReply()
+        await harness.model.start()
+        harness.model.setDirectory("/repo")
+        harness.model.firstText = "hello"
+        try await newSessionEventually { harness.model.canCreate }
+        harness.model.create()
+        try await newSessionEventually { !harness.model.isSpawning }
+        let spawns = await harness.http.spawns
+        let lookups = await harness.http.lookups
+        let messages = await harness.http.messages
+        XCTAssertEqual(spawns.count, 1)
+        let key = try XCTUnwrap(spawns.first?.requestId)
+        XCTAssertEqual(lookups, ["/api/machines/m1/spawn/\(key.uuidString)"])
+        XCTAssertEqual(messages.map(\.text), ["hello"])
+        XCTAssertNotEqual(messages.first?.localId, key.uuidString)
+        XCTAssertNil(harness.model.pendingCreation)
+        XCTAssertTrue(harness.session.journal.sends.isEmpty)
+    }
+
+    func testUnavailableLookupKeepsIntentAndNeverRespawns() async throws {
+        let harness = try NewSessionDirectoryHarness()
+        defer { harness.model.stopDirectoryWork() }
+        await harness.http.loseSpawnReply()
+        await harness.http.setLookupOffline(true)
+        await harness.model.start()
+        harness.model.setDirectory("/project")
+        harness.model.firstText = "recover"
+        try await newSessionEventually { harness.model.canCreate }
+        harness.model.create()
+        try await newSessionEventually { !harness.model.isSpawning }
+        let pending = try XCTUnwrap(harness.model.pendingCreation)
+        XCTAssertEqual(pending.firstText, "recover")
+        XCTAssertFalse(harness.model.canCreate)
+        harness.model.create()
+        await harness.http.setLookupOffline(false)
+        harness.model.checkCreation()
+        harness.model.checkCreation()
+        try await newSessionEventually { !harness.model.isSpawning }
+        let spawns = await harness.http.spawns
+        let lookups = await harness.http.lookups
+        let messages = await harness.http.messages
+        XCTAssertEqual(spawns.count, 1)
+        XCTAssertEqual(lookups, Array(repeating: "/api/machines/m1/spawn/\(pending.requestId.uuidString)", count: 2))
+        XCTAssertEqual(messages.map(\.text), ["recover"])
+        XCTAssertNil(harness.model.pendingCreation)
+    }
+
     func testClearingDirectorySurvivesRosterRefreshWithoutResettingModel() async throws {
         let harness = try NewSessionDirectoryHarness()
         defer { harness.model.stopDirectoryWork() }
@@ -155,19 +303,42 @@ private final class NewSessionDirectoryHarness {
     let model: NewSessionModel
     let prefs: NewSessionPrefsStore
 
-    init() throws {
+    func restoreIntent() async throws -> ContinuityJournal.Creation {
+        let intent = try session.journal.begin(machineId: "m1", request: .init(directory: "/repo"), firstText: "original")
+        await model.start()
+        return intent
+    }
+
+    init(onCreated: @escaping @MainActor (String) -> Void = { _ in }) throws {
         let hubUrl = "https://directory-\(UUID().uuidString.lowercased()).test"
         let credentials = InMemoryCredentialStore()
         let payload = Data(#"{"uid":1,"exp":4102444800,"ns":"test"}"#.utf8).base64EncodedString()
         try credentials.store(HubCredentials(hubUrl: hubUrl, accessToken: "test", jwt: "e30.\(payload).test"))
         session = try XCTUnwrap(HubSession(hubUrl: hubUrl, credentialStore: credentials, performer: http))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
-        prefs = NewSessionPrefsStore(hubUrl: hubUrl, defaults: defaults)
-        model = NewSessionModel(session: session, defaults: defaults, onCreated: { _ in })
+        prefs = NewSessionPrefsStore(hubUrl: session.localScope, defaults: defaults)
+        model = NewSessionModel(session: session, defaults: defaults, onCreated: onCreated)
     }
 }
 
 private actor NewSessionDirectoryHTTP: HTTPPerforming {
+    private var lookupResult = #"{"type":"success","sessionId":"confirmed"}"#
+    func setLookupResult(_ result: String) { lookupResult = result }
+    private var rejectFirst = false
+    func rejectMessage() { rejectFirst = true }
+    private var dropMessage = false
+    func loseMessageReply() { dropMessage = true }
+    private func gate(_ stage: String) async {
+        guard heldPaths.contains(stage) else { return }
+        waitingPaths.insert(stage)
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    private var lookupOffline = false
+    func setLookupOffline(_ offline: Bool) { lookupOffline = offline }
+    private var dropSpawn = false
+    func loseSpawnReply() { dropSpawn = true }
+    private(set) var lookups: [String] = []
+    private(set) var messages: [SendMessageRequest] = []
     private(set) var spawns: [SpawnRequest] = []
     private(set) var checkedPaths: [String] = []
     private(set) var completedPaths: [String] = []
@@ -220,7 +391,24 @@ private actor NewSessionDirectoryHTTP: HTTPPerforming {
             ))
         } else if url.path.hasSuffix("/spawn") {
             spawns.append(try BerryJSON.decoder.decode(SpawnRequest.self, from: XCTUnwrap(request.httpBody)))
+            if dropSpawn { throw URLError(.timedOut) }
             data = Data(#"{"type":"success","sessionId":"created"}"#.utf8)
+        } else if request.httpMethod == "GET", url.path.contains("/spawn/") {
+            lookups.append(url.path)
+            if lookupOffline { throw URLError(.notConnectedToInternet) }
+            await gate("lookup")
+            data = Data(lookupResult.utf8)
+        } else if request.httpMethod == "POST", url.path == "/api/sessions/confirmed/messages" {
+            messages.append(try BerryJSON.decoder.decode(SendMessageRequest.self, from: XCTUnwrap(request.httpBody)))
+            await gate("first")
+            if dropMessage { throw URLError(.timedOut) }
+            if rejectFirst {
+                return (Data(#"{"error":"denied"}"#.utf8),
+                        try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)))
+            }
+            data = Data(#"{"ok":true}"#.utf8)
+        } else if request.httpMethod == "GET", url.path == "/api/sessions" {
+            data = Data(#"{"sessions":[]}"#.utf8)
         } else {
             XCTFail("Unexpected new-session request: \(url.path)")
             throw URLError(.badURL)

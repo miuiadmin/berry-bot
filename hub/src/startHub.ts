@@ -1,6 +1,7 @@
 import { readHubEnv } from './config/environment'
 import { createConfiguration, type ConfigSource } from './configuration'
 import { Store, resolveOnlinePruneConfig, type OnlineMessagePruner } from './store'
+import { RecoveryStore } from './store/recoveryStore'
 import { installLockSafetyNet } from './store/lockSafetyNet'
 import { SyncEngine, type SyncEvent } from './sync/syncEngine'
 import { NotificationHub } from './notifications/notificationHub'
@@ -202,7 +203,8 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         if (!takenOut) catalogStart = 'broken'
     }
 
-    syncEngine = new SyncEngine(store, socketServer.io, socketServer.rpcRegistry, sseManager)
+    const recoveryStore = new RecoveryStore(config.dbPath)
+    syncEngine = new SyncEngine(store, socketServer.io, socketServer.rpcRegistry, sseManager, recoveryStore)
     // Accountable principal for A2A work-graph notify ingest (P3).
     syncEngine.setHubOwnerUserId(await getOrCreateOwnerId())
 
@@ -376,6 +378,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
             await happyBot?.stop()
             notificationHub?.stop()
             syncEngine?.stop()
+            recoveryStore.close()
             sseManager?.stop()
             webServer?.stop()
             await modelRelay.close()

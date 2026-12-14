@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from './types'
 import type { SessionBootstrapInfo } from './api'
 import { resetPeerToolsForTests } from '@/modules/common/peerTools'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -2836,6 +2836,8 @@ describe('ApiSessionClient ACK closed loop and LRU isolation (#15)', () => {
         })
         const client = new ApiSessionClient('token', createSession())
         const socket = socketHarness.sockets[0]!
+        // Match the real Core receipt; an empty payload is not proof of durable consumption.
+        socket.emitWithAckImpl = async () => ({ ok: true })
         const received = vi.fn()
         client.onUserMessage(received)
         try {
@@ -3128,6 +3130,32 @@ describe('ApiSessionClient updateAgentState ack timeout and reconnect', () => {
 })
 
 describe('ApiSessionClient messages-consumed ACK retry & pendingConsumedAcks flush (OPT-13)', () => {
+    it('restarts with an unconfirmed receipt and re-acks it without executing again', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'consumed-ack-restart-'))
+        const init = () => new ApiSessionClient('token', createSession(), { persistConsumption: dir })
+        const first = init()
+        socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: false })
+        first.emitMessagesConsumed(['confirmed-locally'], { steered: true })
+        await Promise.resolve()
+        first.close()
+        const next = init()
+        try {
+            const socket = socketHarness.sockets.at(-1)!
+            socket.emitWithAckImpl = async () => ({ ok: true })
+            const delivered = vi.fn()
+            next.onUserMessage(delivered)
+            const input = next as unknown as { handleIncomingMessage: (payload: unknown) => void }
+            input.handleIncomingMessage({ localId: 'confirmed-locally', id: 'm1', seq: 1,
+                content: { role: 'user', content: { type: 'text', text: 'one' } } })
+            await vi.waitFor(() => expect(socket.ackEmits.some(entry => entry.event === 'messages-consumed')).toBe(true))
+            expect(delivered).not.toHaveBeenCalled()
+            await vi.waitFor(() => expect((next as unknown as { pendingConsumedAcks: Map<string, unknown> }).pendingConsumedAcks.size).toBe(0))
+        } finally {
+            next.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
     it('routes sendUserMessage and sendAgentMessage localIds through emitMessagesConsumed with 5s ack timeout', async () => {
         socketHarness.sockets.length = 0
         const client = new ApiSessionClient('token', createSession())

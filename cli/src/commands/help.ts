@@ -21,7 +21,9 @@ Commands:
   berry-bot attach …              Experimental bridge to an external Codex thread
   berry-bot detach <id>           Detach Berry Bot without stopping the external engine
   berry-bot codex-desktop setup   Automatically sync ChatGPT Codex sessions on macOS
-  berry-bot hub                   Start the API + web hub
+  berry-bot core                  Start Berry Core (API and web)
+  berry-bot agent                 Manage Berry Agent on this device
+  berry-bot hub                   Alias for berry-bot core
   berry-bot server                Alias for berry-bot hub
   berry-bot runner                Manage the background runner
   berry-bot doctor                Run diagnostics and troubleshooting

@@ -45,6 +45,49 @@ class NewSessionPrefsTest {
     )
 
     @Test
+    fun `creation journal survives restart and binds only once under its own account`() = runTest {
+        val file = storeFile("creation")
+        val form = NewSessionForm(machineId = "m1", directory = "/repo", firstDraft = "original")
+        val request = NewSessionLogic.buildSpawnRequest(form, false).copy(requestId = java.util.UUID.randomUUID().toString())
+        val item = PendingCreation(form, request, "batch-1")
+        val first = newScope()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = first) { file }
+            val prefs = DataStoreNewSessionPrefs(store, "a")
+            prefs.writeDraft(form)
+            prefs.begin(item, emptyList())
+            kotlin.test.assertFailsWith<IllegalStateException> { prefs.begin(item, emptyList()) }
+        } finally {
+            first.coroutineContext[Job]?.cancelAndJoin()
+        }
+        val next = newScope()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = next) { file }
+            val prefs = DataStoreNewSessionPrefs(store, "a")
+            assertEquals(listOf(item), prefs.creations())
+            assertEquals(emptyList(), DataStoreNewSessionPrefs(store, "b").creations())
+            val chat = app.berry.companion.di.DataStoreChatDrafts(store, "a")
+            prefs.confirm(item, "target")
+            assertEquals("original", chat.load("target"))
+            assertEquals(null, app.berry.companion.di.DataStoreChatDrafts(store, "b").load("target"))
+            chat.clear("target")
+            kotlin.test.assertFailsWith<IllegalStateException> { prefs.confirm(item, "wrong") }
+            assertEquals(null, chat.load("wrong"))
+            assertEquals(null, chat.load("target"))
+            val confirmed = item.copy(sessionId = "target")
+            assertEquals(listOf(confirmed), prefs.creations())
+            kotlin.test.assertFailsWith<IllegalArgumentException> { prefs.finishNavigation(confirmed, null) }
+            assertEquals(listOf(confirmed), prefs.creations())
+            prefs.chatDrafts.afterOutboxCommit("target", clearDraft = true)
+            assertEquals("batch-1", prefs.creations().single().shareBatchId)
+            prefs.finishNavigation(confirmed, "batch-1")
+            assertEquals(emptyList(), prefs.creations())
+        } finally {
+            next.coroutineContext[Job]?.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun `launch settings round-trip per machine and agent and survive a cold start`() = runTest {
         val file = storeFile("launch")
         val data = NewSessionPrefsData(

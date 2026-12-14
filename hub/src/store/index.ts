@@ -29,6 +29,7 @@ import { SESSION_TASK_RUNS_TABLE_SQL, SESSION_TASKS_TABLE_SQL, SessionTaskStore 
 import { BOTS_TABLE_SQL, BotStore } from './bots'
 import { SESSION_RECEIPTS_TABLE_SQL, SessionReceiptStore } from './sessionReceipts'
 import { CommandLedgerStore } from './commandLedger'
+import { CreationLedger } from './creationLedger'
 import { SessionRedirectStore } from './sessionRedirectStore'
 import { SessionStore } from './sessionStore'
 import { UserStore } from './userStore'
@@ -153,6 +154,7 @@ export class Store {
     readonly sessionReceipts: SessionReceiptStore
     /** Command idempotency ledger (`commandLedger.ts`); installed lazily, independent of the receipts. */
     readonly commandLedger: CommandLedgerStore
+    readonly creations: CreationLedger
     readonly sessionRedirects: SessionRedirectStore
     readonly usage: UsageStore
     readonly turns: TurnStore
@@ -262,6 +264,7 @@ export class Store {
         this.bots = new BotStore(this.db)
         this.sessionReceipts = new SessionReceiptStore(this.db)
         this.commandLedger = new CommandLedgerStore(this.db)
+        this.creations = new CreationLedger(this.db)
         this.sessionRedirects = new SessionRedirectStore(this.db)
         this.usage = new UsageStore(this.db)
         this.turns = new TurnStore(this.db)

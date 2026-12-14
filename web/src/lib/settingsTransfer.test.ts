@@ -39,6 +39,8 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry:composer-drafts',
     'berry:ask-user-question-drafts',
     'berry:new-session-form-draft',
+    'berry:pending-spawn:v2:', // device-local creation receipts awaiting verification
+    'berry:spawn-tab:', // tab-local pointer to the active creation request
     'berry:queued-edit-recovery',
     'berry:message-window:v2:',
     'berry:message-window:v3:', // cached transcript windows + their __lru__ index (device-local)
@@ -112,6 +114,16 @@ describe('SETTINGS_STORAGE_KEYS', () => {
 
 describe('settings export/import', () => {
     beforeEach(() => localStorage.clear())
+
+    it.each(['berry:pending-spawn:v2:"scope":request', 'berry:spawn-tab:["scope",null]'])(
+        'keeps local creation state %s out of settings transfers', (key) => {
+            localStorage.setItem(key, 'original')
+            const file = exportSettings()
+            expect(Object.hasOwn(file.settings, key)).toBe(false)
+            expect(importSettings(JSON.stringify({ ...file, settings: { [key]: 'replacement' } }))).toBe(0)
+            expect(localStorage.getItem(key)).toBe('original')
+        }
+    )
 
     it('round-trips settings and ignores everything else', () => {
         localStorage.setItem('berry-appearance', 'dark')

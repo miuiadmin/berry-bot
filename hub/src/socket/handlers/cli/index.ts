@@ -5,7 +5,7 @@ import type { SyncEvent } from '../../../sync/syncEngine'
 import type { TerminalRegistry } from '../../terminalRegistry'
 import type { CliSocketWithData, SocketServer } from '../../socketTypes'
 import type { AccessErrorReason, AccessResult } from './types'
-import type { MachineAlivePayload, SessionChildExitedPayload } from './machineHandlers'
+import type { MachineAlivePayload, SessionChildExitedHandler } from './machineHandlers'
 import { registerMachineHandlers } from './machineHandlers'
 import { registerRpcHandlers } from './rpcHandlers'
 import { registerSessionHandlers } from './sessionHandlers'
@@ -50,7 +50,7 @@ export type CliHandlersDeps = {
     onSessionEnd?: (payload: SessionEndPayload) => void
     onMachineAlive?: (payload: MachineAlivePayload) => void
     onRpcRegister?: (payload: RpcRegisterEvent) => void
-    onSessionChildExited?: (payload: SessionChildExitedPayload & { namespace: string }) => void
+    onSessionChildExited?: SessionChildExitedHandler
     onWebappEvent?: (event: SyncEvent) => void
     onBackgroundTasks?: (sessionId: string, tasks: BackgroundTask[]) => void
     onSessionActivity?: (sessionId: string, updatedAt: number) => void

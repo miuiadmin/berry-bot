@@ -1,3 +1,4 @@
+vi.mock('@/runner/installation', () => ({ resumeRunnerInstallation: vi.fn(async () => {}) }))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
@@ -78,32 +79,11 @@ describe('runnerCommand start', () => {
         statSyncMock.mockReturnValue({ isDirectory: () => true })
     })
 
-    it('stops an existing runner before starting a new detached runner', async () => {
-        const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-            throw new Error(`process.exit:${code ?? 'undefined'}`)
-        }) as never)
-        checkIfRunnerRunningAndCleanupStaleStateMock
-            .mockResolvedValueOnce(true)
-            .mockResolvedValueOnce(false)
-            .mockResolvedValueOnce(true)
-
-        try {
-            await expect(runnerCommand.run(createContext(['start', '--workspace-root', '/workspace']))).rejects.toThrow('process.exit:0')
-
-            expect(stopRunnerMock).toHaveBeenCalledOnce()
-            expect(spawnHappyCLIMock).toHaveBeenCalledWith(['runner', 'start-sync', '--workspace-root', '/workspace'], {
-                detached: true,
-                stdio: 'ignore',
-                env: process.env
-            })
-            expect(stopRunnerMock.mock.invocationCallOrder[0]).toBeLessThan(spawnHappyCLIMock.mock.invocationCallOrder[0])
-            expect(consoleLogSpy).toHaveBeenCalledWith('Existing runner detected, stopping it before starting a new one...')
-            expect(consoleLogSpy).toHaveBeenCalledWith('Runner started successfully')
-        } finally {
-            consoleLogSpy.mockRestore()
-            exitSpy.mockRestore()
-        }
+    it('reuses an existing agent without replacing its permissions or interrupting sessions', async () => {
+        checkIfRunnerRunningAndCleanupStaleStateMock.mockResolvedValueOnce(true)
+        await runnerCommand.run(createContext(['start', '--workspace-root', '/workspace']))
+        expect(stopRunnerMock).not.toHaveBeenCalled()
+        expect(spawnHappyCLIMock).not.toHaveBeenCalled()
     })
 
     it('starts directly when no runner is already running', async () => {

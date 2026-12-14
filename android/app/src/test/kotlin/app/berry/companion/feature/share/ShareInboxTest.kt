@@ -48,6 +48,9 @@ class ShareInboxTest {
         assertFalse(File(root.parentFile, "private.txt").exists())
         val target = ShareTarget("https://b.example", "new-session")
         inbox.setTarget(id, target)
+        inbox.setTarget(id, target) // same receipt is idempotent
+        kotlin.test.assertFailsWith<IllegalStateException> { inbox.setTarget(id, target.copy(sessionId = "wrong")) }
+        kotlin.test.assertFailsWith<IllegalStateException> { inbox.setTarget("missing", target) }
         val restored = ShareInbox(root, reader, backgroundScope, dispatcher)
         restored.load()
         assertEquals(target, restored.batches.value.single().target)

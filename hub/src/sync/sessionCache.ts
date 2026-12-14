@@ -230,6 +230,7 @@ export class SessionCache {
         private readonly store: Store,
         private readonly publisher: EventPublisher,
         private readonly hooks: {
+            beforeExpire?: (session: Session) => void
             /** Fires after a merge deletes a session row. Dedup collisions and
              *  resume-id rotation both land in `mergeSessionData`, so this is
              *  the single notification point; owners keyed on the removed id
@@ -892,6 +893,10 @@ export class SessionCache {
         }
     }
 
+    hasInterruptedTurn(sessionId: string): boolean {
+        return this.interruptedTurnSessionIds.has(sessionId)
+    }
+
     /** The turn a restart interrupted can no longer continue. */
     private forgetInterruptedTurn(sessionId: string): void {
         if (!this.interruptedTurnSessionIds.delete(sessionId)) return
@@ -1268,6 +1273,7 @@ export class SessionCache {
                 continue
             }
 
+            this.hooks.beforeExpire?.(session)
             const wasThinking = session.thinking || clearedGraceThinkingAt !== null
             session.active = false
             // Persist the last keepalive, the value the cache and the inactive

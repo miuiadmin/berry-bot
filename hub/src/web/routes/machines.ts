@@ -45,7 +45,17 @@ function spawnRemitField(body: unknown): string | null {
     return null
 }
 
+import type { CreationLedger, CreationReceipt } from '../../store/creationLedger'
+
+function creationResponse(c: Context<WebAppEnv>, receipt: CreationReceipt) {
+    c.header('Cache-Control', 'no-store')
+    if (receipt.type === 'success' || receipt.type === 'error') return c.json(receipt)
+    const error = { code: `spawn_${receipt.type}`, error: `Session creation ${receipt.type}` }
+    return receipt.type === 'missing' ? c.json(error, 404) : c.json(error, 409)
+}
+
 export type MachinesRoutesOptions = {
+    creations?: CreationLedger
     dataDir?: string
     /** Test seam: override hub peer spawn defaults (resolved or stored partial). */
     getPeerSpawnDefaults?: () => PeerSpawnDefaults | ResolvedPeerSpawnDefaults | null | Promise<PeerSpawnDefaults | ResolvedPeerSpawnDefaults | null>
@@ -225,6 +235,41 @@ export function createMachinesRoutes(
         }
     })
 
+    function validatedReceipt(c: Context<WebAppEnv>, engine: SyncEngine, machineId: string, requestId: string, result: CreationReceipt) {
+        if (result.type !== 'success') return creationResponse(c, result)
+        const namespace = c.get('namespace')
+        const access = engine.resolveSessionAccess(result.sessionId, namespace, { followRedirects: false })
+        if (!access.ok || access.sessionId !== result.sessionId || !options?.creations?.validTarget(
+            { namespace, machineId, requestId, userId: c.get('userId') }, result.sessionId
+        )) return creationResponse(c, { type: 'unknown' })
+        return creationResponse(c, result)
+    }
+
+    app.get('/machines/:id/recovery', (c) => {
+        const engine = getSyncEngine()
+        if (!engine) return c.json({ error: 'Not connected' }, 503)
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) return machine
+        c.header('Cache-Control', 'no-store')
+        const items = engine.listRecoveryItems(c.get('namespace'), machineId)
+        return c.json({ items: items.map(({ sessionId, status, reason, attempts, nextCheckAt, updatedAt }) => ({
+            sessionId, status, reason, attempts, nextCheckAt, updatedAt
+        })) })
+    })
+
+    app.get('/machines/:id/spawn/:requestId', (c) => {
+        const engine = getSyncEngine()
+        if (!engine) return c.json({ error: 'Not connected' }, 503)
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) return machine
+        const requestId = c.req.param('requestId').trim()
+        if (!requestId || requestId.length > 128) return c.json({ error: 'Invalid request ID' }, 400)
+        const receipt = options?.creations?.read({ namespace: c.get('namespace'), userId: c.get('userId'), machineId, requestId })
+        return validatedReceipt(c, engine, machineId, requestId, receipt ?? { type: 'missing' })
+    })
+
     app.post('/machines/:id/spawn', async (c) => {
         const engine = getSyncEngine()
         if (!engine) {
@@ -323,7 +368,8 @@ export function createMachinesRoutes(
                 ? resolved.effort
                 : undefined
 
-        const result = await engine.spawnSession(
+        const requestId = parsed.data.requestId
+        const launch = (reservedSessionId?: string) => engine.spawnSession(
             machineId,
             parsed.data.directory,
             resolved.agent,
@@ -342,15 +388,19 @@ export function createMachinesRoutes(
             startingMode,
             namespace,
             undefined,
-            parsed.data.requestId ? { requestId: parsed.data.requestId } : undefined
+            reservedSessionId ? { reservedSessionId, requestId: reservedSessionId } : requestId ? { requestId } : undefined
         )
+        const result = requestId && options?.creations
+            ? await options.creations.submit({ namespace, userId: c.get('userId'), machineId, requestId }, parsed.data, launch)
+            : await launch()
+        if (result.type !== 'success' && result.type !== 'error') return creationResponse(c, result)
         // A model of the hub's catalog that this machine cannot use just now: not started. Answered as a
         // refused model switch is, so the page says why in its own words; every other spawn error is the
         // spawn's own answer.
         if (result.type === 'error' && result.code === 'model_unavailable') {
             return c.json({ error: result.message, code: 'model_unavailable', reasonCode: result.reasonCode }, 409)
         }
-        return c.json(result)
+        return requestId && options?.creations ? validatedReceipt(c, engine, machineId, requestId, result) : creationResponse(c, result)
     })
 
     app.get('/machines/:id/agent-availability', async (c) => {

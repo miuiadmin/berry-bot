@@ -3,8 +3,10 @@ import type { Database } from 'bun:sqlite'
 
 import { readHubEnv } from '../config/environment'
 import { prepareCached } from './statementCache'
+import { decodeMessageContent } from './contentCodec'
 import { safeJsonParse } from './json'
 import { isLockError } from './lockError'
+import { COMMAND_DISPATCH_TTL_MS, CommandDispatchStore, type CommandKey } from './dispatchLedger'
 
 /**
  * Command idempotency ledger: one execution per command key
@@ -16,13 +18,7 @@ import { isLockError } from './lockError'
  * finished or claimed only while its session still belongs to that namespace.
  */
 
-/** The ledger row's identity: who ran the command, where, and under which idempotency key. */
-export type CommandKey = {
-    namespace: string
-    userId: number
-    sessionId: string
-    commandId: string
-}
+export type { CommandKey } from './dispatchLedger'
 
 /** What the ledger knows about one command: how it was classified, and what came of it. */
 export type LedgerEntry = {
@@ -50,8 +46,8 @@ export type CommandPeekResult =
 /** A pending claim older than this is read as `unknown`; the row stays `pending` so its owner may still finish late. */
 export const PENDING_UNKNOWN_MS = 2 * 60_000
 
-/** How long a command's record lives from its last update; after that it may be pruned. */
-export const COMMAND_LEDGER_TTL_MS = 7 * 24 * 60 * 60_000
+/** How long a terminal command's record lives from its last update; after that it may be pruned. */
+export const COMMAND_LEDGER_TTL_MS = COMMAND_DISPATCH_TTL_MS
 
 /** The most response body (serialized JSON, UTF-8 bytes) one entry may record. */
 export const COMMAND_LEDGER_MAX_BODY_BYTES = 16 * 1024
@@ -166,12 +162,20 @@ export class CommandLedgerStore {
     private readonly db: Database
     /** `BERRY_COMMAND_LEDGER=0`: no claims, finishes or releases; reads stay. */
     readonly disabled: boolean
+    /**
+     * The dispatch-reference ledger sharing this database (see
+     * `dispatchLedger.ts`): what a claimed command was to act on, recorded
+     * before execution so a crash between claim and finish leaves the
+     * recovery probe its key. Disabled and enabled together with the ledger.
+     */
+    readonly dispatch: CommandDispatchStore
     private readonly autoPruneEvery: number
     private claimsSincePrune = 0
 
     constructor(db: Database, options?: { disabled?: boolean; autoPruneEvery?: number }) {
         this.db = db
         this.disabled = options?.disabled ?? (readHubEnv('BERRY_COMMAND_LEDGER') === '0')
+        this.dispatch = new CommandDispatchStore(db, { disabled: this.disabled })
         this.autoPruneEvery = Math.max(1, options?.autoPruneEvery ?? COMMAND_LEDGER_AUTO_PRUNE_EVERY)
     }
 
@@ -185,7 +189,7 @@ export class CommandLedgerStore {
      * recordable — the ledger is disabled, or the key's session is gone from
      * its namespace.
      */
-    claim(key: CommandKey, kind: string, fingerprint: string, now: number = Date.now()): CommandClaimResult {
+    claim(key: CommandKey, kind: string, fingerprint: string, now: number = Date.now(), reference?: string | null): CommandClaimResult {
         checkKey(key)
         checkText('kind', kind)
         checkText('fingerprint', fingerprint)
@@ -196,20 +200,27 @@ export class CommandLedgerStore {
             if (!this.tableExists()) this.db.exec(COMMAND_LEDGER_TABLE_SQL)
             const row = this.select(key)
             if (row) return this.classify(row, kind, fingerprint, now)
+            if (kind === 'send' && reference && (this.dispatch.sendReserved(key, reference)
+                || prepareCached(this.db, 'SELECT 1 FROM messages WHERE session_id = ? AND local_id = ? LIMIT 1')
+                    .get(key.sessionId, reference))) return { type: 'conflict' }
             const owner = randomUUID()
             const inserted = prepareCached(this.db,
                 `INSERT OR IGNORE INTO command_ledger
                     (${LEDGER_COLUMNS})
                  VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, ?, ?, ?)`
             ).run(key.namespace, key.userId, key.sessionId, key.commandId, kind, fingerprint, owner, now, now, now)
-            if (inserted.changes > 0) return { type: 'claimed', owner }
+            if (inserted.changes > 0) {
+                this.dispatch.forget(key)
+                if (reference) this.dispatch.record(key, kind, reference, now)
+                this.autoPrune(now)
+                return { type: 'claimed', owner }
+            }
             // The PRIMARY KEY is the atomic claim; a claim nested in a caller's
             // own transaction could still lose the race — settle it by the row.
             const raced = this.select(key)
             if (!raced) throw new Error('command ledger claim found no row after insert')
             return this.classify(raced, kind, fingerprint, now)
         })
-        if (result.type === 'claimed') this.autoPrune()
         return result
     }
 
@@ -264,12 +275,45 @@ export class CommandLedgerStore {
         checkText('owner', owner)
         if (this.disabled) return false
         if (!this.tableExists()) return false
-        const result = prepareCached(this.db,
-            `DELETE FROM command_ledger
-             WHERE namespace = ? AND user_id = ? AND session_id = ? AND command_id = ?
-               AND owner = ? AND state = 'pending' AND claimed_at >= ?`
-        ).run(key.namespace, key.userId, key.sessionId, key.commandId, owner, now - PENDING_UNKNOWN_MS)
-        return result.changes > 0
+        return this.write(() => {
+            if (!this.sessionExists(key)) return false
+            const result = prepareCached(this.db,
+                `DELETE FROM command_ledger
+                 WHERE namespace = ? AND user_id = ? AND session_id = ? AND command_id = ?
+                   AND owner = ? AND state = 'pending' AND claimed_at >= ?`
+            ).run(key.namespace, key.userId, key.sessionId, key.commandId, owner, now - PENDING_UNKNOWN_MS)
+            if (!result.changes) return false
+            this.dispatch.forget(key)
+            return true
+        })
+    }
+
+    /** One snapshot of the original claim and its exact message. Never match a server id or a successor session. */
+    recoverSend(key: CommandKey, verify: (content: unknown, localId: string, scheduledAt: number | null, hash: string) => boolean,
+        persist = false, now = Date.now()): LedgerEntry | null {
+        checkKey(key)
+        if (!this.tableExists() || !this.dispatch.hasTable()) return null
+        const row = prepareCached(this.db, `SELECT l.owner, l.fingerprint, m.content, m.local_id, m.scheduled_at
+            FROM command_ledger l JOIN sessions s ON s.id = l.session_id AND s.namespace = l.namespace
+            JOIN command_dispatch d ON d.namespace = l.namespace AND d.user_id = l.user_id
+                AND d.session_id = l.session_id AND d.command_id = l.command_id AND d.kind = l.kind
+            JOIN messages m ON m.session_id = l.session_id AND m.local_id = d.reference
+            WHERE l.namespace = ? AND l.user_id = ? AND l.session_id = ? AND l.command_id = ? AND l.kind = 'send'
+              AND (l.state = 'unknown' OR (l.state = 'pending' AND l.claimed_at < ?))`
+        ).get(key.namespace, key.userId, key.sessionId, key.commandId, now - PENDING_UNKNOWN_MS) as {
+            owner: string; fingerprint: string; content: string | Uint8Array; local_id: string; scheduled_at: number | null
+        } | null
+        if (!row || !verify(decodeMessageContent(row.content), row.local_id, row.scheduled_at, row.fingerprint)) return null
+        const entry: LedgerEntry = { kind: 'send', state: 'completed', status: 200, body: { ok: true } }
+        // Receipt GETs and withdrawn routes never write. A replay may persist the proof for this owner only.
+        if (!persist || this.disabled) return entry
+        const updated = prepareCached(this.db, `UPDATE command_ledger
+            SET state = 'completed', status = 200, body_json = ?, updated_at = ?
+            WHERE namespace = ? AND user_id = ? AND session_id = ? AND command_id = ? AND owner = ?
+              AND (state = 'unknown' OR (state = 'pending' AND claimed_at < ?))
+              AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = command_ledger.session_id AND s.namespace = command_ledger.namespace)`
+        ).run(JSON.stringify(entry.body), now, key.namespace, key.userId, key.sessionId, key.commandId, row.owner, now - PENDING_UNKNOWN_MS)
+        return updated.changes ? entry : null
     }
 
     /**
@@ -289,15 +333,18 @@ export class CommandLedgerStore {
     }
 
     /**
-     * Remove commands past their 7-day TTL, at most `maxRows`, oldest first,
+     * Remove terminal commands past their 7-day TTL, at most `maxRows`, oldest first,
      * walking `idx_command_ledger_updated`. Returns how many went; call again
-     * while it answers more than zero. Never installs the table.
+     * while it answers more than zero. Never installs the table. The paired
+     * dispatch references age out with the same clock.
      */
     pruneExpired(now: number = Date.now(), maxRows: number = COMMAND_LEDGER_PRUNE_BATCH): number {
+        if (this.disabled) return 0
+        this.dispatch.pruneExpired(now, maxRows)
         if (!this.tableExists()) return 0
         const result = prepareCached(this.db,
             `DELETE FROM command_ledger WHERE rowid IN (
-                 SELECT rowid FROM command_ledger WHERE updated_at < ? ORDER BY updated_at LIMIT ?
+                 SELECT rowid FROM command_ledger WHERE state IN ('completed', 'failed') AND updated_at < ? ORDER BY updated_at LIMIT ?
              )`
         ).run(now - COMMAND_LEDGER_TTL_MS, Math.max(0, Math.floor(maxRows)))
         return result.changes
@@ -306,21 +353,22 @@ export class CommandLedgerStore {
     /** Create the table and indexes if absent — the pre-warm for `BERRY_COMMAND_LEDGER=1`. */
     ensureInstalled(): void {
         // An ordinary reader must be able to open a healthy WAL DB while a writer holds it.
-        if (this.tableExists()) return
+        if (this.disabled || (this.tableExists() && this.dispatch.hasTable())) return
         this.write(() => {
             if (!this.tableExists()) this.db.exec(COMMAND_LEDGER_TABLE_SQL)
+            this.dispatch.ensureInstalled()
         })
     }
 
     // ---- inside
 
     /** Every so many new claims, expired rows go — opportunistically, never in the claim's way. */
-    private autoPrune(): void {
+    private autoPrune(now: number): void {
         this.claimsSincePrune += 1
         if (this.claimsSincePrune < this.autoPruneEvery) return
         this.claimsSincePrune = 0
         try {
-            this.pruneExpired()
+            this.pruneExpired(now)
         } catch (error) {
             // The database in another process's hands is the expected failure; any other is left for the next round.
             if (!isLockError(error)) throw error

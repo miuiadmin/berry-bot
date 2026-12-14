@@ -13,16 +13,16 @@ Source paths below are relative to `cli/` unless prefixed with another package.
 
 ### Starting the Runner
 
-Command: `berry-bot runner start`
+Command: `berry-bot agent start` (alias: `berry-bot runner start`). See [desktop installation](../../../desktop/macos/README.md).
 
 Control Flow:
-1. `src/commands/runner.ts` handles `runner start`, stopping any existing runner first so new flags/environment take effect
+1. `src/commands/runner.ts` handles `runner start`, reusing an existing service without changing permissions. Explicitly stop and start to change roots
 2. Spawns detached `runner start-sync`, forwarding configured workspace roots
 3. New process calls `startRunner()` from `src/runner/run.ts`
 4. `startRunner()` performs startup:
    - Sets up shutdown promise and handlers (SIGINT, SIGTERM, uncaughtException, unhandledRejection)
    - Version check: `isRunnerRunningCurrentlyInstalledHappyVersion()` compares CLI binary mtime
-   - If version mismatch: calls `stopRunner()` to kill old runner before proceeding
+   - A version mismatch is not permission to stop the owner: require a verified handover
    - If same version running: exits with "Runner already running"
    - Lock acquisition: `acquireRunnerLock()` creates exclusive lock file to prevent multiple runners
    - Direct-connect setup: `authAndSetupMachineIfNeeded()` ensures `CLI_API_TOKEN` is set and `machineId` exists

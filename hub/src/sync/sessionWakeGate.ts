@@ -26,6 +26,8 @@ export type WakeableSession = {
     namespace: string
     active: boolean
     archived: boolean
+    /** The owner stopped this session (manual stop fence): a wake never resumes it, only a hand does. */
+    stopped?: boolean
 }
 
 export type SessionWakeResumeResult =
@@ -142,6 +144,12 @@ export class SessionWakeGate {
         }
         if (session.archived) {
             return this.fail(sessionId, 'session_archived', 'Session is archived')
+        }
+        // Before the queue, not only before the resume: a session its owner stopped is not one a
+        // wake spends a spawn on, and the answer is re-read every attempt, so a hand that opens
+        // the session again lets the next wake through.
+        if (session.stopped === true) {
+            return this.fail(sessionId, 'user_stopped', 'Session was stopped by its owner')
         }
         const blockedUntil = this.backoffUntil.get(sessionId)
         if (blockedUntil !== undefined && blockedUntil > this.now()) return { type: 'deferred' }

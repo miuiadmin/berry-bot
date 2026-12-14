@@ -106,9 +106,11 @@ describe('a runner asked to stop while the hub cannot be reached', () => {
     let handlers: RunnerHandlers
     let runnerPromise: Promise<void>
     let home: string
+    let originalStateFile: string
 
     beforeAll(async () => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-hub-away-'))
+        originalStateFile = configuration.runnerStateFile
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
             handlers = capturedHandlers
@@ -134,6 +136,7 @@ describe('a runner asked to stop while the hub cannot be reached', () => {
         vi.mocked(process.exit).mockImplementation(() => undefined as never)
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
         rmSync(home, { recursive: true, force: true })
     })
 

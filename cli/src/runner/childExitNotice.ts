@@ -2,6 +2,8 @@ export type ChildExitNotice = {
     sid: string
     pid: number
     processStartMarker?: string
+    exitKind?: 'unexpected_exit'
+    time?: number
 }
 
 type ExitTrackedSession = {
@@ -29,8 +31,8 @@ export function buildChildExitNotices(
     },
     options: {
         intentional: boolean
-        // Observation time is carried by the socket payload; accepted here so
-        // callers pass one timestamp for the whole exit decision.
+        // Supplied only by the current supervised child's exit listener.
+        exitCode?: number | null
         time?: number
     }
 ): ChildExitNotice[] {
@@ -54,9 +56,15 @@ export function buildChildExitNotices(
     add(input.tracked?.happySessionId)
     for (const id of Object.keys(input.tracked?.sharedSessions ?? {})) add(id)
 
+    const webhookMarker = input.tracked?.happySessionMetadataFromLocalWebhook?.hostStartMarker
+    const unexpected = options.intentional === false && Number.isInteger(options.exitCode)
+        && options.exitCode !== 0 && ids.size === 1 && !input.tracked?.sharedSessions
+        && Boolean(processStartMarker?.trim()) && (webhookMarker == null || webhookMarker === processStartMarker)
+
     return Array.from(ids, (sid) => ({
         sid,
         pid: input.pid,
+        ...(unexpected ? { exitKind: 'unexpected_exit' as const, time: options.time ?? Date.now() } : {}),
         ...(processStartMarker ? { processStartMarker } : {})
     }))
 }

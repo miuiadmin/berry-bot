@@ -209,6 +209,9 @@ final class ChatSession {
             // continuity for this filter set.
             if resume != .ok {
                 recoverFromGap()
+            } else if let controller = windowController {
+                // A complete replay still says nothing about outstanding writes.
+                Task { try? await controller.reconcileQueuedState() }
             }
         case .event(let syncEvent):
             await route(syncEvent)

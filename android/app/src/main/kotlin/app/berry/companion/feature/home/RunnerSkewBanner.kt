@@ -85,6 +85,13 @@ data class RunnerSkewRowUi(
     val canUpgradeOta: Boolean = false,
     val upgrading: Boolean = false,
     /**
+     * RFC 002 `phase` of this machine's last OTA upgrade: `pending` /
+     * `installed` mean the upgrade is still owed its verification (sessions
+     * not yet handed back), `verified` means checked. Null before any upgrade
+     * or on an older runner — never read as verified.
+     */
+    val upgradePhase: String? = null,
+    /**
      * Why Restart waits while it is disabled (web `restartTitle`): no newer
      * CLI on disk, or no supervisor; null while the button is live.
      */
@@ -124,11 +131,15 @@ class RunnerSkewChrome(
     private val upgradingId = MutableStateFlow<String?>(null)
     private val restartError = MutableStateFlow<String?>(null)
 
+    /** RFC 002: the last upgrade answer's phase per machine, so a row can say an upgrade is not done yet. */
+    private val upgradePhases = MutableStateFlow<Map<String, String>>(emptyMap())
+
     val state: StateFlow<RunnerSkewUiState> =
         combine(
             combine(machines, minimized, dismissedUntilMs) { list, isMin, until -> Triple(list, isMin, until) },
             combine(restartingId, upgradingId, restartError) { restarting, upgrading, error -> Triple(restarting, upgrading, error) },
-        ) { (list, isMin, until), (restarting, upgrading, error) ->
+            upgradePhases,
+        ) { (list, isMin, until), (restarting, upgrading, error), phases ->
                 RunnerSkewUiState(
                     rows = list
                         .filter { RunnerSkew.isMachineCapabilitySkewed(it.metadata?.capabilities) }
@@ -148,6 +159,7 @@ class RunnerSkewChrome(
                                 restarting = restarting == machine.id,
                                 canUpgradeOta = supportsOta,
                                 upgrading = upgrading == machine.id,
+                                upgradePhase = phases[machine.id],
                                 restartBlock = if (supportsOta) null else RunnerSkewRestartBlock.of(newerOnDisk, supervised),
                             )
                         },
@@ -205,6 +217,20 @@ class RunnerSkewChrome(
                 val res = gateway(machineId)
                 if (res.status == "error") {
                     restartError.value = res.message
+                } else {
+                    // RFC 002: the phase is the upgrade's honest progress — kept
+                    // so the row can say an `upgraded` answer still owes its
+                    // verification (sessions not yet handed back). Only
+                    // `verified` retires the note; an absent phase (an older
+                    // runner) never does, because silence is unverified.
+                    val phase = res.phase
+                    upgradePhases.value = when (phase) {
+                        UpgradeRunnerResponse.PHASE_PENDING,
+                        UpgradeRunnerResponse.PHASE_INSTALLED,
+                        UpgradeRunnerResponse.PHASE_VERIFIED,
+                        -> upgradePhases.value + (machineId to phase)
+                        else -> upgradePhases.value
+                    }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -415,6 +441,33 @@ private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit, onUpg
                         .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
                         .testTag("runner-skew-restart-reason"),
                 )
+            }
+            // RFC 002 `phase`: an upgrade the runner answered `upgraded` for is
+            // still owed its session verification — the row says that in its own
+            // words instead of letting the button's disappearance read as done.
+            row.upgradePhase?.let { phase ->
+                val words = when (phase) {
+                    UpgradeRunnerResponse.PHASE_PENDING -> R.string.machines_upgrade_phase_pending
+                    UpgradeRunnerResponse.PHASE_INSTALLED -> R.string.machines_upgrade_phase_installed
+                    else -> null
+                }
+                if (words != null) {
+                    Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
+                        Text(
+                            text = stringResource(words),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = skewAmberHint(),
+                            modifier = Modifier.testTag("runner-skew-upgrade-phase"),
+                        )
+                        if (phase == UpgradeRunnerResponse.PHASE_PENDING) {
+                            Text(
+                                text = stringResource(R.string.machines_upgrade_phase_pending_detail),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = skewAmberHint(),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

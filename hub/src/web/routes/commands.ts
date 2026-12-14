@@ -71,6 +71,47 @@ function reply(c: WebContext, engine: SyncEngine, key: CommandKey, entry: Ledger
     return CommandReceiptSchema.safeParse(answer).success ? c.json(answer) : uncertain()
 }
 
+/**
+ * The message-row reference a command acts on, recorded at claim time so an
+ * outcome nobody reported can still be probed later. `send` references the
+ * localId the sender committed; queue operations reference their messageId
+ * (kept as the recovery inventory for those kinds); `model` has no row to
+ * point at, so it stays unrecoverable and keeps answering `unknown`.
+ */
+function dispatchReference(command: SessionCommand): string | null {
+    switch (command.kind) {
+        case 'send': return command.payload.localId ?? null
+        case 'cancel': case 'retry': case 'steer': case 'deliver-now': return command.payload.messageId
+        case 'model': return null
+    }
+}
+
+// Reconstruct the original intent, not just the id. Translation preserves the
+// original text; delivery mode may have been defaulted by the message service.
+function recover(store: Store, key: CommandKey, entry: LedgerEntry, persist = false): LedgerEntry {
+    if (entry.state !== 'unknown' || entry.kind !== 'send') return entry
+    try {
+        return store.commandLedger.recoverSend(key, (raw, localId, scheduledAt, hash) => {
+            const row = raw as {
+                role?: unknown; content?: { type?: unknown; text?: unknown; attachments?: unknown }
+                meta?: { sentFrom?: unknown; translatedFrom?: unknown; deliveryMode?: unknown }
+            } | null
+            if (row?.role !== 'user' || row.content?.type !== 'text' || row.meta?.sentFrom !== 'webapp') return false
+            const payload = { localId, scheduledAt, attachments: row.content.attachments,
+                text: row.meta.translatedFrom ?? row.content.text }
+            for (const deliveryMode of new Set([undefined, row.meta.deliveryMode])) {
+                const parsed = SessionCommandSchema.safeParse({ contract: 1, kind: 'send', commandId: key.commandId,
+                    payload: { ...payload, deliveryMode } })
+                if (parsed.success && fingerprint(parsed.data) === hash) return true
+            }
+            return false
+        }, persist) ?? entry
+    } catch {
+        // A missing/corrupt proof or a locked writer cannot authorize another dispatch.
+        return entry
+    }
+}
+
 export function createCommandRoutes(getEngine: () => SyncEngine | null, store: Store): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
     function authorize(c: WebContext, commandId: string) {
@@ -89,8 +130,12 @@ export function createCommandRoutes(getEngine: () => SyncEngine | null, store: S
         if (!commandId.success) return c.json(missing, 404)
         const access = authorize(c, commandId.data)
         if (access instanceof Response) return access
-        const entry = store.commandLedger.get(access.key)
-        return entry ? reply(c, access.engine, access.key, entry, true) : c.json(missing, 404)
+        try {
+            const entry = store.commandLedger.get(access.key)
+            return entry ? reply(c, access.engine, access.key, recover(store, access.key, entry), true) : c.json(missing, 404)
+        } catch {
+            return c.json(unknown, 503)
+        }
     })
     app.post(route, bodyLimit({
         maxSize: 68 * 1024 * 1024,
@@ -109,22 +154,30 @@ export function createCommandRoutes(getEngine: () => SyncEngine | null, store: S
         const { engine, session, key } = access
         const ledger = store.commandLedger
         const hash = fingerprint(command)
-        if (!sessionCommandsEnabled() || ledger.disabled || !enrolled(c)) {
-            // Revocation must never turn a previously claimed id into another write.
-            const existing = ledger.peek(key, hash, command.kind)
-            if (existing.type === 'match') return reply(c, engine, key, existing.entry, false)
-            if (existing.type === 'conflict') return c.json({ code: 'command_conflict', error: 'Command id already bound to a different request' }, 409)
-            markWithdrawal(c)
-            return c.json({ code: 'commands_unavailable', error: 'Commands disabled' }, 409)
-        }
-        const claim = ledger.claim(key, command.kind, hash)
-        if (claim.type === 'missing') return c.json({ code: 'session_not_found', error: 'Session not found' }, 404)
-        if (claim.type === 'conflict') return c.json({ code: 'command_conflict', error: 'Command id already bound to a different request' }, 409)
-        if (claim.type === 'existing') return reply(c, engine, key, claim.entry, false)
-        // Replays may be fetched after deactivation; new writes keep legacy guards.
-        if (!session.active && (command.kind === 'send' || command.kind === 'steer' || command.kind === 'model')) {
-            if (!ledger.release(key, claim.owner)) return c.json(unknown, 503)
-            return c.json({ code: 'session_inactive', error: 'Session is inactive' }, 409)
+        const reference = dispatchReference(command)
+        if (reference && reference.length > 1024) return c.json({ code: 'invalid_command', error: 'Invalid reference' }, 400)
+        let claim: ReturnType<typeof ledger.claim>
+        try {
+            if (!sessionCommandsEnabled() || ledger.disabled || !enrolled(c)) {
+                // Revocation must never turn a previously claimed id into another write.
+                const existing = ledger.peek(key, hash, command.kind)
+                if (existing.type === 'match') return reply(c, engine, key, recover(store, key, existing.entry), false)
+                if (existing.type === 'conflict' || (command.kind === 'send' && reference && ledger.dispatch.sendReserved(key, reference))) return c.json({ code: 'command_conflict', error: 'Command id already bound to a different request' }, 409)
+                markWithdrawal(c)
+                return c.json({ code: 'commands_unavailable', error: 'Commands disabled' }, 409)
+            }
+            claim = ledger.claim(key, command.kind, hash, Date.now(), reference)
+            if (claim.type === 'missing') return c.json({ code: 'session_not_found', error: 'Session not found' }, 404)
+            if (claim.type === 'conflict') return c.json({ code: 'command_conflict', error: 'Command id already bound to a different request' }, 409)
+            if (claim.type === 'existing') return reply(c, engine, key, recover(store, key, claim.entry, true), false)
+            // Replays may be fetched after deactivation; new writes keep legacy guards.
+            if (!session.active && (command.kind === 'send' || command.kind === 'steer' || command.kind === 'model')) {
+                if (!ledger.release(key, claim.owner)) return c.json(unknown, 503)
+                return c.json({ code: 'session_inactive', error: 'Session is inactive' }, 409)
+            }
+        } catch {
+            // No durable claim and dispatch reference, no side effect.
+            return c.json(unknown, 503)
         }
         try {
             const outcome = await execute(engine, session, key.sessionId, command)

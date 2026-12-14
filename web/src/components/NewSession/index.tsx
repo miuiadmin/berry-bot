@@ -8,6 +8,7 @@ import type { AgentAvailabilityEntry, CodexCollaborationMode, PermissionModeOf, 
 import { codexModelAdvertisesFastTier } from '@/components/AssistantChat/codexFastMode'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useMachinePathsExists } from '@/hooks/useMachinePathsExists'
+import type { PendingSpawn } from '@/api/spawnRecovery'
 import { useSpawnSession } from '@/hooks/mutations/useSpawnSession'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
 import { useCursorModelsForMachine } from '@/hooks/queries/useCursorModelsForMachine'
@@ -109,17 +110,19 @@ export function NewSession(props: {
     api: ApiClient
     machines: Machine[]
     isLoading?: boolean
-    onSuccess: (sessionId: string) => void
+    shareTransferId?: string
+    onSuccess: (sessionId: string, originalTransferId?: string | null) => void
     onCancel: () => void
     onChooseFolder?: (args: { machineId: string | null; directory: string }) => void
     initialDirectory?: string
     initialMachineId?: string
 }) {
     const { haptic } = usePlatform()
-    const { t } = useTranslation()
+    const { t, locale } = useTranslation()
+    const zh = locale === 'zh-CN'
     const { addToast } = useToast()
     const queryClient = useQueryClient()
-    const { spawnSession, isPending, error: spawnError } = useSpawnSession(props.api)
+    const { spawnSession, isPending, error: spawnError, pendingSpawn, otherSpawns = [], checkSpawn, startNewIntent, storageError } = useSpawnSession(props.api, props.shareTransferId)
     const { sessions, refetch: refetchSessions } = useSessions(props.api)
     const { getRecentPaths, addRecentPath, getLastUsedMachineId, setLastUsedMachineId } = useRecentPaths()
     const hubSettingsQuery = useQuery({
@@ -2250,8 +2253,25 @@ export function NewSession(props: {
         }
     }, [suggestions, selectedIndex, moveUp, moveDown, clearSuggestions, handleSuggestionSelect])
 
+    async function handleCheckSpawn(original: PendingSpawn) {
+        if (createInFlightRef.current) return
+        createInFlightRef.current = true
+        setError(null)
+        try {
+            const result = await checkSpawn(original)
+            // The restored form may describe another device or directory. Never
+            // persist those choices as settings for the recovered session.
+            if (result.type === 'success') props.onSuccess(result.sessionId, original.shareTransferId ?? null)
+            else setError(result.message)
+        } catch (e) {
+            setError(apiErrorMessage(e, 'Session creation result unknown'))
+        } finally {
+            createInFlightRef.current = false
+        }
+    }
+
     async function handleCreate() {
-        if (!machineId || !trimmedDirectory || createInFlightRef.current) return
+        if (pendingSpawn || storageError || !machineId || !trimmedDirectory || createInFlightRef.current) return
         if (hubDefaultsPending) return
 
         createInFlightRef.current = true
@@ -2631,6 +2651,38 @@ export function NewSession(props: {
 
     return (
         <div className="flex flex-col divide-y divide-[var(--app-divider)] [&>div]:pr-[10px] lg:[&>div]:pr-3">
+            {storageError ? (
+                <div role="alert" className="p-3 text-sm text-red-600">
+                    {zh ? '读取新建记录失败，请检查浏览器存储。' : 'Cannot read session creation history. Check browser storage.'}
+                </div>
+            ) : pendingSpawn && !isCreating ? (
+                <div role="status" className="space-y-2 p-3 text-sm">
+                    <p>{zh ? '上次新建结果尚未确认。请先核验，另起新建可能会重复启动。' : 'Previous creation unconfirmed. Check first; starting another session may launch a duplicate.'}</p>
+                    <p className="break-all">{pendingSpawn.machineId} · {pendingSpawn.requestId}</p>
+                    <button type="button" className="mr-4 underline" disabled={isPending} onClick={() => handleCheckSpawn(pendingSpawn)}>
+                        {zh ? '核验原结果' : 'Check original result'}
+                    </button>
+                    <button type="button" className="underline" disabled={isPending} onClick={() => {
+                        try {
+                            startNewIntent(pendingSpawn)
+                            setError(null)
+                        } catch (e) {
+                            setError(apiErrorMessage(e, 'Session record unavailable'))
+                        }
+                    }}>
+                        {zh ? '放弃核验，另起新建' : 'Stop checking and prepare a new session'}
+                    </button>
+                </div>
+            ) : null}
+            {!isCreating && otherSpawns.map(original => (
+                <div key={original.requestId} className="space-y-2 p-3 text-sm">
+                    <p>{zh ? '其他未确认的新建记录（核验仅打开原会话）' : 'Other unconfirmed creation (opens only the original session)'}</p>
+                    <p className="break-all">{original.machineId} · {original.requestId}</p>
+                    <button type="button" className="underline" disabled={isPending} onClick={() => handleCheckSpawn(original)}>
+                        {zh ? '核验原结果' : 'Check original result'}
+                    </button>
+                </div>
+            ))}
             <MachineSelector
                 machines={props.machines}
                 machineId={machineId}
@@ -2976,7 +3028,7 @@ export function NewSession(props: {
 
             <ActionButtons
 isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession || isImportingOpencodeSession || isImportingClaudeSession || isImportingDshSession || isImportingCursorSession}
-                canCreate={canCreate}
+                canCreate={canCreate && !pendingSpawn && !storageError}
                 isDisabled={isFormDisabled}
                 createLabel={createLabel}
                 onCancel={props.onCancel}

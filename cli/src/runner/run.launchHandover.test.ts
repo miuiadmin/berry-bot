@@ -170,9 +170,11 @@ describe('the runner hands a session its launch plan on standard input', () => {
     let runnerPromise: Promise<void>
     let home: string
     let captured: Error
+    let originalStateFile: string
 
     beforeAll(async () => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-launch-handover-'))
+        originalStateFile = configuration.runnerStateFile
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -202,6 +204,7 @@ describe('the runner hands a session its launch plan on standard input', () => {
         await new Promise((resolve) => setTimeout(resolve, 1_500))
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
         rmSync(home, { recursive: true, force: true })
     })
 

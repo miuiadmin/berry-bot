@@ -3427,7 +3427,11 @@ internal fun chatNoticeToast(context: Context, notice: ChatNotice): BerryToastWo
         // Web `tellRefused` when the composer kept its draft, `tellBlocked` otherwise.
         is ChatNotice.SendOutboxFull -> BerryToastWords(
             title = context.getString(R.string.send_blocked_title),
-            body = context.getString(if (notice.kept) R.string.send_blocked_outbox_full_kept else R.string.send_blocked_outbox_full),
+            body = context.getString(when {
+                notice.storageError -> R.string.new_session_storage_error
+                notice.kept -> R.string.send_blocked_outbox_full_kept
+                else -> R.string.send_blocked_outbox_full
+            }),
         )
         ChatNotice.SendCancelled -> says(R.string.chat_notice_send_cancelled)
         ChatNotice.SendCancelledUnconfirmed -> says(R.string.chat_notice_send_cancelled_unconfirmed)

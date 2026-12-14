@@ -141,6 +141,57 @@ describe('SyncEngine job terminal wake scheduling (#1489)', () => {
         store.close()
     })
 
+    it('holds a wake whose session its owner stopped: released once, no retry, nothing sent', async () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('wake-stopped', { path: '/tmp', flavor: 'cursor' }, null, 'default')
+
+        const engine = stubEngine(store)
+        ;(engine as unknown as { jobWakeRetryBaseMs: number }).jobWakeRetryBaseMs = 20
+        const sessions = (engine as unknown as { _sessions: Map<string, { id: string; namespace: string; active: boolean }> })._sessions
+        sessions.set(session.id, { id: session.id, namespace: 'default', active: false })
+
+        let resumeCalls = 0
+        const sendCalls: string[] = []
+        ;(engine as unknown as {
+            resumeSession: (id: string, ns: string) => Promise<
+                | { type: 'success'; sessionId: string }
+                | { type: 'error'; code: string; message: string }
+            >
+        }).resumeSession = async (id) => {
+            resumeCalls += 1
+            return { type: 'error', code: 'user_stopped', message: 'The session was stopped by its owner; it is opened again only by hand' }
+        }
+        ;(engine as unknown as {
+            sendMessage: (id: string, payload: { text: string; localId?: string | null }) => Promise<void>
+        }).sendMessage = async (_id, payload) => {
+            sendCalls.push(payload.localId ?? '')
+        }
+
+        engine.upsertSessionJob(session.id, 'batch', {
+            label: 'batch',
+            status: 'running',
+            runId: 'run-stopped',
+            wakeOnTerminal: true,
+        })
+        engine.patchSessionJob(session.id, 'batch', {
+            status: 'completed',
+            expectedRunId: 'run-stopped',
+        })
+
+        // The claim is let go at once...
+        for (let i = 0; i < 40 && store.sessionJobs.get(session.id, 'batch')?.wakeEmittedRunId; i++) {
+            await new Promise((r) => setTimeout(r, 10))
+        }
+        expect(store.sessionJobs.get(session.id, 'batch')?.wakeEmittedRunId).toBeUndefined()
+        expect(resumeCalls).toBe(1)
+        // ...and a stop is not a delivery failure to retry: no second attempt, nothing sent.
+        await new Promise((r) => setTimeout(r, 250))
+        expect(resumeCalls).toBe(1)
+        expect(sendCalls).toHaveLength(0)
+
+        store.close()
+    })
+
     it('releases claim on no_machine_online and retries after recovery', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession('wake-retry', { path: '/tmp', flavor: 'cursor' }, null, 'default')

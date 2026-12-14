@@ -5,7 +5,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import app.berry.companion.di.DataStoreChatDrafts
 import app.berry.protocol.wire.BerryJson
+import app.berry.protocol.wire.SpawnSessionRequest
+import kotlinx.serialization.encodeToString
 import java.io.IOException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -63,7 +66,23 @@ data class PreferredLaunchSettings(
     val permissionMode: String? = null,
 )
 
+/** The exact target and local original survive cancellation, process loss and a changed machine list. */
+@Serializable
+data class PendingCreation(
+    val form: NewSessionForm,
+    val request: SpawnSessionRequest,
+    val shareBatchId: String? = null,
+    val sessionId: String? = null,
+) {
+    val machineId get() = requireNotNull(form.machineId)
+    val requestId get() = requireNotNull(request.requestId)
+}
+
 interface NewSessionPrefs {
+    suspend fun creations(): List<PendingCreation>
+    suspend fun begin(creation: PendingCreation, known: List<PendingCreation>)
+    suspend fun confirm(creation: PendingCreation, sessionId: String)
+    suspend fun remove(creation: PendingCreation)
     suspend fun readPrefs(): NewSessionPrefsData
     suspend fun writePrefs(data: NewSessionPrefsData)
 
@@ -73,31 +92,105 @@ interface NewSessionPrefs {
     suspend fun clearDraft()
 }
 
-/**
- * DataStore-backed production impl. Both blobs are JSON under single string
- * keys in the app-wide `berry_prefs` store; corrupt data degrades to defaults
- * (the roster storage sets the same precedent).
- */
+/** Production uses the same account-scoped DataStore as the composer for an atomic handoff. */
 class DataStoreNewSessionPrefs(
     private val dataStore: DataStore<Preferences>,
+    private val account: String = "",
 ) : NewSessionPrefs {
+    private val prefsKey = if (account.isEmpty()) PREFS_KEY else stringPreferencesKey("new_session_prefs:$account")
+    private val draftKey = if (account.isEmpty()) DRAFT_KEY else stringPreferencesKey("new_session_draft:$account")
+    private val pendingKey = stringPreferencesKey("pending_creations:$account")
+    private val drafts = DataStoreChatDrafts(dataStore, account)
+
+    // Navigation, a durable share binding and the first send are separate acknowledgements.
+    // Clear each obligation only after its own write. Either acknowledgement may arrive first.
+    val chatDrafts = object : app.berry.companion.feature.chat.composer.ChatDrafts by drafts {
+        override suspend fun afterOutboxCommit(sessionId: String, clearDraft: Boolean) {
+            dataStore.edit { prefs ->
+                if (clearDraft) drafts.clearInTransaction(prefs, sessionId)
+                val current = pending(prefs)
+                val next = current.mapNotNull { item ->
+                    when {
+                        item.sessionId != sessionId || item.form.firstDraft.isBlank() -> item
+                        item.shareBatchId == null -> null
+                        else -> item.copy(form = item.form.copy(firstDraft = ""))
+                    }
+                }
+                if (next != current) prefs[pendingKey] = BerryJson.encodeToString(next)
+            }
+        }
+    }
+
+    suspend fun finishNavigation(receipt: PendingCreation, boundBatch: String?) {
+        require(receipt.sessionId != null && receipt.shareBatchId == boundBatch)
+        dataStore.edit { prefs ->
+            val current = pending(prefs)
+            val next = current.mapNotNull { item ->
+                when {
+                    item.requestId != receipt.requestId || item.sessionId != receipt.sessionId ||
+                        item.shareBatchId != boundBatch -> item
+                    item.form.firstDraft.isBlank() -> null
+                    else -> item.copy(shareBatchId = null)
+                }
+            }
+            if (next != current) prefs[pendingKey] = BerryJson.encodeToString(next)
+        }
+    }
+
+    // Never interpret an unreadable journal as permission to start a new process.
+    private fun pending(prefs: Preferences): List<PendingCreation> =
+        prefs[pendingKey]?.let { BerryJson.decodeFromString<List<PendingCreation>>(it) } ?: emptyList()
+
+    override suspend fun creations() = pending(dataStore.data.first())
+
+    override suspend fun begin(creation: PendingCreation, known: List<PendingCreation>) {
+        dataStore.edit { prefs ->
+            val current = pending(prefs)
+            check(current == known && current.none { it.requestId == creation.requestId })
+            prefs[pendingKey] = BerryJson.encodeToString(current + creation)
+            prefs.remove(draftKey)
+        }
+    }
+
+    override suspend fun confirm(creation: PendingCreation, sessionId: String) {
+        require(sessionId.isNotBlank() && creation.sessionId == null)
+        dataStore.edit { prefs ->
+            val current = pending(prefs)
+            check(creation in current)
+            drafts.bindFirstDraft(prefs, sessionId, creation.form.firstDraft)
+            prefs[pendingKey] = BerryJson.encodeToString(current.map {
+                if (it == creation) it.copy(sessionId = sessionId) else it
+            })
+        }
+    }
+
+    override suspend fun remove(creation: PendingCreation) {
+        dataStore.edit { prefs ->
+            val current = pending(prefs)
+            check(creation in current)
+            prefs[pendingKey] = BerryJson.encodeToString(current - creation)
+            if (creation.sessionId == null && prefs[draftKey] == null) {
+                prefs[draftKey] = BerryJson.encodeToString(creation.form)
+            }
+        }
+    }
 
     override suspend fun readPrefs(): NewSessionPrefsData =
-        decode(read(PREFS_KEY), NewSessionPrefsData.serializer()) ?: NewSessionPrefsData()
+        decode(read(prefsKey), NewSessionPrefsData.serializer()) ?: NewSessionPrefsData()
 
     override suspend fun writePrefs(data: NewSessionPrefsData) {
-        dataStore.edit { it[PREFS_KEY] = BerryJson.encodeToString(NewSessionPrefsData.serializer(), data) }
+        dataStore.edit { it[prefsKey] = BerryJson.encodeToString(NewSessionPrefsData.serializer(), data) }
     }
 
     override suspend fun readDraft(): NewSessionForm? =
-        decode(read(DRAFT_KEY), NewSessionForm.serializer())
+        decode(read(draftKey), NewSessionForm.serializer())
 
     override suspend fun writeDraft(draft: NewSessionForm) {
-        dataStore.edit { it[DRAFT_KEY] = BerryJson.encodeToString(NewSessionForm.serializer(), draft) }
+        dataStore.edit { it[draftKey] = BerryJson.encodeToString(NewSessionForm.serializer(), draft) }
     }
 
     override suspend fun clearDraft() {
-        dataStore.edit { it.remove(DRAFT_KEY) }
+        dataStore.edit { it.remove(draftKey) }
     }
 
     private suspend fun read(key: Preferences.Key<String>): String? =

@@ -1227,7 +1227,7 @@ sealed interface ChatNotice {
      * false when what would have carried it keeps its own state instead (a voice note, a
      * scratchlist promote).
      */
-    data class SendOutboxFull(val kept: Boolean) : ChatNotice
+    data class SendOutboxFull(val kept: Boolean, val storageError: Boolean = false) : ChatNotice
     data class TranslateInputFailed(val detail: String?) : ChatNotice
 }
 
@@ -5387,7 +5387,7 @@ class ChatViewModel internal constructor(
         // A full outbox refuses this too (web `send.blocked.outboxFull`): the entry stays on
         // the scratchlist, retryable.
         if (sendOutbox?.isFull() == true) {
-            notice(ChatNotice.SendOutboxFull(kept = false))
+            notice(ChatNotice.SendOutboxFull(kept = false, storageError = sendOutbox.hasUnreadableJournal()))
             return false
         }
         val fetcher = scratchlistBlobFetcher
@@ -5428,7 +5428,7 @@ class ChatViewModel internal constructor(
         // A full outbox refuses this too (web `send.blocked.outboxFull`): the transcript is
         // not the composer's to keep, and the caller keeps what it holds of it.
         if (sendOutbox?.isFull() == true) {
-            notice(ChatNotice.SendOutboxFull(kept = false))
+            notice(ChatNotice.SendOutboxFull(kept = false, storageError = sendOutbox.hasUnreadableJournal()))
             return false
         }
         val localId = localIdGenerator()
@@ -5728,7 +5728,7 @@ class ChatViewModel internal constructor(
         // copy of. Refused before anything is consumed — the text, the tray and a pending
         // schedule all stay exactly as they are (web `send.blocked.outboxFullKept`).
         if (sendOutbox?.isFull() == true) {
-            notice(ChatNotice.SendOutboxFull(kept = true))
+            notice(ChatNotice.SendOutboxFull(kept = true, storageError = sendOutbox.hasUnreadableJournal()))
             return
         }
         val text = composerDraft.value.text.trim()
@@ -5740,6 +5740,7 @@ class ChatViewModel internal constructor(
         // upload would throw on its invariant before a recoverable row exists.)
         // (The clock is disabled while the tray has chips, as the web's is; this is the ViewModel's own guard.)
         if (scheduledAt != null && attachments.items.value.isNotEmpty()) return
+        val originalRefs = attachments.draftRefs()
         val attachmentMetadata = attachments.consume()
         if (text.isEmpty() && attachmentMetadata == null) return
         val deliveryMode = if (steer && scheduledAt == null) "steer" else "queue"
@@ -5796,9 +5797,17 @@ class ChatViewModel internal constructor(
                 // draft stores let go of its text: a death between the composer clearing and
                 // the write would otherwise leave the message in neither place (web
                 // `rememberSend` answers synchronously, and the clears follow it).
-                dispatchSend(awaitWindowStore(), next)
+                if (!dispatchSend(awaitWindowStore(), next)) {
+                    if (composerDraft.value.text == text && attachments.items.value.isEmpty()) {
+                        attachments.restoreDraftAttachments(originalRefs)
+                        scheduledAt?.let { setPendingSchedule(PendingSchedule.Absolute(it)) }
+                    }
+                    return@launch
+                }
+                val clearDraft = composerTouches.get() == next.composerTouch && composerIsEmpty()
+                drafts?.let { runCatching { it.afterOutboxCommit(sessionId, clearDraft) } }
+                if (!clearDraft) return@launch
                 // Sent content is not a draft (web `clearDraftsAfterSend` clears both stores).
-                drafts?.let { runCatching { it.clear(sessionId) } }
                 attachmentDrafts?.let { runCatching { it.clear(sessionId) } }
                 draftSnapshots?.remove(sessionId)
             } finally {
@@ -5871,7 +5880,7 @@ class ChatViewModel internal constructor(
     fun retryFailedMessage(localId: String) {
         // A legacy retry after capability withdrawal would lose the original command key.
         // Even a tap before the first Flow emission may only query an attempted command.
-        if (sendOutbox?.list(sessionId)?.any { it.commandAttempt && it.input.localId == localId } == true) {
+        if (localId in pendingLegacy.value || sendOutbox?.list(sessionId)?.any { it.commandAttempt && it.input.localId == localId } == true) {
             receiptSignals.trySend(Unit)
             return
         }
@@ -5929,9 +5938,10 @@ class ChatViewModel internal constructor(
         }
     }
 
+    private val pendingLegacy = MutableStateFlow<Set<String>>(emptySet())
     val pendingReceipts: StateFlow<Set<String>> = sendOutbox?.let { box ->
-        box.version.map {
-            box.list(sessionId).filter { it.commandAttempt && it.failed != null }.mapTo(mutableSetOf()) { it.input.localId }
+        combine(box.version, pendingLegacy) { _, legacy ->
+            box.list(sessionId).filter { (it.commandAttempt && it.failed != null) || it.input.localId in legacy }.mapTo(mutableSetOf()) { it.input.localId }
         }.stateIn(scope, SharingStarted.Eagerly, emptySet())
     } ?: MutableStateFlow(emptySet())
 
@@ -6248,7 +6258,7 @@ class ChatViewModel internal constructor(
      * anything is asked of the hub. [ahead]: one sent again by outbox recovery, which goes out
      * before anything typed since this chat opened (web `sentAgain`).
      */
-    private suspend fun dispatchSend(store: MessageWindowStore, next: SendAttempt, ahead: Boolean = false) {
+    private suspend fun dispatchSend(store: MessageWindowStore, next: SendAttempt, ahead: Boolean = false): Boolean {
         // Wire constraint (SendMessageRequestSchema): scheduled sends exclude attachments (and steer).
         // No Android surface can produce the combo today — this trips loudly if a scheduled-send UI
         // ever forgets it.
@@ -6303,20 +6313,21 @@ class ChatViewModel internal constructor(
             ),
         )
         if (sendOutbox != null && carried == false) {
+            val storageError = sendOutbox.hasUnreadableJournal() || !sendOutbox.isFull()
             if (next.fromComposer && composerIsEmpty()) {
                 // The composer was cleared a breath ago and holds nothing of the user's since:
                 // the text goes back to it, and the row goes (web's kept variant).
                 setComposerText(next.request.text)
                 store.removeMessage(next.localId)
-                notice(ChatNotice.SendOutboxFull(kept = true))
+                notice(ChatNotice.SendOutboxFull(kept = true, storageError = storageError))
             } else {
                 // Nothing can take the text back: the row stays as a failed one, to be retried
                 // once room is made (web's not-sent variant).
                 store.updateStatus(next.localId, MessageStatus.Failed)
-                notice(ChatNotice.SendOutboxFull(kept = false))
+                notice(ChatNotice.SendOutboxFull(kept = false, storageError = storageError))
             }
             next.settled.complete(false)
-            return
+            return false
         }
         synchronized(typedBehind) {
             if (next.repeated) {
@@ -6339,6 +6350,7 @@ class ChatViewModel internal constructor(
         queueTick.value += 1
         sendQueue.trySend(next)
         if (pipeline?.isActive != true) pipeline = scope.launch { runTheWire() }
+        return true
     }
 
     /**
@@ -6614,7 +6626,7 @@ class ChatViewModel internal constructor(
         val trimmed = text.trim()
         if (trimmed.isEmpty() || composerLocked() || importingShare.value) return
         if (sendOutbox?.isFull() == true) {
-            notice(ChatNotice.SendOutboxFull(kept = true))
+            notice(ChatNotice.SendOutboxFull(kept = true, storageError = sendOutbox.hasUnreadableJournal()))
             return
         }
         val localId = localIdGenerator()
@@ -6751,13 +6763,16 @@ class ChatViewModel internal constructor(
     private fun spokenFor(localId: String): Boolean =
         wire.value?.localId == localId || synchronized(typedBehind) { typedBehind.any { it.localId == localId && !it.stopped } }
 
-    /** Revisit only command receipts. Never re-enter the legacy queue replay loop. */
+    /** Command attempts stay on the receipt route. Legacy attempts require an answered queue check. */
     private suspend fun checkPendingReceipts(store: MessageWindowStore) {
         val outbox = sendOutbox ?: return
         var accepted = false
         for (entry in outbox.list(sessionId)) {
             if (!started || !lifecycleForeground.value) return
             if (entry.commandAttempt && entry.failed != null && reconcileCommand(store, outbox, entry)) accepted = true
+            if (!entry.commandAttempt && entry.input.localId in pendingLegacy.value && !spokenFor(entry.input.localId)) {
+                askBeforeReplaying(store, entry)
+            }
         }
         if (accepted && started && lifecycleForeground.value && locateTarget.value.messageAnchorId == null &&
             store.state.value.viewMode == MessageViewMode.Tail) {
@@ -6893,8 +6908,7 @@ class ChatViewModel internal constructor(
      * says it was cancelled in flight — there what the window holds of it goes, the hub having
      * no row of it. Had by no one, it goes out again while it is young enough for a cancel of
      * it to be remembered were there one; once it is not, it comes back as a failed row, to be
-     * retried by hand. A hub that cannot be asked is taken as having nothing: it cannot take
-     * the send either, and the send fails its own way if it stays unreachable.
+     * retried by hand. An unavailable queue is unknown, not proof of absence.
      *
      * A send whose request never left a process is not asked of the hub: nobody else can have
      * it. The ledger is read for it all the same, before it goes — and for every send again
@@ -6913,34 +6927,40 @@ class ChatViewModel internal constructor(
             replayOutboxedSend(store, send)
             return
         }
-        var state: app.berry.protocol.wire.QueuedStateResponse? = null
-        try {
-            state = api.getQueuedState(sessionId, listOf(localId))
+        val state = try {
+            withTimeoutOrNull(5_000L) { api.getQueuedState(sessionId, listOf(localId)) }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (ignored: Exception) {
-            // Not answered: as the hub having nothing, see above.
+            null
         }
         // The chat is gone, or the send is being seen to from somewhere else meanwhile.
         if (!scope.isActive || spokenFor(localId)) return
-        if (outbox.list(sessionId).none { it.input.localId == localId }) return
+        if (send !in outbox.list(sessionId)) return
+        if (state == null) {
+            pendingLegacy.update { it + localId }
+            bringBackFailed(store, input)
+            return
+        }
+        pendingLegacy.update { it - localId }
         // Cancelled while the hub was being asked, in another chat of this hub.
         if (abortedSends?.ledger?.isAborted(sessionId, localId) == true) {
             dropRecovered(store, input)
             return
         }
-        val hubHasIt = state != null && (
+        val hubHasIt = (
             localId in state.queuedLocalIds ||
                 localId in state.indeterminateLocalIds ||
                 state.invokedLocalMessages.any { it.localId == localId }
             )
         if (hubHasIt) {
-            // The hub has the message: not this device's to carry any more. What the window
-            // holds of it stays, whatever it is.
+            if (store.state.value.messages.any { it.localId == localId && it.status == MessageStatus.Failed }) {
+                store.updateStatus(localId, MessageStatus.Sent)
+            }
             outbox.forget(sessionId, localId)
             return
         }
-        if (state != null && localId in state.cancelledBeforeArrivalLocalIds) {
+        if (localId in state.cancelledBeforeArrivalLocalIds) {
             dropRecovered(store, input)
             return
         }

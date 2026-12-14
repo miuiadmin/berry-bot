@@ -14,7 +14,19 @@ import { abortedSendIsUnsettled, isSendAborted, markSendAborted, subscribeAborte
 import { clearSendFailure, noteSendFailure } from '@/lib/sendFailures'
 import { usePlatform } from '@/hooks/usePlatform'
 import { readDraftWrites, type DraftWrites } from '@/lib/clearDraftsAfterSend'
-import { forgetSend, keptCopiesOf, listSends, markSendAttempted, markSendFailed, outboxIsFull, putSendBehindTheLine, rememberSend, type OutboxedSend } from '@/lib/sendOutbox'
+import {
+    SEND_OUTBOX_STORAGE_REFUSED,
+    bindSendOutboxScope,
+    forgetSend,
+    keptCopiesOf,
+    listSends,
+    markSendAttempted,
+    markSendFailed,
+    outboxIsFull,
+    putSendBehindTheLine,
+    rememberSend,
+    type OutboxedSend,
+} from '@/lib/sendOutbox'
 import { pageIsGoingAway } from '@/lib/pageGoingAway'
 import { rehydrateAttachmentPreviews } from '@/lib/attachmentPreviews'
 import { telemetryClient } from '@/lib/telemetryClient'
@@ -106,7 +118,9 @@ type BlockedReason = 'no-api' | 'no-session' | 'pending' | 'outbox-full'
  * session was live and the hub answered `session_inactive`, attachments
  * otherwise) and for a resume that failed before any POST. A failed send to a
  * live session does not come through here: its row stays in the thread as a
- * failed bubble with a retry (see `isActive`).
+ * failed bubble with a retry (see `isActive`). One more pre-mutation case: a
+ * send the outbox could not durably take (storage full or blocked), whose text
+ * this carries back so the composer keeps it and whose request never left.
  */
 export type SendErrorInfo = {
     sessionId: string
@@ -635,16 +649,25 @@ function settleAfterGoingAway(pipeline: SendPipeline, input: SendMessageInput): 
 /**
  * A send leaves this device: its row goes up at once, its POST as soon as it may go. `ahead`: one sent
  * again by a page that found it in the outbox, which goes out before anything typed since.
+ * `refuseUnstored`: a send that has just left a composer, which is accepted only once the outbox has
+ * durably taken it — storage that will not leaves the message home, its text where the user can
+ * still reach it, and nothing of it on the wire.
  */
-function dispatchSend(pipeline: SendPipeline, input: SendMessageInput, options: { ahead?: true } = {}): void {
+function dispatchSend(pipeline: SendPipeline, input: SendMessageInput, options: { ahead?: true; refuseUnstored?: boolean } = {}): boolean {
     clearSendFailure(input.sessionId, input.localId)
     // The row goes up here and now, before anything is asked of the network layer: a message the
     // user sent is in the conversation from this moment. (A retry keeps the row it already has.)
-    if (findMessageByLocalId(input.sessionId, input.localId) === null) {
+    const rowExisted = findMessageByLocalId(input.sessionId, input.localId) !== null
+    if (!rowExisted) {
         appendOptimisticMessage(input.sessionId, createOptimisticMessage(input, 'sending'))
     }
-    // Until the hub answers, this device is the only one holding the message: a reload must find it.
-    rememberSend(input)
+    // Until the hub answers, this device is the only one holding the message: a reload must find it,
+    // and a crash too — which fires no pagehide — so the write is not on a timer.
+    const stored = rememberSend(input)
+    if (!stored && options.refuseUnstored === true) {
+        refuseUnstoredSend(pipeline, input, rowExisted)
+        return false
+    }
     if (options.ahead === true) {
         sentAgain.add(input)
         // Behind what was found and sent again before it, ahead of anything typed since this page was mounted.
@@ -656,6 +679,44 @@ function dispatchSend(pipeline: SendPipeline, input: SendMessageInput, options: 
     }
     touch(pipeline)
     pump(pipeline)
+    return true
+}
+
+/**
+ * Storage would not durably take the send, so its request does not leave the page: what no crash or
+ * reload could recover is not sent (constitution rule 4). The message stays where the user can
+ * still reach it — the composer it came from, told of by the error that hands the text back, or the
+ * row it was retried from, as a failed one with its reason — and nothing of it is on the wire or in
+ * the queue.
+ */
+function refuseUnstoredSend(pipeline: SendPipeline, input: SendMessageInput, rowExisted: boolean): void {
+    markSendFailed(input.sessionId, input.localId, SEND_OUTBOX_STORAGE_REFUSED)
+    noteSendFailure(input.sessionId, input.localId, SEND_OUTBOX_STORAGE_REFUSED)
+    if (rowExisted || pipeline.reportError === null) {
+        // A retry's row, or no composer to hand the text back to: the row is the message's home, as a
+        // failed one. For a send that just went up, the row dispatchSend put there is kept for it.
+        updateMessageStatus(input.sessionId, input.localId, 'failed')
+    } else {
+        // The text is handed back to the composer on the strength of this error; the send stays in the
+        // outbox as a failed one until the composer is seen to hold it, as any handed-back send is.
+        removeOptimisticMessage(input.sessionId, input.localId)
+        handedBack.set(input.localId, { input, reason: SEND_OUTBOX_STORAGE_REFUSED })
+        while (handedBack.size > HANDED_BACK_KEEP) {
+            const oldest = handedBack.keys().next().value
+            if (oldest === undefined) break
+            handedBack.delete(oldest)
+        }
+        pipeline.reportError({
+            sessionId: input.sessionId,
+            text: input.text,
+            error: new Error(SEND_OUTBOX_STORAGE_REFUSED),
+            scheduledAt: input.scheduledAt ?? null,
+            deliveryMode: input.deliveryMode,
+            mutationStarted: false,
+            localId: input.localId,
+        })
+    }
+    settleAfterDrop(pipeline, input)
 }
 
 /**
@@ -669,7 +730,8 @@ function hydrateRetry(pipeline: SendPipeline, api: ApiClient, input: SendMessage
         (attachments) => {
             pipeline.hydrating.delete(input.localId)
             if (pipeline.userAborted.delete(input.localId)) return
-            dispatchSend(pipeline, { ...input, attachments })
+            // A retry of the row: accepted only once the outbox durably takes it, as any send is.
+            dispatchSend(pipeline, { ...input, attachments }, { refuseUnstored: true })
         },
         () => {
             // The previews could not be fetched back: the row is the failed one it was, to be retried again.
@@ -735,6 +797,13 @@ function rightEchoedFailedRows(sessionId: string): void {
  * by then is still the hub's to tell of.
  */
 export const SEND_REPLAY_MAX_AGE_MS = 10 * 60_000
+
+/**
+ * What the row of a send whose fate could not be checked says: the hub was asked and did not
+ * answer, so the request may sit in it still, and the message was not sent again on the strength
+ * of a silence (constitution rules 2 and 5: 结果未知先核对，不自动重发).
+ */
+export const SEND_FATE_UNVERIFIED = 'The hub could not be checked for this message; it may already have been sent, and was not sent again'
 
 /**
  * A page is mounted for the session: what a page before left in the outbox is dealt with (see
@@ -863,9 +932,13 @@ function retireRecovered(input: SendMessageInput): void {
  * the ledger of this browser says it was cancelled in flight — by another tab, or by this page
  * before it was reloaded — and there what the window holds of it goes, the hub having no row of it.
  * Had by no one, it goes out again while it is young enough for a cancel of it to be remembered were
- * there one; once it is not, it comes back as a failed row, to be retried by hand. A hub that cannot
- * be asked is taken as having nothing: it cannot take the send either, and the send fails its own
- * way if it stays unreachable.
+ * there one; once it is not, it comes back as a failed row, to be retried by hand.
+ *
+ * A hub that cannot be asked settles nothing: what became of the request is as unknown as it was,
+ * and a hub old enough not to know a re-post of the message for the same one would deliver it
+ * twice. So the send is not posted again on the strength of a failed question — its row comes back
+ * as a failed one that says its fate could not be checked, and its entry stays on its way, for a
+ * page that comes after to ask of the hub again: an answer sends it out, not a silence.
  *
  * A send whose request never left a page is not asked of the hub: nobody else can have it. The
  * ledger is read for it all the same, before it goes — and for every send again once the hub has
@@ -887,7 +960,8 @@ async function askBeforeReplaying(pipeline: SendPipeline, send: OutboxedSend, ap
     try {
         state = await api.getQueuedState(sessionId, [localId])
     } catch {
-        // Not answered: as the hub having nothing, see above.
+        // Not answered: what became of it is no more known than before — not the hub's saying it
+        // has nothing (see below).
     }
     // The page went, or the send is being seen to from somewhere else meanwhile.
     if (!alive() || spokenFor(pipeline, localId)) return
@@ -897,14 +971,26 @@ async function askBeforeReplaying(pipeline: SendPipeline, send: OutboxedSend, ap
         dropRecovered(input)
         return
     }
-    const hubHasIt = state !== null && (state.queuedLocalIds.includes(localId)
+    if (state === null) {
+        // The hub did not answer, and this page will not send again what it cannot speak for. The
+        // row says its fate is unverified, with the reason above for its retry surface; the entry
+        // stays on its way — not marked failed — so a page that comes after asks the hub again
+        // rather than replaying or dropping it. The hub's echo, if the request landed after all,
+        // sets the row right (rightEchoedFailedRows).
+        const row = findMessageByLocalId(sessionId, localId)
+        if (!row) appendOptimisticMessage(sessionId, createOptimisticMessage(input, 'failed'))
+        else if (!(row.localId != null && typeof row.id === 'string' && row.id !== row.localId)) updateMessageStatus(sessionId, localId, 'failed')
+        noteSendFailure(sessionId, localId, SEND_FATE_UNVERIFIED)
+        return
+    }
+    const hubHasIt = state.queuedLocalIds.includes(localId)
         || (state.indeterminateLocalIds ?? []).includes(localId)
-        || state.invokedLocalMessages.some((message) => message.localId === localId))
+        || state.invokedLocalMessages.some((message) => message.localId === localId)
     if (hubHasIt) {
         retireRecovered(input)
         return
     }
-    if ((state?.cancelledBeforeArrivalLocalIds ?? []).includes(localId)) {
+    if ((state.cancelledBeforeArrivalLocalIds ?? []).includes(localId)) {
         dropRecovered(input)
         return
     }
@@ -1052,6 +1138,13 @@ export function useSendMessage(
     isComposerLocked: boolean
 } {
     const { haptic } = usePlatform()
+    // The outbox keeps this account's sends apart from another's (constitution C4): bound to the
+    // account the api speaks for, while this page renders and before anything of the session reads
+    // or writes the outbox. An api that cannot name one (getOperationScope() null) gets an outbox
+    // apart from every named account's and from the unowned record alike; a test's stand-in
+    // without the method leaves the page unbound, reading the unowned record as the pages before
+    // accounts did — and sending nothing from it.
+    bindSendOutboxScope(api && typeof api.getOperationScope === 'function' ? api : null)
     const [isResolving, setIsResolving] = useState(false)
     const resolveGuardRef = useRef(false)
     const isSessionThinkingRef = useRef(options?.isSessionThinking ?? false)
@@ -1106,8 +1199,13 @@ export function useSendMessage(
             // Cancelled in the ticks between being handed over and its request starting.
             if (pipeline.userAborted.has(input.localId)) controller.abort()
             // Its request is leaving this page: a page that comes after a reload asks the hub what
-            // became of it before sending it again (see askBeforeReplaying).
-            markSendAttempted(input.sessionId, input.localId)
+            // became of it before sending it again (see askBeforeReplaying). The mark is in storage
+            // before the request goes out — a crash between the two leaves the mark, and no page
+            // replays a request that may have reached the hub without asking. Storage that will not
+            // take it keeps the request home: the send fails as one not sent, with its text kept.
+            if (!markSendAttempted(input.sessionId, input.localId)) {
+                throw new Error(SEND_OUTBOX_STORAGE_REFUSED)
+            }
             try {
                 return await api.sendMessage(
                     input.sessionId,
@@ -1503,7 +1601,12 @@ export function useSendMessage(
             draftWrites: readDraftWrites(targetSessionId, sessionId),
         }
         sentFrom.set(input, pipeline)
-        dispatchSend(target, input)
+        if (!dispatchSend(target, input, { refuseUnstored: true })) {
+            // Storage would not take the message: it is kept — the error carries its text back to
+            // the composer, or the row keeps it — and nothing of it is on the wire.
+            haptic.notification('error')
+            return false
+        }
         return { attemptId: localId }
     }, [api, sessionId, haptic])
 
@@ -1569,7 +1672,12 @@ export function useSendMessage(
         if (attachments?.some((attachment) => attachment.hasPreview === true && !attachment.previewUrl)) {
             hydrateRetry(pipeline, api, input, row.id ?? localId)
         } else {
-            dispatchSend(pipeline, input)
+            // A retry of the row: accepted only once the outbox durably takes it, as any send is.
+            // Refused, the row is the failed one it was, with why it stayed.
+            if (!dispatchSend(pipeline, input, { refuseUnstored: true })) {
+                haptic.notification('error')
+                return false
+            }
         }
         return true
     }, [api, sessionId, haptic, pipeline])

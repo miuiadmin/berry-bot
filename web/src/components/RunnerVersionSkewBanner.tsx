@@ -44,6 +44,10 @@ export function RunnerVersionSkewBanner() {
     const [restartingId, setRestartingId] = useState<string | null>(null)
     const [upgradingId, setUpgradingId] = useState<string | null>(null)
     const [restartError, setRestartError] = useState<string | null>(null)
+    // The runner answered an upgrade with `phase: 'pending'` / `'installed'`: the build is in
+    // place but the sessions on it are not verified, and neither is a completed upgrade
+    // (RFC 002 §5). A notice, amber like the banner — not an error, not a success line.
+    const [upgradePending, setUpgradePending] = useState<string | null>(null)
 
     useEffect(() => {
         if (!dismissed) {
@@ -103,11 +107,16 @@ export function RunnerVersionSkewBanner() {
         }
         haptic.impact('medium')
         setRestartError(null)
+        setUpgradePending(null)
         setUpgradingId(machine.id)
         try {
             const res = await api.upgradeMachineRunner(machine.id)
             if (res.status === 'error') {
                 setRestartError(res.message)
+            } else if (res.phase === 'pending' || res.phase === 'installed') {
+                // "Installed, verification pending": said as that, so the banner does not read as
+                // an upgrade that is done (不误报升级完成). An older runner answers no `phase`.
+                setUpgradePending(t('settings.machines.upgradeRunnerPending', { message: res.message }))
             }
         } catch (error) {
             setRestartError(error instanceof Error ? error.message : t('settings.machines.upgradeRunnerFailed'))
@@ -250,6 +259,15 @@ export function RunnerVersionSkewBanner() {
                     )
                 })}
             </ul>
+
+            {upgradePending ? (
+                <p
+                    className="mt-2 text-xs font-medium text-amber-900 dark:text-amber-100"
+                    data-testid="runner-version-skew-upgrade-pending"
+                >
+                    {upgradePending}
+                </p>
+            ) : null}
 
             {restartError ? (
                 <p className="mt-2 text-xs text-red-700 dark:text-red-300" data-testid="runner-version-skew-restart-error">

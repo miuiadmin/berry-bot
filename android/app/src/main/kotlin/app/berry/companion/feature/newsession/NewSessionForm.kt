@@ -44,6 +44,8 @@ data class NewSessionForm(
     val collaborationMode: String = "default",
     /** `'interactive' | 'plan' | 'autopilot'` (copilot; always sent for copilot). */
     val copilotAgentMode: String = "interactive",
+    /** Local only: never include the first draft in the spawn payload. */
+    val firstDraft: String = "",
 ) {
     val trimmedDirectory: String get() = directory.trim()
 }
@@ -496,6 +498,7 @@ object NewSessionLogic {
             yolo = draft.yolo,
             sessionType = draft.sessionType,
             worktreeName = draft.worktreeName,
+            firstDraft = draft.firstDraft,
         )
         val allowedModes = PermissionModes.forFlavor(base.agent).map { it.wireId }
         val sessionType = if (base.sessionType == SESSION_TYPE_WORKTREE) SESSION_TYPE_WORKTREE else SESSION_TYPE_SIMPLE

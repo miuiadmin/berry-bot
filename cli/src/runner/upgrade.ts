@@ -18,7 +18,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
 import type { UpgradeRunnerResponse } from '@berry/protocol'
-import { readRunnerState } from '@/persistence'
+import { readRunnerState, type RunnerLocallyPersistedState } from '@/persistence'
+import { getBerryRunnerProcessIdentity } from '@/utils/process'
+import { configuration } from '@/configuration'
+import { requestDesktopUpdate, withRunnerUpdate } from './installation'
 import { triggerRunnerHandoff } from '@/runner/controlClient'
 
 /**
@@ -250,7 +253,7 @@ function preserveLocalDarwinSignature(staged: string, installed: string): void {
     spawnSync('/usr/bin/codesign', args, { encoding: 'utf8', timeout: 30_000 })
 }
 
-function replaceInstalledBinary(staged: string, installed: string, backup: string): void {
+function replaceInstalledBinary(staged: string, installed: string): void {
     const next = `${installed}.next-${process.pid}`
     copyFileSync(staged, next)
     preserveLocalDarwinSignature(next, installed)
@@ -271,7 +274,6 @@ function replaceInstalledBinary(staged: string, installed: string, backup: strin
             try { renameSync(displaced, installed) } catch { /* best-effort restore */ }
             throw error
         }
-        try { copyFileSync(installed, backup) } catch { /* backup already captured earlier */ }
         try { rmSync(displaced, { force: true }) } catch { /* cleaned on next run */ }
     }
 }
@@ -314,11 +316,16 @@ export function listAvailableBackups(installed: string): Array<{ version: string
     return backups.sort((a, b) => (isNewer(a.version, b.version) ? -1 : isNewer(b.version, a.version) ? 1 : 0))
 }
 
-async function waitForHandoff(previousPid: number, version: string, timeoutMs: number): Promise<boolean> {
+async function waitForHandoff(previous: RunnerLocallyPersistedState, version: string, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
         const state = await readRunnerState().catch(() => null)
-        if (state && state.pid !== previousPid && state.startedWithCliVersion === version) return true
+        if (state && state.pid !== previous.pid && state.startedWithCliVersion === version
+            && previous.startedWithMachineId && state.startedWithMachineId === previous.startedWithMachineId
+            && state.startedWithApiUrl === previous.startedWithApiUrl
+            && getBerryRunnerProcessIdentity(state.pid) === 'runner'
+            && existsSync(configuration.runnerLockFile)
+            && readFileSync(configuration.runnerLockFile, 'utf8').trim() === String(state.pid)) return true
         await new Promise(resolve => setTimeout(resolve, 500))
     }
     return false
@@ -492,11 +499,13 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
         const backup = `${installed}.bak-${APP_VERSION}`
         if (!existsSync(backup)) copyFileSync(installed, backup)
         cleanupStaleUpgradeLeftovers(installed)
-        replaceInstalledBinary(staged, installed, backup)
+        replaceInstalledBinary(staged, installed)
 
         if (!answersVersion(installed, version)) {
+            let restored = false
             try {
-                replaceInstalledBinary(backup, installed, backup)
+                replaceInstalledBinary(backup, installed)
+                restored = !!answersVersion(installed, APP_VERSION)
             } catch {
                 // Keep backup intact so manual recovery stays possible.
             }
@@ -504,7 +513,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
                 status: 'error',
                 currentVersion: APP_VERSION,
                 targetVersion: version,
-                message: `the new binary could not start; restored ${backup}`,
+                message: restored ? `the new binary could not start; restored ${backup}` : `Rollback unverified; inspect ${backup}`,
             }
         }
         log(`✓ installed ${installed} (previous kept at ${backup})`)
@@ -515,7 +524,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
     if (options.restart === false) {
         log('Restart the runner to use it: berry-bot runner start')
         return {
-            status: 'upgraded',
+            status: 'upgraded', phase: 'installed',
             currentVersion: APP_VERSION,
             targetVersion: version,
             message: `Installed ${version}; restart or handoff pending`,
@@ -526,7 +535,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
     if (!state?.pid) {
         log(`No runner is running; \`berry-bot runner start\` will use ${version}.`)
         return {
-            status: 'upgraded',
+            status: 'upgraded', phase: 'installed',
             currentVersion: APP_VERSION,
             targetVersion: version,
             handoffTriggered: false,
@@ -536,15 +545,15 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
 
     log(`Handing over running runner (pid ${state.pid}) to ${version}…`)
     const handoffStatus = await triggerRunnerHandoff().catch(() => 'unsupported' as const)
-    const handedOver = await waitForHandoff(state.pid, version, handoffStatus === 'started' ? 45_000 : 120_000)
+    const handedOver = await waitForHandoff(state, version, handoffStatus === 'started' ? 45_000 : 120_000)
     if (handedOver) {
         log(chalk.green(`✓ runner is now ${version}`))
         return {
-            status: 'upgraded',
+            status: 'upgraded', phase: 'pending',
             currentVersion: APP_VERSION,
             targetVersion: version,
             handoffTriggered: true,
-            message: `Runner upgraded to ${version}`,
+            message: `Runner ${version} owns the service lock; session verification pending`,
         }
     }
     if (!options.quiet) {
@@ -555,7 +564,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
         )
     }
     return {
-        status: 'upgraded',
+        status: 'upgraded', phase: 'pending',
         currentVersion: APP_VERSION,
         targetVersion: version,
         handoffTriggered: handoffStatus === 'started',
@@ -563,11 +572,22 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
     }
 }
 
+async function dispatchRunnerUpgrade(options: RunnerUpgradeOptions): Promise<UpgradeRunnerResponse> {
+    if (options.check) return performRunnerUpgradeImpl(options)
+    if (!options.asset && !options.mirror) {
+        const id = await requestDesktopUpdate(options.version?.replace(/^v/, ''))
+        // Legacy clients interpret 'upgraded' as permission to restart. Never signal it for queued work.
+        if (id) return { status: 'check', phase: 'pending', currentVersion: APP_VERSION,
+            handoffTriggered: false, message: `Desktop coordinator update requested (${id}); verification pending` }
+    }
+    return withRunnerUpdate('headless', () => performRunnerUpgradeImpl(options))
+}
+
 export async function performRunnerUpgrade(options: RunnerUpgradeOptions = {}): Promise<UpgradeRunnerResponse> {
     if (activeUpgrade) {
-        return await activeUpgrade
+        return { status: 'error', currentVersion: APP_VERSION, message: 'Another runner update is in progress' }
     }
-    const task = performRunnerUpgradeImpl(options).catch((error): UpgradeRunnerResponse => ({
+    const task = dispatchRunnerUpgrade(options).catch((error): UpgradeRunnerResponse => ({
         status: 'error',
         currentVersion: APP_VERSION,
         ...(options.version ? { targetVersion: options.version.replace(/^v/, '') } : {}),
@@ -583,6 +603,7 @@ export async function performRunnerUpgrade(options: RunnerUpgradeOptions = {}): 
 
 export async function runRunnerUpgrade(options: RunnerUpgradeOptions = {}): Promise<void> {
     const result = await performRunnerUpgrade(options)
+    if (result.status === 'check' && result.phase === 'pending') console.log(result.message)
     if (result.status === 'error') {
         console.error(chalk.red('Error:'), result.message)
         process.exit(1)
@@ -590,6 +611,10 @@ export async function runRunnerUpgrade(options: RunnerUpgradeOptions = {}): Prom
 }
 
 export async function runRunnerRollback(options: RunnerRollbackOptions = {}): Promise<void> {
+    return withRunnerUpdate('headless', () => rollbackInstalledRunner(options))
+}
+
+async function rollbackInstalledRunner(options: RunnerRollbackOptions): Promise<void> {
     const log = (line: string) => {
         if (!options.quiet) console.log(line)
     }
@@ -620,7 +645,10 @@ export async function runRunnerRollback(options: RunnerRollbackOptions = {}): Pr
         process.exit(1)
     }
     cleanupStaleUpgradeLeftovers(installed)
-    replaceInstalledBinary(chosen.path, installed, `${installed}.bak-${APP_VERSION}`)
+    const backup = `${installed}.bak-${APP_VERSION}`
+    if (!existsSync(backup)) copyFileSync(installed, backup)
+    replaceInstalledBinary(chosen.path, installed)
+    if (!answersVersion(installed, verifiedVersion)) throw new Error(`Rollback verification failed; inspect ${backup}`)
     log(`✓ rolled back ${installed} to ${verifiedVersion} (from ${chosen.path})`)
 
     if (options.restart === false) {
@@ -634,7 +662,7 @@ export async function runRunnerRollback(options: RunnerRollbackOptions = {}): Pr
     }
     log(`Handing over running runner (pid ${state.pid}) to ${verifiedVersion}…`)
     const handoffStatus = await triggerRunnerHandoff().catch(() => 'unsupported' as const)
-    const handedOver = await waitForHandoff(state.pid, verifiedVersion, handoffStatus === 'started' ? 45_000 : 120_000)
+    const handedOver = await waitForHandoff(state, verifiedVersion, handoffStatus === 'started' ? 45_000 : 120_000)
     if (handedOver) {
         log(chalk.green(`✓ runner is now ${verifiedVersion}`))
     } else {

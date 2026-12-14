@@ -7,8 +7,9 @@ import Testing
 /// this suite stands alone: key = bytes 0x00…0x1f, nonce = bytes 0x00…0x0b.
 enum PushVector {
     static let key = Data((0..<32).map { UInt8($0) })
+    // "HAPI" is authenticated fixture data, not the app's display name.
     static let plaintext =
-        #"{"body":"Ready for input","contractVersion":"1","sessionId":"s1","title":"BERRY","type":"ready"}"#
+        #"{"body":"Ready for input","contractVersion":"1","sessionId":"s1","title":"HAPI","type":"ready"}"#
     static let envelopeBase64 =
         "AAECAwQFBgcICQoLPCC0dKGc4CGvE/Lq1ZBYC+ykp12eCyoIGkvH5nIHdMBgc9qqyrNh8RvKXdeqtgoUzCoF/im/"
         + "zLR28wgjOpDEzNweshOnvUNDJnbiL7/GLMQa/rASE0FpSo+Y/6gB0sShxRvIOvgJGpKK+MjRlFlu"
@@ -67,7 +68,7 @@ struct PushEnvelopeTests {
         let payload = try #require(PushPayload.parse(plaintext: plaintext))
         #expect(payload.type == .ready)
         #expect(payload.sessionId == "s1")
-        #expect(payload.title == "BERRY")
+        #expect(payload.title == "HAPI")
         #expect(payload.body == "Ready for input")
         #expect(payload.contractVersion == "1")
         #expect(payload.isKnownContractVersion)

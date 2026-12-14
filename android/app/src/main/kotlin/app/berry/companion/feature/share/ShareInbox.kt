@@ -169,9 +169,10 @@ class ShareInbox(
 
     suspend fun setTarget(batchId: String, target: ShareTarget) = withContext(ioDispatcher) {
         mutex.withLock {
-            val batch = batches.value.find { it.id == batchId } ?: return@withLock
-            check(batch.canImport)
-            updateLocked(batch.copy(target = target))
+            loadLocked()
+            val batch = checkNotNull(batches.value.find { it.id == batchId }) { "Share batch missing" }
+            check(batch.canImport && (batch.target == null || batch.target == target))
+            if (batch.target == null) updateLocked(batch.copy(target = target))
         }
     }
 

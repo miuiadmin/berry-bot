@@ -87,6 +87,7 @@ import app.berry.companion.feature.settings.SettingsWideLayout
 import app.berry.companion.feature.settings.isWideSettings
 import app.berry.companion.feature.settings.settingsCategoryRoute
 import app.berry.companion.feature.settings.RenameMachineGateway
+import app.berry.companion.feature.settings.MachineRecoveryGateway
 import app.berry.companion.feature.settings.MachinesViewModel
 import app.berry.companion.feature.settings.SessionRestartGateway
 import app.berry.companion.feature.settings.SettingsChatScreen
@@ -124,7 +125,6 @@ import app.berry.companion.feature.directorybrowser.DirectoryBrowserPage
 import app.berry.companion.feature.directorybrowser.RemoteDirectoryBrowserController
 import app.berry.companion.feature.directorybrowser.RemoteDirectoryPath
 import app.berry.companion.feature.newsession.ApiNewSessionGateway
-import app.berry.companion.feature.newsession.NewSessionPrefs
 import app.berry.companion.feature.newsession.NewSessionScreen
 import app.berry.companion.feature.newsession.NewSessionStrings
 import app.berry.companion.feature.newsession.LocalImportStrings
@@ -1734,7 +1734,7 @@ fun BerryNavigation() {
                 key = "newSession:${hubGraph.hubUrl}:${hubGraph.instanceId}",
                 factory = viewModelFactory {
                     NewSessionViewModelHolder(
-                        hubGraph, graph.newSessionPrefs, machineId, directory,
+                        hubGraph, graph.pendingNewSessionShareBatchId.value, machineId, directory,
                         newSessionStrings(formContext),
                         importStrings = { flavor -> localImportStrings(formContext, flavor) },
                     )
@@ -1753,32 +1753,31 @@ fun BerryNavigation() {
                     navController.popBackStack()
                 },
                 onCreated = { sessionId ->
-                    val shareBatchId = graph.pendingNewSessionShareBatchId.value
-                    graph.pendingNewSessionShareBatchId.value = null
-                    if (shareBatchId != null &&
-                        graph.hubRegistry.activeHubUrl == hubGraph.hubUrl &&
-                        graph.activeHubGraph.value === hubGraph
-                    ) {
-                        // Creation success is the only moment a share batch may
-                        // bind (web `handleSuccess` → setSharePendingTransfer):
-                        // bind, then let the top-level pending-share navigation
-                        // open the chat whose import effect seeds the composer
-                        // and consumes the batch exactly once.
-                        navigationScope.launch {
-                            // runShareAction serializes against the other share
-                            // mutations and maps a failure onto the intake
-                            // toast (a failed bind leaves the batch unbound,
-                            // selectable again on the picker below).
-                            graph.runShareAction {
-                                graph.shareInbox.setTarget(shareBatchId, ShareTarget(hubGraph.hubUrl, sessionId))
-                            }
-                        }
+                    if (graph.activeHubGraph.value !== hubGraph || graph.hubRegistry.activeHubUrl != hubGraph.hubUrl) {
+                        return@NewSessionScreen
                     }
-                    // Navigate-replace: the form pops so back from the new
-                    // chat lands on the session list, not a stale form.
-                    openChatFromHub(hubGraph, sessionId) {
-                        popUpTo(Routes.HOME)
-                        launchSingleTop = true
+                    val receipt = holder.viewModel.confirmedCreation(sessionId)
+                    val shareBatchId = holder.viewModel.createdShareBatchId
+                    navigationScope.launch {
+                        graph.runShareAction {
+                            hubGraph.checkCreationAccount()
+                            if (graph.activeHubGraph.value !== hubGraph || graph.hubRegistry.activeHubUrl != hubGraph.hubUrl) {
+                                return@runShareAction
+                            }
+                            // Binding may suspend or fail. Keep both the batch and the receipt until it is durable.
+                            if (shareBatchId != null) {
+                                graph.shareInbox.setTarget(shareBatchId, ShareTarget(hubGraph.hubUrl, sessionId))
+                                graph.pendingNewSessionShareBatchId.compareAndSet(shareBatchId, null)
+                            }
+                            if (graph.activeHubGraph.value !== hubGraph || graph.hubRegistry.activeHubUrl != hubGraph.hubUrl) {
+                                return@runShareAction
+                            }
+                            openChatFromHub(hubGraph, sessionId) {
+                                popUpTo(Routes.HOME)
+                                launchSingleTop = true
+                            }
+                            if (receipt != null) hubGraph.newSessionPrefs.finishNavigation(receipt, shareBatchId)
+                        }
                     }
                 },
             )
@@ -2229,7 +2228,7 @@ private fun HomeBrowseRoute(
         // form used last (`NewSessionPrefs.lastMachineId`), falling back to the first browsable machine when that name
         // no longer exists — a stale id is not an error, it is just a machine that is not here.
         val rememberedMachineId = try {
-            graph.newSessionPrefs.readPrefs().lastMachineId
+            hubGraph.newSessionPrefs.readPrefs().lastMachineId
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
@@ -3124,6 +3123,10 @@ private class MachinesViewModelHolder(hubGraph: HubGraph) : ViewModel() {
             }
         },
         upgradeRunnerGateway = { machineId -> hubGraph.session.api.upgradeMachineRunner(machineId) },
+        // RFC 002's read-only device report: one GET, namespace-scoped by the
+        // hub; a 404 stays an answer ("no report from this Core"), never a
+        // clean one.
+        recoveryGateway = MachineRecoveryGateway { machineId -> hubGraph.session.api.getMachineRecovery(machineId) },
     )
 
     override fun onCleared() {
@@ -3263,7 +3266,7 @@ private class ScratchlistViewModelHolder(
 /** Shell for the create form (B-M3d); draft persistence survives via prefs. */
 private class NewSessionViewModelHolder(
     hubGraph: HubGraph,
-    prefs: NewSessionPrefs,
+    shareBatchId: String?,
     initialMachineId: String?,
     initialDirectory: String?,
     strings: NewSessionStrings,
@@ -3276,7 +3279,9 @@ private class NewSessionViewModelHolder(
     val viewModel = NewSessionViewModel(
         gateway = ApiNewSessionGateway(hubGraph.session.api),
         machineStore = hubGraph.machineStore,
-        prefs = prefs,
+        prefs = hubGraph.newSessionPrefs,
+        checkAccount = hubGraph::checkCreationAccount,
+        shareBatchId = shareBatchId,
         scope = scope,
         initialMachineId = initialMachineId,
         initialDirectory = initialDirectory,

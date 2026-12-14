@@ -119,6 +119,9 @@ fun NewSessionScreen(
     onCreated: (sessionId: String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val creations by viewModel.creations.collectAsState()
+    val recovering by viewModel.showRecovery.collectAsState()
+    val journalError by viewModel.journalError.collectAsState()
     val directoryBrowser by viewModel.directoryBrowser.state.collectAsState()
     val codexImport by viewModel.codexImport.state.collectAsState()
     val piImport by viewModel.piImport.state.collectAsState()
@@ -140,8 +143,25 @@ fun NewSessionScreen(
         onBack = onBack,
         modifier = if (directoryBrowser.open) Modifier.clearAndSetSemantics { } else Modifier,
     ) {
+        if (journalError) Text(stringResource(R.string.new_session_storage_error), color = BerryPalette.red600)
+        if (recovering) {
+            creations.forEach { item ->
+                Text(stringResource(if (item.sessionId == null) R.string.new_session_unknown else R.string.new_session_confirmed))
+                Text("${item.machineId} · ${item.request.directory} · ${item.form.agent} · ${item.form.model}")
+                if (item.sessionId == null && item.form.firstDraft.isNotBlank()) Text(item.form.firstDraft)
+                BerryButton(
+                    label = stringResource(if (item.sessionId == null) R.string.new_session_lookup else R.string.new_session_open),
+                    onClick = { viewModel.checkCreation(item) },
+                    enabled = !state.isSpawning,
+                )
+            }
+            state.spawnError?.let { Text(it, color = BerryPalette.red600) }
+            OutlineWordButton(stringResource(R.string.new_session_separate), viewModel::separateCreation, !state.isSpawning)
+            return@NewSessionPage
+        }
         NewSessionContent(
             state = state,
+            onFirstDraft = viewModel::setFirstDraft,
             onMachineSelected = viewModel::setMachine,
             onDirectoryChange = viewModel::setDirectory,
             onSuggestionPicked = viewModel::pickSuggestion,
@@ -263,7 +283,7 @@ internal fun NewSessionPage(
     val tokens = MaterialTheme.berryTokens
     Column(modifier.fillMaxSize().background(tokens.bg).navigationBarsPadding()) {
         BerryPageHeader(title, onBack, titleSize = BerryPageTitleSize.Medium, tag = "new-session-header")
-        Box(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -307,6 +327,7 @@ internal fun NewSessionContent(
     onCopilotAgentModeSelected: (String) -> Unit,
     onServiceTierSelected: (String) -> Unit,
     onCreate: () -> Unit,
+    onFirstDraft: (String) -> Unit = {},
     onCodexImportChoose: () -> Unit = {},
     onCodexImportClear: () -> Unit = {},
     onPiImportChoose: () -> Unit = {},
@@ -498,6 +519,17 @@ internal fun NewSessionContent(
                 optional = true,
             )
         }
+        BerryTextField(
+            value = form.firstDraft,
+            onValueChange = onFirstDraft,
+            enabled = !locked,
+            placeholder = stringResource(R.string.new_session_first_draft),
+            label = stringResource(R.string.new_session_first_draft),
+            tag = "new-session-first-draft",
+            onDone = {},
+            onEscape = {},
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
         state.spawnError?.let { error ->
             NoteRow { Text(error, style = MaterialTheme.typography.bodyMedium, color = BerryPalette.red600) }
         }

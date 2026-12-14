@@ -18,6 +18,13 @@ describe('command registry', () => {
         }
     )
 
+    it.each([['core', 'hub'], ['agent', 'runner']])('shares one implementation for %s and %s', async (alias, legacy) => {
+        const command = await resolveCommand([alias, 'start'])
+        expect(command?.command.name).toBe(alias)
+        expect(command?.command.run).toBe((await resolveCommand([legacy]))?.command.run)
+        expect(command?.context.commandArgs).toEqual(['start'])
+    })
+
     it('keeps the hub alias and Gemini tombstone', async () => {
         const server = await resolveCommand(['server'])
         const hub = await resolveCommand(['hub'])

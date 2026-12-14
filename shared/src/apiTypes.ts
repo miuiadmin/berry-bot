@@ -1929,6 +1929,7 @@ export const UpgradeRunnerResponseSchema = z.object({
     targetVersion: z.string().optional(),
     message: z.string(),
     handoffTriggered: z.boolean().optional(),
+    phase: z.enum(['installed', 'pending', 'verified']).optional(),
 })
 
 export type UpgradeRunnerResponse = z.infer<typeof UpgradeRunnerResponseSchema>
