@@ -59,5 +59,12 @@ if __name__ == '__main__':
     link('hapicompanion', 2)
     cancel()
     link('berrybot', 3)
+    screen([ORIGIN, 'Pair now'])
+    error = 'That pairing link is invalid, incomplete, or does not use HTTPS.'
+    shell('am', 'start', '-W', '-f', '0x20000000', '-a', 'android.intent.action.VIEW', '-d',
+          "'hapicompanion://bind?hub=https%3A%2F%2Freplacement.invalid'", PACKAGE)
+    screen([error, 'Enter manually'], [ORIGIN, 'Pair now', 'Cancel'])
+    link('berrybot', 4)
+    screen([ORIGIN, 'Pair now'], [error])
     cancel()
-    print('PASS: cold bind, warm legacy bind, warm bind, cancellation')
+    print('PASS: cold bind, warm legacy bind, warm bind, invalid replacement, recovery, cancellation')

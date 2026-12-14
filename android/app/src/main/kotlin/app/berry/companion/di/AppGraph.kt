@@ -364,6 +364,9 @@ class AppGraph(context: Context) {
      * consumes and clears.
      */
     val pendingBindLink = MutableStateFlow<BindLink?>(null)
+    // Independent of auth notices: a malformed replacement invalidates the previous
+    // confirmation immediately, without discarding an unrelated sign-in warning.
+    val invalidBindLink = MutableStateFlow(false)
 
     /**
      * Session id from a tapped push notification, waiting for navigation
