@@ -11,3 +11,17 @@ node e2e/continuity/run.mjs
 - C1–C5、C7 部分覆盖：从零创建，代理截断创建和首条消息的 HTTP 回包，按原请求 ID 查证并复核创建防重；关闭并重开客户端，另一端同文独立输入；比较两端消息、实际执行流水及数据库写入。
 - C6、C8 部分覆盖：在空闲心跳持久化后分别强杀并重启 Agent、Core。要求原设备、会话及执行进程不变，恢复报告时间不早于本次故障且为 `recovered/live_session_verified`，之后再验证新输入。`processes: 4` 指 Core、Agent、CLI 会话包装进程和合成适配器，不含两个客户端和测试主进程。进程存在或报告成功单独都不算业务通过。
 - 成功以最后 `PASS` 且退出码 0 为准。未覆盖真机 UI、真实模型、多设备、审批、升级回滚和 Desktop 安装交接；不代表这些场景通过。
+
+## 混合版本与同库回退
+
+使用相同的临时目录和合成适配器，额外提供一个已安装依赖、没有本地配置的旧版工作树：
+
+```sh
+base=$(mktemp -d)/legacy
+git worktree add --detach "$base" 809fa30
+bun install --cwd "$base" --frozen-lockfile
+BERRY_CONTINUITY_BASE="$base" node e2e/continuity/run.mjs
+git worktree remove "$base"
+```
+
+先让旧 Agent 连新 Core，再将 Agent 升至当前版并接管存活的旧包装进程。验证新 Core 中断恢复，接着在同一临时数据库上回退旧 Core、恢复新 Core，分别追加一轮对话。要求六轮输入与六次适配器调用严格对应、原会话和包装进程不变、原创建回执在升级后可查。这里验证源码进程之间的数据与协议兼容，不验证安装包系统升级权限，也不在旧 Core 上尝试重新创建未决会话。

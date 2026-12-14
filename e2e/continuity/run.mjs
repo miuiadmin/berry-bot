@@ -10,6 +10,9 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const root = resolve(import.meta.dirname, '../..')
+const legacy = process.env.BERRY_CONTINUITY_BASE ? realpathSync(process.env.BERRY_CONTINUITY_BASE) : null
+let useOldAgent = Boolean(legacy)
+let useOldCore = false
 const host = '127.0.0.1'
 const token = randomBytes(32).toString('hex')
 const home = realpathSync(mkdtempSync('/tmp/berry-continuity-'))
@@ -36,7 +39,9 @@ async function setup() {
     writeFileSync(`${home}/events`, '')
     // The real dev-mode wrapper runs Bun with --cwd cli; refuse ambient dotenv there.
     for (const file of ['.env', '.env.local', '.env.test', '.env.test.local']) {
-        assert(!existsSync(`${root}/cli/${file}`), `use a clean checkout without cli/${file}`)
+        for (const dir of new Set([root, legacy].filter(Boolean))) {
+            assert(!existsSync(`${dir}/cli/${file}`), `use a clean checkout without cli/${file}`)
+        }
     }
     const probe = createServer()
     const port = await listen(probe)
@@ -52,7 +57,8 @@ async function setup() {
 }
 
 function launch(entry, args, overrides) {
-    const child = spawn(bun, ['--no-env-file', '--no-install', `${root}/${entry}/src/index.ts`, ...args], {
+    const checkout = (entry === 'cli' ? useOldAgent : useOldCore) ? legacy : root
+    const child = spawn(bun, ['--no-env-file', '--no-install', `${checkout}/${entry}/src/index.ts`, ...args], {
         cwd: work, env: { ...env, ...overrides }, stdio: ['ignore', 'ignore', 'pipe']
     })
     let diagnostics = ''
@@ -262,6 +268,7 @@ async function run() {
         return since
     }
     const agentRestart = await crash(agent)
+    useOldAgent = false
     assert.equal(await startAgent(), id)
     await checkRecovery(agentRestart)
     await turn(b, a, 'after-agent')
@@ -269,8 +276,25 @@ async function run() {
     await startCore()
     await checkRecovery(coreRestart)
     await turn(a, b, 'after-core')
+    if (legacy) {
+        // Exercise a Core version rollback against the same SQLite files, never restore a stale snapshot.
+        await crash(core)
+        useOldCore = true
+        await startCore()
+        await until('old Core reattachment', async () => (await a(session)).session.active)
+        await turn(a, b, 'after-downgrade')
+        // The legacy Core has no checkpoint protocol, so its live session is proven by the paired clients.
+        const exited = once(core, 'exit')
+        core.kill('SIGKILL')
+        await exited
+        useOldCore = false
+        await startCore()
+        await until('new Core reattachment', async () => (await b(session)).session.active)
+        assert.equal((await a(receipt)).sessionId, sid)
+        await turn(b, a, 'after-upgrade')
+    }
     await Promise.all([a.close(), b.close()])
-    console.log('PASS: four turns, one wrapper, one adapter; both clients closed')
+    console.log(`PASS: ${inputs.length} turns, one wrapper, one adapter; both clients closed`)
 }
 try {
     await run()
