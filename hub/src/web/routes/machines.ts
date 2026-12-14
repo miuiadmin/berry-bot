@@ -285,14 +285,6 @@ export function createMachinesRoutes(
         if (machine instanceof Response) {
             return machine
         }
-        if (!machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.AgentAvailability)) {
-            return c.json({
-                type: 'error' as const,
-                message: 'This runner must be upgraded before creating sessions',
-                code: 'runner_upgrade_required' as const,
-            })
-        }
-
         const body = await c.req.json().catch(() => null)
         const remitField = spawnRemitField(body)
         if (remitField) {
@@ -305,6 +297,14 @@ export function createMachinesRoutes(
         if (!parsed.success) {
             return c.json({ error: 'Invalid body' }, 400)
         }
+        if ((!parsed.data.requestId || !options?.creations) && !machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.AgentAvailability)) {
+            return c.json({
+                type: 'error' as const,
+                message: 'This runner must be upgraded before creating sessions',
+                code: 'runner_upgrade_required' as const,
+            })
+        }
+
         const startingMode = parsed.data.startingMode
         const namespace = c.get('namespace')
 
@@ -394,8 +394,21 @@ export function createMachinesRoutes(
             undefined,
             reservedSessionId ? { reservedSessionId, requestId: reservedSessionId } : requestId ? { requestId } : undefined
         )
+        // Only the winning claim may reject an unsupported runner: a retry after a
+        // downgrade still needs to resolve the original receipt, not a new refusal.
+        const launchReserved = async (reserved: string): Promise<CreationReceipt> => {
+            const caps = machine.metadata?.capabilities
+            const version = machine.metadata?.happyCliVersion
+            // These released builds already adopt preallocations; verified by the mixed-version harness.
+            if (!caps?.includes(MACHINE_CAPABILITIES.AgentAvailability)
+                || (!caps.includes(MACHINE_CAPABILITIES.ReservedSpawn) && !['0.1.9', '0.1.10', '0.2.0'].includes(version ?? ''))) {
+                return { type: 'error', code: 'runner_upgrade_required', childStarted: false,
+                    message: 'Upgrade the device agent to support reserved session identities' }
+            }
+            return launch(reserved)
+        }
         const result = requestId && options?.creations
-            ? await options.creations.submit({ namespace, userId: c.get('userId'), machineId, requestId }, parsed.data, launch)
+            ? await options.creations.submit({ namespace, userId: c.get('userId'), machineId, requestId }, parsed.data, launchReserved)
             : await launch()
         if (result.type !== 'success' && result.type !== 'error') return creationResponse(c, result)
         // A model of the hub's catalog that this machine cannot use just now: not started. Answered as a

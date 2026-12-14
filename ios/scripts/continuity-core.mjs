@@ -27,7 +27,7 @@ const io = {
 const engine = new SyncEngine(store, io, new RpcRegistry(), { broadcast() {} })
 engine.stop()
 engine.getOrCreateMachine('headless', {
-    host: 'test', platform: 'linux', happyCliVersion: '1', capabilities: ['agent-availability'],
+    host: 'test', platform: 'linux', happyCliVersion: '1', capabilities: ['agent-availability', 'reserved-spawn-v1'],
 }, null, 'device')
 engine.handleMachineAlive({ machineId: 'headless', time: Date.now() })
 const modelId = '["fixture","model"]'

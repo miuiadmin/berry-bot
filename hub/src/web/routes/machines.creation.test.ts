@@ -9,10 +9,10 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createMachinesRoutes } from './machines'
 
-function fixture(store: Store, launch: (id: string) => Promise<unknown>, unavailable = false) {
+function fixture(store: Store, launch: (id: string) => Promise<unknown>, unavailable = false, version = '0.1.10', reserved = false) {
     const app = new Hono<WebAppEnv>()
     const engine = {
-        getMachine: () => ({ namespace: 'dev', metadata: { capabilities: [MACHINE_CAPABILITIES.AgentAvailability] } }),
+        getMachine: () => ({ namespace: 'dev', metadata: { happyCliVersion: version, capabilities: [MACHINE_CAPABILITIES.AgentAvailability, ...(reserved ? [MACHINE_CAPABILITIES.ReservedSpawn] : [])] } }),
         spawnSession: (...args: unknown[]) => launch((args.at(-1) as { reservedSessionId: string }).reservedSessionId),
         resolveSessionAccess: (sessionId: string) => ({ ok: true, sessionId }),
         listRecoveryItems: () => unavailable ? null : [{ sessionId: 's', status: 'waiting', reason: 'device_offline', actionId: 'private' }]
@@ -133,5 +133,35 @@ test('unreadable recovery report is not an empty successful inventory', async ()
         expect(r.headers.get('Retry-After')).toBe('3')
         expect(r.headers.get('Cache-Control')).toBe('no-store')
         expect(await r.json()).toMatchObject({ code: 'recovery_unavailable' })
+    } finally { store.close() }
+})
+
+test('rejects unproven device launches before RPC, while an explicitly capable build keeps its receipt across downgrade', async () => {
+    const store = new Store(':memory:')
+    let calls = 0
+    const launch = async (id: string) => {
+        calls++
+        store.sessions.getOrCreateSession(`cli-${id}`, { path: '/tmp', machineId: 'm' }, null, 'dev', undefined, undefined, undefined, id)
+        return { type: 'success', sessionId: id }
+    }
+    try {
+        const old = fixture(store, launch, false, 'unrecognized')
+        const rejected = await (await old.post()).json()
+        expect(rejected).toMatchObject({ type: 'error', childStarted: false, code: 'runner_upgrade_required' })
+        expect(calls).toBe(0)
+        const newer = fixture(store, launch, false, 'unrecognized', true)
+        expect(await (await newer.post()).json()).toMatchObject({ type: 'error', childStarted: false })
+        expect(calls).toBe(0)
+        const another = new Store(':memory:')
+        try {
+            const started = await (await fixture(another, async id => {
+                calls++
+                another.sessions.getOrCreateSession(`cli-${id}`, { path: '/tmp', machineId: 'm' }, null, 'dev', undefined, undefined, undefined, id)
+                return { type: 'success', sessionId: id }
+            }, false, 'custom', true).post()).json()
+            expect(started).toMatchObject({ type: 'success' })
+            expect(await (await fixture(another, launch, false, 'legacy').post()).json()).toEqual(started)
+            expect(calls).toBe(1)
+        } finally { another.close() }
     } finally { store.close() }
 })
