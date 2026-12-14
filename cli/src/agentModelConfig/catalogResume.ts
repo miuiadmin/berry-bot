@@ -1,11 +1,11 @@
-import { CATALOG_DSH_ROUTE_PATTERN, parseClaudeCatalogValue, parseDshModelValue, sourceIdOfCatalogRoute } from '@hapi/protocol/modelCatalog'
+import { CATALOG_DSH_ROUTE_PATTERN, parseClaudeCatalogValue, parseDshModelValue, sourceIdOfCatalogRoute } from '@berry/protocol/modelCatalog'
 
 /**
  * A session's stored model value that names a model of the hub's catalog.
  *
  * The catalog's models reach a session through the launch plan the hub sends
  * when the runner starts it: a gateway's address, a way to its key. Started
- * from a terminal (`hapi resume`), a session gets no plan, and the stored
+ * from a terminal (`berry-bot resume`), a session gets no plan, and the stored
  * value would go to this machine's own agent as it is written — which does
  * not know it. So such a session is said what it is on before it is started.
  */

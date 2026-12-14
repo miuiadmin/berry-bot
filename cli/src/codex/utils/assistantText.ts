@@ -1,4 +1,4 @@
-import { stripNotifySummaryFooter } from '@hapi/protocol/messages';
+import { stripNotifySummaryFooter } from '@berry/protocol/messages';
 
 /** Keep turn summaries out of explicitly intermediate Codex output. */
 export function codexAssistantText(text: string, phase: unknown): string {

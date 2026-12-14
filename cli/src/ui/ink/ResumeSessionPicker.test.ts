@@ -2,7 +2,7 @@ import React, { act } from 'react'
 import { PassThrough } from 'node:stream'
 import { render, type Instance } from 'ink'
 import { expect, it, vi } from 'vitest'
-import type { ResumableSession } from '@hapi/protocol'
+import type { ResumableSession } from '@berry/protocol'
 import { ResumeSessionPicker } from './ResumeSessionPicker'
 
 it.each([80, 40])('keeps wide titles on one row and shows the selected ID at %i columns', async (columns) => {

@@ -19,6 +19,20 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import app.berry.protocol.chat.ToolCatalog
+
+internal val LocalToolCatalog = compositionLocalOf<ToolCatalog?> { null }
+
+@Composable
+internal fun rememberToolSummary(tool: ChatToolCall, basePath: String?, res: Resources): ToolCardPresentation {
+    val name = LocalToolCatalog.current?.project(tool)?.canonicalName ?: tool.name
+    return remember(name, tool.input, tool.description, basePath, res) {
+        toolSummaryPresentation(tool, basePath, res, name)
+    }
+}
 
 /**
  * Collapsed tool-card header: icon glyph + title + optional subtitle. Port of
@@ -566,7 +580,7 @@ fun toolCardPresentation(
 
 
 /** Transcript labels have a layout budget independent of recorded input size. */
-internal fun toolSummaryPresentation(tool: ChatToolCall, basePath: String?, res: Resources): ToolCardPresentation {
+internal fun toolSummaryPresentation(tool: ChatToolCall, basePath: String?, res: Resources, displayName: String = tool.name): ToolCardPresentation {
     // The title is whatever the web's `getToolPresentation` makes of it: a
     // file tool is named by its path, not by "what was done to which file".
     // Bound all textual preview inputs BEFORE title parsing (shell splitting, regexes,
@@ -579,7 +593,7 @@ internal fun toolSummaryPresentation(tool: ChatToolCall, basePath: String?, res:
         else -> value
     }
     val description = tool.description?.take(240)
-    val presentation = toolCardPresentation(tool.copy(input = bounded(tool.input), description = description, result = null), basePath, res)
+    val presentation = toolCardPresentation(tool.copy(name = displayName, input = bounded(tool.input), description = description, result = null), basePath, res)
     // web `ToolCard.tsx`: `subtitle = presentation.subtitle ?? tool.description` —
     // a tool with no subtitle of its own (Read, Edit, Grep…) shows what the
     // agent said it was doing under the path.

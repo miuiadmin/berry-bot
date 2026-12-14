@@ -260,12 +260,14 @@ class MainActivity : AppCompatActivity() {
         val link = BindLink.parse(data.toString())
         if (link != null) {
             appGraph.pendingBindLink.value = link
+            appGraph.invalidBindLink.value = false
         } else if (
             BindLink.SCHEME.equals(data.scheme, ignoreCase = true) ||
             BindLink.LEGACY_SCHEME.equals(data.scheme, ignoreCase = true)
         ) {
             // Ours but malformed (truncated QR, mangled copy/paste).
-            appGraph.pairingNotice.value = getString(R.string.pairing_invalid_link)
+            appGraph.invalidBindLink.value = true
+            appGraph.pendingBindLink.value = null
         }
     }
 

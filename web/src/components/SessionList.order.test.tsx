@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
-import { toSessionSummary, type Session } from '@hapi/protocol'
+import { toSessionSummary, type Session } from '@berry/protocol'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider } from '@/lib/toast-context'
 import { SessionList } from './SessionList'
@@ -14,7 +14,7 @@ afterEach(() => {
 it('keeps rendered rows and machine filters stable by default, but promotes new user input', () => {
     window.localStorage.clear()
     // An obsolete stored preference must not prevent the new default behavior.
-    window.localStorage.setItem('hapi-fixed-session-order', 'true')
+    window.localStorage.setItem('berry-fixed-session-order', 'true')
     const sessions = ['A', 'B', 'C'].map((id, index): Session => ({
         id, namespace: 'default', seq: 1, createdAt: index + 1,
         lastUserMessageAt: (index + 1) * 1_000, updatedAt: 10_000,
@@ -94,13 +94,13 @@ it('lists active sessions ahead of archived ones by default', () => {
 })
 
 it('shows archived sessions expanded when filtering to archived only', () => {
-    window.localStorage.setItem('hapi-session-list-status', 'archived')
+    window.localStorage.setItem('berry-session-list-status', 'archived')
     const rowOrder = renderSessions(MIXED_ROWS)
     expect(rowOrder()).toEqual(['archivedNew', 'archivedOther'])
 })
 
 it('keeps the default project order for equally relevant search results', () => {
-    window.localStorage.setItem('hapi-session-list-sort', 'created')
+    window.localStorage.setItem('berry-session-list-sort', 'created')
     const rowOrder = renderSessions([
         { id: 'archivedNewer', path: '/x', active: false, lastUserMessageAt: 9_000 },
         { id: 'liveOlder', path: '/y', active: true, lastUserMessageAt: 1_000 }

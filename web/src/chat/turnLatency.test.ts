@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TELEMETRY_KINDS } from '@hapi/protocol/telemetry'
+import { TELEMETRY_KINDS } from '@berry/protocol/telemetry'
 import {
     TURN_LATENCY_KIND,
     noteAgentMessage,

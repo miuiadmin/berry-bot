@@ -39,7 +39,7 @@ class CodexImportMergeTest {
     }
 
     @Test
-    fun `redirect falls back to the first imported hapi session`() {
+    fun `redirect falls back to the first imported berry session`() {
         val merged = listOf(group(canonicalSessionId = null))
 
         assertEquals(

@@ -1,5 +1,5 @@
-import type { PermissionMode } from '@hapi/protocol/types'
-import { Flavors } from '@hapi/protocol/modes'
+import type { PermissionMode } from '@berry/protocol/types'
+import { Flavors } from '@berry/protocol/modes'
 
 export type RemoteAgentCommandOptions<
     TPermissionMode extends PermissionMode,
@@ -15,7 +15,7 @@ export type RemoteAgentCommandOptions<
     /** Intentional reopen/resume of an existing hub row (`--existing-session-id`). */
     existingSessionId?: string
     /**
-     * Fresh machine-spawn prealloc stub (`--hapi-session-id`). Distinct from
+     * Fresh machine-spawn prealloc stub (`--berry-session-id`). Distinct from
      * existingSessionId — must route to bootstrapSession({ reservedSessionId }),
      * never bootstrapExistingSession (#1911 M3).
      */
@@ -38,12 +38,12 @@ export function parseRemoteAgentCommandOptions<
         const arg = args[i]
         if (arg === '--started-by') {
             options.startedBy = args[++i] as 'runner' | 'terminal'
-        } else if (arg === '--hapi-starting-mode') {
+        } else if (arg === '--berry-starting-mode') {
             const value = args[++i]
             if (startingModes.includes(value)) {
                 options.startingMode = value as TStartingMode
             } else {
-                throw new Error('Invalid --hapi-starting-mode (expected local, remote, or pty)')
+                throw new Error('Invalid --berry-starting-mode (expected local, remote, or pty)')
             }
         } else if (arg === '--existing-session-id') {
             const sessionId = args[++i]
@@ -69,12 +69,12 @@ export function parseRemoteAgentCommandOptions<
             if (yoloEquivalent) {
                 options.permissionMode = yoloEquivalent as TPermissionMode
             }
-        } else if (arg === '--hapi-session-id') {
+        } else if (arg === '--berry-session-id') {
             // Fresh prealloc / adopt-stub. Intentional reopen uses
             // --existing-session-id (buildCliArgs already splits them).
             const id = args[++i]
             if (!id) {
-                throw new Error('Missing --hapi-session-id value')
+                throw new Error('Missing --berry-session-id value')
             }
             options.reservedSessionId = id
         } else if (arg === '--resume') {
@@ -84,7 +84,7 @@ export function parseRemoteAgentCommandOptions<
             }
             options.resumeSessionId = sessionId
         } else if (arg === '-s' || arg === '--session') {
-            // OpenCode-native resume flags (hapi opencode -s / --session <id>)
+            // OpenCode-native resume flags (berry-bot opencode -s / --session <id>)
             const sessionId = args[++i]
             if (!sessionId) {
                 throw new Error(`Missing ${arg} value`)

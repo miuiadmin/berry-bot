@@ -17,8 +17,8 @@ class WorkflowParseTest {
     private fun script(text: String) = buildJsonObject { put("script", text) }
 
     @Test
-    fun `strips hapi truncation markers anywhere in the payload`() {
-        val (script, truncated) = stripWorkflowTruncationMarkers("phase('A')\nconst x = 1 [hapi: truncated 4096 chars]")
+    fun `strips berry truncation markers anywhere in the payload`() {
+        val (script, truncated) = stripWorkflowTruncationMarkers("phase('A')\nconst x = 1 [berry: truncated 4096 chars]")
         assertEquals("phase('A')\nconst x = 1 ", script)
         assertTrue(truncated)
     }

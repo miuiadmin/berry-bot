@@ -42,7 +42,6 @@ import { InstallPrompt } from '@/components/InstallPrompt'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { PwaUpdateBanner } from '@/components/PwaUpdateBanner'
 import { StatusStack } from '@/components/StatusStack'
-import { useStatusStackMode } from '@/hooks/useStatusStackMode'
 import { SyncingBanner } from '@/components/SyncingBanner'
 import { ReconnectingBanner } from '@/components/ReconnectingBanner'
 import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
@@ -81,9 +80,8 @@ const CONNECTION_STATUS_DELAY_MS = 2_000
  * eventually be missed at one of them.
  */
 function PwaBannerShell({ children }: { children: ReactNode }) {
-    const { statusStackMode } = useStatusStackMode()
     return (
-        <StatusStack mode={statusStackMode} slots={{ 'pwa-update': <PwaUpdateBanner /> }}>
+        <StatusStack slots={{ 'pwa-update': <PwaUpdateBanner /> }}>
             {children}
         </StatusStack>
     )
@@ -105,7 +103,6 @@ export function App() {
 
 function AppInner() {
     const { t } = useTranslation()
-    const { statusStackMode } = useStatusStackMode()
     const { serverUrl, baseUrl, activeTransportOrigin, endpointPool, setServerUrl, clearServerUrl } = useServerUrl()
     const { authSource, isLoading: isAuthSourceLoading, setAccessToken, setPasskeySession, clearAuth } = useAuthSource(baseUrl)
     const { token, api, isLoading: isAuthLoading, error: authError, needsBinding, connectionError, retryConnection, cancelRecovery, bind, handleSseClosed } = useAuth(authSource, baseUrl)
@@ -679,6 +676,7 @@ function AppInner() {
         scope: 'full',
         summaryOnly: false,
         streamDelta: true,
+        timelineApi: api,
         onConnect: handleSessionSseConnect,
         onDisconnect: handleSessionSseDisconnect,
         onAuthError: handleSseClosed,
@@ -861,7 +859,6 @@ function AppInner() {
                     blocks of it, in priority order, and nothing floats over the routes any more. Each source keeps its
                     own visibility rule, so a source that is off leaves no block behind. */}
                 <StatusStack
-                    mode={statusStackMode}
                     slots={{
                         reconnecting: activeConnectionBanner !== null
                             ? (

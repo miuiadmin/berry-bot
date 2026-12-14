@@ -37,7 +37,7 @@ import app.berry.companion.R
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.LastModelError
 import app.berry.protocol.wire.canShowModelErrorBridge
@@ -47,7 +47,7 @@ import app.berry.protocol.wire.canShowModelErrorBridge
  * `components/ModelErrorBanner.tsx`), under the header's other notices as
  * there: a card that says what kind of error, whether it is transient, and
  * what became of the turn — it failed mid-execution, or the agent had
- * claimed it done, which makes the work likely incomplete. Recovered (HAPI
+ * claimed it done, which makes the work likely incomplete. Recovered (Berry Bot
  * bridged over it) is green, everything else amber.
  *
  * Its words, as on the web:
@@ -144,7 +144,7 @@ internal fun ModelErrorBanner(
                     Text(
                         text = body,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                     if (showRaw) {
@@ -198,7 +198,7 @@ internal fun ModelErrorBanner(
                 BannerWord(
                     label = stringResource(R.string.model_error_banner_view_raw),
                     onClick = { showRaw = !showRaw },
-                    contentColor = MaterialTheme.hapi.hint,
+                    contentColor = MaterialTheme.berry.hint,
                     border = null,
                     modifier = Modifier.testTag("chat-model-error-view-raw"),
                 )

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 export const DEFAULT_KEEP_UNREAD_SESSIONS_VISIBLE = true
 
 function getKeepUnreadSessionsVisibleStorageKey(): string {
-    return 'hapi-keep-unread-sessions-visible'
+    return 'berry-keep-unread-sessions-visible'
 }
 
 function isBrowser(): boolean {

@@ -1,4 +1,4 @@
-import type { SessionReadState } from '@hapi/protocol'
+import type { SessionReadState } from '@berry/protocol'
 
 export type StoredSession = {
     contentRevision?: number
@@ -106,14 +106,14 @@ export type StoredScratchlistEntry = {
     text: string
     createdAt: number
     updatedAt: number
-    attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
+    attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
 }
 
 export type StoredSessionJob = {
     sessionId: string
     key: string
     label: string
-    status: import('@hapi/protocol').AttachedJobStatus
+    status: import('@berry/protocol').AttachedJobStatus
     done?: number
     total?: number
     remaining?: number

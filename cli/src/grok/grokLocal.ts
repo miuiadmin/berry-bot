@@ -52,7 +52,7 @@ export async function grokLocal(opts: GrokLocalOptions & {
         args,
         cwd: opts.path,
         // Pin the session's peer-tools preference so a Grok agent shelling
-        // `hapi ping-peer` resolves it in the fresh child process (#2056).
+        // `berry-bot ping-peer` resolves it in the fresh child process (#2056).
         env: withPeerToolsPreference(opts.peerToolsDisabled ?? isPeerToolsDisabled()),
         signal: opts.abort,
         shell: process.platform === 'win32',

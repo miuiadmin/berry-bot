@@ -4,7 +4,6 @@
     <string name="chat_chrome_status_stopped">会话已停止</string>
     <string name="chat_chrome_network_offline">网络已断开</string>
     <string name="chat_chrome_status_waiting">等待你操作</string>
-    <string name="chat_chrome_status_working">正在处理</string>
     <string name="chat_chrome_server_unreachable">暂时连不上服务器</string>
     <string name="chat_chrome_session_unreachable">暂时连不上此会话</string>
     <string name="chat_chrome_signin_refresh_failed">暂时无法刷新登录状态</string>

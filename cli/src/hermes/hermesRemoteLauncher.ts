@@ -1,6 +1,6 @@
 import React from 'react'
-import { RPC_METHODS } from '@hapi/protocol'
-import type { PermissionMode } from '@hapi/protocol/types'
+import { RPC_METHODS } from '@berry/protocol'
+import type { PermissionMode } from '@berry/protocol/types'
 import { logger } from '@/ui/logger'
 import { convertAgentMessage } from '@/agent/messageConverter'
 import type { AgentMessage, McpServerStdio, PromptContent } from '@/agent/types'
@@ -12,7 +12,7 @@ import {
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
 import { createHermesBackend } from './utils/hermesBackend'
 import { buildHermesPromptContent } from './utils/hermesPromptContent'
@@ -25,7 +25,7 @@ import {
 import type { HermesSession } from './session'
 
 /** Hermes ACP edit-approval axis (acp_adapter/modes.py). Sensitive paths still
- * emit request_permission in every mode — the HAPI-side bridge decides those. */
+ * emit request_permission in every mode — the Berry Bot-side bridge decides those. */
 const HERMES_EDIT_MODE_BY_PERMISSION: Record<string, string> = {
     default: 'default',
     'safe-yolo': 'accept_edits',
@@ -87,9 +87,9 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
     private modelsReadiness: ModelsReadiness | null = null
     /** Guards against concurrent backend rebuilds (prompt retry vs abort). */
     private respawnInProgress = false
-    /** HAPI MCP bridge HTTP server; mounted into every (re)established session. */
+    /** Berry Bot MCP bridge HTTP server; mounted into every (re)established session. */
     private happyServer: { stop: () => void } | null = null
-    /** ACP form of the hapi MCP bridge servers (name/command/args/env). */
+    /** ACP form of the berry-bot MCP bridge servers (name/command/args/env). */
     private acpMcpServers: McpServerStdio[] = []
 
     constructor(
@@ -169,24 +169,24 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
         // BOTH session/new and session/resume (verified in the hermes ACP
         // source) — the old `mcpServers: []` sites pinned a stale claim that
         // v1 did not bridge MCP, the same class of myth the dsh launcher
-        // carried until v29.3. Bridge the hapi MCP tools exactly like the
+        // carried until v29.3. Bridge the berry-bot MCP tools exactly like the
         // dsh/kimi/copilot/grok ACP flavors: the bridge HTTP server is built
         // ONCE per launcher and every (re)establishment passes the same
         // server list, so a respawn remounts the tools cleanly (each fresh
         // `hermes acp` child mounts its own stdio bridge process via
         // `--tools`, which also gates the exposed tool set). Peer-tools
         // gating matches the other flavors: the backend env gets the
-        // session's captured preference, and buildHapiMcpBridge itself drops
+        // session's captured preference, and buildBerryMcpBridge itself drops
         // list_peers from the auto-approved shortlist when disabled.
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(this.session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(this.session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: this.session.path, flavor: 'hermes' },
             // Hermes's automation-only ACP profile has no native ask-user
-            // tool over the wire (the HAPI user is remote and cannot answer
+            // tool over the wire (the Berry Bot user is remote and cannot answer
             // an interactive prompt inside the child). The MCP bridge
             // provides `ask_user_question` instead; the questions surface
             // through the shared permission bridge as the interactive
-            // AskUserQuestion card on every HAPI client, and the answer
+            // AskUserQuestion card on every Berry Bot client, and the answer
             // batch returns to the model in-band as the tool result. The
             // closure reads the CURRENT handler: establishBackend swaps it
             // on every respawn, and the tool can only run once a session
@@ -485,7 +485,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
      * initialize/resume/reattach — BEFORE the RPC resolves — and a backend
      * with no registered handler would answer them away (no-answer semantics
      * at best, a cancelled card at worst). Registered early, the re-offered
-     * cards surface as real HAPI cards and answers travel on THIS backend.
+     * cards surface as real Berry Bot cards and answers travel on THIS backend.
      */
     private async establishBackend(opts: { respawn: boolean }): Promise<void> {
         const backend = createHermesBackend(
@@ -540,7 +540,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
                     // REPLAYS the restored session history as session/update
                     // notifications before the RPC resolves (unbounded on
                     // long histories — hence the explicit 10-minute
-                    // per-request budget). HAPI's hub remains the transcript
+                    // per-request budget). Berry Bot's hub remains the transcript
                     // source for the UI, so the replay is suppressed; without
                     // this every resume would duplicate the transcript.
                     if (!backend.supportsSessionResume()) {
@@ -552,7 +552,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
                             cwd: this.session.path,
                             // Hermes mounts client MCP servers on resume too:
                             // same bridge list as session/new so a respawned
-                            // child remounts the hapi tools.
+                            // child remounts the berry-bot tools.
                             mcpServers: this.acpMcpServers,
                             resumeTimeoutMs: HERMES_RESUME_TIMEOUT_MS
                         })
@@ -658,7 +658,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
         // server default — or another surface changed the policy while this
         // client was detached. Seeding the dedupe from the OBSERVED mode
         // means the set_mode below only fires when hermes actually differs
-        // from what HAPI wants, and a mismatch is surfaced as a re-assert.
+        // from what Berry Bot wants, and a mismatch is surfaced as a re-assert.
         const observedMode = backend.getSessionCurrentMode?.(acpSessionId)
         if (observedMode) {
             const desiredEditMode = HERMES_EDIT_MODE_BY_PERMISSION[sessionPermissionMode ?? 'default'] ?? 'default'
@@ -681,7 +681,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
      * another surface changed the session's edit-approval policy. Echoes of
      * our own session/set_mode are filtered (applyingEditMode /
      * lastAppliedEditMode); a genuinely foreign mode drops the apply-dedupe
-     * so the next queued batch re-asserts HAPI's mode, and says so once per
+     * so the next queued batch re-asserts Berry Bot's mode, and says so once per
      * distinct foreign mode (repeated echoes of the same mode stay quiet).
      */
     private handleHermesModeUpdate(update: { sessionId: string | null; currentModeId: string }): void {
@@ -696,7 +696,7 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
         })
         this.messageBuffer.addMessage('Hermes mode changed elsewhere; re-asserting', 'status')
         // Drop the dedupe: the next batch re-issues session/set_mode with the
-        // HAPI-side preference.
+        // Berry Bot-side preference.
         this.lastAppliedEditMode = null
     }
 
@@ -865,12 +865,12 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
     }
 
     /**
-     * Push the HAPI permission mode onto Hermes's edit-approval axis via
+     * Push the Berry Bot permission mode onto Hermes's edit-approval axis via
      * `session/set_mode` (default / accept_edits / dont_ask). Only the edit
      * axis lives in Hermes; dangerous-command approvals always arrive as
-     * request_permission and are decided by the HAPI permission bridge. No-op
+     * request_permission and are decided by the Berry Bot permission bridge. No-op
      * when the mode is unchanged; failures degrade to a status note because
-     * the bridge still honors the mode on the HAPI side.
+     * the bridge still honors the mode on the Berry Bot side.
      */
     private async applyHermesEditMode(
         backend: ReturnType<typeof createHermesBackend>,

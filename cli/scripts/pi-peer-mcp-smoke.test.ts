@@ -4,7 +4,7 @@ import { spawn } from 'cross-spawn';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
-import { materializePiExtension } from '@/pi/hapiExtension';
+import { materializePiExtension } from '@/pi/berryExtension';
 
 const PEER_TOOLS = [
     'mcp__hapi__list_peers',
@@ -13,15 +13,15 @@ const PEER_TOOLS = [
     'mcp__hapi__spawn_peer',
 ] as const;
 
-const PROBE_SOURCE = `// Temporary probe for the opt-in HAPI Pi RPC + MCP smoke test.
+const PROBE_SOURCE = `// Temporary probe for the opt-in Berry Bot Pi RPC + MCP smoke test.
 import { writeFileSync } from 'node:fs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const expected = ${JSON.stringify(PEER_TOOLS)};
 
-export default function hapiPiMcpProbe(pi) {
-    const resultPath = process.env.HAPI_SMOKE_RESULT_PATH;
-    if (!resultPath) throw new Error('HAPI_SMOKE_RESULT_PATH is missing');
+export default function berryPiMcpProbe(pi) {
+    const resultPath = process.env.BERRY_SMOKE_RESULT_PATH;
+    if (!resultPath) throw new Error('BERRY_SMOKE_RESULT_PATH is missing');
 
     pi.on('session_start', (_event, ctx) => {
         // Do not await MCP discovery inside session_start: the built-in MCP
@@ -36,7 +36,7 @@ export default function hapiPiMcpProbe(pi) {
                 const names = pi.getAllTools().map((tool) => tool.name);
                 if (expected.every((name) => names.includes(name))) {
                     const approved = await ctx.ui.confirm(
-                        'HAPI MCP smoke',
+                        'Berry Bot MCP smoke',
                         'Allow the temporary RPC confirmation check?',
                         { timeout: 5_000 },
                     );
@@ -54,7 +54,7 @@ export default function hapiPiMcpProbe(pi) {
             }
             finish({
                 ok: false,
-                error: 'HAPI peer MCP tools did not register before timeout',
+                error: 'Berry Bot peer MCP tools did not register before timeout',
                 tools: pi.getAllTools().map((tool) => tool.name),
                 mcpServers: pi.getMcpServers(),
             });
@@ -74,9 +74,9 @@ type SmokeResult = {
     error?: string;
 };
 
-const runSmoke = process.env.HAPI_PI_MCP_SMOKE === '1' ? describe : describe.skip;
+const runSmoke = process.env.BERRY_PI_MCP_SMOKE === '1' ? describe : describe.skip;
 
-runSmoke('Pi RPC + HAPI MCP opt-in smoke', () => {
+runSmoke('Pi RPC + Berry Bot MCP opt-in smoke', () => {
     let stopServer: (() => void) | null = null;
     let child: ReturnType<typeof spawn> | null = null;
 
@@ -87,12 +87,12 @@ runSmoke('Pi RPC + HAPI MCP opt-in smoke', () => {
         child = null;
     });
 
-    it('discovers the real HAPI peer MCP server through the bundled Pi extension', async () => {
-        const artifactRoot = process.env.HAPI_SMOKE_ARTIFACT_DIR;
-        if (!artifactRoot) throw new Error('HAPI_SMOKE_ARTIFACT_DIR is required');
+    it('discovers the real Berry Bot peer MCP server through the bundled Pi extension', async () => {
+        const artifactRoot = process.env.BERRY_SMOKE_ARTIFACT_DIR;
+        if (!artifactRoot) throw new Error('BERRY_SMOKE_ARTIFACT_DIR is required');
         await mkdir(artifactRoot, { recursive: true });
 
-        const hapiExtensionPath = await materializePiExtension(artifactRoot);
+        const berryExtensionPath = await materializePiExtension(artifactRoot);
         const probePath = join(artifactRoot, 'pi-mcp-probe.ts');
         const resultPath = join(artifactRoot, 'result.json');
         const stdoutPath = join(artifactRoot, 'pi-stdout.log');
@@ -121,15 +121,15 @@ runSmoke('Pi RPC + HAPI MCP opt-in smoke', () => {
         child = spawn('pi', [
             '--mode', 'rpc',
             '--no-session',
-            '--extension', hapiExtensionPath,
+            '--extension', berryExtensionPath,
             '--extension', probePath,
         ], {
             cwd: artifactRoot,
             env: {
                 ...process.env,
                 PI_CODING_AGENT_DIR: join(artifactRoot, 'pi-agent'),
-                HAPI_PI_MCP_URL: server.url,
-                HAPI_SMOKE_RESULT_PATH: resultPath,
+                BERRY_PI_MCP_URL: server.url,
+                BERRY_SMOKE_RESULT_PATH: resultPath,
             },
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,

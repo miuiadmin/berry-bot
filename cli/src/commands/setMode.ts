@@ -15,10 +15,10 @@ type ParsedSetModeArgs = {
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi set-mode')} - Change the permission mode of an existing HAPI session
+${chalk.bold('berry-bot set-mode')} - Change the permission mode of an existing Berry Bot session
 
 ${chalk.bold('Usage:')}
-  hapi set-mode <session-id-or-prefix> <mode>
+  berry-bot set-mode <session-id-or-prefix> <mode>
 
 ${chalk.bold('Notes:')}
   Same as the web permission picker. Active sessions switch immediately;
@@ -27,7 +27,7 @@ ${chalk.bold('Notes:')}
   Resolves by id prefix (8 chars OK). Same hub token/namespace as this CLI.
 
 ${chalk.bold('Env:')}
-  HAPI_API_URL / CLI_API_TOKEN (or ~/.hapi/settings.json via \`hapi auth login\`)
+  BERRY_API_URL / CLI_API_TOKEN (or ~/.berry-bot/settings.json via \`berry-bot auth login\`)
 `)
 }
 
@@ -65,7 +65,7 @@ export async function handleSetModeCommand(args: string[]): Promise<void> {
 
     if (!parsed.sessionIdPrefix || !parsed.mode) {
         showHelp()
-        throw new PingPeerError('bad_args', 'usage: hapi set-mode <session-id> <mode>')
+        throw new PingPeerError('bad_args', 'usage: berry-bot set-mode <session-id> <mode>')
     }
 
     await initializeToken()
@@ -75,7 +75,7 @@ export async function handleSetModeCommand(args: string[]): Promise<void> {
         mode: parsed.mode
     })
     const when = result.active ? '' : ' (applies on next resume)'
-    console.log(chalk.green(`hapi set-mode: OK - ${result.sessionId} (${result.flavor}) is now ${result.mode}${when}`))
+    console.log(chalk.green(`berry-bot set-mode: OK - ${result.sessionId} (${result.flavor}) is now ${result.mode}${when}`))
 }
 
 export const setModeCommand: CommandDefinition = {
@@ -86,11 +86,11 @@ export const setModeCommand: CommandDefinition = {
             await handleSetModeCommand(commandArgs)
         } catch (error) {
             if (error instanceof PingPeerError) {
-                console.error(chalk.red('hapi set-mode:'), error.message)
+                console.error(chalk.red('berry-bot set-mode:'), error.message)
                 process.exit(exitCodeForPingPeerError(error))
             }
             console.error(
-                chalk.red('hapi set-mode:'),
+                chalk.red('berry-bot set-mode:'),
                 error instanceof Error ? error.message : 'Unknown error'
             )
             if (process.env.DEBUG) {

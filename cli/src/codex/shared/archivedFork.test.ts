@@ -7,7 +7,7 @@ import { CodexAppServerClient } from '../codexAppServerClient'
 import { codexHome } from './registry'
 import { SharedCodexQueue } from './queue'
 import { forkArchivedCodex, performArchivedFork, type ArchivedForkJournal } from './archivedFork'
-import type { ForkArchivedCodexRequest } from '@hapi/protocol/apiTypes'
+import type { ForkArchivedCodexRequest } from '@berry/protocol/apiTypes'
 
 vi.mock('@/utils/process', async importOriginal => ({
     ...await importOriginal<typeof import('@/utils/process')>(),
@@ -18,7 +18,7 @@ vi.mock('@/utils/process', async importOriginal => ({
 }))
 
 function fixture() {
-    const request: ForkArchivedCodexRequest = { operationId: 'operation', sourceSessionId: 'hapi-source', sourceThreadId: 'source', directory: '/work',
+    const request: ForkArchivedCodexRequest = { operationId: 'operation', sourceSessionId: 'berry-bot-source', sourceThreadId: 'source', directory: '/work',
         boundary: { localId: 'second', turnId: 'turn-2' } }
     const journal: ArchivedForkJournal = { request: structuredClone(request), restoreRequired: false, forkIssued: false, done: false }
     let archived = true
@@ -119,7 +119,7 @@ describe('archived Codex native fork', () => {
         expect(f.calls).toEqual([])
     })
 
-    it('stops before any native call when HAPI source was reopened', async () => {
+    it('stops before any native call when Berry Bot source was reopened', async () => {
         const f = fixture()
         f.inactive.mockRejectedValue(new Error('Source session changed'))
         await expect(f.run()).rejects.toThrow('Source session changed')
@@ -131,7 +131,7 @@ describe('archived fork workspace preflight', () => {
     afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
     it.each(['fresh', 'restore', 'unconfirmed', 'known-child'].flatMap(kind => ['policy', 'ownership'].map(preflight => ({ kind, preflight }))))('rejects $preflight preflight for a $kind operation and preserves recovery intent', async ({ kind, preflight }) => {
-        const home = await mkdtemp(join(tmpdir(), 'hapi-archived-preflight-'))
+        const home = await mkdtemp(join(tmpdir(), 'berry-bot-archived-preflight-'))
         vi.stubEnv('CODEX_HOME', home)
         vi.spyOn(ApiClient, 'create').mockResolvedValue({} as ApiClient)
         const connect = vi.spyOn(CodexAppServerClient.prototype, 'connect').mockRejectedValue(new Error('unexpected native startup'))
@@ -154,7 +154,7 @@ describe('archived fork workspace preflight', () => {
             }
             expect(await forkArchivedCodex(request, async () => preflight !== 'policy')).toEqual({
                 error: preflight === 'policy' ? 'Directory is outside workspace roots'
-                    : 'Thread belongs to another Codex runtime. Use hapi resume source.', rollbackSafe: kind === 'fresh'
+                    : 'Thread belongs to another Codex runtime. Use berry-bot resume source.', rollbackSafe: kind === 'fresh'
             })
             expect(connect).not.toHaveBeenCalled()
             if (kind !== 'fresh') expect(JSON.parse(await readFile(target, 'utf8'))).toEqual(journal)
@@ -165,7 +165,7 @@ describe('archived fork workspace preflight', () => {
 
 describe('archived original batch boundaries', () => {
     it.each(['first', 'interior', 'changed-content', 'missing-ledger', 'corrupt-ledger'] as const)('resolves %s from durable accepted content before any native fork', async kind => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-archived-batch-'))
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-archived-batch-'))
         const file = join(dir, 'source.queue.json')
         const f = fixture()
         let batch: { id: string; clientUserMessageId: string; input: unknown } | undefined

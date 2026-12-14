@@ -114,7 +114,7 @@ const multiMachineSessions = [
     makeSession({
         id: 'session-m1',
         updatedAt: 100,
-        metadata: { path: '/work/hapi', machineId: 'machine-1', agentSessionId: 'thread-1' }
+        metadata: { path: '/work/berry', machineId: 'machine-1', agentSessionId: 'thread-1' }
     }),
     makeSession({
         id: 'session-m2',
@@ -133,7 +133,7 @@ describe('SessionList machine filter', () => {
             makeSession({
                 id: 'session-1',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', machineId: 'machine-1', agentSessionId: 'thread-1' }
+                metadata: { path: '/work/berry', machineId: 'machine-1', agentSessionId: 'thread-1' }
             })
         ])
 
@@ -143,7 +143,7 @@ describe('SessionList machine filter', () => {
         // The machine label and session count stay visible.
         const summary = screen.getByText('Mint').parentElement!
         expect(within(summary).getByText('(1)')).toBeTruthy()
-        expect(screen.getByTitle('/work/hapi')).toBeTruthy()
+        expect(screen.getByTitle('/work/berry')).toBeTruthy()
     })
 
     it('shows machine health inline on the single-machine summary row', () => {
@@ -152,7 +152,7 @@ describe('SessionList machine filter', () => {
                 makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', machineId: 'machine-1', agentSessionId: 'thread-1' }
+                    metadata: { path: '/work/berry', machineId: 'machine-1', agentSessionId: 'thread-1' }
                 })
             ],
             {
@@ -193,7 +193,7 @@ describe('SessionList machine filter', () => {
         const filterButtons = screen.getAllByRole('button', { name: 'Sort and filter' })
         expect(filterButtons).toHaveLength(1)
         expect(screen.getByRole('button', { name: /All \(2\)/ })).toBeTruthy()
-        expect(screen.getByText('work/hapi · Mint')).toBeTruthy()
+        expect(screen.getByText('work/berry · Mint')).toBeTruthy()
         expect(screen.getByText('work/docs · Teemo')).toBeTruthy()
     })
 
@@ -202,15 +202,15 @@ describe('SessionList machine filter', () => {
 
         fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
 
-        expect(screen.queryByTitle('/work/hapi')).toBeNull()
+        expect(screen.queryByTitle('/work/berry')).toBeNull()
         expect(screen.getByTitle('/work/docs')).toBeTruthy()
         // Suffix disappears once a single machine is selected
         expect(screen.getByText('work/docs')).toBeTruthy()
-        expect(window.localStorage.getItem('hapi-session-list-machine-filter')).toBe('machine-2')
+        expect(window.localStorage.getItem('berry-session-list-machine-filter')).toBe('machine-2')
     })
 
     it('uses the persisted unread view as the unified filter state through patches and reset', () => {
-        window.localStorage.setItem('hapi-session-list-unread-only', 'true')
+        window.localStorage.setItem('berry-session-list-unread-only', 'true')
         const readState = (readRevision: number) => ({ readRevision, manualUnread: false, version: 0 })
         renderSessionList([
             makeSession({ id: 'unread-only', updatedAt: 500, contentRevision: 1, readState: readState(0), metadata: { path: '/work/unread', name: 'Unread row' } }),
@@ -263,10 +263,10 @@ describe('SessionList machine filter', () => {
     })
 
     it('falls back to All when the persisted machine no longer has sessions', () => {
-        window.localStorage.setItem('hapi-session-list-machine-filter', 'gone-machine')
+        window.localStorage.setItem('berry-session-list-machine-filter', 'gone-machine')
         renderSessionList(multiMachineSessions)
 
-        expect(screen.getByTitle('/work/hapi')).toBeTruthy()
+        expect(screen.getByTitle('/work/berry')).toBeTruthy()
         expect(screen.getByTitle('/work/docs')).toBeTruthy()
         expect(screen.getByRole('button', { name: /All \(2\)/ }).getAttribute('aria-pressed')).toBe('true')
     })
@@ -276,7 +276,7 @@ describe('SessionList machine filter', () => {
             makeSession({
                 id: 'session-alpha',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', machineId: 'machine-1', agentSessionId: 'thread-1', name: 'Alpha task' }
+                metadata: { path: '/work/berry', machineId: 'machine-1', agentSessionId: 'thread-1', name: 'Alpha task' }
             }),
             makeSession({
                 id: 'session-beta',
@@ -290,7 +290,7 @@ describe('SessionList machine filter', () => {
         fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
 
         expect(screen.getByText('No sessions match your filters.')).toBeTruthy()
-        expect(screen.queryByTitle('/work/hapi')).toBeNull()
+        expect(screen.queryByTitle('/work/berry')).toBeNull()
         expect(screen.queryByTitle('/work/docs')).toBeNull()
     })
 
@@ -360,7 +360,7 @@ describe('SessionList machine filter', () => {
 describe('SessionList session filter menu', () => {
     it('lists unread, date, active, working, and scratchlist and closes when clicking outside', () => {
         renderSessionList([
-            makeSession({ id: 'session-1', metadata: { path: '/work/hapi', name: 'Session one' } })
+            makeSession({ id: 'session-1', metadata: { path: '/work/berry', name: 'Session one' } })
         ])
 
         fireEvent.click(screen.getByRole('button', { name: 'Sort and filter' }))
@@ -386,7 +386,7 @@ describe('SessionList session filter menu', () => {
 
     it('opens the existing date picker from the unified filter menu with high stacking context and navigates months', () => {
         renderSessionList([
-            makeSession({ id: 'session-1', metadata: { path: '/work/hapi', name: 'Session one' } })
+            makeSession({ id: 'session-1', metadata: { path: '/work/berry', name: 'Session one' } })
         ])
 
         expect(screen.queryByRole('button', { name: 'Filter sessions by update date' })).toBeNull()
@@ -558,7 +558,7 @@ describe('SessionList session filter menu', () => {
             makeSession({
                 id: 'session-keep',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', machineId: 'machine-1', name: 'Current task' }
+                metadata: { path: '/work/berry', machineId: 'machine-1', name: 'Current task' }
             })
         ])
 
@@ -571,12 +571,12 @@ describe('SessionList session filter menu', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Exclude' }))
         expect(scopeButton).toHaveAttribute('aria-expanded', 'false')
         expect(screen.getByTitle('/work/archive')).toBeTruthy()
-        expect(screen.getByTitle('/work/hapi')).toBeTruthy()
+        expect(screen.getByTitle('/work/berry')).toBeTruthy()
 
         fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'archive' } })
 
         expect(screen.queryByTitle('/work/archive')).toBeNull()
-        expect(screen.getByTitle('/work/hapi')).toBeTruthy()
+        expect(screen.getByTitle('/work/berry')).toBeTruthy()
     })
 
     it('keeps the reusable search component inclusion-only without the mode callback', () => {

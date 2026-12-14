@@ -13,7 +13,7 @@ vi.mock('./agyTranscript', () => ({
         client.agyTranscript(...args),
 }));
 import { MessageQueue2 } from '@/utils/MessageQueue2';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 
 const modelLookup = vi.hoisted(() => vi.fn(async (_id: unknown, indexes: readonly number[]) => (
     new Map<number, string | null>(indexes.map((index) => [index, null]))

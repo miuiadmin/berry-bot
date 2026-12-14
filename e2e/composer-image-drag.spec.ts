@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const fixtureUrl = '/e2e-fixtures/composer-image-drag-fixture.html'
-const attachment = (name: string) => `[data-hapi-composer-attachment-id="${name}"]`
+const attachment = (name: string) => `[data-berry-composer-attachment-id="${name}"]`
 
 async function loadFixture(page: Page) {
     await page.goto(fixtureUrl, { waitUntil: 'domcontentloaded' })
@@ -125,18 +125,18 @@ for (const width of [1280, 390]) {
             const first = page.locator(attachment('first.png'))
             await expect(page.locator(attachment('notes.txt'))).toBeVisible()
             await first.getByRole('button', { name: 'Reorder attachment first.png' }).press('ArrowRight')
-            const items = page.locator('[data-hapi-composer-attachment-id]')
-            await expect(items.first()).toHaveAttribute('data-hapi-composer-attachment-id', 'second.png')
+            const items = page.locator('[data-berry-composer-attachment-id]')
+            await expect(items.first()).toHaveAttribute('data-berry-composer-attachment-id', 'second.png')
             const handle = await first.getByRole('button', { name: 'Reorder attachment first.png' }).boundingBox()
             const target = await page.locator(attachment('second.png')).boundingBox()
             await page.mouse.move(handle!.x + 10, handle!.y + 10)
             await page.mouse.down()
             await page.mouse.move(target!.x + 3, target!.y + 30, { steps: 6 })
             await page.mouse.up()
-            await expect(items.first()).toHaveAttribute('data-hapi-composer-attachment-id', 'first.png')
+            await expect(items.first()).toHaveAttribute('data-berry-composer-attachment-id', 'first.png')
             await expect(page.getByRole('dialog')).toBeHidden()
             await page.locator(attachment('notes.txt')).getByRole('button', { name: 'Reorder attachment notes.txt' }).press('Home')
-            await expect(items.first()).toHaveAttribute('data-hapi-composer-attachment-id', 'notes.txt')
+            await expect(items.first()).toHaveAttribute('data-berry-composer-attachment-id', 'notes.txt')
             await first.hover()
             await first.getByRole('button', { name: 'Remove attachment' }).click()
             await expect(first).toHaveCount(0)

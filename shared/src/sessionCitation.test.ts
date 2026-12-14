@@ -30,7 +30,8 @@ describe('extractSessionCitationIds', () => {
     })
 
     it('extracts id from empty-title Copy-reference form', () => {
-        expect(extractSessionCitationIds(`See HAPI session /sessions/${UUID} for context`)).toEqual([
+        expect(extractSessionCitationIds(`See HAPI session /sessions/${UUID} for context`)).toEqual([UUID])
+        expect(extractSessionCitationIds(`See Berry Bot session /sessions/${UUID} for context`)).toEqual([
             UUID,
         ])
     })
@@ -60,7 +61,7 @@ describe('extractSessionCitationIds', () => {
     })
 
     it('accepts BASE_URL-prefixed session paths', () => {
-        expect(extractSessionCitationIds(`(/hapi/sessions/${UUID})`)).toEqual([UUID])
+        expect(extractSessionCitationIds(`(/berry/sessions/${UUID})`)).toEqual([UUID])
     })
 })
 
@@ -146,10 +147,10 @@ describe('peer tool contracts', () => {
         expect(PING_PEER_TOOL_DESCRIPTION).toContain('refused unless wake=true')
         expect(PEER_WAKE_PARAM_DESCRIPTION).toContain('Set true only when the user asked')
         expect(SPAWN_PEER_TOOL_DESCRIPTION).toContain('POST /api/machines/.../spawn')
-        expect(INSPECT_PEER_TOOL_DESCRIPTION).toContain('hapi inspect-peer')
-        expect(PING_PEER_TOOL_DESCRIPTION).toContain('hapi ping-peer')
-        expect(SPAWN_PEER_TOOL_DESCRIPTION).toContain('hapi spawn-peer')
-        expect(LIST_PEERS_TOOL_DESCRIPTION).toContain('hapi ping-peer --list')
+        expect(INSPECT_PEER_TOOL_DESCRIPTION).toContain('berry-bot inspect-peer')
+        expect(PING_PEER_TOOL_DESCRIPTION).toContain('berry-bot ping-peer')
+        expect(SPAWN_PEER_TOOL_DESCRIPTION).toContain('berry-bot spawn-peer')
+        expect(LIST_PEERS_TOOL_DESCRIPTION).toContain('berry-bot ping-peer --list')
     })
 
     it('keeps delivery guidance on the deliveryMode parameter only', () => {
@@ -194,7 +195,7 @@ describe('SPAWN_PEER_TOOL_DESCRIPTION', () => {
         expect(SPAWN_PEER_TOOL_DESCRIPTION.toLowerCase()).toMatch(/machine/)
         expect(SPAWN_PEER_TOOL_DESCRIPTION.toLowerCase()).toMatch(/hostname|uuid/)
         expect(SPAWN_PEER_TOOL_DESCRIPTION.toLowerCase()).not.toMatch(
-            /spawn a new hapi session on this machine and/
+            /spawn a new berry bot session on this machine and/
         )
     })
 })

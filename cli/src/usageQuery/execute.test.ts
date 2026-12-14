@@ -5,7 +5,7 @@ import {
     USAGE_QUERY_MAX_RESPONSE_BYTES,
     UsageQueryTemplateSchema,
     type UsageQueryTemplate
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import {
     executeUsageQueryTemplate,
     getUsageJsonPath,

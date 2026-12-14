@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import type { Session } from '@/types/api'
 import { getSessionTitle } from '@/lib/sessionTitle'
 
-const APP_TITLE = 'HAPI'
+const APP_TITLE = 'Berry Bot'
 
 export function useSessionBrowserTitle(session: Session | null): void {
     const sessionTitle = session ? getSessionTitle(session) : null

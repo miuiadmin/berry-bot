@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
  * A device in another time zone, an NTP step, or a hand-set clock puts the
  * phone hours away from the hub. Every moment on a row was written by the hub,
  * so comparing them with the phone's "now" is comparing two clocks: a job that
- * is being worked on would read as a leaked keepalive zombie (tiann/hapi#1820),
+ * is being worked on would read as a leaked keepalive zombie (upstream #1820),
  * and a dead run as live for as long as the skew lasts.
  */
 class SessionListHubClockTest {

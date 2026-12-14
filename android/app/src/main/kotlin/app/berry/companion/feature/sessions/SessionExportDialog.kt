@@ -109,7 +109,7 @@ fun SessionExportDialog(
                         ?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }
                         ?.forEach { it.delete() }
                     val file = File.createTempFile(
-                        "hapi-export-",
+                        "berry-export-",
                         ".${artifact.format.extension}",
                         directory,
                     ).apply { writeText(artifact.text, Charsets.UTF_8) }

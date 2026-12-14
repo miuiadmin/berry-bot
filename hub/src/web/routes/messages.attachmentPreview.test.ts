@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { MessageContextResponse, MessagesResponse } from '@hapi/protocol/apiTypes'
+import type { MessageContextResponse, MessagesResponse } from '@berry/protocol/apiTypes'
 import type { SyncEngine } from '../../sync/syncEngine'
 import { INLINE_IMAGE_PREVIEW_MAX_BYTES, type InlineImagePreview } from '../../sync/attachmentPreviews'
 import type { WebAppEnv } from '../middleware/auth'

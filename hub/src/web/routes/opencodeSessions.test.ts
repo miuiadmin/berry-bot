@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { OpencodeLocalSessionSummary, OpencodeLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { OpencodeLocalSessionSummary, OpencodeLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import { Store } from '../../store'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
@@ -129,7 +129,7 @@ describe('OpenCode session import', () => {
         })
     })
 
-    it('creates a HAPI session with flavor/opencodeSessionId metadata and appended messages', async () => {
+    it('creates a Berry Bot session with flavor/opencodeSessionId metadata and appended messages', async () => {
         const { store } = setup()
         const selectedMachine = machine('machine-1')
         const transcripts = [
@@ -163,15 +163,15 @@ describe('OpenCode session import', () => {
             machineId: 'machine-1',
             results: [{ action: 'created', appended: 1 }]
         })
-        const hapiSessionId = payload.results[0]!.hapiSessionId!
-        const stored = store.sessions.getSession(hapiSessionId)!
+        const importedSessionId = payload.results[0]!.hapiSessionId!
+        const stored = store.sessions.getSession(importedSessionId)!
         expect(stored.metadata).toMatchObject({
             flavor: 'opencode',
             machineId: 'machine-1',
             opencodeSessionId: 'native-create'
         })
-        expect(store.messages.getAllMessages(hapiSessionId)).toHaveLength(1)
-        expect(store.messages.getAllMessages(hapiSessionId)[0]).toMatchObject({
+        expect(store.messages.getAllMessages(importedSessionId)).toHaveLength(1)
+        expect(store.messages.getAllMessages(importedSessionId)[0]).toMatchObject({
             localId: 'opencode:native-create:msg-1',
             invokedAt: 1_000
         })
@@ -275,7 +275,7 @@ describe('OpenCode session import', () => {
         expect(reordered.error?.code).toBe('transcript_diverged')
     })
 
-    it('fails closed when HAPI continuation happened after an import and native history advanced', async () => {
+    it('fails closed when Berry Bot continuation happened after an import and native history advanced', async () => {
         const { store, engine } = setup()
         const first = await importOpencodeSession({
             store,
@@ -289,7 +289,7 @@ describe('OpenCode session import', () => {
             role: 'user',
             content: { type: 'text', text: 'live follow-up' },
             meta: { sentFrom: 'web' as const }
-        }, 'hapi-live-msg-1', 5_000)
+        }, 'berry-live-msg-1', 5_000)
         expect(continuation.inserted).toBe(true)
 
         const extended = await importOpencodeSession({
@@ -580,7 +580,7 @@ describe('OpenCode session import', () => {
             existingSession: stale
         })
 
-        expect(result).toMatchObject({ error: { code: 'import_failed', message: 'Imported HAPI session disappeared' } })
+        expect(result).toMatchObject({ error: { code: 'import_failed', message: 'Imported Berry Bot session disappeared' } })
         expect(result.hapiSessionId).toBeUndefined()
         expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(0)
     })

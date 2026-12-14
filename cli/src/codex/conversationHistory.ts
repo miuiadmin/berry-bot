@@ -6,11 +6,11 @@ import {
     markUnsupported,
     toConversationHistoryCapabilities,
     type ConversationHistoryCapabilityStates
-} from '@hapi/protocol/conversationHistory'
+} from '@berry/protocol/conversationHistory'
 import type {
     ForkConversationRpcResult,
     RewindConversationRpcResult
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import { logger } from '@/ui/logger'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -121,7 +121,7 @@ export class CodexConversationHistory {
             if (this.states.forkAtMessage === 'unsupported') {
                 throw new Error('Historical fork is not supported')
             }
-            // HAPI historical fork excludes the selected boundary turn. Prefer the
+            // Berry Bot historical fork excludes the selected boundary turn. Prefer the
             // stable inclusive `lastTurnId` of the previous turn over experimental
             // `beforeTurnId`, so native context matches the hydrated transcript.
             const turns = await this.listTurns()
@@ -136,7 +136,7 @@ export class CodexConversationHistory {
                 || (running && !['completed', 'interrupted', 'failed'].includes(selected.status ?? ''))) {
                 throw new Error('Historical fork requires a completed turn')
             }
-            // Excluding a native turn must also exclude its first HAPI user
+            // Excluding a native turn must also exclude its first Berry Bot user
             // message. A steered message inside that turn is not a safe cutoff.
             if (running && (selected.clientIds[0] !== messageLocalId || !selected.hasCompleteItems
                 || selected.userMessageCount !== selected.clientIds.length
@@ -324,7 +324,7 @@ export class CodexConversationHistory {
             return false
         }
 
-        // The child transcript excludes the selected HAPI message. Native Fork
+        // The child transcript excludes the selected Berry Bot message. Native Fork
         // excludes the whole selected native turn, so the selected message must
         // be the first user item in that turn. Also require the retained prefix
         // to be unambiguous; otherwise the child could inherit a different

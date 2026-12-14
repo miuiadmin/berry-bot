@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { SessionMetadataSummary } from '@/types/api'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import { AlertTriangleIcon, BulbIcon, ClipboardIcon, CodeIcon, EyeIcon, FileDiffIcon, GlobeIcon, MessageSquareIcon, PackageIcon, PuzzleIcon, QuestionIcon, RocketIcon, SearchIcon, TerminalIcon, UsersIcon, WrenchIcon } from '@/components/ToolCard/icons'
 import type { ChecklistItem } from '@/components/ToolCard/checklist'
 import { extractTodoChecklist, extractUpdatePlanChecklist } from '@/components/ToolCard/checklist'
@@ -22,7 +22,7 @@ import {
 } from '@/components/ToolCard/codexAgents'
 
 const DEFAULT_ICON_CLASS = 'h-3.5 w-3.5'
-// Tool presentation registry for `hapi/web` (aligned with `hapi-app`).
+// Tool presentation registry for `berry-bot/web` (aligned with `berry-app`).
 
 const COMMANDS_WITH_SUBCOMMAND = new Set(['git', 'bun', 'npm', 'pnpm', 'yarn', 'docker', 'systemctl', 'cargo', 'go'])
 const COMMAND_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
@@ -1024,7 +1024,8 @@ export function getToolPresentation(
     // Exact names resolve to themselves, so other flavors' cards are untouched.
     const canonicalName = resolveToolNameAlias(opts.toolName)
     const goalName = getGoalToolName(canonicalName)
-    const known = knownTools[goalName ?? canonicalName]
+    const key = goalName ?? canonicalName
+    const known = Object.hasOwn(knownTools, key) ? knownTools[key] : undefined
     if (known) {
         const minimal = typeof known.minimal === 'function' ? known.minimal(opts) : (known.minimal ?? false)
         return {

@@ -62,8 +62,8 @@ class PaginationFixtureTest(private val fixtureName: String) {
 
     companion object {
         private val fixturesDir: File by lazy {
-            val path = checkNotNull(System.getProperty("hapi.fixtures.dir")) {
-                "hapi.fixtures.dir system property not set (see core/data/build.gradle.kts)"
+            val path = checkNotNull(System.getProperty("berry.fixtures.dir")) {
+                "berry.fixtures.dir system property not set (see core/data/build.gradle.kts)"
             }
             File(path).also {
                 check(it.isDirectory) { "fixtures dir does not exist: $it" }

@@ -425,7 +425,7 @@ describe('a tail sync that failed', () => {
     it('a cached window whose open failed is retried as that open, keeping its rows until the page lands', async () => {
         vi.useFakeTimers()
         const id = sessionId('retry-cached')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: rows(41, 60),
             hasMore: true,
             oldestPositionAt: 410,

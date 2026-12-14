@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { Hono } from 'hono'
-import { ModelLaunchPlanSchema, dshModelValue } from '@hapi/protocol/modelCatalog'
+import { ModelLaunchPlanSchema, dshModelValue } from '@berry/protocol/modelCatalog'
 import type { WebAppEnv } from '../web/middleware/auth'
 import { createMachinesRoutes } from '../web/routes/machines'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@hapi/protocol/modelCatalog'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import { readModelCatalog } from '../config/modelCatalog'
 import { ModelRelayService } from '../relay/modelRelay'
@@ -48,7 +48,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
     })
 
     function make(workAddress = WORK) {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-catalog-spawn-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-catalog-spawn-'))
         dirs.push(dir)
         const store = new Store(':memory:')
         // What a prompt out to a session's process touches of the hub's sockets: nothing that matters here.
@@ -1020,7 +1020,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
 
             it('control: a dsh row of before on the other machine\'s catalog route, for a model the machine\'s own route does not have: the gateway is put down, the plan pushed, and the call goes through the entry', async () => {
                 const h = make()
-                const on = dshModelValue(`hapi-${(await (async () => { await h.engine.getModelCatalog().collectMachine('m-home'); await h.engine.getModelCatalog().collectMachine('m-work'); return h.sourceAt(WORK) })()).slice(4)}`, 'work-dsh-default')
+                const on = dshModelValue(`berry-${(await (async () => { await h.engine.getModelCatalog().collectMachine('m-home'); await h.engine.getModelCatalog().collectMachine('m-work'); return h.sourceAt(WORK) })()).slice(4)}`, 'work-dsh-default')
                 const { row, workId, relay } = await dshRowOfBefore(h, 'dsh-on-remote-route', 'a0000000-0000-4000-8000-000000000032', on)
                 expect(h.engine.getSession(row.id)?.metadata?.modelSourceId).toBeUndefined()
                 h.clock.now += 13 * 60 * 60_000
@@ -1132,7 +1132,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
             const workId = await h.sourceAt(WORK)
             h.workOffline()
 
-            const refused = await create(h, { agent: 'dsh', model: dshModelValue(`hapi-${workId.slice(4)}`, 'd-shared') })
+            const refused = await create(h, { agent: 'dsh', model: dshModelValue(`berry-${workId.slice(4)}`, 'd-shared') })
             expect(refused.status).toBe(409)
             expect(refused.body).toMatchObject({ code: 'model_unavailable', reasonCode: 'machine-offline' })
             expect(h.spawns()).toHaveLength(0)
@@ -1261,7 +1261,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
             const workId = await h.sourceAt(WORK)
             const row = h.session('dsh-fallback-then-moved', 'dsh')
             ;(h.engine.getSession(row.id) as { active: boolean }).active = true
-            const on = dshModelValue(`hapi-${workId.slice(4)}`, 'work-dsh-default')
+            const on = dshModelValue(`berry-${workId.slice(4)}`, 'work-dsh-default')
             await h.engine.applySessionConfig(row.id, { model: on })
             // Away: reopened on the machine's own dsh default; the row says what runs instead.
             h.workOffline()
@@ -1278,8 +1278,8 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
             const pushed = h.configured.slice(pushes)
             expect(pushed).toHaveLength(1)
             const routes = (pushed[0]!.extra as { launch: ModelLaunchPlan }).launch.dsh?.routes ?? []
-            expect(routes.filter((route) => route.sourceId === newId).map((route) => route.route)).toEqual([`hapi-${workId.slice(4)}`])
-            expect(routes.some((route) => route.route === `hapi-${newId.slice(4)}`)).toBe(false)
+            expect(routes.filter((route) => route.sourceId === newId).map((route) => route.route)).toEqual([`berry-${workId.slice(4)}`])
+            expect(routes.some((route) => route.route === `berry-${newId.slice(4)}`)).toBe(false)
             // A launch mounts routes; it does not say which model dsh runs on. The process still runs the default, so the note stands.
             expect(fallbackNote(h.engine, row.id)).toMatchObject({ from: on })
             expect(staleNote(h, row.id)).toBeUndefined()
@@ -1287,7 +1287,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
             // The reopen brings the session back to its model, by the name its route keeps.
             expect((await reopen(h.engine, row.id)).type).toBe('success')
             expect(lastSpawn(h.spawns()).model).toBe(on)
-            expect(lastSpawn(h.spawns()).launch?.dsh?.routes.map((route) => [route.route, route.sourceId])).toEqual([[`hapi-${workId.slice(4)}`, newId]])
+            expect(lastSpawn(h.spawns()).launch?.dsh?.routes.map((route) => [route.route, route.sourceId])).toEqual([[`berry-${workId.slice(4)}`, newId]])
             expect(fallbackNote(h.engine, row.id)).toBeUndefined()
         })
 
@@ -1514,7 +1514,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
         await engine.getModelCatalog().collectMachine('m-home')
         await engine.getModelCatalog().collectMachine('m-work')
         const workId = await sourceAt(WORK)
-        // `hapi resume` in a terminal starts a process without a plan; it says it cannot relay, and how it was started.
+        // `berry-bot resume` in a terminal starts a process without a plan; it says it cannot relay, and how it was started.
         const local = session('resumed-in-a-terminal', 'claude', { startedBy: 'terminal' }, { modelRelay: false })
         ;(engine.getSession(local.id) as { active: boolean }).active = true
 

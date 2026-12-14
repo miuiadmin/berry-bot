@@ -80,7 +80,7 @@ class LocalSessionImportApiTest {
               "success": false,
               "machineId": "m1",
               "results": [
-                {"claudeSessionId": "cl-1", "berrySessionId": "h-cl", "action": "created", "appended": 5},
+                {"claudeSessionId": "cl-1", "hapiSessionId": "h-cl", "action": "created", "appended": 5},
                 {"cursorSessionId": "cu-1", "berrySessionId": "h-cu", "action": "created"},
                 {"opencodeSessionId": "oc-1", "sessionId": "oc-1", "error": {"code": "transcript_diverged", "message": "branch"}},
                 {"dshSessionId": "ds-1", "error": {"code": "transcript_too_large", "message": "25 MB"}}

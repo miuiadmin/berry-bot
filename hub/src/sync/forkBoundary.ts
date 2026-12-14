@@ -1,9 +1,9 @@
 /**
- * Fork and rewind boundary resolution for HAPI transcripts — the single home
+ * Fork and rewind boundary resolution for Berry Bot transcripts — the single home
  * for the cut rules shared by fork execution, fork/rewind preview, and
  * boundary token validation.
  *
- * `selectForkTranscriptPrefix` selects the HAPI transcript prefix to hydrate
+ * `selectForkTranscriptPrefix` selects the Berry Bot transcript prefix to hydrate
  * into a forked child session. Historical fork excludes the boundary message
  * and everything after it. Current fork copies the full source transcript.
  * Pending scheduled/queued rows (`invokedAt == null`) are never copied — they
@@ -118,7 +118,7 @@ export function resolveRewindBoundary<T extends BoundaryRow>(
 }
 
 /**
- * Select the HAPI transcript prefix to hydrate into a forked child session
+ * Select the Berry Bot transcript prefix to hydrate into a forked child session
  * (current fork: full invoked transcript; historical fork: rows before the
  * boundary message). Thin wrapper over `resolveForkBoundary`.
  */

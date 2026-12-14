@@ -3,7 +3,7 @@ import { type Database, type SQLQueryBindings } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SESSION_TASK_RUN_PREVIEW_LENGTH } from '@hapi/protocol'
+import { SESSION_TASK_RUN_PREVIEW_LENGTH } from '@berry/protocol'
 import { Store } from './index'
 import {
     RUNNABLE_DUE_SQL,
@@ -86,9 +86,9 @@ describe('session task store', () => {
     })
 
     it('persists items and survives reopening the database', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-tasks-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-session-tasks-'))
         tempDirs.push(dir)
-        const path = join(dir, 'hapi.db')
+        const path = join(dir, 'berry.db')
         const first = new Store(path)
         const sessionId = makeSession(first, 'queued')
         const created = first.sessionTasks.create({

@@ -1,4 +1,5 @@
-const DB_NAME = 'hapi-composer-drafts'
+import { COMPOSER_DRAFTS_DB_NAME } from '@/lib/storageKeys'
+const DB_NAME = COMPOSER_DRAFTS_DB_NAME
 const DB_VERSION = 1
 const STORE = 'attachments'
 const MAX_DRAFTS = 50

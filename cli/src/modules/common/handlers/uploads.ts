@@ -10,16 +10,16 @@ import type {
     UploadChunkResponse,
     UploadErrorCode,
     UploadFileResponse
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import {
     DEFAULT_UPLOAD_CHUNK_BYTES,
     resolveMaxUploadBytes,
     UPLOAD_CHUNK_MAX_BYTES
-} from '@hapi/protocol/apiTypes'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol/apiTypes'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { getErrorMessage, rpcError } from '../rpcResponses'
-import { getHapiBlobsDir } from '@/constants/uploadPaths'
+import { getBerryBlobsDir } from '@/constants/uploadPaths'
 import { MAX_UPLOAD_BYTES } from '../attachmentLimits'
 
 interface UploadFileRequest {
@@ -183,7 +183,7 @@ async function getOrCreateUploadDir(sessionId?: string): Promise<string> {
     const safeKey = fitFilenameToBytes(sanitizeFilename(sessionKey), 120)
     const creation = (async () => {
         try {
-            const blobsDir = getHapiBlobsDir()
+            const blobsDir = getBerryBlobsDir()
             await mkdir(blobsDir, { recursive: true })
             const dir = await mkdtemp(join(blobsDir, `${safeKey}-`))
             if (uploadDirCleanupRequested.has(sessionKey)) {
@@ -288,7 +288,7 @@ export function isPathWithinUploadDir(path: string, sessionId?: string): boolean
     }
 
     const safeKey = fitFilenameToBytes(sanitizeFilename(sessionKey), 120)
-    const resolvedPrefix = resolve(getHapiBlobsDir(), `${safeKey}-`)
+    const resolvedPrefix = resolve(getBerryBlobsDir(), `${safeKey}-`)
     return resolvedPath.startsWith(resolvedPrefix)
 }
 
@@ -398,7 +398,7 @@ export function registerUploadHandlers(
             return rpcUploadError('Valid file size is required', 'upload_invalid_chunk')
         }
 
-        const maxUploadBytes = resolveMaxUploadBytes(process.env.HAPI_MAX_UPLOAD_BYTES)
+        const maxUploadBytes = resolveMaxUploadBytes(process.env.BERRY_MAX_UPLOAD_BYTES)
         if (data.size > maxUploadBytes) {
             return rpcUploadError(
                 `File too large (max ${Math.floor(maxUploadBytes / (1024 * 1024))}MB)`,

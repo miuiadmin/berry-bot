@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@hapi/protocol/rpcMethods'
+import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@berry/protocol/rpcMethods'
 import type { AgentState } from '@/api/types'
 import {
     BasePermissionHandler,
@@ -15,7 +15,7 @@ describe('resolveToolAutoApprovalDecision skill_lookup', () => {
         'hapi_skill_lookup',
         'happy__skill_lookup',
         'mcp__hapi__skill_lookup'
-    ])('auto-approves the exact read-only HAPI tool name %s', (toolName) => {
+    ])('auto-approves the exact read-only Berry Bot tool name %s', (toolName) => {
         expect(resolveToolAutoApprovalDecision(
             'default',
             toolName,
@@ -139,14 +139,14 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
         'hapi__link_pr',
         'mcp__hapi__link_pr',
         'mcp__happy__link_pr'
-    ])('auto-approves verified HAPI link_pr tool %s only with trusted provenance', (toolName) => {
+    ])('auto-approves verified Berry Bot link_pr tool %s only with trusted provenance', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBeNull()
         expect(resolveToolAutoApprovalDecision(
             'default',
             toolName,
             'call-1',
             undefined,
-            { trustedHapiMcp: true }
+            { trustedBerryMcp: true }
         )).toBe('approved')
     })
 
@@ -156,7 +156,7 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
             'link_pr',
             'call-1',
             undefined,
-            { trustedHapiMcp: false }
+            { trustedBerryMcp: false }
         )).toBeNull()
     })
 
@@ -166,24 +166,24 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
             'link_pr',
             'call-1',
             undefined,
-            { trustedHapiMcp: false }
+            { trustedBerryMcp: false }
         )).toBeNull()
     })
 
-    it('keeps trusted HAPI link_pr pending in read-only mode', () => {
+    it('keeps trusted Berry Bot link_pr pending in read-only mode', () => {
         expect(resolveToolAutoApprovalDecision(
             'read-only',
             'link_pr',
             'call-1',
             undefined,
-            { trustedHapiMcp: true }
+            { trustedBerryMcp: true }
         )).toBeNull()
         expect(resolveToolAutoApprovalDecision(
             'read-only',
             'mcp__hapi__link_pr',
             'call-1',
             undefined,
-            { trustedHapiMcp: true }
+            { trustedBerryMcp: true }
         )).toBeNull()
     })
 

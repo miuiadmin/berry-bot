@@ -79,7 +79,7 @@ it('reattaches after rename-over even when the old inode is held and the watcher
     const { tmpdir } = await import('node:os');
     vi.useFakeTimers();
     vi.mocked(statSync).mockImplementation(fs.statSync);
-    const dir = fs.mkdtempSync(tmpdir() + '/hapi-watch-');
+    const dir = fs.mkdtempSync(tmpdir() + '/berry-bot-watch-');
     const path = dir + '/wire';
     fs.writeFileSync(path, 'old');
     const fd = fs.openSync(path, 'r');

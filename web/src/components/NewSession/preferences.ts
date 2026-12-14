@@ -5,11 +5,11 @@ import {
     usesSharedPermissionModeState,
     type AgentFlavor,
     type PermissionMode
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import {
     resolvePermissionModeForFlavor,
     type ResolvedPeerSpawnDefaults
-} from '@hapi/protocol/peerSpawnDefaults'
+} from '@berry/protocol/peerSpawnDefaults'
 import {
     CLAUDE_EFFORT_OPTIONS,
     CODEX_REASONING_EFFORT_OPTIONS,
@@ -24,9 +24,9 @@ import { isYoloStylePermissionMode } from '@/lib/permissionModes'
 // Lives in the lib so the chat can warn about it too, without importing the New Session form.
 export { isYoloStylePermissionMode }
 
-const AGENT_STORAGE_KEY = 'hapi:newSession:agent'
-const YOLO_STORAGE_KEY = 'hapi:newSession:yolo'
-const LAUNCH_SETTINGS_STORAGE_PREFIX = 'hapi:newSession:launchSettings:v1'
+const AGENT_STORAGE_KEY = 'berry:newSession:agent'
+const YOLO_STORAGE_KEY = 'berry:newSession:yolo'
+const LAUNCH_SETTINGS_STORAGE_PREFIX = 'berry:newSession:launchSettings:v1'
 
 export type PreferredLaunchSettings = {
     model: string
@@ -217,7 +217,7 @@ export function resolvePreferredLaunchSettings(
     const usesSharedPermissionMode = usesSharedPermissionModeState(agent)
     const availablePermissionModes = getPermissionModesForFlavor(agent)
     const preferredPermissionMode = preferred?.permissionMode
-    // Migrate a saved HAPI YOLO toggle into the native select (true → yolo-equivalent,
+    // Migrate a saved Berry Bot YOLO toggle into the native select (true → yolo-equivalent,
     // false → Default). Absent key leaves hub/stock defaults in place.
     const migrationMode = getYoloToggleMigrationMode(agent)
     const migratedYoloMode = preferredPermissionMode === undefined

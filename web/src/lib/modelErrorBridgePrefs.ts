@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'hapi-auto-bridge-transient-model-errors';
+const STORAGE_KEY = 'berry-auto-bridge-transient-model-errors';
 
 export function readAutoBridgeTransientModelErrors(): boolean {
     try {

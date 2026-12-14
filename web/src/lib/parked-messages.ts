@@ -1,4 +1,4 @@
-import { isSessionTaskMessageLocalId } from '@hapi/protocol'
+import { isSessionTaskMessageLocalId } from '@berry/protocol'
 import { useCallback, useSyncExternalStore } from 'react'
 import type { DecryptedMessage } from '@/types/api'
 import { waitingRowKey } from '@/lib/pending-messages'

@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { getHapiBaseUrl, installHapiAuth, readCliAccessToken } from './helpers/hapi-live'
+import { berryEnv, getBerryBaseUrl, installBerryAuth, readCliAccessToken } from './helpers/berry-live'
 
-test.skip(process.env.HAPI_LIVE !== '1' || !process.env.HAPI_TASK_RUNTIME, 'Requires an isolated task Hub with filter acceptance seed data')
+test.skip(berryEnv('LIVE') !== '1' || !berryEnv('TASK_RUNTIME'), 'Requires an isolated task Hub with filter acceptance seed data')
 test('filters real Hub sessions by scratchlist using authenticated batch API', async ({ page, request }) => {
-    const base = getHapiBaseUrl()
+    const base = getBerryBaseUrl()
     const token = readCliAccessToken()
     await page.setViewportSize({ width: 393, height: 844 })
-    await installHapiAuth(page, base, token)
+    await installBerryAuth(page, base, token)
     await page.addInitScript(() => {
         localStorage.setItem('hapi-lang', 'zh-CN')
         localStorage.setItem('hapi-session-list-status', 'archived')
@@ -22,7 +22,7 @@ test('filters real Hub sessions by scratchlist using authenticated batch API', a
     expect((await response).status()).toBe(200)
     await expect(page.getByRole('button', { name: /筛选验证：包含草稿/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /筛选验证：没有草稿/ })).toHaveCount(0)
-    const directory = join(process.env.HAPI_TASK_RUNTIME!, 'screenshots')
+    const directory = join(berryEnv('TASK_RUNTIME')!, 'screenshots')
     await mkdir(directory, { recursive: true })
     await page.screenshot({ path: join(directory, 'live-mobile-scratchlist-filter.png') })
     await page.keyboard.press('Escape')

@@ -11,8 +11,8 @@ function makeSession() {
     const session = new OpencodeSession({
         api: {} as never,
         client: { keepAlive: vi.fn(), emitMessagesConsumed: vi.fn() } as never,
-        path: '/tmp/hapi-opencode-dequeue-test',
-        logPath: '/tmp/hapi-opencode-dequeue-test.log',
+        path: '/tmp/berry-bot-opencode-dequeue-test',
+        logPath: '/tmp/berry-bot-opencode-dequeue-test.log',
         sessionId: 'dequeue-release-test',
         messageQueue: new MessageQueue2<OpencodeMode>((mode) => JSON.stringify(mode)),
         onModeChange: vi.fn(),

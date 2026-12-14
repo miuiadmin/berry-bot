@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import type { SessionReadState, SessionReadStateRequest } from '@hapi/protocol'
+import type { SessionReadState, SessionReadStateRequest } from '@berry/protocol'
 import { prepareCached } from './statementCache'
 
 type ReadRow = { content_revision: number; read_revision: number; read_state_version: number; manual_unread: number }

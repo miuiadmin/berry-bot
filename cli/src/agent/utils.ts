@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 import type { PermissionRequest } from './types';
 
 export function deriveToolInput(request: PermissionRequest): unknown {

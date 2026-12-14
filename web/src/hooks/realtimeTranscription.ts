@@ -1,4 +1,4 @@
-import { DEEPGRAM_TRANSCRIPTION_MODEL } from '@hapi/protocol/voice'
+import { DEEPGRAM_TRANSCRIPTION_MODEL } from '@berry/protocol/voice'
 import {
     getBrowserLocalSpeechSupport,
     type LocalSpeechRecognition,

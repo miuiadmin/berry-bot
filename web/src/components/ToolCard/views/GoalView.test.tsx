@@ -31,7 +31,7 @@ function renderGoal(result: unknown, state: ToolCallBlock['tool']['state'] = 'co
 }
 
 describe('goal cards in ToolCard', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it.each(['create_goal', 'get_goal', 'update_goal', 'functions.create_goal', 'functions.get_goal', 'functions.update_goal'])('shows the snapshot once for %s', (name) => {
         renderGoal(JSON.stringify({ goal }), 'completed', name)
@@ -68,7 +68,7 @@ describe('goal cards in ToolCard', () => {
         ['en', 'Requested status', 'Complete'],
         ['zh-CN', '请求的状态', '已完成']
     ])('labels status-only pending requests in %s without a successful state badge', (locale, label, status) => {
-        localStorage.setItem('hapi-lang', locale)
+        localStorage.setItem('berry-lang', locale)
         const { container } = renderGoal(undefined, 'pending', 'update_goal', { status: 'complete' })
         expect(screen.getByText(label)).toBeInTheDocument()
         expect(screen.getByText(status)).toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('goal cards in ToolCard', () => {
         ['en', 0.5, '0.5s'], ['zh-CN', 0.5, '0.5s'],
         ['en', 76, '1m 16s'], ['zh-CN', 76, '1m 16s']
     ])('uses the common duration format for %s at %s seconds', (locale, seconds, duration) => {
-        localStorage.setItem('hapi-lang', locale)
+        localStorage.setItem('berry-lang', locale)
         const { container } = renderGoal({ goal: { ...goal, timeUsedSeconds: seconds } })
         expect(within(container.querySelector('[data-goal-status]') as HTMLElement).getByText(duration)).toBeInTheDocument()
     })

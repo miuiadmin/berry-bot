@@ -67,7 +67,7 @@ class ModelCatalogBrokenWordsTest {
         mount("migration-failed")
         compose.onNodeWithText("The model list is broken").assertExists()
         compose.onNodeWithText(
-            "The hub could not clear the keys an older version of hapi kept in the list, though it tried twice. " +
+            "The hub could not clear the keys an older version of Berry Bot kept in the list, though it tried twice. " +
                 "Until it is repaired by hand, it is not read, not changed and not used; the hub's log says which step failed.",
         ).assertExists()
     }

@@ -19,12 +19,12 @@
     <string name="settings_models_chip_reason_unreachable">нет связи</string>
     <string name="settings_models_chip_reason_no_key">нет ключа</string>
     <string name="settings_models_chip_reason_machine_offline">машина офлайн</string>
-    <string name="settings_models_chip_reason_machine_old_runner">hapi нужно обновить</string>
+    <string name="settings_models_chip_reason_machine_old_runner">Berry Bot нужно обновить</string>
     <string name="settings_models_chip_reason_unavailable">недоступно</string>
     <string name="settings_models_chip_not_checked">ещё не проверяли</string>
     <string name="settings_models_chip_unsupported">недоступно</string>
     <string name="settings_models_chip_own_setup">свои настройки</string>
-    <string name="settings_models_chip_old_runner">hapi нужно обновить</string>
+    <string name="settings_models_chip_old_runner">Berry Bot нужно обновить</string>
     <string name="settings_models_chip_offline">офлайн</string>
 
     <string name="settings_models_fold_collapse">Свернуть этот шлюз</string>

@@ -4,12 +4,12 @@
  * when a prompt is due; the result always names the next run so the agent can
  * check the schedule it just made. A one-shot (`at`) is a task with a single
  * run — it is listed, paused and deleted like any other task. Shell twin:
- * `hapi task`.
+ * `berry-bot task`.
  */
 
 import { z } from 'zod'
 import type { AxiosInstance } from 'axios'
-import { SESSION_TASK_MAX_ITEMS, SESSION_TASK_MAX_RUNS, SESSION_TASK_MAX_TEXT_LENGTH } from '@hapi/protocol'
+import { SESSION_TASK_MAX_ITEMS, SESSION_TASK_MAX_RUNS, SESSION_TASK_MAX_TEXT_LENGTH } from '@berry/protocol'
 import { addTask, buildTaskSpec, deleteTask, formatTaskCreated, formatTaskLine, listTasks, resolveTaskId, updateTask } from './tasks'
 import { BotClientError, botErrorMessage, createBotAuthSource } from './botClient'
 import type { BotToolContext } from './botItemMcp'

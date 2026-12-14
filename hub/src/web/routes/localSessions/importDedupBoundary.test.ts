@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import { RpcRegistry } from '../../../socket/rpcRegistry'
 import { Store } from '../../../store'
 import { SyncEngine, type Machine } from '../../../sync/syncEngine'
@@ -7,7 +7,7 @@ import { importLocalTranscript } from './importLocalTranscript'
 import { CLAUDE_LOCAL_SESSION_SOURCE, CODEX_LOCAL_SESSION_SOURCE } from './sources'
 
 /**
- * An explicit import only reuses a HAPI session recorded on the machine it
+ * An explicit import only reuses a Berry Bot session recorded on the machine it
  * read the transcript from. The agent-id dedup that runs on keepalives and
  * resumes must keep the same machine boundary: it must not merge the
  * imported row into another machine's session, or the other way round.

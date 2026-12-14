@@ -51,7 +51,7 @@ export function buildConversationOutline(blocks: readonly ChatBlock[]): Conversa
 }
 
 export function getConversationMessageAnchorId(messageId: string): string {
-    return `hapi-message-${messageId}`
+    return `berry-message-${messageId}`
 }
 
 /**
@@ -99,7 +99,7 @@ export function findConversationMessageTextRange(anchor: HTMLElement, query: str
 
 /**
  * Resolve an anchor for either a rendered assistant-ui message id or a raw
- * HAPI message id. Assistant blocks append their source id after the block
+ * Berry Bot message id. Assistant blocks append their source id after the block
  * kind (for example, `agent-text:<message-id>:0`), so a raw search result
  * does not always have the exact DOM id returned by getConversationMessageAnchorId.
  */
@@ -112,23 +112,23 @@ function getConversationMessageCandidates(messageId: string): HTMLElement[] {
         candidates.push(element)
     }
 
-    for (const element of document.querySelectorAll<HTMLElement>('[data-hapi-source-message-id]')) {
-        if (element.getAttribute('data-hapi-source-message-id') === messageId) add(element)
+    for (const element of document.querySelectorAll<HTMLElement>('[data-berry-source-message-id]')) {
+        if (element.getAttribute('data-berry-source-message-id') === messageId) add(element)
     }
 
     // Per-part ids before the group-wide marker below: a block that kept both
     // its live and terminal rows only exposes the first as
-    // data-hapi-source-message-id, and falling through to the group marker
+    // data-berry-source-message-id, and falling through to the group marker
     // would match the first occurrence anywhere in the joined reply.
-    for (const element of document.querySelectorAll<HTMLElement>('[data-hapi-source-part-message-ids]')) {
-        const partIds = element.getAttribute('data-hapi-source-part-message-ids')?.split(/\s+/) ?? []
+    for (const element of document.querySelectorAll<HTMLElement>('[data-berry-source-part-message-ids]')) {
+        const partIds = element.getAttribute('data-berry-source-part-message-ids')?.split(/\s+/) ?? []
         if (partIds.includes(messageId)) add(element)
     }
 
     add(document.getElementById(getConversationMessageAnchorId(messageId)))
 
-    for (const element of document.querySelectorAll<HTMLElement>('[data-hapi-source-message-ids]')) {
-        const sourceIds = element.getAttribute('data-hapi-source-message-ids')?.split(/\s+/) ?? []
+    for (const element of document.querySelectorAll<HTMLElement>('[data-berry-source-message-ids]')) {
+        const sourceIds = element.getAttribute('data-berry-source-message-ids')?.split(/\s+/) ?? []
         if (sourceIds.includes(messageId)) add(element)
     }
 
@@ -136,7 +136,7 @@ function getConversationMessageCandidates(messageId: string): HTMLElement[] {
     for (const element of document.querySelectorAll<HTMLElement>('[id]')) {
         const candidate = element.id
         if (
-            candidate.startsWith('hapi-message-')
+            candidate.startsWith('berry-message-')
             && (
                 candidate.endsWith(sourceMarker)
                 || candidate.includes(`${sourceMarker}:`)

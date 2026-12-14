@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol'
+import { RPC_METHODS } from '@berry/protocol'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 
 const berryPromptMocks = vi.hoisted(() => ({
@@ -69,7 +69,7 @@ vi.mock('@/agent/sessionConfigRpc', () => ({
 }))
 vi.mock('@/ui/logger', () => ({
     logger: {
-        getLogPath: vi.fn(() => '/tmp/berry-test/hapi.log'),
+        getLogPath: vi.fn(() => '/tmp/berry-test/berry-bot.log'),
         debug: vi.fn()
     }
 }))
@@ -109,7 +109,7 @@ describe('runBerry', () => {
             api: {},
             session: harness.session,
             sessionInfo: {
-                id: 'hapi-session-berry',
+                id: 'berry-bot-session-berry',
                 metadata: { berrySessionId: 'berry-session-1' }
             }
         })
@@ -117,7 +117,7 @@ describe('runBerry', () => {
 
     it('registers the local handoff RPC for an active Berry resume', async () => {
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             resumeSessionId: 'berry-session-1',
             startedBy: 'terminal',
             startingMode: 'remote',
@@ -132,7 +132,7 @@ describe('runBerry', () => {
 
     it('registers the session config RPC with nullable models and ignored efforts', async () => {
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -147,7 +147,7 @@ describe('runBerry', () => {
 
     it('hands the stored berrySessionId to the launcher when no explicit resume id is given', async () => {
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -160,7 +160,7 @@ describe('runBerry', () => {
 
     it('seeds the spawn permission mode into the session state', async () => {
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             startedBy: 'terminal',
             startingMode: 'remote',
             permissionMode: 'yolo',
@@ -181,7 +181,7 @@ describe('runBerry', () => {
         const pushSpy = vi.spyOn(MessageQueue2.prototype, 'push').mockImplementation(() => {})
         try {
             await runBerry({
-                existingSessionId: 'hapi-session-berry',
+                existingSessionId: 'berry-bot-session-berry',
                 startedBy: 'terminal',
                 workingDirectory: '/tmp/project'
             })
@@ -214,7 +214,7 @@ describe('runBerry', () => {
         const pushSpy = vi.spyOn(MessageQueue2.prototype, 'push').mockImplementation(() => {})
         try {
             await runBerry({
-                existingSessionId: 'hapi-session-berry',
+                existingSessionId: 'berry-bot-session-berry',
                 startedBy: 'terminal',
                 workingDirectory: '/tmp/project'
             })
@@ -239,7 +239,7 @@ describe('runBerry', () => {
         // off the hub row within seconds of spawn and breaking later resume.
         // The three-state preference must survive: undefined stays unset.
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project',
             model: 'newapi/glm-5.3'
@@ -276,7 +276,7 @@ describe('runBerry', () => {
         // The gate must not swallow real values: a picker "Default" (null
         // preference) is an actual change and still reaches the session.
         await runBerry({
-            existingSessionId: 'hapi-session-berry',
+            existingSessionId: 'berry-bot-session-berry',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project',
             model: 'newapi/glm-5.3'

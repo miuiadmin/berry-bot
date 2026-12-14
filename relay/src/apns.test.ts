@@ -26,7 +26,7 @@ const DEVICE_TOKEN = 'ab12cd34'.repeat(8)
 describe('buildApnsPayload', () => {
     test('produces the exact wire body from the contract', () => {
         expect(buildApnsPayload('BASE64BYTES')).toBe(
-            '{"aps":{"mutable-content":1,"alert":{"title":"HAPI","body":"New activity"},'
+            '{"aps":{"mutable-content":1,"alert":{"title":"Berry Bot","body":"New activity"},'
             + '"sound":"default"},"hapi":{"v":1,"e":"BASE64BYTES"}}'
         )
     })

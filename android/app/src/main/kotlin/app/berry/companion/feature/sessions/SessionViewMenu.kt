@@ -38,7 +38,7 @@ import app.berry.companion.ui.components.BerryMenuDetailItem
 import app.berry.companion.ui.components.BerryMenuHeading
 import app.berry.companion.ui.components.BerryMenuItem
 import app.berry.companion.ui.components.BerryMenuSeparator
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.wire.SessionListSort
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -305,7 +305,7 @@ private fun MachineRow(label: String, count: Int, health: MachineHealthUi.Presen
                 Text(
                     text = "($count)",
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     modifier = Modifier.alignByBaseline(),
                 )

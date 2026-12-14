@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
-import { BotItemEventSchema, BotItemSchema, type BotItem } from '@hapi/protocol'
+import { BotItemEventSchema, BotItemSchema, type BotItem } from '@berry/protocol'
 import {
     askItem,
     commentItem,

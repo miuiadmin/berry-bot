@@ -45,7 +45,7 @@ describe('CLI argv normalization', () => {
     })
 
     it('handles Bun virtual entrypoints and compiled process argv', () => {
-        const main = '/$bunfs/root/hapi'
+        const main = '/$bunfs/root/berry-bot'
         vi.stubGlobal('Bun', { main })
         expect(normalizeCliArgs(['bun', main, 'codex', '--', '--help']))
             .toEqual(['codex', '--', '--help'])
@@ -106,7 +106,7 @@ describe('CLI argv normalization', () => {
         ])
     })
 
-    it('still treats bun entrypoint -- as runtime handoff when no HAPI command precedes it', () => {
+    it('still treats bun entrypoint -- as runtime handoff when no Berry Bot command precedes it', () => {
         expect(normalizeCliArgs([
             'bun',
             entrypoint,
@@ -116,17 +116,17 @@ describe('CLI argv normalization', () => {
         ])).toEqual(['auth', 'login'])
     })
 
-    it('does not re-insert -- for hapi -- auth login', () => {
-        const hapiBin = process.execPath
+    it('does not re-insert -- for berry-bot -- auth login', () => {
+        const berryBin = process.execPath
         expect(normalizeCliArgs([
-            hapiBin,
+            berryBin,
             '--',
             'auth',
             'login'
         ])).toEqual(['auth', 'login'])
     })
 
-    it('preserves later -- for hapi codex -- --model o3 (command-owned separator)', () => {
+    it('preserves later -- for berry-bot codex -- --model o3 (command-owned separator)', () => {
         expect(normalizeCliArgs([
             exec,
             'codex',

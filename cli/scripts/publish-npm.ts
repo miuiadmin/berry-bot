@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import spawn from 'cross-spawn';
 
 const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'];
-const mainPackage = '@twsxtd/hapi';
+const mainPackage = '@berry/cli';
 const registry = 'https://registry.npmjs.org/';
 const defaultWaitMs = 30 * 60 * 1000;
 const pollIntervalMs = 15_000;
@@ -52,7 +52,7 @@ function lookupVersion(name: string, version: string, timeoutMs = lookupTimeoutM
     const spec = `${name}@${version}`;
     const result = spawn.sync('npm', [
         'view', spec, 'version', '--json', '--prefer-online',
-        `--registry=${registry}`, `--@twsxtd:registry=${registry}`,
+        `--registry=${registry}`, `--@berry:registry=${registry}`,
         '--fetch-retries=0', `--fetch-timeout=${Math.min(timeoutMs, 10_000)}`,
     ], {
         encoding: 'utf-8',

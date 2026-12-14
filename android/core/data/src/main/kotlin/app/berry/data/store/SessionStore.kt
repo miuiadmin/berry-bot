@@ -131,7 +131,7 @@ interface SessionListStore {
     /**
      * `DELETE /sessions/:id`, optimistic removal; 409 while active (restore +
      * rethrow). With [clearAttachedJobs] the attached job records the hub calls
-     * leftovers are cleared first (tiann/hapi#1404): `GET /sessions/:id/jobs`
+     * leftovers are cleared first (upstream #1404): `GET /sessions/:id/jobs`
      * says `primaryState = stale`, so every `running` row it lists stopped
      * reporting, and each erase names the generation the client saw
      * (`?expectedRunId=`). The verdict is the hub's, never this client's
@@ -732,7 +732,7 @@ class SessionStore(
 
     /**
      * List the session's attached jobs and delete the records the hub said are
-     * leftovers (web `clearStaleAttachedJobs`; tiann/hapi#1404, 2026-12-11
+     * leftovers (web `clearStaleAttachedJobs`; upstream #1404, 2026-12-11
      * audit).
      *
      * The judgement is the hub's `primaryState`, not this client's arithmetic

@@ -1,5 +1,5 @@
-import { Flavors } from '@hapi/protocol/modes';
-import type { PermissionModeOf } from '@hapi/protocol/types';
+import { Flavors } from '@berry/protocol/modes';
+import type { PermissionModeOf } from '@berry/protocol/types';
 import type { ReasoningEffort } from '../appServerTypes';
 import type { CodexPersonality, EnhancedMode } from '../loop';
 import type { SlashCommand } from '@/modules/common/slashCommands';
@@ -328,7 +328,7 @@ export function resolveCodexSlashCommand(
     if (UNSUPPORTED_CODEX_BUILTIN_COMMANDS.has(command)) {
         return {
             kind: 'handled',
-            message: `/${command} is a Codex CLI command that is not supported in HAPI sessions yet.`
+            message: `/${command} is a Codex CLI command that is not supported in Berry Bot sessions yet.`
         };
     }
 

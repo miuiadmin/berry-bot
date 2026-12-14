@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { DshModelEntry } from '@hapi/protocol/agentModelConfig'
+import type { DshModelEntry } from '@berry/protocol/agentModelConfig'
 import {
     DSH_DEFAULT_PROTOCOL,
     DshProtocolSchema,
@@ -22,7 +22,7 @@ import {
     type ModelCatalogGroupView,
     type ModelCatalogSource,
     dshRouteAddress,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { getSettingsFile, readSettingsOrThrow, readSettingsOrThrowCached, updateSettings, type Settings } from './settings'
 
 /**

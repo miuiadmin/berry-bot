@@ -100,7 +100,7 @@ The failing test was a **cursor regression** in the history pager. 翻页时游�
 
 - 构造游标时总是成对携带 `at` 与 `seq`
 - Added a regression test for the **empty window** case
-  - nested item with a [link](https://hapi.run)
+  - nested item with a [link](https://github.com/miuiadmin/berry-bot)
 
 ```kotlin
 val cursor = MessagePosition(at = row.createdAt, seq = row.seq)

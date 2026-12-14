@@ -1,8 +1,8 @@
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentBackend, FormElicitationRequest, FormElicitationResponse, PermissionRequest, PermissionResponse } from '@/agent/types';
 import { randomUUID } from 'node:crypto';
-import { isObject } from '@hapi/protocol';
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import { isObject } from '@berry/protocol';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 import { deriveToolInput, deriveToolName } from '@/agent/utils';
 import { logger } from '@/ui/logger';
 import { settleRequestsOfPreviousAgentProcess } from '@/modules/common/permission/settleStaleRequests';

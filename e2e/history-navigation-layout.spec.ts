@@ -54,15 +54,15 @@ for (const device of [
             expect(after.rootScrollHeight).toBeLessThanOrEqual(after.rootHeight + 1)
             expect(after.headerTop).toBeCloseTo(before.headerTop, 0)
             expect(after.composerBottom).toBeCloseTo(after.viewportHeight, 0)
-            await expect(page.locator('[id="hapi-message-user-text:m-1010"]')).toBeInViewport()
+            await expect(page.locator('[id="berry-message-user-text:m-1010"]')).toBeInViewport()
             // History pagination adds more image previews; no outer overflow.
             await page.evaluate(() => window.__probe.loadMore())
-            await expect(page.locator('[id="hapi-message-user-text:m-801"]')).toBeAttached()
+            await expect(page.locator('[id="berry-message-user-text:m-801"]')).toBeAttached()
             await expect.poll(async () => (await geometry(page)).rootScrollHeight).toBeLessThanOrEqual(after.rootHeight + 1)
             await page.getByRole('button', { name: 'Open history', exact: true }).click()
             await page.getByRole('searchbox', { name: 'Search outline items' }).fill('Fixture message 810')
             await page.getByRole('button', { name: /Fixture message 810/ }).click()
-            await expect(page.locator('[id="hapi-message-user-text:m-810"]')).toBeInViewport()
+            await expect(page.locator('[id="berry-message-user-text:m-810"]')).toBeInViewport()
             expect((await geometry(page)).rootTop).toBe(0)
             // Exercise tail synchronization after older-history assertions so
             // its latest-page refresh cannot replace their message window.

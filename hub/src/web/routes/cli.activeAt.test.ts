@@ -33,20 +33,20 @@ function nullOutActiveAt(store: Store, sessionId: string): void {
 }
 
 let homeDir = ''
-let previousHapiHome: string | undefined
+let previousBerryHome: string | undefined
 
 beforeAll(async () => {
-    previousHapiHome = process.env.HAPI_HOME
-    homeDir = mkdtempSync(join(tmpdir(), 'hapi-cli-active-at-test-'))
-    process.env.HAPI_HOME = homeDir
+    previousBerryHome = process.env.BERRY_HOME
+    homeDir = mkdtempSync(join(tmpdir(), 'berry-cli-active-at-test-'))
+    process.env.BERRY_HOME = homeDir
     resetConfigurationForTests()
     const config = await createConfiguration()
     config._setCliApiToken('test-token', 'env', false)
 })
 
 afterAll(() => {
-    if (previousHapiHome === undefined) delete process.env.HAPI_HOME
-    else process.env.HAPI_HOME = previousHapiHome
+    if (previousBerryHome === undefined) delete process.env.BERRY_HOME
+    else process.env.BERRY_HOME = previousBerryHome
     if (homeDir) {
         resetConfigurationForTests(homeDir)
         rmSync(homeDir, { recursive: true, force: true })

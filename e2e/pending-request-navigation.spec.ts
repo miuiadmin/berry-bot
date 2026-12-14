@@ -17,7 +17,7 @@ test('session and composer pending indicators locate distinct requests', async (
 
     await page.reload()
     await status.click()
-    const screenshotDir = process.env.HAPI_SCREENSHOT_DIR
+    const screenshotDir = process.env.BERRY_SCREENSHOT_DIR
     if (screenshotDir) {
         await mkdir(screenshotDir, { recursive: true })
         await page.screenshot({ path: resolve(screenshotDir, 'pending-request-menu.png') })
@@ -52,7 +52,7 @@ test('mobile composer pending menu remains usable without overflow', async ({ pa
     await expect(card).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
-    const screenshotDir = process.env.HAPI_SCREENSHOT_DIR
+    const screenshotDir = process.env.BERRY_SCREENSHOT_DIR
     if (screenshotDir) {
         await page.screenshot({ path: resolve(screenshotDir, 'pending-request-mobile.png') })
     }

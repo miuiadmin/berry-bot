@@ -18,7 +18,7 @@ afterEach(() => {
 })
 
 function makeP8File(baseDir: string = nodeOs.tmpdir()): string {
-    const dir = mkdtempSync(join(baseDir, 'hapi-apns-key-'))
+    const dir = mkdtempSync(join(baseDir, 'berry-apns-key-'))
     tempDirs.push(dir)
     const path = join(dir, 'AuthKey_TEST.p8')
     writeFileSync(path, '-----BEGIN PRIVATE KEY-----\nMIG\n-----END PRIVATE KEY-----\n')
@@ -89,7 +89,7 @@ describe('resolveIosPushConfig', () => {
         // fixture into the operator's real $HOME is the only thing the old
         // test did, and it fails (EACCES) under sandboxed test runs. Override
         // homedir() to a throwaway dir instead.
-        const fakeHome = mkdtempSync(join(nodeOs.tmpdir(), 'hapi-apns-home-'))
+        const fakeHome = mkdtempSync(join(nodeOs.tmpdir(), 'berry-apns-home-'))
         tempDirs.push(fakeHome)
         mock.module('node:os', () => ({ ...nodeOs, homedir: () => fakeHome }))
         const p8Path = makeP8File(fakeHome)

@@ -71,7 +71,7 @@ data class SessionMetadata(
     val zcodeSessionId: String? = null,
     val piSessionId: String? = null,
     /**
-     * `cursorMigrationState` (`MetadataSchema`, tiann/hapi#873) — drives the
+     * `cursorMigrationState` (`MetadataSchema`, upstream #873) — drives the
      * migration banner while a legacy stream-json Cursor store is transplanted
      * to ACP: `'in_progress'` = banner spinner, `'ambiguous'` = migrator
      * refused (manual review), absent = no migration in flight. The hub clears
@@ -171,7 +171,7 @@ data class SessionMetadata(
  */
 @Serializable
 data class ConversationBranchMetadata(
-    /** The HAPI session the reference context came from. */
+    /** The Berry Bot session the reference context came from. */
     val sourceSessionId: String,
     val messageLocalId: String? = null,
     val messageId: String? = null,

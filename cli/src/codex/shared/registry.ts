@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { configuration } from '@/configuration';
 import { getProcessStartMarker, isProcessAlive } from '@/utils/process';
 import { windowsGenerationMayBeAlive, type WindowsProcessTable } from '@/utils/windowsProcessStop';
-import { withSettingsFileLock } from '@hapi/protocol/settingsFileLock';
+import { withSettingsFileLock } from '@berry/protocol/settingsFileLock';
 
 const RuntimeSchema = z.object({
     id: z.string(), pid: z.number().int().positive(), marker: z.string(),
@@ -73,7 +73,7 @@ async function readRecords(directory: string, strict = false): Promise<CodexRunt
 
 export async function saveRuntime(record: CodexRuntimeRecord): Promise<void> {
     // Ownership follows the native store, even when two launches use different
-    // HAPI_HOME / hub namespaces. These are files, not a global agent daemon.
+    // BERRY_HOME / hub namespaces. These are files, not a global agent daemon.
     for (const directory of [join(record.codexHome, 'hapi-runtime-owners'), runtimeDirectory()]) {
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const target = join(directory, `${record.id}.json`);
@@ -99,15 +99,15 @@ export async function withThreadOwnership<T>(home: string, threadId: string, own
                     && (session.active || owner.kind === 'attached' || intent === 'attached'));
                 if (!match) continue;
                 if (owner.kind === 'attached' && intent === 'owned') {
-                    throw new Error('Externally attached thread: use hapi attach, never cold-resume it into an owned runtime');
+                    throw new Error('Externally attached thread: use berry-bot attach, never cold-resume it into an owned runtime');
                 }
                 if (owner.kind !== 'attached' && intent === 'attached') {
-                    throw new Error('Thread has an owned HAPI binding. Fork it in the external desktop before attaching; no automatic migration.');
+                    throw new Error('Thread has an owned Berry Bot binding. Fork it in the external desktop before attaching; no automatic migration.');
                 }
                 if (!match[1].active) continue;
                 const orphanAlive = owner.serverPid && generationMayBeAlive(owner.serverPid, owner.serverMarker);
                 if (generationMayBeAlive(owner.pid, owner.marker) || orphanAlive) {
-                    throw new Error(`Thread belongs to another Codex runtime. Use hapi resume ${match[0]}.${orphanAlive && !runtimeAlive(owner) ? ' Its wrapper exited; stop the orphaned runtime before recovery.' : ''}`);
+                    throw new Error(`Thread belongs to another Codex runtime. Use berry-bot resume ${match[0]}.${orphanAlive && !runtimeAlive(owner) ? ' Its wrapper exited; stop the orphaned runtime before recovery.' : ''}`);
                 }
             }
         } catch (error) {

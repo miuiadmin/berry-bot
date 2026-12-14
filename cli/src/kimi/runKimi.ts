@@ -9,8 +9,8 @@ import type { KimiMode, PermissionMode } from './types';
 import { bootstrapExistingSession, bootstrapSession } from '@/agent/sessionFactory';
 import { registerLocalHandoffHandler } from '@/agent/localHandoff';
 import { createModeChangeHandler, createRunnerLifecycle, setControlledByUser } from '@/agent/runnerLifecycle';
-import { isPermissionModeAllowedForFlavor } from '@hapi/protocol';
-import { PermissionModeSchema } from '@hapi/protocol/schemas';
+import { isPermissionModeAllowedForFlavor } from '@berry/protocol';
+import { PermissionModeSchema } from '@berry/protocol/schemas';
 import { formatMessageWithAttachments } from '@/utils/attachmentFormatter';
 import { getInvokedCwd } from '@/utils/invokedCwd';
 import { resolveKimiRuntimeConfig } from './utils/config';
@@ -24,7 +24,7 @@ export async function runKimi(opts: {
     effort?: string;
     resumeSessionId?: string;
     existingSessionId?: string;
-    /** Fresh-spawn reserved hub id from `--hapi-session-id` (create/getOrCreate). */
+    /** Fresh-spawn reserved hub id from `--berry-session-id` (create/getOrCreate). */
     reservedSessionId?: string;
     workingDirectory?: string;
 } = {}): Promise<void> {

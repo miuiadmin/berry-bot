@@ -12,7 +12,7 @@ type ExitTrackedSession = {
 }
 
 /**
- * One runner child can own several HAPI rows (shared Codex wrapper), and a
+ * One runner child can own several Berry Bot rows (shared Codex wrapper), and a
  * spawn can be referred to by its reserved/requested id before the webhook
  * confirms the final row. Collapse all of those aliases into one notice per
  * row, carrying the OS generation so a late/duplicate delivery cannot match a

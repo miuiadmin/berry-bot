@@ -362,7 +362,7 @@ class UsageViewModelTest {
         val viewModel = StorageViewModel(
             gateway = {
                 SqliteStorageUsageResponse(
-                    path = "/x/hapi.db",
+                    path = "/x/berry.db",
                     databaseBytes = bytes,
                     walBytes = 0,
                     shmBytes = 0,

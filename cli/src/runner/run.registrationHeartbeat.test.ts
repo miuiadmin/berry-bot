@@ -106,7 +106,7 @@ describe('runner watchdog heartbeat during startup registration retries', () => 
     let captured: Error
 
     beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-registration-heartbeat-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-registration-heartbeat-'))
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -127,9 +127,9 @@ describe('runner watchdog heartbeat during startup registration retries', () => 
         })
         vi.spyOn(process, 'on').mockReturnValue(process)
         vi.spyOn(process, 'exit').mockImplementation(() => { throw captured })
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
-        vi.stubEnv('HAPI_RUNNER_HEARTBEAT_INTERVAL', '3600000')
-        vi.stubEnv('HAPI_DISABLE_VERSION_HANDOFF', '1')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HEARTBEAT_INTERVAL', '3600000')
+        vi.stubEnv('BERRY_DISABLE_VERSION_HANDOFF', '1')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         runnerPromise = startRunner()
         // machineSyncClient only runs after registration succeeds.

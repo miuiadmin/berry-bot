@@ -1,4 +1,4 @@
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 import type { SessionEffort, SessionModel } from '@/api/types';
 
 export type PermissionMode = PermissionModeOf<typeof Flavors.agy>;

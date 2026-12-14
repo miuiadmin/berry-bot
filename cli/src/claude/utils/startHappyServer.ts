@@ -1,6 +1,6 @@
 /**
- * HAPI MCP server
- * Provides HAPI CLI specific tools including chat session title management
+ * Berry Bot MCP server
+ * Provides Berry Bot CLI specific tools including chat session title management
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -24,7 +24,7 @@ import { DISPLAY_IMAGE_TOOL_DESCRIPTION, DISPLAY_MEDIA_TOOL_DESCRIPTION, DISPLAY
 import { buildChangeTitleToolDescription } from "@/modules/common/titleInstruction";
 import { resolveSkill } from "@/modules/common/skills";
 
-import { SESSION_NAME_MAX_LENGTH, toSessionSummaryMetadata } from '@hapi/protocol'
+import { SESSION_NAME_MAX_LENGTH, toSessionSummaryMetadata } from '@berry/protocol'
 
 import { isPeerToolsDisabled } from "@/modules/common/peerTools";
 import {
@@ -37,12 +37,12 @@ import {
     PING_PEER_TOOL_DESCRIPTION,
     SESSION_ID_PREFIX_PARAM_DESCRIPTION,
     SPAWN_PEER_TOOL_DESCRIPTION,
-} from '@hapi/protocol/sessionCitation'
-import { buildGithubPrExternalRef, isSameGithubPrIdentity, parseGithubPrInput } from "@hapi/protocol";
+} from '@berry/protocol/sessionCitation'
+import { buildGithubPrExternalRef, isSameGithubPrIdentity, parseGithubPrInput } from "@berry/protocol";
 import { fetchGithubPrAwarenessEnabled } from "@/api/fetchGithubPrAwareness";
 import { upsertSessionExternalRef } from "@/api/upsertSessionExternalRef";
-import { CREATABLE_AGENT_FLAVORS } from '@hapi/protocol/modes'
-import { PermissionModeSchema } from '@hapi/protocol/schemas'
+import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol/modes'
+import { PermissionModeSchema } from '@berry/protocol/schemas'
 import { PingPeerError, formatInspectPeerReport, formatPeerSessionsList, forwardPeerReply, inspectPeer, listPeerSessions, peerListFetchLimit, pingPeer, supportsPeerReply } from "@/modules/pingPeer/pingPeer";
 import { applySessionDisplayRename, normalizeSessionDisplayTitle } from "@/agent/sessionDisplayRename";
 import {
@@ -83,7 +83,7 @@ import {
     type BotTaskToolArgs
 } from "@/modules/bot/botTaskMcp";
 
-export type HapiMcpToolName =
+export type BerryMcpToolName =
     | 'change_title'
     | 'link_pr'
     | 'display_image'
@@ -130,7 +130,7 @@ type StartHappyServerOptions = {
     /**
      * When true (default), change_title writes metadata.name (web rename
      * semantics). Set false for Codex collab so child agents do not rename
-     * the parent HAPI session; the parent launcher applies the title later.
+     * the parent Berry Bot session; the parent launcher applies the title later.
      */
     emitTitleSummary?: boolean;
     enableChangeTitle?: boolean;
@@ -162,7 +162,7 @@ type StartHappyServerOptions = {
      * Register the MCP `ask_user_question` tool for agents whose own flavor
      * has no native ask-user tool over the wire (DSH's automation-only ACP
      * profile omits it). The escalate callback surfaces the questions to the
-     * HAPI client as an interactive AskUserQuestion permission card and
+     * Berry Bot client as an interactive AskUserQuestion permission card and
      * resolves with the user's answer batch. The result text follows DSH's
      * native tool contract ({"answers":[{id,selected,custom?}]}; empty
      * selected without custom = skipped) so model behavior is identical to
@@ -172,17 +172,17 @@ type StartHappyServerOptions = {
         escalate: (input: AskUserQuestionInput) => Promise<HappyAskUserOutcome>;
     };
     /**
-     * Restrict the server to an explicit subset of HAPI tools. Omit to keep
+     * Restrict the server to an explicit subset of Berry Bot tools. Omit to keep
      * the historical behavior where launchers choose through the other flags.
      */
-    enabledTools?: readonly HapiMcpToolName[];
+    enabledTools?: readonly BerryMcpToolName[];
 };
 
 /**
  * Resolve the base cwd for MCP spawn_peer relative directories.
  * Prefer launcher workingDirectory (Codex --cd), then skillLookup, then
  * session metadata.path so bridges without skillLookup still anchor to the
- * session tree instead of the long-lived HAPI process cwd.
+ * session tree instead of the long-lived Berry Bot process cwd.
  */
 export function resolveMcpSpawnPeerCwd(options: {
     workingDirectory?: string | null
@@ -198,7 +198,7 @@ export function resolveMcpSpawnPeerCwd(options: {
 }
 
 /** Registered on the MCP server, but never pre-approved via Claude --allowedTools. */
-const CLAUDE_MANUAL_APPROVAL_HAPI_TOOLS = new Set([
+const CLAUDE_MANUAL_APPROVAL_BERRY_TOOLS = new Set([
     'display_media',
     'display_video',
     'ping_peer',
@@ -207,14 +207,14 @@ const CLAUDE_MANUAL_APPROVAL_HAPI_TOOLS = new Set([
 ]);
 
 /**
- * Map HAPI MCP tool names to Claude `--allowedTools` entries.
+ * Map Berry Bot MCP tool names to Claude `--allowedTools` entries.
  * Keeps `display_media` / `display_video` (arbitrary local-path readers), `ping_peer`,
  * `inspect_peer`, and `spawn_peer` off the auto-allow list so they still prompt.
  * `list_peers` stays allowed (discovery shortlist only).
  */
-export function toClaudeAllowedHapiMcpTools(toolNames: string[]): string[] {
+export function toClaudeAllowedBerryMcpTools(toolNames: string[]): string[] {
     return toolNames
-        .filter((toolName) => !CLAUDE_MANUAL_APPROVAL_HAPI_TOOLS.has(toolName))
+        .filter((toolName) => !CLAUDE_MANUAL_APPROVAL_BERRY_TOOLS.has(toolName))
         .map((toolName) => `mcp__hapi__${toolName}`);
 }
 
@@ -253,7 +253,7 @@ export function raceAskUserEscalation<T extends { status: string }>(
 }
 type LinkPrMode = boolean | 'dynamic'
 
-function createHapiMcpServer(
+function createBerryMcpServer(
     client: ApiSessionClient,
     emitTitleSummary: boolean,
     enableChangeTitle: boolean,
@@ -266,19 +266,19 @@ function createHapiMcpServer(
     skillLookup: StartHappyServerOptions['skillLookup'],
     askUserTool: StartHappyServerOptions['askUserTool'],
     workingDirectory: string | undefined,
-    enabledTools: ReadonlySet<HapiMcpToolName>,
+    enabledTools: ReadonlySet<BerryMcpToolName>,
     onChangeTitle?: StartHappyServerOptions['onChangeTitle']
 ): {
     mcp: McpServer
     setLinkPrVisible?: (enabled: boolean) => void
 } {
-    const registerTool = (name: HapiMcpToolName, config: any, handler: any): void => {
+    const registerTool = (name: BerryMcpToolName, config: any, handler: any): void => {
         if (enabledTools.has(name)) {
             mcp.registerTool<any, any>(name, config, handler);
         }
     };
     const handler = async (title: string) => {
-        logger.debug('[hapiMCP] Changing title to:', title);
+        logger.debug('[berryMCP] Changing title to:', title);
         try {
             if (!normalizeSessionDisplayTitle(title)) return { success: false, error: 'Title must not be empty' };
             if (!await client.refreshMetadata()) {
@@ -319,7 +319,7 @@ function createHapiMcpServer(
     };
 
     const mcp = new McpServer({
-        name: "HAPI MCP",
+        name: "Berry Bot MCP",
         version: "1.0.0",
     });
 
@@ -333,7 +333,7 @@ function createHapiMcpServer(
     });
 
     const skillLookupInputSchema: z.ZodTypeAny = z.object({
-        name: z.string().trim().min(1).max(128).describe('Exact skill name shown by HAPI skill autocomplete'),
+        name: z.string().trim().min(1).max(128).describe('Exact skill name shown by Berry Bot skill autocomplete'),
     });
 
     const displayVideoInputSchema: z.ZodTypeAny = z.object({
@@ -372,7 +372,7 @@ function createHapiMcpServer(
             // The MCP server outlives the tool call, so the watch runs detached.
             forward: async ({ peerSessionId, taskLocalId, callerSessionId }) => {
                 forwardPeerReply({ peerSessionId, taskLocalId, callerSessionId })
-                    .catch((error) => logger.debug('[hapiMCP] peer reply forwarding failed:', error));
+                    .catch((error) => logger.debug('[berryMCP] peer reply forwarding failed:', error));
             },
             registerReceipt: (childSessionId, receipt) => registerReceipt(childSessionId, receipt)
         });
@@ -432,7 +432,7 @@ function createHapiMcpServer(
 
     const maxInlineMediaBytes = 25 * 1024 * 1024;
 
-    // HAPI_DISABLE_PEER_TOOLS=1 (or the hub toggle): peer tools are neither
+    // BERRY_DISABLE_PEER_TOOLS=1 (or the hub toggle): peer tools are neither
     // registered nor advertised, so wrapped agents cannot browse or message
     // other sessions. Prefer this session's create-time snapshot over the
     // module-wide preference: one runner process hosts many sessions, and a
@@ -499,7 +499,7 @@ function createHapiMcpServer(
             inputSchema: changeTitleInputSchema,
         }, async (args: { title: string }) => {
             const response = await handler(args.title);
-            logger.debug('[hapiMCP] Response:', response);
+            logger.debug('[berryMCP] Response:', response);
             const displayTitle = normalizeSessionDisplayTitle(args.title) ?? args.title;
 
             if (response.success) {
@@ -536,7 +536,7 @@ function createHapiMcpServer(
         });
 
         const linkPrTool = mcp.registerTool<any, any>('link_pr', {
-            description: 'Attach the current HAPI session to a GitHub pull request. Call as soon as you open, adopt, or are handed a PR for this session\'s work. Requires hub githubPrAwareness. Self-session only.',
+            description: 'Attach the current Berry Bot session to a GitHub pull request. Call as soon as you open, adopt, or are handed a PR for this session\'s work. Requires hub githubPrAwareness. Self-session only.',
             title: 'Link Pull Request',
             inputSchema: linkPrInputSchema,
         }, async (args: { url?: string; repo?: string; number?: number; role?: 'primary' | 'secondary' }) => {
@@ -618,7 +618,7 @@ function createHapiMcpServer(
         title: 'Display Image',
         inputSchema: displayImageInputSchema,
     }, async (args: { path: string; title?: string }) => {
-        logger.debug('[hapiMCP] Display image:', args.path);
+        logger.debug('[berryMCP] Display image:', args.path);
 
         try {
             const image = await displayInlineMedia(args, 'image', 'display_image');
@@ -634,7 +634,7 @@ function createHapiMcpServer(
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            logger.debug('[hapiMCP] Failed to display image:', message);
+            logger.debug('[berryMCP] Failed to display image:', message);
             return {
                 content: [
                     {
@@ -652,7 +652,7 @@ function createHapiMcpServer(
         title: 'Display Video',
         inputSchema: displayVideoInputSchema,
     }, async (args: { path: string; title?: string }) => {
-        logger.debug('[hapiMCP] Display video:', args.path);
+        logger.debug('[berryMCP] Display video:', args.path);
 
         try {
             const video = await displayInlineMedia(args, 'video', 'display_video');
@@ -668,7 +668,7 @@ function createHapiMcpServer(
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            logger.debug('[hapiMCP] Failed to display video:', message);
+            logger.debug('[berryMCP] Failed to display video:', message);
             return {
                 content: [
                     {
@@ -686,7 +686,7 @@ function createHapiMcpServer(
         title: 'Display Media',
         inputSchema: displayMediaInputSchema,
     }, async (args: { path: string; title?: string }) => {
-        logger.debug('[hapiMCP] Display media:', args.path);
+        logger.debug('[berryMCP] Display media:', args.path);
 
         try {
             const media = await displayInlineMedia(args, 'media', 'display_media');
@@ -696,7 +696,7 @@ function createHapiMcpServer(
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            logger.debug('[hapiMCP] Failed to display media:', message);
+            logger.debug('[berryMCP] Failed to display media:', message);
             return {
                 content: [{ type: 'text' as const, text: `Failed to display media: ${message}` }],
                 isError: true,
@@ -709,7 +709,7 @@ function createHapiMcpServer(
         title: 'Session-Attached Job',
         inputSchema: sessionJobInputSchema,
     }, async (args: SessionJobToolArgs) => {
-        logger.debug('[hapiMCP] session_job:', args.action, args.jobKey);
+        logger.debug('[berryMCP] session_job:', args.action, args.jobKey);
         const result = await handleSessionJobTool(args, client.sessionId);
         return {
             content: [{ type: 'text' as const, text: result.text }],
@@ -724,7 +724,7 @@ function createHapiMcpServer(
             title: 'Bot Ledger',
             inputSchema: botItemInputSchema,
         }, async (args: BotItemToolArgs) => {
-            logger.debug('[hapiMCP] bot_item:', args.action);
+            logger.debug('[berryMCP] bot_item:', args.action);
             const result = await handleBotItemTool(args, { botId, sessionId: client.sessionId });
             return {
                 content: [{ type: 'text' as const, text: result.text }],
@@ -737,7 +737,7 @@ function createHapiMcpServer(
             title: 'Bot Tasks',
             inputSchema: botTaskInputSchema,
         }, async (args: BotTaskToolArgs) => {
-            logger.debug('[hapiMCP] bot_task:', args.action);
+            logger.debug('[berryMCP] bot_task:', args.action);
             const result = await handleBotTaskTool(args, { botId, sessionId: client.sessionId });
             return {
                 content: [{ type: 'text' as const, text: result.text }],
@@ -751,7 +751,7 @@ function createHapiMcpServer(
         title: 'Session Waiting (External Block)',
         inputSchema: sessionWaitingInputSchema,
     }, async (args: SessionWaitingToolArgs) => {
-        logger.debug('[hapiMCP] session_waiting:', args.action, args.reason);
+        logger.debug('[berryMCP] session_waiting:', args.action, args.reason);
         const result = await handleSessionWaitingTool(args, client);
         return {
             content: [{ type: 'text' as const, text: result.text }],
@@ -765,7 +765,7 @@ function createHapiMcpServer(
             title: 'Ping Peer Session',
             inputSchema: pingPeerInputSchema,
         }, async (args: { sessionIdPrefix: string; message: string; deliveryMode?: PeerDeliveryMode; wake?: boolean; waitForReply?: boolean; replyVia?: PeerReplyVia }) => {
-            logger.debug('[hapiMCP] ping_peer:', args.sessionIdPrefix);
+            logger.debug('[berryMCP] ping_peer:', args.sessionIdPrefix);
             try {
                 const result = await pingPeer({
                     sessionIdPrefix: args.sessionIdPrefix,
@@ -792,7 +792,7 @@ function createHapiMcpServer(
                     : error instanceof Error
                         ? error.message
                         : String(error);
-                logger.debug('[hapiMCP] ping_peer failed:', message);
+                logger.debug('[berryMCP] ping_peer failed:', message);
                 return {
                     content: [
                         {
@@ -823,11 +823,11 @@ function createHapiMcpServer(
             replyVia?: PeerReplyVia
             item?: number | string
         }) => {
-            logger.debug('[hapiMCP] spawn_peer:', args.directory, args.machine ? `machine=${args.machine}` : '');
+            logger.debug('[berryMCP] spawn_peer:', args.directory, args.machine ? `machine=${args.machine}` : '');
             // Before anything is spawned: an item belongs to a bot's ledger.
             if (args.item !== undefined && !botId) {
                 return {
-                    content: [{ type: 'text' as const, text: 'Failed to spawn peer: item can only be attached by a bot\'s home chat (this session is not one); drop item and attach the worker with hapi item set <n> --worker <sessionId>' }],
+                    content: [{ type: 'text' as const, text: 'Failed to spawn peer: item can only be attached by a bot\'s home chat (this session is not one); drop item and attach the worker with berry-bot item set <n> --worker <sessionId>' }],
                     isError: true,
                 }
             }
@@ -875,7 +875,7 @@ function createHapiMcpServer(
                     : error instanceof Error
                         ? error.message
                         : String(error);
-                logger.debug('[hapiMCP] spawn_peer failed:', message);
+                logger.debug('[berryMCP] spawn_peer failed:', message);
                 return {
                     content: [
                         {
@@ -893,7 +893,7 @@ function createHapiMcpServer(
             title: 'Inspect Peer Session',
             inputSchema: inspectPeerInputSchema,
         }, async (args: { sessionIdPrefix: string; messageLimit?: number }) => {
-            logger.debug('[hapiMCP] inspect_peer:', args.sessionIdPrefix);
+            logger.debug('[berryMCP] inspect_peer:', args.sessionIdPrefix);
             try {
                 const result = await inspectPeer({
                     sessionIdPrefix: args.sessionIdPrefix,
@@ -915,7 +915,7 @@ function createHapiMcpServer(
                     : error instanceof Error
                         ? error.message
                         : String(error);
-                logger.debug('[hapiMCP] inspect_peer failed:', message);
+                logger.debug('[berryMCP] inspect_peer failed:', message);
                 return {
                     content: [
                         {
@@ -933,7 +933,7 @@ function createHapiMcpServer(
             title: 'List Peer Sessions',
             inputSchema: listPeersInputSchema,
         }, async (args: { limit?: number; includeInactive?: boolean }) => {
-            logger.debug('[hapiMCP] list_peers');
+            logger.debug('[berryMCP] list_peers');
             try {
                 const limit = args.limit ?? 30;
                 const includeInactive = args.includeInactive === true;
@@ -963,7 +963,7 @@ function createHapiMcpServer(
                     : error instanceof Error
                         ? error.message
                         : String(error);
-                logger.debug('[hapiMCP] list_peers failed:', message);
+                logger.debug('[berryMCP] list_peers failed:', message);
                 return {
                     content: [
                         {
@@ -980,11 +980,11 @@ function createHapiMcpServer(
 
     if (skillLookup) {
         registerTool('skill_lookup', {
-            description: 'Load a HAPI skill by exact name. When a user message starts with $name, call this tool with that name before acting.',
+            description: 'Load a Berry Bot skill by exact name. When a user message starts with $name, call this tool with that name before acting.',
             title: 'Look Up Skill',
             inputSchema: skillLookupInputSchema,
         }, async (args: { name: string }) => {
-            logger.debug('[hapiMCP] Looking up skill:', args.name);
+            logger.debug('[berryMCP] Looking up skill:', args.name);
             try {
                 const skill = await resolveSkill(args.name, skillLookup.workingDirectory, {
                     flavor: skillLookup.flavor
@@ -1008,7 +1008,7 @@ function createHapiMcpServer(
                 };
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
-                logger.debug('[hapiMCP] Failed to look up skill:', message);
+                logger.debug('[berryMCP] Failed to look up skill:', message);
                 return {
                     content: [
                         {
@@ -1037,11 +1037,11 @@ function createHapiMcpServer(
         });
 
         mcp.registerTool<any, any>('ask_user_question', {
-            description: 'Ask brief, direct, self-contained questions about missing information, preferences, or decisions when you need a human answer before proceeding. Use user-facing terms; assume no knowledge of background work or internal names. The user answers through the HAPI chat UI (interactive option cards) and may take a while; if this call is cancelled (e.g. a 60s agent-side timeout) the questions may be re-asked. The result is an answer batch with one item per question id; an item with empty selected and no custom means the user skipped that question: continue without it, do not ask it again, and do not treat the skip as permission.',
+            description: 'Ask brief, direct, self-contained questions about missing information, preferences, or decisions when you need a human answer before proceeding. Use user-facing terms; assume no knowledge of background work or internal names. The user answers through the Berry Bot chat UI (interactive option cards) and may take a while; if this call is cancelled (e.g. a 60s agent-side timeout) the questions may be re-asked. The result is an answer batch with one item per question id; an item with empty selected and no custom means the user skipped that question: continue without it, do not ask it again, and do not treat the skip as permission.',
             title: 'Ask User Question',
             inputSchema: askUserInputSchema,
         }, async (args: AskUserQuestionInput, extra: { signal?: AbortSignal }) => {
-            logger.debug('[hapiMCP] ask_user_question:', JSON.stringify(args.questions?.length ?? 0), 'question(s)');
+            logger.debug('[berryMCP] ask_user_question:', JSON.stringify(args.questions?.length ?? 0), 'question(s)');
             try {
                 // DSH enforces a 60s per-call MCP timeout it cannot raise
                 // (verified: the ACP mcpServers wire schema strips any
@@ -1081,7 +1081,7 @@ function createHapiMcpServer(
                 };
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
-                logger.debug('[hapiMCP] ask_user_question failed:', message);
+                logger.debug('[berryMCP] ask_user_question failed:', message);
                 return {
                     content: [
                         {
@@ -1118,10 +1118,10 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
         ? 'dynamic'
         : options.enableLinkPr;
     const requestedTools = options.enabledTools ? new Set(options.enabledTools) : null;
-    const includeTool = (name: HapiMcpToolName): boolean =>
+    const includeTool = (name: BerryMcpToolName): boolean =>
         requestedTools === null || requestedTools.has(name);
     const peerToolsDisabled = client.peerToolsDisabled ?? isPeerToolsDisabled();
-    const toolNames: HapiMcpToolName[] = [];
+    const toolNames: BerryMcpToolName[] = [];
     if (enableChangeTitle && includeTool('change_title')) toolNames.push('change_title');
     if (linkPrMode !== false && includeTool('link_pr')) toolNames.push('link_pr');
     for (const name of ['display_image', 'display_video', 'display_media'] as const) {
@@ -1184,7 +1184,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
                 applyLinkPrVisibility(enabled);
             })
             .catch((error) => {
-                logger.debug('[hapiMCP] Failed to refresh githubPrAwareness:', error);
+                logger.debug('[berryMCP] Failed to refresh githubPrAwareness:', error);
             })
             .finally(() => {
                 if (linkPrRefreshInFlight === task) {
@@ -1196,7 +1196,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
     };
 
     const createMcpTransport = () => {
-        const { mcp, setLinkPrVisible } = createHapiMcpServer(
+        const { mcp, setLinkPrVisible } = createBerryMcpServer(
             client,
             emitTitleSummary,
             enableChangeTitle,
@@ -1295,7 +1295,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
         url: mcpUrl,
         toolNames,
         stop: () => {
-            logger.debug('[hapiMCP] Stopping server');
+            logger.debug('[berryMCP] Stopping server');
             stopped = true;
             if (awarenessPollTimer) {
                 clearInterval(awarenessPollTimer);

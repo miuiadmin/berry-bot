@@ -53,7 +53,7 @@ enum class SessionListStatusMode(val storageKey: String) {
 }
 
 /**
- * Where the top status column sits (web `hapi-status-stack-mode`:
+ * Where the top status column sits (web `berry-status-stack-mode`:
  * `'inline' | 'float'`, default `'inline'`).
  *
  * [INLINE] gives the strips and cards their own band above the page: the list
@@ -173,7 +173,7 @@ data class DisplaySettings(
     val baselineMode: Boolean = false,
     /** Row status detail (web `hapi-session-list-status-mode`, default standard). */
     val sessionListStatusMode: SessionListStatusMode = SessionListStatusMode.STANDARD,
-    /** Where the top status strips sit — their own band, or over the page (web `hapi-status-stack-mode`). */
+    /** Where the top status strips sit — their own band, or over the page (web `berry-status-stack-mode`). */
     val statusStackMode: StatusStackMode = StatusStackMode.INLINE,
     /** Session metadata visibility gates. */
     val headerMetadata: SessionHeaderMetadata = SessionHeaderMetadata(),
@@ -325,7 +325,7 @@ class DataStoreDisplayPrefs(private val dataStore: DataStore<Preferences>) : Dis
         val EAGER_LOADING_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_eager_loading")
         val BASELINE_MODE_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_baseline_mode")
         val STATUS_MODE_KEY: Preferences.Key<String> = stringPreferencesKey("session_list_status_mode")
-        /** Web `hapi-status-stack-mode`; stored always, an unknown stored value reads as inline. */
+        /** Web `berry-status-stack-mode`; stored always, an unknown stored value reads as inline. */
         val STATUS_STACK_MODE_KEY: Preferences.Key<String> = stringPreferencesKey("status_stack_mode")
         val APP_BADGE_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("app_badge_enabled")
         val FONT_SCALE_KEY: Preferences.Key<Float> = floatPreferencesKey("font_scale")

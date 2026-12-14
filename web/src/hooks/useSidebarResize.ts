@@ -15,7 +15,7 @@ export type SidebarResizeOptions = {
 }
 
 const SESSION_SIDEBAR_OPTIONS: SidebarResizeOptions = {
-    storageKey: 'hapi-sidebar-width',
+    storageKey: 'berry-sidebar-width',
     minWidth: 280,
     maxWidth: 600,
     defaultWidth: 420,

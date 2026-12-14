@@ -5,7 +5,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 /**
- * The `checksums.sha256` side of a release: the same file `sha256sum hapi-*`
+ * The `checksums.sha256` side of a release: the same file `sha256sum berry-*`
  * writes in the fork's release job, read by the client before an APK is handed
  * to the installer.
  *

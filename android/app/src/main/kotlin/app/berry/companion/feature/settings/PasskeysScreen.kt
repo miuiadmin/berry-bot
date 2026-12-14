@@ -37,7 +37,7 @@ import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonSize
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.NativePasskeys
 import app.berry.protocol.wire.PasskeySummary
@@ -220,7 +220,7 @@ internal fun PasskeyRow(
             Text(
                 text = passkeyDetails(passkey, nowMs, zone),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -286,7 +286,7 @@ private fun PasskeysLoadError(message: String?, onRetry: () -> Unit) {
                 color = BerryPalette.red500,
             )
             if (!message.isNullOrBlank()) {
-                Text(text = message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                Text(text = message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
             }
         }
         BerryButton(

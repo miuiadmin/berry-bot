@@ -1,6 +1,6 @@
 export type MarkdownPreviewMode = 'source' | 'preview'
 
-export const MARKDOWN_PREVIEW_MODE_STORAGE_KEY = 'hapi.filePreview.markdownMode.v1'
+export const MARKDOWN_PREVIEW_MODE_STORAGE_KEY = 'berry.filePreview.markdownMode.v1'
 export const DEFAULT_MARKDOWN_PREVIEW_MODE: MarkdownPreviewMode = 'preview'
 
 const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {

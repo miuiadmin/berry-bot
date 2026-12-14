@@ -1028,7 +1028,7 @@ describe('runSessionJob', () => {
         expect(lastPatch.status).toBe('completed')
     })
 
-    it('refuses wrapping hapi-restart-hub in job run before creating a meter', async () => {
+    it('refuses wrapping berry-bot-restart-hub in job run before creating a meter', async () => {
         const http = {
             post: vi.fn(async () => ({ status: 200, data: { token: 'jwt' } })),
             get: vi.fn(async () => ({
@@ -1043,13 +1043,13 @@ describe('runSessionJob', () => {
             sessionIdPrefix: 'aaaa',
             jobKey: 'restart-hub',
             label: 'Patient hub restart',
-            command: ['env', 'HAPI_AGENT_LABEL=x', 'hapi-restart-hub'],
+            command: ['env', 'BERRY_AGENT_LABEL=x', 'berry-bot-restart-hub'],
             accessToken: 'token',
             apiUrl: 'http://127.0.0.1:3006',
             http: http as never
         })).rejects.toMatchObject({
             code: 'bad_args',
-            message: expect.stringMatching(/hapi-restart-hub|outside the job|hub restart/i)
+            message: expect.stringMatching(/berry-bot-restart-hub|outside the job|hub restart/i)
         })
         expect(http.put).not.toHaveBeenCalled()
         expect(http.patch).not.toHaveBeenCalled()

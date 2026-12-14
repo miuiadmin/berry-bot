@@ -37,7 +37,7 @@ describe('extractDshPiAiConfig', () => {
         expect(refuse('- id: llm-pi-ai\n  config:\n    providers:\n      r: https://r.example.com\n')).toMatch(/route r is not a mapping/)
         // A list names no route: there is nothing to repeat and nothing to lose.
         expect(extractDshPiAiConfig('- id: llm-pi-ai\n  config:\n    providers: []\n')).toEqual({ present: false })
-        expect(refuse('- id: llm-pi-ai\n  config:\n    providers:\n      hapi-abcdefgh:\n        baseURL: https://r.example.com\n')).toMatch(/name the hub gives its own routes/)
+        expect(refuse('- id: llm-pi-ai\n  config:\n    providers:\n      berry-abcdefgh:\n        baseURL: https://r.example.com\n')).toMatch(/name the hub gives its own routes/)
         expect(refuse('- id: llm-pi-ai\n  config: just a string\n')).toMatch(/not a mapping/)
     })
 

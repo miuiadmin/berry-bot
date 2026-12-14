@@ -27,7 +27,7 @@ import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryDialogError
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.wire.GithubPrExternalRef
 import app.berry.protocol.wire.ParseGithubPrInputResult
 import app.berry.protocol.wire.buildGithubPrExternalRef
@@ -121,7 +121,7 @@ fun LinkPrDialog(
                     Text(
                         text = stringResource(R.string.dialog_link_pr_current, currentPrimaryLabel),
                         style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Start),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 
 export type ZcodeMode = {
     /** Opaque ACP config-option value (ZCode: `providerId\modelId` picker
@@ -6,10 +6,10 @@ export type ZcodeMode = {
      * the server default ("Default" in the picker); undefined = no
      * preference (keep whatever the backend is running). */
     model?: string | null
-    /** HAPI permission mode attached to the outgoing turn. undefined = the
+    /** Berry Bot permission mode attached to the outgoing turn. undefined = the
      * session default ('default'). The launcher maps it onto zcode's own
      * mode axis (default→build, read-only→plan, safe-yolo→guarded,
-     * yolo→yolo) through session/set_mode; the HAPI permission bridge
+     * yolo→yolo) through session/set_mode; the Berry Bot permission bridge
      * reads the session's live mode on every request_permission. */
     permissionMode?: PermissionMode
     /** Inline image attachments upgraded to ACP image content blocks at

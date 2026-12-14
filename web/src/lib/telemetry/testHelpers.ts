@@ -1,4 +1,4 @@
-import type { TelemetryBatch } from '@hapi/protocol/telemetry'
+import type { TelemetryBatch } from '@berry/protocol/telemetry'
 import { installTelemetry, uninstallTelemetry } from './index'
 import { state } from './state'
 
@@ -23,8 +23,8 @@ export function resetTelemetryForTest(): void {
     uninstallTelemetry()
     state.forced = false
     try {
-        localStorage.removeItem('hapi:telemetry:outbox:v1')
-        localStorage.removeItem('hapi:telemetry:device:v1')
+        localStorage.removeItem('berry:telemetry:outbox:v1')
+        localStorage.removeItem('berry:telemetry:device:v1')
     } catch {
         // storage unavailable
     }

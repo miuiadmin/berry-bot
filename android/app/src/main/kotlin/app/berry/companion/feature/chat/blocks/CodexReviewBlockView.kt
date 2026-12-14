@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.CodexReview
 import app.berry.protocol.chat.CodexReviewBlock
@@ -86,7 +86,7 @@ fun CodexReviewBlockView(block: CodexReviewBlock, modifier: Modifier = Modifier)
                         text = if (findingCount == 1) stringResource(R.string.chat_review_findings_one)
                         else stringResource(R.string.chat_review_findings_many, findingCount),
                         style = BerryTypography.wholeLines(BerryTypography.caption.copy(fontWeight = FontWeight.Medium)),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(top = if (review.overallExplanation.isNullOrBlank()) 0.dp else 12.dp),
                     )
                     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,7 +116,7 @@ private fun ReviewHeader(title: String, verdict: String?, confidence: String?) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             verdict?.let { ReviewBadge(it, tokens.bg, MaterialTheme.colorScheme.onSurface, tokens.border) }
-            confidence?.let { ReviewBadge(it, tokens.bg, MaterialTheme.hapi.hint, tokens.border) }
+            confidence?.let { ReviewBadge(it, tokens.bg, MaterialTheme.berry.hint, tokens.border) }
         },
     ) { measurables, constraints ->
         val gap = 8.dp.roundToPx()
@@ -146,7 +146,7 @@ private fun ReviewHeader(title: String, verdict: String?, confidence: String?) {
             }
         }
     }
-    HorizontalDivider(color = MaterialTheme.hapi.divider, modifier = Modifier.fillMaxWidth())
+    HorizontalDivider(color = MaterialTheme.berry.divider, modifier = Modifier.fillMaxWidth())
 }
 
 /**
@@ -173,7 +173,7 @@ private fun ReviewBadge(text: String, container: Color, content: Color, border: 
 private fun FindingItem(finding: CodexReviewFinding) {
     val tokens = MaterialTheme.berryTokens
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val shape = RoundedCornerShape(8.dp)
     Surface(
         shape = shape,

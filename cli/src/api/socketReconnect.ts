@@ -40,7 +40,7 @@ export const SESSION_RECONNECT_BASE_MAX_MS = 2_000
  * no answer each attempt runs out its own handshake timeout (`DEFAULT_SOCKET_CONNECT_TIMEOUT_MS`)
  * first. A hub that is down for longer than those few seconds — its nightly maintenance is — thus
  * moves every runner on to its next entry; the runners come back to the primary once its `/health`
- * has answered twice (`HubEntryManager`'s probe), and `HAPI_API_FAILOVER_AFTER` says how many
+ * has answered twice (`HubEntryManager`'s probe), and `BERRY_API_FAILOVER_AFTER` says how many
  * failures it takes. (With the ceiling at 5 s and five failures it was about 12 s.)
  */
 export const MACHINE_RECONNECT_BASE_MS = 1_000

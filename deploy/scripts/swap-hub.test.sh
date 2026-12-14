@@ -40,8 +40,8 @@ setup_fixture() {
 
     # The binary that is running now: a file of its own, so "installed the asset" and "put the previous one back" are
     # different hashes and a scenario cannot pass by accident.
-    printf '#!/bin/sh\n# the build that is live now\nexit 0\n' > "$FIX/bin/hapi"
-    chmod +x "$FIX/bin/hapi"
+    printf '#!/bin/sh\n# the build that is live now\nexit 0\n' > "$FIX/bin/berry-bot"
+    chmod +x "$FIX/bin/berry-bot"
     printf '{"cliApiToken":"kept-me","corsOrigins":["https://example.test"]}\n' > "$FIX/data/settings.json"
 
     # A scenario sets these before it calls `run_swap`; a prefix assignment on a function call is not scoped in bash,
@@ -103,7 +103,7 @@ fi
 version="${FAKE_HEALTH_VERSION:-}"
 if [ -z "$version" ] && [ "${FAKE_HEALTH_IGNORE_DROPIN:-0}" != "1" ]; then
     dropin="${FAKE_DROPIN_DIR:?}/20-build-tag.conf"
-    [ -f "$dropin" ] && version="$(sed -n 's/.*HAPI_BUILD_TAG=//p' "$dropin" | tail -1)"
+    [ -f "$dropin" ] && version="$(sed -n 's/.*BERRY_BUILD_TAG=//p' "$dropin" | tail -1)"
 fi
 [ -n "$version" ] || version="none"
 printf '{"status":"ok","protocolVersion":1,"version":"%s","capabilities":{}}\n' "$version"
@@ -135,8 +135,8 @@ run_swap() {
         --tag "$TAG" \
         --asset "${ASSET:-/bin/sh}" \
         --sha256 "${SHA:-$(sha256_of /bin/sh)}" \
-        --bin "$FIX/bin/hapi" \
-        --service hapi-hub \
+        --bin "$FIX/bin/berry-bot" \
+        --service berry-hub \
         --data-dir "$FIX/data" \
         --stage-dir "$FIX/stage" \
         --health-url "http://127.0.0.1:3006/health" \
@@ -153,13 +153,13 @@ setup_fixture
 run_swap
 status=$?
 [ "$status" -eq 0 ] && pass "exits 0 on a build that comes up" || { fail "exit $status (expected 0)"; cat "$FIX/state/stderr"; }
-[ "$(sha256_of "$FIX/bin/hapi")" = "$(sha256_of /bin/sh)" ] && pass "installs the asset" || fail "the asset is not what is at --bin"
-grep -q "^Environment=HAPI_BUILD_TAG=$TAG$" "$FIX/dropin/20-build-tag.conf" 2>/dev/null \
+[ "$(sha256_of "$FIX/bin/berry-bot")" = "$(sha256_of /bin/sh)" ] && pass "installs the asset" || fail "the asset is not what is at --bin"
+grep -q "^Environment=BERRY_BUILD_TAG=$TAG$" "$FIX/dropin/20-build-tag.conf" 2>/dev/null \
     && pass "writes the build-tag drop-in" || fail "the drop-in does not carry the tag"
 grep -q "^tag=$TAG$" "$FIX/stage/RECEIPT.txt" 2>/dev/null && pass "leaves a receipt" || fail "no receipt"
 grep -q "^previousSha256=" "$FIX/stage/RECEIPT.txt" 2>/dev/null && pass "the receipt names the build it replaced" || fail "receipt has no previous hash"
 ls "$FIX/data/settings.json.bak.pre-$TAG-"* >/dev/null 2>&1 && pass "backs up settings.json" || fail "settings.json was not backed up"
-[ -f "$FIX/bin/hapi.bak.pre-$TAG-prev" ] && pass "keeps the previous binary for a rollback" || fail "no rollback binary"
+[ -f "$FIX/bin/berry-bot.bak.pre-$TAG-prev" ] && pass "keeps the previous binary for a rollback" || fail "no rollback binary"
 [ ! -d "$FIX/state/swap.lock.d" ] && pass "releases the lock" || fail "the lock was left behind"
 teardown_fixture
 
@@ -170,7 +170,7 @@ run_swap
 status=$?
 [ "$status" -eq 3 ] && pass "exits 3 on a sha256 mismatch" || fail "exit $status (expected 3)"
 stopped && fail "stopped the service for an asset it had not verified" || pass "does not stop the service"
-[ "$(sha256_of "$FIX/bin/hapi")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing" || fail "installed an unverified asset"
+[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing" || fail "installed an unverified asset"
 teardown_fixture
 
 # ---- 3. settings.json that does not parse --------------------------------------
@@ -189,18 +189,18 @@ FAKE_STOP_FAILS=1
 run_swap
 status=$?
 [ "$status" -eq 5 ] && pass "exits 5 when the service does not stop" || fail "exit $status (expected 5)"
-[ "$(sha256_of "$FIX/bin/hapi")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing over a live process" || fail "installed over a running hub"
+[ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of /bin/sh)" ] && pass "installs nothing over a live process" || fail "installed over a running hub"
 teardown_fixture
 
 # ---- 5. a build that does not come up on its version --------------------------
 setup_fixture
-previous_sha="$(sha256_of "$FIX/bin/hapi")"
+previous_sha="$(sha256_of "$FIX/bin/berry-bot")"
 FAKE_HEALTH_IGNORE_DROPIN=1
 FAKE_HEALTH_VERSION="v-old-stack"
 run_swap
 status=$?
 [ "$status" -eq 6 ] && pass "exits 6 when /health reports another build" || fail "exit $status (expected 6)"
-[ "$(sha256_of "$FIX/bin/hapi")" = "$previous_sha" ] && pass "puts the previous binary back" || fail "the rollback did not restore the binary"
+[ "$(sha256_of "$FIX/bin/berry-bot")" = "$previous_sha" ] && pass "puts the previous binary back" || fail "the rollback did not restore the binary"
 grep -q '^result=rolled-back$' "$FIX/stage/RECEIPT.txt" 2>/dev/null && pass "records why it rolled back" || fail "no rollback receipt"
 [ ! -f "$FIX/dropin/20-build-tag.conf" ] && pass "takes the build tag back off" || fail "left a build tag for a build that is not running"
 teardown_fixture
@@ -226,13 +226,13 @@ teardown_fixture
 
 # ---- 8. dry run ----------------------------------------------------------------
 setup_fixture
-previous_sha="$(sha256_of "$FIX/bin/hapi")"
+previous_sha="$(sha256_of "$FIX/bin/berry-bot")"
 EXTRA_ARGS="--dry-run"
 run_swap
 status=$?
 [ "$status" -eq 0 ] && pass "exits 0 for a dry run" || fail "exit $status (expected 0)"
 stopped && fail "stopped the service in a dry run" || pass "stops nothing"
-[ "$(sha256_of "$FIX/bin/hapi")" = "$previous_sha" ] && pass "installs nothing" || fail "installed in a dry run"
+[ "$(sha256_of "$FIX/bin/berry-bot")" = "$previous_sha" ] && pass "installs nothing" || fail "installed in a dry run"
 [ ! -f "$FIX/dropin/20-build-tag.conf" ] && pass "writes no build tag" || fail "wrote a drop-in in a dry run"
 grep -q 'would stop' "$FIX/state/stdout" && pass "says what it would do" || fail "the dry run does not say what it would do"
 teardown_fixture

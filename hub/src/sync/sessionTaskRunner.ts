@@ -2,7 +2,7 @@ import {
     buildSessionTaskMessageLocalId,
     nextRepeatRunAt,
     type SessionTaskErrorCode
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Store } from '../store'
 import {
     SESSION_TASK_RUN_RETENTION_MS,

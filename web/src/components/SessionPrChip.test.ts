@@ -4,7 +4,7 @@ import {
     formatGithubPrChipLabel,
     mergePrChipDisplayProfile,
     resolveGithubPrChipDisplay
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { formatGithubPrChipTitle } from './SessionPrChip'
 import type { GithubPrExternalRef } from '@/types/api'
 

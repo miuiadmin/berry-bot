@@ -14,7 +14,7 @@ import kotlinx.coroutines.test.runTest
 
 /**
  * The browse page opens on the machine the new-session form used last (web
- * `WorkspaceBrowser.tsx:198-209`: `hapi:lastMachineId` → [app.berry.companion.feature.newsession.NewSessionPrefs.lastMachineId]
+ * `WorkspaceBrowser.tsx:198-209`: `berry:lastMachineId` → [app.berry.companion.feature.newsession.NewSessionPrefs.lastMachineId]
  * here), and on the first machine when that name is gone — a remembered id that no
  * machine answers to is not an error, it is simply not a machine that is here.
  */
@@ -68,8 +68,8 @@ class RemoteDirectoryBrowserRememberedMachineTest {
         controller.open(MACHINES, rememberedMachineId = "unplugged")
         advanceUntilIdle()
         assertEquals("mac", controller.state.value.machineId)
-        assertEquals("/data/github/hapi", controller.state.value.path)
-        assertEquals(Triple("mac", "/data/github/hapi", false), calls.last())
+        assertEquals("/data/github/berry", controller.state.value.path)
+        assertEquals(Triple("mac", "/data/github/berry", false), calls.last())
         controller.close()
     }
 
@@ -89,7 +89,7 @@ class RemoteDirectoryBrowserRememberedMachineTest {
 
     /** The web reference's machines: two browsable, one that reports no workspace root at all. */
     private val MACHINES = listOf(
-        machine("mac", host = "ref-local", roots = listOf("/data/github/hapi", "/data/github/notes")),
+        machine("mac", host = "ref-local", roots = listOf("/data/github/berry", "/data/github/notes")),
         machine("laptop", host = "ref-laptop", roots = listOf("/work/proj")),
         machine("box", host = "ref-box", roots = emptyList()),
     )

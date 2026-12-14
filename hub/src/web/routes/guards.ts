@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
+import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import type { Machine, Session, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 
@@ -11,7 +11,7 @@ export function requireSyncEngine(
     if (!engine) {
         // The `code` is what a client can tell this apart by: "the hub is not connected to its CLI" is not "the hub
         // says no" and not "the feature is switched off", and a page that only had the sentence showed one for the
-        // other (2026-12-11 audit, C3: a restart answered 503 here and was explained as `HAPI_SESSION_RESTART=off`).
+        // other (2026-12-11 audit, C3: a restart answered 503 here and was explained as `BERRY_SESSION_RESTART=off`).
         return c.json({ error: 'Not connected', code: 'hub_not_connected' }, 503)
     }
     return engine

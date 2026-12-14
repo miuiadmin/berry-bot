@@ -20,7 +20,7 @@ import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonSize
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.Text
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -84,7 +84,7 @@ private fun ModelNoteCard(words: ModelNoteWords, tag: String, onClose: () -> Uni
             Text(
                 text = words.body,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(top = 2.dp),
             )
             BerryButton(

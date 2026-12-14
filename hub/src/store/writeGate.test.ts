@@ -82,7 +82,7 @@ async function untilHeldByAnother(db: Database): Promise<void> {
 const rigs: Rig[] = []
 
 function make(options: { enabled?: boolean } = {}): Rig {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-write-gate-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-write-gate-'))
     const path = join(dir, 'hub.db')
     const hub = new Database(path, { create: true, readwrite: true, strict: true })
     hub.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; CREATE TABLE t (name TEXT)')
@@ -579,9 +579,9 @@ describe('work that is not an event to be done again', () => {
 })
 
 describe('the switch off', () => {
-    it('HAPI_DB_WRITE_GATE=off: everything is handled as it comes, locked or not, and nothing is paused', () => {
-        const previous = process.env.HAPI_DB_WRITE_GATE
-        process.env.HAPI_DB_WRITE_GATE = 'off'
+    it('BERRY_DB_WRITE_GATE=off: everything is handled as it comes, locked or not, and nothing is paused', () => {
+        const previous = process.env.BERRY_DB_WRITE_GATE
+        process.env.BERRY_DB_WRITE_GATE = 'off'
         try {
             const rig = make()
             rig.otherHolds()
@@ -597,8 +597,8 @@ describe('the switch off', () => {
             expect(rig.gate.current).toBe('open')
             expect(rig.gate.stats().escapes).toBe(1)
         } finally {
-            if (previous === undefined) delete process.env.HAPI_DB_WRITE_GATE
-            else process.env.HAPI_DB_WRITE_GATE = previous
+            if (previous === undefined) delete process.env.BERRY_DB_WRITE_GATE
+            else process.env.BERRY_DB_WRITE_GATE = previous
         }
     })
 })
@@ -657,30 +657,30 @@ describe('what is not kept to be done again', () => {
         rig.otherLetsGo()
         rig.clock.after(25)
         expect(rig.gate.isHolding()).toBe(false)
-        const previous = process.env.HAPI_DB_WRITE_GATE
-        process.env.HAPI_DB_WRITE_GATE = 'off'
+        const previous = process.env.BERRY_DB_WRITE_GATE
+        process.env.BERRY_DB_WRITE_GATE = 'off'
         try {
             const off = make()
             off.otherHolds()
             expect(off.gate.canWrite()).toBe(true)
             expect(off.gate.isHolding()).toBe(false)
         } finally {
-            if (previous === undefined) delete process.env.HAPI_DB_WRITE_GATE
-            else process.env.HAPI_DB_WRITE_GATE = previous
+            if (previous === undefined) delete process.env.BERRY_DB_WRITE_GATE
+            else process.env.BERRY_DB_WRITE_GATE = previous
         }
     })
 
     it('canWrite: with the gate off it is always yes', () => {
-        const previous = process.env.HAPI_DB_WRITE_GATE
-        process.env.HAPI_DB_WRITE_GATE = 'off'
+        const previous = process.env.BERRY_DB_WRITE_GATE
+        process.env.BERRY_DB_WRITE_GATE = 'off'
         try {
             const rig = make()
             rig.otherHolds()
             expect(rig.gate.canWrite()).toBe(true)
             expect(rig.probed).toEqual([])
         } finally {
-            if (previous === undefined) delete process.env.HAPI_DB_WRITE_GATE
-            else process.env.HAPI_DB_WRITE_GATE = previous
+            if (previous === undefined) delete process.env.BERRY_DB_WRITE_GATE
+            else process.env.BERRY_DB_WRITE_GATE = previous
         }
     })
 })
@@ -726,7 +726,7 @@ describe('stopping', () => {
 
 describe('with another process altogether', () => {
     it('a process that holds the write lock for 1.2 s: the hub neither exits nor freezes, and what came meanwhile is handled when it lets go', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-write-gate-real-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-write-gate-real-'))
         const path = join(dir, 'hub.db')
         const hub = new Database(path, { create: true, readwrite: true, strict: true })
         hub.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; CREATE TABLE t (name TEXT)')

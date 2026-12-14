@@ -7,7 +7,7 @@ import java.util.UUID
 
 /**
  * Once-per-install telemetry device identity (web `getOrCreateDeviceId`, the
- * `hapi:telemetry:device:v1` localStorage twin): a random UUID in plain
+ * `berry:telemetry:device:v1` localStorage twin): a random UUID in plain
  * SharedPreferences — not a credential, not a cross-namespace tracker (the
  * hub stamps namespace/user server-side from the JWT, never from the body).
  */

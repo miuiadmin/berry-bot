@@ -1,1 +1,1 @@
-export { buildForkSessionSummary, type ForkSessionSummary } from '@hapi/protocol'
+export { buildForkSessionSummary, type ForkSessionSummary } from '@berry/protocol'

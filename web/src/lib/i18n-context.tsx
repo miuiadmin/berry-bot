@@ -21,7 +21,7 @@ const BOOTSTRAP_EN: Translations = {
     'authorizing': 'Authorizing…',
     'loading.session': 'Loading session…',
     'loading.messages': 'Loading messages…',
-    'login.title': 'HAPI',
+    'login.title': 'Berry Bot',
     'login.subtitle': 'Vibe Coding Anytime, Anywhere',
     'login.bind.title': 'Bind Telegram',
     'login.submit': 'Sign In',
@@ -112,7 +112,7 @@ export function normalizeLocaleTag(tag: string | null | undefined): Locale | nul
 
 function readStoredLocale(): Locale | null {
   try {
-    return normalizeLocaleTag(localStorage.getItem('hapi-lang'))
+    return normalizeLocaleTag(localStorage.getItem('berry-lang'))
   } catch {
     return null
   }
@@ -209,7 +209,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale)
-    localStorage.setItem('hapi-lang', newLocale)
+    localStorage.setItem('berry-lang', newLocale)
     document.documentElement.lang = newLocale
   }, [])
 

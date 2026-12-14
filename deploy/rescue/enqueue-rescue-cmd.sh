@@ -1,5 +1,5 @@
 #!/bin/bash
-# enqueue-rescue-cmd.sh — hub-side operator tool for the hapi rescue channel.
+# enqueue-rescue-cmd.sh — hub-side operator tool for the berry-bot rescue channel.
 #
 # Purpose:
 #   Build a signed rescue command and publish it as a static file that the
@@ -17,18 +17,18 @@
 #
 # Security model:
 #   - HMAC-SHA256 over the canonical string "cmd|nonce|ts" with the shared
-#     secret (/root/.hapi-rescue/secret, chmod 600)
+#     secret (/root/.berry-rescue/secret, chmod 600)
 #   - strict whitelist: restart-runner | kill-agents | runner-status
 #   - the secret URL path itself lives in the nginx location
 #     (nginx-rescue.conf.snippet) and in each machine's env.sh — this script
 #     never needs to know it
 #
 # Install (summary — full SOP in deploy/rescue/README.md):
-#   umask 077 && mkdir -p /root/.hapi-rescue
-#   openssl rand -hex 32 > /root/.hapi-rescue/secret
-#   chmod 600 /root/.hapi-rescue/secret
+#   umask 077 && mkdir -p /root/.berry-rescue
+#   openssl rand -hex 32 > /root/.berry-rescue/secret
+#   chmod 600 /root/.berry-rescue/secret
 #   # distribute the same hex string to each machine's
-#   # ~/.hapi-rescue/env.sh (RESCUE_SECRET) over SSH, never by other means
+#   # ~/.berry-rescue/env.sh (RESCUE_SECRET) over SSH, never by other means
 #
 # Usage:
 #   ./enqueue-rescue-cmd.sh restart-runner   # kill + restart the runner
@@ -37,16 +37,16 @@
 #   ./enqueue-rescue-cmd.sh clear            # remove the pending command
 #
 # Path mapping note (1Panel openresty):
-#   CMD_FILE defaults to the HOST path /opt/1panel/www/hapi-diag/rescue.cmd.
+#   CMD_FILE defaults to the HOST path /opt/1panel/www/berry-diag/rescue.cmd.
 #   The openresty container maps host /opt/1panel/www -> /www, which is the
-#   `root /www/hapi-diag/` used by nginx-rescue.conf.snippet — writing the
+#   `root /www/berry-diag/` used by nginx-rescue.conf.snippet — writing the
 #   host file publishes it at the secret URL. Override both paths via
 #   RESCUE_CMD_FILE / RESCUE_SECRET_FILE env vars for local testing.
 
 set -u
 
-SECRET_FILE="${RESCUE_SECRET_FILE:-/root/.hapi-rescue/secret}"
-CMD_FILE="${RESCUE_CMD_FILE:-/opt/1panel/www/hapi-diag/rescue.cmd}"
+SECRET_FILE="${RESCUE_SECRET_FILE:-/root/.berry-rescue/secret}"
+CMD_FILE="${RESCUE_CMD_FILE:-/opt/1panel/www/berry-diag/rescue.cmd}"
 VALIDITY_SECONDS=600
 
 die() {

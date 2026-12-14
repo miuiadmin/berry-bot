@@ -7,7 +7,7 @@ import { LAUNCH_PLAN_READ_PREFIX } from './sessionLaunch'
 
 /**
  * Not a test: the runner's side of the handover as it runs for real — on
- * Bun, where hapi's runners run (the CLI's other tests run on Node) — for
+ * Bun, where berry-bot's runners run (the CLI's other tests run on Node) — for
  * `launchHandover.bun.test.ts`. Starts wrappers the way `run.ts` does (the
  * exec chain of `spawnHappyCLI`, detached, the plan's pipe on standard
  * input) and says what became of each in one line of JSON on stdout.
@@ -31,7 +31,7 @@ function startWrapper(script: string, plan: unknown): ReturnType<typeof spawn> {
 
 /** A wrapper that reads its standard input to its end (after `delayMs`), tells the runner so on standard error as the real wrapper does, and says what it got. */
 function readerScript(delayMs: number): string {
-    return `const hadMark = process.env.HAPI_MODEL_LAUNCH_VIA_STDIN === '1';
+    return `const hadMark = process.env.BERRY_MODEL_LAUNCH_VIA_STDIN === '1';
 await new Promise((r) => setTimeout(r, ${delayMs}));
 const chunks = []; for await (const c of process.stdin) chunks.push(c);
 const text = Buffer.concat(chunks).toString('utf8');
@@ -129,7 +129,7 @@ const out: { [key: string]: unknown } = { runtime: `Bun ${Bun.version}` }
 
 // C. The spawn itself fails (no such program): with a pipe on standard input, as run.ts has it before it knows.
 {
-    const failed = spawn('/no/such/hapi-for-this-test', ['claude'], { stdio: [launchPlanStdio({}), 'pipe', 'pipe'], detached: true })
+    const failed = spawn('/no/such/berry-bot-for-this-test', ['claude'], { stdio: [launchPlanStdio({}), 'pipe', 'pipe'], detached: true })
     const error = await new Promise<Error>((resolve) => failed.once('error', resolve))
     await new Promise((resolve) => setTimeout(resolve, 1000))
     out.C = { pid: failed.pid ?? null, spawnError: String((error as { code?: unknown }).code) }

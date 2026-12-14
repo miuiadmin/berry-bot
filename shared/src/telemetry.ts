@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /**
- * hapi 遥测统一契约(web SDK ⇄ hub ingest 双端同源)。
+ * Berry Bot 遥测统一契约(web SDK ⇄ hub ingest 双端同源)。
  *
  * 设计真相源:《文档/技术调研/hapi日志观测研究-2026-11-20.md》§4(事件 schema)与 §3.4(裁决)。
  * 管线:web 端 fail-silent SDK 批量 POST /api/telemetry/events(keepalive fetch 唯一通道,

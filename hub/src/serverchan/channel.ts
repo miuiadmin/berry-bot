@@ -1,5 +1,5 @@
 import type { Session } from '../sync/syncEngine'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type { NotificationChannel } from '../notifications/notificationTypes'
 import { getAgentName, getSessionName } from '../notifications/sessionInfo'
 import type { VisibilityTracker } from '../visibility/visibilityTracker'
@@ -30,7 +30,7 @@ export class ServerChanChannel implements NotificationChannel {
         const agentName = getAgentName(session)
         const name = getSessionName(session)
         const url = buildSessionUrl(this.publicUrl, session.id)
-        await this.send('HAPI Ready for input', `${agentName} 正在等待输入\n\n会话：${name}\n\n${url}`)
+        await this.send('Berry Bot Ready for input', `${agentName} 正在等待输入\n\n会话：${name}\n\n${url}`)
     }
 
     async sendPermissionRequest(session: Session): Promise<void> {
@@ -45,7 +45,7 @@ export class ServerChanChannel implements NotificationChannel {
         const toolName = request?.tool ? ` (${request.tool})` : ''
         const url = buildSessionUrl(this.publicUrl, session.id)
         await this.send(
-            inputNotification ? `HAPI ${inputNotification.title}` : 'HAPI Permission Request',
+            inputNotification ? `Berry Bot ${inputNotification.title}` : 'Berry Bot Permission Request',
             `${inputNotification?.body ?? `${name}${toolName}`}\n\n${url}`
         )
     }
@@ -58,12 +58,12 @@ export class ServerChanChannel implements NotificationChannel {
         const agentName = getAgentName(session)
         const name = getSessionName(session)
         const url = buildSessionUrl(this.publicUrl, session.id)
-        await this.send('HAPI Session completed', `${agentName} · ${name}\n\n会话已结束。\n\n${url}`)
+        await this.send('Berry Bot Session completed', `${agentName} · ${name}\n\n会话已结束。\n\n${url}`)
     }
 
     /** Something of the hub itself, of no session: said whatever the page shows, as one message. */
     async sendHubAlert(message: string): Promise<void> {
-        await this.send('HAPI hub', message)
+        await this.send('Berry Bot hub', message)
     }
 
     private async send(title: string, desp: string): Promise<void> {

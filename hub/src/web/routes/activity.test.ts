@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { AgentActivityResponse } from '@hapi/protocol/apiTypes'
+import type { AgentActivityResponse } from '@berry/protocol/apiTypes'
 import { Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'
 import { createActivityRoutes } from './activity'

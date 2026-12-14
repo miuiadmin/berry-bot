@@ -30,13 +30,13 @@ class SessionDecodingTest {
               "active": true,
               "activeAt": null,
               "metadata": {
-                "path": "/data/github/hapi",
+                "path": "/data/github/berry",
                 "host": "devbox",
                 "name": "protocol port",
                 "flavor": "claude",
                 "startingMode": "remote",
                 "summary": {"text": "Porting wire models", "updatedAt": 1755000004000},
-                "worktree": {"basePath": "/data/github/hapi", "branch": "native-apps", "name": "na"},
+                "worktree": {"basePath": "/data/github/berry", "branch": "native-apps", "name": "na"},
                 "capabilities": {"terminal": true, "conversationHistory": {"forkCurrent": true}},
                 "slashCommands": ["compact", "clear"],
                 "claudeSessionId": "unmodeled-field-must-be-ignored",
@@ -79,7 +79,7 @@ class SessionDecodingTest {
         assertNull(session.globalPinned)
 
         val metadata = assertNotNull(session.metadata)
-        assertEquals("/data/github/hapi", metadata.path)
+        assertEquals("/data/github/berry", metadata.path)
         assertEquals("claude", metadata.flavor)
         assertEquals("remote", metadata.startingMode)
         assertEquals("Porting wire models", metadata.summary?.text)
@@ -133,7 +133,7 @@ class SessionDecodingTest {
               "updatedAt": 2,
               "active": false,
               "metadata": {
-                "path": "/data/github/hapi",
+                "path": "/data/github/berry",
                 "host": "devbox",
                 "capabilities": {"conversationHistory": {"forkCurrent": false, "forkAtMessage": true, "rewindToMessage": true}},
                 "conversationHistoryPoints": {"msg-local-1": true, "msg-local-2": true},
@@ -171,7 +171,7 @@ class SessionDecodingTest {
                 "globalPinned": false,
                 "metadata": {
                   "name": "protocol port",
-                  "path": "/data/github/hapi",
+                  "path": "/data/github/berry",
                   "machineId": "mach-1",
                   "summary": {"text": "Porting wire models"},
                   "flavor": "claude",

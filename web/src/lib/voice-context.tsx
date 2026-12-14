@@ -1,3 +1,4 @@
+import { VOICE_LANGUAGE_KEY } from '@/lib/storageKeys'
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
 import type { ConversationStatus, StatusCallback } from '@/realtime/types'
 import { VOICE_BACKEND_MOUNT_REQUEST_EVENT, VOICE_BACKEND_READY_EVENT } from '@/realtime/voiceBackendEvents'
@@ -94,7 +95,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         const contextPlan = voiceHooks.prepareVoiceSession(sessionId)
         storeVoiceContextNotice(contextPlan.notice)
 
-        const voiceLang = localStorage.getItem('hapi-voice-lang')
+        const voiceLang = localStorage.getItem(VOICE_LANGUAGE_KEY)
         const elevenLabsLang = getElevenLabsCodeFromPreference(voiceLang)
         const voiceId = readStoredVoiceSelection('elevenlabs') ?? undefined
 

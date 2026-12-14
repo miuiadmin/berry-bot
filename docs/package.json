@@ -1,7 +1,7 @@
 {
-  "name": "hapi-docs",
+  "name": "berry-bot-docs",
   "version": "1.0.0",
-  "description": "HAPI Documentation",
+  "description": "Berry Bot Documentation",
   "type": "module",
   "scripts": {
     "docs:dev": "vitepress dev",
@@ -9,7 +9,7 @@
     "docs:preview": "vitepress preview",
     "docs:check": "bun scripts/check-docs.ts"
   },
-  "keywords": ["hapi", "ai", "agent", "documentation"],
+  "keywords": ["berry-bot", "ai", "agent", "documentation"],
   "author": "",
   "license": "AGPL-3.0-only",
   "devDependencies": {

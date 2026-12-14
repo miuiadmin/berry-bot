@@ -147,7 +147,7 @@ vi.mock('axios', () => ({
 }))
 
 import { ApiSessionClient } from './apiSession'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { registerSessionConfigRpc } from '@/agent/sessionConfigRpc'
 import { HubEntryManager } from './hubEntryManager'
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SessionTask, UpdateSessionTaskRequest } from '@hapi/protocol'
+import type { SessionTask, UpdateSessionTaskRequest } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import { isSessionTaskGone, useSessionTaskMutations } from '@/hooks/queries/useSessionTasks'
 import { formatTaskInterval, formatTaskIntervalCount, taskStatus } from '@/lib/sessionTasks'

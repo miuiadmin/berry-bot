@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject } from '@hapi/protocol'
-import { unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
-import type { DeleteMessageResponse, Metadata, NativeDeleteTarget } from '@hapi/protocol/schemas'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject } from '@berry/protocol'
+import { unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
+import type { DeleteMessageResponse, Metadata, NativeDeleteTarget } from '@berry/protocol/schemas'
 import type { StoredMessage } from '../store/types'
 
 export type DeleteExpandedReason = NonNullable<DeleteMessageResponse['expandedReason']>

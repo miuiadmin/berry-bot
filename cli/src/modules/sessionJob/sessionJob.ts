@@ -4,7 +4,7 @@
  */
 
 import axios, { type AxiosInstance } from 'axios'
-import type { AttachedJob, AttachedJobPatch, AttachedJobUpsert } from '@hapi/protocol'
+import type { AttachedJob, AttachedJobPatch, AttachedJobUpsert } from '@berry/protocol'
 import { getAuthToken } from '@/api/auth'
 import { getActiveHubBaseUrl } from '@/api/hubEntryManager'
 import { buildHubRequestHeaders } from '@/api/hubExtraHeaders'
@@ -32,7 +32,7 @@ export class SessionJobError extends Error {
     }
 }
 
-/** When a session job may be attached. Shared by the MCP tool description and `hapi job --help`. */
+/** When a session job may be attached. Shared by the MCP tool description and `berry-bot job --help`. */
 export const SESSION_JOB_GATE =
     'Default is NOT to attach a job. Only for a process that must keep running after this agent goes idle'
     + ' and that the operator would reopen the chat to ask about (hours-long batch, nohup script, daemon you own).'
@@ -41,15 +41,15 @@ export const SESSION_JOB_GATE =
 
 /** Exact Shell recipe agents should run instead of MCP set or update-before-create. */
 export const SESSION_JOB_RUN_RECIPE =
-    'hapi job run <session-id> <job-key> --label "<label>" --progress unknown|fraction|until … -- <cmd>…'
+    'berry-bot job run <session-id> <job-key> --label "<label>" --progress unknown|fraction|until … -- <cmd>…'
     + ' (required --progress: unknown=stripes; fraction=remaining+total|done+total;'
     + ' until=--until <iso> with auto remaining on heartbeats).'
     + ' Fraction without a continuous updater freezes — keep updating done/remaining.'
-    + ' (use "$HAPI_SESSION_ID" only when it matches the operator /sessions/<id> chat row;'
+    + ' (use "$BERRY_SESSION_ID" only when it matches the operator /sessions/<id> chat row;'
     + ' remote Cursor: pass the URL uuid explicitly)'
 
 /**
- * What a live refusal means for the operator (`hapi job clear`, exit 7): the
+ * What a live refusal means for the operator (`berry-bot job clear`, exit 7): the
  * hub guards live meters because their owner cannot tell its row is gone — it
  * keeps PATCHing a 404, and the terminal state / `wakeOnTerminal` are swallowed
  * with the record. Erasing one anyway is the CLI's explicit `--force`, and even
@@ -65,8 +65,8 @@ export function formatSessionJobLiveHint(jobKey: string): string {
 }
 
 /**
- * What a live refusal on a *write* means for the operator (`hapi job update`,
- * `hapi job set`, exit 7): the hub keeps the row of work in progress from being
+ * What a live refusal on a *write* means for the operator (`berry-bot job update`,
+ * `berry-bot job set`, exit 7): the hub keeps the row of work in progress from being
  * ended by a caller that does not own the run. A terminal status here is not a
  * harmless label — it fires the job's `--wake-on-terminal` (the hub resumes the
  * session and posts a prompt into the running work) and is then contradicted by
@@ -77,7 +77,7 @@ export function formatSessionJobLiveWriteHint(jobKey: string, action: 'update' |
         `job '${jobKey}' is still reporting — the hub refuses to change a live meter`,
         '(its supervisor is writing the same row: a status written here would fire the job wake'
         + ' into running work, and the next heartbeat would write over it).',
-        `Stop the job first, or re-run \`hapi job ${action}\` with --force to write it anyway.`
+        `Stop the job first, or re-run \`berry-bot job ${action}\` with --force to write it anyway.`
     ].join(' ')
 }
 
@@ -110,16 +110,16 @@ export function isSessionJobNotFoundError(error: unknown): boolean {
 
 /** Shown after update when progress reads done but status is still running. */
 export const SESSION_JOB_REMAINING_ZERO_HINT =
-    'remaining is 0 but status is still running — pass --status completed when work is finished, or hapi job clear to drop the meter.'
+    'remaining is 0 but status is still running — pass --status completed when work is finished, or berry-bot job clear to drop the meter.'
 
 const AUTH_RECOVERY_HINT =
-    'On a remote runner, set HAPI_API_URL to the runner hub, and set CLI_API_TOKEN ' +
-    'or run `hapi auth login`. Prefer `hapi job` over raw JWT+curl.'
+    'On a remote runner, set BERRY_API_URL to the runner hub, and set CLI_API_TOKEN ' +
+    'or run `berry-bot auth login`. Prefer `berry-bot job` over raw JWT+curl.'
 
 function resolveApiUrl(apiUrl?: string): string {
     const raw = getActiveHubBaseUrl(apiUrl)
     if (!raw) {
-        throw new SessionJobError('bad_args', `HAPI API URL is empty. ${AUTH_RECOVERY_HINT}`)
+        throw new SessionJobError('bad_args', `Berry Bot API URL is empty. ${AUTH_RECOVERY_HINT}`)
     }
     return raw
 }
@@ -134,7 +134,7 @@ function resolveAccessToken(accessToken?: string): string {
     if (!token) {
         throw new SessionJobError(
             'bad_args',
-            `CLI_API_TOKEN is required (run \`hapi auth login\`). ${AUTH_RECOVERY_HINT}`
+            `CLI_API_TOKEN is required (run \`berry-bot auth login\`). ${AUTH_RECOVERY_HINT}`
         )
     }
     return token
@@ -466,7 +466,7 @@ export type SessionJobClearResult = {
  * a *terminal* status written over a row that is still reporting is refused with
  * `409 attached_job_running` unless the caller names the run generation (a
  * supervisor's own `runId`) or confirms the act ([confirmLive] →
- * `?confirm=live`, i.e. `hapi job set --force`). Creating a row, keeping it
+ * `?confirm=live`, i.e. `berry-bot job set --force`). Creating a row, keeping it
  * `running`, and a new generation taking the key over are all unaffected.
  */
 export async function setSessionJob(

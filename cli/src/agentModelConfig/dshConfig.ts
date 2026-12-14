@@ -31,7 +31,7 @@ import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { isAlias, isMap, isSeq, parseDocument, stringify, type Node } from 'yaml'
-import { CATALOG_DSH_ROUTE_PATTERN } from '@hapi/protocol/modelCatalog'
+import { CATALOG_DSH_ROUTE_PATTERN } from '@berry/protocol/modelCatalog'
 import type {
     AgentModelFlavorApplyResult,
     DshModelConfig,
@@ -39,13 +39,13 @@ import type {
     InspectedDshModelConfig,
     InspectedDshModelEntry,
     MachineAgentModelConfigFlavorReport,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import { DSH_DEFAULT_ACP_COMMAND, resolveDshAcpCommand } from '@/dsh/utils/dshBackend'
 import { sha256Hex } from './atomicFile'
 
-import { findInlineSecret, hasSecretLookingName, isSecretConfigEntry } from '@hapi/protocol/modelCatalog'
+import { findInlineSecret, hasSecretLookingName, isSecretConfigEntry } from '@berry/protocol/modelCatalog'
 // The same predicates for the modules that have always taken them from here.
-export { findInlineSecret, hasSecretLookingName, isSecretConfigEntry, isSecretValueKey } from '@hapi/protocol/modelCatalog'
+export { findInlineSecret, hasSecretLookingName, isSecretConfigEntry, isSecretValueKey } from '@berry/protocol/modelCatalog'
 
 export const DSH_PLUGIN_IDS = {
     llm: 'llm-deepseek',
@@ -139,13 +139,13 @@ function profileFromArgs(args: string[]): string | null {
 
 /**
  * How dsh is launched on this machine and whether the hub overlay can be
- * appended. A custom server (`HAPI_DSH_ACP_COMMAND` with its own `--config`
+ * appended. A custom server (`BERRY_DSH_ACP_COMMAND` with its own `--config`
  * or bare arguments) is left alone.
  */
 export function resolveDshLaunch(env: NodeJS.ProcessEnv = process.env): DshLaunch {
-    const override = env.HAPI_DSH_ACP_COMMAND?.trim()
-    const argsJson = env.HAPI_DSH_ACP_ARGS_JSON?.trim()
-    const config = env.HAPI_DSH_ACP_CONFIG?.trim()
+    const override = env.BERRY_DSH_ACP_COMMAND?.trim()
+    const argsJson = env.BERRY_DSH_ACP_ARGS_JSON?.trim()
+    const config = env.BERRY_DSH_ACP_CONFIG?.trim()
     const unsupported = (reason: string): DshLaunch => ({
         command: override || DSH_DEFAULT_ACP_COMMAND,
         args: [],
@@ -154,10 +154,10 @@ export function resolveDshLaunch(env: NodeJS.ProcessEnv = process.env): DshLaunc
         profile: '',
     })
     if (override && !argsJson && !config) {
-        return unsupported('HAPI_DSH_ACP_COMMAND names a custom DSH server without profile arguments, so there is no --patch to append to')
+        return unsupported('BERRY_DSH_ACP_COMMAND names a custom DSH server without profile arguments, so there is no --patch to append to')
     }
     if (override && config && !argsJson) {
-        return unsupported('HAPI_DSH_ACP_COMMAND with HAPI_DSH_ACP_CONFIG is a legacy --config server, which has no --patch')
+        return unsupported('BERRY_DSH_ACP_COMMAND with BERRY_DSH_ACP_CONFIG is a legacy --config server, which has no --patch')
     }
     try {
         const resolved = resolveDshAcpCommand(env)
@@ -168,7 +168,7 @@ export function resolveDshLaunch(env: NodeJS.ProcessEnv = process.env): DshLaunc
             profile: profileFromArgs(resolved.args) ?? 'web',
         }
     } catch (error) {
-        return unsupported(error instanceof Error ? error.message : 'HAPI_DSH_ACP_ARGS_JSON is not usable')
+        return unsupported(error instanceof Error ? error.message : 'BERRY_DSH_ACP_ARGS_JSON is not usable')
     }
 }
 

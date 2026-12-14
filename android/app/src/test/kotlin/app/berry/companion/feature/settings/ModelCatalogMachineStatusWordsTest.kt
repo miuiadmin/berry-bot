@@ -64,7 +64,7 @@ class ModelCatalogMachineStatusWordsTest {
         compose.onNodeWithTag("line-dsh-legacy").assertTextEquals("DSH · Keeps its own setup")
         compose.onNodeWithTag("line-claude-unconfigured").assertTextEquals("Claude Code · Not set up on this machine")
         compose.onNodeWithTag("line-claude-unsupported").assertTextEquals("Claude Code · Not available on this machine")
-        compose.onNodeWithTag("line-claude-old-runner").assertTextEquals("Claude Code · hapi needs an update")
+        compose.onNodeWithTag("line-claude-old-runner").assertTextEquals("Claude Code · Berry Bot needs an update")
         compose.onNodeWithTag("line-dsh-not-collected").assertTextEquals("DSH · Not read yet")
     }
 

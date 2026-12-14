@@ -62,12 +62,33 @@ class StoreSyncTargets(
     internal val resyncQueue: GapResyncQueue = GapResyncQueue(scope),
     private val onGlobalMessageReceived: (SyncEvent.MessageReceived) -> Unit = {},
     private val onGlobalResume: (EngineEvent.Resume) -> Unit = {},
+    private val onWindowDeliveryError: (Exception) -> Unit = {},
 ) : SyncTargets {
 
     private data class WindowDelivery(val scope: SseSubscriptionKey, val event: SyncEvent, val eventId: String? = null)
 
     private val windowEvents: Channel<WindowDelivery>? =
-        if (messageWindows == null) null else Channel(Channel.UNLIMITED)
+        if (messageWindows == null) null else Channel(WINDOW_EVENT_BUFFER_CAPACITY)
+
+    private fun enqueueWindowDelivery(eventScope: SseSubscriptionKey, event: SyncEvent, eventId: String? = null) {
+        val channel = windowEvents ?: return
+        if (!channel.trySend(WindowDelivery(eventScope, event, eventId)).isSuccess) {
+            val sid = event.sessionIdOrNull() ?: return
+            val windows = messageWindows ?: return
+            scope.launch {
+                val store = windows.peek(sid) ?: return@launch
+                resyncQueue.enqueueBatch(
+                    listOf(
+                        GapResyncTask(
+                            key = "messages:$sid",
+                            priority = GapResyncPriority.MESSAGES,
+                            run = { store.recoverAfterGapResume() },
+                        ),
+                    ),
+                )
+            }
+        }
+    }
 
     /** Numeric Hub ids are ordered within a hub epoch and namespace; opaque ids deduplicate only exact repeats. */
     private data class QueueEventLane(val epochOrEventId: String, val namespaceTag: String? = null)
@@ -128,7 +149,8 @@ class StoreSyncTargets(
                         deliverToWindow(windows, eventScope, event, eventId)
                     } catch (cancellation: CancellationException) {
                         throw cancellation
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        onWindowDeliveryError(error)
                         // A failed tail sync inside onMessageEvent surfaces as
                         // the window's own warning state; keep consuming.
                     }
@@ -140,7 +162,7 @@ class StoreSyncTargets(
     override fun onSessionEvent(scope: SseSubscriptionKey, event: SyncEvent) {
         sessions.applySessionEvent(scope, event)
         if (event is SyncEvent.SessionRemoved) {
-            windowEvents?.trySend(WindowDelivery(scope, event))
+            enqueueWindowDelivery(scope, event)
             tasks?.remove(event.sessionId)
         }
     }
@@ -158,7 +180,7 @@ class StoreSyncTargets(
         onMessageEvent(scope, event, eventId = null)
 
     override fun onMessageEvent(scope: SseSubscriptionKey, event: SyncEvent, eventId: String?) {
-        windowEvents?.trySend(WindowDelivery(scope, event, eventId))
+        enqueueWindowDelivery(scope, event, eventId)
 
         // Session-list bookkeeping is a global-pipe concern only.
         if (scope !is SseSubscriptionKey.Global) return
@@ -410,3 +432,4 @@ class StoreSyncTargets(
 
 /** Limit retained row cursors across sessions and hub epochs. */
 private const val QUEUE_TARGET_CURSOR_LIMIT = 4096
+private const val WINDOW_EVENT_BUFFER_CAPACITY = 1024

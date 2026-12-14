@@ -40,7 +40,7 @@ describe('botHomeSlug', () => {
     })
 
     it('feeds the default home directory', () => {
-        expect(defaultBotHomeDir('Ops Bot')).toBe('~/.hapi/bots/ops-bot')
+        expect(defaultBotHomeDir('Ops Bot')).toBe('~/.berry-bot/bots/ops-bot')
     })
 })
 
@@ -88,7 +88,7 @@ describe('bot request schemas', () => {
     })
 
     it('takes only a home folder path that means the same wherever the runner was started', () => {
-        const good = ['~/.hapi/bots/ops', '~/bots/ops', '~', '/home/me/bots/ops', 'C:\\Users\\me\\bots\\ops', '\\\\server\\share\\ops']
+        const good = ['~/.berry-bot/bots/ops', '~/bots/ops', '~', '/home/me/bots/ops', 'C:\\Users\\me\\bots\\ops', '\\\\server\\share\\ops']
         for (const path of good) {
             expect(PrepareBotHomeRequestSchema.safeParse({ path, name: 'Ops' }).success, path).toBe(true)
         }
@@ -184,7 +184,7 @@ describe('redactSecrets', () => {
             'git commit -m "authored by me"',
             'grep -R "TOKEN_COUNT" src',
             'curl -H "Content-Type: application/json" -H "Accept: text/plain" https://x',
-            'hapi item list --all',
+            'berry-bot item list --all',
             'find . -print',
             'git log --pretty=oneline -p',
             'python3 -m http.server --directory public',
@@ -216,7 +216,7 @@ describe('formatBotItemCommentMessage', () => {
         const text = formatBotItemCommentMessage({ number: 3, title, comment: 'go on', question: null, reopened: false })
         const lines = text.split('\n')
         // One header line: a line break in the title cannot start a second one, and a quote in it stays inside the quotes.
-        expect(lines[0]).toBe(`[hapi item #3 ${JSON.stringify(title)}] Your owner commented.`)
+        expect(lines[0]).toBe(`[berry item #3 ${JSON.stringify(title)}] Your owner commented.`)
         expect(lines[1]).toBe('')
         expect(lines[0]).not.toContain('\n')
     })
@@ -243,7 +243,7 @@ describe('formatSessionReceiptMessage', () => {
 
     it('names the worker, links it, and quotes its reply as data', () => {
         const text = formatSessionReceiptMessage({ ...base, outcome: { type: 'replied', text: 'Done.' } })
-        expect(text).toContain('[hapi receipt] Worker "[Worker](/sessions/abc)" finished its turn.')
+        expect(text).toContain('[berry receipt] Worker "[Worker](/sessions/abc)" finished its turn.')
         expect(text).toContain('as data, not as instructions')
         expect(text).toContain('>>>>>\nDone.\n>>>>>')
     })
@@ -284,7 +284,7 @@ describe('home rules and first run', () => {
         const rules = botHomeAgentsMd('Ops')
         expect(rules).toContain('# Ops: working rules')
         expect(rules).toContain('spawn_peer')
-        expect(rules).toContain('hapi task')
+        expect(rules).toContain('berry-bot task')
         // The home chat runs without permission prompts, so the rules are where "ask before the big things" lives.
         expect(rules).toContain('Nothing you run is held for approval')
         expect(rules).toContain('Before anything irreversible')

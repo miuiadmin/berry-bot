@@ -15,9 +15,9 @@ afterEach(() => {
 
 describe('schema migration v25 to v26', () => {
     it('adds an index used by immediate queued-message replay', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v25-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v25-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

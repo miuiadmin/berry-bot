@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { AgentActivityResponse } from '@hapi/protocol/apiTypes'
+import type { AgentActivityResponse } from '@berry/protocol/apiTypes'
 import type { WebAppEnv } from '../middleware/auth'
 import type { Store } from '../../store'
 import { ACTIVITY_DEFAULT_WINDOW_MS, ACTIVITY_MAX_WINDOW_MS, getAgentActivity } from '../../sync/activityService'

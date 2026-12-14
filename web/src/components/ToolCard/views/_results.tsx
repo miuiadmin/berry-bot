@@ -1,7 +1,7 @@
 import type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/_all'
 import type { ToolCallBlock } from '@/chat/types'
 import type { ReactNode } from 'react'
-import { isObject, safeStringify } from '@hapi/protocol'
+import { isObject, safeStringify } from '@berry/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { ChecklistList, extractTodoChecklist } from '@/components/ToolCard/checklist'

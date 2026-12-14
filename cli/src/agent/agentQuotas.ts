@@ -7,7 +7,7 @@ import type {
     AgentQuotaAccount,
     AgentQuotaBucket,
     AgentQuotasResponse
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import { buildAgyAcpEnv } from '@/agy/utils/agyAcpBackend'
 import { getDefaultClaudeCodePath } from '@/claude/sdk/utils'
 import { CodexAppServerClient } from '@/codex/codexAppServerClient'
@@ -17,7 +17,7 @@ import type {
     CodexRateLimitEntry,
     CodexRateLimitWindow
 } from '@/codex/appServerTypes'
-import { resolveHapiHomeDir } from '@/configuration'
+import { resolveBerryHomeDir } from '@/configuration'
 import { withBunRuntimeEnv } from '@/utils/bunRuntime'
 import { killProcessByChildProcess } from '@/utils/process'
 import { getAgentAvailability } from './agentAvailability'
@@ -27,9 +27,9 @@ const CACHE_TTL_MS = 60_000
 const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 5_000
 const AGY_PROBE_TIMEOUT_MS = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS
 const CLAUDE_PROBE_TIMEOUT_MS = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS
-const CLAUDE_INIT_REQ_ID = 'hapi-claude-quota-init'
-const CLAUDE_STATUS_REQ_ID = 'hapi-claude-quota-status'
-const CLAUDE_USAGE_REQ_ID = 'hapi-claude-quota-usage'
+const CLAUDE_INIT_REQ_ID = 'berry-bot-claude-quota-init'
+const CLAUDE_STATUS_REQ_ID = 'berry-bot-claude-quota-status'
+const CLAUDE_USAGE_REQ_ID = 'berry-bot-claude-quota-usage'
 // Plan windows read from the CLI `get_usage` control request, in display order.
 const CLAUDE_USAGE_WINDOW_KEYS = ['five_hour', 'seven_day'] as const
 
@@ -177,7 +177,7 @@ export function extractCodexQuotaBuckets(response: AccountRateLimitsReadResponse
     return buckets
 }
 
-// Live in-memory observations + cross-process per-observation atomic files under HAPI_HOME/agent-quotas-live
+// Live in-memory observations + cross-process per-observation atomic files under BERRY_HOME/agent-quotas-live
 type LiveClaudeBucketRecord = AgentQuotaBucket & {
     updatedAt: number
     accountKey: string
@@ -205,10 +205,10 @@ function sanitizeKeySegment(value: string): string {
 }
 
 function resolveLiveQuotaStateDir(env: NodeJS.ProcessEnv = process.env): string | null {
-    if (env.VITEST === 'true' && !env.HAPI_HOME) {
+    if (env.VITEST === 'true' && !env.BERRY_HOME) {
         return null
     }
-    return join(resolveHapiHomeDir(env), 'agent-quotas-live')
+    return join(resolveBerryHomeDir(env), 'agent-quotas-live')
 }
 
 function writeAtomicJsonFile(filePath: string, payload: unknown): void {
@@ -525,7 +525,7 @@ export async function probeCodexQuota(
                 await client.connect()
                 await client.initialize({
                     clientInfo: {
-                        name: 'hapi-codex-quota',
+                        name: 'berry-bot-codex-quota',
                         version: '1.0.0'
                     },
                     capabilities: {

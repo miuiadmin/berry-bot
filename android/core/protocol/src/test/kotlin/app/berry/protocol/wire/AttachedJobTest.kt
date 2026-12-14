@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
 /**
- * tiann/hapi#1404 on the list row: wire decoding, the strict `>` version gate
+ * upstream #1404 on the list row: wire decoding, the strict `>` version gate
  * of web `patchSessionSummary`, render relevance and the row helpers.
  */
 class AttachedJobTest {

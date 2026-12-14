@@ -27,11 +27,11 @@
 
     <string name="settings_models_machine_last_read_failed">Последнее чтение (%1$s) не удалось: %2$s.</string>
     <string name="settings_models_machine_read_error_timeout">машина не ответила вовремя</string>
-    <string name="settings_models_machine_read_error_runner_not_connected">её hapi не подключён</string>
+    <string name="settings_models_machine_read_error_runner_not_connected">её Berry Bot не подключён</string>
     <string name="settings_models_machine_read_error_bad_answer">ответ не удалось разобрать</string>
-    <string name="settings_models_machine_read_error_runner_error">её hapi завершился ошибкой</string>
+    <string name="settings_models_machine_read_error_runner_error">её Berry Bot завершился ошибкой</string>
     <string name="settings_models_machine_read_error_busy">она уже считывалась</string>
-    <string name="settings_models_machine_read_error_not_capable">её hapi нужно обновить</string>
+    <string name="settings_models_machine_read_error_not_capable">её Berry Bot нужно обновить</string>
     <string name="settings_models_machine_notice_handlers_not_registered">Runner этой машины ещё не подключён; как только он подключится, её шлюзы будут проверены автоматически. Ни один шлюз не помечен как недоступный.</string>
 
     <string name="settings_models_calls_end_ok">Успешно</string>

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { DshForkTurnProof } from '@hapi/protocol/apiTypes'
+import type { DshForkTurnProof } from '@berry/protocol/apiTypes'
 
 /** Proofs compare complete, canonical operator turns, not rendered text or timestamps. */
 export type DshTurnProof = DshForkTurnProof
@@ -32,7 +32,7 @@ export function proveDshCompletedTurn(
     if (!Number.isSafeInteger(keptTurnCount) || keptTurnCount <= 0 || keptTurnCount > shown.length) {
         throw new Error('No completed DSH turn at the selected boundary')
     }
-    if (shown.length !== native.length) throw new Error('HAPI and DSH have different complete turn counts')
+    if (shown.length !== native.length) throw new Error('Berry Bot and DSH have different complete turn counts')
     let previousSeq = -1
     for (let index = 0; index < native.length; index++) {
         const turn = native[index]!

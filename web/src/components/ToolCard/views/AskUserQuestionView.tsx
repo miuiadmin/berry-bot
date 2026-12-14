@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
 import { DSH_QUESTION_ANSWERS_KEY, isDshNativeQuestion, parseAskUserQuestionInput } from '@/components/ToolCard/askUserQuestion'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import { isCursorAskQuestionToolName, parseCursorAskQuestionInput } from '@/components/ToolCard/cursorAskQuestion'
 import {

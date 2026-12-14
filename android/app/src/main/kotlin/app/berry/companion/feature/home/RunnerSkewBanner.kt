@@ -32,6 +32,7 @@ import app.berry.companion.R
 import app.berry.protocol.wire.BerryJson
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.RunnerSkew
+import app.berry.protocol.wire.UpgradeRunnerResponse
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -80,6 +81,9 @@ data class RunnerSkewRowUi(
     /** Restart enabled only when newer-on-disk AND supervised. */
     val canRestart: Boolean,
     val restarting: Boolean,
+    /** Runner supports remote OTA upgrade via `POST /api/machines/:id/upgrade-runner`. */
+    val canUpgradeOta: Boolean = false,
+    val upgrading: Boolean = false,
     /**
      * Why Restart waits while it is disabled (web `restartTitle`): no newer
      * CLI on disk, or no supervisor; null while the button is live.
@@ -112,14 +116,19 @@ class RunnerSkewChrome(
     private val restartRunner: suspend (machineId: String) -> Unit,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val upgradeRunner: (suspend (machineId: String) -> UpgradeRunnerResponse)? = null,
 ) {
     private val minimized = MutableStateFlow(false)
     private val dismissedUntilMs = MutableStateFlow(0L)
     private val restartingId = MutableStateFlow<String?>(null)
+    private val upgradingId = MutableStateFlow<String?>(null)
     private val restartError = MutableStateFlow<String?>(null)
 
     val state: StateFlow<RunnerSkewUiState> =
-        combine(machines, minimized, dismissedUntilMs, restartingId, restartError) { list, isMin, until, restarting, error ->
+        combine(
+            combine(machines, minimized, dismissedUntilMs) { list, isMin, until -> Triple(list, isMin, until) },
+            combine(restartingId, upgradingId, restartError) { restarting, upgrading, error -> Triple(restarting, upgrading, error) },
+        ) { (list, isMin, until), (restarting, upgrading, error) ->
                 RunnerSkewUiState(
                     rows = list
                         .filter { RunnerSkew.isMachineCapabilitySkewed(it.metadata?.capabilities) }
@@ -127,6 +136,9 @@ class RunnerSkewChrome(
                             val metadata = machine.metadata
                             val newerOnDisk = RunnerSkew.cliBinaryUpdatedOnDisk(metadata)
                             val supervised = metadata?.supervisedRestart == true
+                            val supportsOta = upgradeRunner != null
+                                && !newerOnDisk
+                                && RunnerSkew.CAPABILITY_UPGRADE_RUNNER in (metadata?.capabilities ?: emptyList())
                             RunnerSkewRowUi(
                                 machineId = machine.id,
                                 host = metadata?.displayName ?: metadata?.host ?: machine.id,
@@ -134,7 +146,9 @@ class RunnerSkewChrome(
                                 newerBinaryOnDisk = newerOnDisk,
                                 canRestart = newerOnDisk && supervised,
                                 restarting = restarting == machine.id,
-                                restartBlock = RunnerSkewRestartBlock.of(newerOnDisk, supervised),
+                                canUpgradeOta = supportsOta,
+                                upgrading = upgrading == machine.id,
+                                restartBlock = if (supportsOta) null else RunnerSkewRestartBlock.of(newerOnDisk, supervised),
                             )
                         },
                     minimized = isMin,
@@ -176,6 +190,28 @@ class RunnerSkewChrome(
                 restartError.value = friendlyRestartError(error.message)
             } finally {
                 if (restartingId.value == machineId) restartingId.value = null
+            }
+        }
+    }
+
+    /** `POST /api/machines/:id/upgrade-runner` via [upgradeRunner]. */
+    fun upgrade(machineId: String) {
+        val gateway = upgradeRunner ?: return
+        if (upgradingId.value != null || restartingId.value != null) return
+        scope.launch {
+            upgradingId.value = machineId
+            restartError.value = null
+            try {
+                val res = gateway(machineId)
+                if (res.status == "error") {
+                    restartError.value = res.message
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                restartError.value = friendlyRestartError(error.message)
+            } finally {
+                if (upgradingId.value == machineId) upgradingId.value = null
             }
         }
     }
@@ -285,7 +321,11 @@ fun RunnerSkewBanner(chrome: RunnerSkewChrome, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
                 state.rows.forEach { row ->
-                    RunnerSkewRowCard(row, onRestart = { chrome.restart(row.machineId) })
+                    RunnerSkewRowCard(
+                        row = row,
+                        onRestart = { chrome.restart(row.machineId) },
+                        onUpgrade = { chrome.upgrade(row.machineId) },
+                    )
                 }
                 state.restartError?.let { error ->
                     val detail = error.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
@@ -306,7 +346,7 @@ fun RunnerSkewBanner(chrome: RunnerSkewChrome, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit) {
+private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit, onUpgrade: () -> Unit = {}) {
     Surface(
         color = SkewAmber.copy(alpha = 0.08f),
         contentColor = skewAmberText(),
@@ -339,17 +379,28 @@ private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit) {
                         color = skewAmberHint(),
                     )
                 }
-                TextButton(onClick = onRestart, enabled = row.canRestart && !row.restarting) {
-                    Text(
-                        text = stringResource(
-                            when {
-                                row.restarting -> R.string.runner_skew_restarting
-                                row.canRestart -> R.string.runner_skew_restart
-                                else -> R.string.runner_skew_restart_unavailable
-                            },
-                        ),
-                        maxLines = 1,
-                    )
+                if (row.canUpgradeOta) {
+                    TextButton(onClick = onUpgrade, enabled = !row.upgrading && !row.restarting) {
+                        Text(
+                            text = stringResource(
+                                if (row.upgrading) R.string.machines_upgrading_runner else R.string.machines_upgrade_runner,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    TextButton(onClick = onRestart, enabled = row.canRestart && !row.restarting) {
+                        Text(
+                            text = stringResource(
+                                when {
+                                    row.restarting -> R.string.runner_skew_restarting
+                                    row.canRestart -> R.string.runner_skew_restart
+                                    else -> R.string.runner_skew_restart_unavailable
+                                },
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             // The web tooltip's sentence (`restartTitle`), said under the row:

@@ -1,4 +1,4 @@
-import type { TelemetryBatch } from '@hapi/protocol/telemetry'
+import type { TelemetryBatch } from '@berry/protocol/telemetry'
 import { buildTelemetryHeaders, resolveBearerToken, telemetryUrl } from './negotiate'
 
 /**

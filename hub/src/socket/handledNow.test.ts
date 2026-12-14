@@ -45,17 +45,17 @@ describe('what only says what is so is handled while another process holds the d
     let previousHome: string | undefined
 
     beforeAll(async () => {
-        previousHome = process.env.HAPI_HOME
-        home = mkdtempSync(join(tmpdir(), 'hapi-handled-now-home-'))
-        process.env.HAPI_HOME = home
+        previousHome = process.env.BERRY_HOME
+        home = mkdtempSync(join(tmpdir(), 'berry-handled-now-home-'))
+        process.env.BERRY_HOME = home
         _resetConfigurationForTests()
         await createConfiguration()
     })
 
     afterAll(() => {
         _resetConfigurationForTests()
-        if (previousHome === undefined) delete process.env.HAPI_HOME
-        else process.env.HAPI_HOME = previousHome
+        if (previousHome === undefined) delete process.env.BERRY_HOME
+        else process.env.BERRY_HOME = previousHome
     })
 
     it('said of the events that only say what is so, and of no other', () => {
@@ -78,7 +78,7 @@ describe('what only says what is so is handled while another process holds the d
     })
 
     it('through a lock: a ping is answered, a handler is registered and let go of, a socket that went away is gone, and a stream goes on typing — while a heartbeat waits', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-handled-now-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-handled-now-'))
         const path = join(dir, 'hub.db')
         const store = new Store(path)
         const other = new Database(path, { create: true, readwrite: true, strict: true })

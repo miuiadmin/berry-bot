@@ -274,7 +274,7 @@ class BerryExpressiveEffectsTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("hapi-button")
+        compose.onNodeWithTag("berry-button")
             .assertIsDisplayed()
             .assertHeightIsEqualTo(36.dp)
             .performClick()

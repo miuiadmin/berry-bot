@@ -29,8 +29,11 @@ jobs:
               env:
                   VITE_REQUIRE_HUB_URL: '1'
               run: bun run --cwd web build
-            - name: Add CNAME for custom domain
-              run: echo "app.hapi.run" > web/dist/CNAME
+            - name: Add configured custom domain
+              if: vars.BERRY_WEB_CNAME != ''
+              env:
+                  WEB_CNAME: ${{ vars.BERRY_WEB_CNAME }}
+              run: printf '%s\n' "$WEB_CNAME" > web/dist/CNAME
             - name: Setup Pages
               uses: actions/configure-pages@v5
             - name: Upload artifact

@@ -249,7 +249,7 @@ export function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<voi
     })
 }
 
-/** Read `HAPI_DSH_TURN_RETRIES` (how many times a transient failure is sent again;
+/** Read `BERRY_DSH_TURN_RETRIES` (how many times a transient failure is sent again;
  * 0 turns the retry off). Anything but a non-negative integer falls back to the default. */
 export function resolveDshTurnRetries(raw: string | undefined, fallback: number): number {
     if (raw === undefined || raw.trim() === '') return fallback

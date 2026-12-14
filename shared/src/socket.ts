@@ -331,7 +331,7 @@ export interface ClientToServerEvents {
     'session-ready': (data: { sid: string; time: number }) => void
     'session-end': (data: { sid: string; time: number; reason?: SessionEndReason }) => void
     /**
-     * Machine-scoped notice that a runner's child process for a HAPI session
+     * Machine-scoped notice that a runner's child process for a Berry Bot session
      * exited without going through the normal session-end handshake (crash,
      * SIGKILL, OOM, ...). The hub only acts when this pid + process start
      * marker still identify the session's current owner.

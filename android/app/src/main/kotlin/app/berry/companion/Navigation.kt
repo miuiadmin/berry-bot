@@ -413,8 +413,12 @@ fun BerryNavigation() {
     // A bind deep link arrived (cold start or onNewIntent): surface the
     // pairing screen; the landing destination consumes the link itself.
     val pendingBind by graph.pendingBindLink.collectAsState()
-    LaunchedEffect(pendingBind) {
-        if (pendingBind != null) {
+    val invalidBind by graph.invalidBindLink.collectAsState()
+    LaunchedEffect(pendingBind, currentEntry) {
+        if (pendingBind == null || currentEntry == null) return@LaunchedEffect
+        // Never replace the pairing graph while its landing screen is consuming
+        // the link: doing so destroys the ViewModel that owns the confirm card.
+        if (navController.currentDestination?.route != Routes.PAIRING_LANDING) {
             navController.navigateClearingBackStack(Routes.PAIRING)
         }
     }
@@ -1793,10 +1797,15 @@ fun BerryNavigation() {
                 val pairingLanguage by graph.appLanguage.collectAsState()
 
                 // Consume the deep link into the shared pairing ViewModel.
-                LaunchedEffect(pendingBind) {
-                    pendingBind?.let { link ->
+                LaunchedEffect(pendingBind, invalidBind, currentEntry, entry) {
+                    if (navController.currentBackStackEntry !== entry) return@LaunchedEffect
+                    if (invalidBind) {
+                        viewModel.dismissPrefill()
+                        return@LaunchedEffect
+                    }
+                    val link = pendingBind ?: return@LaunchedEffect
+                    if (graph.pendingBindLink.compareAndSet(link, null)) {
                         viewModel.prefillFromLink(link)
-                        graph.pendingBindLink.value = null
                     }
                 }
                 NavigateHomeOnSuccess(navController, state)
@@ -1814,14 +1823,20 @@ fun BerryNavigation() {
                     }
                 }
 
+                val displayed = prefill.takeUnless { invalidBind || pendingBind != null }
+                fun confirmationIsCurrent() = !graph.invalidBindLink.value &&
+                    graph.pendingBindLink.value == null && displayed != null && viewModel.prefill.value == displayed
+
                 PairingScreen(
                     state = state,
-                    prefill = prefill,
-                    notice = notice ?: shares.firstOrNull()?.let { stringResource(R.string.share_pair_first) },
+                    prefill = displayed,
+                    notice = if (invalidBind) stringResource(R.string.pairing_invalid_link)
+                        else notice ?: shares.firstOrNull()?.let { stringResource(R.string.share_pair_first) },
                     language = pairingLanguage,
                     onSetLanguage = { chosen -> graph.scope.launch { graph.languagePrefs.setLanguage(chosen) } },
                     onDismissNotice = {
-                        if (notice != null) graph.pairingNotice.value = null
+                        if (invalidBind) graph.invalidBindLink.value = false
+                        else if (notice != null) graph.pairingNotice.value = null
                         else shares.firstOrNull()?.let { batch -> navigationScope.launch { graph.runShareAction { graph.shareInbox.discard(batch.id) } } }
                     },
                     onScanQr = { navController.navigate(Routes.PAIRING_SCAN) },
@@ -1832,8 +1847,12 @@ fun BerryNavigation() {
                             viewModel.signInWithPasskey(null, CredentialManagerPasskeyPlatform(activity))
                         }
                     },
-                    onPairPrefill = viewModel::pairFromPrefill,
-                    onSwitchToPrefilledHub = viewModel::switchToPrefilledHub,
+                    onPairPrefill = {
+                        if (confirmationIsCurrent()) viewModel.pairFromPrefill()
+                    },
+                    onSwitchToPrefilledHub = {
+                        if (confirmationIsCurrent()) viewModel.switchToPrefilledHub()
+                    },
                     onDismissPrefill = viewModel::dismissPrefill,
                     onDismissError = viewModel::dismissError,
                 )
@@ -1872,7 +1891,10 @@ fun BerryNavigation() {
                     prefill = prefill,
                     // A link pasted into either field is the same pairing the
                     // deep-link path remembers: the shared ViewModel keeps it.
-                    onPrefillLink = viewModel::prefillFromLink,
+                    onPrefillLink = { link ->
+                        graph.invalidBindLink.value = false
+                        viewModel.prefillFromLink(link)
+                    },
                 )
             }
 
@@ -2203,7 +2225,7 @@ private fun HomeBrowseRoute(
         val store = hubGraph.machineStore
         var refreshing = true
         showHidden.value = graph.directoryBrowserPrefs.readShowHidden()
-        // Web `WorkspaceBrowser` reads `hapi:lastMachineId` on mount: the page opens on the machine the new-session
+        // Web `WorkspaceBrowser` reads `berry:lastMachineId` on mount: the page opens on the machine the new-session
         // form used last (`NewSessionPrefs.lastMachineId`), falling back to the first browsable machine when that name
         // no longer exists — a stale id is not an error, it is just a machine that is not here.
         val rememberedMachineId = try {
@@ -2410,6 +2432,9 @@ private class SessionListViewModelHolder : ViewModel() {
                         } ?: false
                     },
                 )
+            },
+            warmBatch = { candidates, planVersions ->
+                hubGraph.warmSessionPreviews(candidates, planVersions)
             },
         )
         return SessionListViewModel(
@@ -2911,8 +2936,8 @@ private class FilesViewModelHolder(
     hubGraph: HubGraph,
     sessionId: String,
     strings: FilesStrings,
-    // What the web keeps in localStorage (`hapi-directory-sort`, `hapi-files-tab`) and in sessionStorage
-    // (`hapi-dir-expanded-<session>`): the page reads them on start and writes on every change.
+    // What the web keeps in localStorage (`hapi-directory-sort`, `berry-files-tab`) and in sessionStorage
+    // (`berry-dir-expanded-<session>`): the page reads them on start and writes on every change.
     sortPrefs: DirectorySortPrefs,
     tabPrefs: FilesTabPrefs,
     expandPrefs: DirectoryExpandPrefs,
@@ -3098,6 +3123,7 @@ private class MachinesViewModelHolder(hubGraph: HubGraph) : ViewModel() {
                 hubGraph.session.api.clearRestartStaleJob(meter.sessionId, meter)
             }
         },
+        upgradeRunnerGateway = { machineId -> hubGraph.session.api.upgradeMachineRunner(machineId) },
     )
 
     override fun onCleared() {
@@ -3301,6 +3327,7 @@ private fun NavigateHomeOnSuccess(navController: NavHostController, state: Pairi
     LaunchedEffect(state) {
         if (state is PairingUiState.Success) {
             graph.pairingNotice.value = null
+            graph.invalidBindLink.value = false
             navController.navigateClearingBackStack(Routes.HOME)
         }
     }

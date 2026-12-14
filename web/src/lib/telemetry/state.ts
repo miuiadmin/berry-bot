@@ -1,4 +1,4 @@
-import type { TelemetryEvent, TelemetryLevel } from '@hapi/protocol/telemetry'
+import type { TelemetryEvent, TelemetryLevel } from '@berry/protocol/telemetry'
 
 /**
  * Telemetry SDK shared runtime state (module-level singleton, non-React).
@@ -69,8 +69,8 @@ export const BACKOFF_MAX_MS = 5 * 60_000
 /** If the caller never consumes the response body, still emit the http event. */
 export const HTTP_BODY_READ_TIMEOUT_MS = 15_000
 
-export const DEVICE_STORAGE_KEY = 'hapi:telemetry:device:v1'
-export const OUTBOX_STORAGE_KEY = 'hapi:telemetry:outbox:v1'
+export const DEVICE_STORAGE_KEY = 'berry:telemetry:device:v1'
+export const OUTBOX_STORAGE_KEY = 'berry:telemetry:outbox:v1'
 
 export interface TelemetryState {
     /** installTelemetry() completed; sub-modules may act. */

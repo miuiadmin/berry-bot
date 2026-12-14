@@ -145,7 +145,7 @@ import app.berry.companion.ui.theme.BerryDesign
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.SkillSummary
 import app.berry.protocol.wire.SlashCommand
@@ -398,7 +398,7 @@ internal fun ChatComposer(
         if (steer) onSendSteer() else onSend()
         inputHandle.adopt(currentInput?.invoke())
     }
-    val composerSurface = MaterialTheme.hapi.composerSurface
+    val composerSurface = MaterialTheme.berry.composerSurface
     // Web `isExpanded` (`HappyComposer.tsx:2652`): the strip becomes a full-screen
     // editor over the conversation — its status line on top, the editor filling
     // what is left, the toolbar under it. The toolbar's own expand button
@@ -537,7 +537,7 @@ internal fun ChatComposer(
                 val auroraShader = remember(showThinkingAurora) {
                     if (showThinkingAurora) createComposerAuroraShader() else null
                 }
-                val isDarkTheme = MaterialTheme.hapi.isDark
+                val isDarkTheme = MaterialTheme.berry.isDark
                 val auroraColorA = BerryPalette.blue500.copy(alpha = if (isDarkTheme) 0.80f else 0.68f)
                 val auroraColorB = BerryPalette.sky500.copy(alpha = if (isDarkTheme) 0.72f else 0.56f)
                 val auroraColorC = Color(0xFF7C3AED).copy(alpha = if (isDarkTheme) 0.68f else 0.50f)
@@ -572,7 +572,7 @@ internal fun ChatComposer(
                             Text(
                                 stringResource(R.string.share_importing),
                                 style = BerryTypography.caption,
-                                color = MaterialTheme.hapi.textSecondary,
+                                color = MaterialTheme.berry.textSecondary,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
                             )
                         }
@@ -743,7 +743,7 @@ internal fun ChatComposer(
                                         Text(
                                             text = placeholder,
                                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 9.6.sp, lineHeight = 22.sp),
-                                            color = MaterialTheme.hapi.hint,
+                                            color = MaterialTheme.berry.hint,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1254,7 +1254,7 @@ private fun ComposerAttachmentChip(
         color = if (failed) {
             MaterialTheme.colorScheme.errorContainer
         } else {
-            MaterialTheme.hapi.cardSurface
+            MaterialTheme.berry.cardSurface
         },
         contentColor = if (failed) {
             MaterialTheme.colorScheme.onErrorContainer
@@ -1262,7 +1262,7 @@ private fun ComposerAttachmentChip(
             MaterialTheme.colorScheme.onSurface
         },
         shape = RoundedCornerShape(12.dp),
-        border = if (failed) null else BorderStroke(0.5.dp, MaterialTheme.hapi.divider),
+        border = if (failed) null else BorderStroke(0.5.dp, MaterialTheme.berry.divider),
         shadowElevation = if (dragging) 6.dp else 0.dp,
         onClick = {
             when {
@@ -1306,7 +1306,7 @@ private fun ComposerAttachmentChip(
                         ComposerAttachmentStatus.Ready -> formatChipSize(attachment.sizeBytes)
                     },
                     style = BerryTypography.caption,
-                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.hapi.textSecondary,
+                    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.berry.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1350,7 +1350,7 @@ private fun ChipThumb(attachment: ComposerAttachmentUi) {
             Icon(
                 imageVector = if (attachment.mimeType.startsWith("image/")) BerryIcons.Photo else BerryIcons.File,
                 contentDescription = null,
-                tint = MaterialTheme.hapi.textSecondary,
+                tint = MaterialTheme.berry.textSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1854,7 +1854,7 @@ private fun SlashCommandDropdown(
     SuggestionPopup(modifier) {
         LazyColumn(modifier = Modifier.heightIn(max = 232.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
             itemsIndexed(suggestions, key = { _, command -> "${command.source}:${command.name}" }) { index, command ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.hapi.divider, modifier = Modifier.padding(start = 16.dp))
+                if (index > 0) HorizontalDivider(color = MaterialTheme.berry.divider, modifier = Modifier.padding(start = 16.dp))
                 Column(
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
@@ -1873,7 +1873,7 @@ private fun SlashCommandDropdown(
                         Text(
                             text = description,
                             style = BerryTypography.rowSubtitle,
-                            color = MaterialTheme.hapi.textSecondary,
+                            color = MaterialTheme.berry.textSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp),
@@ -1894,7 +1894,7 @@ private fun SkillSuggestionDropdown(
     SuggestionPopup(modifier) {
         LazyColumn(modifier = Modifier.heightIn(max = 240.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
             itemsIndexed(suggestions, key = { _, skill -> skill.name }) { index, skill ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.hapi.divider, modifier = Modifier.padding(start = 16.dp))
+                if (index > 0) HorizontalDivider(color = MaterialTheme.berry.divider, modifier = Modifier.padding(start = 16.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1912,7 +1912,7 @@ private fun SkillSuggestionDropdown(
                         Text(
                             text = description,
                             style = BerryTypography.rowSubtitle,
-                            color = MaterialTheme.hapi.textSecondary,
+                            color = MaterialTheme.berry.textSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp),
@@ -1950,7 +1950,7 @@ private fun MentionDropdown(
     SuggestionPopup(modifier.semantics { contentDescription = mentionSuggestionsDescription }) {
         LazyColumn(modifier = Modifier.heightIn(max = 240.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
             itemsIndexed(suggestions, key = { _, suggestion -> suggestion.key }) { index, suggestion ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.hapi.divider, modifier = Modifier.padding(start = 50.dp))
+                if (index > 0) HorizontalDivider(color = MaterialTheme.berry.divider, modifier = Modifier.padding(start = 50.dp))
                 val action = suggestion as? MentionSuggestion.ActionRow
                 val label = if (action != null) inactiveLabel else suggestion.label
                 val description = if (action != null) {
@@ -1979,7 +1979,7 @@ private fun MentionDropdown(
                             else -> BerryIcons.File
                         },
                         contentDescription = null,
-                        tint = MaterialTheme.hapi.textSecondary,
+                        tint = MaterialTheme.berry.textSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                     Column(modifier = Modifier.padding(start = 14.dp)) {
@@ -1993,7 +1993,7 @@ private fun MentionDropdown(
                             Text(
                                 text = description,
                                 style = BerryTypography.rowSubtitle,
-                                color = MaterialTheme.hapi.textSecondary,
+                                color = MaterialTheme.berry.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.MiddleEllipsis,
                             )

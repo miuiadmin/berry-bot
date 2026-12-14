@@ -8,8 +8,8 @@ describe('sessionJobInstruction', () => {
     it('defaults to not attaching and points at the full rules', () => {
         expect(SESSION_JOB_INSTRUCTION).toMatch(/default is NOT/)
         expect(SESSION_JOB_INSTRUCTION).toMatch(/never tests or builds/)
-        expect(SESSION_JOB_INSTRUCTION).toContain('hapi job run')
-        expect(SESSION_JOB_INSTRUCTION).toContain('hapi job --help')
+        expect(SESSION_JOB_INSTRUCTION).toContain('berry-bot job run')
+        expect(SESSION_JOB_INSTRUCTION).toContain('berry-bot job --help')
         expect(SESSION_JOB_INSTRUCTION).not.toMatch(/REQUIRED|MUST|FORBIDDEN/)
     })
 

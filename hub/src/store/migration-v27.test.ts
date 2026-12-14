@@ -15,9 +15,9 @@ afterEach(() => {
 
 describe('schema migration v27 to v28', () => {
     it('adds an index used by the uninvoked-local-message lookup', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v27-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v27-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

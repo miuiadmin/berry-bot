@@ -63,7 +63,7 @@ class ChatFrameProfileTest {
 
     private fun state(rows: List<VisibleChatBlock>) = ChatUiState(
         sessionId = "frame-profile", header = ChatHeaderUi("Frame profile", active = false, thinking = false),
-        flavor = null, basePath = "/workspace/hapi", blocks = rows, permissionOverrides = emptyMap(),
+        flavor = null, basePath = "/workspace/berry", blocks = rows, permissionOverrides = emptyMap(),
         hasMore = true, isLoadingOlder = false, isSyncingTail = false, isInitialLoading = false,
         loadFailed = false, warning = null, tailRevision = 0,
     )

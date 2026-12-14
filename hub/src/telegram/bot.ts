@@ -1,5 +1,5 @@
 /**
- * Telegram Bot for HAPI
+ * Telegram Bot for Berry Bot
  *
  * Simplified bot that only handles notifications (permission requests and ready events).
  * All interactive features are handled by the Telegram Mini App.
@@ -31,7 +31,7 @@ export interface HappyBotConfig {
 }
 
 /**
- * HAPI Telegram Bot - Notification-only mode
+ * Berry Bot Telegram Bot - Notification-only mode
  */
 export class HappyBot implements NotificationChannel {
     private bot: Bot<BotContext>
@@ -75,17 +75,17 @@ export class HappyBot implements NotificationChannel {
     async start(): Promise<void> {
         if (this.isRunning) return
 
-        console.log('[HAPIBot] Starting Telegram bot...')
+        console.log('[Berry Bot] Starting Telegram bot...')
         this.isRunning = true
 
         // Start polling (long-running, resolves when polling stops)
         this.bot.start({
             onStart: (botInfo) => {
-                console.log(`[HAPIBot] Bot @${botInfo.username} started`)
+                console.log(`[Berry Bot] Bot @${botInfo.username} started`)
             }
         }).catch((error) => {
             this.isRunning = false
-            console.error('[HAPIBot] Telegram bot polling failed:', error instanceof Error ? error.message : error)
+            console.error('[Berry Bot] Telegram bot polling failed:', error instanceof Error ? error.message : error)
         })
     }
 
@@ -95,7 +95,7 @@ export class HappyBot implements NotificationChannel {
     async stop(): Promise<void> {
         if (!this.isRunning) return
 
-        console.log('[HAPIBot] Stopping Telegram bot...')
+        console.log('[Berry Bot] Stopping Telegram bot...')
 
         await this.bot.stop()
         this.isRunning = false
@@ -107,7 +107,7 @@ export class HappyBot implements NotificationChannel {
     private setupMiddleware(): void {
         // Error handling middleware
         this.bot.catch((err) => {
-            console.error('[HAPIBot] Error:', err.message)
+            console.error('[Berry Bot] Error:', err.message)
         })
     }
 
@@ -118,14 +118,14 @@ export class HappyBot implements NotificationChannel {
         // /app - Open Telegram Mini App (primary entry point)
         this.bot.command('app', async (ctx) => {
             const keyboard = new InlineKeyboard().webApp('Open App', this.publicUrl)
-            await ctx.reply('Open HAPI Mini App:', { reply_markup: keyboard })
+            await ctx.reply('Open Berry Bot Mini App:', { reply_markup: keyboard })
         })
 
         // /start - Simple welcome with Mini App link
         this.bot.command('start', async (ctx) => {
             const keyboard = new InlineKeyboard().webApp('Open App', this.publicUrl)
             await ctx.reply(
-                'Welcome to HAPI Bot!\n\n' +
+                'Welcome to Berry Bot!\n\n' +
                 'Use the Mini App for full session management.',
                 { reply_markup: keyboard }
             )
@@ -238,7 +238,7 @@ export class HappyBot implements NotificationChannel {
                     { reply_markup: keyboard }
                 )
             } catch (error) {
-                console.error(`[HAPIBot] Failed to send ready notification to chat ${chatId}:`, error)
+                console.error(`[Berry Bot] Failed to send ready notification to chat ${chatId}:`, error)
             }
         }
     }
@@ -260,7 +260,7 @@ export class HappyBot implements NotificationChannel {
             try {
                 await this.bot.api.sendMessage(chatId, message)
             } catch (error) {
-                console.error(`[HAPIBot] Failed to send hub alert to chat ${chatId}:`, error)
+                console.error(`[Berry Bot] Failed to send hub alert to chat ${chatId}:`, error)
             }
         }
     }
@@ -287,7 +287,7 @@ export class HappyBot implements NotificationChannel {
                     reply_markup: keyboard
                 })
             } catch (error) {
-                console.error(`[HAPIBot] Failed to send notification to chat ${chatId}:`, error)
+                console.error(`[Berry Bot] Failed to send notification to chat ${chatId}:`, error)
             }
         }
     }
@@ -323,7 +323,7 @@ export class HappyBot implements NotificationChannel {
                 })
                 delivered++
             } catch (error) {
-                console.error(`[HAPIBot] Failed to send model-error notification to chat ${chatId}:`, error)
+                console.error(`[Berry Bot] Failed to send model-error notification to chat ${chatId}:`, error)
             }
         }
         return delivered > 0 ? 'delivered' : 'failed'

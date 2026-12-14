@@ -1,6 +1,6 @@
 import React from 'react'
-import { RPC_METHODS } from '@hapi/protocol'
-import type { PermissionMode } from '@hapi/protocol/types'
+import { RPC_METHODS } from '@berry/protocol'
+import type { PermissionMode } from '@berry/protocol/types'
 import { logger } from '@/ui/logger'
 import { convertAgentMessage } from '@/agent/messageConverter'
 import type { AgentMessage, McpServerStdio, PromptContent } from '@/agent/types'
@@ -12,7 +12,7 @@ import {
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { registerAcpSessionTitleSync } from '@/agent/acpSessionTitle'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
 import { createZcodeBackend } from './utils/zcodeBackend'
@@ -20,10 +20,10 @@ import { buildZcodePromptContent } from './utils/zcodePromptContent'
 import type { ZcodeSession } from './session'
 
 /**
- * THE mode map: HAPI permission modes onto zcode's own mode axis
+ * THE mode map: Berry Bot permission modes onto zcode's own mode axis
  * (plan/build/edit/guarded/yolo, verified from the zcode-acp-server bridge
  * source). Applied at spawn (ZCODE_ACP_MODE — the bridge's own default for
- * a missing value is "yolo", so HAPI must always pin the mapped mode) and
+ * a missing value is "yolo", so Berry Bot must always pin the mapped mode) and
  * at runtime through session/set_mode on every change, respawn, and
  * foreign-change re-assert.
  */
@@ -92,9 +92,9 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
     private modelsReadiness: ZcodeModelsReadiness | null = null
     /** Guards against concurrent backend rebuilds (prompt retry vs abort). */
     private respawnInProgress = false
-    /** HAPI MCP bridge HTTP server; mounted into every (re)established session. */
+    /** Berry Bot MCP bridge HTTP server; mounted into every (re)established session. */
     private happyServer: { stop: () => void } | null = null
-    /** ACP form of the hapi MCP bridge servers (name/command/args/env). */
+    /** ACP form of the berry-bot MCP bridge servers (name/command/args/env). */
     private acpMcpServers: McpServerStdio[] = []
 
     constructor(
@@ -204,16 +204,16 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
         // The zcode-acp-server bridge accepts client MCP servers as ACP
         // stdio entries as-is (session/new AND every session/resume — the
         // bridge remembers them as session-lifetime state and re-sends them
-        // on each backend reload). Bridge the hapi MCP tools exactly like
+        // on each backend reload). Bridge the berry-bot MCP tools exactly like
         // the dsh/hermes/kimi ACP flavors: the bridge HTTP server is built
         // ONCE per launcher and every (re)establishment passes the same
         // server list, so a respawn remounts the tools cleanly.
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(this.session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(this.session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: this.session.path, flavor: 'zcode' },
             // The MCP bridge provides `ask_user_question`; questions surface
             // through the shared permission bridge as the interactive
-            // AskUserQuestion card on every HAPI client, and the answer
+            // AskUserQuestion card on every Berry Bot client, and the answer
             // batch returns to the model in-band as the tool result. The
             // closure reads the CURRENT handler: establishBackend swaps it
             // on every respawn, and the tool can only run once a session
@@ -475,13 +475,13 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
      * server default and applies the spawn-time override, while a respawn
      * keeps the captured default and re-applies the LIVE user preference
      * (the bridge re-asserts its own remembered choice on resume too — this
-     * is the HAPI-side belt-and-braces for values the bridge never saw).
+     * is the Berry Bot-side belt-and-braces for values the bridge never saw).
      *
      * The permission handler is created BEFORE initialize (hermes lesson):
      * agents may re-offer pending permission cards as
      * session/request_permission during initialize/resume — BEFORE the RPC
      * resolves — and a backend with no registered handler would answer them
-     * away. Registered early, the re-offered cards surface as real HAPI
+     * away. Registered early, the re-offered cards surface as real Berry Bot
      * cards and answers travel on THIS backend.
      */
     private async establishBackend(opts: { respawn: boolean }): Promise<void> {
@@ -570,7 +570,7 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
                 logger.warn(`[zcode-acp] zcodeSessionId metadata write did not ACK within the flush window (acpSessionId=${acpSessionId})`)
             }
             // Native titles: the bridge maintains its own session title and
-            // pushes session_info_update — mirror it into the HAPI session
+            // pushes session_info_update — mirror it into the Berry Bot session
             // summary (zcode is NOT on the no-native-title list).
             registerAcpSessionTitleSync(backend, this.session.client)
         } catch (error) {
@@ -611,7 +611,7 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
         // its own default — or another surface changed the mode while this
         // client was detached. Seeding the dedupe from the OBSERVED mode
         // means the set_mode below only fires when zcode actually differs
-        // from what HAPI wants, and a mismatch is surfaced as a re-assert.
+        // from what Berry Bot wants, and a mismatch is surfaced as a re-assert.
         const observedMode = backend.getSessionCurrentMode?.(acpSessionId)
         if (observedMode) {
             const desiredAcpMode = ZCODE_ACP_MODE_BY_PERMISSION[sessionPermissionMode ?? 'default'] ?? 'build'
@@ -661,7 +661,7 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
      * when another surface changed the session's mode. Echoes of our own
      * session/set_mode are filtered (applyingAcpMode / lastAppliedAcpMode);
      * a genuinely foreign mode drops the apply-dedupe so the next queued
-     * batch re-asserts HAPI's mode, and says so once per distinct foreign
+     * batch re-asserts Berry Bot's mode, and says so once per distinct foreign
      * mode (repeated echoes of the same mode stay quiet).
      */
     private handleZcodeModeUpdate(update: { sessionId: string | null; currentModeId: string }): void {
@@ -676,7 +676,7 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
         })
         this.messageBuffer.addMessage('ZCode mode changed elsewhere; re-asserting', 'status')
         // Drop the dedupe: the next batch re-issues session/set_mode with the
-        // HAPI-side preference.
+        // Berry Bot-side preference.
         this.lastAppliedAcpMode = null
     }
 
@@ -844,12 +844,12 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
     }
 
     /**
-     * Push the HAPI permission mode onto zcode's own mode axis via
+     * Push the Berry Bot permission mode onto zcode's own mode axis via
      * session/set_mode (default→build, read-only→plan, safe-yolo→guarded,
      * yolo→yolo). syncThoughtLevel stays false: zcode models expose
      * per-model thought variants through a separate config option, and the
      * mode push must not pollute it. No-op when the mode is unchanged;
-     * failures degrade to a status note because the HAPI permission bridge
+     * failures degrade to a status note because the Berry Bot permission bridge
      * still honors the mode on its side.
      */
     private async applyZcodeAcpMode(

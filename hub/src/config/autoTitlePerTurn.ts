@@ -7,7 +7,7 @@ import {
 
 /**
  * Hub-persisted opt-in for per-turn session title updates. Default is off
- * (undefined / false). Env `HAPI_AUTO_TITLE_PER_TURN` on the CLI process
+ * (undefined / false). Env `BERRY_AUTO_TITLE_PER_TURN` on the CLI process
  * remains an escape hatch and is resolved client-side.
  */
 export function isAutoTitlePerTurnSettingEnabled(settings: Settings): boolean {

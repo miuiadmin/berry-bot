@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import type { BranchConversationRequest } from '@hapi/protocol/apiTypes'
+import type { BranchConversationRequest } from '@berry/protocol/apiTypes'
 import type { StoredMessage } from '../store/types'
 import { branchSessionId, buildBranchPrompt, BRANCH_CONTEXT_MAX_BYTES } from './branchTranscript'
 

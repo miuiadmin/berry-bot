@@ -195,7 +195,7 @@ describe('MessageActions', () => {
     })
 
     it('localizes Fork and Rewind labels in Simplified Chinese', () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
 
         renderActions({
             align: 'end',
@@ -211,7 +211,7 @@ describe('MessageActions', () => {
     })
 
     it('invokes Fork directly without a confirmation dialog', async () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
         const onFork = vi.fn(async () => {})
 
         renderActions({
@@ -227,7 +227,7 @@ describe('MessageActions', () => {
     })
 
     it('invokes Rewind directly without a confirmation dialog', async () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
         const onRewind = vi.fn(async () => {})
 
         renderActions({
@@ -360,7 +360,7 @@ describe('MessageActions', () => {
     })
 
     it('localizes every message action hover label in Simplified Chinese', () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
 
         renderActions({
             align: 'end',

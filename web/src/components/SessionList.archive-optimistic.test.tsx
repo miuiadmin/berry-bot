@@ -100,7 +100,7 @@ function pendingArchive() {
 
 afterEach(() => {
     cleanup()
-    localStorage.removeItem('hapi-session-list-status')
+    localStorage.removeItem('berry-session-list-status')
     clearSessionActionFailures()
     vi.restoreAllMocks()
 })
@@ -216,7 +216,7 @@ describe('session row archive is shown at once', () => {
     })
 
     it('takes the row out of the Active lens at once, and sinks it with the archived sessions once the hub answers', async () => {
-        localStorage.setItem('hapi-session-list-status', 'all')
+        localStorage.setItem('berry-session-list-status', 'all')
         const archive = pendingArchive()
         // What the hub lists: `archivedId` is the session it has archived, once it has.
         let archivedId: string | null = null
@@ -242,7 +242,7 @@ describe('session row archive is shown at once', () => {
         await waitFor(() => expect(rowOrder()).toEqual([second, first]))
 
         cleanup()
-        localStorage.setItem('hapi-session-list-status', 'active')
+        localStorage.setItem('berry-session-list-status', 'active')
         const secondRun = pendingArchive()
         setup([makeSession({ id: 'gone', updatedAt: 20 }), makeSession({ id: 'kept', updatedAt: 10 })], { archiveSession: vi.fn(() => secondRun.promise) })
         expect(rowOrder()).toHaveLength(2)
@@ -252,7 +252,7 @@ describe('session row archive is shown at once', () => {
     })
 
     it('keeps a selected session visible in the Active lens, grey, while its archive is in flight', async () => {
-        localStorage.setItem('hapi-session-list-status', 'active')
+        localStorage.setItem('berry-session-list-status', 'active')
         const archive = pendingArchive()
         const api = { archiveSession: vi.fn(() => archive.promise) }
         setup([makeSession({ id: 'sel', updatedAt: 20 }), makeSession({ id: 'other', updatedAt: 10 })], api, 'sel')
@@ -330,7 +330,7 @@ describe('session row archive is shown at once', () => {
     })
 
     it('fails into the dialog even when the row that started the archive is gone', async () => {
-        localStorage.setItem('hapi-session-list-status', 'active')
+        localStorage.setItem('berry-session-list-status', 'active')
         const archive = pendingArchive()
         setup([makeSession({ id: 'a' })], { archiveSession: vi.fn(() => archive.promise) })
         fireEvent.click(lookOf('a').archiveButton!)

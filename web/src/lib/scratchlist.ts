@@ -9,11 +9,11 @@
  * promotes them (to the composer or into the queue) or deletes them.
  *
  * Storage is per-session in `localStorage` under
- * `hapi.scratchlist.v1.<sessionId>` so entries survive reloads but stay
+ * `berry.scratchlist.v1.<sessionId>` so entries survive reloads but stay
  * scoped to a single conversation. Hub-sync is intentionally deferred
  * (v2) to keep this PR small.
  */
-const STORAGE_KEY_PREFIX = 'hapi.scratchlist.v1.'
+const STORAGE_KEY_PREFIX = 'berry.scratchlist.v1.'
 
 /** Hard upper bound to keep payloads sane and rule out runaway growth. */
 export const SCRATCHLIST_MAX_ENTRIES = 200
@@ -21,7 +21,7 @@ export const SCRATCHLIST_MAX_ENTRIES = 200
 /** Per-entry text cap: matches what a long composer paste can produce. */
 export const SCRATCHLIST_MAX_TEXT_LENGTH = 10_000
 
-import type { ScratchlistAttachmentMetadata } from '@hapi/protocol'
+import type { ScratchlistAttachmentMetadata } from '@berry/protocol'
 import { randomId } from '@/lib/randomId'
 
 export type ScratchlistEntry = {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import {
     createPasskeyNativeLoginChallenge, encodePasskeyChallenge, PASSKEY_NATIVE_LOGIN_MAX_AGE_MS, PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS,
     PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyBase64url, passkeyUserHandleHub, validatePasskeyUserHandle
-} from '@hapi/protocol/passkey'
+} from '@berry/protocol/passkey'
 import { Hono } from 'hono'
 import { SoftAuthenticator } from '../testHelpers/passkeyAuthenticator'
 import { createConfiguration, getConfiguration, resetConfigurationForTests } from '../../configuration'
@@ -112,18 +112,18 @@ async function exchange(app: Hono<WebAppEnv>, redirect: Response, proof = verifi
 }
 
 let homeDir = ''
-let previousHapiHome: string | undefined
+let previousBerryHome: string | undefined
 
 beforeAll(async () => {
-    previousHapiHome = process.env.HAPI_HOME
-    homeDir = mkdtempSync(join(tmpdir(), 'hapi-passkey-test-'))
-    process.env.HAPI_HOME = homeDir
+    previousBerryHome = process.env.BERRY_HOME
+    homeDir = mkdtempSync(join(tmpdir(), 'berry-passkey-test-'))
+    process.env.BERRY_HOME = homeDir
     resetConfigurationForTests()
     await createConfiguration()
 })
 afterAll(() => {
-    if (previousHapiHome === undefined) delete process.env.HAPI_HOME
-    else process.env.HAPI_HOME = previousHapiHome
+    if (previousBerryHome === undefined) delete process.env.BERRY_HOME
+    else process.env.BERRY_HOME = previousBerryHome
     if (homeDir) {
         resetConfigurationForTests(homeDir)
         rmSync(homeDir, { recursive: true, force: true })
@@ -386,7 +386,7 @@ describe('bounded one-time state', () => {
 describe('native origins', () => {
     it('pins the shared RP and accepts only explicitly trusted Android extras', () => {
         expect(nativePasskeyConfigFromEnv({})).toEqual({ rpId: PASSKEY_RP_ID, origins: [PASSKEY_ORIGIN, ...OFFICIAL_ANDROID_PASSKEY_ORIGINS] })
-        expect(nativePasskeyConfigFromEnv({ HAPI_PASSKEY_NATIVE_ORIGINS: 'android:apk-key-hash:debug' }).origins).toContain('android:apk-key-hash:debug')
-        expect(() => nativePasskeyConfigFromEnv({ HAPI_PASSKEY_NATIVE_ORIGINS: 'https://evil.example' })).toThrow()
+        expect(nativePasskeyConfigFromEnv({ BERRY_PASSKEY_NATIVE_ORIGINS: 'android:apk-key-hash:debug' }).origins).toContain('android:apk-key-hash:debug')
+        expect(() => nativePasskeyConfigFromEnv({ BERRY_PASSKEY_NATIVE_ORIGINS: 'https://evil.example' })).toThrow()
     })
 })

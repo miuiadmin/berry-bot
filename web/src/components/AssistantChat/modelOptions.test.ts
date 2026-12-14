@@ -676,8 +676,8 @@ describe('picker options from the hub model catalog', () => {
 
     const dshRows = [
         { modelId: '["deepseek-official","glm-5.4"]', name: 'GLM-5.4', sourceId: 'src_aaaaaaaa', sourceName: 'Home', available: true },
-        { modelId: '["hapi-bbbbbbbb","qwen4-max"]', name: 'qwen4-max', sourceId: 'src_bbbbbbbb', sourceName: 'Company', available: true },
-        { modelId: '["hapi-bbbbbbbb","qwen4-ultra"]', name: 'qwen4-ultra', sourceId: 'src_bbbbbbbb', sourceName: 'Company', available: false, unavailableReason: 'network' },
+        { modelId: '["berry-bbbbbbbb","qwen4-max"]', name: 'qwen4-max', sourceId: 'src_bbbbbbbb', sourceName: 'Company', available: true },
+        { modelId: '["berry-bbbbbbbb","qwen4-ultra"]', name: 'qwen4-ultra', sourceId: 'src_bbbbbbbb', sourceName: 'Company', available: false, unavailableReason: 'network' },
     ]
 
     const dshOptions = (overrides: Partial<Parameters<typeof buildDshCatalogPickerOptions>[0]> = {}) => buildDshCatalogPickerOptions({
@@ -695,18 +695,18 @@ describe('picker options from the hub model catalog', () => {
         expect(options[0]).toEqual({ value: null, label: 'Default', isCurrent: true })
         expect(options.slice(1, 4).map((option) => [option.value, option.group, option.disabled])).toEqual([
             ['["deepseek-official","glm-5.4"]', 'Home', undefined],
-            ['["hapi-bbbbbbbb","qwen4-max"]', 'Company', undefined],
-            ['["hapi-bbbbbbbb","qwen4-ultra"]', 'Company', true],
+            ['["berry-bbbbbbbb","qwen4-max"]', 'Company', undefined],
+            ['["berry-bbbbbbbb","qwen4-ultra"]', 'Company', true],
         ])
         expect(options[3]?.disabledReason).toBe("This machine can't connect")
         expect(options[4]).toMatchObject({ value: MODEL_PICKER_SHOW_MORE_VALUE, isMoreRow: true })
     })
 
     it('matches the current DSH row by its tuple, by gateway and model, or keeps it as its own row', () => {
-        expect(dshOptions({ currentModel: '["hapi-bbbbbbbb","qwen4-max"]' })!.find((option) => option.isCurrent)?.value)
-            .toBe('["hapi-bbbbbbbb","qwen4-max"]')
+        expect(dshOptions({ currentModel: '["berry-bbbbbbbb","qwen4-max"]' })!.find((option) => option.isCurrent)?.value)
+            .toBe('["berry-bbbbbbbb","qwen4-max"]')
         expect(dshOptions({ currentModel: '["some-other-route","qwen4-max"]', currentSourceId: 'src_bbbbbbbb' })!.find((option) => option.isCurrent)?.value)
-            .toBe('["hapi-bbbbbbbb","qwen4-max"]')
+            .toBe('["berry-bbbbbbbb","qwen4-max"]')
         const kept = dshOptions({ currentModel: '["deepseek-official","glm-5.3"]', currentSourceId: 'src_aaaaaaaa' })
         expect(kept?.[1]).toMatchObject({ value: '["deepseek-official","glm-5.3"]', label: 'glm-5.3', isCurrent: true })
         expect(kept?.at(-1)?.isMoreRow).toBe(true)
@@ -716,15 +716,15 @@ describe('picker options from the hub model catalog', () => {
         expect(buildDshCatalogPickerOptions({ models: dshRows, formatUnavailableReason: words })).toEqual([
             { value: null, label: 'Default' },
             { value: '["deepseek-official","glm-5.4"]', label: 'GLM-5.4' },
-            { value: '["hapi-bbbbbbbb","qwen4-max"]', label: 'qwen4-max' },
-            { value: '["hapi-bbbbbbbb","qwen4-ultra"]', label: 'qwen4-ultra' },
+            { value: '["berry-bbbbbbbb","qwen4-max"]', label: 'qwen4-max' },
+            { value: '["berry-bbbbbbbb","qwen4-ultra"]', label: 'qwen4-ultra' },
         ])
         expect(buildDshCatalogPickerOptions({ models: [], formatUnavailableReason: words })).toBeUndefined()
     })
 
     it('cycles DSH past the greyed row and the show-more row', () => {
         const options = dshOptions()!
-        expect(getNextModelForFlavor('dsh', '["hapi-bbbbbbbb","qwen4-max"]', options)).toBeNull()
+        expect(getNextModelForFlavor('dsh', '["berry-bbbbbbbb","qwen4-max"]', options)).toBeNull()
         expect(getNextModelForFlavor('dsh', null, options)).toBe('["deepseek-official","glm-5.4"]')
     })
 
@@ -753,8 +753,8 @@ describe('unreachableModelGroups', () => {
                 { modelId: '["gwB","s2"]', name: 's2', sourceId: 'src_bbbbbbbb', sourceName: 'Gateway B', available: false, unavailableReason: 'network' },
                 // A route of the machine's own that is no gateway of the list: it belongs to a group all the same.
                 { modelId: '["local-proxy","k1"]', name: 'k1', sourceName: 'A proxy on this machine' },
-                { modelId: '["hapi-cccccccc","m1"]', name: 'm1', sourceId: 'src_cccccccc', sourceName: 'Vendor', available: true },
-                { modelId: '["hapi-cccccccc","m2"]', name: 'm2', sourceId: 'src_cccccccc', sourceName: 'Vendor', available: false, unavailableReason: 'http-404' },
+                { modelId: '["berry-cccccccc","m1"]', name: 'm1', sourceId: 'src_cccccccc', sourceName: 'Vendor', available: true },
+                { modelId: '["berry-cccccccc","m2"]', name: 'm2', sourceId: 'src_cccccccc', sourceName: 'Vendor', available: false, unavailableReason: 'http-404' },
             ],
             showMoreLabel: 'Show more models…',
         })!
@@ -797,8 +797,8 @@ describe('unreachableModelGroups', () => {
 describe('filterModelOptions', () => {
     const options = [
         { value: null, label: 'Default' },
-        { value: 'hapi-aaaa1111:m-1', label: 'Vendor M 1', group: 'Gateway One', isCurrent: true },
-        { value: 'hapi-bbbb2222:m-1', label: 'vendor m 1 (second)', group: 'Gateway Two', disabled: true, disabledReason: 'That machine is offline' },
+        { value: 'berry-aaaa1111:m-1', label: 'Vendor M 1', group: 'Gateway One', isCurrent: true },
+        { value: 'berry-bbbb2222:m-1', label: 'vendor m 1 (second)', group: 'Gateway Two', disabled: true, disabledReason: 'That machine is offline' },
         { value: MODEL_PICKER_SHOW_MORE_VALUE, label: 'Show more models…', isMoreRow: true },
     ]
 

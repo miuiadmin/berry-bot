@@ -2,17 +2,17 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_PR_CHIP_DISPLAY } from '@hapi/protocol'
+import { DEFAULT_PR_CHIP_DISPLAY } from '@berry/protocol'
 import { loadPrChipDisplayProfile } from './prChipDisplay'
 
 describe('loadPrChipDisplayProfile', () => {
     it('returns generic defaults when the estate file is absent', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-pr-chip-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-pr-chip-'))
         expect(loadPrChipDisplayProfile(dir)).toEqual(DEFAULT_PR_CHIP_DISPLAY)
     })
 
     it('merges estateCodes over defaults', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-pr-chip-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-pr-chip-'))
         writeFileSync(join(dir, 'pr-chip-display.json'), JSON.stringify({
             estateCodes: {
                 'babysit.green': {
@@ -29,7 +29,7 @@ describe('loadPrChipDisplayProfile', () => {
     })
 
     it('falls back to defaults on invalid JSON', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-pr-chip-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-pr-chip-'))
         writeFileSync(join(dir, 'pr-chip-display.json'), '{not-json')
         expect(loadPrChipDisplayProfile(dir)).toEqual(DEFAULT_PR_CHIP_DISPLAY)
     })

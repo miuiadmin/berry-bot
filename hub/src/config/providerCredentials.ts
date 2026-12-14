@@ -8,7 +8,7 @@
  */
 
 import { getSettingsFile, readSettings, readSettingsCached, updateSettings, type Settings } from './settings'
-import { VOICE_MAX_DURATION_DEFAULT_SECONDS, resolveVoiceMaxDurationSeconds } from '@hapi/protocol/voice'
+import { VOICE_MAX_DURATION_DEFAULT_SECONDS, resolveVoiceMaxDurationSeconds } from '@berry/protocol/voice'
 
 export const PROVIDER_CREDENTIAL_ENV_KEYS = [
     'OPENAI_API_KEY',

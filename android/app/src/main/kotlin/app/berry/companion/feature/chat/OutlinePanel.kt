@@ -41,7 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
 import app.berry.companion.feature.sessions.SessionListSearch
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.chat.ConversationOutlineItem
 import app.berry.protocol.chat.formatOutlineTimestamp
 import app.berry.companion.ui.components.BerryAlertDialog
@@ -136,7 +136,7 @@ internal fun OutlinePanel(
                         items.size,
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -192,7 +192,7 @@ private fun OutlineEmptyLabel(labelRes: Int) {
     Text(
         text = stringResource(labelRes),
         style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
         textAlign = TextAlign.Center,
     )
@@ -224,7 +224,7 @@ private fun OutlineEntryRow(
             Text(
                 text = formatOutlineTimestamp(item.createdAt, languageTag, nowMs),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

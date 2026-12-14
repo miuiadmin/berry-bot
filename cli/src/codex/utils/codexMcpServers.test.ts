@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     extractCodexMcpServers,
-    HAPI_MCP_SERVER_NAME,
+    BERRY_MCP_SERVER_NAME,
     mergeCodexMcpServers
 } from './codexMcpServers';
 
@@ -77,20 +77,20 @@ describe('codexMcpServers', () => {
         });
     });
 
-    it('reserves the HAPI server name and keeps the HAPI bridge on merge', () => {
+    it('reserves the Berry Bot server name and keeps the Berry Bot bridge on merge', () => {
         const merged = mergeCodexMcpServers(
             {
-                [HAPI_MCP_SERVER_NAME]: { command: 'user-hapi', args: [] },
+                [BERRY_MCP_SERVER_NAME]: { command: 'user-berry-bot', args: [] },
                 external: { command: 'external', args: [] }
             },
             {
-                [HAPI_MCP_SERVER_NAME]: { command: 'hapi', args: ['mcp'] }
+                [BERRY_MCP_SERVER_NAME]: { command: 'berry-bot', args: ['mcp'] }
             }
         );
 
         expect(merged).toEqual({
             external: { command: 'external', args: [] },
-            [HAPI_MCP_SERVER_NAME]: { command: 'hapi', args: ['mcp'] }
+            [BERRY_MCP_SERVER_NAME]: { command: 'berry-bot', args: ['mcp'] }
         });
     });
 });

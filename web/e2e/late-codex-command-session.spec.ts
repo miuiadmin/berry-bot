@@ -3,19 +3,19 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { installHapiAuth, getHapiBaseUrl } from './helpers/hapi-live'
+import { berryEnv, installBerryAuth, getBerryBaseUrl } from './helpers/berry-live'
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1'))
 })
 
 test('stored shutdown result remains identifiable in the archived session UI', async ({ page, request }) => {
-    const sessionId = process.env.HAPI_LATE_COMMAND_EXISTING_SESSION
-    test.skip(process.env.HAPI_LIVE !== '1' || !sessionId, 'Requires the session created by this task native test')
+    const sessionId = berryEnv('LATE_COMMAND_EXISTING_SESSION')
+    test.skip(berryEnv('LIVE') !== '1' || !sessionId, 'Requires the session created by this task native test')
     test.setTimeout(120_000)
-    const directory = process.env.HAPI_LATE_COMMAND_TEST_DIR!
-    const base = process.env.HAPI_LATE_COMMAND_LOCAL_URL ?? getHapiBaseUrl()
-    const accessToken = process.env.HAPI_ACCESS_TOKEN!
+    const directory = berryEnv('LATE_COMMAND_TEST_DIR')!
+    const base = berryEnv('LATE_COMMAND_LOCAL_URL') ?? getBerryBaseUrl()
+    const accessToken = berryEnv('ACCESS_TOKEN')!
     const auth = await request.post(`${base}/api/auth`, { data: { accessToken } })
     expect(auth.ok()).toBe(true)
     const headers = { Authorization: `Bearer ${(await auth.json()).token}` }
@@ -28,7 +28,7 @@ test('stored shutdown result remains identifiable in the archived session UI', a
         row.content?.content?.data?.output?.type === 'exec_command_end')
     expect(end.content.content.data).toMatchObject({ is_error: true, output: { status: 'failed', exit_code: -1 } })
     expect(end.content.content.data.output.duration_ms).toBeGreaterThan(0)
-    await installHapiAuth(page, base, accessToken)
+    await installBerryAuth(page, base, accessToken)
     for (const mobile of [true, false]) {
         await page.setViewportSize(mobile ? { width: 412, height: 915 } : { width: 1440, height: 1000 })
         await page.goto(`${base}/sessions/${sessionId}`, { timeout: 90_000, waitUntil: 'domcontentloaded' })
@@ -50,11 +50,11 @@ test('stored shutdown result remains identifiable in the archived session UI', a
 })
 
 test('archiving a real Codex session preserves a late background command result', async ({ page, request }, testInfo) => {
-    const directory = process.env.HAPI_LATE_COMMAND_TEST_DIR
-    test.skip(process.env.HAPI_LIVE !== '1' || !directory, 'Requires an isolated Full task environment and CODEX_HOME')
+    const directory = berryEnv('LATE_COMMAND_TEST_DIR')
+    test.skip(berryEnv('LIVE') !== '1' || !directory, 'Requires an isolated Full task environment and CODEX_HOME')
     test.setTimeout(360_000)
-    const base = process.env.HAPI_LATE_COMMAND_LOCAL_URL ?? getHapiBaseUrl()
-    const accessToken = process.env.HAPI_ACCESS_TOKEN!
+    const base = berryEnv('LATE_COMMAND_LOCAL_URL') ?? getBerryBaseUrl()
+    const accessToken = berryEnv('ACCESS_TOKEN')!
     const auth = await request.post(`${base}/api/auth`, { data: { accessToken } })
     expect(auth.ok()).toBe(true)
     const headers = { Authorization: `Bearer ${(await auth.json()).token}` }
@@ -142,7 +142,7 @@ test('archiving a real Codex session preserves a late background command result'
         expect(end, 'shutdown persisted the original command result').toBeTruthy()
         expect(end.content.content.data.is_error).toBe(true)
         expect(end.content.content.data.output.duration_ms).toBeGreaterThan(0)
-        await installHapiAuth(page, base, accessToken)
+        await installBerryAuth(page, base, accessToken)
         await page.setViewportSize({ width: 412, height: 915 })
         await page.goto(`${base}/sessions/${sessionId}`, { timeout: 90_000, waitUntil: 'domcontentloaded' })
         await expect(page.getByText((await detail()).metadata?.lifecycleState === 'archived' ? 'This session is archived' : 'The agent is not connected.', { exact: false })).toBeVisible()

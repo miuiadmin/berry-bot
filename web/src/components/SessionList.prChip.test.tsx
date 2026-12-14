@@ -19,8 +19,8 @@ vi.mock('@/hooks/queries/useFeatures', () => ({
 
 afterEach(() => {
     cleanup()
-    localStorage.removeItem('hapi-session-preview-limit')
-    localStorage.removeItem('hapi-pin-in-progress-sessions')
+    localStorage.removeItem('berry-session-preview-limit')
+    localStorage.removeItem('berry-pin-in-progress-sessions')
 })
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {

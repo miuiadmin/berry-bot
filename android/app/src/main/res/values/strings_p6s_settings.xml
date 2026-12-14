@@ -39,11 +39,11 @@
     <!-- A machine whose last read failed (web `modelCatalog.machine.lastReadFailed`). -->
     <string name="settings_models_machine_last_read_failed">The last read (%1$s) failed: %2$s.</string>
     <string name="settings_models_machine_read_error_timeout">the machine did not answer in time</string>
-    <string name="settings_models_machine_read_error_runner_not_connected">its hapi is not connected</string>
+    <string name="settings_models_machine_read_error_runner_not_connected">its Berry Bot is not connected</string>
     <string name="settings_models_machine_read_error_bad_answer">what it answered could not be understood</string>
-    <string name="settings_models_machine_read_error_runner_error">its hapi failed</string>
+    <string name="settings_models_machine_read_error_runner_error">its Berry Bot failed</string>
     <string name="settings_models_machine_read_error_busy">it was already being read</string>
-    <string name="settings_models_machine_read_error_not_capable">its hapi needs an update</string>
+    <string name="settings_models_machine_read_error_not_capable">its Berry Bot needs an update</string>
     <!-- An ask the hub did not carry out, and that is not a failure: its runner is not connected yet. -->
     <string name="settings_models_machine_notice_handlers_not_registered">That machine\'s runner is not connected yet; its gateways are tried again on their own as soon as it is. Nothing was marked as unreachable.</string>
 

@@ -131,8 +131,8 @@ describe('MessageAttachments image previews', () => {
             />
         )
 
-        const grid = container.querySelector('.hapi-share-media-grid')
-        expect(grid?.getAttribute('data-hapi-image-count')).toBe('2')
+        const grid = container.querySelector('.berry-share-media-grid')
+        expect(grid?.getAttribute('data-berry-image-count')).toBe('2')
         // Inline one renders immediately; the stripped one is still a file row.
         expect(grid?.children).toHaveLength(2)
         expect(screen.getAllByAltText('shot.jpg')).toHaveLength(1)

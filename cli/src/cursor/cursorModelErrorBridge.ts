@@ -1,4 +1,4 @@
-export const MODEL_ERROR_BRIDGE_HEADER = '[HAPI bridge — transient model error]';
+export const MODEL_ERROR_BRIDGE_HEADER = '[Berry Bot bridge — transient model error]';
 
 export const MAX_LAST_USER_MESSAGE_CHARS = 32_000;
 const MAX_EXCERPT_CHARS = 120;

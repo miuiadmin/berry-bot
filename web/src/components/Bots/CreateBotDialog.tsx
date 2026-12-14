@@ -9,7 +9,7 @@ import {
     type AgentAvailabilityEntry,
     type AgentFlavor,
     type BotSummary
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Machine } from '@/types/api'
 import { apiErrorMessage, type ApiClient } from '@/api/client'
 import { Button } from '@/components/ui/button'

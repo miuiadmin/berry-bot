@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 /**
  * Brand logo per agent flavor — port of `web/src/components/AgentFlavorIcon.tsx`
@@ -58,7 +58,7 @@ fun AgentFlavorIcon(flavor: String?, modifier: Modifier = Modifier.size(16.dp)) 
             painter = painterResource(R.drawable.ic_agent_copilot),
             contentDescription = null,
             modifier = modifier,
-            tint = if (MaterialTheme.hapi.isDark) Color(0xFFE6EDF3) else Color(0xFF24292F),
+            tint = if (MaterialTheme.berry.isDark) Color(0xFFE6EDF3) else Color(0xFF24292F),
         )
 
         else -> Box(

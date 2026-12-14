@@ -1,10 +1,10 @@
 ---
-description: "Find and organize HAPI sessions: presence badges, project grouping, search by details or message text, sort and filter, unread handling and row actions."
+description: "Find and organize Berry Bot sessions: presence badges, project grouping, search by details or message text, sort and filter, unread handling and row actions."
 ---
 
 # Session list
 
-HAPI's Web session list combines live session state, project grouping, search,
+Berry Bot's Web session list combines live session state, project grouping, search,
 and local display filters. The list is designed to keep sessions that need
 attention easy to find while still allowing older sessions to be searched.
 

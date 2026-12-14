@@ -1198,6 +1198,9 @@ internal fun ChatTranscript(
                             onShareTurn = onShareTurn,
                             onShowMessageInfo = onShowMessageInfo,
                             onBranchMessage = onBranchMessage,
+                            // The agent's light belongs to the reply it is writing: the newest row, and only
+                            // while the hub says it is thinking.
+                            thinking = state.header?.thinking == true && index == rows.lastIndex,
                         )
                     }
                 }

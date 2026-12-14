@@ -51,10 +51,10 @@ import app.berry.companion.feature.chat.TranscriptCardTarget
 import app.berry.companion.feature.chat.toolCardPresentation
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.CodexCommandAction
 import app.berry.protocol.chat.ToolCallBlock
@@ -283,8 +283,8 @@ internal fun ToolGroupBlockView(
                     earlierHint?.let { words ->
                         Text(
                             stringResource(words),
-                            style = LocalHapiTypeStyles.current.caption,
-                            color = MaterialTheme.hapi.hint,
+                            style = LocalBerryTypeStyles.current.caption,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .testTag("tool-group-earlier-history"),
@@ -298,7 +298,7 @@ internal fun ToolGroupBlockView(
 
 /** Web `SummaryBadge`: `inline-flex items-center rounded-full px-2 py-0.5 text-xs font-normal`, on the subtle background unless told otherwise. */
 @Composable
-private fun Pill(text: String, modifier: Modifier = Modifier, content: Color = MaterialTheme.hapi.hint, container: Color = MaterialTheme.berryTokens.subtleBg) {
+private fun Pill(text: String, modifier: Modifier = Modifier, content: Color = MaterialTheme.berry.hint, container: Color = MaterialTheme.berryTokens.subtleBg) {
     Text(
         text = text,
         // (A whole 16px line, as the web's badge is 20px with its 2px of padding.)
@@ -328,8 +328,9 @@ private fun GroupToolRow(
 ) {
     val resources = LocalContext.current.resources
     val tokens = MaterialTheme.berryTokens
-    val presentation: ToolCardPresentation = remember(tool, basePath, resources) {
-        toolCardPresentation(tool.tool.copy(result = null), basePath, resources)
+    val name = app.berry.companion.feature.chat.LocalToolCatalog.current?.project(tool.tool)?.canonicalName ?: tool.tool.name
+    val presentation: ToolCardPresentation = remember(name, tool, basePath, resources) {
+        toolCardPresentation(tool.tool.copy(name = name, result = null), basePath, resources)
     }
     // How long the tool took, counted while it runs (web `getToolTimingDetails` over a ticking `now`).
     val live = tool.tool.state == ToolState.RUNNING
@@ -403,7 +404,7 @@ private fun GroupToolRow(
                     Text(
                         formatToolDuration(it),
                         style = BerryTypography.wholeLines(BerryTypography.code.copy(fontSize = 12.sp, lineHeight = 16.sp)),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 }
                 when (tool.tool.state) {
@@ -470,7 +471,7 @@ private fun ExplorationRow(name: String, detail: String?, modifier: Modifier = M
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("└", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint, modifier = Modifier.padding(top = 4.dp))
+        Text("└", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint, modifier = Modifier.padding(top = 4.dp))
         Text(
             text = name,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),

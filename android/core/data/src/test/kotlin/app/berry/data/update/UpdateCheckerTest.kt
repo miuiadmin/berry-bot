@@ -36,7 +36,7 @@ class UpdateCheckerTest {
         UpdateChecker(
             client = OkHttpClient(),
             currentVersionCode = currentVersionCode,
-            userAgent = "hapi-android/0.0.1-v29.268-stack (3284)",
+            userAgent = "berry-android/0.0.1-v29.268-stack (3284)",
             releaseUrl = url,
         )
 
@@ -58,7 +58,7 @@ class UpdateCheckerTest {
     ): String = """
         {
           "tag_name": "$tag",
-          "name": "hapi $tag",
+          "name": "berry $tag",
           "body": "$body",
           "draft": $draft,
           "prerelease": $prerelease,
@@ -119,7 +119,7 @@ class UpdateCheckerTest {
         checker().check()
 
         val request = server.takeRequest()
-        assertEquals("hapi-android/0.0.1-v29.268-stack (3284)", request.getHeader("User-Agent"))
+        assertEquals("berry-android/0.0.1-v29.268-stack (3284)", request.getHeader("User-Agent"))
         assertEquals("application/vnd.github+json", request.getHeader("Accept"))
         assertEquals("2022-11-28", request.getHeader("X-GitHub-Api-Version"))
         assertNull(request.getHeader("Authorization"), "the feed is public: no token may be sent")

@@ -95,7 +95,7 @@ class SessionViewMenuSpecimenTest {
     fun theMenuIsTheCentredDialogAndItsRowsKeepTheWebMeasures() {
         val choices = Choices()
         show(state(), choices)
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         assertClose(20.dp, dialog.left, "the dialog keeps 20dp from the window's edge")
         assertClose(412.dp - 40.dp, dialog.width(), "…at either side")
         assertClose(dialog.left, 412.dp - dialog.right, "centred across the window")
@@ -183,7 +183,7 @@ class SessionViewMenuSpecimenTest {
         assertClose(6.dp, button.top, "centered in the 48px header row")
         assertClose(36.dp, button.width(), "36px square")
         assertClose(36.dp, button.height(), "36px square")
-        compose.onNodeWithTag("hapi-header-dot").assertDoesNotExist()
+        compose.onNodeWithTag("berry-header-dot").assertDoesNotExist()
     }
 
     /**
@@ -194,7 +194,7 @@ class SessionViewMenuSpecimenTest {
     @Test
     fun theHeaderMarksACustomizedViewAsTheWebDoes() {
         show(state(sort = SessionListSort.Created), Choices())
-        val dot = tag("hapi-header-dot")
+        val dot = tag("berry-header-dot")
         assertClose(86.dp, dot.left, "4px in from the button's right edge (96)")
         assertClose(10.dp, dot.top, "4px under the button's top (6)")
         assertClose(6.dp, dot.width(), "6px")
@@ -219,14 +219,14 @@ class SessionViewMenuSpecimenTest {
         val choices = Choices()
         show(state(), choices)
         compose.onNodeWithTag("session-date-filter").performClick()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         compose.onNodeWithTag("session-view-menu").assertIsDisplayed()
         compose.onNodeWithTag("date-picker-day-${today - 6}").performClick()
         assertEquals(1, choices.clears, "a start on its own means there is no range")
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         compose.onNodeWithTag("date-picker-day-$today").performClick()
         assertEquals(today - 6L to today, choices.range)
-        compose.onNodeWithTag("hapi-date-picker").assertDoesNotExist()
+        compose.onNodeWithTag("berry-date-picker").assertDoesNotExist()
         compose.onNodeWithTag("session-view-menu").assertIsDisplayed()
     }
 
@@ -239,7 +239,7 @@ class SessionViewMenuSpecimenTest {
         compose.onNodeWithTag("date-picker-clear").assertIsDisplayed().performClick()
         assertEquals(1, choices.clears)
         compose.onNodeWithTag("date-picker-clear").assertDoesNotExist()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
     }
 
     /** With a range in effect, a day picked is the start of a new one: the old range goes, the picker waits for the end. */
@@ -251,7 +251,7 @@ class SessionViewMenuSpecimenTest {
         assertEquals("2026-11-10 – 2026-11-18", compose.onNodeWithTag("date-picker-hint").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text)
         compose.onNodeWithTag("date-picker-day-${today - 3}").performClick()
         assertEquals(1, choices.clears)
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
     }
 
     @Test fun pickerEmptyLight() = pickerSpecimen("view-menu-date-picker", SpecimenTheme.Light, state())
@@ -263,7 +263,7 @@ class SessionViewMenuSpecimenTest {
         show(state, Choices(), theme)
         compose.onNodeWithTag("session-date-filter").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         captureScreenRoboImage("build/outputs/roborazzi/specimens/$name-${theme.name.lowercase()}.png")
     }
 

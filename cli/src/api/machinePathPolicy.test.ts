@@ -24,7 +24,7 @@ afterEach(() => {
 
 describe('MachinePathPolicy', () => {
     it('accepts paths inside any configured root and rejects prefix collisions', async () => {
-        const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+        const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
         const first = join(base, 'one')
         const second = join(base, 'two')
         const collision = join(base, 'one-other')
@@ -40,7 +40,7 @@ describe('MachinePathPolicy', () => {
     })
 
     it('resolves an existing symlink before checking a missing child', async () => {
-        const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+        const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
         const root = join(base, 'root')
         const outside = join(base, 'outside')
         await Promise.all([mkdir(root), mkdir(outside)])
@@ -56,7 +56,7 @@ describe('MachinePathPolicy', () => {
     })
 
     it('allows both browsing and spawning outside home without explicit roots', async () => {
-        const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+        const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
         const home = join(base, 'home')
         const outside = join(base, 'outside')
         await Promise.all([mkdir(home), mkdir(outside)])
@@ -68,7 +68,7 @@ describe('MachinePathPolicy', () => {
     })
 
     it('falls back to the unresolved path when symlink resolution stalls', async () => {
-        const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+        const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
         const root = join(base, 'root')
         await mkdir(root)
         // A stalled filesystem: realpath never settles (disk sleep, idle
@@ -86,11 +86,11 @@ describe('MachinePathPolicy', () => {
 
     describe('the default homes of bots', () => {
         it('are inside the boundaries where roots limit the workspace, for spawning and browsing alike; the roots as reported do not change', async () => {
-            const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+            const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
             const root = join(base, 'root')
             const home = join(base, 'home')
             await Promise.all([mkdir(root), mkdir(home)])
-            const botHomes = join(await realpath(home), '.hapi', 'bots')
+            const botHomes = join(await realpath(home), '.berry-bot', 'bots')
             const policy = new MachinePathPolicy({ workspaceRoots: [root], botHomeRoots: [botHomes] })
 
             expect(await policy.allowsSpawn(join(botHomes, 'ops'))).toBe(true)
@@ -98,32 +98,32 @@ describe('MachinePathPolicy', () => {
             expect(await policy.allowsSpawn(join(root, 'project'))).toBe(true)
             expect(await policy.allowsSpawn(join(home, 'elsewhere'))).toBe(false)
             expect(await policy.allowsSpawn(join(botHomes + '-evil', 'ops'))).toBe(false)
-            expect(await policy.allowsSpawn(join(home, '.hapi'))).toBe(false)
+            expect(await policy.allowsSpawn(join(home, '.berry-bot'))).toBe(false)
             expect(policy.workspaceRoots).toEqual([await realpath(root)])
         })
 
         it('are the real ones when a test does not name others', async () => {
-            const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+            const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
             const root = join(base, 'root')
             await mkdir(root)
             const policy = new MachinePathPolicy({ workspaceRoots: [root] })
-            expect(await policy.allowsSpawn(join(homedir(), '.hapi', 'bots', 'ops'))).toBe(true)
-            expect(await policy.allowsSpawn(join(homedir(), '.hapi', 'settings.json'))).toBe(false)
+            expect(await policy.allowsSpawn(join(homedir(), '.berry-bot', 'bots', 'ops'))).toBe(true)
+            expect(await policy.allowsSpawn(join(homedir(), '.berry-bot', 'settings.json'))).toBe(false)
             expect(await policy.allowsSpawn(join(homedir()))).toBe(false)
         })
 
         it('do not make a link from inside them to a folder outside everything allowed', async () => {
-            const base = await mkdtemp(join(tmpdir(), 'hapi-path-policy-'))
+            const base = await mkdtemp(join(tmpdir(), 'berry-bot-path-policy-'))
             const root = join(base, 'root')
             const home = join(base, 'home')
             const elsewhere = join(base, 'elsewhere')
-            // Sequential, not `Promise.all`: `mkdir(home)` and the recursive `mkdir(home/.hapi)` race, and when the
+            // Sequential, not `Promise.all`: `mkdir(home)` and the recursive `mkdir(home/.berry-bot)` race, and when the
             // recursive one wins, the plain one fails with EEXIST — a red that says nothing about path policy
             // (2026-12-12, twice on loaded runners). Parent first, then the child that assumes it exists.
             await mkdir(root)
             await mkdir(elsewhere)
-            await mkdir(join(home, '.hapi'), { recursive: true })
-            const botHomes = join(home, '.hapi', 'bots')
+            await mkdir(join(home, '.berry-bot'), { recursive: true })
+            const botHomes = join(home, '.berry-bot', 'bots')
             await mkdir(botHomes, { recursive: true })
             await symlink(elsewhere, join(botHomes, 'link'))
             // No resolution deadline here: under load the fallback to the unresolved path (see the stall test above)

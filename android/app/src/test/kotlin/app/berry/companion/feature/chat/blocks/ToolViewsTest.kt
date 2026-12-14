@@ -227,13 +227,13 @@ class ToolViewsTest {
     @Test
     fun `plugin_manager shows the action's chips and what came of it`() {
         body(
-            tool("plugin_manager", state = ToolState.RUNNING, input = """{"action":"install","target":"@hapi/plugin-x","enabled":true,"registry":"default"}"""),
+            tool("plugin_manager", state = ToolState.RUNNING, input = """{"action":"install","target":"@berry/plugin-x","enabled":true,"registry":"default"}"""),
             dialog = false,
         )
         compose.onNodeWithTag("tool-plugin-manager-view").assertExists()
         compose.onNodeWithTag("tool-plugin-action").assertExists()
         compose.onNodeWithText("install").assertExists()
-        compose.onNodeWithText("@hapi/plugin-x").assertExists()
+        compose.onNodeWithText("@berry/plugin-x").assertExists()
         compose.onNodeWithText("enabled").assertExists()
         compose.onNodeWithText("default").assertExists()
         compose.onNodeWithTag("tool-plugin-result-changed").assertDoesNotExist()
@@ -241,7 +241,7 @@ class ToolViewsTest {
         body(
             tool(
                 "plugin_manager",
-                input = """{"action":"install","target":"@hapi/plugin-x"}""",
+                input = """{"action":"install","target":"@berry/plugin-x"}""",
                 result = text("""{"application":"restart-required","nextStep":"Tell the user to restart DSH to load the bundle."}"""),
             ),
             dialog = false,

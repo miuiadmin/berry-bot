@@ -7,7 +7,7 @@ import { bootstrapExistingSession, bootstrapSession } from '@/agent/sessionFacto
 import { registerSessionConfigRpc } from '@/agent/sessionConfigRpc'
 import { getInvokedCwd } from '@/utils/invokedCwd'
 import { logger } from '@/ui/logger'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import type { AgentState } from '@/api/types'
 import { ZcodeRemoteLauncher } from './zcodeRemoteLauncher'
 import { ZcodeSession } from './session'
@@ -19,7 +19,7 @@ export async function runZcode(opts: {
     startingMode?: 'remote'
     existingSessionId?: string
     resumeSessionId?: string
-    /** Fresh machine-spawn stub (`--hapi-session-id`); adopt via bootstrapSession. */
+    /** Fresh machine-spawn stub (`--berry-session-id`); adopt via bootstrapSession. */
     reservedSessionId?: string
     /** Spawn-time model override (opaque ACP config-option value). */
     model?: string

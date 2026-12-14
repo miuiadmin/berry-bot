@@ -75,7 +75,7 @@ function createApi(getMessages: ApiClient['getMessages']): ApiClient {
 
 /** A cached window of rows 41..60 read under `epoch`, as a reader comes back to it. */
 function persist(id: string, epoch = 1): void {
-    sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+    sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
         messages: rows(41, 60),
         hasMore: true,
         oldestPositionAt: 410,

@@ -35,7 +35,7 @@ describe('linkPrCommand', () => {
         initializeTokenMock.mockClear()
         axiosPostMock.mockClear()
         getAuthTokenMock.mockClear()
-        process.env.HAPI_SESSION_ID = '11111111-2222-3333-4444-555555555555'
+        process.env.BERRY_SESSION_ID = '11111111-2222-3333-4444-555555555555'
     })
 
     it('does not initialize token for --help', async () => {

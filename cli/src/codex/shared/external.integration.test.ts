@@ -39,9 +39,9 @@ class BridgeSession extends EventEmitter {
     keepAlive() {} emitSessionReady() {} isPending() { return false; }
     sendSessionDeath() { this.dead = true; } async flush() { return true; } async flushMetadata() { return true; } close() {}
 }
-vi.mock('@/configuration', () => ({ resolveHapiHomeDir: () => hub.home,
+vi.mock('@/configuration', () => ({ resolveBerryHomeDir: () => hub.home,
     configuration: { get happyHomeDir() { return hub.home; }, apiUrl: 'http://mock-hub', cliApiToken: 'test' } }));
-vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn((...args: unknown[]) => { if (process.env.HAPI_TEST_DEBUG) console.error(...args); }), warn: vi.fn(), info: vi.fn() } }));
+vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn((...args: unknown[]) => { if (process.env.BERRY_TEST_DEBUG) console.error(...args); }), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/runner/controlClient', () => ({ notifyRunnerSessionStarted: vi.fn(async () => ({})) }));
 vi.mock('@/api/api', () => ({ ApiClient: { create: async () => ({ getSession: async (id: string) => {
     const session = hub.sessions.get(id); if (!session) throw new Error('Session not found');
@@ -57,10 +57,10 @@ vi.mock('@/agent/sessionFactory', () => {
     return { bootstrapSession: bootstrap, bootstrapExistingSession: bootstrap };
 });
 
-// P0 for externally owned engines: neither client goes through HAPI's gateway.
+// P0 for externally owned engines: neither client goes through Berry Bot's gateway.
 // This verifies the native multi-client protocol, NOT the ChatGPT GUI. The real
 // binary uses a blank home and a local Responses mock, never user credentials.
-describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1' || process.platform === 'win32')('external Codex engine protocol', () => {
+describe.skipIf(process.env.BERRY_RUN_SHARED_CODEX_TESTS !== '1' || process.platform === 'win32')('external Codex engine protocol', () => {
     let home: string;
     let cwd: string;
     let endpoint: string;
@@ -121,8 +121,8 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1' || process.platf
 
     beforeEach(async () => {
         peers = []; modelRequests = []; engineLog = '';
-        home = await mkdtemp('/tmp/hapi-external-');
-        hub.home = join(home, 'hapi'); hub.sessions.clear(); hub.stripRuntime = false;
+        home = await mkdtemp('/tmp/berry-bot-external-');
+        hub.home = join(home, 'berry-bot'); hub.sessions.clear(); hub.stripRuntime = false;
         await chmod(home, 0o700);
         cwd = join(home, 'work');
         const codexHome = join(home, 'codex');
@@ -168,7 +168,7 @@ enabled = false
 [projects."${cwd}"]
 trust_level = "trusted"
 `);
-        engine = spawn(process.env.HAPI_CODEX_APP_SERVER_BIN ?? 'codex', ['app-server', '--listen', endpoint], {
+        engine = spawn(process.env.BERRY_CODEX_APP_SERVER_BIN ?? 'codex', ['app-server', '--listen', endpoint], {
             cwd, stdio: ['ignore', 'pipe', 'pipe'],
             env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: codexHome, LANG: 'en_US.UTF-8', RUST_LOG: 'warn',
                 NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' }
@@ -332,7 +332,7 @@ trust_level = "trusted"
         expect(engine!.exitCode).toBeNull();
     }, 45_000);
 
-    it('bridges an external engine without injection, preserves native work on detach and reuses the HAPI identity', async () => {
+    it('bridges an external engine without injection, preserves native work on detach and reuses the Berry Bot identity', async () => {
         const desktop = await connect(); const threadId = await start(desktop);
         const calls = vi.spyOn(CodexAppServerClient.prototype, 'request');
         try {
@@ -344,7 +344,7 @@ trust_level = "trusted"
             expect(calls.mock.calls.some(([method]) => ['thread/start', 'thread/metadata/update'].includes(method))).toBe(false);
             // Invalid-ID capability probes do not carry settings, MCP or instructions.
             expect(calls.mock.calls.filter(([method]) => method === 'thread/settings/update')
-                .every(([, params]) => record(params).threadId === '__hapi_capability_probe__')).toBe(true);
+                .every(([, params]) => record(params).threadId === '__berry_capability_probe__')).toBe(true);
             expect(calls.mock.calls.filter(([method]) => method === 'thread/resume')
                 .every(([, params]) => Object.keys(record(params)).every(key => ['threadId', 'excludeTurns'].includes(key)))).toBe(true);
             expect(modelRequests).toHaveLength(0);
@@ -355,7 +355,7 @@ trust_level = "trusted"
             bridge.web.user?.({ content: { text: 'MOBILE_QUEUED' } }, 'mobile-queued');
             await vi.waitFor(async () => expect(JSON.stringify(await desktop.client.request('thread/queue/list', { threadId }))).toContain('MOBILE_QUEUED'));
             const { runtimeControl } = await import('./frontend');
-            await runtimeControl(bridge.runtime, 'hapi/detach', bridge.sessionId);
+            await runtimeControl(bridge.runtime, 'berry-bot/detach', bridge.sessionId);
             await bridge.running;
             expect(bridge.web.dead).toBe(true);
             expect(bridge.web.metadata.codexRuntime?.state).toBe('detached');
@@ -375,7 +375,7 @@ trust_level = "trusted"
         } finally { calls.mockRestore(); }
     }, 60_000);
 
-    it('refuses an unloaded external thread before creating a HAPI session or sending resume', async () => {
+    it('refuses an unloaded external thread before creating a Berry Bot session or sending resume', async () => {
         const { runAttachedRuntime } = await import('./attached');
         const calls = vi.spyOn(CodexAppServerClient.prototype, 'request');
         try {

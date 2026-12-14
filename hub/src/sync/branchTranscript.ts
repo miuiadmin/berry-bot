@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { isObject } from '@hapi/protocol'
-import { extractAssistantPlainText, unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
-import type { BranchConversationRequest } from '@hapi/protocol/apiTypes'
+import { isObject } from '@berry/protocol'
+import { extractAssistantPlainText, unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
+import type { BranchConversationRequest } from '@berry/protocol/apiTypes'
 import type { StoredMessage } from '../store/types'
 import { isUserInputMessage } from '../store/sessionUserActivity'
 

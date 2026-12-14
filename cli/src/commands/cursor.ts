@@ -3,8 +3,8 @@ import { authAndSetupMachineIfNeeded } from '@/ui/auth'
 import { initializeToken } from '@/ui/tokenInit'
 import { maybeAutoStartServer } from '@/utils/autoStartServer'
 import type { CommandDefinition } from './types'
-import { Flavors } from '@hapi/protocol/modes'
-import type { PermissionModeOf } from '@hapi/protocol/types'
+import { Flavors } from '@berry/protocol/modes'
+import type { PermissionModeOf } from '@berry/protocol/types'
 
 export type ParsedCursorCommandOptions = {
     startedBy?: 'runner' | 'terminal'
@@ -14,12 +14,12 @@ export type ParsedCursorCommandOptions = {
     permissionMode?: PermissionModeOf<typeof Flavors.cursor>
     resumeSessionId?: string
     existingSessionId?: string
-    /** Fresh-spawn reserved hub id (`--hapi-session-id`); not reopen. */
+    /** Fresh-spawn reserved hub id (`--berry-session-id`); not reopen. */
     reservedSessionId?: string
     model?: string
 }
 
-/** Pure argv parser for `hapi cursor` — exported for unit tests. */
+/** Pure argv parser for `berry-bot cursor` — exported for unit tests. */
 export function parseCursorCommandArgs(commandArgs: string[]): ParsedCursorCommandOptions {
     const options: ParsedCursorCommandOptions = {}
     const unknownArgs: string[] = []
@@ -87,26 +87,26 @@ export function parseCursorCommandArgs(commandArgs: string[]): ParsedCursorComma
             } else {
                 unknownArgs.push(arg)
             }
-        } else if (arg === '--hapi-session-id') {
+        } else if (arg === '--berry-session-id') {
             // Fresh-spawn reserved id when stamped; reopen stays on
             // `--existing-session-id` (Cursor machine spawn uses that form).
-            const hapiSessionId = commandArgs[++i]
-            if (!hapiSessionId || hapiSessionId.startsWith('-')) {
-                throw new Error('Missing --hapi-session-id value')
+            const berrySessionId = commandArgs[++i]
+            if (!berrySessionId || berrySessionId.startsWith('-')) {
+                throw new Error('Missing --berry-session-id value')
             }
-            options.reservedSessionId = hapiSessionId
+            options.reservedSessionId = berrySessionId
         } else if (arg === '--existing-session-id') {
-            const hapiSessionId = commandArgs[++i]
-            if (!hapiSessionId || hapiSessionId.startsWith('-')) {
+            const berrySessionId = commandArgs[++i]
+            if (!berrySessionId || berrySessionId.startsWith('-')) {
                 throw new Error('Missing --existing-session-id value')
             }
-            options.existingSessionId = hapiSessionId
+            options.existingSessionId = berrySessionId
         } else if (arg === '--continue') {
             unknownArgs.push(arg)
-        } else if (arg === '--hapi-starting-mode') {
+        } else if (arg === '--berry-starting-mode') {
             const value = commandArgs[++i]
             if (value !== 'local' && value !== 'remote') {
-                throw new Error('Invalid --hapi-starting-mode (expected local or remote)')
+                throw new Error('Invalid --berry-starting-mode (expected local or remote)')
             }
             continue
         } else {

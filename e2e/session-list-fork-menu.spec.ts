@@ -13,7 +13,7 @@ test('forks an active session from the mobile list menu immediately after Copy r
     const labels = await menu.getByRole('menuitem').allTextContents()
     expect(labels.indexOf('复制引用') + 1).toBe(labels.indexOf('分叉会话'))
 
-    const runtime = process.env.HAPI_TASK_RUNTIME
+    const runtime = process.env.BERRY_TASK_RUNTIME
     if (runtime) {
         const directory = join(runtime, 'screenshots')
         await mkdir(directory, { recursive: true })
@@ -66,7 +66,7 @@ test('forks the latest completed prefix from a running list row and disables an 
     await page.getByRole('button', { name: /运行中已有历史/ }).click({ button: 'right' })
     const action = page.getByRole('menuitem', { name: '分叉会话', exact: true })
     await expect(action).not.toHaveAttribute('aria-disabled', 'true')
-    const runtime = process.env.HAPI_TASK_RUNTIME
+    const runtime = process.env.BERRY_TASK_RUNTIME
     if (runtime) { await mkdir(join(runtime, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(runtime, 'screenshots', 'running-fork-menu.png') }) }
     await action.click()
     await expect(page.getByRole('dialog')).toContainText('复制到最后一个已完成的回合')

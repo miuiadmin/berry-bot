@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { STOCK_PEER_SPAWN_DEFAULTS } from '@hapi/protocol/peerSpawnDefaults'
+import { STOCK_PEER_SPAWN_DEFAULTS } from '@berry/protocol/peerSpawnDefaults'
 import type { WebAppEnv } from '../middleware/auth'
 import { createHubSettingsRoutes } from './hubSettings'
 import { writeAutoBridgeTransientModelErrorsEnabled } from '../../config/autoBridgeTransientModelErrors'
@@ -28,7 +28,7 @@ function fakeStore(cleared: () => number = () => 0): Store {
 
 describe('GET/PUT /api/hub-settings', () => {
     async function createApp(namespace = 'default', store: Store = fakeStore()) {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-hub-settings-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-hub-settings-'))
         directories.push(dataDir)
         const app = new Hono<WebAppEnv>()
         app.use('*', async (c, next) => {
@@ -538,7 +538,7 @@ describe('GET/PUT /api/hub-settings', () => {
     })
 
     it('refuses to turn the translation default on without a provider', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-hub-settings-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-hub-settings-'))
         directories.push(dataDir)
         const app = new Hono<WebAppEnv>()
         app.use('*', async (c, next) => {
@@ -577,7 +577,7 @@ describe('GET/PUT /api/hub-settings', () => {
     })
 
     it('refuses a telemetryLevel write while the env pin holds', async () => {
-        process.env.HAPI_TELEMETRY_LEVEL = '1'
+        process.env.BERRY_TELEMETRY_LEVEL = '1'
         try {
             const { app } = await createApp()
             const put = await app.request('/api/hub-settings', {
@@ -588,7 +588,7 @@ describe('GET/PUT /api/hub-settings', () => {
             expect(put.status).toBe(409)
             expect(((await put.json()) as { code?: string }).code).toBe('telemetry_level_pinned_by_env')
         } finally {
-            delete process.env.HAPI_TELEMETRY_LEVEL
+            delete process.env.BERRY_TELEMETRY_LEVEL
         }
     })
 

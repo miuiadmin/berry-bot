@@ -1,3 +1,4 @@
+import { readHubEnv } from './config/environment'
 import { createConfiguration, type ConfigSource } from './configuration'
 import { Store, resolveOnlinePruneConfig, type OnlineMessagePruner } from './store'
 import { installLockSafetyNet } from './store/lockSafetyNet'
@@ -27,11 +28,7 @@ import { IosPushNotificationChannel } from './push-ios/iosPushChannel'
 import { resolveIosPushConfig } from './push-ios/iosPushConfig'
 import { VisibilityTracker } from './visibility/visibilityTracker'
 import { resolveHubVersion } from './store/telemetry'
-import { TunnelManager } from './tunnel'
-import { refreshRejectedRelayAuthKey, resolveRelayAuthKey } from './tunnel/relayAuth'
-import { waitForTunnelTlsReady } from './tunnel/tlsGate'
 import { ServerChanChannel } from './serverchan/channel'
-import QRCode from 'qrcode'
 import type { Server as BunServer } from 'bun'
 import type { WebSocketData } from '@socket.io/bun-engine'
 
@@ -47,25 +44,6 @@ function formatSource(source: ConfigSource | 'generated'): string {
         case 'generated':
             return 'generated'
     }
-}
-
-type RelayFlagSource = 'default' | '--relay' | '--no-relay'
-
-function resolveRelayFlag(args: string[]): { enabled: boolean; source: RelayFlagSource } {
-    let enabled = false
-    let source: RelayFlagSource = 'default'
-
-    for (const arg of args) {
-        if (arg === '--relay') {
-            enabled = true
-            source = '--relay'
-        } else if (arg === '--no-relay') {
-            enabled = false
-            source = '--no-relay'
-        }
-    }
-
-    return { enabled, source }
 }
 
 function normalizeOrigin(value: string): string {
@@ -90,19 +68,6 @@ function normalizeOrigins(origins: string[]): string[] {
     return Array.from(new Set(normalized))
 }
 
-function mergeCorsOrigins(base: string[], extra: string[]): string[] {
-    if (base.includes('*') || extra.includes('*')) {
-        return ['*']
-    }
-    const merged = new Set<string>()
-    for (const origin of base) {
-        merged.add(origin)
-    }
-    for (const origin of extra) {
-        merged.add(origin)
-    }
-    return Array.from(merged)
-}
 
 export interface HubInstance {
     stop(): Promise<void>
@@ -113,7 +78,7 @@ export interface StartHubOptions {
 }
 
 export async function startHub(options: StartHubOptions = {}): Promise<HubInstance> {
-    console.log('HAPI Hub starting...')
+    console.log('Berry Bot Hub starting...')
 
     // A hub that was killed while writing its settings leaves the lock on settings.json behind, and it only counts as
     // stale after the lock's threshold; the first thing a start does with the settings is take that lock. Wait such a
@@ -126,13 +91,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     let sseManager: SSEManager | null = null
     let visibilityTracker: VisibilityTracker | null = null
     let notificationHub: NotificationHub | null = null
-    let tunnelManager: TunnelManager | null = null
     let onlineMessagePruner: OnlineMessagePruner | null = null
 
     // Load configuration (async - loads from env/file with persistence)
-    const relayApiDomain = process.env.HAPI_RELAY_API || 'relay.hapi.run'
-    const relayFlag = resolveRelayFlag(options.args ?? process.argv)
-    const officialWebUrl = process.env.HAPI_OFFICIAL_WEB_URL || 'https://app.hapi.run'
     let config: Awaited<ReturnType<typeof createConfiguration>>
     try {
         config = await createConfiguration()
@@ -143,11 +104,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
             { cause: error }
         )
     }
-    const baseCorsOrigins = normalizeOrigins(config.corsOrigins)
-    const relayCorsOrigin = normalizeOrigin(officialWebUrl)
-    const corsOrigins = relayFlag.enabled
-        ? mergeCorsOrigins(baseCorsOrigins, relayCorsOrigin ? [relayCorsOrigin] : [])
-        : baseCorsOrigins
+    const corsOrigins = normalizeOrigins(config.corsOrigins)
 
     // Display CLI API token information
     if (config.cliApiTokenIsNew) {
@@ -167,9 +124,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
 
     // Display other configuration sources
-    console.log(`[Hub] HAPI_LISTEN_HOST: ${config.listenHost} (${formatSource(config.sources.listenHost)})`)
-    console.log(`[Hub] HAPI_LISTEN_PORT: ${config.listenPort} (${formatSource(config.sources.listenPort)})`)
-    console.log(`[Hub] HAPI_PUBLIC_URL: ${config.publicUrl} (${formatSource(config.sources.publicUrl)})`)
+    console.log(`[Hub] BERRY_LISTEN_HOST: ${config.listenHost} (${formatSource(config.sources.listenHost)})`)
+    console.log(`[Hub] BERRY_LISTEN_PORT: ${config.listenPort} (${formatSource(config.sources.listenPort)})`)
+    console.log(`[Hub] BERRY_PUBLIC_URL: ${config.publicUrl} (${formatSource(config.sources.publicUrl)})`)
 
     if (!config.telegramEnabled) {
         console.log('[Hub] Telegram: disabled (no TELEGRAM_BOT_TOKEN)')
@@ -190,12 +147,6 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         console.log('[Hub] ServerChan: disabled (no SERVERCHAN_SENDKEY)')
     }
 
-    // Display tunnel status
-    if (relayFlag.enabled) {
-        console.log(`[Hub] Tunnel: enabled (${relayFlag.source}), API: ${relayApiDomain}`)
-    } else {
-        console.log(`[Hub] Tunnel: disabled (${relayFlag.source})`)
-    }
 
     const store = new Store(config.dbPath)
     // The hub's last line of defence against a lock error nothing catches (store/lockSafetyNet.ts): in from here, out when the hub stops.
@@ -320,13 +271,13 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
     notificationHub = new NotificationHub(syncEngine, notificationChannels)
 
-    // Start HTTP service first (before tunnel, so tunnel has something to forward to)
+    // Start HTTP service first: runners connect to it as soon as it listens.
     // Calls between runners: the entry sessions' proxies call, and each runner's relay socket.
     const modelRelay = new ModelRelayService({
         isKnownMachine: (machineId) => Boolean(syncEngine?.getMachine(machineId)),
         ...(config.dataDir ? { dataDir: config.dataDir } : {}),
         // What the relay wants said out loud (calls failing in numbers, a machine online without
-        // its relay socket) goes out as the hub's other notifications do; `HAPI_MODEL_RELAY_ALERTS`
+        // its relay socket) goes out as the hub's other notifications do; `BERRY_MODEL_RELAY_ALERTS`
         // turns it off, and a hub with no channel for it hears it on the console only.
         ...(notificationHub ? { notify: (message: string) => notificationHub.sendHubAlert(message) } : {}),
     })
@@ -348,8 +299,6 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         vapidPublicKey: vapidKeys.publicKey,
         socketEngine: socketServer.engine,
         corsOrigins,
-        relayMode: relayFlag.enabled,
-        officialWebUrl
     })
 
     // Start the bot if configured
@@ -361,100 +310,14 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     console.log('[Web] Hub listening on :' + config.listenPort)
     console.log('[Web] Local:  http://localhost:' + config.listenPort)
 
-    // Initialize tunnel AFTER web service is ready
-    let tunnelUrl: string | null = null
-    if (relayFlag.enabled) {
-        try {
-            tunnelManager = new TunnelManager({
-                localPort: config.listenPort,
-                enabled: true,
-                apiDomain: relayApiDomain,
-                authKey: await resolveRelayAuthKey(relayApiDomain, config.settingsFile),
-                refreshAuthKey: rejectedKey => refreshRejectedRelayAuthKey(
-                    relayApiDomain,
-                    config.settingsFile,
-                    rejectedKey
-                ),
-                useRelay: process.env.HAPI_RELAY_FORCE_TCP === 'true' || process.env.HAPI_RELAY_FORCE_TCP === '1'
-            })
-            tunnelUrl = await tunnelManager.start()
-        } catch (error) {
-            console.error('[Tunnel] Failed to start:', error instanceof Error ? error.message : error)
-            console.log('[Tunnel] Hub continuing without tunnel. Restart without --relay to disable.')
-        }
-    }
-
-    if (tunnelUrl && tunnelManager) {
-        const manager = tunnelManager
-        const announceTunnelAccess = async () => {
-            const tlsReady = await waitForTunnelTlsReady(tunnelUrl, manager)
-            if (!tlsReady) {
-                console.log('[Tunnel] Tunnel stopped before TLS was ready.')
-                return
-            }
-
-            console.log('[Web] Public: ' + tunnelUrl)
-
-            // Generate direct access link with hub and token
-            const params = new URLSearchParams({
-                hub: tunnelUrl,
-                token: config.cliApiToken
-            })
-            const directAccessUrl = `${officialWebUrl}/?${params.toString()}`
-
-            console.log('')
-            console.log('Open in browser:')
-            console.log(`  ${directAccessUrl}`)
-            console.log('')
-            console.log('or scan the QR code to open:')
-
-            // Display QR code for easy mobile access
-            try {
-                const qrString = await QRCode.toString(directAccessUrl, {
-                    type: 'terminal',
-                    small: true,
-                    margin: 1,
-                    errorCorrectionLevel: 'L'
-                })
-                console.log('')
-                console.log(qrString)
-            } catch {
-                // QR code generation failure should not affect main flow
-            }
-
-            // Companion app pairing QR (deeplink scheme; PWA users ignore, native app picks up).
-            const companionParams = new URLSearchParams({
-                hub: tunnelUrl,
-                code: config.cliApiToken
-            })
-            const companionDeeplink = `hapicompanion://bind?${companionParams.toString()}`
-            console.log('')
-            console.log('Or pair the HAPI companion app (iOS / Android / Wear OS):')
-            console.log(`  ${companionDeeplink}`)
-            try {
-                const companionQrString = await QRCode.toString(companionDeeplink, {
-                    type: 'terminal',
-                    small: true,
-                    margin: 1,
-                    errorCorrectionLevel: 'L'
-                })
-                console.log('')
-                console.log(companionQrString)
-            } catch {
-                // Non-fatal; deeplink text above is sufficient if QR rendering fails.
-            }
-        }
-
-        void announceTunnelAccess()
-    }
     console.log('')
-    console.log('HAPI Hub is ready!')
+    console.log('Berry Bot Hub is ready!')
 
     // One-time transcript backfill (stale live text snapshot rows from before
     // the runtime sweep): async, batched, and marked done in the DB so it
-    // never reruns. Disable with HAPI_TEXT_SNAPSHOT_BACKFILL=0|false.
-    const backfillDisabled = process.env.HAPI_TEXT_SNAPSHOT_BACKFILL === '0'
-        || process.env.HAPI_TEXT_SNAPSHOT_BACKFILL === 'false'
+    // never reruns. Disable with BERRY_TEXT_SNAPSHOT_BACKFILL=0|false.
+    const backfillDisabled = readHubEnv('BERRY_TEXT_SNAPSHOT_BACKFILL') === '0'
+        || readHubEnv('BERRY_TEXT_SNAPSHOT_BACKFILL') === 'false'
     if (!backfillDisabled) {
         const startedAt = Date.now()
         void store.runTextSnapshotBackfill().then(stats => {
@@ -470,8 +333,8 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
 
     // R3-15: Built-in gentle online message + FTS + events pruner.
-    // Disabled by default to avoid conflicting with host timers (`hapi-db-trim.timer`);
-    // activates only when `HAPI_ONLINE_PRUNE_ENABLED=1` or `HAPI_ONLINE_PRUNE_INTERVAL_MS` is set.
+    // Disabled by default to avoid conflicting with host timers (`berry-db-trim.timer`);
+    // activates only when `BERRY_ONLINE_PRUNE_ENABLED=1` or `BERRY_ONLINE_PRUNE_INTERVAL_MS` is set.
     const onlinePruneConfig = resolveOnlinePruneConfig(process.env)
     if (onlinePruneConfig.enabled) {
         onlineMessagePruner = store.createOnlineMessagePruner({
@@ -510,7 +373,6 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     return {
         stop: async () => {
             await onlineMessagePruner?.stop()
-            await tunnelManager?.stop()
             await happyBot?.stop()
             notificationHub?.stop()
             syncEngine?.stop()

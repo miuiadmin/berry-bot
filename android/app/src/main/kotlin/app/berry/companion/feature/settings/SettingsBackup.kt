@@ -267,12 +267,12 @@ internal class SettingsBackupGateway(
                 "Berry Bot settings file is too large"
             }
             val obj = Json.parseToJsonElement(raw) as? JsonObject
-                ?: throw IllegalArgumentException("Not a HAPI settings file")
+                ?: throw IllegalArgumentException("Not a Berry Bot settings file")
             requireValidJsonLiterals(obj)
             val version = (obj["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
             val settings = obj["settings"] as? JsonObject
             require(obj.string("format") == SETTINGS_BACKUP_FORMAT && version == SETTINGS_BACKUP_VERSION.toDouble() && settings != null) {
-                "Not a HAPI settings file"
+                "Not a Berry Bot settings file"
             }
             // Like Web, exportedAt is informational and non-string values are absent.
             return buildMap { for (key in WebSettingsKey.entries) settings.string(key.storageKey)?.let { put(key, it) } }
@@ -287,7 +287,7 @@ internal class SettingsBackupGateway(
                     is JsonObject -> pending.addAll(next.values)
                     is JsonArray -> pending.addAll(next)
                     is JsonPrimitive -> require(next.isString || next.content in setOf("true", "false", "null") || jsonNumber.matches(next.content)) {
-                        "Not a HAPI settings file"
+                        "Not a Berry Bot settings file"
                     }
                 }
             }

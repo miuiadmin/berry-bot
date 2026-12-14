@@ -1,42 +1,42 @@
-import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@hapi/protocol/sessionCitation';
-import type { HapiMcpToolName } from '@/claude/utils/startHappyServer';
+import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@berry/protocol/sessionCitation';
+import type { BerryMcpToolName } from '@/claude/utils/startHappyServer';
 import { isPeerToolsDisabled } from '@/modules/common/peerTools';
 import { SKILL_LOOKUP_INSTRUCTION } from '@/modules/common/skillLookupInstruction';
 import { withSessionJobInstruction } from '@/modules/common/sessionJobInstruction';
 import { withSessionSummaryInstruction } from '@/modules/common/sessionSummaryInstruction';
 
 /**
- * Self-session HAPI MCP tools safe to expose on Antigravity runtimes that can
+ * Self-session Berry Bot MCP tools safe to expose on Antigravity runtimes that can
  * invoke ACP-supplied MCP tools in default mode without requesting permission.
  * Excludes cross-session peer tools (`list_peers`, `ping_peer`, `inspect_peer`,
  * `spawn_peer`), metadata/external-ref mutations (`link_pr`), and arbitrary
  * local media readers (`display_*`).
  */
-export const AGY_SAFE_HAPI_MCP_TOOLS: readonly HapiMcpToolName[] = [
+export const AGY_SAFE_BERRY_MCP_TOOLS: readonly BerryMcpToolName[] = [
     'change_title',
     'session_job',
     'skill_lookup'
 ] as const;
 
 const SESSION_CITATION_UNEXPOSED_STEER =
-    'When the user cites another HAPI session as [title](/sessions/<id>), ' +
+    'When the user cites another Berry Bot session as [title](/sessions/<id>), ' +
     'Copy-reference prose See session "…" (/sessions/<id>) for context, ' +
     'or a bare /sessions/<id>, extract that <id>. ' +
-    '/sessions/<id> is a HAPI hub path, not a local filesystem path - do not Grep, Glob, or Read it as a file. ' +
+    '/sessions/<id> is a Berry Bot hub path, not a local filesystem path - do not Grep, Glob, or Read it as a file. ' +
     'Peer session MCP tools are not exposed in this Antigravity session; ' +
     'ask the user to paste the relevant context from that session instead.';
 
 /**
- * Builds durable HAPI session guidance injected via Antigravity ACP's
+ * Builds durable Berry Bot session guidance injected via Antigravity ACP's
  * `_meta.antigravity.systemPrompt.append` channel rather than prepending to
  * user messages, keeping guidance strictly scoped to `enabledTools`.
  */
 export function getAgySystemPromptAppend(
-    enabledTools: readonly HapiMcpToolName[] = AGY_SAFE_HAPI_MCP_TOOLS,
+    enabledTools: readonly BerryMcpToolName[] = AGY_SAFE_BERRY_MCP_TOOLS,
     env: NodeJS.ProcessEnv = process.env
 ): string {
-    const toolSet = new Set<HapiMcpToolName>(enabledTools);
-    const lines: string[] = ['## HAPI Session Tools'];
+    const toolSet = new Set<BerryMcpToolName>(enabledTools);
+    const lines: string[] = ['## Berry Bot Session Tools'];
 
     if (toolSet.has('change_title')) {
         lines.push(

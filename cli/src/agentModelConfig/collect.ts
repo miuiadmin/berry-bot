@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { DshModelEntrySchema, type DshModelEntry } from '@hapi/protocol/agentModelConfig'
+import { DshModelEntrySchema, type DshModelEntry } from '@berry/protocol/agentModelConfig'
 import {
     CLAUDE_LAUNCH_ENV_KEYS,
     CollectModelSetupRequestSchema,
@@ -17,7 +17,7 @@ import {
     type CollectModelSetupV3Response,
     type ModelCatalogAgent,
     type ModelCatalogAgentStatus,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import type { ClaudeKeyOnThisMachine } from './launchResolution'
 import { getClaudeSettingsPath } from '@/claude/utils/claudeSettings'
 import { configuration } from '@/configuration'

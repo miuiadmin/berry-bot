@@ -1,14 +1,14 @@
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LocalResumeTarget, ResumableSession } from '@hapi/protocol'
+import type { LocalResumeTarget, ResumableSession } from '@berry/protocol'
 import type { ApiClient } from '@/api/api'
 import { claudeCheckSession } from './utils/claudeCheckSession'
 import { getProjectPath } from './utils/path'
 
 /**
- * `hapi claude --resume/--continue` must pick the HAPI session BEFORE Claude
- * starts: `HAPI_SESSION_ID` is exported into the Claude process at bootstrap
- * and cannot change afterwards. Resolving here lets a resume reopen the HAPI
+ * `berry-bot claude --resume/--continue` must pick the Berry Bot session BEFORE Claude
+ * starts: `BERRY_SESSION_ID` is exported into the Claude process at bootstrap
+ * and cannot change afterwards. Resolving here lets a resume reopen the Berry Bot
  * session that already owns the conversation (same id, same title, same
  * history) instead of minting a duplicate that the hub merges later.
  */
@@ -28,7 +28,7 @@ export type ParsedClaudeResumeArgs = {
 
 /**
  * Extract Claude's session-selection flags. `--fork-session` keeps the args
- * untouched: a fork is an intentional new conversation (and a new HAPI id).
+ * untouched: a fork is an intentional new conversation (and a new Berry Bot id).
  * A non-UUID `--resume` value is Claude's picker search term, so it maps to
  * the picker.
  */
@@ -102,9 +102,9 @@ export function findLatestClaudeTranscriptId(workingDirectory: string): string |
 }
 
 export type ClaudeResumeResolution =
-    /** No HAPI session owns the conversation: start a new one with the original args. */
+    /** No Berry Bot session owns the conversation: start a new one with the original args. */
     | { kind: 'passthrough' }
-    /** Reopen this HAPI session and resume its current Claude conversation. */
+    /** Reopen this Berry Bot session and resume its current Claude conversation. */
     | { kind: 'reopen'; target: LocalResumeTarget; notice?: string }
 
 export type ClaudeResumeDeps = {
@@ -125,7 +125,7 @@ async function resolveByAgentSessionId(
         return { kind: 'passthrough' }
     }
     const notice = result.historical
-        ? `Claude session ${agentSessionId} is an earlier id of HAPI session ${result.target.sessionId}; `
+        ? `Claude session ${agentSessionId} is an earlier id of Berry Bot session ${result.target.sessionId}; `
             + `resuming its latest conversation ${result.target.agentSessionId}.`
         : undefined
     return { kind: 'reopen', target: result.target, ...(notice ? { notice } : {}) }
@@ -154,8 +154,8 @@ export async function resolveClaudeResume(
         return latest ? await resolveByAgentSessionId(latest, deps) : { kind: 'passthrough' }
     }
 
-    // Bare --resume: pick among HAPI's Claude sessions so the choice already
-    // carries its HAPI id. With none known to HAPI, fall back to Claude's own
+    // Bare --resume: pick among Berry Bot's Claude sessions so the choice already
+    // carries its Berry Bot id. With none known to Berry Bot, fall back to Claude's own
     // picker (the resumed conversation is then imported as a new session).
     const sessions = (await deps.api.listResumableSessions(deps.machineId))
         .filter((session) => session.flavor === 'claude')
@@ -163,7 +163,7 @@ export async function resolveClaudeResume(
         return { kind: 'passthrough' }
     }
     if (!deps.isTTY) {
-        throw new Error('Pick a session explicitly: hapi claude --resume <claude-session-id>, or hapi resume <hapi-session-id>')
+        throw new Error('Pick a session explicitly: berry-bot claude --resume <claude-session-id>, or berry-bot resume <berry-bot-session-id>')
     }
     const sessionId = await deps.selectSession(orderForPicker(sessions, deps.workingDirectory))
     return { kind: 'reopen', target: await deps.api.getLocalResumeTarget(sessionId) }

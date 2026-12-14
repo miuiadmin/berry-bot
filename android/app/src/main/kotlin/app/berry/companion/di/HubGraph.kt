@@ -54,9 +54,12 @@ import app.berry.data.send.AbortedSends
 import app.berry.data.send.SendOutbox
 import app.berry.data.send.SendOutboxStore
 import app.berry.data.store.MessageWindowStores
+import app.berry.data.store.HeartbeatTimelineRecovery
+import app.berry.data.store.recoverForTimelineStamp
 import app.berry.data.store.ScratchlistStore
 import app.berry.data.store.SessionStore
 import app.berry.data.store.SessionTaskStore
+import app.berry.data.store.SessionPreviewBatcher
 import app.berry.data.store.SessionWarmupCoordinator
 import app.berry.data.store.StoreSyncTargets
 import app.berry.data.store.UsageQuotaStore
@@ -91,6 +94,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
+import app.berry.data.api.collectCapabilityRecovery
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -179,6 +183,11 @@ class HubGraph(
      * [normalizedPrimaryUrl] and [fallbackUrls] without recreating [HubGraph]
      * or changing the logical persistence key (`hubUrl`).
      */
+    private val discoveryRoute = MutableStateFlow(0L)
+    private val featureLock = Any()
+    private var featureGeneration = 0L
+    private val mutableFeatures = MutableStateFlow<FeaturesResponse?>(null)
+
     val endpointRouter: HubEndpointRouter = HubEndpointRouter(
         primaryUrl = normalizedPrimaryUrl,
         fallbackUrls = fallbackUrls,
@@ -231,6 +240,21 @@ class HubGraph(
      */
     val terminalHttpClient: OkHttpClient = buildTerminalHttpClient()
 
+    /**
+     * `heartbeat.data.timeline` window recovery: the session pipe's heartbeats
+     * may carry the hub's fingerprint of that session's message timeline. The
+     * first or a changed stamp re-enters that window's authoritative recovery
+     * (the manifest re-entry — a row-hash reconcile, so same-head edits are
+     * caught, not just appends); a stamp is remembered only once its recovery
+     * settled clean, and a failed one retries on the next heartbeat. Scoped to
+     * this graph's pairing: a re-pair rebuilds the graph, so stamps never
+     * cross identities.
+     */
+    private val heartbeatTimelineRecovery = HeartbeatTimelineRecovery(
+        scope = scope,
+        recover = ::recoverWindowForTimelineStamp,
+    )
+
     val sseEngine: SseEngine = SseEngine(
         baseUrlProvider = { endpointRouter.currentBaseUrl },
         transport = sseTransport,
@@ -240,7 +264,13 @@ class HubGraph(
         // age are measured on one timeline, so "stale" means the same thing in both.
         nowMs = nowMs,
         onConnectionClosed = { _, subscriptionId -> visibilityReporter.onClose(subscriptionId) },
-        onUnsubscribed = visibilityReporter::onUnsubscribe,
+        onUnsubscribed = { key ->
+            visibilityReporter.onUnsubscribe(key)
+            // The session pipe went away: its stamp confirmation must not
+            // outlive the window it certified (a rebuilt window gets a fresh
+            // first-stamp recovery) and the per-session state must not grow.
+            heartbeatTimelineRecovery.onUnsubscribed(key)
+        },
         onTransportSuccess = { endpoint ->
             endpointRouter.recordSuccess(endpoint)
             networkProfileMonitor.setSlowTransport(false)
@@ -258,6 +288,9 @@ class HubGraph(
             hubClock.observe(timestamp)
             if (key == SseSubscriptionKey.Global) noticeSource.onHeartbeat(timestamp)
         },
+        // The session pipe's optional timeline markers drive window recovery
+        // (see [heartbeatTimelineRecovery]); old hubs send none.
+        onHeartbeatTimeline = heartbeatTimelineRecovery::onTimelineMarker,
     )
 
     private val mutableLifecycleForeground = MutableStateFlow(true)
@@ -287,6 +320,14 @@ class HubGraph(
     }
 
     private fun onEndpointSwitched() {
+        // The router publishes activeBaseUrl *before* invoking this callback. Emit
+        // our own generation only after clearing old grants (including A→B→A).
+        session.api.invalidateDiscovery()
+        synchronized(featureLock) {
+            mutableFeatures.value = null
+            featureGeneration++
+            discoveryRoute.value++
+        }
         evictAllConnectionPools()
         sseEngine.reconnectAll()
     }
@@ -336,9 +377,10 @@ class HubGraph(
         return session.api.getAgentModelConfig().machines.associate { it.machineId to it.state }
     }
 
-    private val readNamespace = runCatching {
-        credentialStore.get(session.hubUrl)?.jwt?.let { JwtPeek.peek(it)?.ns }
+    private val readIdentity = runCatching {
+        credentialStore.get(session.hubUrl)?.jwt?.let(JwtPeek::peek)
     }.getOrNull()
+    private val readNamespace = readIdentity?.ns
     val lastSeenStore: LastSeenStore = LastSeenStore(scope, snapshotDir, namespace = readNamespace)
 
     private fun configureReadState() {
@@ -376,6 +418,34 @@ class HubGraph(
      */
     val warmSessionCache: WarmSessionCache = WarmSessionCache(File(snapshotDir, "warm-windows"))
 
+    /**
+     * Batched provisional preview prewarm (`POST /api/sessions/previews`,
+     * `previewBatch` capability): one request for the head of a warm plan
+     * (≤8 sessions) instead of one GET per session. The fixed 20-row preview
+     * pages are only ever provisional cold-paint material in
+     * [warmSessionCache] — never a full direct read; the authoritative tail
+     * sync on open is unchanged. Budget and foreground preemption stay the
+     * per-session warmup's; `deferred`/`unavailable` answers are recorded as
+     * attempts rather than retried with per-session GETs.
+     */
+    val sessionPreviewBatcher: SessionPreviewBatcher = SessionPreviewBatcher(
+        previewSessions = { items, maxBytes -> session.api.previewSessions(items, maxBytes) },
+        warmCache = warmSessionCache,
+        isForegroundBusy = { warmupCoordinator.isForegroundBusy },
+    )
+
+    /**
+     * One batched preview prewarm pass over a warm plan: [candidates] is the
+     * gated candidate map (priority order), [planVersions] the original plan
+     * table for the prefix-budget check. Returns the sessionIds to record as
+     * warm attempts. Un-negotiated hubs (no `previewBatch` in `/health`)
+     * skip the pass before any cache index is touched.
+     */
+    suspend fun warmSessionPreviews(candidates: Map<String, String>, planVersions: Map<String, String>): Set<String> {
+        if (!session.api.supportsPreviewBatch) return emptySet()
+        return sessionPreviewBatcher.prewarm(candidates, planVersions)
+    }
+
     val messageWindows: MessageWindowStores = MessageWindowStores(
         api = session.api,
         scope = scope,
@@ -399,6 +469,18 @@ class HubGraph(
         warmupCoordinator.noteTap(sessionId)
         session.api.prefetchMessages(sessionId, INITIAL_WARM_QUERY)
     }
+
+    /**
+     * One timeline-stamp recovery pass for [sessionId]: the manifest re-entry
+     * and its confirmation live in the data layer
+     * (`MessageWindowStores.recoverForTimelineStamp`) so the JVM suite covers
+     * them — a pass is confirmed only on a window settled at the current
+     * water level (no in-flight sync, no outstanding gap demand, no pending
+     * reset, an authoritative epoch/cursor, no failure) while foregrounded,
+     * against the same window instance it started with.
+     */
+    private suspend fun recoverWindowForTimelineStamp(sessionId: String): Boolean =
+        messageWindows.recoverForTimelineStamp(sessionId) { lifecycleForeground.value }
 
     suspend fun prefetchSessionTailNow(sessionId: String) {
         prefetchSessionTail(sessionId)
@@ -463,7 +545,9 @@ class HubGraph(
      * as rows when the chat is opened again.
      */
     val sendOutbox: SendOutbox = SendOutbox(
-        store = SendOutboxStore.OnDisk(File(snapshotDir, "send-outbox.json")),
+        store = app.berry.data.send.scopedSendStore(
+            File(snapshotDir, "send-outbox.json"), readIdentity?.uid, readNamespace,
+        ),
         scope = scope,
     )
 
@@ -503,6 +587,7 @@ class HubGraph(
             machines = machineStore.machines,
             restartRunner = { machineId -> session.api.restartMachineRunner(machineId) },
             scope = scope,
+            upgradeRunner = { machineId -> session.api.upgradeMachineRunner(machineId) },
         )
 
     /**
@@ -543,7 +628,6 @@ class HubGraph(
         )
     }
 
-    private val mutableFeatures = MutableStateFlow<FeaturesResponse?>(null)
     /** Cached `GET /api/features` (`githubPrAwareness`, `prChipDisplay`, `inputTranslation`). */
     val features: StateFlow<FeaturesResponse?> = mutableFeatures.asStateFlow()
 
@@ -558,6 +642,20 @@ class HubGraph(
     val hubSettings: StateFlow<HubSettings?> = mutableHubSettings.asStateFlow()
 
     private var hubSettingsJob: Job? = null
+
+    // Discover independently of the session-list title setting. Cancel obsolete
+    // requests on background/failover; a transient outage gets two bounded retries.
+    init {
+        scope.launch {
+            collectCapabilityRecovery(
+                foreground = lifecycleForeground,
+                generation = discoveryRoute,
+                network = networkRoute,
+                discover = { session.api.refreshDiscovery() },
+                refreshFeatures = { refreshFeatures() },
+            )
+        }
+    }
 
     private fun startHubSettingsLoop() {
         if (hubSettingsJob?.isActive == true) return
@@ -582,12 +680,27 @@ class HubGraph(
     }
 
     /** Refreshes `/api/features` into [features] (used on list refresh and Settings open). */
-    suspend fun refreshFeatures(): FeaturesResponse =
-        session.api.getFeatures().also { mutableFeatures.value = it }
+    suspend fun refreshFeatures(): FeaturesResponse {
+        val generation = synchronized(featureLock) { featureGeneration }
+        return session.api.getFeatures().also { response ->
+            synchronized(featureLock) {
+                if (generation == featureGeneration) mutableFeatures.value = response
+            }
+        }
+    }
 
     /** Patches `/api/features` and publishes the answer to [features] across list & chat. */
-    suspend fun patchFeatures(request: UpdateFeaturesRequest): FeaturesResponse =
-        session.api.patchFeatures(request).also { mutableFeatures.value = it }
+    suspend fun patchFeatures(request: UpdateFeaturesRequest): FeaturesResponse {
+        val route = discoveryRoute.value
+        return session.api.patchFeatures(request).also { response ->
+            synchronized(featureLock) {
+                if (route == discoveryRoute.value) {
+                    featureGeneration++
+                    mutableFeatures.value = response
+                }
+            }
+        }
+    }
 
     /** Triggers a background `/api/features` refresh if not yet loaded or stale. */
     fun refreshFeaturesAsync() {

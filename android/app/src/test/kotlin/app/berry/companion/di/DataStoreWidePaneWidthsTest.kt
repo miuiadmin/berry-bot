@@ -20,7 +20,7 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * The two rail widths over a real temp-file Preferences DataStore (pure JVM):
- * the web's `hapi-sidebar-width` / `hapi-files-panel-width` twins, absent until
+ * the web's `berry-sidebar-width` / `berry-files-panel-width` twins, absent until
  * a drag ends, kept across a cold start, and clamped when what is stored is out
  * of the rail's range.
  */

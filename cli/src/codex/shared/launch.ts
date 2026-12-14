@@ -71,7 +71,7 @@ export function sharedLaunchConfig(options: SharedLaunchOptions, cwd: string): {
         if (arg === '-p' || arg === '--profile' || arg === '--config-profile') {
             throw new Error('Codex app-server 0.154 does not support profile selection. Use CODEX_HOME with the desired config.toml or explicit -c overrides.');
         }
-        if (arg.startsWith('--remote')) throw new Error('HAPI owns --remote and its authentication options');
+        if (arg.startsWith('--remote')) throw new Error('Berry Bot owns --remote and its authentication options');
         if (['-c', '--config', '--enable', '--disable'].includes(arg)) {
             const v = value(); serverArgs.push(arg, v);
             // Remote resume inherits permissions from the server; do not send
@@ -104,7 +104,7 @@ export function sharedLaunchConfig(options: SharedLaunchOptions, cwd: string): {
         } else if (['--no-alt-screen', '--yolo', '--dangerously-bypass-approvals-and-sandbox'].includes(arg)) {
             tuiArgs.push(arg);
         } else if (arg === '--full-auto') {
-            // Older HAPI accepted this alias; upstream 0.154 removed it.
+            // Older Berry Bot accepted this alias; upstream 0.154 removed it.
             tuiArgs.push('--ask-for-approval', 'on-request', '--sandbox', 'workspace-write');
         } else if (arg.startsWith('-')) {
             throw new Error(`Unsupported shared Codex launch flag: ${arg}`);
@@ -124,7 +124,7 @@ export function sharedLaunchConfig(options: SharedLaunchOptions, cwd: string): {
     const permission = options.permissionMode ? resolveCodexPermissionModeConfig(options.permissionMode) : undefined;
     const reviewer = options.permissionMode === 'autoReview' ? 'auto_review' : 'user';
     if (permission) {
-        // Explicit HAPI permission selection wins on every launch surface:
+        // Explicit Berry Bot permission selection wins on every launch surface:
         // initial thread, attached TUI, and later native /new threads.
         config.approval_policy = permission.approvalPolicy;
         config.sandbox_mode = permission.sandbox;
@@ -134,7 +134,7 @@ export function sharedLaunchConfig(options: SharedLaunchOptions, cwd: string): {
     // The initial thread already has their resolved policy; inherit it there.
     tuiArgs = stripCodexCliOverrides(tuiArgs);
     // Launch-wide flags also apply to later native /new roots, not just the
-    // initial HAPI-created root. Explicit config layers keep their order.
+    // initial Berry Bot-created root. Explicit config layers keep their order.
     // developerInstructions is deliberately absent: sharedLaunchConfig runs
     // before the hub bootstrap delivers the peer-tools preference, so each
     // root resolves its prompt at request time in SharedCodexRoot.config()
@@ -159,7 +159,7 @@ export function sharedLaunchConfig(options: SharedLaunchOptions, cwd: string): {
 
 export async function initializeSharedClient(client: CodexAppServerClient): Promise<void> {
     await client.connect();
-    await client.initialize({ clientInfo: { name: 'hapi', title: 'HAPI', version: '1' }, capabilities: { experimentalApi: true } });
+    await client.initialize({ clientInfo: { name: 'berry-bot', title: 'Berry Bot', version: '1' }, capabilities: { experimentalApi: true } });
 }
 
 /** Invalid IDs only: no probes may create turns, mutate threads or call a model. */

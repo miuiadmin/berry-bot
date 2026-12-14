@@ -4,7 +4,7 @@
  */
 
 import type { Readable } from 'node:stream'
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types'
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types'
 
 /**
  * SDK message types
@@ -125,19 +125,19 @@ export interface SDKResultMessage extends SDKMessage {
      * so the log converter can skip tok/s fields for it: a compaction call is
      * not an assistant round. Never present on the wire from Claude itself.
      */
-    hapi_compact_turn?: boolean
+    berry_compact_turn?: boolean
     /**
      * Set in-process on a result forwarded for display whose cumulative
      * counters belong to another session than the active one, so the log
      * converter must not diff or rebase usage with it.
      */
-    hapi_skip_usage?: boolean
+    berry_skip_usage?: boolean
     /**
      * Set in-process on a command result forwarded on its input echo after
      * usage counted it on arrival, so the log converter neither counts it
      * again nor writes a summary that would land on a reply shown meanwhile.
      */
-    hapi_held_result?: boolean
+    berry_held_result?: boolean
 }
 
 export interface SDKControlResponse extends SDKMessage {

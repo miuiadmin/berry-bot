@@ -289,13 +289,13 @@ export function insertSegmentsInComposerSegments(
 /**
  * Rich segmented composer is the product default (same as v1 @ autocomplete:
  * no user opt-in). Emergency kill-switch only:
- *   localStorage `hapi.composer.richMentions=0` or `?richMentions=0`
+ *   localStorage `berry.composer.richMentions=0` or `?richMentions=0`
  *   or build `VITE_RICH_COMPOSER_MENTIONS=false`
  */
 export function isRichComposerMentionsEnabled(): boolean {
     if (typeof window === 'undefined') return true
     try {
-        if (window.localStorage.getItem('hapi.composer.richMentions') === '0') return false
+        if (window.localStorage.getItem('berry.composer.richMentions') === '0') return false
         if (new URLSearchParams(window.location.search).get('richMentions') === '0') return false
     } catch {
         // ignore storage / URL access failures

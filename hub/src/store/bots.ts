@@ -6,7 +6,7 @@ import type {
     BotItemEventKind,
     BotItemStatus,
     BotState
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { StoredSessionTask } from './sessionTasks'
 import { prepareCached } from './statementCache'
 

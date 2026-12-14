@@ -1,5 +1,7 @@
-import { FeaturesPatchRequestSchema } from '@hapi/protocol'
-import type { PrChipDisplayProfile } from '@hapi/protocol'
+import { enrolled } from '../apiRollout'
+import { toolSemanticsFeature } from '../toolSemantics'
+import { FeaturesPatchRequestSchema } from '@berry/protocol'
+import type { PrChipDisplayProfile } from '@berry/protocol'
 import { Hono } from 'hono'
 import { getConfiguration, type ConfigSource } from '../../configuration'
 import { loadPrChipDisplayProfile } from '../../config/prChipDisplay'
@@ -72,6 +74,7 @@ export function createFeaturesRoutes(deps: FeaturesRouteDeps = defaultDeps()): H
                 enabled: githubPrAwareness.enabled,
                 source: githubPrAwareness.source
             },
+            ...(enrolled(c) ? toolSemanticsFeature() : {}),
             prChipDisplay: deps.getPrChipDisplay(),
             telemetry: telemetry.enabled,
             telemetryLevel: telemetry.level,
@@ -94,7 +97,7 @@ export function createFeaturesRoutes(deps: FeaturesRouteDeps = defaultDeps()): H
         if (parsed.data.githubPrAwareness !== undefined) {
             if (current.source === 'env') {
                 return c.json({
-                    error: 'githubPrAwareness is pinned by HAPI_GITHUB_PR_AWARENESS',
+                    error: 'githubPrAwareness is pinned by BERRY_GITHUB_PR_AWARENESS',
                     code: 'feature_pinned_by_env'
                 }, 409)
             }
@@ -116,6 +119,7 @@ export function createFeaturesRoutes(deps: FeaturesRouteDeps = defaultDeps()): H
                 enabled: next.enabled,
                 source: next.source
             },
+            ...(enrolled(c) ? toolSemanticsFeature() : {}),
             prChipDisplay: deps.getPrChipDisplay(),
             telemetry: telemetry.enabled,
             telemetryLevel: telemetry.level,

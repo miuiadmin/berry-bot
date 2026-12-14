@@ -6,7 +6,7 @@ import { createFileToolCallLifetimeStore, defaultToolCallLifetimeStore } from '.
 
 const dirs: string[] = [];
 function tempDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-lifetimes-'));
+    const dir = mkdtempSync(join(tmpdir(), 'berry-bot-lifetimes-'));
     dirs.push(dir);
     return dir;
 }
@@ -18,13 +18,13 @@ afterEach(() => {
 describe('tool call lifetime store', () => {
     it('round-trips the open lifetimes of an ACP session and removes the file once none are open', () => {
         const dir = tempDir();
-        const store = createFileToolCallLifetimeStore(dir, 'hapi-session-1');
+        const store = createFileToolCallLifetimeStore(dir, 'berry-bot-session-1');
         const lifetimes = [{ agentToolCallId: 'shell:0', scope: 'main', id: 'shell:0#a' }];
         store.save('ses_1', lifetimes);
 
-        expect(createFileToolCallLifetimeStore(dir, 'hapi-session-1').load('ses_1')).toEqual(lifetimes);
+        expect(createFileToolCallLifetimeStore(dir, 'berry-bot-session-1').load('ses_1')).toEqual(lifetimes);
         expect(store.load('ses_2')).toEqual([]);
-        expect(createFileToolCallLifetimeStore(dir, 'hapi-session-2').load('ses_1')).toEqual([]);
+        expect(createFileToolCallLifetimeStore(dir, 'berry-bot-session-2').load('ses_1')).toEqual([]);
 
         store.save('ses_1', []);
         expect(readdirSync(dir)).toEqual([]);
@@ -39,9 +39,9 @@ describe('tool call lifetime store', () => {
         expect(store.load('ses_1')).toEqual([]);
     });
 
-    it('persists only for a process that serves a HAPI session', () => {
+    it('persists only for a process that serves a Berry Bot session', () => {
         expect(defaultToolCallLifetimeStore({})).toBeNull();
-        expect(defaultToolCallLifetimeStore({ HAPI_SESSION_ID: 'abc', HAPI_HOME: tempDir() })).not.toBeNull();
+        expect(defaultToolCallLifetimeStore({ BERRY_SESSION_ID: 'abc', BERRY_HOME: tempDir() })).not.toBeNull();
     });
 
     it('never removes another session\'s file, however old', () => {
@@ -59,11 +59,11 @@ describe('tool call lifetime store', () => {
 
     it('replays journaled opens on top of the snapshot and compacts them on save', () => {
         const dir = tempDir();
-        const store = createFileToolCallLifetimeStore(dir, 'hapi');
+        const store = createFileToolCallLifetimeStore(dir, 'berry-bot');
         store.save('ses_1', [{ agentToolCallId: 'a', scope: 'main', id: 'a#1' }]);
         store.append('ses_1', { agentToolCallId: 'b', scope: 'main', id: 'b#1' });
         store.append('ses_1', { agentToolCallId: 'c', scope: 'main', id: 'c#1' });
-        expect(createFileToolCallLifetimeStore(dir, 'hapi').load('ses_1').map((entry) => entry.id)).toEqual(['a#1', 'b#1', 'c#1']);
+        expect(createFileToolCallLifetimeStore(dir, 'berry-bot').load('ses_1').map((entry) => entry.id)).toEqual(['a#1', 'b#1', 'c#1']);
 
         store.save('ses_1', [{ agentToolCallId: 'c', scope: 'main', id: 'c#1' }]);
         expect(readdirSync(dir)).toHaveLength(1);
@@ -106,7 +106,7 @@ describe('tool call lifetime store', () => {
 
     it("removes the session's own orphaned temporary files on load", () => {
         const dir = tempDir();
-        const store = createFileToolCallLifetimeStore(dir, 'hapi');
+        const store = createFileToolCallLifetimeStore(dir, 'berry-bot');
         store.save('ses_1', [{ agentToolCallId: 'a', scope: 'main', id: 'a#1' }]);
         const [snapshot] = readdirSync(dir);
         const orphan = snapshot.replace(/\.json$/, '.3f0e8b9a-1d2c-4e5f-8a9b-0c1d2e3f4a5b.tmp');

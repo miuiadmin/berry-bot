@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import { prepareCached } from './statementCache'
+import { directChanges, prepareCached } from './statementCache'
 import {
     dropCachedToolCallRow,
     dropCachedToolCallRowsForSession,
@@ -11,8 +11,8 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 
-import { hasUnreadMessageContent, getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId, getToolCallId, unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { hasUnreadMessageContent, getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId, getToolCallId, unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 
 import type { StoredMessage } from './types'
 import { decodeMessageContent, encodeMessageContent, truncateOversizedMessageContent } from './contentCodec'
@@ -953,6 +953,23 @@ export function getMessages(
     return rows.reverse().map(toStoredMessage)
 }
 
+/** Search newest seq first and release the statement on the first match, even on decode error.
+ * A call id can be nested inside a compressed payload: filter decoded rows, not SQL text. */
+export function findNewestMessage(
+    db: Database, sessionId: string, accepts: (message: StoredMessage) => boolean
+): StoredMessage | null {
+    const statement = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY seq DESC')
+    try {
+        for (const row of statement.iterate(sessionId) as Iterable<DbMessageRow>) {
+            const message = toStoredMessage(row)
+            if (accepts(message)) return message
+        }
+        return null
+    } finally {
+        statement.finalize()
+    }
+}
+
 export function getAllMessages(
     db: Database,
     sessionId: string
@@ -1113,10 +1130,10 @@ export function deleteLiveReasoningSnapshots(
         if (staleIds.length === 0) return 0
 
         const placeholders = staleIds.map(() => '?').join(', ')
-        const result = prepareCached(db,
+        prepareCached(db,
             `DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`
         ).run(sessionId, ...staleIds)
-        return Number(result.changes)
+        return directChanges(db)
     }
 
     const tail = getOrWarmLiveTail(db, sessionId)
@@ -1127,9 +1144,10 @@ export function deleteLiveReasoningSnapshots(
     if (staleIds.length === 0) return 0
 
     const placeholders = staleIds.map(() => '?').join(', ')
-    const result = prepareCached(db,
+    prepareCached(db,
         `DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`
     ).run(sessionId, ...staleIds)
+    const removed = directChanges(db)
 
     const staleSet = new Set(staleIds)
     tail.tailRows = tail.tailRows.filter((row) => !staleSet.has(row.id))
@@ -1157,7 +1175,7 @@ export function deleteLiveReasoningSnapshots(
     if (tail.headId && staleSet.has(tail.headId)) {
         invalidateLiveTail(db, sessionId)
     }
-    return Number(result.changes)
+    return removed
 }
 
 /** Paginate messages by COALESCE(invoked_at, created_at) DESC, seq DESC.
@@ -1264,12 +1282,13 @@ export function bumpMessageEpoch(db: Database, sessionId: string): number {
 export function getUninvokedLocalMessages(
     db: Database,
     sessionId: string,
-    options?: { deliverableOnly?: boolean; withRowHash?: boolean }
+    options?: { deliverableOnly?: boolean; withRowHash?: boolean; limit?: number }
 ): StoredMessage[] {
     const deliverableClause = options?.deliverableOnly ? " AND delivery_state = 'queued'" : ''
+    const bounded = options?.limit !== undefined
     const rows = prepareCached(db,
-        `SELECT * FROM messages WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL${deliverableClause} ORDER BY seq ASC`
-    ).all(sessionId) as DbMessageRow[]
+        `SELECT * FROM messages WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL${deliverableClause} ORDER BY seq ASC${bounded ? ' LIMIT ?' : ''}`
+    ).all(sessionId, ...(bounded ? [options.limit!] : [])) as DbMessageRow[]
     return rows.map((row) => toServedRow(row, options))
 }
 
@@ -1347,7 +1366,7 @@ export function getMatureScheduledMessages(
  *  Scheduled rows (scheduled_at IS NOT NULL) are *deliberately excluded*, mature
  *  or not.  The mature-scan path (releaseMatureScheduledMessages) is the sole
  *  emit channel for scheduled rows and it does not write invoked_at — the CLI
- *  ack does.  See HAPI Bot R4 finding. */
+ *  ack does.  See Berry Bot R4 finding. */
 export function getImmediateQueuedLocalMessages(
     db: Database,
     sessionId: string
@@ -1664,13 +1683,14 @@ export function markMessagesInvoked(
     if (localIds.length === 0) return 0
     return runInTransaction(db, () => {
         const placeholders = localIds.map(() => '?').join(', ')
-        const changes = prepareCached(db,
+        prepareCached(db,
             `UPDATE messages
              SET invoked_at = ?, delivery_state = 'queued'
              WHERE session_id = ?
                AND local_id IN (${placeholders})
                AND invoked_at IS NULL`
-        ).run(invokedAt, sessionId, ...localIds).changes
+        ).run(invokedAt, sessionId, ...localIds)
+        const changes = directChanges(db)
         if (changes > 0) {
             const rows = prepareCached(db, `
                 SELECT id, session_id, content, created_at, seq, invoked_at
@@ -1705,14 +1725,15 @@ export function setMessagesDeliveryState(
         : state === 'dispatching'
             ? "'queued', 'indeterminate'"
             : "'queued', 'dispatching'"
-    return prepareCached(db,
+    prepareCached(db,
         `UPDATE messages
          SET delivery_state = ?
          WHERE session_id = ?
            AND local_id IN (${placeholders})
            AND invoked_at IS NULL
            AND delivery_state IN (${fromStates})`
-    ).run(state, sessionId, ...localIds).changes
+    ).run(state, sessionId, ...localIds)
+    return directChanges(db)
 }
 
 /** Release confirmation-only state when the owning OpenCode worker ends or is replaced. */
@@ -1830,7 +1851,7 @@ export function moveUninvokedScheduledMessages(
 export function moveUninvokedMessages(db: Database, fromSessionId: string, toSessionId: string): number {
     if (fromSessionId === toSessionId) return 0
     return db.transaction(() => {
-        const discarded = prepareCached(db, `
+        prepareCached(db, `
             DELETE FROM messages
             WHERE session_id = ?
               AND invoked_at IS NULL
@@ -1840,7 +1861,8 @@ export function moveUninvokedMessages(db: Database, fromSessionId: string, toSes
                   WHERE target.session_id = ?
                     AND target.local_id = messages.local_id
               )
-        `).run(fromSessionId, toSessionId).changes
+        `).run(fromSessionId, toSessionId)
+        const discarded = directChanges(db)
         const rows = prepareCached(db, `
             SELECT id, session_id, content, created_at FROM messages
             WHERE session_id IN (?, ?) AND invoked_at IS NULL
@@ -1928,16 +1950,17 @@ export function mergeSessionMessages(
             manual_unread = MAX(manual_unread, ?),
             read_state_version = read_state_version + CASE WHEN manual_unread < ? THEN 1 ELSE 0 END WHERE id = ?`)
             .run(additional, source.manual_unread, source.manual_unread, toSessionId)
-        const result = prepareCached(db,
+        prepareCached(db,
             'UPDATE messages SET session_id = ? WHERE session_id = ?'
         ).run(toSessionId, fromSessionId)
+        const moved = directChanges(db)
         // History moves can keep the source session alive. Retire its old
         // unread state as well, so a second merge cannot count it again.
         prepareCached(db, `UPDATE sessions SET read_revision = content_revision, manual_unread = 0,
             read_state_version = read_state_version + 1 WHERE id = ?
             AND (read_revision < content_revision OR manual_unread = 1)`).run(fromSessionId)
 
-        if (result.changes > 0) {
+        if (moved > 0) {
             rebuildMessageContentSearchForSessions(db, [fromSessionId, toSessionId], true)
             prepareCached(db, `
                 UPDATE sessions SET last_user_message_at = MAX(COALESCE(last_user_message_at, 0),
@@ -1949,7 +1972,7 @@ export function mergeSessionMessages(
         }
 
         db.exec('COMMIT')
-        return { moved: result.changes, oldMaxSeq, newMaxSeq }
+        return { moved, oldMaxSeq, newMaxSeq }
     } catch (error) {
         db.exec('ROLLBACK')
         throw error
@@ -2024,7 +2047,7 @@ export function truncateMessagesFromLocalId(
                 OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
               )
         `).all(sessionId, upToSeq, target.position_at, target.position_at, target.seq) as Array<{ id: string }>
-        const deleted = prepareCached(db, `
+        prepareCached(db, `
             DELETE FROM messages
             WHERE session_id = ?
               AND seq <= ?
@@ -2033,6 +2056,7 @@ export function truncateMessagesFromLocalId(
                 OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
               )
         `).run(sessionId, upToSeq, target.position_at, target.position_at, target.seq)
+        const deleted = directChanges(db)
         invalidateMessageContentSearchInjectedTurnCache(db, [sessionId])
         for (const row of deletedRows) removeMessageContentSearchIndex(db, row.id)
 
@@ -2077,7 +2101,7 @@ export function truncateMessagesFromLocalId(
                 SELECT 1 FROM messages WHERE session_id = sessions.id AND content_revision > sessions.read_revision
             )`).run(sessionId)
         const epoch = bumpMessageEpoch(db, sessionId)
-        return { deleted: deleted.changes, inserted, epoch }
+        return { deleted, inserted, epoch }
     })()
 }
 
@@ -2115,10 +2139,11 @@ export function deleteMessagesByIds(
             throw new Error(`Cannot delete uninvoked queued message: ${uninvoked.id}`)
         }
 
-        const deletedResult = db.prepare(`
+        db.prepare(`
             DELETE FROM messages
             WHERE session_id = ? AND id IN (${placeholders})
         `).run(sessionId, ...uniqueIds)
+        const deleted = directChanges(db)
 
         dropCachedToolCallRowsForSession(db, sessionId)
         invalidateMessageContentSearchInjectedTurnCache(db, [sessionId])
@@ -2134,7 +2159,7 @@ export function deleteMessagesByIds(
             )`).run(sessionId)
 
         const epoch = bumpMessageEpoch(db, sessionId)
-        return { deleted: Number(deletedResult.changes), epoch }
+        return { deleted, epoch }
     })
 }
 
@@ -2175,10 +2200,10 @@ function deleteLiveStreamSnapshots(
     if (staleIds.length === 0) return 0
 
     const placeholders = staleIds.map(() => '?').join(', ')
-    const result = prepareCached(db,
+    prepareCached(db,
         `DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`
     ).run(sessionId, ...staleIds)
-    return Number(result.changes)
+    return directChanges(db)
 }
 
 /** Drop the replaceable live snapshots of one reasoning stream. */

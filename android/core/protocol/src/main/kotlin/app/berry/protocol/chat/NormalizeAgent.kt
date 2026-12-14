@@ -621,7 +621,7 @@ fun normalizeAgentRecord(
         val data = asObject(record["data"]) ?: return null
         val dataType = asString(data["type"]) ?: return null
 
-        // Skip meta/compact-summary messages (parity with hapi-app).
+        // Skip meta/compact-summary messages (parity with berry-app).
         if (jsTruthy(data["isMeta"])) return null
         if (jsTruthy(data["isCompactSummary"])) return null
         if (!isClaudeChatVisibleMessage(data["type"], data["subtype"])) return null

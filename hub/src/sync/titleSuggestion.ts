@@ -1,10 +1,11 @@
+import { readHubEnv } from '../config/environment'
 import {
     extractAssistantPlainText,
     isClaudeChatVisibleMessage,
     stripNotifySummaryFooter,
     unwrapRoleWrappedRecordEnvelope
-} from '@hapi/protocol/messages'
-import { isObject } from '@hapi/protocol'
+} from '@berry/protocol/messages'
+import { isObject } from '@berry/protocol'
 import type { Store, StoredMessage } from '../store'
 import { extractMessageEventType } from '../notifications/eventParsing'
 
@@ -22,10 +23,10 @@ export const TITLE_SUGGESTION_MAX_TOKENS = 64
  * walk an unbounded history on every (rate-limited) request.
  */
 export const TITLE_SUGGESTION_MAX_SCAN_PAGES = 25
-const TITLE_SUGGESTION_RATE_LIMIT_ENV = 'HAPI_TITLE_SUGGESTION_RATE_LIMIT'
-const TITLE_SUGGESTION_RATE_WINDOW_ENV = 'HAPI_TITLE_SUGGESTION_RATE_WINDOW_MS'
-const TITLE_PROVIDER_MAX_TOKENS_ENV = 'HAPI_TITLE_PROVIDER_MAX_TOKENS'
-const TITLE_PROVIDER_TIMEOUT_MS_ENV = 'HAPI_TITLE_PROVIDER_TIMEOUT_MS'
+const TITLE_SUGGESTION_RATE_LIMIT_ENV = 'BERRY_TITLE_SUGGESTION_RATE_LIMIT'
+const TITLE_SUGGESTION_RATE_WINDOW_ENV = 'BERRY_TITLE_SUGGESTION_RATE_WINDOW_MS'
+const TITLE_PROVIDER_MAX_TOKENS_ENV = 'BERRY_TITLE_PROVIDER_MAX_TOKENS'
+const TITLE_PROVIDER_TIMEOUT_MS_ENV = 'BERRY_TITLE_PROVIDER_TIMEOUT_MS'
 
 type TitleSuggestionErrorCode = 'unavailable' | 'empty' | 'rate-limited' | 'provider'
 
@@ -58,9 +59,9 @@ type TitleProviderFetch = (
 export function readTitleProviderConfig(
     env: TitleProviderEnvironment = process.env
 ): OpenAICompatibleTitleProviderConfig | null {
-    const baseUrl = env.HAPI_TITLE_PROVIDER_BASE_URL?.trim()
-    const apiKey = env.HAPI_TITLE_PROVIDER_API_KEY?.trim()
-    const model = env.HAPI_TITLE_PROVIDER_MODEL?.trim()
+    const baseUrl = readHubEnv('BERRY_TITLE_PROVIDER_BASE_URL', env)?.trim()
+    const apiKey = readHubEnv('BERRY_TITLE_PROVIDER_API_KEY', env)?.trim()
+    const model = readHubEnv('BERRY_TITLE_PROVIDER_MODEL', env)?.trim()
     if (!baseUrl || !apiKey || !model) return null
 
     try {
@@ -82,8 +83,8 @@ export function readTitleSuggestionLimits(
     env: TitleProviderEnvironment = process.env
 ): { rateLimit: number; rateWindowMs: number } {
     return {
-        rateLimit: readPositiveInteger(env[TITLE_SUGGESTION_RATE_LIMIT_ENV], TITLE_SUGGESTION_RATE_LIMIT),
-        rateWindowMs: readPositiveInteger(env[TITLE_SUGGESTION_RATE_WINDOW_ENV], TITLE_SUGGESTION_RATE_WINDOW_MS)
+        rateLimit: readPositiveInteger(readHubEnv(TITLE_SUGGESTION_RATE_LIMIT_ENV, env), TITLE_SUGGESTION_RATE_LIMIT),
+        rateWindowMs: readPositiveInteger(readHubEnv(TITLE_SUGGESTION_RATE_WINDOW_ENV, env), TITLE_SUGGESTION_RATE_WINDOW_MS)
     }
 }
 
@@ -94,8 +95,8 @@ export function readTitleProviderRequestLimits(
     env: TitleProviderEnvironment = process.env
 ): { maxTokens: number; timeoutMs: number } {
     return {
-        maxTokens: readPositiveInteger(env[TITLE_PROVIDER_MAX_TOKENS_ENV], TITLE_SUGGESTION_MAX_TOKENS),
-        timeoutMs: readPositiveInteger(env[TITLE_PROVIDER_TIMEOUT_MS_ENV], TITLE_SUGGESTION_TIMEOUT_MS)
+        maxTokens: readPositiveInteger(readHubEnv(TITLE_PROVIDER_MAX_TOKENS_ENV, env), TITLE_SUGGESTION_MAX_TOKENS),
+        timeoutMs: readPositiveInteger(readHubEnv(TITLE_PROVIDER_TIMEOUT_MS_ENV, env), TITLE_SUGGESTION_TIMEOUT_MS)
     }
 }
 

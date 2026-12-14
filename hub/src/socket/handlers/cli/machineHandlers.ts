@@ -1,8 +1,8 @@
-import type { ClientToServerEvents } from '@hapi/protocol'
+import type { ClientToServerEvents } from '@berry/protocol'
 import {
     MachineAgentModelConfigReportSchema,
     type MachineAgentModelConfigReport,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { Store, StoredMachine } from '../../../store'

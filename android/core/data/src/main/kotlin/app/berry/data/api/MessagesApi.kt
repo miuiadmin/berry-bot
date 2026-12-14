@@ -4,6 +4,8 @@ import app.berry.protocol.wire.DeleteMessageRequest
 import app.berry.protocol.wire.DeleteMessageResponse
 import app.berry.protocol.wire.MessageContextResponse
 import app.berry.protocol.wire.MessagesResponse
+import app.berry.protocol.wire.TimelineTailResponse
+import app.berry.protocol.wire.TimelineTailQuery
 import app.berry.protocol.wire.QueuedStateResponse
 import app.berry.protocol.wire.SessionContentMatchesResponse
 import app.berry.protocol.wire.SingleMessageResponse
@@ -76,8 +78,28 @@ sealed interface MessagesQuery {
  * implemented by [BerryApi] in production and by a scripted fake in the
  * pagination fixture harness. Extracted (instead of depending on the concrete
  * [BerryApi]) so the REAL orchestration is what the fixtures replay.
+ *
+ * `Before`/`After` and [getMessageContext] are transparently served by the
+ * timeline range query (`POST /api/sessions/:id/timeline/query`,
+ * `timelineRange` capability) when the hub offers it — validated, then
+ * applied, with exactly one legacy GET fallback per call on an untrusted
+ * answer or an explicit 409 `timeline_unavailable`. Fakes answer the plain
+ * GET shape, which is the same `MessagesResponse`/`MessageContextResponse`
+ * the range envelope carries under `data`.
  */
 interface MessagesApi {
+    val supportsTimelineRead: Boolean get() = false
+
+    /** Null after an explicit timeline_unavailable; other HTTP errors propagate. */
+    suspend fun queryTail(
+        sessionId: String,
+        query: TimelineTailQuery,
+    ): TimelineTailResponse? = null
+
+    /** Recovery must not consume a promoted warm page. */
+    suspend fun refetchLatest(sessionId: String, query: MessagesQuery.Latest): MessagesResponse =
+        getMessages(sessionId, query)
+
     /** `GET /api/sessions/:id/messages`. */
     suspend fun getMessages(sessionId: String, query: MessagesQuery): MessagesResponse
 

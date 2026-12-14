@@ -76,7 +76,7 @@ class HomeSearchScopeToggleTest {
 
         val button = compose.onNodeWithTag("home-search-scope")
         button.assertIsDisplayed()
-        // The web sizes the endcap to match the clear button (tiann/hapi#2081).
+        // The web sizes the endcap to match the clear button (upstream #2081).
         button.assertWidthIsEqualTo(48.dp)
 
         button.performClick()

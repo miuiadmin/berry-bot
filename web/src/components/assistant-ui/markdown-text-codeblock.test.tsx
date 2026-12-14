@@ -59,7 +59,7 @@ describe('markdown-text CodeHeader + Pre wrap toggle', () => {
     })
 
     it('reads the persisted wrap preference on mount', () => {
-        window.localStorage.setItem('hapi-code-wrap', '1')
+        window.localStorage.setItem('berry-code-wrap', '1')
 
         const { container } = render(
             <I18nProvider>

@@ -166,14 +166,14 @@ class NewSessionSpecimenTest {
         assertClose(224.dp, caption.top, "the caption top")
         assertClose(16.dp, caption.height(), "the caption is one 16px line")
         // The chip is 8px round its words: `[12, 244, 79.7, 24]` on the web, the words a whole 16px line 4 inside it.
-        val firstChip = box(text("github/hapi"))
+        val firstChip = box(text("github/berry"))
         assertClose(20.dp, firstChip.left, "the first chip's words left", 3f)
         assertClose(248.dp, firstChip.top, "the first chip's words top", 3f)
         assertClose(16.dp, firstChip.height(), "the first chip's words are one 16px line")
         assertClose(248.dp, box(text("github/notes")).top, "the chips are on one line")
 
-        val cancel = compose.onAllNodesWithTag("hapi-button", useUnmergedTree = true)[0].fetchSemanticsNode().rect()
-        val create = compose.onAllNodesWithTag("hapi-button", useUnmergedTree = true)[1].fetchSemanticsNode().rect()
+        val cancel = compose.onAllNodesWithTag("berry-button", useUnmergedTree = true)[0].fetchSemanticsNode().rect()
+        val create = compose.onAllNodesWithTag("berry-button", useUnmergedTree = true)[1].fetchSemanticsNode().rect()
         assertBox(cancel, left = 274f, top = 805.5f, width = 60f, height = 36f, "Cancel", slack = 3f)
         assertBox(create, left = 342f, top = 805.5f, width = 60f, height = 36f, "Create", slack = 3f)
         assertClose(8.dp, create.left - cancel.right, "the buttons are 8px apart")
@@ -360,7 +360,7 @@ class NewSessionSpecimenTest {
     fun theYoloToggleIsTheWebToggle() {
         val calls = Calls()
         val toggle = mainState().copy(
-            form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "berry"),
+            form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "berry"),
             agents = listOf(OptionItem("berry", "Berry Agent"), OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("cursor", "Cursor")),
             modelOptions = null,
             effortOptions = null,
@@ -413,7 +413,7 @@ class NewSessionSpecimenTest {
     fun cursorsPermissionIsTheWebsSelect() {
         val calls = Calls()
         val cursor = mainState().copy(
-            form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "cursor"),
+            form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "cursor"),
             localImport = LocalImportSectionUi(words = wordsOf(LocalImportFlavor.Cursor)),
             modelOptions = null,
             effortOptions = null,
@@ -468,7 +468,7 @@ class NewSessionSpecimenTest {
     fun antigravitysPermissionIsTheWebsSelect() {
         val calls = Calls()
         val agy = mainState().copy(
-            form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "agy", permissionMode = "request-review"),
+            form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "agy", permissionMode = "request-review"),
             agents = listOf(OptionItem("agy", "Antigravity"), OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("cursor", "Cursor")),
             modelOptions = null,
             effortOptions = null,
@@ -525,7 +525,7 @@ class NewSessionSpecimenTest {
     @Test
     fun pisPermissionIsTheManagedNote() {
         val pi = mainState().copy(
-            form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "pi"),
+            form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "pi"),
             agents = listOf(OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("cursor", "Cursor"), OptionItem("pi", "Pi")),
             modelOptions = FlavorModelOptions.piModelOptions(emptyList()),
             modelsError = "加载模型失败: HTTP 503 Service Unavailable: {\"success\":false,\"error\":\"RPC handler not registered: ref-machine:listPiModelsForMachine\",\"code\":\"rpc_target_missing\"}",
@@ -638,7 +638,7 @@ class NewSessionSpecimenTest {
         compose.onNodeWithText("无可用机器").assertIsDisplayed()
         select(0).performClick()
         compose.waitForIdle()
-        assertEquals(0, compose.onAllNodesWithTag("hapi-view-menu", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("berry-view-menu", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     /** While the machines load the select says that, as the web's one option does. */
@@ -853,14 +853,14 @@ class NewSessionSpecimenTest {
 
     /** The web reference's form: the Ref Mac, Claude, two recent paths. */
     private fun mainState(): NewSessionUiState {
-        val form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "claude")
+        val form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "claude")
         return NewSessionUiState(
             form = form,
             machines = listOf(MachineOptionUi(REF, "Ref Mac (darwin) · CLI 0.36.5")),
             machinesLoading = false,
             runnerSpawnError = null,
             suggestions = emptyList(),
-            recentPaths = listOf("/data/github/hapi", "/data/github/notes"),
+            recentPaths = listOf("/data/github/berry", "/data/github/notes"),
             directoryStatus = null,
             agents = listOf(OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("cursor", "Cursor")),
             agentAvailabilityLoading = false,
@@ -898,7 +898,7 @@ class NewSessionSpecimenTest {
     private fun wordsOf(flavor: LocalImportFlavor) = localImportStrings(ApplicationProvider.getApplicationContext(), flavor)
 
     private fun codexState(): NewSessionUiState = mainState().copy(
-        form = NewSessionForm(machineId = REF, directory = "/data/github/hapi", agent = "codex"),
+        form = NewSessionForm(machineId = REF, directory = "/data/github/berry", agent = "codex"),
         modelOptions = listOf(OptionItem("auto", "Default")),
         effortOptions = null,
         reasoningEffortOptions = NewSessionCatalogs.CODEX_REASONING_EFFORTS,

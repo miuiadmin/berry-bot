@@ -4,30 +4,32 @@ import {
     MachineListDirectoryRequestSchema,
     MachinePathsExistsRequestSchema,
     RenameMachineRequestSchema,
-    SpawnSessionRequestSchema
-} from '@hapi/protocol'
+    SpawnSessionRequestSchema,
+    UpgradeRunnerRequestSchema
+} from '@berry/protocol'
 import { Hono, type Context } from 'hono'
 import {
     resolvePeerSpawnConfig,
     STOCK_PEER_SPAWN_DEFAULTS,
     type PeerSpawnDefaults,
     type ResolvedPeerSpawnDefaults
-} from '@hapi/protocol/peerSpawnDefaults'
-import { getPermissionModesForFlavor } from '@hapi/protocol/modes'
-import { RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol/peerSpawnDefaults'
+import { getPermissionModesForFlavor } from '@berry/protocol/modes'
+import { RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol/rpcMethods'
 import { readPeerSpawnDefaults } from '../../config/peerSpawnDefaults'
 import { readAgentQuotaAutoRefreshEnabled } from '../../config/agentQuotaAutoRefresh'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
 import type { WebAppEnv } from '../middleware/auth'
 import { jsonWithWeakEtag } from '../weakEtag'
+import { registerAgentDirectoryRoutes } from './agentDirectoryRoutes'
 import { requireMachine } from './guards'
 import {
     QueryUsageRequestSchema,
     SaveUsageQuerySettingsRequestSchema,
     TestUsageQueryRequestSchema,
     UsageQueryAgentSchema
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 
 const SPAWN_REMIT_FIELDS = ['message', 'prompt', 'text'] as const
 
@@ -246,7 +248,7 @@ export function createMachinesRoutes(
         const remitField = spawnRemitField(body)
         if (remitField) {
             return c.json({
-                error: `POST /api/machines/:id/spawn does not accept '${remitField}'. Machine spawn creates an empty composer. Use hapi spawn-peer / MCP spawn_peer, or POST /api/sessions/:id/messages after spawn.`,
+                error: `POST /api/machines/:id/spawn does not accept '${remitField}'. Machine spawn creates an empty composer. Use berry-bot spawn-peer / MCP spawn_peer, or POST /api/sessions/:id/messages after spawn.`,
                 code: 'spawn_remit_not_supported'
             }, 400)
         }
@@ -338,7 +340,9 @@ export function createMachinesRoutes(
             parsed.data.collaborationMode,
             parsed.data.copilotAgentMode,
             startingMode,
-            namespace
+            namespace,
+            undefined,
+            parsed.data.requestId ? { requestId: parsed.data.requestId } : undefined
         )
         // A model of the hub's catalog that this machine cannot use just now: not started. Answered as a
         // refused model switch is, so the page says why in its own words; every other spawn error is the
@@ -473,334 +477,7 @@ export function createMachinesRoutes(
         }
     })
 
-    app.get('/machines/:id/agy-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listAgyModelsForMachine(machineId, {
-                refresh: c.req.query('refresh') === 'true'
-            })
-            return c.json(result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Agy models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/dsh-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listDshModelsForMachine(machineId)
-            return result.success === false ? c.json(result) : jsonWithWeakEtag(c, result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list DSH models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/pi-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listPiModelsForMachine(machineId)
-            return c.json(result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            if (error instanceof RpcTimeoutError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: 'engine_unresponsive'
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Pi models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/claude-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listClaudeModelsForMachine(machineId)
-            return c.json(result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Claude models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/codex-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listCodexModelsForMachine(machineId)
-            return c.json(result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            if (error instanceof RpcTimeoutError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: 'engine_unresponsive'
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Codex models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/opencode-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        const cwd = (c.req.query('cwd') ?? '').trim()
-        if (!cwd) {
-            return c.json({ success: false, error: 'cwd query parameter is required' }, 400)
-        }
-
-        try {
-            const result = await engine.listOpencodeModelsForCwd(machineId, cwd)
-            return c.json(result)
-        } catch (error) {
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list OpenCode models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/opencode-model-variants', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listOpencodeModelVariantsForMachine(machineId, c.req.query('cwd') || null)
-            return c.json(result)
-        } catch (error) {
-            if (error instanceof RpcTargetMissingError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: RPC_TARGET_MISSING_ERROR_CODE
-                }, 503)
-            }
-            if (error instanceof RpcTimeoutError) {
-                return c.json({
-                    success: false,
-                    error: error.message,
-                    code: 'engine_unresponsive'
-                }, 503)
-            }
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list OpenCode model variants'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/grok-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) return machine
-
-        const cwd = (c.req.query('cwd') ?? '').trim()
-        if (!cwd) {
-            return c.json({ success: false, error: 'cwd query parameter is required' }, 400)
-        }
-
-        try {
-            return c.json(await engine.listGrokModelsForCwd(machineId, cwd))
-        } catch (error) {
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Grok models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/kimi-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) return machine
-
-        const cwd = (c.req.query('cwd') ?? '').trim()
-        if (!cwd) {
-            return c.json({ success: false, error: 'cwd query parameter is required' }, 400)
-        }
-
-        try {
-            return c.json(await engine.listKimiModelsForCwd(machineId, cwd))
-        } catch (error) {
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Kimi models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/copilot-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) return machine
-
-        const cwd = (c.req.query('cwd') ?? '').trim()
-        if (!cwd) {
-            return c.json({ success: false, error: 'cwd query parameter is required' }, 400)
-        }
-
-        try {
-            return c.json(await engine.listCopilotModelsForCwd(machineId, cwd))
-        } catch (error) {
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Copilot models'
-            }, 500)
-        }
-    })
-
-    app.get('/machines/:id/cursor-models', async (c) => {
-        const engine = getSyncEngine()
-        if (!engine) {
-            return c.json({ success: false, error: 'Not connected' }, 503)
-        }
-
-        const machineId = c.req.param('id')
-        const machine = requireMachine(c, engine, machineId)
-        if (machine instanceof Response) {
-            return machine
-        }
-
-        try {
-            const result = await engine.listCursorModelsForMachine(machineId)
-            return c.json(result)
-        } catch (error) {
-            return c.json({
-                success: false,
-                error: error instanceof Error ? error.message : 'Failed to list Cursor models'
-            }, 500)
-        }
-    })
+    registerAgentDirectoryRoutes(app, 'machine', getSyncEngine)
 
     app.post('/machines/:id/restart-runner', async (c) => {
         const engine = getSyncEngine()
@@ -822,6 +499,34 @@ export function createMachinesRoutes(
             return c.json({ error: result.message, code: result.code }, status)
         }
         return c.json({ message: result.message })
+    })
+
+    app.post('/machines/:id/upgrade-runner', async (c) => {
+        const engine = getSyncEngine()
+        if (!engine) {
+            return c.json({ error: 'Not connected' }, 503)
+        }
+
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) {
+            return machine
+        }
+
+        const rawBody = await c.req.json().catch(() => ({}))
+        const parsed = UpgradeRunnerRequestSchema.safeParse(rawBody ?? {})
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid upgrade-runner request', code: 'invalid_request' }, 400)
+        }
+
+        const outcome = await engine.upgradeMachineRunner(machineId, c.get('namespace'), parsed.data)
+        if (outcome.type === 'error') {
+            const status = outcome.code === 'machine_not_found' ? 404
+                : outcome.code === 'upgrade_unsupported' ? 409
+                    : 503
+            return c.json({ error: outcome.message, code: outcome.code }, status)
+        }
+        return c.json(outcome.result)
     })
 
     return app

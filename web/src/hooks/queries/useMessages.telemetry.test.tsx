@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { TELEMETRY_KINDS } from '@hapi/protocol/telemetry'
+import { TELEMETRY_KINDS } from '@berry/protocol/telemetry'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage, MessagesResponse } from '@/types/api'
 import { clearMessageWindow, getMessageWindowState, recoverWindowAfterGapResume } from '@/lib/message-window-store'
@@ -69,7 +69,7 @@ function expectSchemaValid(kind: string, data: unknown): void {
 
 /** A persisted v3 window with one cached row, the shape the store hydrates on re-entry. */
 function cacheWindow(sessionId: string): void {
-    localStorage.setItem(`hapi:message-window:v3:${sessionId}`, JSON.stringify({
+    localStorage.setItem(`berry:message-window:v3:${sessionId}`, JSON.stringify({
         messages: [agentMessage('cached', 1, 1_000)],
         hasMore: true,
         oldestPositionAt: 900,

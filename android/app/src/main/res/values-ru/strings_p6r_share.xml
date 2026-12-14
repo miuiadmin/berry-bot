@@ -7,7 +7,7 @@
 <resources>
     <!-- Preview of the shared card (web `ShareTurnDialog` preview pane). -->
     <string name="chat_share_turn_preview">Превью карточки</string>
-    <!-- Web `data-hapi-code-copy` on a code block's header. -->
+    <!-- Web `data-berry-code-copy` on a code block's header. -->
     <string name="chat_share_turn_copy_code">Копировать код</string>
     <!-- Web `data-hapi-code-wrap-toggle` (pressed = wrapped). -->
     <string name="chat_share_turn_wrap_off">Без переноса</string>

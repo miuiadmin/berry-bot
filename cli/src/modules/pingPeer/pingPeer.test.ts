@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MessageDeliveryModeSchema } from '@hapi/protocol'
+import { MessageDeliveryModeSchema } from '@berry/protocol'
 import { PeerDeliveryModeSchema } from './deliveryMode'
 import {
     PingPeerError,
@@ -1059,7 +1059,7 @@ describe('listPeerSessions auth failures', () => {
         expect(caught).toBeInstanceOf(PingPeerError)
         const message = (caught as InstanceType<typeof PingPeerError>).message
         expect(message).toMatch(/auth login/i)
-        expect(message).toMatch(/HAPI_API_URL/)
+        expect(message).toMatch(/BERRY_API_URL/)
         expect(message).toMatch(/CLI_API_TOKEN|auth login/i)
     })
 })
@@ -1158,18 +1158,18 @@ describe('listSessions query params', () => {
 })
 
 
-describe('HAPI_DISABLE_PEER_TOOLS kill switch', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS
+describe('BERRY_DISABLE_PEER_TOOLS kill switch', () => {
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS
 
     beforeEach(() => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1'
     })
 
     afterEach(() => {
         if (original === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS
+            delete process.env.BERRY_DISABLE_PEER_TOOLS
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = original
+            process.env.BERRY_DISABLE_PEER_TOOLS = original
         }
     })
 
@@ -1193,18 +1193,18 @@ describe('HAPI_DISABLE_PEER_TOOLS kill switch', () => {
 })
 
 describe('hub disablePeerTools preference', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS
 
     beforeEach(() => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         applyHubPeerToolsDisabled(true)
     })
 
     afterEach(() => {
         if (original === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS
+            delete process.env.BERRY_DISABLE_PEER_TOOLS
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = original
+            process.env.BERRY_DISABLE_PEER_TOOLS = original
         }
         resetPeerToolsForTests()
     })

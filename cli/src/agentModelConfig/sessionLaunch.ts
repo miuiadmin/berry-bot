@@ -10,10 +10,10 @@ import {
     dshRouteAddress,
     findInlineSecret,
     type SessionLaunchPlan,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { logger } from '@/ui/logger'
-import type { DshModelEntry } from '@hapi/protocol/agentModelConfig'
+import type { DshModelEntry } from '@berry/protocol/agentModelConfig'
 import { DSH_PLUGIN_IDS, serializeDshOverlay } from './dshConfig'
 import { resolveLaunchForThisWrapper } from './launchResolution'
 
@@ -26,7 +26,7 @@ import { resolveLaunchForThisWrapper } from './launchResolution'
  * for a wrapper that such a runner started. To be removed once no runner of
  * that build is left.
  */
-export const HAPI_MODEL_LAUNCH_ENV = 'HAPI_MODEL_LAUNCH'
+export const BERRY_MODEL_LAUNCH_ENV = 'BERRY_MODEL_LAUNCH'
 
 /**
  * How the runner says that the plan is on the wrapper's standard input: it
@@ -39,10 +39,10 @@ export const HAPI_MODEL_LAUNCH_ENV = 'HAPI_MODEL_LAUNCH'
  * No secret, but it must not outlive the reading: it is dropped from the
  * wrapper's environment as soon as the plan is read, because everything the
  * wrapper starts inherits that environment — the agent, its Bash tool, and
- * any `hapi` the agent runs there, which would take the mark for its own and
+ * any `berry-bot` the agent runs there, which would take the mark for its own and
  * read its own standard input, a pipe nobody ends.
  */
-export const HAPI_MODEL_LAUNCH_VIA_STDIN_ENV = 'HAPI_MODEL_LAUNCH_VIA_STDIN'
+export const BERRY_MODEL_LAUNCH_VIA_STDIN_ENV = 'BERRY_MODEL_LAUNCH_VIA_STDIN'
 
 /**
  * What the wrapper writes on its standard error once it has read its plan
@@ -80,7 +80,7 @@ export const SESSION_LAUNCH_MAX_BYTES = 64 * 1024 * 1024
 
 export type CatalogDshRoute = NonNullable<SessionLaunchPlan['dsh']>['routes'][number]
 
-export const HAPI_HUB_ENTRY_ENV = 'HAPI_HUB_ENTRY'
+export const BERRY_HUB_ENTRY_ENV = 'BERRY_HUB_ENTRY'
 
 /** Where a wrapper process is told to look for the hub's plan. */
 export interface SessionLaunchSource {
@@ -126,7 +126,7 @@ export async function readPlanFromInput(input: Readable, maxBytes: number = SESS
 /**
  * Read the hub's session launch plan where the runner put it: on this
  * process's standard input, to its end — and only when the runner said so
- * (`HAPI_MODEL_LAUNCH_VIA_STDIN`); otherwise not one byte of standard input
+ * (`BERRY_MODEL_LAUNCH_VIA_STDIN`); otherwise not one byte of standard input
  * is read. What was read is in this process's memory only and is written
  * nowhere.
  *
@@ -139,7 +139,7 @@ export async function readPlanFromInput(input: Readable, maxBytes: number = SESS
 export async function readSessionLaunch(source: SessionLaunchSource = {}): Promise<SessionLaunchPlan | null> {
     const env = source.env ?? process.env
     let raw: unknown = null
-    if (env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV] === '1') {
+    if (env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV] === '1') {
         try {
             const input = source.input ?? process.stdin
             // A keyboard is never read, whatever the environment says.
@@ -155,14 +155,14 @@ export async function readSessionLaunch(source: SessionLaunchSource = {}): Promi
             }
         } finally {
             // The mark is for this process alone: nothing it starts may take it for its own.
-            delete env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]
+            delete env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]
         }
     }
     if (typeof raw !== 'string' || raw.length === 0) {
         // The upgrade window: a runner of the previous build started this wrapper and put the plan in its environment.
-        raw = env[HAPI_MODEL_LAUNCH_ENV]
+        raw = env[BERRY_MODEL_LAUNCH_ENV]
     }
-    delete env[HAPI_MODEL_LAUNCH_ENV]
+    delete env[BERRY_MODEL_LAUNCH_ENV]
     if (typeof raw !== 'string' || raw.trim().length === 0) {
         return null
     }
@@ -206,7 +206,9 @@ export type CatalogDshFixed = NonNullable<SessionLaunchPlan['dsh']>['fixed']
 /** A provider to define besides the routes, under a name the session was last run on (see `buildCatalogDshOverlayYaml`). */
 export type DshProviderAlias = { provider: string; modelId: string }
 /** The environment variable the pointed fixed route reads its key from: this session's proxy token, as for a route of the catalog. */
-export const CATALOG_FIXED_ROUTE_KEY_ENV = 'HAPI_DSH_KEY_FIXED'
+export const CATALOG_FIXED_ROUTE_KEY_ENV = 'BERRY_DSH_KEY_FIXED'
+/** The name a plan written before the rename reads its proxy token from. */
+export const LEGACY_CATALOG_FIXED_ROUTE_KEY_ENV = 'HAPI_DSH_KEY_FIXED'
 /** Fields of the fixed route that pointing it elsewhere replaces; everything else the route said stays as the machine has it. */
 const FIXED_ROUTE_FIELDS_REPLACED: ReadonlySet<string> = new Set(['baseURL', 'apiKeyEnv', 'models', 'model'])
 
@@ -332,14 +334,14 @@ function dshProviderOfRoute(route: CatalogDshRoute): Record<string, unknown> {
  * Serialize the catalog's DSH overlay.
  *   · The `llm-pi-ai` row holds the catalog's routes (and says `providers: {}`
  *     when there are none) — written for a machine whose own `llm-pi-ai` is
- *     empty, one hapi manages the dsh of. On a machine whose routes another tool
+ *     empty, one berry-bot manages the dsh of. On a machine whose routes another tool
  *     wrote it is written only with `ownRoutes`, the machine's own routes
  *     repeated: each as the machine has it, with the models the plan lists on
  *     it (its own as it defines them, then the catalog's), beside the catalog's.
  *     A patch replaces the row whole, so that is the only way a route of the
  *     catalog is in such a session with the machine's own routes still in it.
  *     Without `ownRoutes` such a machine gets no row at all.
- *   · The fixed route: with `own` (a machine hapi manages), the machine's own
+ *   · The fixed route: with `own` (a machine berry-bot manages), the machine's own
  *     configuration repeated with every model of the catalog; with `fixed` (a
  *     machine whose own routes another tool wrote), the route pointed at the
  *     session's proxy — its address replaced, its key read from a variable that
@@ -440,7 +442,7 @@ export function buildCatalogDshOverlayYaml(
 
 /**
  * Put on the machine what was about to be changed, and how to put it back —
- * before it is changed. hapi never writes the machine's own dsh files: the
+ * before it is changed. berry-bot never writes the machine's own dsh files: the
  * pointed route lives only in the session's overlay. So this is the machine's
  * own fixed route as dsh composes it (nothing secret in it), what the session's
  * route looks like instead, and the way back. Written atomically, for the
@@ -454,13 +456,13 @@ export async function recordFixedRoute(
     const next: Record<string, unknown> = {
         version: 1,
         sessionId: record.sessionId,
-        /** The machine's own fixed route, as dsh composes it without any patch of hapi's. */
+        /** The machine's own fixed route, as dsh composes it without any patch of berry-bot's. */
         original: record.original,
-        /** What a session of hapi's has instead: the models of the gateways reached through the hub, each with its gateway. */
+        /** What a session of berry-bot's has instead: the models of the gateways reached through the hub, each with its gateway. */
         pointedAt: { apiKeyEnv: CATALOG_FIXED_ROUTE_KEY_ENV, models: record.models },
         rollback: [
-            'Nothing on this machine was changed: hapi does not write the machine\'s own dsh files. The pointed route lives only in the patch file of a session hapi started.',
-            'A dsh started outside hapi, or a session started after the hub\'s model catalog was switched off, runs on the machine\'s own route again.',
+            'Nothing on this machine was changed: berry-bot does not write the machine\'s own dsh files. The pointed route lives only in the patch file of a session berry-bot started.',
+            'A dsh started outside berry-bot, or a session started after the hub\'s model catalog was switched off, runs on the machine\'s own route again.',
             'To check: `dsh --profile acp --dump-config` shows the machine\'s own route (its address and models as recorded under "original").',
         ],
     }
@@ -535,17 +537,24 @@ export async function writeCatalogDshOverlay(
     return { path: targetPath, changed: true }
 }
 
-/** Populate each catalog DSH route's dedicated key environment variable. */
+/** Populate each catalog DSH route's dedicated key environment variable (and legacy alias for pre-rename overlays). */
 export function applyCatalogRouteKeysToEnv(
     routes: readonly CatalogDshRoute[],
     env: NodeJS.ProcessEnv = process.env
 ): void {
     for (const route of routes) {
         env[route.apiKeyEnv] = route.apiKey
+        const match = /^(?:BERRY|HAPI)_DSH_KEY_([a-z0-9]{8})$/.exec(route.apiKeyEnv)
+        if (match) {
+            env[`BERRY_DSH_KEY_${match[1]}`] = route.apiKey
+            env[`HAPI_DSH_KEY_${match[1]}`] = route.apiKey
+        }
     }
 }
 
 /** The pointed fixed route reads its key from its own variable: this session's proxy token. */
 export function applyFixedRouteKeyToEnv(token: string, env: NodeJS.ProcessEnv = process.env): void {
     env[CATALOG_FIXED_ROUTE_KEY_ENV] = token
+    // An overlay written by an older build still names the legacy variable.
+    env[LEGACY_CATALOG_FIXED_ROUTE_KEY_ENV] = token
 }

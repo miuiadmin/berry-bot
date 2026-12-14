@@ -7,7 +7,7 @@ import app.berry.companion.feature.settings.ChatSurfaceColor
 import kotlin.math.roundToInt
 
 /**
- * Chat settings as presentation state (P2 Chat subpage, LocalHapiTypeStyles
+ * Chat settings as presentation state (P2 Chat subpage, LocalBerryTypeStyles
  * pattern): [LocalChatSettings] carries the persisted preferences and
  * [LocalChatSurfaceColors] the already-mixed surface colors, both provided by
  * `MainActivity` inside the theme so every consumer — the composer, the

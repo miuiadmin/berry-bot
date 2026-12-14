@@ -11,7 +11,7 @@ import {
     MODEL_RELAY_MODEL_HEADER,
     MODEL_RELAY_RAW_BYTES_HEADER,
     MODEL_RELAY_REQ_ZSTD_MIN_BYTES,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { logger } from '@/ui/logger'
 import { resolveDynamicModelRelayUrl } from '@/api/hubEntryManager'
 import type { CatalogDshRoute } from './sessionLaunch'
@@ -358,7 +358,7 @@ export class SessionModelProxy {
     }
 
     static async start(options: SessionModelProxyOptions = {}): Promise<SessionModelProxy> {
-        const token = `hapi-proxy-${randomBytes(24).toString('hex')}`
+        const token = `berry-proxy-${randomBytes(24).toString('hex')}`
         let instance: SessionModelProxy | null = null
         const server = createServer((req, res) => {
             if (!instance) {
@@ -589,7 +589,7 @@ export class SessionModelProxy {
      * were stopped.
      *
      * This has to be asked for: the proxy runs on `node:http`, which under
-     * Bun 1.3.14 on macOS (where hapi's runners run) is not told that its
+     * Bun 1.3.14 on macOS (where berry-bot's runners run) is not told that its
      * client gave up once the request's body has been read (measured
      * 2026-12-05; other builds of Bun are told), so a cancel would otherwise
      * never reach the gateway and the whole answer be pulled for nobody.

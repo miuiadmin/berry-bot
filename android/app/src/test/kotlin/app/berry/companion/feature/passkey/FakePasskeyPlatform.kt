@@ -29,7 +29,7 @@ fun boundRegistrationOptions(hub: String): String {
         """{"v":1,"hub":"$hub","id":"${"a".repeat(43)}","nonce":"${"b".repeat(43)}","operation":"register","channel":"native"}""".toByteArray(),
     )
     val user = b64.encodeToString(passkeyUserHandle(hub))
-    return """{"challenge":"$challenge","rp":{"id":"auth.hapi.run"},"user":{"id":"$user","name":"hapi@${java.net.URI(hub).rawAuthority}"}}"""
+    return """{"challenge":"$challenge","rp":{"id":"auth.hapi.run"},"user":{"id":"$user","name":"berry@${java.net.URI(hub).rawAuthority}"}}"""
 }
 
 /** v2 discoverable user handle: [2, authority length, authority, 16-byte tag]. */

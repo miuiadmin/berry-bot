@@ -8,7 +8,7 @@ import {
     CLAUDE_CONVERSATION_HISTORY,
     toConversationHistoryCapabilities,
     type ConversationHistoryCapabilities
-} from '@hapi/protocol/conversationHistory'
+} from '@berry/protocol/conversationHistory'
 
 export type NativeTurn = {
     /** uuid of the user prompt entry that starts the turn. */
@@ -112,7 +112,7 @@ export function readNativeTurns(workingDirectory: string, sessionId: string): Na
         if (entry.type !== 'user' && entry.type !== 'assistant') continue
         const uuid = entry.uuid as string
         if (entry.type === 'user') {
-            // Reuse HAPI's classifier: Claude also writes system reminders, task
+            // Reuse Berry Bot's classifier: Claude also writes system reminders, task
             // notifications and command caveats as text-bearing user entries —
             // those are not human turns and must not become history boundaries.
             if (!isExternalUserMessage(entry as RawJSONLines)) continue

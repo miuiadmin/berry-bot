@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-const OPEN_EXTERNAL_LINKS_IN_NEW_TAB_STORAGE_KEY = 'hapi-open-external-links-in-new-tab'
+const OPEN_EXTERNAL_LINKS_IN_NEW_TAB_STORAGE_KEY = 'berry-open-external-links-in-new-tab'
 export const DEFAULT_OPEN_EXTERNAL_LINKS_IN_NEW_TAB = false
 
 // Same-tab sync: `storage` events only fire in OTHER tabs/windows, but several

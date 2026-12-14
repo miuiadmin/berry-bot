@@ -15,9 +15,9 @@ afterEach(() => {
 
 describe('schema migration v29 to v30', () => {
     it('adds session_turns, allowing one open turn per session', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v29-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v29-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         const original = new Store(dbPath)
         const session = original.sessions.getOrCreateSession('tag', { path: '/tmp', host: 'mac' }, null, 'default')

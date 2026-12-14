@@ -73,7 +73,7 @@ class MarkdownImagesTest {
     @Test
     fun `absolute srcs render regardless of media availability`() {
         val spec = markdownInlineImageSpec("https://example.com/a.png", "alt text", 0)
-        assertEquals("hapi-md-img:0", spec?.id)
+        assertEquals("berry-md-img:0", spec?.id)
         assertEquals("https://example.com/a.png", spec?.url)
         assertEquals(false, spec?.authed)
     }
@@ -83,7 +83,7 @@ class MarkdownImagesTest {
         assertNull(markdownInlineImageSpec("/api/x.png", "a", 0, hubResolver, hasAuthedLoader = false))
         assertNull(markdownInlineImageSpec("/api/x.png", "a", 0, { null }, hasAuthedLoader = true))
         val spec = markdownInlineImageSpec("/api/x.png", "a", 1, hubResolver, hasAuthedLoader = true)
-        assertEquals("hapi-md-img:1", spec?.id)
+        assertEquals("berry-md-img:1", spec?.id)
         assertEquals("https://hub.example.test/api/x.png", spec?.url)
         assertEquals(true, spec?.authed)
     }
@@ -107,7 +107,7 @@ class MarkdownImagesTest {
             hasAuthedLoader = true,
             hasWorkspaceReader = true,
         )
-        assertEquals("hapi-md-img:2", spec?.id)
+        assertEquals("berry-md-img:2", spec?.id)
         assertEquals("shots/bug.png", spec?.workspacePath)
         assertEquals("shots/bug.png", spec?.url)
         // The read rides the authed files route, not the image loader.
@@ -205,7 +205,7 @@ class MarkdownImagesTest {
         val width = 100.dp
         val aspects = MarkdownImageAspects()
         val known = workspaceSpec()
-        val unknown = known.copy(id = "hapi-md-img:1", workspacePath = "shots/other.png", url = "shots/other.png")
+        val unknown = known.copy(id = "berry-md-img:1", workspacePath = "shots/other.png", url = "shots/other.png")
         aspects.record(known.modelKey, 400f, 200f)
 
         val content = markdownImageInlineContent(
@@ -227,7 +227,7 @@ class MarkdownImagesTest {
     }
 
     private fun workspaceSpec() = MarkdownInlineImageSpec(
-        id = "hapi-md-img:0",
+        id = "berry-md-img:0",
         alt = "the bug",
         url = "shots/bug.png",
         authed = false,
@@ -249,7 +249,7 @@ class MarkdownImagesTest {
         val text = "before ![one](https://a/1.png) middle ![two](assets/2.png) ![three](https://a/3.png) after"
         val first = renderedIds(MarkdownTransforms.parse(text))
         val second = renderedIds(MarkdownTransforms.parse(text))
-        assertEquals(listOf("hapi-md-img:0", "hapi-md-img:1", "hapi-md-img:2"), first)
+        assertEquals(listOf("berry-md-img:0", "berry-md-img:1", "berry-md-img:2"), first)
         assertEquals(first, second)
         assertEquals(first.size, first.toSet().size)
     }
@@ -260,7 +260,7 @@ class MarkdownImagesTest {
         val doc = MarkdownTransforms.parse(text)
         // The denied image consumes ordinal 0 (mirroring the walker's counter);
         // the kept one stays at ordinal 1 in both parses.
-        assertEquals(listOf(null, "hapi-md-img:1"), specIdsWithDegradation(doc))
+        assertEquals(listOf(null, "berry-md-img:1"), specIdsWithDegradation(doc))
         assertEquals(specIdsWithDegradation(MarkdownTransforms.parse(text)), specIdsWithDegradation(doc))
     }
 

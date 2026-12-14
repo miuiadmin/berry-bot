@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionTask } from '@hapi/protocol'
+import type { SessionTask } from '@berry/protocol'
 import type { DecryptedMessage } from '@/types/api'
 import { formatPendingTabTime, summarizePendingPanel } from './pendingPanel'
 

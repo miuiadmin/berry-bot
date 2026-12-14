@@ -105,9 +105,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Local notices and foreground Hub notifications share a single host. */
-val LocalHapiToasts: ProvidableCompositionLocal<BerryToastHostState> = staticCompositionLocalOf { BerryToastHostState() }
+val LocalBerryToasts: ProvidableCompositionLocal<BerryToastHostState> = staticCompositionLocalOf { BerryToastHostState() }
 
-const val HAPI_TOAST_DURATION_MS: Long = 6_000
+const val BERRY_TOAST_DURATION_MS: Long = 6_000
 
 private val ToastMaxWidth = 384.dp
 private val ToastLiftAway = 32.dp
@@ -140,7 +140,7 @@ class BerryToastWords(
     val title: String,
     val body: String = "",
     val key: String? = null,
-    val durationMs: Long? = HAPI_TOAST_DURATION_MS,
+    val durationMs: Long? = BERRY_TOAST_DURATION_MS,
     val action: BerryToastAction? = null,
     val actionDismisses: Boolean = true,
     val priority: BerryToastPriority = BerryToastPriority.Normal,
@@ -675,7 +675,7 @@ private fun FloatingToastCard(
     val surface = BerrySurfaceSpec.elevatedSurface(tokens)
     val shape = BerrySurfaceSpec.FloatingShape
     val corner = BerrySurfaceSpec.FloatingCorner
-    val haptics = rememberHapiHaptics()
+    val haptics = rememberBerryHaptics()
     val reducedMotion = rememberReducedMotion()
     val scope = rememberCoroutineScope()
     val open = words.onOpen

@@ -23,9 +23,9 @@ import { publishNpm } from './publish-npm';
 
 const version = '1.2.3';
 const root = '/mock/cli';
-const linux = `@twsxtd/hapi-linux-x64@${version}`;
-const darwin = `@twsxtd/hapi-darwin-arm64@${version}`;
-const main = `@twsxtd/hapi@${version}`;
+const linux = `@berry/cli-linux-x64@${version}`;
+const darwin = `@berry/cli-darwin-arm64@${version}`;
+const main = `@berry/cli@${version}`;
 const visible = { status: 0, stdout: JSON.stringify(version) };
 const npmError = (code: string) => ({ status: 1, stdout: JSON.stringify({ error: { code } }) });
 const missing = npmError('E404');
@@ -68,7 +68,7 @@ describe('npm release visibility gate', () => {
 
         expect(spawnSync).toHaveBeenCalledWith('npm', [
             'view', darwin, 'version', '--json', '--prefer-online',
-            '--registry=https://registry.npmjs.org/', '--@twsxtd:registry=https://registry.npmjs.org/',
+            '--registry=https://registry.npmjs.org/', '--@berry:registry=https://registry.npmjs.org/',
             '--fetch-retries=0', '--fetch-timeout=10000',
         ], expect.objectContaining({ timeout: 12_000, killSignal: 'SIGKILL' }));
         expect(console.log).toHaveBeenCalledWith(expect.stringContaining('timeout: 1800s'));

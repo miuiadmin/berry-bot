@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { CreateSessionTaskRequest, PermissionMode } from '@hapi/protocol'
+import type { CreateSessionTaskRequest, PermissionMode } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import { useSessionTaskHistory } from '@/hooks/queries/useSessionTasks'
 import { useTranslation } from '@/lib/use-translation'

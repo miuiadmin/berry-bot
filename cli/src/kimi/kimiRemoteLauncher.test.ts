@@ -4,7 +4,7 @@ import { createKimiBackend } from './utils/kimiBackend'
 import { expectAcpKill } from '@/test/expectAcpKill'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import type { KimiMode } from './types'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 
 const harness = vi.hoisted(() => ({
     prompts: [] as unknown[][],
@@ -46,8 +46,8 @@ vi.mock('./utils/kimiBackend', () => ({
     })
 }))
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async () => ({
         server: { stop: () => {} },
         mcpServers: {}
     })

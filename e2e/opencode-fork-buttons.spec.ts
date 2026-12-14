@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 // Holds in both `tail` and `history` view modes.
 test('historical fork buttons render on every user message with a history point', async ({ page }) => {
     await page.goto('/e2e-fixtures/opencode-fork-buttons-fixture.html')
-    const userMessages = page.locator('[data-hapi-message-role="user"]')
+    const userMessages = page.locator('[data-berry-message-role="user"]')
     await expect(userMessages).toHaveCount(12, { timeout: 15_000 })
 
     const expectForksOnEveryUserCard = async () => {
@@ -30,7 +30,7 @@ test('historical fork buttons render on every user message with a history point'
     expect(typeof boundaryId).toBe('string')
     expect(boundaryId).toMatch(/^agent-text:/)
     const boundaryForkCount = await page.evaluate((id) => {
-        const anchor = document.getElementById(`hapi-message-${id}`)
+        const anchor = document.getElementById(`berry-message-${id}`)
         return anchor?.querySelectorAll('[data-testid="message-fork"]').length ?? -1
     }, boundaryId)
     expect(boundaryForkCount).toBe(1)
@@ -61,7 +61,7 @@ test('historical fork buttons render on every user message with a history point'
 
 test('historical assistant replies fork at the next user boundary; latest forks current', async ({ page }, testInfo) => {
     await page.goto('/e2e-fixtures/opencode-fork-buttons-fixture.html')
-    const replies = page.locator('[data-hapi-message-role="assistant"]')
+    const replies = page.locator('[data-berry-message-role="assistant"]')
     await expect(replies).toHaveCount(12)
     for (let i = 0; i < 12; i += 1) {
         await expect(replies.nth(i).getByTestId('message-fork')).toHaveCount(1)
@@ -81,7 +81,7 @@ test('historical assistant replies fork at the next user boundary; latest forks 
 
 test('does not offer an assistant fork across a missing native boundary', async ({ page }) => {
     await page.goto('/e2e-fixtures/opencode-fork-buttons-fixture.html?missingPoint=1')
-    const replies = page.locator('[data-hapi-message-role="assistant"]')
+    const replies = page.locator('[data-berry-message-role="assistant"]')
     await expect(replies).toHaveCount(12)
     await expect(replies.nth(2).getByTestId('message-fork')).toHaveCount(0)
     await expect(replies.nth(1).getByTestId('message-fork')).toHaveCount(1)
@@ -90,7 +90,7 @@ test('does not offer an assistant fork across a missing native boundary', async 
 
 test('reasoning replies keep historical fork controls on the rendered card', async ({ page }) => {
     await page.goto('/e2e-fixtures/opencode-fork-buttons-fixture.html?reasoning=1')
-    const replies = page.locator('[data-hapi-message-role="assistant"]')
+    const replies = page.locator('[data-berry-message-role="assistant"]')
     await expect(replies).toHaveCount(12)
     for (let i = 0; i < 12; i += 1) {
         await expect(replies.nth(i).getByTestId('message-fork')).toHaveCount(1)

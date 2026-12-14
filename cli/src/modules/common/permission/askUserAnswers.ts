@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 
 /**
  * One settled question in the model-facing answer batch — the exact shape

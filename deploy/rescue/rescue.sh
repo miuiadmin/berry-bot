@@ -1,10 +1,10 @@
 #!/bin/bash
-# rescue.sh — machine-side out-of-band rescue poller for the hapi runner.
+# rescue.sh — machine-side out-of-band rescue poller for the berry-bot runner.
 #
 # Purpose:
 #   Poll the hub over HTTPS for a signed rescue command and execute it.
 #   The whole loop is plain bash + curl + python3 + openssl (all in the
-#   macOS baseline): ZERO dependency on Bun or the hapi binary, so it keeps
+#   macOS baseline): ZERO dependency on Bun or the berry-bot binary, so it keeps
 #   working even when the runner's event loop is starved to death
 #   (2026-11-11 incident: runner process alive, zero heartbeat/log for 39
 #   minutes under a load-39 storm; remote repair impossible, manual
@@ -15,18 +15,18 @@
 #   - Secret random URL path (knowledge of it is one shared secret)
 #   - HMAC-SHA256 signature over "cmd|nonce|ts" with a shared secret
 #   - 600s freshness window on ts (both directions, tolerates clock skew)
-#   - nonce dedup against ~/.hapi-rescue/executed.nonces (last 100 entries)
+#   - nonce dedup against ~/.berry-rescue/executed.nonces (last 100 entries)
 #     => each signed command executes at most once per machine, even while
 #     the same file keeps being served on every poll
 #   - Strict whitelist: restart-runner | kill-agents | runner-status.
 #     No arbitrary execution, no argument pass-through.
-#   - Secret files installed with chmod 600 (~/.hapi-rescue/env.sh here,
-#     /root/.hapi-rescue/secret on the hub)
+#   - Secret files installed with chmod 600 (~/.berry-rescue/env.sh here,
+#     /root/.berry-rescue/secret on the hub)
 #
 # Install (summary — full steps in README.md):
-#   ~/.hapi-rescue/env.sh                          RESCUE_URL / RESCUE_SECRET / RUNNER_WORKSPACE_ROOT (chmod 600)
-#   ~/.hapi-rescue/rescue.sh                       this file (chmod 700)
-#   ~/Library/LaunchAgents/com.hapi.rescue.plist   RunAtLoad + StartInterval 60
+#   ~/.berry-rescue/env.sh                          RESCUE_URL / RESCUE_SECRET / RUNNER_WORKSPACE_ROOT (chmod 600)
+#   ~/.berry-rescue/rescue.sh                       this file (chmod 700)
+#   ~/Library/LaunchAgents/com.berry.rescue.plist   RunAtLoad + StartInterval 60
 #
 # Silence policy: a machine with no config, an empty hub response, a fetch
 # failure, or an expired/duplicate command exits 0 without output — the
@@ -36,16 +36,16 @@
 set -u
 
 # --- Static paths ----------------------------------------------------------
-CONF_DIR="$HOME/.hapi-rescue"
+CONF_DIR="$HOME/.berry-rescue"
 ENV_FILE="$CONF_DIR/env.sh"
 NONCE_FILE="$CONF_DIR/executed.nonces"
-LOG_DIR="$HOME/.hapi/logs"
+LOG_DIR="$HOME/.berry-bot/logs"
 LOG_FILE="$LOG_DIR/rescue.log"
-UA="hapi-rescue/1.0"
+UA="berry-rescue/1.0"
 
 # launchd runs us with a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin) that
-# does not include the user-local install dir of the hapi binary; add the
-# common locations before "hapi runner start" is invoked below.
+# does not include the user-local install dir of the berry-bot binary; add the
+# common locations before "berry-bot runner start" is invoked below.
 export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 
 # --- Config ----------------------------------------------------------------
@@ -142,19 +142,19 @@ case "$cmd" in
     # innocent-bystander protection; same convention as guard.sh).
     # guard.sh (60s watchdog) is the backstop if this start ever fails.
     log "action=restart-runner: killing existing runner"
-    pkill -9 -f 'hapi runner st[a]rt' || true
+    pkill -9 -f 'berry-bot runner st[a]rt' || true
     sleep 2
     log "action=restart-runner: starting runner at $RUNNER_WORKSPACE_ROOT"
-    cd "$RUNNER_WORKSPACE_ROOT" && nohup hapi runner start --workspace-root "$RUNNER_WORKSPACE_ROOT" >/dev/null 2>&1 &
+    cd "$RUNNER_WORKSPACE_ROOT" && nohup berry-bot runner start --workspace-root "$RUNNER_WORKSPACE_ROOT" >/dev/null 2>&1 &
     ;;
   kill-agents)
     # Nuke runaway agent sessions (claude / resumed claude / dsh) that are
     # starving the machine — the actual root cause of the 2026-11-11 storm.
     # Brackets prevent self-matching.
     log "action=kill-agents: killing agent processes"
-    pkill -9 -f 'hapi cl[a]ude' || true
+    pkill -9 -f 'berry-bot cl[a]ude' || true
     pkill -9 -f 'claude --res[u]me' || true
-    pkill -9 -f 'hapi ds[h]' || true
+    pkill -9 -f 'berry-bot ds[h]' || true
     log "action=kill-agents: done"
     ;;
   runner-status)
@@ -164,11 +164,11 @@ case "$cmd" in
     # state has already changed by the time someone logs in.
     log "action=runner-status: snapshot begin"
     {
-      echo "runner processes (pgrep -fl 'hapi runner st[a]rt'):"
-      pgrep -fl 'hapi runner st[a]rt' || echo "(none)"
-      echo "claude agent processes: $(pgrep -f 'hapi cl[a]ude' | wc -l | tr -d ' ')"
+      echo "runner processes (pgrep -fl 'berry-bot runner st[a]rt'):"
+      pgrep -fl 'berry-bot runner st[a]rt' || echo "(none)"
+      echo "claude agent processes: $(pgrep -f 'berry-bot cl[a]ude' | wc -l | tr -d ' ')"
       echo "resumed claude processes: $(pgrep -f 'claude --res[u]me' | wc -l | tr -d ' ')"
-      echo "dsh agent processes: $(pgrep -f 'hapi ds[h]' | wc -l | tr -d ' ')"
+      echo "dsh agent processes: $(pgrep -f 'berry-bot ds[h]' | wc -l | tr -d ' ')"
       echo "uptime/load: $(uptime)"
     } >> "$LOG_FILE"
     log "action=runner-status: snapshot end"

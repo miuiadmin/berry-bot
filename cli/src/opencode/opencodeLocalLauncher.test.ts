@@ -5,7 +5,7 @@ import type { OpencodeHookEvent } from './types';
 import type { OpencodeHookServer } from './utils/startOpencodeHookServer';
 import { OpenCodeRewind, OpenCodeRuntimeGate } from './rewind';
 import { getProcessStartMarker } from '@/utils/process';
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas';
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,7 @@ vi.mock('./utils/hookPlugin', () => ({ ensureOpencodeHookPlugin: vi.fn() }));
 vi.mock('./utils/opencodeConfig', () => ({ ensureOpencodeConfig: () => ({ configPath: '/tmp/opencode-fixture.json' }) }));
 vi.mock('./utils/config', () => ({ buildOpencodeEnv: () => ({}) }));
 vi.mock('./utils/systemPrompt', () => ({ getTitleInstruction: () => 'fixture' }));
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({ buildHapiMcpBridge: async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({ buildBerryMcpBridge: async () => ({
     server: { url: 'http://fixture', stop: vi.fn() }, mcpServers: { hapi: {} }
 }) }));
 vi.mock('./utils/opencodeStorageScanner', () => ({ createOpencodeStorageScanner: async () => ({
@@ -63,7 +63,7 @@ describe('local canonical tool updates through the publication journal', () => {
         const rejected = { ...operation, phase: 'rejected' as const };
         const metadata: Metadata = { path: '/tmp/project', host: 'fixture', opencodeRewind: rejected };
         const controller = new OpenCodeRewind({ directory: mkdtempSync(join(tmpdir(), 'rewind-local-rejected-')),
-            hapiSessionId: 'rejected-local', workerId: 'worker', gate, baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
+            berrySessionId: 'rejected-local', workerId: 'worker', gate, baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
             request: async () => { throw new Error('native must not be queried'); },
             report: async () => { throw new Error('Hub rejection already confirmed'); },
             getAuthoritativeOperation: async () => metadata.opencodeRewind,
@@ -83,7 +83,7 @@ describe('local canonical tool updates through the publication journal', () => {
         let staged: string | undefined;
         const metadata: Metadata = { path: '/tmp/project', host: 'fixture', opencodeRewind: operation };
         const controller = new OpenCodeRewind({ directory: mkdtempSync(join(tmpdir(), 'rewind-local-admission-')),
-            hapiSessionId: 'local-finalized', workerId: 'worker', gate, baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
+            berrySessionId: 'local-finalized', workerId: 'worker', gate, baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
             request: async (url) => {
                 if (url.endsWith('/revert/stage')) { staged = 'u2'; return Response.json({}); }
                 if (url.endsWith('/revert/commit')) { current = current.slice(0, 1); staged = undefined; return new Response(null, { status: 204 }); }

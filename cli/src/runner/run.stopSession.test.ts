@@ -55,7 +55,7 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
     let home: string
 
     beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-stop-confirm-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-confirm-'))
         const originalStateFile = configuration.runnerStateFile
         const captured = new Error('control handlers captured before runner networking')
         mocks.controlServer.mockImplementation(async handlers => {
@@ -67,7 +67,7 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
         // without installing process handlers, taking a lock, or connecting a hub.
         vi.spyOn(process, 'on').mockReturnValue(process)
         vi.spyOn(process, 'exit').mockImplementation(() => { throw captured })
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         writeFileSync(join(home, 'runner.json.verified-exits.json'), JSON.stringify(['exited']))
         try {

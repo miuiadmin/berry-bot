@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { DeleteMessagesRpcErrorCode, DeleteMessagesRpcRequest, NativeDeleteTarget } from '@hapi/protocol/schemas'
+import type { DeleteMessagesRpcErrorCode, DeleteMessagesRpcRequest, NativeDeleteTarget } from '@berry/protocol/schemas'
 
 export type DshSurfaceOp =
     | 'append'

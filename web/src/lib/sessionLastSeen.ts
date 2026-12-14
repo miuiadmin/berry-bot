@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { SessionReadState, SessionReadStateRequest } from '@hapi/protocol'
+import type { SessionReadState, SessionReadStateRequest } from '@berry/protocol'
 import { EMPTY_READ_STATE, mergeReadState } from '@/lib/protocolLite'
 import { randomId } from '@/lib/randomId'
 import { relieveStoragePressure } from '@/lib/storagePressure'
@@ -10,8 +10,8 @@ type Pending = { id: string; request: SessionReadStateRequest; onUnreadConflict?
 type Entry = { server: SessionReadState; pending?: Pending }
 type Store = Record<string, Entry>
 type Sender = (id: string, request: SessionReadStateRequest) => Promise<{ readState: SessionReadState }>
-const CHANGE_EVENT = 'hapi.sessionReadState.changed'
-const PREFIX = 'hapi.sessionReadState.v1:'
+const CHANGE_EVENT = 'berry.sessionReadState.changed'
+const PREFIX = 'berry.sessionReadState.v1:'
 let scope = 'unconfigured'
 let sender: Sender | null = null
 let changeVersion = 0

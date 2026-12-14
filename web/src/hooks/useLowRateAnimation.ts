@@ -10,7 +10,7 @@ import { LOW_RATE_TICK_MS, subscribeLowRateTicker } from '@/lib/lowRateTicker'
  * choice survives reloads; writers re-read it on every tick, so toggling
  * takes effect immediately without any React state.
  */
-export const INDICATOR_SMOOTHING_KEY = 'hapi-smooth-list-indicators'
+export const INDICATOR_SMOOTHING_KEY = 'berry-smooth-list-indicators'
 
 export function isIndicatorSmoothingEnabled(): boolean {
     if (typeof window === 'undefined' || typeof window.localStorage !== 'object') return true

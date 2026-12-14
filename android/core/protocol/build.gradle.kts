@@ -36,9 +36,14 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The renderer only honors hub rules matching this client's supported catalog.
+tasks.processResources {
+    from(rootDir.parentFile.resolve("shared/src/toolSemantics.v1.json"))
+}
+
 tasks.test {
     // Golden fixtures live at the repo root (outside the Gradle root dir).
     // Track K (M2) drops conformance fixtures into shared/fixtures/; protocol
     // tests read them via this system property -- no build changes needed then.
-    systemProperty("hapi.fixtures.dir", rootDir.parentFile.resolve("shared/fixtures").absolutePath)
+    systemProperty("berry.fixtures.dir", rootDir.parentFile.resolve("shared/fixtures").absolutePath)
 }

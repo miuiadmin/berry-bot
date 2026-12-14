@@ -12,7 +12,7 @@ test('keeps the jump-to-bottom button visible while scrolling up', async ({ page
     await expect(button).toBeVisible()
     await page.mouse.wheel(0, -500)
     await expect(button).toBeVisible()
-    if (process.env.HAPI_SCREENSHOT_PATH) await page.screenshot({ path: process.env.HAPI_SCREENSHOT_PATH })
+    if (process.env.BERRY_SCREENSHOT_PATH) await page.screenshot({ path: process.env.BERRY_SCREENSHOT_PATH })
     await button.click()
     await expect(button).toHaveCount(0)
     await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1)

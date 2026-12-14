@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { MessagesResponse } from '@hapi/protocol/apiTypes'
+import type { MessagesResponse } from '@berry/protocol/apiTypes'
 import { Store } from '../../store'
 import { RpcRegistry } from '../../socket/rpcRegistry'
 import { SSEManager } from '../../sse/sseManager'

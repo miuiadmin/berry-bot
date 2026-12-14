@@ -421,7 +421,7 @@ export const OpencodeLocalSessionWithMessagesSchema = OpencodeLocalSessionSummar
 
 /**
  * One importable Claude transcript entry: the native uuid (stable across
- * session-id rotation), the entry timestamp and the HAPI message content the
+ * session-id rotation), the entry timestamp and the Berry Bot message content the
  * live replay path would have sent (user text, or the raw entry as the
  * 'output' agent payload).
  */
@@ -1006,7 +1006,7 @@ export type RewindConversationResponse = {
     success: true
 }
 
-/** CLI → hub RPC result for native fork (before HAPI child binding). */
+/** CLI → hub RPC result for native fork (before Berry Bot child binding). */
 export type ForkConversationRpcResult = {
     completedTurnId?: string
     nativeSessionId: string
@@ -1103,7 +1103,7 @@ export type OpenCodeRewindReport = z.infer<typeof OpenCodeRewindReportSchema>
 
 export type RewindConversationRpcResult = {
     success: true
-    /** Truncate HAPI transcript at/after this localId, then accept rehydrated history. */
+    /** Truncate Berry Bot transcript at/after this localId, then accept rehydrated history. */
     truncateFromLocalId: string
     messages?: Array<{
         content: unknown
@@ -1165,7 +1165,8 @@ export const SpawnSessionRequestSchema = z.object({
     serviceTier: z.enum(['fast', 'standard']).optional(),
     collaborationMode: CodexCollaborationModeSchema.optional(),
     copilotAgentMode: CopilotAgentModeSchema.optional(),
-    startingMode: z.enum(['remote', 'pty']).optional()
+    startingMode: z.enum(['remote', 'pty']).optional(),
+    requestId: z.string().trim().min(1).max(128).optional()
 })
 
 export type SpawnSessionRequest = z.infer<typeof SpawnSessionRequestSchema>
@@ -1913,3 +1914,21 @@ export type AgentActivityResponse = {
     generatedAt: number
     sessions: AgentActivitySession[]
 }
+
+export const UpgradeRunnerRequestSchema = z.object({
+    version: z.string().trim().min(1).max(64).optional(),
+    force: z.boolean().optional(),
+    check: z.boolean().optional(),
+}).strict()
+
+export type UpgradeRunnerRequest = z.infer<typeof UpgradeRunnerRequestSchema>
+
+export const UpgradeRunnerResponseSchema = z.object({
+    status: z.enum(['upgraded', 'up-to-date', 'check', 'error']),
+    currentVersion: z.string(),
+    targetVersion: z.string().optional(),
+    message: z.string(),
+    handoffTriggered: z.boolean().optional(),
+})
+
+export type UpgradeRunnerResponse = z.infer<typeof UpgradeRunnerResponseSchema>

@@ -136,7 +136,7 @@ export function HappySystemMessage() {
     return (
         <MessagePrimitive.Root
             id={getConversationMessageAnchorId(messageId)}
-            data-hapi-source-message-ids={sourceMessageIds?.join(' ') || undefined}
+            data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
             className="scroll-mt-4 py-1"
         >
             <SystemStatusLine icon={icon} text={text} />

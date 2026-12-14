@@ -133,7 +133,7 @@ interface SessionScratchlist {
 }
 
 /**
- * Per-session scratchlist cache for one hub (tiann/hapi#893, B-M4d), the
+ * Per-session scratchlist cache for one hub (upstream #893, B-M4d), the
  * native twin of `web/src/lib/use-hub-scratchlist.ts`:
  *
  * - **Fetching**: [open] (chat/scratchlist screen) refreshes; a

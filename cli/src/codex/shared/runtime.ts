@@ -14,8 +14,8 @@ import { codexHome, saveRuntime, runtimeDirectory, runtimeAuthHash, findColdBind
 import { startCodexGateway, record, string, type Envelope } from './gateway';
 import { resolveSharedCodex, sharedLaunchConfig, initializeSharedClient, checkSharedCapabilities, takeReservedSessionId, type SharedLaunchOptions } from './launch';
 import { SharedCodexRoot } from './root';
-import { buildForkSessionSummary } from '@hapi/protocol';
-import { HAPI_BOT_ID_ENV, HAPI_BOT_NAME_ENV } from '@/agent/hapiSessionEnv';
+import { buildForkSessionSummary } from '@berry/protocol';
+import { BERRY_BOT_ID_ENV, BERRY_BOT_NAME_ENV } from '@/agent/berrySessionEnv';
 
 export type RuntimeReady = { sessionId: string; runtime: CodexRuntimeRecord };
 type Reservation = { root: SharedCodexRoot; resumeId?: string };
@@ -50,18 +50,18 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
     const home = await realpath(codexHome());
     await mkdir(runtimeDirectory(), { recursive: true, mode: 0o700 });
     // Unix sockaddr_un has a small path limit; don't nest sockets under CODEX_HOME.
-    const sockets = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'hapi-cx-')); await chmod(sockets, 0o700);
+    const sockets = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'berry-bot-cx-')); await chmod(sockets, 0o700);
     const token = randomBytes(32).toString('hex');
     const upstream = process.platform === 'win32' ? `ws://127.0.0.1:${await freePort()}` : `unix://${join(sockets, 'engine.sock')}`;
     const upstreamToken = process.platform === 'win32' ? randomBytes(32).toString('hex') : undefined;
     const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
     // Every thread injects its own identity. A launch from another agent must not inherit that root's identity.
-    delete env.HAPI_SESSION_ID;
+    delete env.BERRY_SESSION_ID;
     // The bot marker is part of that identity. Only Claude Code is verified as
     // a bot's brain today; a shared Codex engine must not grow bot shell
     // helpers that act for a bot whose home chat it is not.
-    delete env[HAPI_BOT_ID_ENV];
-    delete env[HAPI_BOT_NAME_ENV];
+    delete env[BERRY_BOT_ID_ENV];
+    delete env[BERRY_BOT_NAME_ENV];
     let server: ChildProcess | undefined;
     let gateway: Awaited<ReturnType<typeof startCodexGateway>> | undefined;
     let stopping = false;
@@ -280,11 +280,11 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
             return { id: request.id, result: await queueRoot.nativeQueueMutation(request.method!, params) };
         }
         if (['thread/revert', 'thread/rollback'].includes(request.method ?? '')) {
-            throw new Error('In-place rewind is unavailable with concurrent HAPI clients. Use /fork or Fork at message instead.');
+            throw new Error('In-place rewind is unavailable with concurrent Berry Bot clients. Use /fork or Fork at message instead.');
         }
         if (!['thread/start', 'thread/resume', 'thread/fork'].includes(request.method ?? '') || params.ephemeral === true) return request;
         if (request.id === undefined) throw new Error('Lifecycle operations require a JSON-RPC request ID');
-        if (params.history || params.path) throw new Error('Use a native thread ID to resume through HAPI');
+        if (params.history || params.path) throw new Error('Use a native thread ID to resume through Berry Bot');
         const threadId = string(params.threadId);
         let existing = threadId ? roots.get(threadId) : undefined;
         if (threadId && !existing) {
@@ -299,7 +299,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
                 if (existing) break;
                 candidate = parent;
             }
-            if (candidate !== threadId && !existing) throw new Error('Resume the parent HAPI session before attaching a child agent');
+            if (candidate !== threadId && !existing) throw new Error('Resume the parent Berry Bot session before attaching a child agent');
         }
         if (request.method === 'thread/resume' && existing) return { ...request, params: existing.config(params) };
         if (threadId) await withThreadOwnership(home, threadId, id, async () => {});
@@ -377,8 +377,8 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
             }, control: (method, params) => operation(async () => {
                 const sid = string(record(params).sessionId); const root = [...roots.values()].find(root => root.session.sessionId === sid);
                 if (!root) throw new Error('Shared session not found');
-                if (method === 'hapi/stopSession') { await end(root); return { stopped: true }; }
-                if (method === 'hapi/attach') return { threadId: root.threadId };
+                if (method === 'berry-bot/stopSession') { await end(root); return { stopped: true }; }
+                if (method === 'berry-bot/attach') return { threadId: root.threadId };
                 throw new Error('Unknown runtime control');
             }) } });
         if (stopping) { await gateway.close(); assertRunning(); }
@@ -394,9 +394,9 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
             const threadId = options.resumeSessionId;
             const thread = record(record(await control.request('thread/read', { threadId, includeTurns: false })).thread);
             if (string(thread.parentThreadId)) {
-                throw new Error('Cannot cold-resume a child agent independently. Resume its parent HAPI session instead.');
+                throw new Error('Cannot cold-resume a child agent independently. Resume its parent Berry Bot session instead.');
             }
-            // Prove ownership before bootstrap can alter an existing HAPI
+            // Prove ownership before bootstrap can alter an existing Berry Bot
             // row's hostPid/metadata. Hold the lock until the reservation is durable.
             root = await withThreadOwnership(home, threadId, id, async () => {
                 const existing = options.existingSessionId ?? await findColdBinding(home, threadId);
@@ -408,7 +408,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
             try {
                 response = record(await root.client.request('thread/resume', params));
             } catch (error) {
-                // Reopening a HAPI binding also restores its native archive.
+                // Reopening a Berry Bot binding also restores its native archive.
                 // Only retry an explicit archived rejection, never a transport
                 // failure whose resume outcome may be unknown.
                 if (!options.existingSessionId || !(error instanceof Error)

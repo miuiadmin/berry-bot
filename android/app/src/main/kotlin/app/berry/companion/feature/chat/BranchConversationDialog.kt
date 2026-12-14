@@ -29,7 +29,7 @@ import app.berry.companion.ui.components.BerryDialogConfirmButton
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.CatalogOption
 import app.berry.protocol.wire.BranchConversationRequest
@@ -101,7 +101,7 @@ fun BranchConversationDialog(
             Text(
                 text = stringResource(R.string.branch_description),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         },
         // The form is the dialog's body (`content`): the component scrolls it inside three quarters of the window
@@ -190,7 +190,7 @@ fun BranchConversationDialog(
                     Text(
                         text = msg.ifBlank { stringResource(R.string.branch_models_error) },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 }
 
@@ -210,7 +210,7 @@ fun BranchConversationDialog(
                 Text(
                     text = stringResource(R.string.branch_files_notice),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
 
                 SectionTitle(stringResource(R.string.branch_instruction))

@@ -6,13 +6,13 @@ import {
     type TranscriptionProvider,
     type TranscriptionProviderInfo,
     type VoiceMode
-} from '@hapi/protocol/voice'
+} from '@berry/protocol/voice'
 import { hasBrowserLocalSpeechSupport } from './browserLocalSpeech'
 
-const VOICE_MODE_KEY = 'hapi-voice-mode'
-const TRANSCRIPTION_PROVIDER_KEY = 'hapi-transcription-provider'
-const TRANSCRIPTION_MODE_KEY = 'hapi-transcription-mode'
-const CHANGE_EVENT = 'hapi-voice-input-change'
+const VOICE_MODE_KEY = 'berry-voice-mode'
+const TRANSCRIPTION_PROVIDER_KEY = 'berry-transcription-provider'
+const TRANSCRIPTION_MODE_KEY = 'berry-transcription-mode'
+const CHANGE_EVENT = 'berry-voice-input-change'
 
 function notifyChange(): void {
     window.dispatchEvent(new Event(CHANGE_EVENT))
@@ -89,15 +89,15 @@ export function useVoiceInputPreferences(api: ApiClient | null) {
             transcriptionProvidersCache = null
             load()
         }
-        window.addEventListener('hapi-transcription-providers-refresh', onRefresh)
+        window.addEventListener('berry-transcription-providers-refresh', onRefresh)
         return () => {
             cancelled = true
-            window.removeEventListener('hapi-transcription-providers-refresh', onRefresh)
+            window.removeEventListener('berry-transcription-providers-refresh', onRefresh)
         }
     }, [api])
 
     const refreshProviders = useCallback(() => {
-        window.dispatchEvent(new Event('hapi-transcription-providers-refresh'))
+        window.dispatchEvent(new Event('berry-transcription-providers-refresh'))
     }, [])
 
     useEffect(() => {

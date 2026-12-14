@@ -5,7 +5,7 @@ import {
     type ApplyAgentModelConfigRequest,
     type ApplyAgentModelConfigResponse,
     type HubAgentModelConfig,
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Machine } from './machineCache'
 import {
     AgentModelConfigCoordinator,
@@ -38,8 +38,8 @@ function makeMachine(
             platform: 'darwin',
             happyCliVersion: '0.36.7',
             homeDir: '/Users/test',
-            happyHomeDir: '/Users/test/.hapi',
-            happyLibDir: '/Users/test/.hapi/lib',
+            happyHomeDir: '/Users/test/.berry-bot',
+            happyLibDir: '/Users/test/.berry-bot/lib',
             ...(opts?.displayName ? { displayName: opts.displayName } : {}),
             capabilities: capable ? [MACHINE_CAPABILITIES.AgentModelConfig] : [],
         },
@@ -343,7 +343,7 @@ describe('AgentModelConfigCoordinator', () => {
                         claude: { flavor: 'claude', state: 'synced', changedKeys: ['ANTHROPIC_BASE_URL'], files: [] },
                         dsh: dshSupported
                             ? { flavor: 'dsh', state: 'synced', changedKeys: ['acp.model'], files: [] }
-                            : { flavor: 'dsh', state: 'unsupported', changedKeys: [], files: [], note: 'HAPI_DSH_ACP_COMMAND names a custom DSH server' },
+                            : { flavor: 'dsh', state: 'unsupported', changedKeys: [], files: [], note: 'BERRY_DSH_ACP_COMMAND names a custom DSH server' },
                     },
                 }
             },
@@ -363,7 +363,7 @@ describe('AgentModelConfigCoordinator', () => {
         expect(machine.state).toBe('unsupported')
         expect(machine.capable).toBe(true)
         expect(machine.lastError).toBeNull()
-        expect(machine.flavors.dsh).toMatchObject({ state: 'unsupported', note: 'HAPI_DSH_ACP_COMMAND names a custom DSH server' })
+        expect(machine.flavors.dsh).toMatchObject({ state: 'unsupported', note: 'BERRY_DSH_ACP_COMMAND names a custom DSH server' })
         expect(machine.flavors.claude).toMatchObject({ state: 'synced' })
         // Nothing to retry: an unsupported flavor is not a failure.
         expect(calls).toBe(1)

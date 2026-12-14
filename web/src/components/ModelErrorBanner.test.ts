@@ -114,6 +114,6 @@ describe('model error chat event labels', () => {
             kind: 'transport_closed',
             auto: false,
             eventId: 'evt-1'
-        } as never).text).toMatch(/HAPI bridged after/)
+        } as never).text).toMatch(/Berry Bot bridged after/)
     })
 })

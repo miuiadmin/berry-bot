@@ -1576,14 +1576,14 @@ describe('AgyHeadlessDriver', () => {
 });
 
 describe('buildAgySpawnEnv peer-tools pinning (#2056)', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS;
     const originalSshClient = process.env.SSH_CLIENT;
 
     afterEach(() => {
         if (original === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS;
+            delete process.env.BERRY_DISABLE_PEER_TOOLS;
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = original;
+            process.env.BERRY_DISABLE_PEER_TOOLS = original;
         }
         if (originalSshClient === undefined) {
             delete process.env.SSH_CLIENT;
@@ -1594,23 +1594,23 @@ describe('buildAgySpawnEnv peer-tools pinning (#2056)', () => {
     });
 
     it('pins the session snapshot and keeps the agy hardening vars', () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
         process.env.SSH_CLIENT = '1.2.3.4 55555 22';
         const env = buildAgySpawnEnv(true);
-        expect(env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        expect(env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
         expect(env.GEMINI_FORCE_FILE_STORAGE).toBe('true');
         expect(env.SSH_CLIENT).toBeUndefined();
     });
 
     it('pins an explicit enabled snapshot', () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
-        expect(buildAgySpawnEnv(false).HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
+        expect(buildAgySpawnEnv(false).BERRY_DISABLE_PEER_TOOLS).toBe('0');
     });
 
     it('keeps a machine-level deploy override authoritative and does not mutate process.env', () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1';
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1';
         const env = buildAgySpawnEnv(false);
-        expect(env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        expect(env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
         expect(process.env.GEMINI_FORCE_FILE_STORAGE).toBeUndefined();
     });
 });

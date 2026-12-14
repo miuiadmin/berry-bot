@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
     DEFAULT_USAGE_QUERY_TEMPLATES,
     type UsageQueryTemplate
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import type { ResolvedUsageCredentials } from './credentials'
 import { UsageQueryService } from './service'
 import type { UsageQueryFetch } from './execute'
@@ -38,7 +38,7 @@ describe('UsageQueryService', () => {
     })
 
     it('persists settings and caches successful queries for five minutes', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let now = 1_780_000_000_000
         let calls = 0
         const fetchImpl: UsageQueryFetch = async () => {
@@ -69,7 +69,7 @@ describe('UsageQueryService', () => {
     })
 
     it('does not reuse cached data after credential rotation', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let now = 1_780_000_000_000
         let activeCredentials = credentials
         let calls = 0
@@ -97,7 +97,7 @@ describe('UsageQueryService', () => {
     })
 
     it('retries a forced failure after cooldown even when the prior success is fresh', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let now = 1_780_000_000_000
         let calls = 0
         const service = new UsageQueryService({
@@ -130,7 +130,7 @@ describe('UsageQueryService', () => {
     })
 
     it('keeps stale windows after an error and suppresses automatic retries for 30 seconds', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let now = 1_780_000_000_000
         let calls = 0
         const fetchImpl: UsageQueryFetch = async () => {
@@ -164,7 +164,7 @@ describe('UsageQueryService', () => {
     })
 
     it('does not reuse stale data after switching templates', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let now = 1_780_000_000_000
         let calls = 0
         let fail = false
@@ -195,7 +195,7 @@ describe('UsageQueryService', () => {
     })
 
     it('does not reuse an in-flight request after switching templates', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let calls = 0
         let releaseFirst!: () => void
         let firstStarted!: () => void
@@ -234,7 +234,7 @@ describe('UsageQueryService', () => {
     })
 
     it('does not join an in-flight request after credential rotation', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         let activeCredentials = credentials
         let calls = 0
         let releaseFirst!: () => void
@@ -273,7 +273,7 @@ describe('UsageQueryService', () => {
     })
 
     it('redacts credentials from provider error messages', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         const service = new UsageQueryService({
             settingsFile: join(root, 'usage-query.json'),
             fetchImpl: async () => { throw new Error(`request failed for ${credentials.apiKey}`) },
@@ -286,7 +286,7 @@ describe('UsageQueryService', () => {
     })
 
     it('redacts literal credentials from templates returned to Web', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         const service = new UsageQueryService({
             settingsFile: join(root, 'usage-query.json'),
             resolveCredentials: async () => credentials
@@ -307,7 +307,7 @@ describe('UsageQueryService', () => {
     })
 
     it('preserves the separator when redacting slash-terminated base URLs', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         const slashCredentials = { ...credentials, baseUrl: 'https://provider.example/' }
         const service = new UsageQueryService({
             settingsFile: join(root, 'usage-query.json'),
@@ -325,7 +325,7 @@ describe('UsageQueryService', () => {
     })
 
     it('serializes concurrent Claude and Codex settings writes', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         const service = new UsageQueryService({
             settingsFile: join(root, 'usage-query.json'),
             resolveCredentials: async () => credentials
@@ -340,7 +340,7 @@ describe('UsageQueryService', () => {
     })
 
     it('migrates a v1 settings file without dropping Claude and Codex entries', async () => {
-        root = await mkdtemp(join(tmpdir(), 'hapi-usage-service-'))
+        root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-service-'))
         const template = DEFAULT_USAGE_QUERY_TEMPLATES[0]
         await writeFile(join(root, 'usage-query.json'), JSON.stringify({
             claude: { enabled: true, templateId: template.id, template },

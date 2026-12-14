@@ -47,7 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.SqliteStorageUsageResponse
 import kotlin.math.max
@@ -194,7 +194,7 @@ internal fun StorageUsageCard(usage: SqliteStorageUsageResponse, modifier: Modif
                 Text(
                     text = stringResource(R.string.settings_storage_chart_empty),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
                 StorageTotal(stringResource(R.string.settings_storage_total), totalLabel, Modifier.padding(top = 12.dp))
                 StoragePath(usage.path, Modifier.padding(top = 12.dp))
@@ -267,7 +267,7 @@ private val TabularNumbers = TextStyle(fontFeatureSettings = "tnum")
 @Composable
 private fun StorageLegendRow(slice: StorageMath.Slice, active: Boolean, onSelect: () -> Unit) {
     val tokens = MaterialTheme.berryTokens
-    val color = if (active) tokens.fg else MaterialTheme.hapi.hint
+    val color = if (active) tokens.fg else MaterialTheme.berry.hint
     val text = MaterialTheme.typography.bodyMedium
     // The row's state, in the page's words (the web's `aria-selected`): a reader
     // hears whether this is the slice the donut's middle describes.
@@ -329,12 +329,12 @@ private fun StoragePath(path: String, modifier: Modifier = Modifier) {
         Text(
             text = stringResource(R.string.settings_storage_path),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         Text(
             text = path,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = BerryTypography.monoFamily),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp),
@@ -444,7 +444,7 @@ private fun StoragePie(
             Text(
                 text = centerLabel,
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
             Text(
                 text = UsageMath.formatBytes(active.bytes),
@@ -455,7 +455,7 @@ private fun StoragePie(
             Text(
                 text = StorageMath.formatPercent(active.percent),
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumbers),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
     }

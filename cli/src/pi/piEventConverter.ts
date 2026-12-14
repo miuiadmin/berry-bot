@@ -67,7 +67,7 @@ export function splitPiToolResult(result: unknown): { text: string; images: unkn
     return { text: text.join('\n'), images };
 }
 
-/** Converts validated Pi lifecycle events to HAPI chat messages. */
+/** Converts validated Pi lifecycle events to Berry Bot chat messages. */
 export function convertPiEvent(event: PiAgentEvent): AgentMessage[] {
     switch (event.type) {
         case 'tool_execution_start': {

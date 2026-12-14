@@ -194,7 +194,7 @@ describe('agentQuotas parsers and probes', () => {
             type: 'control_response',
             response: {
                 subtype: 'success',
-                request_id: 'hapi-claude-quota-init',
+                request_id: 'berry-bot-claude-quota-init',
                 response: {
                     account: {
                         email: 'dev@example.com',
@@ -213,7 +213,7 @@ describe('agentQuotas parsers and probes', () => {
             type: 'control_response',
             response: {
                 subtype: 'success',
-                request_id: 'hapi-claude-quota-status',
+                request_id: 'berry-bot-claude-quota-status',
                 response: {
                     sections: [
                         {
@@ -250,7 +250,7 @@ describe('agentQuotas parsers and probes', () => {
             type: 'control_response',
             response: {
                 subtype: 'success',
-                request_id: 'hapi-claude-quota-usage',
+                request_id: 'berry-bot-claude-quota-usage',
                 response: { subscription_type: 'pro', rate_limits_available: true, rate_limits: rateLimits }
             }
         }), target)
@@ -261,7 +261,7 @@ describe('agentQuotas parsers and probes', () => {
             type: 'control_response',
             response: {
                 subtype: 'error',
-                request_id: 'hapi-claude-quota-usage',
+                request_id: 'berry-bot-claude-quota-usage',
                 error: 'Unsupported control request subtype: get_usage'
             }
         }), target)
@@ -300,9 +300,9 @@ describe('agentQuotas parsers and probes', () => {
     })
 
     it('prefers get_usage windows over live rate_limit_event observations and keeps the rest', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-usage-probe-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-usage-probe-'))
         try {
-            const env = { HAPI_HOME: hapiHome }
+            const env = { BERRY_HOME: berryHome }
             const resetSec = Math.floor(Date.now() / 1000) + 3600
             recordClaudeRateLimitEvent({
                 status: 'allowed_warning',
@@ -339,7 +339,7 @@ describe('agentQuotas parsers and probes', () => {
                 ['claude-seven_day_opus', 50]
             ])
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 
@@ -442,7 +442,7 @@ describe('agentQuotas parsers and probes', () => {
     })
 
     it('never runs print mode when agy is signed out', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-agy-probe-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-agy-probe-'))
         const log = join(dir, 'print-mode.log')
         try {
             const fakeAgy = join(dir, 'agy')
@@ -459,7 +459,7 @@ exit 0
             const result = await probeAgyQuota({
                 PATH: `${dir}:/usr/bin:/bin`,
                 HOME: dir,
-                HAPI_HOME: dir
+                BERRY_HOME: dir
             })
 
             expect(result.status).toBe('unauthenticated')
@@ -470,7 +470,7 @@ exit 0
     })
 
     it('probes usage and credits only after agy reports a signed-in account', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-agy-probe-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-agy-probe-'))
         const log = join(dir, 'print-mode.log')
         const usageJson = JSON.stringify({
             command: {
@@ -505,7 +505,7 @@ exit 0
             const result = await probeAgyQuota({
                 PATH: `${dir}:/usr/bin:/bin`,
                 HOME: dir,
-                HAPI_HOME: dir
+                BERRY_HOME: dir
             })
 
             expect(result.status).toBe('ok')
@@ -518,14 +518,14 @@ exit 0
     })
 
     it('shares live quota observations across process boundaries, isolates session credentials, and binds to the producing session account across switches', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-live-quotas-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-live-quotas-'))
         try {
-            const runnerEnv = { HOME: hapiHome, HAPI_HOME: hapiHome }
+            const runnerEnv = { HOME: berryHome, BERRY_HOME: berryHome }
             const resetSec = Math.floor(Date.now() / 1000) + 3600
 
-            // Write HOME/.claude.json for userA while HAPI_HOME is also configured
+            // Write HOME/.claude.json for userA while BERRY_HOME is also configured
             writeFileSync(
-                join(hapiHome, '.claude.json'),
+                join(berryHome, '.claude.json'),
                 JSON.stringify({ oauthAccount: { emailAddress: 'userA@example.com' } }),
                 'utf8'
             )
@@ -551,8 +551,8 @@ exit 0
                 cwd: process.cwd(),
                 env: {
                     PATH: process.env.PATH,
-                    HOME: hapiHome,
-                    HAPI_HOME: hapiHome
+                    HOME: berryHome,
+                    BERRY_HOME: berryHome
                 },
                 encoding: 'utf8'
             })
@@ -572,8 +572,8 @@ exit 0
                 cwd: process.cwd(),
                 env: {
                     PATH: process.env.PATH,
-                    HOME: hapiHome,
-                    HAPI_HOME: hapiHome,
+                    HOME: berryHome,
+                    BERRY_HOME: berryHome,
                     CLAUDE_CODE_OAUTH_TOKEN: 'session-specific-oauth-token-b'
                 },
                 encoding: 'utf8'
@@ -653,8 +653,8 @@ exit 0
                 cwd: process.cwd(),
                 env: {
                     PATH: process.env.PATH,
-                    HOME: hapiHome,
-                    HAPI_HOME: hapiHome
+                    HOME: berryHome,
+                    BERRY_HOME: berryHome
                 },
                 encoding: 'utf8'
             })
@@ -678,14 +678,14 @@ exit 0
             expect(afterLateEventA.buckets).toHaveLength(1)
             expect(afterLateEventA.buckets[0]?.usedPercent).toBe(75)
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 
     it('preserves concurrent live quota writes across simultaneous OS processes', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-concurrent-quotas-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-concurrent-quotas-'))
         try {
-            const env = { HAPI_HOME: hapiHome }
+            const env = { BERRY_HOME: berryHome }
             const resetSec = Math.floor(Date.now() / 1000) + 3600
 
             const runChildProcess = (script: string): Promise<void> =>
@@ -694,8 +694,8 @@ exit 0
                         cwd: process.cwd(),
                         env: {
                             PATH: process.env.PATH,
-                            HOME: hapiHome,
-                            HAPI_HOME: hapiHome
+                            HOME: berryHome,
+                            BERRY_HOME: berryHome
                         },
                         stdio: 'ignore'
                     })
@@ -751,14 +751,14 @@ exit 0
                 { id: 'claude-seven_day', usedPercent: 50 }
             ])
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 
     it('marks Claude window as exhausted when a rejected rate_limit_event omits utilization after a warning', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-rejected-quota-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-rejected-quota-'))
         try {
-            const env = { HAPI_HOME: hapiHome }
+            const env = { BERRY_HOME: berryHome }
             const resetSec = Math.floor(Date.now() / 1000) + 3600
 
             recordClaudeRateLimitEvent({
@@ -797,14 +797,14 @@ exit 0
                 }
             ])
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 
     it('bounds a stalled Codex initialization within probeTimeoutMs while preserving other provider results', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-stalled-codex-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-stalled-codex-'))
         try {
-            const env = { HAPI_HOME: hapiHome }
+            const env = { BERRY_HOME: berryHome }
             vi.spyOn(agentAvailability, 'getAgentAvailability').mockImplementation((agent) => ({
                 agent,
                 available: agent === 'codex' || agent === 'claude'
@@ -839,12 +839,12 @@ exit 0
             expect(claude?.status).toBe('ok')
             expect(claude?.accountLabel).toBe('userA@example.com')
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 
     it('preserves credential isolation across two distinct OAuth tokens when initialize returns only tokenSource through getAccountIdentity and updateAccountIdentity', async () => {
-        const hapiHome = mkdtempSync(join(tmpdir(), 'hapi-token-source-isolation-'))
+        const berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-token-source-isolation-'))
         try {
             const resetSec = Math.floor(Date.now() / 1000) + 3600
 
@@ -884,8 +884,8 @@ exit 0
                     cwd: process.cwd(),
                     env: {
                         PATH: process.env.PATH,
-                        HOME: hapiHome,
-                        HAPI_HOME: hapiHome,
+                        HOME: berryHome,
+                        BERRY_HOME: berryHome,
                         CLAUDE_CODE_OAUTH_TOKEN: token
                     },
                     encoding: 'utf8'
@@ -912,29 +912,29 @@ exit 0
             }))
 
             const alphaQuota = await probeClaudeQuota({
-                HOME: hapiHome,
-                HAPI_HOME: hapiHome,
+                HOME: berryHome,
+                BERRY_HOME: berryHome,
                 CLAUDE_CODE_OAUTH_TOKEN: 'oauth-token-alpha'
             })
             expect(alphaQuota.buckets).toHaveLength(1)
             expect(alphaQuota.buckets[0]?.usedPercent).toBe(30)
 
             const betaQuota = await probeClaudeQuota({
-                HOME: hapiHome,
-                HAPI_HOME: hapiHome,
+                HOME: berryHome,
+                BERRY_HOME: berryHome,
                 CLAUDE_CODE_OAUTH_TOKEN: 'oauth-token-beta'
             })
             expect(betaQuota.buckets).toHaveLength(1)
             expect(betaQuota.buckets[0]?.usedPercent).toBe(85)
 
             const gammaQuota = await probeClaudeQuota({
-                HOME: hapiHome,
-                HAPI_HOME: hapiHome,
+                HOME: berryHome,
+                BERRY_HOME: berryHome,
                 CLAUDE_CODE_OAUTH_TOKEN: 'oauth-token-gamma'
             })
             expect(gammaQuota.buckets).toEqual([])
         } finally {
-            rmSync(hapiHome, { recursive: true, force: true })
+            rmSync(berryHome, { recursive: true, force: true })
         }
     })
 

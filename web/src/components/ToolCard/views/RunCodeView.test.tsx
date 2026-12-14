@@ -57,7 +57,7 @@ describe('parseRunCodeResult', () => {
 })
 
 describe('RunCodeView in ToolCard', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it('renders the program collapsed while the code runs', () => {
         const { view } = renderRunCode(runCodeBlock())

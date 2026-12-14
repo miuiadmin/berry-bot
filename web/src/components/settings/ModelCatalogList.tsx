@@ -4,7 +4,7 @@ import type {
     ModelCatalogMachineStatus,
     ModelCatalogModel,
     ModelCatalogSourceView,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { useTranslation } from '@/lib/use-translation'
 import { catalogChangeErrorMessage, formatChipUnavailableReason } from '@/lib/modelCatalogLabels'
 import { ChevronRightIcon } from './SettingsPrimitives'
@@ -47,7 +47,7 @@ function agentsOf(model: ModelCatalogModel, agentFilter?: ModelCatalogAgent): re
 /**
  * What a machine can do with a model, in a few words. Green when some agent
  * reaches it, red when none does (saying why), grey when there is nothing to
- * say yet: the machine is away, was never asked, runs an old hapi, or keeps
+ * say yet: the machine is away, was never asked, runs an old Berry Bot, or keeps
  * its own setup for this agent.
  */
 function chipForMachine(

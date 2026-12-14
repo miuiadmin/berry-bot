@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import type { ApiClient } from '@/api/client'
-import type { ReopenSessionResponse } from '@hapi/protocol/apiTypes'
+import type { ReopenSessionResponse } from '@berry/protocol/apiTypes'
 import { SessionChat } from './SessionChat'
 import { SessionActionErrorDialog } from './SessionActionErrorDialog'
 import { I18nProvider } from '@/lib/i18n-context'
@@ -112,7 +112,11 @@ function setup(reopenSession: (sessionId: string) => Promise<ReopenSessionRespon
 const banner = () => screen.queryByTestId('session-restoring-banner')
 /** The failure dialog by its title (a first-use callout also has role=dialog). */
 const failureDialog = () => screen.queryByRole('dialog', { name: 'Could not reopen session' })
-const statusText = () => screen.queryByText(/^\s*(offline|restoring|online)\s*$/)?.textContent?.trim() ?? null
+/**
+ * The connection light moved above the session title (`SessionPresenceIndicator`), which this harness does not render;
+ * what is left in the conversation is the transient "restoring" line, so that is what this helper reads.
+ */
+const statusText = () => screen.queryByTestId('composer-activity')?.textContent?.trim() ?? null
 
 async function reopenFromHeader() {
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
@@ -131,7 +135,7 @@ describe('restoring a session from the conversation view', () => {
         const { api, client } = setup(() => reopen.promise)
         expect(await screen.findByText(NOTICE)).toBeInTheDocument()
         expect(banner()).toBeNull()
-        expect(statusText()).toBe('offline')
+        expect(statusText()).toBeNull()
 
         await reopenFromHeader()
         await waitFor(() => expect(api.reopenSession).toHaveBeenCalledWith('ses-a'))
@@ -157,14 +161,15 @@ describe('restoring a session from the conversation view', () => {
         await act(async () => reopen.resolve({ ok: true, sessionId: 'ses-a', resumed: true }))
         await waitFor(() => expect(banner()).toBeNull())
         await waitFor(() => expect(client.getQueryData<{ session: Session }>(queryKeys.session('ses-a'))?.session.active).toBe(true))
-        await waitFor(() => expect(statusText()).toBe('online'))
+        await waitFor(() => expect(client.getQueryData<{ session: Session }>(queryKeys.session('ses-a'))?.session.active).toBe(true))
+        expect(statusText()).toBeNull()
         expect(screen.queryByText(NOTICE)).toBeNull()
         expect(failureDialog()).toBeNull()
     })
 
     it('brings the notice back with the dialog and the offline status when the reopen fails', async () => {
         const reopen = pendingReopen()
-        const { api } = setup(() => reopen.promise)
+        const { api, client } = setup(() => reopen.promise)
         expect(await screen.findByText(NOTICE)).toBeInTheDocument()
 
         await reopenFromHeader()
@@ -177,7 +182,7 @@ describe('restoring a session from the conversation view', () => {
         expect(within(dialog).getByText('Machine is offline')).toBeInTheDocument()
         expect(banner()).toBeNull()
         expect(screen.getByText(NOTICE)).toBeInTheDocument()
-        await waitFor(() => expect(statusText()).toBe('offline'))
+        await waitFor(() => expect(client.getQueryData<{ session: Session }>(queryKeys.session('ses-a'))?.session.active).toBe(false))
     })
 
     it('keeps Reopen off the header menu while the restore is in flight', async () => {

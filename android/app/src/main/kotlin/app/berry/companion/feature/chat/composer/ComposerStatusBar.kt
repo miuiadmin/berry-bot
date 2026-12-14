@@ -65,7 +65,7 @@ import app.berry.companion.feature.chat.ContextUsageDetails
 import app.berry.companion.feature.chat.ContextUsageIndicator
 import app.berry.companion.feature.chat.ContextUsageWarning
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.CodexCollaborationMode
 import app.berry.protocol.catalog.CopilotAgentMode
@@ -395,7 +395,7 @@ internal fun ComposerStatusBar(
     onPermissionClick: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val word = statusWord(connected, status)
     val wordColor = StatusColors.of(word, tokens.badgeWarningText)
     val contextDetails = stringResource(R.string.chat_context_details)
@@ -659,7 +659,7 @@ internal fun PendingRequestsPopoverBody(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val shape = RoundedCornerShape(24.dp)
     val subtleRim = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
     Column(
@@ -856,7 +856,7 @@ private fun SettingsText(text: String, color: Color, modifier: Modifier = Modifi
 @Composable
 private fun InputTranslationChip(state: ComposerInputTranslation, modifier: Modifier = Modifier) {
     val link = MaterialTheme.berryTokens.link
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val title = stringResource(
         when {
             state.enabled && state.fromDefault -> R.string.composer_translate_on_default_title

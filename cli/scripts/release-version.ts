@@ -30,21 +30,15 @@ export function updateReleaseVersions(repoRoot: string, version: string, dryRun 
             'shared/src/buildInfo.ts',
             /(export const APP_VERSION = ['"])[^'"\r\n]+(['"])/
         ),
-        // Includes Debug/Release for both Hapi and HapiNotificationService.
+        // Includes Debug/Release for both Berry Bot and BerryNotificationService.
         updateVersionFile(
-            'ios/Hapi.xcodeproj/project.pbxproj',
+            'ios/Berry.xcodeproj/project.pbxproj',
             /^([ \t]*MARKETING_VERSION\s*=\s*)[^;\r\n]+(;)/gm
         ),
-        // Two shapes exist and both must match: `versionName = providers.gradleProperty("hapiVersionName")
-        // .orElse("<ver>")`, and the berry reflow
-        // `versionName = providers.gradleProperty("berryVersionName")
-        //      .orElse(providers.gradleProperty("hapiVersionName").orElse("<ver>"))`.
-        // The nesting is enumerated rather than wildcarded on purpose: a `[\s\S]*?` bridge happily walked past
-        // the assignment into unrelated `.orElse("…")` literals, which is worse than not matching at all
-        // (2026-12-12, the berry line broke this and the failure surfaced as a red cli test).
+        // Anchor the fallback to this property so unrelated defaults are never changed.
         updateVersionFile(
             'android/app/build.gradle.kts',
-            /(versionName\s*=\s*providers\.gradleProperty\(\s*"berryVersionName"\s*\)[\s\S]{0,200}?\.orElse\(\s*providers\.gradleProperty\(\s*"hapiVersionName"\s*\)\.orElse\(\s*"|versionName\s*=\s*providers\.gradleProperty\(\s*"hapiVersionName"\s*\)\.orElse\(\s*")[^"]+(")/
+            /(versionName\s*=\s*providers\.gradleProperty\(\s*"berryVersionName"\s*\)\s*\.orElse\(\s*")[^"]+(")/
         ),
     ];
 

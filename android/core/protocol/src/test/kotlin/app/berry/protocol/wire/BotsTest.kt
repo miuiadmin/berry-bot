@@ -23,7 +23,7 @@ class BotsTest {
         id = id,
         name = name,
         machineId = "m1",
-        homeDir = "~/.hapi/bots/ops",
+        homeDir = "~/.berry-bot/bots/ops",
         agent = "claude",
         homeChatSessionId = homeChatSessionId,
         state = state,
@@ -56,7 +56,7 @@ class BotsTest {
     @Test
     fun `botHomeSlug and buildCreateBotRequest validate and construct payloads`() {
         assertEquals("release-manager", botHomeSlug("  Release Manager!  "))
-        assertEquals("~/.hapi/bots/release-manager", previewBotHomeDir("Release Manager"))
+        assertEquals("~/.berry-bot/bots/release-manager", previewBotHomeDir("Release Manager"))
         assertNull(previewBotHomeDir("!!!"))
 
         val errEmpty = assertIs<BuildCreateBotResult.Err>(buildCreateBotRequest(CreateBotDraft(name = "  ", machineId = "m1")))
@@ -102,7 +102,7 @@ class BotsTest {
 
         val list = BerryJson.decodeFromString(
             BotListResponse.serializer(),
-            """{"bots":[{"id":"b1","name":"Ops","machineId":"m1","homeDir":"~/.hapi/bots/ops","agent":"claude","state":"active","machineOnline":true,"counts":{"needsYou":2,"working":1,"workers":1}}]}""",
+            """{"bots":[{"id":"b1","name":"Ops","machineId":"m1","homeDir":"~/.berry-bot/bots/ops","agent":"claude","state":"active","machineOnline":true,"counts":{"needsYou":2,"working":1,"workers":1}}]}""",
         )
         assertEquals(1, list.bots.size)
         assertEquals(2, list.bots.single().counts.needsYou)

@@ -16,9 +16,9 @@ afterEach(() => {
 
 describe('schema migration v39 to v40', () => {
     it('adds the session_tasks table and its indexes to a v39 database', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v39-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v39-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

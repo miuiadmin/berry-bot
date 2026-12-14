@@ -10,13 +10,12 @@ Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的�
 
 | 组件 | 版本真相源 | 说明 |
 |---|---|---|
-| Shared (`@hapi/protocol`) | `shared/src/buildInfo.ts` (`APP_VERSION`) | 单一代码真相源，Web 构建期自动注入为 `__APP_VERSION__` |
-| Hub | `HAPI_BUILD_TAG` / `hub/package.json` | `/health` 返回 `version` 字段；部署脚本写入 `v0.1.0` |
-| Runner / CLI | `cli/package.json` | `hapi --version` 输出 `hapi version: 0.1.0 (api v1)` |
+| Shared (`@berry/protocol`) | `shared/src/buildInfo.ts` (`APP_VERSION`) | 单一代码真相源，Web 构建期自动注入为 `__APP_VERSION__` |
+| Hub (`berry-hub`) | `BERRY_BUILD_TAG` / `hub/package.json` | `/health` 返回 `version` 字段；部署脚本写入 `v0.1.0` |
+| Runner / CLI | `cli/package.json` | `berry-bot --version` 输出 `berry-bot version: 0.1.0 (api v1)` |
 | Web UI | `shared/src/buildInfo.ts` (`__APP_VERSION__`) | 与 Hub 打包为单二进制内嵌静态资源 |
 | Berry Bot Android 客户端 | `android/gradle.properties` & CI `-PberryVersionName` | `versionName = 0.1.0`；`versionCode` 采用构建 Unix 时间戳（单调递增，保障覆盖升级） |
-| Android Web Shell | `android-web/app/build.gradle.kts` | `versionName = 0.1.0` |
-| iOS | `ios/Hapi.xcodeproj/project.pbxproj` | `MARKETING_VERSION = 0.1.0` |
+| iOS | `ios/Berry.xcodeproj/project.pbxproj` | `MARKETING_VERSION = 0.1.0` |
 
 ### 版本号语义（SemVer）
 - `MAJOR.MINOR.PATCH`（如 `0.1.0` → `0.2.0` → `1.0.0`）
@@ -26,6 +25,8 @@ Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的�
 
 ## 2. API 版本（API Version）
 
+**统一发版不要求同时安装。** 按[架构宪法](ARCHITECTURE_CONSTITUTION.md) C5–C6 与 [RFC 002](ARCHITECTURE_RFC_002.md)，分别核验客户端、Core、Berry Agent 运行构建和存量会话能力。桌面与后台即使同包交付，也不得由窗口版本推断后台版本。按共同能力开放操作，缺可靠写入保障时保留未决项，禁止换接口盲发。
+
 **API 版本（`API_VERSION`）** 是独立于应用发布版本的**兼容契约编号**，目前为 **`v1`**（整数 `1`）：
 
 - **定义位置**：
@@ -34,7 +35,7 @@ Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的�
 - **对外暴露**：
   - `GET /health` 返回 `{ "status": "ok", "apiVersion": 1, "protocolVersion": 1, "version": "v0.1.0", "capabilities": { ... } }`
   - HTTP 响应头：`X-Berry-Api-Version: 1`
-  - CLI：`hapi --version` 同时打印应用版本与 `(api v1)`
+  - CLI：`berry-bot --version` 同时打印应用版本与 `(api v1)`
   - Web 与 Android「设置 → 关于」均独立展示「应用版本 / Hub 构建 / API 版本」
 - **升级规则**：
   - **新增可选字段、新路由、新 capability 标志**：保持 `API_VERSION` 不变（向后兼容，旧客户端自动忽略未知字段）。

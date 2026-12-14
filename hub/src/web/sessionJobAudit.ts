@@ -1,4 +1,4 @@
-import { isAttachedJobStale } from '@hapi/protocol'
+import { isAttachedJobStale } from '@berry/protocol'
 
 /**
  * Who removed a `session_jobs` row, which row it was, and whether its supervisor

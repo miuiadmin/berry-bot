@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getSessionStopPreparationMethod, RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { getSessionStopPreparationMethod, RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { registerKillSessionHandler } from './registerKillSessionHandler'
 import { monotonicTimeMs } from '@/utils/time'
 
@@ -43,7 +43,7 @@ describe('registerKillSessionHandler (tiann/hapi#914)', () => {
 
         const result = await handler?.() as { success: boolean; message: string; pid: number; processStartMarker?: string }
         expect(result.success).toBe(true)
-        expect(result.message).toBe('Killing hapi CLI process')
+        expect(result.message).toBe('Killing berry-bot CLI process')
         expect(result.pid).toBe(process.pid)
         expect(typeof result.processStartMarker === 'string' || result.processStartMarker === undefined).toBe(true)
 

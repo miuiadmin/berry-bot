@@ -291,7 +291,7 @@ object SessionRestartCodes {
     /** 403 of every maintenance route: restarting everything is the hub owner's call. */
     const val NAMESPACE_FORBIDDEN: String = "namespace_forbidden"
 
-    /** 503 while `HAPI_SESSION_RESTART=off`. */
+    /** 503 while `BERRY_SESSION_RESTART=off`. */
     const val RESTART_DISABLED: String = "restart_disabled"
 
     /**

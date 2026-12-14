@@ -1,8 +1,8 @@
 import chalk from 'chalk'
 import { z } from 'zod'
-import { PROTOCOL_VERSION } from '@hapi/protocol'
+import { PROTOCOL_VERSION } from '@berry/protocol'
 import type { StartOptions } from '@/claude/runClaude'
-import { Flavors } from '@hapi/protocol/modes'
+import { Flavors } from '@berry/protocol/modes'
 import { configuration } from '@/configuration'
 import { isRunnerRunningCurrentlyInstalledHappyVersion } from '@/runner/controlClient'
 import { authAndSetupMachineIfNeeded } from '@/ui/auth'
@@ -12,18 +12,18 @@ import { spawnHappyCLI } from '@/utils/spawnHappyCLI'
 import { maybeAutoStartServer } from '@/utils/autoStartServer'
 import { extractErrorInfo } from '@/utils/errorUtils'
 import type { CommandDefinition } from './types'
-import type { PermissionModeOf } from '@hapi/protocol/types'
+import type { PermissionModeOf } from '@berry/protocol/types'
 import { getInvokedCwd } from '@/utils/invokedCwd'
 import { parseClaudeResumeArgs, resolveClaudeResume } from '@/claude/resumeIdentity'
 import { claudeCheckSession } from '@/claude/utils/claudeCheckSession'
 
 /**
- * Terminal `hapi claude --resume/--continue`: when HAPI already owns the
- * conversation, reopen that HAPI session (same id) instead of creating a new
- * one. Must run before runClaude because HAPI_SESSION_ID is fixed at bootstrap.
+ * Terminal `berry-bot claude --resume/--continue`: when Berry Bot already owns the
+ * conversation, reopen that Berry Bot session (same id) instead of creating a new
+ * one. Must run before runClaude because BERRY_SESSION_ID is fixed at bootstrap.
  */
 async function applyClaudeResumeIdentity(options: StartOptions, machineId: string, commandArgs: readonly string[]): Promise<void> {
-    // Runner/web spawns already carry the HAPI id they reopen or reserved.
+    // Runner/web spawns already carry the Berry Bot id they reopen or reserved.
     if (options.existingSessionId || options.reservedSessionId || options.startedBy === 'runner') return
 
     const parsed = parseClaudeResumeArgs(options.claudeArgs ?? [])
@@ -46,25 +46,25 @@ async function applyClaudeResumeIdentity(options: StartOptions, machineId: strin
     // What keeps it from being resumed here at all is said first; the model it is on, next.
     assertSessionResumableHere(target, machineId)
     if (target.flavor !== 'claude') {
-        throw new Error(`HAPI session ${target.sessionId} is a ${target.flavor} session; use hapi resume ${target.sessionId}`)
+        throw new Error(`Berry Bot session ${target.sessionId} is a ${target.flavor} session; use berry-bot resume ${target.sessionId}`)
     }
     // An explicit resume must never degrade into a fresh conversation under
-    // the existing HAPI id: the local launcher drops a resume id whose
+    // the existing Berry Bot id: the local launcher drops a resume id whose
     // transcript is gone. Check before any handoff or archive change.
     if (!claudeCheckSession(target.agentSessionId, target.directory)) {
         throw new Error(
-            `Claude conversation ${target.agentSessionId} of HAPI session ${target.sessionId} `
+            `Claude conversation ${target.agentSessionId} of Berry Bot session ${target.sessionId} `
             + `has no transcript in ${target.directory}; nothing to resume`
         )
     }
     // A session on a model of the hub's catalog cannot be started from a terminal the way the catalog
     // means it: said before anything is handed over or prepared, and gone on with only once confirmed —
-    // the same notice and the same confirmation as `hapi resume`. The flags that say not to ask are
+    // the same notice and the same confirmation as `berry-bot resume`. The flags that say not to ask are
     // this command's own (`--yolo` and its alias, consumed above), so they are looked for where they
     // were given rather than in what is left for Claude Code.
     const resumed = await checkCatalogModelBeforeLocalResume(target, parsed.remainingArgs, {
         dontAsk: dontAskFlagGiven(commandArgs),
-        wayOn: `hapi claude --resume ${target.agentSessionId} --yolo`,
+        wayOn: `berry-bot claude --resume ${target.agentSessionId} --yolo`,
     })
     if (!resumed) {
         // Not this session, and not a fresh conversation in its place either.
@@ -73,7 +73,7 @@ async function applyClaudeResumeIdentity(options: StartOptions, machineId: strin
     await prepareLocalResume(api, target, machineId)
 
     if (notice) console.log(chalk.gray(notice))
-    console.log(chalk.gray(`Reopening HAPI session ${target.sessionId}`))
+    console.log(chalk.gray(`Reopening Berry Bot session ${target.sessionId}`))
 
     options.existingSessionId = target.sessionId
     options.resumeSessionId = target.agentSessionId
@@ -143,7 +143,7 @@ export const claudeCommand: CommandDefinition = {
             if (arg === '--') {
                 unknownArgs.push(...args.slice(i))
                 break
-            } else if (arg === '--hapi-starting-mode') {
+            } else if (arg === '--berry-starting-mode') {
                 options.startingMode = z.enum(['local', 'remote']).parse(args[++i])
             } else if (arg === '--permission-mode') {
                 const mode = args[++i]
@@ -179,13 +179,13 @@ export const claudeCommand: CommandDefinition = {
                 unknownArgs.push('--effort', effort)
             } else if (arg === '--started-by') {
                 options.startedBy = args[++i] as 'runner' | 'terminal'
-            } else if (arg === '--hapi-session-id') {
+            } else if (arg === '--berry-session-id') {
                 // Fresh-spawn reserved id (hub prealloc / runner stamp). Create
                 // bootstrap with getOrCreate({ id }) — must NOT take the reopen
                 // path (`existingSessionId` / `--existing-session-id`).
                 const sessionId = args[++i]
                 if (!sessionId) {
-                    throw new Error('Missing --hapi-session-id value')
+                    throw new Error('Missing --berry-session-id value')
                 }
                 options.reservedSessionId = sessionId
             } else if (arg === '--existing-session-id') {
@@ -220,10 +220,10 @@ export const claudeCommand: CommandDefinition = {
         await maybeAutoStartServer()
         const { machineId } = await authAndSetupMachineIfNeeded()
 
-        logger.debug('Ensuring hapi background service is running & matches our version...')
+        logger.debug('Ensuring berry-bot background service is running & matches our version...')
 
         if (!(await isRunnerRunningCurrentlyInstalledHappyVersion())) {
-            logger.debug('Starting hapi background service...')
+            logger.debug('Starting berry-bot background service...')
 
             const runnerProcess = spawnHappyCLI(['runner', 'start-sync'], {
                 detached: true,
@@ -251,13 +251,13 @@ export const claudeCommand: CommandDefinition = {
                 messageLower.includes('enotfound') ||
                 messageLower.includes('network error')
             ) {
-                console.error(chalk.yellow('Unable to connect to HAPI hub'))
+                console.error(chalk.yellow('Unable to connect to Berry Bot hub'))
                 console.error(chalk.gray(`  Hub URL: ${configuration.apiUrl}`))
                 console.error(chalk.gray('  Please check your network connection or hub status'))
             } else if (httpStatus === 403 && responseErrorText === 'Machine access denied') {
                 console.error(chalk.red('Machine access denied.'))
                 console.error(chalk.gray('  This machineId is already registered under a different namespace.'))
-                console.error(chalk.gray('  Fix: run `hapi auth logout`, or set a separate HAPI_HOME per namespace.'))
+                console.error(chalk.gray('  Fix: run `berry-bot auth logout`, or set a separate BERRY_HOME per namespace.'))
             } else if (httpStatus === 403 && responseErrorText === 'Session access denied') {
                 console.error(chalk.red('Session access denied.'))
                 console.error(chalk.gray('  This session belongs to a different namespace.'))
@@ -269,7 +269,7 @@ export const claudeCommand: CommandDefinition = {
                 messageLower.includes('forbidden')
             ) {
                 console.error(chalk.red('Authentication error:'), message)
-                console.error(chalk.gray('  Run: hapi auth login'))
+                console.error(chalk.gray('  Run: berry-bot auth login'))
             } else {
                 console.error(chalk.red('Error:'), message)
             }

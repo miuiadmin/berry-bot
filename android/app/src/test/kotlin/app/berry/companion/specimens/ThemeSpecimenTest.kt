@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import androidx.compose.foundation.layout.Box
 import app.berry.companion.ui.components.BerryAlertDialog
 import app.berry.companion.ui.components.BerryActionMenuGap
@@ -133,7 +133,7 @@ class ThemeSpecimenTest {
         fun sheet() = compose.pixelsOf(view!!, "probe")
         fun ground(): Color {
             val probe = node("probe")
-            val button = node("hapi-button")
+            val button = node("berry-button")
             val x = (button.positionInRoot.x + button.size.width - probe.positionInRoot.x - 6).roundToInt()
             val y = (button.positionInRoot.y + button.size.height / 2 - probe.positionInRoot.y).roundToInt()
             return Color(sheet().getPixel(x, y))
@@ -279,8 +279,8 @@ class ThemeSpecimenTest {
                                     previewRow("s2", "发送体验:一条在途与队列面板"),
                                     previewRow("s3", "Read timing from menu and phone context bar", active = true, unread = true),
                                 ),
-                                title = "hapi/list-1",
-                                key = "m::/hapi",
+                                title = "berry/list-1",
+                                key = "m::/berry",
                                 collapsed = false,
                             ),
                             SessionSectionUi(
@@ -333,7 +333,7 @@ class ThemeSpecimenTest {
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("日期")
-                        Icon(BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(12.dp))
+                        Icon(BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(12.dp))
                     }
                 },
                 leadingIcon = {},

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { getLiveReasoningStreamId, getTextLiveStreamId } from '@hapi/protocol/messages'
+import { getLiveReasoningStreamId, getTextLiveStreamId } from '@berry/protocol/messages'
 import {
     ActiveStreamBuffer,
     buildLegacyLiveSnapshotMessage,

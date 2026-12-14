@@ -7,7 +7,7 @@ describe('parseAgyCommandOptions', () => {
     })
 
     it('accepts explicit remote mode', () => {
-        expect(parseAgyCommandOptions(['--hapi-starting-mode', 'remote']).startingMode).toBe('remote')
+        expect(parseAgyCommandOptions(['--berry-starting-mode', 'remote']).startingMode).toBe('remote')
     })
 
     it.each(['request-review', 'acceptEdits', 'plan', 'always-proceed'])('takes the %s permission mode from the spawn', (mode) => {
@@ -15,8 +15,8 @@ describe('parseAgyCommandOptions', () => {
     })
 
     it.each(['local', 'pty'])('rejects unsupported %s mode', (mode) => {
-        expect(() => parseAgyCommandOptions(['--hapi-starting-mode', mode])).toThrow(
-            'Invalid --hapi-starting-mode'
+        expect(() => parseAgyCommandOptions(['--berry-starting-mode', mode])).toThrow(
+            'Invalid --berry-starting-mode'
         )
     })
 })

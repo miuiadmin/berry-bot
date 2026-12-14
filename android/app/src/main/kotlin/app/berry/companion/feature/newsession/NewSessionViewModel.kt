@@ -121,7 +121,7 @@ class NewSessionStrings(
     val directoryOutsideWorkspaceRoots: String = "Directory must be inside one of this machine's workspace roots.",
     val directoryLookupFailed: String = "Failed to browse directories",
     val agentAvailabilityFailed: String = "Could not check installed Agents.",
-    val runnerUpgradeRequired: String = "Upgrade and restart this machine's HAPI runner before creating sessions.",
+    val runnerUpgradeRequired: String = "Upgrade and restart this machine's Berry Bot runner before creating sessions.",
     val selectedAgentUnavailable: String = "The selected Agent is not available on this machine.",
     // Flavor model pickers (web `newSession.agyModel.*`, `newSession.model.*`,
     // `newSession.opencodeModel.*`, `newSession.grokAutoUnavailable*`).
@@ -172,7 +172,7 @@ sealed interface PermissionUi {
         val hint: String? = null,
     ) : PermissionUi
 
-    /** HAPI YOLO toggle (agy/cursor) with the native mode it maps to. */
+    /** Berry Bot YOLO toggle (agy/cursor) with the native mode it maps to. */
     data class YoloToggle(val nativeModeLabel: String?) : PermissionUi
 
     /** Pi: the agent manages its own permissions. */
@@ -2417,7 +2417,7 @@ class NewSessionViewModel(
             else -> null
         }
 
-        // The pick is a row the machine cannot use now (its gateway's machine away, its hapi too old): it is
+        // The pick is a row the machine cannot use now (its gateway's machine away, its Berry Bot runner too old): it is
         // not moved to Default behind the user's back, and Create does not send it for the hub to refuse.
         val modelOutOfReach: String? = chosenModelOutOfReach(agent, currentForm.model, modelOptions)
 
@@ -2766,7 +2766,7 @@ class NewSessionViewModel(
         const val MSG_DIRECTORY_MISSING = "Directory does not exist. Creating the session will create it automatically."
         const val MSG_DIRECTORY_MISSING_CONFIRM = "Directory does not exist. Tap Create again to create it automatically."
 
-        /** `resolveHapiYoloPermissionMode` (`shared/src/agentConfig.ts`). */
+        /** `resolveBerryYoloPermissionMode` (`shared/src/agentConfig.ts`). */
         fun berryYoloNativeMode(flavor: String?): PermissionMode? = when (flavor) {
             "claude", "grok" -> PermissionMode.BypassPermissions
             "agy" -> PermissionMode.AlwaysProceed

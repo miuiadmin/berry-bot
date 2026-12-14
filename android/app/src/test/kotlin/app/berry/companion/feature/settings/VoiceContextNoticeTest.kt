@@ -91,7 +91,7 @@ class VoiceContextNoticeTest {
                 "Some session context was shortened to fit voice wire limits.",
                 prefs.settings.first().contextNotice,
             )
-            // A key the app writes itself, never one of the web's `hapi-*` settings keys.
+            // A key the app writes itself, never one of the web's `berry-*` settings keys.
             assertEquals("voice_context_notice", DataStoreVoicePrefs.CONTEXT_NOTICE_KEY.name)
             data.edit { it[stringPreferencesKey("hapi-voice-personality")] = """{"preset":"warm"}""" }
             assertEquals(

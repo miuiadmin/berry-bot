@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { BOT_ITEM_COMMENT_MAX_LENGTH } from '@hapi/protocol'
+import { BOT_ITEM_COMMENT_MAX_LENGTH } from '@berry/protocol'
 import { Button } from '@/components/ui/button'
 import { validateBotItemComment } from '@/lib/bots'
 import { useTranslation } from '@/lib/use-translation'

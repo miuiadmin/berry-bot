@@ -519,7 +519,7 @@ describe('SyncEngine.archiveSession runner reaping (#1910)', () => {
     })
 
     it('archives via metadata.hostPid tombstone when KillSession supplies no confirmable pid (#1911 dogfood)', async () => {
-        // Peer #1820 estate gap: StopSession(hapiId)=unknown, process already dead,
+        // Peer #1820 estate gap: StopSession(berryId)=unknown, process already dead,
         // KillSession missed — hub must check metadata.hostPid before 409.
         const sessionId = insertActiveSession('sess-hostpid-tombstone', 'machine-x', 3704400)
         setKillSessionMissingTarget()

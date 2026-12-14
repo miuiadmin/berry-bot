@@ -49,6 +49,7 @@ data class ChatInteractions(
     val editFailedMessage: (localId: String) -> Unit = {},
     /** Why each failed send failed, by local id: what its row says after the word for it. */
     val sendFailures: StateFlow<Map<String, String>>? = null,
+    val pendingReceipts: StateFlow<Set<String>>? = null,
     /**
      * Of the sends whose session could not come back, what kept it, by local
      * id (web `resumeFailure`): the row then says the page's own sentence for it.

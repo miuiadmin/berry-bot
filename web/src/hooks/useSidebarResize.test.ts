@@ -37,7 +37,7 @@ describe('useSidebarResize', () => {
         act(() => { document.dispatchEvent(pointer('pointerup', 900)) })
 
         expect(localStorage.getItem('test-panel-width')).toBe('500')
-        expect(localStorage.getItem('hapi-sidebar-width')).toBeNull()
+        expect(localStorage.getItem('berry-sidebar-width')).toBeNull()
     })
 
     it('keeps the default left-sidebar behavior', () => {

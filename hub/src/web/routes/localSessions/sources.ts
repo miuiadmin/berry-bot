@@ -1,5 +1,5 @@
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import type {
     DshLocalSessionSummary,
     DshLocalSessionWithMessages,
@@ -7,7 +7,7 @@ import type {
     OpencodeLocalSessionWithMessages,
     PiLocalSessionSummary,
     PiLocalSessionWithMessages
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import {
     codexToTranscript,
     codexToTranscriptSummary,
@@ -17,15 +17,15 @@ import {
     opencodeToTranscriptSummary,
     piToTranscript,
     piToTranscriptSummary
-} from '@hapi/protocol/localTranscript'
+} from '@berry/protocol/localTranscript'
 import type {
     CodexLocalSessionSummary,
     CodexLocalSessionWithMessages,
     LocalSessionFlavor,
     LocalTranscript,
     LocalTranscriptSummary
-} from '@hapi/protocol/localTranscript'
-import type { MachineCapability } from '@hapi/protocol/runnerCapabilities'
+} from '@berry/protocol/localTranscript'
+import type { MachineCapability } from '@berry/protocol/runnerCapabilities'
 import type { SyncEngine } from '../../../sync/syncEngine'
 import { truncateOversizedMessageContent } from '../../../store/contentCodec'
 import { normalizeComparableText, stableSerializeContent } from './compare'
@@ -52,7 +52,7 @@ export type HubLocalSessionSource = {
     routeBase: string
     /** First key is primary; the rest are aliases matched on lookup. */
     nativeIdKeys: LocalSessionNativeIdKey[]
-    /** How the target HAPI session and the delta are found. */
+    /** How the target Berry Bot session and the delta are found. */
     match: {
         strategy: 'anchored'
         cursorKey?: 'piHistoryLeafEntryId'

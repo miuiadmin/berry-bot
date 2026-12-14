@@ -14,7 +14,7 @@ import {
     SessionReceiptSchema,
     type SessionReceipt,
     type SessionReceiptKind
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { isPeerToolsDisabled } from '@/modules/common/peerTools'
 import { BotClientError, botAuthHeaders, botRequest, type BotClientOptions } from './botClient'
 
@@ -37,7 +37,7 @@ export async function registerReceipt(childSessionId: string, options: RegisterR
     // Same defense-in-depth gate as pingPeer / spawnPeer: a receipt is a peer
     // message's shadow and must not outlive the switch that forbids the message.
     if (isPeerToolsDisabled()) {
-        throw new BotClientError('disabled', 'peer session tools are disabled (disabled by your hub administrator, or HAPI_DISABLE_PEER_TOOLS is set)')
+        throw new BotClientError('disabled', 'peer session tools are disabled (disabled by your hub administrator, or BERRY_DISABLE_PEER_TOOLS is set)')
     }
     const child = (childSessionId ?? '').trim()
     if (!child) {

@@ -167,7 +167,7 @@ data class PushPayload(
         const val CHANNEL_OTHER = "task_notifications"
         const val CHANNEL_MODEL_ERROR = "model_errors"
 
-        private const val DEFAULT_TITLE = "HAPI"
+        private const val DEFAULT_TITLE = "Berry Bot"
 
         /**
          * Decodes `RemoteMessage.data`. Returns null only when `sessionId`

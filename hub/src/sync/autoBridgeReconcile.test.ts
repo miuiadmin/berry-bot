@@ -33,7 +33,7 @@ async function waitUntil(
 
 describe('cursor auto-bridge reconcile on session-ready', () => {
     async function setup(opts?: { namespace?: string; flavor?: string }) {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-auto-bridge-reconcile-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-auto-bridge-reconcile-'))
         directories.push(dataDir)
 
         const store = new Store(':memory:')
@@ -181,7 +181,7 @@ describe('cursor auto-bridge reconcile on session-ready', () => {
     })
 
     it('heartbeats repair a CLI left enabled after partial fanout + failed rollback', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-auto-bridge-reconcile-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-auto-bridge-reconcile-'))
         directories.push(dataDir)
         await writeAutoBridgeTransientModelErrorsEnabled(dataDir, false)
 
@@ -309,7 +309,7 @@ describe('cursor auto-bridge reconcile on session-ready', () => {
     })
 
     it('reconciles an already-active stored Cursor row on first heartbeat after hub restart', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-auto-bridge-reconcile-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-auto-bridge-reconcile-'))
         directories.push(dataDir)
         await writeAutoBridgeTransientModelErrorsEnabled(dataDir, false)
 

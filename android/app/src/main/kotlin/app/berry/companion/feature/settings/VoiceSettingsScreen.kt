@@ -62,7 +62,7 @@ import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.TranscriptionCredentialStatus
 import app.berry.protocol.wire.TranscriptionProviderInfo
@@ -235,7 +235,7 @@ internal fun SettingsVoiceContent(
                     Text(
                         text = stringResource(R.string.settings_voice_no_backend),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(14.dp),
                     )
                     SettingsDivider()
@@ -246,7 +246,7 @@ internal fun SettingsVoiceContent(
                     Text(
                         text = stringResource(R.string.settings_voice_elevenlabs_convai_unavailable),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("voice-elevenlabs-unavailable"),
                     )
@@ -266,7 +266,7 @@ internal fun SettingsVoiceContent(
                     Text(
                         text = stringResource(R.string.settings_voice_no_provider),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(14.dp),
                     )
                     SettingsDivider()
@@ -462,7 +462,7 @@ internal fun DictationSourceSettings(
         Text(
             text = stringResource(R.string.settings_voice_transcription_standard_fallback, activeProvider.label),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("voice-transcription-standard-fallback"),
         )
@@ -565,7 +565,7 @@ private fun VoiceCredentialsPanel(
                 else R.string.settings_voice_credentials_hint,
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.testTag("voice-cred-hint"),
         )
         // web: a "Provider" label over its select; the grid of the page's own choice cells.
@@ -590,7 +590,7 @@ private fun VoiceCredentialsPanel(
                     selected.hint ?: "••••",
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("voice-cred-standing"),
             )
         }
@@ -642,7 +642,7 @@ private fun VoiceCredentialsPanel(
             Text(
                 text = stringResource(R.string.settings_voice_credentials_env_locked),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("voice-cred-env-locked"),
             )
         }
@@ -665,10 +665,10 @@ private fun VoiceCredentialsPanel(
             Text(
                 text = stringResource(R.string.settings_voice_credentials_max_duration_hint, minSeconds, maxSeconds),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
             if (!durationEditable) {
-                Text(stringResource(R.string.settings_voice_credentials_env_locked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                Text(stringResource(R.string.settings_voice_credentials_env_locked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
             }
             if (durationInvalid) {
                 Text(
@@ -689,7 +689,7 @@ private fun VoiceCredentialsPanel(
                 Text(
                     text = stringResource(R.string.settings_voice_credentials_max_duration_saved),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.testTag("voice-cred-max-duration-saved"),
                 )
             }
@@ -733,7 +733,7 @@ private fun VoiceCredentialsPanel(
                     else R.string.settings_voice_credentials_saved,
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("voice-cred-notice"),
             )
         }
@@ -843,7 +843,7 @@ internal fun SettingsVoiceVoicesContent(
                 Text(
                     text = stringResource(R.string.settings_voice_elevenlabs_convai_unavailable),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                         .testTag("voice-elevenlabs-unavailable"),
                 )
@@ -885,7 +885,7 @@ internal fun SettingsVoiceVoicesContent(
                     Text(
                         text = previewReason,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("voice-preview-reason"),
                     )
@@ -936,7 +936,7 @@ internal fun VoiceChoiceRow(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             }
         }
@@ -1040,7 +1040,7 @@ internal fun SettingsVoiceAdvancedContent(
                     Text(
                         text = stringResource(R.string.settings_voice_identity_layer_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     PersonaEditor(
                         value = settings.identity,
@@ -1060,7 +1060,7 @@ internal fun SettingsVoiceAdvancedContent(
                                 else R.string.settings_voice_identity_default,
                             ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.weight(1f).testTag("voice-identity-status"),
                         )
                         BerryButton(
@@ -1086,7 +1086,7 @@ internal fun SettingsVoiceAdvancedContent(
                     Text(
                         text = stringResource(R.string.settings_voice_character_layer_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     PersonaEditor(
                         value = settings.character,
@@ -1142,7 +1142,7 @@ internal fun SettingsVoiceAdvancedContent(
                     Text(
                         text = stringResource(R.string.settings_voice_preset_sliders_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     SettingsChoiceGroup(
                         label = stringResource(R.string.settings_voice_preset),
@@ -1157,14 +1157,14 @@ internal fun SettingsVoiceAdvancedContent(
                     Text(
                         text = stringResource(presetDescriptionRes(settings.preset)),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.testTag("voice-preset-description"),
                     )
                     if (!usingDefaults) {
                         Text(
                             text = stringResource(R.string.settings_voice_layers_composed_note),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.testTag("voice-layers-composed-note"),
                         )
                     }
@@ -1186,7 +1186,7 @@ internal fun SettingsVoiceAdvancedContent(
                             text = stringResource(R.string.settings_voice_tuning_gemini),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
                         SettingsSwitchRow(
@@ -1352,7 +1352,7 @@ private fun PersonaSectionHeader(
         Icon(
             imageVector = BerryIcons.Chevron,
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(16.dp).rotate(if (expanded) 90f else 0f),
         )
     }
@@ -1418,7 +1418,7 @@ private fun SoundsNote(text: String, tag: String? = null) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp).let { if (tag != null) it.testTag(tag) else it },
     )
 }

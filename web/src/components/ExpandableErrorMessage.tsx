@@ -37,7 +37,7 @@ function ExpandableErrorMessageContent(props: ExpandableErrorMessageProps) {
             {truncated ? (
                 <button
                     type="button"
-                    data-hapi-expandable-error-toggle="true"
+                    data-berry-expandable-error-toggle="true"
                     aria-expanded={expanded}
                     aria-label={`${expanded ? props.collapseLabel : props.expandLabel}: ${expanded ? props.message : preview}`}
                     title={expanded ? props.collapseLabel : props.expandLabel}

@@ -1,10 +1,10 @@
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
-  title: 'HAPI',
+  title: 'Berry Bot',
   description: 'Control your AI agents from anywhere',
   base: '/docs/',
-  sitemap: { hostname: 'https://hapi.run/docs/' },
+  sitemap: process.env.BERRY_SITE_URL ? { hostname: new URL('/docs/', process.env.BERRY_SITE_URL).href } : undefined,
   // Developer notes for the native apps; linked from ios/ and android/ READMEs, not published.
   // `decisions/**` holds internal decision records, not user documentation.
   srcExclude: ['native-chat-scrolling.md', 'native-chat-scroll-profile.md', 'performance/**', 'decisions/**'],
@@ -18,7 +18,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Quick Start', link: '/guide/quick-start' },
-      { text: 'Web App', link: 'https://app.hapi.run', target: '_blank' }
+      { text: 'Web App', link: '/guide/pwa' }
     ],
 
     sidebar: [
@@ -45,7 +45,7 @@ export default defineConfig({
           { text: 'Session-attached jobs', link: '/guide/session-jobs' },
           { text: 'Usage & Quotas', link: '/guide/usage-and-quotas' },
           { text: 'Voice Assistant', link: '/guide/voice-assistant' },
-          { text: 'Why HAPI', link: '/guide/why-hapi' },
+          { text: 'Why Berry Bot', link: '/guide/why-berry-bot' },
           { text: 'FAQ', link: '/guide/faq' }
         ]
       },
@@ -88,7 +88,7 @@ export default defineConfig({
     ],
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/tiann/hapi' }
+      { icon: 'github', link: 'https://github.com/miuiadmin/berry-bot' }
     ],
 
     footer: {

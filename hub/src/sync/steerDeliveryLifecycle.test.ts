@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SyncEvent } from '@hapi/protocol/types'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
@@ -43,7 +43,7 @@ describe.each(['opencode', 'claude', 'dsh'] as const)('%s pending delivery owner
     })
 
     it('turns abandoned dispatches unknown when a replacement worker identifies itself after hub restart', () => {
-        const path = join(mkdtempSync(join(tmpdir(), 'hapi-steer-restart-')), 'hapi.db')
+        const path = join(mkdtempSync(join(tmpdir(), 'berry-steer-restart-')), 'berry.db')
         const { store, engine, session } = createEngine(new Store(path), flavor)
         const id = session.id
         engine.stop(); store.close()

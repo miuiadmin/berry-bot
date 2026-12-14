@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { SessionReadState, SyncEvent } from '@hapi/protocol'
+import type { SessionReadState, SyncEvent } from '@berry/protocol'
 import { Store } from '../../store'
 import { RpcRegistry } from '../../socket/rpcRegistry'
 import { SyncEngine } from '../../sync/syncEngine'

@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ServerWebSocket } from 'bun'
-import { MODEL_RELAY_RUNNER_PATH } from '@hapi/protocol/modelCatalog'
+import { MODEL_RELAY_RUNNER_PATH } from '@berry/protocol/modelCatalog'
 import { _resetConfigurationForTests, createConfiguration } from '../configuration'
 import { Store } from '../store'
 import { RpcGateway, RpcTimeoutError } from '../sync/rpcGateway'
@@ -55,7 +55,7 @@ function until(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
     })
 }
 
-const ENV_KEYS = ['HAPI_HOME', 'HAPI_LISTEN_PORT', 'HAPI_LISTEN_HOST', 'HAPI_TEXT_SNAPSHOT_BACKFILL', 'HAPI_TELEMETRY_LEVEL'] as const
+const ENV_KEYS = ['BERRY_HOME', 'BERRY_LISTEN_PORT', 'BERRY_LISTEN_HOST', 'BERRY_TEXT_SNAPSHOT_BACKFILL', 'BERRY_TELEMETRY_LEVEL'] as const
 
 describe('a runner\'s relay socket next to the Socket.IO server, on real Bun', () => {
     const savedEnv: Record<string, string | undefined> = {}
@@ -77,12 +77,12 @@ describe('a runner\'s relay socket next to the Socket.IO server, on real Bun', (
     })
 
     it('is not an Engine.IO session and stays open while the stall watchdog closes a wedged /cli socket', async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-relay-socket-'))
-        process.env.HAPI_HOME = home
-        process.env.HAPI_LISTEN_PORT = String(await freePort())
-        process.env.HAPI_LISTEN_HOST = '127.0.0.1'
-        process.env.HAPI_TEXT_SNAPSHOT_BACKFILL = '0'
-        process.env.HAPI_TELEMETRY_LEVEL = '0'
+        home = mkdtempSync(join(tmpdir(), 'berry-relay-socket-'))
+        process.env.BERRY_HOME = home
+        process.env.BERRY_LISTEN_PORT = String(await freePort())
+        process.env.BERRY_LISTEN_HOST = '127.0.0.1'
+        process.env.BERRY_TEXT_SNAPSHOT_BACKFILL = '0'
+        process.env.BERRY_TELEMETRY_LEVEL = '0'
         const configuration = await createConfiguration()
 
         const store = new Store(':memory:')

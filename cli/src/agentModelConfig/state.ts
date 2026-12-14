@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { CLAUDE_MANAGED_ENV_KEYS, type ClaudeManagedEnvKey } from '@hapi/protocol/agentModelConfig'
+import { CLAUDE_MANAGED_ENV_KEYS, type ClaudeManagedEnvKey } from '@berry/protocol/agentModelConfig'
 import type { DshModelPlugins, Stamp } from './dshConfig'
 
 const StampSchema = z.object({
@@ -38,7 +38,7 @@ const DshAppliedStateSchema = z.object({
 
 /**
  * What this runner has applied, kept in `state.json` (0600). It holds no
- * credential: only the non-secret values hapi wrote and, for Claude, a hash
+ * credential: only the non-secret values berry-bot wrote and, for Claude, a hash
  * that says whether the credential key changed since.
  */
 export const AgentModelConfigLocalStateSchema = z.object({

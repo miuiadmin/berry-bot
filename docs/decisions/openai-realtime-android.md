@@ -80,7 +80,7 @@ DTLS, actual upstream event payloads) is unverified by this repository.
 
 ## Android: current state
 
-- `android/app/src/main/kotlin/app/hapi/companion/feature/chat/composer/RealtimeDictation.kt`
+- `android/app/src/main/kotlin/app/berry/companion/feature/chat/composer/RealtimeDictation.kt`
   keeps `PRODUCTION_REALTIME_PROVIDERS = setOf("deepgram", "elevenlabs")`;
   `availableDictationProviders` therefore strips `openai` down to its
   `standard` mode.

@@ -10,7 +10,7 @@ import {
     type ClaudeModelConfig,
     type InspectedClaudeModelConfig,
     type MachineAgentModelConfigFlavorReport,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import { getClaudeSettingsPath } from '@/claude/utils/claudeSettings'
 import { invalidateClaudeModelsCache } from '@/modules/common/claudeModels'
 import { atomicUpdateFile, sha256Hex } from './atomicFile'
@@ -282,7 +282,7 @@ export type CheckClaudeDriftOptions = {
 
 /**
  * Semantic drift check: compares ONLY the 11 managed keys in `settings.json`
- * against what hapi last applied. Unmanaged edits (permissions, hooks,
+ * against what berry-bot last applied. Unmanaged edits (permissions, hooks,
  * `modelSettings`, etc.) never trigger false drift.
  */
 export async function checkClaudeDrift(

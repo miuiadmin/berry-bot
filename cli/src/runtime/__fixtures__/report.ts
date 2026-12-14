@@ -15,7 +15,7 @@ export function report(extra: Record<string, unknown> = {}): void {
         ownResponsible: canDisclaimForChildren(),
         pgid: symbols.getpgrp(),
         cwd: process.cwd(),
-        probe: process.env.HAPI_DISCLAIM_TEST_PROBE ?? null,
+        probe: process.env.BERRY_DISCLAIM_TEST_PROBE ?? null,
         request: process.env[DISCLAIM_RESPONSIBILITY_ENV] ?? null,
         args: process.argv.slice(2),
         ...extra

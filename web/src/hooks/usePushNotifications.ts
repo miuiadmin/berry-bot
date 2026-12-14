@@ -27,9 +27,9 @@ function base64UrlToUint8Array(base64Url: string): Uint8Array {
  * subscriptions become undeliverable (push services reject them with
  * VapidPkHashMismatch), so we compare and re-create them on the next load.
  */
-const PUSH_VAPID_KEY_STORAGE = 'hapi.push.vapidKey'
-const PUSH_DISABLED_STORAGE = 'hapi.push.disabled'
-const PUSH_SUBSCRIPTION_CHANGED = 'hapi.push.subscriptionChanged'
+const PUSH_VAPID_KEY_STORAGE = 'berry.push.vapidKey'
+const PUSH_DISABLED_STORAGE = 'berry.push.disabled'
+const PUSH_SUBSCRIPTION_CHANGED = 'berry.push.subscriptionChanged'
 
 // Subscription hooks are mounted independently in the app and settings.
 // A later unsubscribe invalidates an earlier recovery, even while the hub

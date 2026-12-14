@@ -22,7 +22,7 @@ export type PrChipDisplayEntry = z.infer<typeof PrChipDisplayEntrySchema>
 
 /**
  * Estate-overridable chip presentation.
- * File: `$HAPI_HOME/pr-chip-display.json` (optional). Missing → defaults.
+ * File: `$BERRY_HOME/pr-chip-display.json` (optional). Missing → defaults.
  */
 export const PrChipDisplayProfileSchema = z.object({
     staleMs: z.number().int().positive().default(2 * 60 * 60 * 1000),

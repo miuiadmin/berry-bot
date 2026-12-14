@@ -6,7 +6,7 @@ const fixtureUrl = '/e2e-fixtures/attachment-picker-fixture.html'
 const toolbarFixtureUrl = `${fixtureUrl}?toolbar=1`
 
 test.describe('composer attachment picker', () => {
-    test('shows one HAPI-styled bottom panel with three source actions', async ({ page }, testInfo) => {
+    test('shows one Berry Bot-styled bottom panel with three source actions', async ({ page }, testInfo) => {
         await page.goto(toolbarFixtureUrl)
         await page.getByTestId('composer-attachment-picker-trigger').click()
 

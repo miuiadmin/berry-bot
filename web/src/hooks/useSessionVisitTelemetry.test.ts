@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { TELEMETRY_KINDS } from '@hapi/protocol/telemetry'
+import { TELEMETRY_KINDS } from '@berry/protocol/telemetry'
 import { recordSessionEntry, resetSessionVisitTelemetryForTests } from '@/chat/sessionVisitTelemetry'
 import { useSessionVisitTelemetry } from './useSessionVisitTelemetry'
 

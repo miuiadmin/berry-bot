@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AGENT_FLAVORS, getPermissionModesForFlavor } from './flavors'
 
-// Re-exported for importers of '@hapi/protocol/modes'.
+// Re-exported for importers of '@berry/protocol/modes'.
 export {
     AGENT_FLAVORS,
     CREATABLE_AGENT_FLAVORS,

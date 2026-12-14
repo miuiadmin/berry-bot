@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ModelCatalogMachineStatus, ModelCatalogModel, ModelCatalogSourceView, ModelCatalogStatusResponse } from '@hapi/protocol/modelCatalog'
+import type { ModelCatalogMachineStatus, ModelCatalogModel, ModelCatalogSourceView, ModelCatalogStatusResponse } from '@berry/protocol/modelCatalog'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
 import { apiErrorMessage } from '@/api/client'

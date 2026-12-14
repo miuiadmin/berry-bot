@@ -28,6 +28,8 @@ async function rawFetchAuthProxy(
     init: RequestInit | undefined,
     fetchOne: (init: RequestInit | undefined) => Promise<Response>
 ): Promise<Response> {
+    // A command pinned to its issuing origin must never enter the two-attempt proxy path.
+    if (init?.redirect === 'error') return fetchOne(init)
     const first = await fetchOne({ ...init, redirect: 'manual' })
     if (first.type !== 'opaqueredirect') {
         return first
@@ -48,7 +50,7 @@ async function rawFetchAuthProxy(
 }
 
 export function buildAuthProxyReauthUrl(hubOrigin: string, now?: number): string {
-    return `${hubOrigin}/?hapi_reauth=${now ?? Date.now()}`
+    return `${hubOrigin}/?berry_reauth=${now ?? Date.now()}`
 }
 
 export function openAuthProxySignIn(hubOrigin: string, win: Window = window): void {

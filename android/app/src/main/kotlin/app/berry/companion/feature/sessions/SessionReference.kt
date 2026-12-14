@@ -3,9 +3,9 @@ package app.berry.companion.feature.sessions
 /**
  * Copy-reference clipboard text, the Android mirror of the web's
  * `web/src/lib/sessionReference.ts` (`buildSessionReferenceText`): prose that
- * cites this session in another HAPI chat. Not a public share link — the path
+ * cites this session in another Berry Bot chat. Not a public share link — the path
  * is a hub path the cited agent resolves through the `inspect_peer` MCP tool,
- * which is what the steer suffix instructs it to do (tiann/hapi#1370).
+ * which is what the steer suffix instructs it to do (upstream #1370).
  */
 object SessionReference {
 
@@ -16,7 +16,7 @@ object SessionReference {
     /** Hub path form; JS `encodeURIComponent` unreserved set kept as-is. */
     fun buildSessionReferencePath(sessionId: String): String = "/sessions/" + encodeURIComponent(sessionId)
 
-    /** Clipboard text for citing this session in another HAPI chat. */
+    /** Clipboard text for citing this session in another Berry Bot chat. */
     fun buildSessionReferenceText(sessionTitle: String?, sessionId: String): String {
         val path = buildSessionReferencePath(sessionId)
         val title = sanitizeSessionReferenceTitle(sessionTitle)

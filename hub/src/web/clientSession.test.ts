@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { SessionPatchSchema, SessionSchema } from '@hapi/protocol/schemas'
-import type { AgentState, AgentStateCompletedRequest, Metadata, Session, SyncEvent } from '@hapi/protocol/types'
+import { SessionPatchSchema, SessionSchema } from '@berry/protocol/schemas'
+import type { AgentState, AgentStateCompletedRequest, Metadata, Session, SyncEvent } from '@berry/protocol/types'
 import {
     CLIENT_COMPLETED_REQUEST_ARGUMENTS_MAX_BYTES,
     CLIENT_MAX_COMPLETED_REQUESTS,
@@ -192,7 +192,7 @@ describe('toClientSession / toClientSessionMetadata / toClientAgentState (R3-05)
                     host: 'dev-box.example.com',
                     tools: Array.from({ length: 80 }, (_, i) => `tool_${i}`),
                     conversationHistoryEntryIds: { a: 'b' },
-                    happyHomeDir: '/tmp/hapi'
+                    happyHomeDir: '/tmp/berry-bot'
                 },
                 agentState: {
                     controlledByUser: false,

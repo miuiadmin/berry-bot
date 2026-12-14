@@ -138,7 +138,7 @@ class HomeScreenTest {
     /**
      * The sort & filter menu, as P7c draws it: a centred dialog whose rows are
      * the node tagged `session-view-menu`. It used to be a popup anchored under
-     * the header's button and tagged `hapi-view-menu` — a node that no longer
+     * the header's button and tagged `berry-view-menu` — a node that no longer
      * exists anywhere in the app, so `assertIsDisplayed` on it reported only
      * "The component is not displayed!" (the same message a node that exists but
      * is clipped gives) and read as a layout regression for three CI runs.
@@ -166,7 +166,7 @@ class HomeScreenTest {
 
     /**
      * Wait for a named phase and, on timeout, report which phase stalled plus
-     * the IME signals observed by both Compose and the platform (tiann/hapi#2253).
+     * the IME signals observed by both Compose and the platform (upstream #2253).
      * The behaviour under test is unchanged; only the failure message is.
      */
     private fun awaitPhase(phase: String, condition: () -> Boolean) {
@@ -282,19 +282,19 @@ class HomeScreenTest {
         openFilters()
         compose.onNodeWithText(label(R.string.sessions_machine_filter_label)).assertDoesNotExist()
         compose.onNodeWithTag("session-date-filter").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         openMenu().assertIsDisplayed()
 
         // The first day is the start; the picker waits for the end.
         compose.onNodeWithTag("date-picker-day-$first").performClick()
         assertNull(viewModel.uiState.value.dateRange)
         compose.onNodeWithText(label(R.string.sessions_time_filter_pick_end)).assertIsDisplayed()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         // The second is the end: the range is set and the picker is gone.
         compose.onNodeWithTag("date-picker-day-${first + 1}").performClick()
         compose.waitUntil(10_000) { viewModel.uiState.value.dateRange != null }
         assertEquals(SessionDateRange(first, first + 1), viewModel.uiState.value.dateRange)
-        compose.onNodeWithTag("hapi-date-picker").assertDoesNotExist()
+        compose.onNodeWithTag("berry-date-picker").assertDoesNotExist()
         openMenu().assertIsDisplayed()
 
         // Opened again over the range, Clear empties it and the picker stays.
@@ -303,7 +303,7 @@ class HomeScreenTest {
         compose.waitUntil(10_000) { viewModel.uiState.value.dateRange == null }
         compose.onNodeWithText(label(R.string.sessions_time_filter_pick_start)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).assertDoesNotExist()
-        compose.onNodeWithTag("hapi-date-picker").assertIsDisplayed()
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
     }
 
     @Test fun searchExpansionAndQuerySurviveStateRestoration() {

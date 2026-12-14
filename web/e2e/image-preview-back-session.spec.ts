@@ -1,21 +1,21 @@
 import { expect, test } from '@playwright/test'
-import { installHapiAuth } from './helpers/hapi-live'
+import { berryEnv, installBerryAuth } from './helpers/berry-live'
 
 // Supply a seeded session named "Image preview Back regression" containing image
 // attachments. Never fall back to a default Hub URL, credentials or production data.
-test.skip(process.env.HAPI_LIVE !== '1', 'Run through the task Live wrapper')
+test.skip(berryEnv('LIVE') !== '1', 'Run through the task Live wrapper')
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     test.describe(`live image preview Back at ${viewport.width}px`, () => {
         test.use({ viewport })
         test('dismisses the preview before leaving the conversation', async ({ page }) => {
-            const baseUrl = process.env.HAPI_URL
-            const accessToken = process.env.HAPI_ACCESS_TOKEN
+            const baseUrl = berryEnv('URL')
+            const accessToken = berryEnv('ACCESS_TOKEN')
             const sessionId = process.env.SESSION_ID
             if (!baseUrl || !accessToken || !sessionId) {
-                throw new Error('HAPI_URL, HAPI_ACCESS_TOKEN and SESSION_ID are required')
+                throw new Error('BERRY_URL, BERRY_ACCESS_TOKEN and SESSION_ID are required')
             }
-            await installHapiAuth(page, baseUrl, accessToken)
+            await installBerryAuth(page, baseUrl, accessToken)
             await page.goto(`${baseUrl}/sessions`)
             const group = page.locator('[class~="group/project"]').first()
             await expect(group).toBeVisible()

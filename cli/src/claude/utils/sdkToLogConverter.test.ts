@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { SDKToLogConverter, convertSDKToLog } from './sdkToLogConverter'
 import type { SDKMessage, SDKUserMessage, SDKAssistantMessage, SDKSystemMessage, SDKResultMessage } from '@/claude/sdk'
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types'
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types'
 
 describe('SDKToLogConverter', () => {
     let converter: SDKToLogConverter
@@ -205,7 +205,7 @@ describe('SDKToLogConverter', () => {
                     role: 'assistant',
                     content: [{ type: 'text', text: 'Final answer' }]
                 },
-                hapi_stream_markers: {
+                berry_stream_markers: {
                     streamId: 'claude-msg_1-text',
                     reasoningStreamId: 'claude-msg_1-reasoning'
                 }
@@ -216,7 +216,7 @@ describe('SDKToLogConverter', () => {
             expect(logMessage.streamId).toBe('claude-msg_1-text')
             expect(logMessage.reasoningStreamId).toBe('claude-msg_1-reasoning')
             // The marker envelope itself never lands in the transcript line.
-            expect(logMessage.hapi_stream_markers).toBeUndefined()
+            expect(logMessage.berry_stream_markers).toBeUndefined()
         })
 
         it('leaves marker-less assistant lines untouched', () => {
@@ -466,7 +466,7 @@ describe('SDKToLogConverter', () => {
                 duration_api_ms: 3800,
                 is_error: false,
                 session_id: 'result-session',
-                hapi_compact_turn: true
+                berry_compact_turn: true
             } as unknown as SDKResultMessage
 
             const logMessage = converter.convert(sdkMessage)
@@ -653,7 +653,7 @@ describe('SDKToLogConverter', () => {
                     duration_api_ms: 1100,
                     usage: { input_tokens: 1, output_tokens: 1 },
                     modelUsage: { 'claude-opus-5': { outputTokens: 120 } },
-                    hapi_skip_usage: true
+                    berry_skip_usage: true
                 }))
                 expect(summaryOf(stale)).not.toHaveProperty('total_cost_usd')
                 expect(summaryOf(stale)).not.toHaveProperty('generation_ms')
@@ -709,7 +709,7 @@ describe('SDKToLogConverter', () => {
                     total_cost_usd: 1.3,
                     duration_api_ms: 1150,
                     modelUsage: { 'claude-opus-5': { outputTokens: 130 } },
-                    hapi_skip_usage: true
+                    berry_skip_usage: true
                 }))
                 converter.updateSessionId('native-new')
 
@@ -910,7 +910,7 @@ describe('SDKToLogConverter', () => {
                         usage: { input_tokens: 1, output_tokens: 120 },
                         modelUsage: { 'claude-opus-5': { outputTokens: 1200 } },
                         is_error: kind === 'errored',
-                        hapi_compact_turn: kind === 'compaction'
+                        berry_compact_turn: kind === 'compaction'
                     }))
                     expect(summaryOf(middle)).not.toHaveProperty('generation_ms')
                     // Even though it emits no generation fields, its cumulative
@@ -1296,7 +1296,7 @@ describe('SDKToLogConverter', () => {
         })
 
         it('seeds correctly after a live mid-session switch TO an [1m] preset (updateSelectedModel), not the stale construction-time value', () => {
-            // Session started on Default (no selectedModel) -- as HAPI's remote launcher
+            // Session started on Default (no selectedModel) -- as Berry Bot's remote launcher
             // does for every turn via updateSelectedModel(), not just turn 1.
             const liveConverter = new SDKToLogConverter({ ...context } as any)
 

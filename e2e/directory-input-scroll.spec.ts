@@ -6,8 +6,8 @@ test.use({ viewport: { width: 412, height: 915 }, hasTouch: true })
 test.setTimeout(60_000)
 
 const fixture = '/e2e-fixtures/directory-input-fixture.html'
-const windowsPath = 'C:\\Users\\Example\\Downloads\\Agent\\Hapi\\worktrees\\directory-scroll-project'
-const posixPath = '/home/example/projects/hapi/worktrees/mobile-directory-scroll-project'
+const windowsPath = 'C:\\Users\\Example\\Downloads\\Agent\\Berry\\worktrees\\directory-scroll-project'
+const posixPath = '/home/example/projects/berry/worktrees/mobile-directory-scroll-project'
 
 async function atEnd(input: Locator) {
     await expect.poll(() => input.evaluate((el: HTMLInputElement) => (
@@ -36,9 +36,9 @@ test('initial long paths show the tail without focusing or changing the value', 
         const input = page.getByRole('textbox')
         await expect(input).toHaveValue(path)
         expect(await input.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
-        if (path === windowsPath && process.env.HAPI_DIRECTORY_SCREENSHOTS) {
-            await mkdir(process.env.HAPI_DIRECTORY_SCREENSHOTS, { recursive: true })
-            await page.screenshot({ path: join(process.env.HAPI_DIRECTORY_SCREENSHOTS, 'initial-directory.png') })
+        if (path === windowsPath && process.env.BERRY_DIRECTORY_SCREENSHOTS) {
+            await mkdir(process.env.BERRY_DIRECTORY_SCREENSHOTS, { recursive: true })
+            await page.screenshot({ path: join(process.env.BERRY_DIRECTORY_SCREENSHOTS, 'initial-directory.png') })
         }
         await atEnd(input)
         await expect(input).not.toBeFocused()
@@ -74,7 +74,7 @@ test('leaving the editor reveals the tail and keeps subsequent manual inspection
     await input.press('End')
     // Reproduce the reset observed on Via/WebView after focus is lost.
     await input.evaluate(el => el.addEventListener('blur', () => { el.scrollLeft = 0 }, { once: true }))
-    await page.getByText('HAPI · New Session · Directory fixture', { exact: true }).click()
+    await page.getByText('Berry Bot · New Session · Directory fixture', { exact: true }).click()
     await expect(input).not.toBeFocused()
     await atEnd(input)
     await expect(input).toHaveValue(windowsPath)
@@ -86,7 +86,7 @@ test('leaving the editor reveals the tail and keeps subsequent manual inspection
     await input.pressSequentially('edited-')
     await expect(input).toHaveValue('edited-' + windowsPath)
     expect(await input.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(7)
-    await page.getByText('HAPI · New Session · Directory fixture', { exact: true }).click()
+    await page.getByText('Berry Bot · New Session · Directory fixture', { exact: true }).click()
     await atEnd(input)
 })
 

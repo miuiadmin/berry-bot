@@ -1,6 +1,6 @@
-import { asString, isObject } from '@hapi/protocol';
+import { asString, isObject } from '@berry/protocol';
 
-/** The question card HAPI clients already render for an agent's question. */
+/** The question card Berry Bot clients already render for an agent's question. */
 export const QUESTION_TOOL_NAME = 'AskUserQuestion';
 
 type Choice = { value: string; label: string };

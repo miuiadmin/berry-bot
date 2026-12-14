@@ -54,7 +54,7 @@ class BotsUiTest {
             id = "b1",
             name = "Release Manager",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/release-manager",
+            homeDir = "~/.berry-bot/bots/release-manager",
             agent = "claude",
             homeChatSessionId = "s1",
             state = "active",
@@ -65,7 +65,7 @@ class BotsUiTest {
             id = "b2",
             name = "Broken Bot",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/broken",
+            homeDir = "~/.berry-bot/bots/broken",
             agent = "claude",
             homeChatSessionId = null,
             state = "failed",
@@ -127,7 +127,7 @@ class BotsUiTest {
             id = "b9",
             name = "Ops",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/ops",
+            homeDir = "~/.berry-bot/bots/ops",
             agent = "claude",
             homeChatSessionId = "s9",
             state = "creating",
@@ -164,7 +164,7 @@ class BotsUiTest {
         compose.onNodeWithTag("create-bot-name-input").performTextReplacement("Ops Bot")
         compose.onNodeWithTag("create-bot-advanced").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Default: ~/.hapi/bots/ops-bot. A leading ~ is resolved on the machine.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Default: ~/.berry-bot/bots/ops-bot. A leading ~ is resolved on the machine.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("create-bot-submit").performClick()
         compose.waitForIdle()
         assertEquals(1, requests.size)
@@ -181,7 +181,7 @@ class BotsUiTest {
             name = "Release Manager",
             purpose = "Keep releases on schedule",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/release-manager",
+            homeDir = "~/.berry-bot/bots/release-manager",
             agent = "claude",
             homeChatSessionId = "s1",
             state = "active",
@@ -192,7 +192,7 @@ class BotsUiTest {
             id = "b2",
             name = "Broken Bot",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/broken",
+            homeDir = "~/.berry-bot/bots/broken",
             agent = "claude",
             homeChatSessionId = null,
             state = "failed",
@@ -224,7 +224,7 @@ class BotsUiTest {
         // Active bot archive icon opens shared centered BotArchiveConfirmDialog.
         compose.onNodeWithTag("bot-row-archive-action-b1").assertIsDisplayed().performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-dialog").assertIsDisplayed()
+        compose.onNodeWithTag("berry-dialog").assertIsDisplayed()
         compose.onNodeWithTag("bots-section-archive-confirm").performClick()
         compose.waitForIdle()
         assertEquals(listOf("b1"), archived)
@@ -236,7 +236,7 @@ class BotsUiTest {
             id = "b2",
             name = "Broken Bot",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/broken",
+            homeDir = "~/.berry-bot/bots/broken",
             agent = "claude",
             homeChatSessionId = null,
             state = "failed",
@@ -271,7 +271,7 @@ class BotsUiTest {
             id = "b1",
             name = "Release Manager",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/release-manager",
+            homeDir = "~/.berry-bot/bots/release-manager",
             agent = "claude",
             homeChatSessionId = "s1",
             state = "active",
@@ -281,7 +281,7 @@ class BotsUiTest {
             id = "b2",
             name = "Nightly Triage",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/nightly",
+            homeDir = "~/.berry-bot/bots/nightly",
             agent = "claude",
             homeChatSessionId = "s2",
             state = "paused",
@@ -339,7 +339,7 @@ class BotsUiTest {
             id = "b1",
             name = "Release Manager",
             machineId = "m1",
-            homeDir = "~/.hapi/bots/release-manager",
+            homeDir = "~/.berry-bot/bots/release-manager",
             agent = "claude",
             homeChatSessionId = "s1",
             state = "active",
@@ -437,7 +437,7 @@ class BotsUiTest {
             id = "b10",
             name = "Triage",
             machineId = "m2",
-            homeDir = "~/.hapi/bots/triage",
+            homeDir = "~/.berry-bot/bots/triage",
             agent = "claude",
             homeChatSessionId = "s10",
             state = "creating",

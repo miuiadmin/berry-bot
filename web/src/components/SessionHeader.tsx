@@ -1,6 +1,5 @@
-import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
+import { isLiveLifecycleState } from '@berry/protocol/sessionLifecycle'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { NativeAppPromoButton } from '@/components/NativeAppPromo'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
@@ -27,6 +26,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { isFastServiceTier } from '@/components/AssistantChat/codexFastMode'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { SessionPresenceIndicator } from '@/components/SessionPresenceIndicator'
 import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { useToast } from '@/lib/toast-context'
 import { queryKeys } from '@/lib/query-keys'
@@ -38,7 +38,7 @@ import {
     DEFAULT_PR_CHIP_DISPLAY,
     getPrimaryGithubPrRef,
     resolveGithubPrChipDisplay
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { formatGithubPrChipDetailParts } from '@/components/SessionPrChip'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
@@ -557,6 +557,9 @@ export function SessionHeader(props: {
                         page's h1 (the shell's other panes carry their own) and the
                         focus target of a narrow-screen entry into the conversation. */}
                     <div className="min-w-0 flex-1">
+                        {/* The connection light sits above the title: it is about the session, not about the
+                            composer, and it stays put while the conversation scrolls. */}
+                        <SessionPresenceIndicator active={session.active} />
                         <h1
                             ref={titleHeadingRef}
                             tabIndex={-1}
@@ -708,8 +711,6 @@ export function SessionHeader(props: {
                             <TerminalIcon />
                         </button>
                     ) : null}
-
-                    <NativeAppPromoButton className="hidden split:block" />
 
                     <button
                         type="button"

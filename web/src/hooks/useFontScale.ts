@@ -14,7 +14,7 @@ export function getFontScaleOptions(): ReadonlyArray<{ value: FontScale; label: 
 }
 
 function getFontScaleStorageKey(): string {
-    return 'hapi-font-scale'
+    return 'berry-font-scale'
 }
 
 function isBrowser(): boolean {

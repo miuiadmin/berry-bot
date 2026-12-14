@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentBackend, PermissionRequest } from '@/agent/types'
 import type { ApiSessionClient } from '@/api/apiSession'
-import type { PermissionMode } from '@hapi/protocol/types'
-import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@hapi/protocol/rpcMethods'
+import type { PermissionMode } from '@berry/protocol/types'
+import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@berry/protocol/rpcMethods'
 import { AcpPermissionHandler } from './AcpPermissionHandler'
 
 function setup(mode: PermissionMode, options?: ConstructorParameters<typeof AcpPermissionHandler>[3]) {

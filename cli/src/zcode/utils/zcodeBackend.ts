@@ -13,10 +13,10 @@ function parseArgsJson(raw: string): string[] {
     try {
         value = JSON.parse(raw)
     } catch {
-        throw new Error('HAPI_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
     }
     if (!Array.isArray(value) || value.some((arg) => typeof arg !== 'string')) {
-        throw new Error('HAPI_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
     }
     return value
 }
@@ -35,10 +35,10 @@ export function resolveZcodeAcpCommand(env: ZcodeAcpEnvironment = process.env): 
     command: string
     args: string[]
 } {
-    const override = env.HAPI_ZCODE_ACP_COMMAND?.trim()
+    const override = env.BERRY_ZCODE_ACP_COMMAND?.trim()
     const command = override || ZCODE_DEFAULT_ACP_COMMAND
-    if (env.HAPI_ZCODE_ACP_ARGS_JSON?.trim()) {
-        return { command, args: parseArgsJson(env.HAPI_ZCODE_ACP_ARGS_JSON.trim()) }
+    if (env.BERRY_ZCODE_ACP_ARGS_JSON?.trim()) {
+        return { command, args: parseArgsJson(env.BERRY_ZCODE_ACP_ARGS_JSON.trim()) }
     }
     return { command, args: ZCODE_DEFAULT_ACP_ARGS }
 }
@@ -49,7 +49,7 @@ export function resolveZcodeAcpCommand(env: ZcodeAcpEnvironment = process.env): 
  *   underneath itself;
  * - `ZCODE_ACP_MODE` — the zcode mode axis value (build/plan/guarded/yolo)
  *   a NEW lazy session materializes in. The bridge defaults to its own
- *   "yolo" when the variable is unset, so HAPI must always pin the mapped
+ *   "yolo" when the variable is unset, so Berry Bot must always pin the mapped
  *   mode of the session's permission setting here (verified in the bridge
  *   source: settings.js `initialSessionMode`).
  *

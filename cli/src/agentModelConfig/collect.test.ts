@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { parse as parseYaml } from 'yaml'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CollectModelSetupResponseSchema, CollectModelSetupV2ResponseSchema, CollectModelSetupV3ResponseSchema, type CollectModelSetupRequest } from '@hapi/protocol/modelCatalog'
+import { CollectModelSetupResponseSchema, CollectModelSetupV2ResponseSchema, CollectModelSetupV3ResponseSchema, type CollectModelSetupRequest } from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { DSH_BASE_DUMP, fakeDsh } from '@/test/fakeDsh'
 import { heldKeysOf } from '@/modelRelay/machineKeys'
@@ -34,7 +34,7 @@ describe('collectModelSetup', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-collect-test-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-collect-test-'))
         dirs.push(dir)
         return dir
     }
@@ -657,7 +657,7 @@ describe('collectModelSetup', () => {
             ['an anchor', '- id: llm-pi-ai\n  config:\n    providers:\n      a:\n        baseURL: &u https://a.example.com\n        apiKeyEnv: A_KEY\n      b:\n        baseURL: *u\n        apiKeyEnv: B_KEY\n', /anchor or alias/],
             ['a credential written into a route', '- id: llm-pi-ai\n  config:\n    providers:\n      r:\n        apiKey: sk-inline-route-secret\n        baseURL: https://r.example.com\n', /credential/],
             ['a route that is not a mapping', '- id: llm-pi-ai\n  config:\n    providers:\n      r: https://r.example.com\n', /not a mapping/],
-            ['a route under a name the hub gives its own routes', '- id: llm-pi-ai\n  config:\n    providers:\n      hapi-abcdefgh:\n        baseURL: https://r.example.com\n', /name the hub gives/],
+            ['a route under a name the hub gives its own routes', '- id: llm-pi-ai\n  config:\n    providers:\n      berry-abcdefgh:\n        baseURL: https://r.example.com\n', /name the hub gives/],
         ]
         for (const [what, row, why] of cases) {
             const deps = { dshHome: dir, runDsh: rawDsh(`${DSH_BASE_DUMP}\n${row}`), env: { DEEPSEEK_API_KEY: 'sk-dsh-key' } }
@@ -724,7 +724,7 @@ describe('collectModelSetup', () => {
 
         const custom = await collectV2(
             { agents: ['dsh'] },
-            { dshHome: dir, runDsh: fakeDsh(), env: { HAPI_DSH_ACP_COMMAND: '/opt/custom-dsh' } }
+            { dshHome: dir, runDsh: fakeDsh(), env: { BERRY_DSH_ACP_COMMAND: '/opt/custom-dsh' } }
         )
         expect(custom.dsh).toMatchObject({ status: 'unsupported', baseUrl: null, hasKey: false, defaultModelId: null, models: [] })
         expect(custom.dsh?.note).toMatch(/custom DSH server/)

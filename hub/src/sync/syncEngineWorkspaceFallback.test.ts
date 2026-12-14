@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { Store } from '../store'
 import { RpcGateway, RpcTargetMissingError } from './rpcGateway'

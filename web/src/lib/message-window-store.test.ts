@@ -42,6 +42,7 @@ import {
     subscribeMessageWindow,
     syncTailMessages,
     recoverWindowAfterGapResume,
+    observeTimelineStamp,
     updateMessageStatus,
 } from '@/lib/message-window-store'
 import {
@@ -487,7 +488,7 @@ it('fetches one older context page before first paint when the cold page is tool
 
     it('fetches the context page on cached re-entry when the latest page is tool-only, so the thread never paints blank', async () => {
         const id = sessionId('reentry-tool-only')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'cached', seq: 5, at: 5_000 })],
             hasMore: true,
             oldestPositionAt: 5_000,
@@ -736,7 +737,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('renders a persisted window immediately, then requests a small latest tail on re-entry', async () => {
         const id = sessionId('reentry')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -786,7 +787,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('keeps the catch-up flag across a failed re-entry sync and clears it once a retry lands', async () => {
         const id = sessionId('reentry-failure')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -833,7 +834,7 @@ it('fetches one older context page before first paint when the cold page is tool
             { type: 'turn_duration', flavor: 'codex', durationMs: 39_426 }
         ].map((data, index) => ({ id: `round-${index}`, seq: 40 + index, localId: null,
             createdAt: 40_000 + index, content: { role: 'agent', content: { type: 'codex', data: { ...data, turn_id: 'round' } } } }))
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: tail, hasMore: true, oldestPositionAt: 40_000, oldestPositionSeq: 40,
             newestPositionAt: 40_002, newestPositionSeq: 42, epoch: 3
         }))
@@ -867,7 +868,7 @@ it('fetches one older context page before first paint when the cold page is tool
             invokedAt: null,
             status: 'queued'
         })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached, queued],
             hasMore: true,
             oldestPositionAt: 4_000,
@@ -897,7 +898,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('merges the fresh tail over the cached history on re-entry and arms gap recovery when disjoint', async () => {
         const id = sessionId('reentry-older-history')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -940,7 +941,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('keeps cached messages visible when the re-entry refresh fails', async () => {
         const id = sessionId('reentry-refresh-failure')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -968,7 +969,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('preserves live and optimistic rows that arrive during a re-entry refresh', async () => {
         const id = sessionId('reentry-concurrent-rows')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -1011,7 +1012,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('keeps incremental synchronization for non-activation refreshes', async () => {
         const id = sessionId('incremental-refresh')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -1241,7 +1242,7 @@ it('fetches one older context page before first paint when the cold page is tool
     it('invalidates an in-flight incremental request when re-entry prioritizes latest', async () => {
         const id = sessionId('reentry-in-flight')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [cached],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -2421,7 +2422,7 @@ describe('reading forward from a context window', () => {
         const id = sessionId('context-forward-already-loaded')
         // A hit already inside the rendered window: loadMessageContext is
         // skipped, so there is no cursor, but the search lock is held.
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: Array.from({ length: 700 }, (_, i) => makeAgentMessage({
                 id: `row-${i}`, seq: i + 100, at: (i + 100) * 1_000
             })),
@@ -2464,7 +2465,7 @@ describe('reading forward from a context window', () => {
 
     it('restores the forward cursor from a persisted context window', () => {
         const id = sessionId('context-forward-persist')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'target', seq: 40, at: 40_000 })],
             hasMore: false,
             oldestPositionAt: 40_000,
@@ -2483,7 +2484,7 @@ describe('reading forward from a context window', () => {
 
     it('does not resume forward loading for a legacy window with no context cursor', () => {
         const id = sessionId('context-forward-legacy')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })],
             hasMore: false,
             oldestPositionAt: 40_000,
@@ -2680,7 +2681,7 @@ describe('search-target message context', () => {
         await expect(loadMessageContext(api, id, target.id)).resolves.toBe(true)
         await new Promise((resolve) => setTimeout(resolve, 250))
 
-        const raw = sessionStorage.getItem(`hapi:message-window:v3:${id}`)
+        const raw = sessionStorage.getItem(`berry:message-window:v3:${id}`)
         expect(raw).toBeNull()
 
         const reloadedId = sessionId('search-context-persistence-reloaded')
@@ -2690,7 +2691,7 @@ describe('search-target message context', () => {
 
     it('forces a latest reset for legacy cached windows without the persisted flag', () => {
         const id = sessionId('legacy-history-cache')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'legacy', seq: 40, at: 40_000 })],
             hasMore: true,
             oldestPositionAt: 40_000,
@@ -2823,7 +2824,7 @@ describe('optimistic and queued-message operations', () => {
 describe('V2 persistence boundary', () => {
     it('ignores the V1 pending-buffer state entirely', () => {
         const id = sessionId('ignore-v1')
-        sessionStorage.setItem(`hapi:message-window:v1:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v1:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'legacy', seq: 1, at: 1 })],
             pending: []
         }))
@@ -2833,7 +2834,7 @@ describe('V2 persistence boundary', () => {
 
     it('hydrates V2 sending rows as queued reconciliation candidates', () => {
         const id = sessionId('hydrate-sending')
-        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeUserMessage({
                 id: 'local-1',
                 localId: 'local-1',
@@ -3037,6 +3038,88 @@ describe('gap recovery', () => {
     function mergedContentOf(state: ReturnType<typeof getMessageWindowState>): unknown {
         return state.messages.find(message => message.id === 'call-row')?.content
     }
+
+    it('confirms only a successful heartbeat reconcile, even for a same-head edit', async () => {
+        const id = sessionId('heartbeat-edit')
+        const current = () => true
+        const stale = toolCallRow('call-row', 10, 1000, 'in_progress')
+        const merged = toolCallRow('call-row', 10, 1000, 'completed')
+        const missed = makeAgentMessage({ id: 'missed', at: 1100, seq: 11 })
+        let latest = [stale]
+        let pages = 0
+        const api = createApi(async (_, query) => {
+            if (query.afterAt !== undefined) {
+                const head = latest.at(-1)!
+                return afterResponse(latest.filter(row => row.seq! > query.afterSeq!), {
+                    nextAfterAt: head.createdAt, nextAfterSeq: head.seq!, snapshotHeadAt: head.createdAt, snapshotHeadSeq: head.seq!
+                })
+            }
+            if (++pages === 3) throw new Error('offline')
+            return latestResponse(latest)
+        })
+        const beat = (value: string) => observeTimelineStamp(api, id, value.repeat(32), current)
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        try {
+            await syncTailMessages(api, id)
+            await beat('a')
+            await beat('a')
+            expect(pages).toBe(2)
+            latest = [merged]
+            setMessageWindowTargetLock(id, true)
+            await beat('b')
+            expect(pages).toBe(2)
+            setMessageWindowTargetLock(id, false)
+            await beat('b')
+            expect(getMessageWindowState(id).warning).toBe('offline')
+            await beat('b')
+            await beat('b')
+            expect(pages).toBe(4)
+            expect(mergedContentOf(getMessageWindowState(id))).toEqual(merged.content)
+            latest.push(missed)
+            await beat('c')
+            expect(getMessageWindowState(id).messages.map(row => row.id)).toEqual(['call-row', 'missed'])
+            clearMessageWindow(id)
+            await beat('c')
+            expect(pages).toBe(6)
+        } finally {
+            unsubscribe()
+        }
+    })
+
+    it('drains an older read, coalesces trailing stamps and drops queued work on teardown', async () => {
+        const id = sessionId('heartbeat-busy')
+        const getMessages = vi.fn(async () => latestResponse([]))
+        const api = createApi(getMessages)
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        const current = () => true
+        const beat = (value: string) => observeTimelineStamp(api, id, value.repeat(32), current)
+        const open = deferred<MessagesResponse>()
+        const first = deferred<MessagesResponse>()
+        getMessages.mockReturnValueOnce(open.promise).mockReturnValueOnce(first.promise)
+        const opening = syncTailMessages(api, id)
+        const recovering = beat('a')
+        await beat('a')
+        expect(getMessages).toHaveBeenCalledTimes(1)
+        open.resolve(latestResponse([]))
+        await opening
+        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
+        await beat('b')
+        await beat('c')
+        expect(getMessages).toHaveBeenCalledTimes(2)
+        first.resolve(latestResponse([]))
+        await recovering
+        await beat('c')
+        expect(getMessages).toHaveBeenCalledTimes(3)
+        const last = deferred<MessagesResponse>()
+        getMessages.mockReturnValueOnce(last.promise)
+        const finishing = beat('d')
+        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(4))
+        await beat('e')
+        unsubscribe()
+        last.resolve(latestResponse([]))
+        await finishing
+        expect(getMessages).toHaveBeenCalledTimes(4)
+    })
 
     it('replaces a merged row with its current content after a gap resume', async () => {
         const id = sessionId('gap-recovery')
@@ -3760,7 +3843,7 @@ describe('gap recovery', () => {
             // once inactive count exceeded MAX_RETAINED_INACTIVE_WINDOWS.
             // Note: calling getMessageWindowState(evictableOldestId) re-creates an empty shell,
             // so verify both in-memory emptiness and sessionStorage cleanup.
-            expect(sessionStorage.getItem(`hapi:message-window:v2:${evictableOldestId}`)).toBeNull()
+            expect(sessionStorage.getItem(`berry:message-window:v2:${evictableOldestId}`)).toBeNull()
             expect(getMessageWindowState(evictableOldestId).messages).toEqual([])
             expect(getMessageWindowState(ids.at(-1)!).messages).toHaveLength(1)
 
@@ -3777,9 +3860,9 @@ describe('gap recovery', () => {
             const unhydratedFailedId = sessionId('reload-failed')
             const unhydratedIndeterminateId = sessionId('reload-indeterminate')
             const unhydratedEvictableId = sessionId('reload-evictable')
-            const failedKey = `hapi:message-window:v2:${unhydratedFailedId}`
-            const indeterminateKey = `hapi:message-window:v2:${unhydratedIndeterminateId}`
-            const evictableKey = `hapi:message-window:v2:${unhydratedEvictableId}`
+            const failedKey = `berry:message-window:v2:${unhydratedFailedId}`
+            const indeterminateKey = `berry:message-window:v2:${unhydratedIndeterminateId}`
+            const evictableKey = `berry:message-window:v2:${unhydratedEvictableId}`
 
             sessionStorage.setItem(failedKey, JSON.stringify({
                 messages: [
@@ -3888,7 +3971,7 @@ describe('gap recovery', () => {
         const parseSpy = vi.spyOn(JSON, 'parse')
         try {
             const unhydratedId = sessionId('unhydrated-under-limit')
-            sessionStorage.setItem(`hapi:message-window:v2:${unhydratedId}`, JSON.stringify({
+            sessionStorage.setItem(`berry:message-window:v2:${unhydratedId}`, JSON.stringify({
                 messages: [makeUserMessage({ id: 'msg-unhydrated', seq: 1, createdAt: 100, invokedAt: 100 })],
                 hasMore: false,
                 oldestPositionAt: 100,
@@ -3911,7 +3994,7 @@ describe('gap recovery', () => {
             vi.advanceTimersByTime(300)
 
             expect(parseSpy).not.toHaveBeenCalled()
-            expect(sessionStorage.getItem(`hapi:message-window:v2:${unhydratedId}`)).not.toBeNull()
+            expect(sessionStorage.getItem(`berry:message-window:v2:${unhydratedId}`)).not.toBeNull()
         } finally {
             parseSpy.mockRestore()
             vi.useRealTimers()
@@ -3958,7 +4041,7 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
         await vi.advanceTimersByTimeAsync(PERSIST_THROTTLE_MS - 1_000 + 50)
         const persisted = await readOfflineWindow<{ messages: DecryptedMessage[] }>(getActiveOfflineCacheScope(), id)
         expect(persisted?.messages.map((m) => m.id)).toEqual(['m-1'])
-        expect(setItemSpy).not.toHaveBeenCalledWith(`hapi:message-window:v3:${id}`, expect.any(String))
+        expect(setItemSpy).not.toHaveBeenCalledWith(`berry:message-window:v3:${id}`, expect.any(String))
     })
 
     it('flushes pending windows immediately on visibilitychange(hidden) and pagehide', async () => {
@@ -4002,7 +4085,7 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
     it('migrates legacy hapi:message-window:v3:* entries from localStorage into IndexedDB and cleans them up', async () => {
         fakeIdb = installFakeIndexedDb()
         const id = sessionId('legacy-migrate')
-        const legacyKey = `hapi:message-window:v3:${id}`
+        const legacyKey = `berry:message-window:v3:${id}`
         localStorage.setItem(legacyKey, JSON.stringify({
             messages: [makeAgentMessage({ id: 'migrated-msg', seq: 3, at: 3_000 })],
             hasMore: true,
@@ -4013,12 +4096,12 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
             epoch: 2,
             requiresLatestReset: false
         }))
-        localStorage.setItem('hapi:message-window:v3:__lru__', JSON.stringify([id]))
+        localStorage.setItem('berry:message-window:v3:__lru__', JSON.stringify([id]))
 
         const count = await migrateLegacyMessageWindowsToIdb()
         expect(count).toBe(1)
         expect(localStorage.getItem(legacyKey)).toBeNull()
-        expect(localStorage.getItem('hapi:message-window:v3:__lru__')).toBeNull()
+        expect(localStorage.getItem('berry:message-window:v3:__lru__')).toBeNull()
 
         const fromIdb = await readOfflineWindow<{ messages: DecryptedMessage[] }>(getActiveOfflineCacheScope(), id)
         expect(fromIdb?.messages.map((m) => m.id)).toEqual(['migrated-msg'])
@@ -4050,8 +4133,8 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
     // Legacy localStorage cleanup & storage-pressure relief for unmigrated entries.
     const storedWindow = (id: string, characters: number, cjk = false) =>
         JSON.stringify({ messages: [], pad: (cjk ? '中' : 'x').repeat(characters) })
-    const lruKey = 'hapi:message-window:v3:__lru__'
-    const windowKey = (id: string) => `hapi:message-window:v3:${id}`
+    const lruKey = 'berry:message-window:v3:__lru__'
+    const windowKey = (id: string) => `berry:message-window:v3:${id}`
 
     describe('legacy localStorage window budget and storage pressure relief', () => {
         const first = sessionId('budget-first')
@@ -4088,7 +4171,7 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
 
     it('hydrates a window persisted only in localStorage after a restart', () => {
         const id = sessionId('restart-reentry')
-        localStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+        localStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
             messages: [makeAgentMessage({ id: 'kept', seq: 5, at: 5_000 })],
             hasMore: true,
             oldestPositionAt: 5_000,

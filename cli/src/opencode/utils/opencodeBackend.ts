@@ -77,7 +77,7 @@ function filterEnv(env: NodeJS.ProcessEnv): Record<string, string> {
  * ephemeral probe socket (`listen(0)`) and immediately closing it before
  * resolving. `opencode acp` does not announce the port it actually bound
  * when launched with `--port 0` (verified 2026-07-30 — no port appears in
- * stdout/stderr even at DEBUG log level), so HAPI must pick the port itself
+ * stdout/stderr even at DEBUG log level), so Berry Bot must pick the port itself
  * and hand it to the subprocess explicitly via `--port`. There is a
  * theoretical reuse race between this function releasing the port and the
  * subprocess binding it, but both sides are loopback-only local processes,
@@ -120,7 +120,7 @@ export function createOpencodeBackend(opts: {
 }): AcpSdkBackend {
     const env = buildOpencodeEnv();
     // Propagate the resolved peer-tools switch onto the wrapped agent so its
-    // shells (`hapi ping-peer` / `inspect-peer`) resolve the captured value
+    // shells (`berry-bot ping-peer` / `inspect-peer`) resolve the captured value
     // instead of the wrapper's module memory. Machine-level env overrides stay
     // authoritative inside peerToolsEnvOverlay.
     Object.assign(env, peerToolsEnvOverlay(opts.peerToolsDisabled ?? isPeerToolsDisabled()));

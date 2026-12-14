@@ -8,45 +8,33 @@ describe('StatusBar context details popover', () => {
         localStorage.clear()
     })
 
-    it('keeps stable connection labels in English and offsets the whole left status', () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+    it('no longer paints a connection light of its own', () => {
+        // The light split in two: presence is above the session title (`SessionPresenceIndicator`), the agent's
+        // working glow rides the reply it is writing (`ThinkingIndicator`). Neither is the composer's business.
+        localStorage.setItem('berry-lang', 'zh-CN')
         const { rerender } = render(
             <I18nProvider>
                 <StatusBar active thinking={false} agentState={null} />
             </I18nProvider>
         )
-
-        const onlineLabel = screen.getByText('online')
-        expect(onlineLabel.className.split(' ')).not.toContain('top-px')
-        expect(onlineLabel.previousElementSibling?.className.split(' ')).not.toContain('top-px')
-        expect(onlineLabel.parentElement?.className.split(' ')).toContain('top-px')
-        expect(onlineLabel.parentElement?.className.split(' ')).toContain('sm:top-0.5')
+        expect(screen.queryByText('在线')).toBeNull()
+        expect(screen.queryByText('online')).toBeNull()
 
         rerender(
             <I18nProvider>
                 <StatusBar active={false} thinking={false} agentState={null} />
             </I18nProvider>
         )
-
-        const offlineLabel = screen.getByText('offline')
-        expect(offlineLabel.className.split(' ')).toContain('text-[#999]')
-        expect(offlineLabel.className.split(' ')).not.toContain('top-px')
-        expect(offlineLabel.previousElementSibling?.className.split(' ')).toContain('bg-[#999]')
-        expect(offlineLabel.previousElementSibling?.className.split(' ')).not.toContain('top-px')
-        expect(offlineLabel.parentElement?.className.split(' ')).toContain('top-px')
-        expect(offlineLabel.parentElement?.className.split(' ')).toContain('sm:top-0.5')
+        expect(screen.queryByText('离线')).toBeNull()
+        expect(screen.queryByText('offline')).toBeNull()
 
         rerender(
             <I18nProvider>
                 <StatusBar active thinking agentState={null} />
             </I18nProvider>
         )
-
-        const thinkingLabel = screen.getByText(/…$/)
-        expect(thinkingLabel.className.split(' ')).not.toContain('top-px')
-        expect(thinkingLabel.previousElementSibling?.className.split(' ')).not.toContain('top-px')
-        expect(thinkingLabel.parentElement?.className.split(' ')).toContain('top-px')
-        expect(thinkingLabel.parentElement?.className.split(' ')).toContain('sm:top-0.5')
+        // The vibing word is gone from here too: it belongs beside the message's share button.
+        expect(screen.queryByText(/…$/)).toBeNull()
     })
 
     it('uses an effort-only reasoning label on mobile and the full label on desktop', () => {
@@ -168,7 +156,7 @@ describe('StatusBar context details popover', () => {
     })
 
     it('opens from the mobile-accessible context trigger and keeps the requested detail order', async () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
         render(
             <I18nProvider>
                 <StatusBar
@@ -182,17 +170,11 @@ describe('StatusBar context details popover', () => {
             </I18nProvider>
         )
 
-        const connectionLabel = screen.getByText('online')
-        const leftStatusGroup = connectionLabel.parentElement?.parentElement
+        const contextLabel = screen.getByTestId('context-usage-compact')
+        const leftStatusGroup = contextLabel.parentElement?.parentElement
         const statusBar = leftStatusGroup?.parentElement
         const rightStatusGroup = statusBar?.lastElementChild
         expect(statusBar?.className.split(' ')).toContain('items-baseline')
-        expect(leftStatusGroup?.className.split(' ')).toContain('items-baseline')
-        expect(rightStatusGroup?.className.split(' ')).toContain('items-baseline')
-        expect(connectionLabel.className.split(' ')).not.toContain('top-px')
-        expect(connectionLabel.previousElementSibling?.className.split(' ')).not.toContain('top-px')
-        expect(connectionLabel.parentElement?.className.split(' ')).toContain('top-px')
-        expect(connectionLabel.parentElement?.className.split(' ')).toContain('sm:top-0.5')
         expect(leftStatusGroup?.className.split(' ')).toContain('gap-2')
         expect(leftStatusGroup?.className.split(' ')).not.toContain('sm:gap-3')
         expect(rightStatusGroup?.className.split(' ')).toContain('gap-2')
@@ -217,7 +199,7 @@ describe('StatusBar context details popover', () => {
     })
 
     it('gives the phone line the same meter as the wider layout', () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
         render(
             <I18nProvider>
                 <StatusBar
@@ -243,7 +225,7 @@ describe('StatusBar context details popover', () => {
     })
 
     it('localizes the popover content without localizing the external left label', async () => {
-        localStorage.setItem('hapi-lang', 'en')
+        localStorage.setItem('berry-lang', 'en')
         render(
             <I18nProvider>
                 <StatusBar

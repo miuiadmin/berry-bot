@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import type { Machine, SyncEngine } from '../../../sync/syncEngine'
 import { Store } from '../../../store'
 import { OPENCODE_LOCAL_SESSION_SOURCE, PI_LOCAL_SESSION_SOURCE, CODEX_LOCAL_SESSION_SOURCE, CLAUDE_LOCAL_SESSION_SOURCE } from './sources'
@@ -359,7 +359,7 @@ describe('generic local import', () => {
         expect((metadata.piImportState as Record<string, unknown>).state).toBe('diverged')
     })
 
-    it('does not reapply transcript launch hints over a HAPI-side model change on re-import', async () => {
+    it('does not reapply transcript launch hints over a Berry Bot-side model change on re-import', async () => {
         const { store, engine } = harness()
         stores.push(store)
         const piTranscript: LocalTranscript = {
@@ -398,12 +398,12 @@ describe('generic local import', () => {
     it('stamps already_in_hapi as failed instead of diverged', async () => {
         const { store, engine } = harness()
         stores.push(store)
-        const created = store.sessions.getOrCreateSession('hapi-native-pi', {
+        const created = store.sessions.getOrCreateSession('berry-native-pi', {
             machineId: 'm-1',
             flavor: 'pi',
             piSessionId: 'pi-native'
         }, {}, 'default')
-        store.messages.addImportedMessage(created.id, userContent('typed in HAPI'), 'local-1', 1)
+        store.messages.addImportedMessage(created.id, userContent('typed in Berry Bot'), 'local-1', 1)
         const transcript: LocalTranscript = {
             flavor: 'pi',
             id: 'pi-native',
@@ -424,7 +424,7 @@ describe('generic local import', () => {
         expect((metadata.piImportState as Record<string, unknown>).state).toBe('failed')
     })
 
-    it('preserves a custom HAPI session name on re-import', async () => {
+    it('preserves a custom Berry Bot session name on re-import', async () => {
         const { store, engine } = harness()
         stores.push(store)
         const transcript = opencodeTranscript('ses-1', ['one'])
@@ -439,11 +439,11 @@ describe('generic local import', () => {
         expect((renamed.metadata as Record<string, unknown>).name).toBe('My custom name')
     })
 
-    it('reports already_in_hapi for a HAPI-created session bound to the native id', async () => {
+    it('reports already_in_hapi for a Berry Bot-created session bound to the native id', async () => {
         const { store, engine } = harness()
         stores.push(store)
         const created = store.sessions.getOrCreateSession('live-tag', { flavor: 'opencode', opencodeSessionId: 'ses-1', machineId: 'm-1' }, null, 'default')
-        store.messages.addImportedMessage(created.id, userContent('hello from hapi'), 'local-1', 1)
+        store.messages.addImportedMessage(created.id, userContent('hello from berry'), 'local-1', 1)
         const outcome = await importLocalTranscript({
             store, engine, namespace: 'default', source: OPENCODE_LOCAL_SESSION_SOURCE,
             transcript: opencodeTranscript('ses-1', ['native history']), machine: machine()

@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@hapi/protocol/types'
+import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@berry/protocol/types'
 import {
     DeleteMessagesRpcResponseSchema,
     PrepareBotHomeResponseSchema,
+    UpgradeRunnerResponseSchema,
     type BlobPushRequestPayload,
     type DeleteMessagesRpcRequest,
     type DeleteMessagesRpcResponse,
     type DeleteNativeMessagesRpcRequest,
     type PrepareBotHomeRequest,
-    type PrepareBotHomeResponse
-} from '@hapi/protocol'
+    type PrepareBotHomeResponse,
+    type UpgradeRunnerRequest,
+    type UpgradeRunnerResponse,
+} from '@berry/protocol'
 import {
     CONTROL_RPC_TIMEOUT_MS,
     DEFAULT_RPC_TIMEOUT_MS,
@@ -19,14 +22,14 @@ import {
     PERMISSION_REQUEST_NOT_FOUND_MESSAGE,
     RPC_METHODS,
     type SessionStopPreparationLease
-} from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol/rpcMethods'
 import {
     ApplyAgentModelConfigResponseSchema,
     InspectAgentModelConfigResponseSchema,
     type ApplyAgentModelConfigRequest,
     type ApplyAgentModelConfigResponse,
     type InspectAgentModelConfigResponse,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import {
     UsageQueryResultSchema,
     UsageQuerySettingsResponseSchema,
@@ -35,7 +38,7 @@ import {
     type UsageQueryResult,
     type UsageQuerySettingsResponse,
     type UsageQueryTemplate
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import {
     ArchiveCodexSessionRpcResponseSchema,
     AgentAvailabilityResponseSchema,
@@ -48,10 +51,10 @@ import {
     ListOpencodeSessionsRpcResponseSchema,
     ListPiSessionsRpcResponseSchema,
     PrepareCursorImportRpcResponseSchema
-} from '@hapi/protocol/apiTypes'
-import type { PrepareCursorImportRpcResponse } from '@hapi/protocol/apiTypes'
-import { ListLocalSessionsRpcResponseSchema } from '@hapi/protocol/localTranscript'
-import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@hapi/protocol/localTranscript'
+} from '@berry/protocol/apiTypes'
+import type { PrepareCursorImportRpcResponse } from '@berry/protocol/apiTypes'
+import { ListLocalSessionsRpcResponseSchema } from '@berry/protocol/localTranscript'
+import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@berry/protocol/localTranscript'
 import type {
     AbortChunkedUploadResponse,
     AgyModelsResponse,
@@ -102,7 +105,7 @@ import type {
     WorkspaceGitDiffNumstatRequest,
     WorkspaceGitDiffFileRequest,
     WorkspaceRipgrepRequest
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import {
     CollectModelSetupResponseSchema,
     CollectModelSetupV2ResponseSchema,
@@ -117,7 +120,7 @@ import {
     parseDshModelValue,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import type { Server } from 'socket.io'
 import type { RpcRegistry } from '../socket/rpcRegistry'
 import { namesACatalogModel, type CatalogPlan } from './modelCatalogPlans'
@@ -520,7 +523,7 @@ export class RpcGateway {
         copilotAgentMode?: CopilotAgentMode,
         startingMode?: 'remote' | 'pty',
         // Hub session id for this spawn (preallocated stub or reopen). Runner
-        // stamps `--existing-session-id` or `--hapi-session-id` by flavor; the
+        // stamps `--existing-session-id` or `--berry-session-id` by flavor; the
         // latter is adopt-stub (create/getOrCreate with id), not reopen.
         forkSession?: boolean,
         /** Fresh machine-spawn stub — distinct from reopen existingSessionId. */
@@ -780,6 +783,14 @@ export class RpcGateway {
 
     async stopRunner(machineId: string): Promise<void> {
         await this.machineRpc(machineId, RPC_METHODS.StopRunner, {})
+    }
+
+    async upgradeRunner(
+        machineId: string,
+        request: UpgradeRunnerRequest = {}
+    ): Promise<UpgradeRunnerResponse> {
+        const result = await this.machineRpc(machineId, RPC_METHODS.UpgradeRunner, request, 180_000)
+        return UpgradeRunnerResponseSchema.parse(result)
     }
 
     async applyAgentModelConfig(
@@ -1139,20 +1150,20 @@ export class RpcGateway {
     async forkConversation(
         sessionId: string,
         params: { messageLocalId?: string; latestCompleted?: boolean; lastTurnId?: string }
-    ): Promise<import('@hapi/protocol/apiTypes').ForkConversationRpcResponse> {
+    ): Promise<import('@berry/protocol/apiTypes').ForkConversationRpcResponse> {
         return await this.sessionRpc(
             sessionId,
             RPC_METHODS.ForkConversation,
             params,
             120_000
-        ) as import('@hapi/protocol/apiTypes').ForkConversationRpcResponse
+        ) as import('@berry/protocol/apiTypes').ForkConversationRpcResponse
     }
 
     /** Ask a preview-capable shared runtime where its fork boundary sits. */
     async previewForkBoundary(
         sessionId: string,
-        params: import('@hapi/protocol/apiTypes').PreviewForkBoundaryRequest
-    ): Promise<import('@hapi/protocol/apiTypes').PreviewForkBoundaryResult> {
+        params: import('@berry/protocol/apiTypes').PreviewForkBoundaryRequest
+    ): Promise<import('@berry/protocol/apiTypes').PreviewForkBoundaryResult> {
         // A CLI handler failure arrives as a RESOLVED {error} envelope
         // (RpcHandlerManager serializes thrown errors), not a rejected RPC:
         // unwrapped, the cast would answer the preview with a cut of
@@ -1162,12 +1173,12 @@ export class RpcGateway {
             RPC_METHODS.PreviewForkBoundary,
             params,
             30_000
-        ) as import('@hapi/protocol/apiTypes').PreviewForkBoundaryResult & { error?: unknown }
+        ) as import('@berry/protocol/apiTypes').PreviewForkBoundaryResult & { error?: unknown }
         if (typeof result?.error === 'string' && result.error) throw new Error(result.error)
         return result
     }
 
-    async forkArchivedCodex(machineId: string, request: import('@hapi/protocol/apiTypes').ForkArchivedCodexRequest): Promise<import('@hapi/protocol/apiTypes').ForkArchivedCodexResponse> {
+    async forkArchivedCodex(machineId: string, request: import('@berry/protocol/apiTypes').ForkArchivedCodexRequest): Promise<import('@berry/protocol/apiTypes').ForkArchivedCodexResponse> {
         const result = await this.machineRpc(machineId, RPC_METHODS.ForkArchivedCodex, request, 120_000) as Record<string, unknown>
         if (typeof result?.error === 'string') return { error: result.error, rollbackSafe: result.rollbackSafe === true }
         if (typeof result?.nativeSessionId !== 'string' || !result.nativeSessionId) throw new Error('Native archived fork did not return a session id')
@@ -1196,14 +1207,14 @@ export class RpcGateway {
 
     async rewindConversation(
         sessionId: string,
-        params: { messageLocalId: string; discardedThroughSeq?: number; opencodeRewind?: import('@hapi/protocol/schemas').OpenCodeRewindOperation }
-    ): Promise<import('@hapi/protocol/apiTypes').RewindConversationRpcResult> {
+        params: { messageLocalId: string; discardedThroughSeq?: number; opencodeRewind?: import('@berry/protocol/schemas').OpenCodeRewindOperation }
+    ): Promise<import('@berry/protocol/apiTypes').RewindConversationRpcResult> {
         return await this.sessionRpc(
             sessionId,
             RPC_METHODS.RewindConversation,
             params,
             120_000
-        ) as import('@hapi/protocol/apiTypes').RewindConversationRpcResult
+        ) as import('@berry/protocol/apiTypes').RewindConversationRpcResult
     }
 
     async deleteMessages(

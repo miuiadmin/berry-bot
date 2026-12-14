@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test'
-import { toSessionSummary } from '@hapi/protocol'
-import type { SyncEvent } from '@hapi/protocol/types'
+import { toSessionSummary } from '@berry/protocol'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { registerSessionHandlers } from '../socket/handlers/cli/sessionHandlers'
@@ -373,18 +373,18 @@ describe('session model', () => {
 
         const oldRefs = [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1,
-            url: 'https://github.com/tiann/hapi/pull/1',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1',
             role: 'primary' as const,
             source: 'user' as const,
             linkedAt: 1
         }]
         const healthRefs = [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1,
-            url: 'https://github.com/tiann/hapi/pull/1',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1',
             role: 'primary' as const,
             source: 'agent' as const,
             linkedAt: 1,
@@ -445,9 +445,9 @@ describe('session model', () => {
 
         const oldRefs = [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 2,
-            url: 'https://github.com/tiann/hapi/pull/2',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/2',
             role: 'primary' as const,
             source: 'user' as const,
             linkedAt: 1
@@ -500,9 +500,9 @@ describe('session model', () => {
                 flavor: 'codex',
                 externalRefs: [{
                     kind: 'github_pr' as const,
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 3,
-                    url: 'https://github.com/tiann/hapi/pull/3',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/3',
                     role: 'primary' as const,
                     source: 'user' as const,
                     linkedAt: 1
@@ -572,9 +572,9 @@ describe('session model', () => {
 
         const refs = await cache.mutateSessionExternalRefs(session.id, () => [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1163,
-            url: 'https://github.com/tiann/hapi/pull/1163',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1163',
             role: 'primary' as const,
             source: 'user' as const,
             linkedAt: 1
@@ -615,9 +615,9 @@ describe('session model', () => {
 
         await cache.setSessionExternalRefs(allocatedId, [{
             kind: 'github_pr',
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1163,
-            url: 'https://github.com/tiann/hapi/pull/1163',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1163',
             role: 'primary',
             source: 'user',
             linkedAt: 1,
@@ -2087,7 +2087,7 @@ describe('session model', () => {
                 content: {
                     type: 'output',
                     data: {
-                        sessionId: 'hapi-session-id-not-claude-uuid'
+                        sessionId: 'berry-session-id-not-claude-uuid'
                     }
                 }
             })

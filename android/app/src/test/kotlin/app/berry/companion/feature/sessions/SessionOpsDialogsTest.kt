@@ -99,9 +99,9 @@ class SessionOpsDialogsTest {
         compose.onNodeWithText("Failed to rename. Please try again.").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsDisplayed().assertIsEnabled()
 
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         val field = tag("rename-session-field")
-        val errorBox = tag("hapi-dialog-error")
+        val errorBox = tag("berry-dialog-error")
         val cancel = compose.onNodeWithText("Cancel", useUnmergedTree = true).fetchSemanticsNode().rect()
         assertClose(372.dp, dialog.right - dialog.left, "dialog width")
         assertClose(62.dp, field.top - dialog.top, "field under title")
@@ -138,7 +138,7 @@ class SessionOpsDialogsTest {
 
         compose.onNodeWithText("Generate").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-dialog-error").assertIsDisplayed()
+        compose.onNodeWithTag("berry-dialog-error").assertIsDisplayed()
         compose.onNodeWithText("Failed to generate a title. Please try again.").assertIsDisplayed()
     }
 
@@ -380,7 +380,7 @@ class SessionOpsDialogsTest {
             }
         }
         compose.waitForIdle()
-        compose.onAllNodesWithTag("hapi-dialog-error").assertCountEquals(0)
+        compose.onAllNodesWithTag("berry-dialog-error").assertCountEquals(0)
 
         compose.onNodeWithText("Delete").performClick()
         compose.waitForIdle()
@@ -395,11 +395,11 @@ class SessionOpsDialogsTest {
         compose.onNodeWithText("Directory is busy").assertIsDisplayed()
         compose.onNodeWithText("Delete").assertIsDisplayed().assertIsEnabled()
 
-        val dialog = tag("hapi-dialog")
+        val dialog = tag("berry-dialog")
         val title = compose.onNodeWithText("Delete Session", useUnmergedTree = true).fetchSemanticsNode().rect()
         val description = compose.onAllNodes(hasText("fx: event-compact-summary", substring = true), useUnmergedTree = true)
             .fetchSemanticsNodes().first { it.positionInRoot.y > title.bottom.value * compose.density.density }.rect()
-        val errorBox = tag("hapi-dialog-error")
+        val errorBox = tag("berry-dialog-error")
         val cancel = compose.onNodeWithText("Cancel", useUnmergedTree = true).fetchSemanticsNode().rect()
         assertClose(60.dp, description.top - dialog.top, "description under title")
         assertClose(14.dp, errorBox.top - description.bottom, "red block 14dp under description")
@@ -482,7 +482,7 @@ class SessionOpsDialogsTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-dialog-error").assertIsDisplayed()
+        compose.onNodeWithTag("berry-dialog-error").assertIsDisplayed()
         compose.onNodeWithText("Boundary not found").assertIsDisplayed()
     }
 
@@ -500,7 +500,7 @@ class SessionOpsDialogsTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("hapi-dialog-error").assertIsDisplayed()
+        compose.onNodeWithTag("berry-dialog-error").assertIsDisplayed()
         compose.onNodeWithText("Operation failed. Please try again.").assertIsDisplayed()
     }
 

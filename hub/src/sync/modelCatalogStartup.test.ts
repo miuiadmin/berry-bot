@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import { setSettingsLockMaxAttemptsForTests } from '@hapi/protocol/settingsFileLock'
-import type { CollectModelSetupV2Response, ModelCatalog } from '@hapi/protocol/modelCatalog'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import { setSettingsLockMaxAttemptsForTests } from '@berry/protocol/settingsFileLock'
+import type { CollectModelSetupV2Response, ModelCatalog } from '@berry/protocol/modelCatalog'
 import { readAgentModelConfig } from '../config/agentModelConfig'
 import { mergeCollectedSetup, takeStoredKeysOutOfCatalogOnStart, updateModelCatalog } from '../config/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
@@ -61,7 +61,7 @@ describe('the model catalog and the hub starting', () => {
     })
 
     function tmpDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-catalog-start-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-catalog-start-'))
         dirs.push(dir)
         return dir
     }

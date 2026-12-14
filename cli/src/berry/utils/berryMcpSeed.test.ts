@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { seedBerryHapiMcpBridge } from './berryMcpSeed'
+import { seedBerryBotMcpBridge } from './berryMcpSeed'
 
-const HAPI_SERVER = {
-    command: '/usr/local/bin/hapi',
+const BERRY_SERVER = {
+    command: '/usr/local/bin/berry-bot',
     args: ['mcp', '--url', 'http://127.0.0.1:9/mcp', '--tools', 'ask_user_question']
 }
 
@@ -18,7 +18,7 @@ function readEnabled(dataDir: string): Record<string, unknown> {
     return parseYaml(readFileSync(join(dataDir, 'enabled.yaml'), 'utf8')) as Record<string, unknown>
 }
 
-describe('seedBerryHapiMcpBridge', () => {
+describe('seedBerryBotMcpBridge', () => {
     const dirs: string[] = []
 
     afterEach(() => {
@@ -35,7 +35,7 @@ describe('seedBerryHapiMcpBridge', () => {
     it('creates enabled.yaml with the core:mcp hapi server when none exists', () => {
         const dataDir = freshDir()
 
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
 
         expect(readEnabled(dataDir)).toEqual({
             plugins: [{
@@ -43,7 +43,7 @@ describe('seedBerryHapiMcpBridge', () => {
                 config: {
                     servers: {
                         hapi: {
-                            command: '/usr/local/bin/hapi',
+                            command: '/usr/local/bin/berry-bot',
                             args: ['mcp', '--url', 'http://127.0.0.1:9/mcp', '--tools', 'ask_user_question'],
                             tool_timeout_sec: 600
                         }
@@ -53,7 +53,7 @@ describe('seedBerryHapiMcpBridge', () => {
         })
     })
 
-    it('upserts hapi into an existing core:mcp row, preserving other servers, rows, and root keys', () => {
+    it('upserts berry-bot into an existing core:mcp row, preserving other servers, rows, and root keys', () => {
         const dataDir = freshDir()
         // Shaped like berry's own output: other MCP servers, another plugin
         // row, and a root key the seeder does not know about.
@@ -72,7 +72,7 @@ describe('seedBerryHapiMcpBridge', () => {
             ''
         ].join('\n'))
 
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
 
         const enabled = readEnabled(dataDir)
         expect(enabled.version).toBe(3)
@@ -84,8 +84,8 @@ describe('seedBerryHapiMcpBridge', () => {
         // The pre-existing server survives untouched.
         expect(servers.fetch).toEqual({ command: '/usr/local/bin/fetch-mcp', args: [] })
         expect(servers.hapi).toEqual({
-            command: '/usr/local/bin/hapi',
-            args: HAPI_SERVER.args,
+            command: '/usr/local/bin/berry-bot',
+            args: BERRY_SERVER.args,
             tool_timeout_sec: 600
         })
         expect(plugins.find((row) => row.id === 'core:other')).toEqual({ id: 'core:other', config: {} })
@@ -95,7 +95,7 @@ describe('seedBerryHapiMcpBridge', () => {
         const dataDir = freshDir()
         writeFileSync(join(dataDir, 'enabled.yaml'), 'plugins:\n  - id: core:other\n    config: {}\n')
 
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
 
         const plugins = readEnabled(dataDir).plugins as Array<Record<string, unknown>>
         expect(plugins.map((row) => row.id)).toEqual(['core:other', 'core:mcp'])
@@ -103,12 +103,12 @@ describe('seedBerryHapiMcpBridge', () => {
 
     it('is idempotent: a re-seed with the same server writes nothing', () => {
         const dataDir = freshDir()
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
         const enabledPath = join(dataDir, 'enabled.yaml')
         const before = readFileSync(enabledPath, 'utf8')
         const mtimeBefore = statSync(enabledPath).mtimeMs
 
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
 
         expect(readFileSync(enabledPath, 'utf8')).toBe(before)
         expect(statSync(enabledPath).mtimeMs).toBe(mtimeBefore)
@@ -116,16 +116,16 @@ describe('seedBerryHapiMcpBridge', () => {
 
     it('rewrites when the bridge URL changes', () => {
         const dataDir = freshDir()
-        seedBerryHapiMcpBridge(dataDir, HAPI_SERVER)
+        seedBerryBotMcpBridge(dataDir, BERRY_SERVER)
 
-        seedBerryHapiMcpBridge(dataDir, {
-            command: '/usr/local/bin/hapi',
+        seedBerryBotMcpBridge(dataDir, {
+            command: '/usr/local/bin/berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:10/mcp', '--tools', 'ask_user_question']
         })
 
         const servers = ((readEnabled(dataDir).plugins as Array<{ config: { servers: Record<string, unknown> } }>)[0].config).servers
         expect(servers.hapi).toEqual({
-            command: '/usr/local/bin/hapi',
+            command: '/usr/local/bin/berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:10/mcp', '--tools', 'ask_user_question'],
             tool_timeout_sec: 600
         })
@@ -134,7 +134,7 @@ describe('seedBerryHapiMcpBridge', () => {
     it('rejects a non-absolute command without touching the dataDir', () => {
         const dataDir = freshDir()
 
-        expect(() => seedBerryHapiMcpBridge(dataDir, { command: 'hapi', args: [] })).toThrow(/absolute/)
+        expect(() => seedBerryBotMcpBridge(dataDir, { command: 'berry-bot', args: [] })).toThrow(/absolute/)
         expect(existsSync(join(dataDir, 'enabled.yaml'))).toBe(false)
     })
 })

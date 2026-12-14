@@ -17,8 +17,8 @@ class PasskeyApiTest {
 
     private val creationOptions = """
         {
-          "rp": {"id": "auth.hapi.run", "name": "HAPI"},
-          "user": {"id": "dXNlcg", "name": "hapi@hub.example", "displayName": "HAPI"},
+          "rp": {"id": "auth.hapi.run", "name": "Berry Bot"},
+          "user": {"id": "dXNlcg", "name": "berry@hub.example", "displayName": "Berry Bot"},
           "challenge": "Y2hhbGxlbmdl",
           "pubKeyCredParams": [{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -257}],
           "attestation": "none"

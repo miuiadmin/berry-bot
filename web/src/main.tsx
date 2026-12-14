@@ -1,5 +1,8 @@
+// Rename persisted names first: the stores below read their initial value at module load, so a key that still carries
+// the old prefix has to be moved before anything imports them.
+import { installLegacyStorageMigration } from '@/lib/legacyStorageMigration'
 import { completePasskeyCallback } from '@/lib/passkey'
-import { PASSKEY_CALLBACK_PATH } from '@hapi/protocol/passkey'
+import { PASSKEY_CALLBACK_PATH } from '@berry/protocol/passkey'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -17,12 +20,14 @@ import { installVitePreloadErrorHandler } from './lib/lazyWithRetry'
 import { installTelemetry, TelemetryErrorBoundary } from './lib/telemetry'
 import { resolveLiveBaseUrl } from './lib/telemetry/device'
 
+installLegacyStorageMigration()
+
 // Telemetry SDK first (详细日志模式 P0): the authProxy fetch wrapper and the
 // global error handlers must be in place before any render or hub request.
 // dev builds are a complete no-op. The JWT only exists inside React (useAuth),
 // so getAuthToken stays null here — the SDK learns the live Bearer token from
 // the authProxy single fetch point (httpObserver.noteBearerFromHeaders) and
-// re-resolves the hub baseUrl (?hub= > localStorage `hapi_hub_url` > origin)
+// re-resolves the hub baseUrl (?hub= > localStorage `berry_hub_url` > origin)
 // on every send, so a settings-side hub switch needs no reinstall.
 installTelemetry({
     getAuthToken: () => null,

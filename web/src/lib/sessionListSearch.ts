@@ -1,5 +1,5 @@
 import type { SessionSummary } from '@/types/api'
-import { compareSessionsByOrderKeyDesc, isWildcardSearch, matchesSearchQuery } from '@hapi/protocol'
+import { compareSessionsByOrderKeyDesc, isWildcardSearch, matchesSearchQuery } from '@berry/protocol'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 

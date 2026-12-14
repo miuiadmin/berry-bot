@@ -1,10 +1,7 @@
-export const SITE_URL = "https://hapi.run";
-export const GITHUB_URL = "https://github.com/tiann/hapi";
+export const SITE_URL = import.meta.env.BERRY_SITE_URL ?? "";
+export const GITHUB_URL = "https://github.com/miuiadmin/berry-bot";
 export const RELEASES_URL = `${GITHUB_URL}/releases`;
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
-export const NPM_URL = "https://www.npmjs.com/package/@twsxtd/hapi";
-export const APP_STORE_URL = "https://apps.apple.com/app/id6805699104";
-export const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=run.hapi.companion";
 
 export const DOCS = {
     home: "/docs/",
@@ -12,14 +9,14 @@ export const DOCS = {
     agents: "/docs/guide/agents",
     howItWorks: "/docs/guide/how-it-works",
     nativeApps: "/docs/guide/native-apps",
-    whyHapi: "/docs/guide/why-hapi",
+    whyBerry: "/docs/guide/why-berry-bot",
     faq: "/docs/guide/faq",
     privacy: "/docs/privacy",
 };
 
 export type AgentFlavor = "claude" | "codex" | "cursor" | "grok" | "opencode" | "kimi" | "copilot" | "agy" | "pi" | "dsh";
 
-// Display names and flavor ids (shared/src/modes.ts) of the agents HAPI supports.
+// Display names and flavor ids (shared/src/modes.ts) of the agents Berry Bot supports.
 export const AGENTS: { name: string; flavor: AgentFlavor }[] = [
     { name: "Claude Code", flavor: "claude" },
     { name: "Codex", flavor: "codex" },

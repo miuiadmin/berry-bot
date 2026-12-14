@@ -1,5 +1,5 @@
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
-import { ListLocalSessionsRpcRequestSchema, type ListLocalSessionsRpcResponse } from '@hapi/protocol/localTranscript'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
+import { ListLocalSessionsRpcRequestSchema, type ListLocalSessionsRpcResponse } from '@berry/protocol/localTranscript'
 import { getLocalSessionSource } from './registry'
 import type { LocalSessionHandlerDeps } from './types'
 

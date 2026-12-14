@@ -1,5 +1,6 @@
+import { prepareCached } from './statementCache'
 import type { Database } from 'bun:sqlite'
-import type { SessionReadStateRequest } from '@hapi/protocol'
+import type { SessionReadStateRequest } from '@berry/protocol'
 import { updateSessionReadState } from './sessionReadState'
 
 import type { StoredSession, VersionedUpdateResult } from './types'
@@ -150,6 +151,11 @@ export class SessionStore {
 
     getSession(id: string): StoredSession | null {
         return getSession(this.db, id)
+    }
+
+    /** Indexed access check without decoding a full metadata/agent-state blob. */
+    hasSessionInNamespace(id: string, namespace: string): boolean {
+        return !!prepareCached(this.db, 'SELECT 1 FROM sessions WHERE id = ? AND namespace = ?').get(id, namespace)
     }
 
     getSessionByNamespace(id: string, namespace: string): StoredSession | null {

@@ -1,8 +1,8 @@
 import { join } from 'path'
 import { tmpdir } from 'os'
 
-export const HAPI_BLOBS_DIR_NAME = 'hapi-blobs'
+export const BERRY_BLOBS_DIR_NAME = 'berry-blobs'
 
-export function getHapiBlobsDir(): string {
-    return join(tmpdir(), HAPI_BLOBS_DIR_NAME)
+export function getBerryBlobsDir(): string {
+    return join(tmpdir(), BERRY_BLOBS_DIR_NAME)
 }

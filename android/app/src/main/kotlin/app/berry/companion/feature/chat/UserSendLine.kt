@@ -157,11 +157,12 @@ internal fun UserSendLine(
     failure: String? = null,
     /** Retries the failed send from its row. */
     onRetry: (() -> Unit)? = null,
+    checkingReceipt: Boolean = false,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val failed = phase == SendPhase.Failed
     val colour = if (failed) BerryPalette.red500 else sendLineInk(surface)
-    val words = stringResource(phase.label)
+    val words = stringResource(if (checkingReceipt) R.string.send_receipt_unknown else phase.label)
     // One run of text that truncates as a whole: the word, then — at 70% — why.
     // A recovered send can have an empty reason (e.g. it was too old to replay).
     val said = buildAnnotatedString {
@@ -185,7 +186,7 @@ internal fun UserSendLine(
     var retry: (@Composable () -> Unit)? = null
     if (call != null) {
         retry = @Composable {
-            val label = stringResource(R.string.send_action_retry)
+            val label = stringResource(if (checkingReceipt) R.string.send_receipt_check else R.string.send_action_retry)
             Text(
                 text = label,
                 style = sendLineStyle.copy(fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline),

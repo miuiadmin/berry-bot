@@ -1,4 +1,4 @@
-import { isKnownFlavor } from '@hapi/protocol'
+import { isKnownFlavor } from '@berry/protocol'
 import { ApiError, apiErrorMessage, type ApiTimeoutError } from '@/api/client'
 import type { Session } from '@/types/api'
 
@@ -105,7 +105,7 @@ export function resolveAgentSessionIdFromMetadata(
         case 'copilot': return metadata.copilotSessionId ?? undefined
         case 'pi': return metadata.piSessionId ?? undefined
         case 'dsh': return metadata.dshSessionId ?? undefined
-        // Hermes persists gateway sessions in its daemon state store; HAPI
+        // Hermes persists gateway sessions in its daemon state store; Berry Bot
         // resumes through ACP `session/resume` keyed by hermesSessionId.
         // Mirrors hub resolveAgentResumeId: never fall through to a stale
         // cross-flavor id (the default claude branch would otherwise hide

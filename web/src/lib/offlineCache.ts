@@ -1,10 +1,11 @@
+import { OFFLINE_CACHE_DB_NAME } from '@/lib/storageKeys'
 import type { AuthResponse } from '@/types/api'
 import {
     activateTimelineScope, clearTimeline, committed, deleteTimeline, idbRequest as reqP, listTimeline,
     readTimeline, resetTimelineForTests, warmScope, writeTimeline, type TimelineEntry
 } from './timelineCache'
 
-export const OFFLINE_CACHE_DB_NAME = 'hapi-offline-cache'
+export { OFFLINE_CACHE_DB_NAME }
 export const OFFLINE_CACHE_DB_VERSION = 1
 export const OFFLINE_META_STORE = 'meta'
 export const OFFLINE_WINDOWS_STORE = 'windows'

@@ -4,7 +4,7 @@ test('over budget: foreground checks repair a silent gap and the final row while
     test.setTimeout(90_000)
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/e2e/timeline-connected.html?heavy=1')
-    const viewport = page.locator('[data-hapi-thread-viewport="true"]')
+    const viewport = page.locator('[data-berry-thread-viewport="true"]')
     const state = () => page.evaluate(() => window.timeline.state())
     const frames = () => page.evaluate(async () => {
         for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)

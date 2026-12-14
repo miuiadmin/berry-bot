@@ -76,10 +76,10 @@ import app.berry.companion.ui.components.BerryNoteGlyph
 import app.berry.companion.ui.components.BerryPaperclipGlyph
 import app.berry.companion.ui.components.ZoomableImage
 import app.berry.companion.ui.components.ZoomableImageContent
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.ZoomableImageViewerDialog
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.data.store.ScratchlistEntryOps
 import app.berry.data.store.ScratchlistMoveDirection
 import app.berry.protocol.wire.ScratchlistAttachment
@@ -142,7 +142,7 @@ fun ScratchlistScreen(
     val editorState by viewModel.editor.collectAsState()
     val busyPromoteEntryId by viewModel.busyPromoteEntryId.collectAsState()
     // Said into the app's toasts, wherever the user has gone by then.
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     var viewerAttachment by remember { mutableStateOf<ScratchlistAttachment?>(null) }
 
     // Web `useCopiedFeedback`: single per-list copied entry, latest wins,
@@ -252,7 +252,7 @@ fun ScratchlistScreen(
                                 // never attachments; silent no-op on failure.
                                 val copied = runCatching {
                                     context.getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText("HAPI", entry.text))
+                                        .setPrimaryClip(ClipData.newPlainText("Berry Bot", entry.text))
                                 }.isSuccess
                                 if (copied) copyFeedback = CopyFeedback(entry.entryId)
                             },
@@ -362,7 +362,7 @@ private fun ScratchlistEntryCard(
                     text = stringResource(R.string.scratchlist_attachment_only),
                     style = MaterialTheme.typography.bodyMedium,
                     fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             }
             // Web row actions: ↑/↓ (adjacent swap, disabled at the edges),
@@ -405,7 +405,7 @@ private fun ScratchlistEntryCard(
                 Text(
                     text = relativeTimeLabel(System.currentTimeMillis(), entry.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (onSendToQueue != null) {
@@ -717,7 +717,7 @@ private fun EmptyScratchlist() {
         Icon(
             imageVector = BerryNoteGlyph,
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(34.dp),
         )
         Spacer(modifier = Modifier.height(8.dp))

@@ -14,8 +14,8 @@ import {
     resolveVoiceWsBaseUrl,
     shouldDropUplinkAudioFrame,
 } from './voiceTransport'
-import { buildGeminiLiveSetupMessage } from '@hapi/protocol/voice'
-import { resolveGeminiLiveVoice } from '@hapi/protocol/voicePickerCatalog'
+import { buildGeminiLiveSetupMessage } from '@berry/protocol/voice'
+import { resolveGeminiLiveVoice } from '@berry/protocol/voicePickerCatalog'
 import {
     buildResolvedVoiceSystemPrompt,
     encodeVoiceSystemPromptForProxy,
@@ -331,7 +331,7 @@ class GeminiLiveVoiceSessionImpl implements VoiceSession {
             ws.onopen = () => {
                 debugLog('[GeminiLive] WebSocket connected', isProxy ? '(hub sends setup)' : ', sending setup')
 
-                // Proxied sessions: hub sends HAPI-owned setup server-side (see gemini-ws proxy).
+                // Proxied sessions: hub sends Berry Bot-owned setup server-side (see gemini-ws proxy).
                 if (!isProxy) {
                     ws.send(JSON.stringify(buildGeminiLiveSetupMessage(
                         config.language,

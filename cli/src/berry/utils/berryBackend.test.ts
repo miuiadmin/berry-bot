@@ -11,8 +11,8 @@ vi.mock('@/configuration', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/configuration')>()
     return {
         ...actual,
-        resolveHapiHomeDir: (env: NodeJS.ProcessEnv = {}) =>
-            env.HAPI_HOME ?? join('/mock-home', '.hapi')
+        resolveBerryHomeDir: (env: NodeJS.ProcessEnv = {}) =>
+            env.BERRY_HOME ?? join('/mock-home', '.berry-bot')
     }
 })
 
@@ -34,7 +34,7 @@ describe('resolveBerryAcpCommand', () => {
     it('keeps bare arguments for an explicitly configured server', () => {
         // Custom wrappers must not silently receive the official CLI's
         // `acp` subcommand; they opt into args via ARGS_JSON.
-        expect(resolveBerryAcpCommand({ HAPI_BERRY_ACP_COMMAND: 'berry-acp-demo' })).toEqual({
+        expect(resolveBerryAcpCommand({ BERRY_AGENT_ACP_COMMAND: 'berry-acp-demo' })).toEqual({
             command: 'berry-acp-demo',
             args: []
         })
@@ -42,8 +42,8 @@ describe('resolveBerryAcpCommand', () => {
 
     it('supports source checkouts and community servers through JSON args', () => {
         expect(resolveBerryAcpCommand({
-            HAPI_BERRY_ACP_COMMAND: 'pnpm',
-            HAPI_BERRY_ACP_ARGS_JSON: '["--dir", "/opt/berry", "run", "acp"]'
+            BERRY_AGENT_ACP_COMMAND: 'pnpm',
+            BERRY_AGENT_ACP_ARGS_JSON: '["--dir", "/opt/berry", "run", "acp"]'
         })).toEqual({
             command: 'pnpm',
             args: ['--dir', '/opt/berry', 'run', 'acp']
@@ -51,32 +51,32 @@ describe('resolveBerryAcpCommand', () => {
     })
 
     it('rejects shell-like or malformed argument values', () => {
-        expect(() => resolveBerryAcpCommand({ HAPI_BERRY_ACP_ARGS_JSON: 'berry acp' }))
-            .toThrow('HAPI_BERRY_ACP_ARGS_JSON must be a JSON array of strings')
-        expect(() => resolveBerryAcpCommand({ HAPI_BERRY_ACP_ARGS_JSON: '["berry", 1]' }))
-            .toThrow('HAPI_BERRY_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveBerryAcpCommand({ BERRY_AGENT_ACP_ARGS_JSON: 'berry acp' }))
+            .toThrow('BERRY_AGENT_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveBerryAcpCommand({ BERRY_AGENT_ACP_ARGS_JSON: '["berry", 1]' }))
+            .toThrow('BERRY_AGENT_ACP_ARGS_JSON must be a JSON array of strings')
     })
 })
 
 describe('resolveBerryDataDir', () => {
-    it('keys the isolated data dir by the HAPI row id under ~/.hapi', () => {
-        expect(resolveBerryDataDir('hapi-row-1', {})).toBe(
-            join('/mock-home', '.hapi', 'berry-data', 'hapi-row-1')
+    it('keys the isolated data dir by the Berry Bot row id under ~/.berry-bot', () => {
+        expect(resolveBerryDataDir('berry-bot-row-1', {})).toBe(
+            join('/mock-home', '.berry-bot', 'berry-data', 'berry-bot-row-1')
         )
     })
 
     it('falls back to a shared default directory without a row id', () => {
         expect(resolveBerryDataDir(undefined, {})).toBe(
-            join('/mock-home', '.hapi', 'berry-data', 'default')
+            join('/mock-home', '.berry-bot', 'berry-data', 'default')
         )
         expect(resolveBerryDataDir('', {})).toBe(
-            join('/mock-home', '.hapi', 'berry-data', 'default')
+            join('/mock-home', '.berry-bot', 'berry-data', 'default')
         )
     })
 
-    it('honors HAPI_HOME relocation', () => {
-        expect(resolveBerryDataDir('hapi-row-1', { HAPI_HOME: '/srv/hapi' })).toBe(
-            join('/srv/hapi', 'berry-data', 'hapi-row-1')
+    it('honors BERRY_HOME relocation', () => {
+        expect(resolveBerryDataDir('berry-bot-row-1', { BERRY_HOME: '/srv/berry-bot' })).toBe(
+            join('/srv/berry-bot', 'berry-data', 'berry-bot-row-1')
         )
     })
 })
@@ -84,11 +84,11 @@ describe('resolveBerryDataDir', () => {
 describe('berrySpawnEnvOverlay', () => {
     it('passes the spawn-time model and data dir levers', () => {
         expect(berrySpawnEnvOverlay(
-            { model: 'newapi/glm-5.3', dataDir: '/srv/hapi/berry-data/row-1' },
+            { model: 'newapi/glm-5.3', dataDir: '/srv/berry-bot/berry-data/row-1' },
             {}
         )).toEqual({
             BERRY_AGENT_MODEL: 'newapi/glm-5.3',
-            BERRY_AGENT_DATA_DIR: '/srv/hapi/berry-data/row-1'
+            BERRY_AGENT_DATA_DIR: '/srv/berry-bot/berry-data/row-1'
         })
     })
 
@@ -103,7 +103,7 @@ describe('berrySpawnEnvOverlay', () => {
 
     it('keeps a machine-level BERRY_AGENT_DATA_DIR authoritative', () => {
         expect(berrySpawnEnvOverlay(
-            { dataDir: '/srv/hapi/berry-data/row-1' },
+            { dataDir: '/srv/berry-bot/berry-data/row-1' },
             { BERRY_AGENT_DATA_DIR: '/pin/berry' }
         )).toEqual({})
     })
@@ -145,7 +145,7 @@ describe('createBerryBackend spawn configuration', () => {
                 BERRY_AGENT_MODEL: 'newapi/glm-5.3-flash',
                 BERRY_AGENT_DATA_DIR: '/pin/berry'
             },
-            { model: 'newapi/glm-5.3', dataDir: '/srv/hapi/berry-data/row-1' }
+            { model: 'newapi/glm-5.3', dataDir: '/srv/berry-bot/berry-data/row-1' }
         )
         const options = (backend as unknown as {
             options: { env: Record<string, string | undefined> }

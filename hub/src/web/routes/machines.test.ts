@@ -7,7 +7,7 @@ import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createMachinesRoutes } from './machines'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
-import { DEFAULT_USAGE_QUERY_TEMPLATE, MACHINE_CAPABILITIES, RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol'
+import { DEFAULT_USAGE_QUERY_TEMPLATE, MACHINE_CAPABILITIES, RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol'
 
 function createMachine(overrides?: Partial<Machine>): Machine {
     return {
@@ -1492,7 +1492,7 @@ describe('machines routes', () => {
     })
 
     it('serves the last snapshot without probing when automatic refresh is off', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-machines-auto-refresh-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-machines-auto-refresh-'))
         try {
             await writeFile(join(dataDir, 'settings.json'), JSON.stringify({ agentQuotaAutoRefresh: false }))
             const capableMachine = createMachine({

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TelemetryBatch, TelemetryEvent } from '@hapi/protocol/telemetry'
+import type { TelemetryBatch, TelemetryEvent } from '@berry/protocol/telemetry'
 import { Store } from './index'
 import { writeTelemetryLevel } from '../config/telemetryLevel'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
@@ -104,7 +104,7 @@ function rawDb(store: Store): Database {
 const levelDirs: string[] = []
 
 async function primeLevel(db: Database, level: 0 | 1 | 2 | 3): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'hapi-tel-level-'))
+    const dir = await mkdtemp(join(tmpdir(), 'berry-tel-level-'))
     levelDirs.push(dir)
     await writeTelemetryLevel(dir, level)
     await refreshHubTelemetryLevel(db, dir)
@@ -389,7 +389,7 @@ describe('hub-plane queue + flusher + rollup', () => {
 
             // Unreadable settings on refresh → gate falls back closed (0)
             // and the flusher writes nothing either.
-            const dir = await mkdtemp(join(tmpdir(), 'hapi-tel-level-'))
+            const dir = await mkdtemp(join(tmpdir(), 'berry-tel-level-'))
             levelDirs.push(dir)
             await writeFile(getSettingsFile(dir), '{not json', 'utf8')
             __resetSettingsReadCacheForTests()
@@ -567,9 +567,9 @@ describe('sweepTelemetry retention', () => {
         expect(perfRowCap()).toBe(400_000)
         expect(telemetryEventsRowCap()).toBe(50_000)
 
-        process.env.HAPI_PERF_RAW_WINDOW_HOURS = '2'
-        process.env.HAPI_PERF_ROW_CAP = '1234'
-        process.env.HAPI_TELEMETRY_EVENTS_ROW_CAP = '567'
+        process.env.BERRY_PERF_RAW_WINDOW_HOURS = '2'
+        process.env.BERRY_PERF_ROW_CAP = '1234'
+        process.env.BERRY_TELEMETRY_EVENTS_ROW_CAP = '567'
         try {
             expect(perfRawWindowHours()).toBe(2)
             expect(perfRowCap()).toBe(1234)
@@ -579,7 +579,7 @@ describe('sweepTelemetry retention', () => {
             try {
                 const db = rawDb(store)
                 const now = Date.now()
-                process.env.HAPI_PERF_ROW_CAP = '10'
+                process.env.BERRY_PERF_ROW_CAP = '10'
                 db.transaction(() => {
                     const insert = db.prepare(`
                         INSERT INTO perf_samples (
@@ -597,9 +597,9 @@ describe('sweepTelemetry retention', () => {
                 store.close()
             }
         } finally {
-            delete process.env.HAPI_PERF_RAW_WINDOW_HOURS
-            delete process.env.HAPI_PERF_ROW_CAP
-            delete process.env.HAPI_TELEMETRY_EVENTS_ROW_CAP
+            delete process.env.BERRY_PERF_RAW_WINDOW_HOURS
+            delete process.env.BERRY_PERF_ROW_CAP
+            delete process.env.BERRY_TELEMETRY_EVENTS_ROW_CAP
         }
         expect(perfRawWindowHours()).toBe(24)
         expect(perfRowCap()).toBe(400_000)

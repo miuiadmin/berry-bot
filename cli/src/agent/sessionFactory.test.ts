@@ -46,8 +46,8 @@ vi.mock('@/persistence', () => ({
 
 vi.mock('@/configuration', () => ({
     configuration: {
-        happyHomeDir: '/tmp/.hapi',
-        logsDir: '/tmp/.hapi/logs',
+        happyHomeDir: '/tmp/.berry-bot',
+        logsDir: '/tmp/.berry-bot/logs',
         isRunnerProcess: false
     }
 }))
@@ -59,7 +59,7 @@ vi.mock('@/ui/logger', () => ({
 }))
 
 import {
-    HAPI_SESSION_ID_ENV,
+    BERRY_SESSION_ID_ENV,
     bootstrapExistingSession,
     bootstrapLazySession,
     bootstrapSession,
@@ -69,7 +69,7 @@ import {
 
 function createSession(): Session {
     return {
-        id: 'hapi-session-1',
+        id: 'berry-bot-session-1',
         namespace: 'default',
         seq: 1,
         createdAt: 1,
@@ -107,7 +107,7 @@ describe('bootstrapExistingSession', () => {
         notifyRunnerSessionStartedMock.mockClear()
         readSettingsMock.mockReset()
         getProcessStartMarkerMock.mockClear()
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it.each([false, true])('refuses unsafe attached session bootstrap before creating a socket (diverged=%s)', async diverged => {
@@ -118,7 +118,7 @@ describe('bootstrapExistingSession', () => {
         getOrCreateMachineMock.mockResolvedValue({ id: 'machine-1' });
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' });
         await expect(bootstrapExistingSession({ sessionId: session.id, flavor: 'codex', workingDirectory: '/tmp/project',
-            ...(diverged ? { metadataOverrides: { codexRuntime } } : {}) })).rejects.toThrow(diverged ? 'history changed' : 'hapi attach');
+            ...(diverged ? { metadataOverrides: { codexRuntime } } : {}) })).rejects.toThrow(diverged ? 'history changed' : 'berry-bot attach');
         expect(sessionSyncClientMock).not.toHaveBeenCalled();
     });
 
@@ -147,20 +147,20 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         const result = await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project',
             requireMetadataFlush: metadata => Boolean(metadata?.capabilities?.conversationHistory)
         })
 
-        expect(result.sessionInfo.id).toBe('hapi-session-1')
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBe('hapi-session-1')
+        expect(result.sessionInfo.id).toBe('berry-bot-session-1')
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBe('berry-bot-session-1')
         expect(result.workingDirectory).toBe('/tmp/project')
         expect(sessionSyncClientMock).toHaveBeenCalledWith(session)
         expect(sessionClient.updateMetadata).toHaveBeenCalledOnce()
         expect(sessionClient.flushMetadata).not.toHaveBeenCalled()
         expect(notifyRunnerSessionStartedMock).toHaveBeenCalledWith(
-            'hapi-session-1',
+            'berry-bot-session-1',
             expect.objectContaining({
                 path: '/tmp/project',
                 flavor: 'codex',
@@ -173,7 +173,7 @@ describe('bootstrapExistingSession', () => {
 
     it('exports the requested existing session id for Cursor runner resume (#1404)', async () => {
         // Runner passes --existing-session-id (buildCliArgs); child bootstrap must
-        // publish that same hub row into HAPI_SESSION_ID for shell `hapi job run`.
+        // publish that same hub row into BERRY_SESSION_ID for shell `berry-bot job run`.
         const session = createSession()
         session.metadata = {
             ...session.metadata!,
@@ -188,16 +188,16 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'cursor',
             startedBy: 'runner',
             workingDirectory: '/tmp/project'
         })
 
-        expect(getSessionMock).toHaveBeenCalledWith('hapi-session-1')
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBe('hapi-session-1')
+        expect(getSessionMock).toHaveBeenCalledWith('berry-bot-session-1')
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBe('berry-bot-session-1')
         expect(notifyRunnerSessionStartedMock).toHaveBeenCalledWith(
-            'hapi-session-1',
+            'berry-bot-session-1',
             expect.objectContaining({
                 flavor: 'cursor',
                 startedBy: 'runner',
@@ -224,7 +224,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         await expect(bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'claude',
             workingDirectory: '/tmp/project',
             startedBy: 'runner',
@@ -252,7 +252,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         await expect(bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'claude',
             workingDirectory: '/tmp/project',
             startedBy: 'runner',
@@ -314,7 +314,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         const result = await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project'
         })
@@ -366,7 +366,7 @@ describe('bootstrapExistingSession', () => {
             opencodeForkPending: true
         }))
         expect(notifyRunnerSessionStartedMock).toHaveBeenCalledWith(
-            'hapi-session-1',
+            'berry-bot-session-1',
             expect.objectContaining({
                 acpManualTitle: true,
                 codexSessionId: 'codex-thread-1',
@@ -398,7 +398,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'claude',
             workingDirectory: '/tmp/project'
         })
@@ -441,7 +441,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         const result = await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project'
         })
@@ -479,7 +479,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         const replaced = await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project',
             metadataOverrides: { externalRefs: replacement }
@@ -487,7 +487,7 @@ describe('bootstrapExistingSession', () => {
         expect(replaced.metadata.externalRefs).toEqual(replacement)
 
         const cleared = await bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project',
             metadataOverrides: { externalRefs: [] }
@@ -528,7 +528,7 @@ describe('bootstrapExistingSession', () => {
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
 
         const bootstrapPromise = bootstrapExistingSession({
-            sessionId: 'hapi-session-1',
+            sessionId: 'berry-bot-session-1',
             flavor: 'codex',
             workingDirectory: '/tmp/project',
             metadataOverrides: {
@@ -549,7 +549,7 @@ describe('bootstrapExistingSession', () => {
         expect(updateHandler(session.metadata).capabilities).toEqual({ terminal: true })
         expect(sessionClient.flushMetadata).toHaveBeenCalledOnce()
         expect(notifyRunnerSessionStartedMock).toHaveBeenCalledWith(
-            'hapi-session-1',
+            'berry-bot-session-1',
             expect.objectContaining({
                 capabilities: { terminal: true }
             })
@@ -655,10 +655,10 @@ describe('bootstrapLazySession', () => {
         sessionSyncClientMock.mockReset()
         notifyRunnerSessionStartedMock.mockClear()
         readSettingsMock.mockReset()
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
-    it('does not export HAPI_SESSION_ID until the hub row is materialized', async () => {
+    it('does not export BERRY_SESSION_ID until the hub row is materialized', async () => {
         const pendingClient = { isPending: () => true }
         sessionSyncClientMock.mockReturnValue(pendingClient)
         readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
@@ -670,7 +670,7 @@ describe('bootstrapLazySession', () => {
             agentState: { controlledByUser: false }
         })
 
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBeUndefined()
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBeUndefined()
         expect(result.sessionInfo.id).toMatch(/^[0-9a-f-]{36}$/)
 
         const [, options] = sessionSyncClientMock.mock.calls[0]
@@ -681,7 +681,7 @@ describe('bootstrapLazySession', () => {
             agentState: { controlledByUser: false }
         })
 
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBe(result.sessionInfo.id)
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBe(result.sessionInfo.id)
     })
 
     it('does not persist a machine or session until materialization', async () => {
@@ -737,14 +737,14 @@ describe('bootstrapLazySession', () => {
     })
 })
 
-describe('bootstrapSession HAPI_SESSION_ID export', () => {
+describe('bootstrapSession BERRY_SESSION_ID export', () => {
     beforeEach(() => {
         getOrCreateSessionMock.mockReset()
         getOrCreateMachineMock.mockReset()
         sessionSyncClientMock.mockReset()
         notifyRunnerSessionStartedMock.mockClear()
         readSettingsMock.mockReset()
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it('exports the hub session id so spawned agents inherit it', async () => {
@@ -761,7 +761,7 @@ describe('bootstrapSession HAPI_SESSION_ID export', () => {
         })
 
         expect(result.sessionInfo.id).toBe('hub-session-42')
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBe('hub-session-42')
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBe('hub-session-42')
     })
 
     it('passes reservedSessionId as getOrCreateSession id (adopt-stub, #1911)', async () => {
@@ -826,18 +826,18 @@ describe('bootstrapSession HAPI_SESSION_ID export', () => {
 })
 
 describe('buildMachineMetadata runner-only capabilities', () => {
-    const originalSupervised = process.env.HAPI_RUNNER_SUPERVISED
+    const originalSupervised = process.env.BERRY_RUNNER_SUPERVISED
 
     afterEach(() => {
         if (originalSupervised === undefined) {
-            delete process.env.HAPI_RUNNER_SUPERVISED
+            delete process.env.BERRY_RUNNER_SUPERVISED
         } else {
-            process.env.HAPI_RUNNER_SUPERVISED = originalSupervised
+            process.env.BERRY_RUNNER_SUPERVISED = originalSupervised
         }
     })
 
     it('omits machine RPC capabilities for terminal bootstrap metadata', () => {
-        delete process.env.HAPI_RUNNER_SUPERVISED
+        delete process.env.BERRY_RUNNER_SUPERVISED
         const metadata = buildMachineMetadata()
         expect(metadata.capabilities).toBeUndefined()
         expect(metadata.startedCliMtimeMs).toBeUndefined()
@@ -846,7 +846,7 @@ describe('buildMachineMetadata runner-only capabilities', () => {
     })
 
     it('advertises capabilities and supervisedRestart only for asRunner', () => {
-        process.env.HAPI_RUNNER_SUPERVISED = '1'
+        process.env.BERRY_RUNNER_SUPERVISED = '1'
         const metadata = buildMachineMetadata({ asRunner: true, startedCliMtimeMs: 42 })
         expect(metadata.capabilities).toEqual(expect.arrayContaining(['cursor-chat-store-status', 'stop-runner', 'workspace-file-access']))
         expect(metadata.startedCliMtimeMs).toBe(42)
@@ -855,7 +855,7 @@ describe('buildMachineMetadata runner-only capabilities', () => {
     })
 
     it('always sends supervisedRestart boolean for asRunner so sticky true can clear', () => {
-        delete process.env.HAPI_RUNNER_SUPERVISED
+        delete process.env.BERRY_RUNNER_SUPERVISED
         const metadata = buildMachineMetadata({ asRunner: true })
         expect(metadata.capabilities).toEqual(expect.arrayContaining(['stop-runner']))
         expect(metadata.supervisedRestart).toBe(false)

@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
  * The phone's wall clock is the third number, and it is the one that is wrong
  * when a device sits in another time zone, an NTP step lands, or someone sets
  * the clock by hand: a job's heartbeat would then read as hours stale (a live
- * run drawn as a leaked zombie, tiann/hapi#1820) or as hours in the future.
+ * run drawn as a leaked zombie, upstream #1820) or as hours in the future.
  */
 class HubClockTest {
 

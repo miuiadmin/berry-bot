@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test'
-import type { SyncEvent } from '@hapi/protocol/types'
-import { MetadataSchema } from '@hapi/protocol/schemas'
+import type { SyncEvent } from '@berry/protocol/types'
+import { MetadataSchema } from '@berry/protocol/schemas'
 import { Store } from '../store'
 import type { EventPublisher } from './eventPublisher'
 import { SessionCache } from './sessionCache'
@@ -85,7 +85,7 @@ describe('mergeSessions job redirect through SessionCache (#1404)', () => {
         expect(cache.resolveAttachedJobSessionId(oldSession.id, 'default')).toBe(newSession.id)
 
         // First job attach after merge still lands on the canonical session
-        // when the agent keeps the pre-merge HAPI_SESSION_ID.
+        // when the agent keeps the pre-merge BERRY_SESSION_ID.
         const upserted = store.sessionJobs.upsert(
             cache.resolveAttachedJobSessionId(oldSession.id, 'default')!,
             'late',
@@ -272,7 +272,7 @@ describe('mergeSessions job redirect through SessionCache (#1404)', () => {
         expect(cache.resolveAttachedJobSessionId(a.id, 'default')).toBe(a.id)
         expect(cache.resolveAttachedJobSessionId(b.id, 'default')).toBe(a.id)
 
-        // Original supervisor still holding A's HAPI_SESSION_ID remains patchable.
+        // Original supervisor still holding A's BERRY_SESSION_ID remains patchable.
         const patched = store.sessionJobs.upsert(
             cache.resolveAttachedJobSessionId(a.id, 'default'),
             'beets',

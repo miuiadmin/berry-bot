@@ -33,7 +33,7 @@
     <string name="restart_all_failed_invalid_permission_mode">このセッションの flavor にはその権限モードがありません</string>
 
     <string name="restart_error_namespace_forbidden">すべてのセッションの再起動は hub の所有者だけが使えます。</string>
-    <string name="restart_error_restart_disabled">この hub ではセッションの再起動が無効です（HAPI_SESSION_RESTART=off）。</string>
+    <string name="restart_error_restart_disabled">この hub ではセッションの再起動が無効です（BERRY_SESSION_RESTART=off）。</string>
     <string name="restart_error_run_in_progress">ここではすでに再起動の実行が進行中です。少ししてから開き直してください。</string>
     <string name="restart_error_run_not_found">その実行は残っていません。hub が保持をやめたか、hub が再起動しました。</string>
     <string name="restart_error_run_not_running">その実行はすでに終わっており、止めるものはありません。</string>

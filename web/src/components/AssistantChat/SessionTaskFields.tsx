@@ -7,7 +7,7 @@ import {
     SESSION_TASK_MAX_START_OFFSET_MS,
     SESSION_TASK_MAX_TEXT_LENGTH,
     type PermissionMode
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { ApiError, apiErrorMessage } from '@/api/client'
 import { isYoloStylePermissionMode } from '@/lib/permissionModes'
 import {

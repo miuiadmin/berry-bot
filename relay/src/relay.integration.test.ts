@@ -89,7 +89,7 @@ describe('relay end to end (mock APNs)', () => {
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual({
             status: 'ok',
-            service: 'hapi-push-relay',
+            service: 'berry-relay',
             version: 'it-test'
         })
     })

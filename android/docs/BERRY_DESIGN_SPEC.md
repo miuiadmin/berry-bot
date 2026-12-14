@@ -1,22 +1,22 @@
 # Berry Design — Berry Bot 视觉与交互设计语言规范
 
 代码真相源：
-- 令牌与徽章：`android/app/src/main/kotlin/app/hapi/companion/ui/theme/BerrySurfaceSpec.kt`（别名 `BerryDesign`）
-- 通用分组行与控件：`android/app/src/main/kotlin/app/hapi/companion/ui/theme/BerryDesignComponents.kt`（`BerryIconChip`、`BerryInsetDivider`、`BerryGroupedRow`、`BerryActionButton`）
+- 令牌与徽章：`android/app/src/main/kotlin/app/berry/companion/ui/theme/BerrySurfaceSpec.kt`（别名 `BerryDesign`）
+- 通用分组行与控件：`android/app/src/main/kotlin/app/berry/companion/ui/theme/BerryDesignComponents.kt`（`BerryIconChip`、`BerryInsetDivider`、`BerryGroupedRow`、`BerryActionButton`）
 
 ## 1. 圆角体系
 | 层级 | 圆角 | 适用组件 |
 |---|---|---|
-| 居中弹窗 / 抽屉边缘 | `28.dp` (`DialogCorner`) | `HapiAlertDialog`、`HapiChoiceDialog`、`SessionConfigSheet`、`ThreadSidePanel` |
-| 浮层菜单 / 分组卡片 / Hero 徽标 | `24.dp` (`CardCorner`) | `HapiMenuSurface`、`SettingsCard`、关于页徽标与卡片、账本分组卡片 |
-| 轻量悬浮条 / 提示卡 | `20.dp` (`FloatingCorner`) | `HapiToastCard`、`FueCalloutCard`、`SuggestionPopup`、`AsyncQuestionsPanel` |
+| 居中弹窗 / 抽屉边缘 | `28.dp` (`DialogCorner`) | `BerryAlertDialog`、`BerryChoiceDialog`、`SessionConfigSheet`、`ThreadSidePanel` |
+| 浮层菜单 / 分组卡片 / Hero 徽标 | `24.dp` (`CardCorner`) | `BerryMenuSurface`、`SettingsCard`、关于页徽标与卡片、账本分组卡片 |
+| 轻量悬浮条 / 提示卡 | `20.dp` (`FloatingCorner`) | `BerryToastCard`、`FueCalloutCard`、`SuggestionPopup`、`AsyncQuestionsPanel` |
 | 弹窗内嵌手风琴分组卡 | `18.dp` | `ModelPickerList` 模型分组卡片、`SessionCatalogDialog` 网关分组卡片 |
-| 交互行 / 按钮 / 输入框 / 选择格 / 报错块 | `14.dp` (`ControlCorner`) | `HapiButton`、`BerryActionButton`、`SettingsChoiceCell`、`OptionRow`、`HapiTextField` |
+| 交互行 / 按钮 / 输入框 / 选择格 / 报错块 | `14.dp` (`ControlCorner`) | `BerryButton`、`BerryActionButton`、`SettingsChoiceCell`、`OptionRow`、`BerryTextField` |
 | 图标柔和底托 | `10.dp` (`IconChipCorner`, `32.dp` 见方) | `BerryIconChip`（设置主页、关于页、设置子页、长按菜单、附件弹窗） |
 | 悬浮返回键 / 头像 / 提醒圆点 | `CircleShape` | 悬浮 `<` 返回键（`44.dp`）、居中大头像（`76.dp`）、`BerryCountBadge`（单位数严格 `20×20.dp` 正圆） |
 
 ## 2. 核心页面范式（关于页标杆结构）
-1. **真沉浸式系统栏**：`HapiAppRoot` 仅保留横屏左右挖孔保护；每个页面在**自身背景色内部**以 `statusBars.union(displayCutout).only(Top)` 避让顶部，画布（`#F6F7F8` 柔灰或终端 `#161B22` 深黑）直铺到 `y = 0`，绝不出现白色状态栏断层。
+1. **真沉浸式系统栏**：`BerryAppRoot` 仅保留横屏左右挖孔保护；每个页面在**自身背景色内部**以 `statusBars.union(displayCutout).only(Top)` 避让顶部，画布（`#F6F7F8` 柔灰或终端 `#161B22` 深黑）直铺到 `y = 0`，绝不出现白色状态栏断层。
 2. **悬浮圆形返回键**：左上角 `44.dp` `CircleShape` 纯白浮钮 + 柔和弥散阴影 + `0.5.dp` 微弱轮廓，无顶栏硬分割线。
 3. **居中 Hero 区**：`76.dp` 圆形头像或 `24.dp` 深色微渐变圆角方徽标 + `20~22.sp Bold` 主标题同行配圆角版本小胶囊 + `14.sp` 浅灰副标题。
 4. **`24.dp` 纯白分组卡片 + `BerryGroupedRow`**：

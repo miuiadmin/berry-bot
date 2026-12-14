@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TELEMETRY_KINDS } from '@hapi/protocol/telemetry'
+import { TELEMETRY_KINDS } from '@berry/protocol/telemetry'
 import {
     SSE_STALL_MS,
     SSE_STORM_THRESHOLD,

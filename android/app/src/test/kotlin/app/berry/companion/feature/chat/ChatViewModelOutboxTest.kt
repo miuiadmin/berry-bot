@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -439,6 +440,171 @@ class ChatViewModelOutboxTest {
         h.close()
     }
 
+    @Test fun `completed command after restart never enters queue replay even when negotiation is off`() = runTest {
+        val api = OutboxApi()
+        val outbox = outbox()
+        outbox.remember(input("local-a"))
+        outbox.markAttempted(SESSION_ID, "local-a", command = true)
+        api.recovery = { sid, key -> app.berry.protocol.wire.SessionCommandReceipt(
+            kotlinx.serialization.json.JsonPrimitive(1), sid, key, "send", "completed",
+            kotlinx.serialization.json.JsonObject(mapOf("ok" to kotlinx.serialization.json.JsonPrimitive(true))),
+        ) }
+        val h = harness(api, outbox)
+        h.viewModel.start()
+        outbox.version.first { outbox.list(SESSION_ID).isEmpty() }
+        assertTrue(api.sentIds().isEmpty() && api.queuedStateAsks.value.isEmpty())
+        h.close()
+    }
+
+    @Test fun `late receipt settles while chat remains open without tapping or reconnecting`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        val h = harness(api, box)
+        h.viewModel.start()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val reads = MutableStateFlow(0)
+        api.recovery = { sid, key ->
+            reads.value++
+            if (reads.value == 1) throw java.io.IOException("offline")
+            app.berry.protocol.wire.SessionCommandReceipt(
+                kotlinx.serialization.json.JsonPrimitive(1), sid, key, "send", "completed",
+                kotlinx.serialization.json.JsonObject(mapOf("ok" to kotlinx.serialization.json.JsonPrimitive(true))),
+            )
+        }
+        box.remember(input("late", "preserved"))
+        box.markAttempted(SESSION_ID, "late", command = true)
+        box.markFailed(SESSION_ID, "late", "")
+        box.version.first { box.list(SESSION_ID).isEmpty() }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, reads.value)
+        assertTrue(api.sentIds().isEmpty())
+        h.close()
+    }
+
+    @Test fun `receipt reads stop at a bound and pause in background`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        val h = harness(api, box)
+        h.viewModel.start()
+        advanceTimeBy(2_000)
+        runCurrent()
+        var reads = 0
+        api.recovery = { _, _ -> reads++; null }
+        box.remember(input("pending", "kept"))
+        box.markAttempted(SESSION_ID, "pending", command = true)
+        box.markFailed(SESSION_ID, "pending", "")
+        h.viewModel.pendingReceipts.first { "pending" in it }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(3, reads)
+        h.lifecycleForeground.value = false
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(3, reads)
+        assertEquals("kept", box.list(SESSION_ID).single().input.text)
+        assertTrue(api.sentIds().isEmpty())
+        h.close()
+    }
+
+    @Test fun `an offline cold start is settled by a read on foreground without a send`() = runTest {
+        val api = OutboxApi()
+        val outbox = outbox()
+        outbox.remember(input("local-a", "cached"))
+        outbox.markAttempted(SESSION_ID, "local-a", command = true)
+        api.recovery = { _, _ -> throw java.io.IOException("offline") }
+        val h = harness(api, outbox)
+        h.viewModel.start()
+        h.viewModel.pendingReceipts.first { "local-a" in it }
+        runCurrent()
+        h.lifecycleForeground.value = false
+        runCurrent()
+        api.recovery = { sid, key -> app.berry.protocol.wire.SessionCommandReceipt(
+            kotlinx.serialization.json.JsonPrimitive(1), sid, key, "send", "completed",
+            kotlinx.serialization.json.JsonObject(mapOf("ok" to kotlinx.serialization.json.JsonPrimitive(true))),
+        ) }
+        h.lifecycleForeground.value = true
+        outbox.version.first { outbox.list(SESSION_ID).isEmpty() }
+        h.viewModel.pendingReceipts.first { it.isEmpty() }
+        assertTrue(api.sentIds().isEmpty())
+        h.close()
+    }
+
+    @Test fun `tapping unconfirmed send checks receipt only and merges rapid taps`() = runTest {
+        val api = OutboxApi()
+        val outbox = outbox()
+        outbox.remember(input("local-a", "keep me"))
+        outbox.markAttempted(SESSION_ID, "local-a", command = true)
+        val h = harness(api, outbox)
+        h.viewModel.start()
+        h.viewModel.pendingReceipts.first { "local-a" in it }
+        val taps = MutableStateFlow(0)
+        api.recovery = { _, _ -> taps.value++; null }
+        repeat(12) { h.viewModel.retryFailedMessage("local-a") }
+        taps.first { it > 0 }
+        runCurrent()
+        assertEquals(1, taps.value)
+        assertTrue(api.sentIds().isEmpty())
+        assertEquals("keep me", outbox.list(SESSION_ID).single().input.text)
+        h.close()
+    }
+
+    @Test fun `terminal failed receipt requires manual retry and a fresh key`() = runTest {
+        val api = OutboxApi()
+        val outbox = outbox()
+        outbox.remember(input("local-a", "try once"))
+        outbox.markAttempted(SESSION_ID, "local-a", command = true)
+        api.recovery = { sid, key -> app.berry.protocol.wire.SessionCommandReceipt(
+            kotlinx.serialization.json.JsonPrimitive(1), sid, key, "send", "failed", status = 400,
+            error = kotlinx.serialization.json.JsonObject(mapOf("error" to kotlinx.serialization.json.JsonPrimitive("bad request"))),
+        ) }
+        val h = harness(api, outbox)
+        h.viewModel.start()
+        outbox.version.first { outbox.list(SESSION_ID).singleOrNull()?.rejectedCommand == true }
+        val store = h.messageWindows.open(SESSION_ID)
+        store.state.first { state -> state.messages.any { it.localId == "local-a" && it.status == MessageStatus.Failed } }
+        assertTrue(api.sentIds().isEmpty())
+        h.viewModel.retryFailedMessage("local-a")
+        val request = api.sendCalls.first { it.isNotEmpty() }.single().second
+        assertEquals("local-1", request.localId)
+        assertEquals("try once", request.text)
+        outbox.version.first { outbox.list(SESSION_ID).isEmpty() }
+        assertTrue(store.state.value.messages.none { it.localId == "local-a" })
+        h.close()
+    }
+
+    @Test fun `cold start after explicit refusal waits for user action and never polls the old queue`() = runTest {
+        val api = OutboxApi()
+        val box = outbox()
+        box.remember(input("local-a", "not dispatched"))
+        box.markAttempted(SESSION_ID, "local-a", command = true)
+        box.checkpoint(SESSION_ID, "local-a", app.berry.data.api.OutboxTransition.NotDispatched)
+        val h = harness(api, box)
+        h.viewModel.start()
+        val store = h.messageWindows.open(SESSION_ID)
+        store.state.first { w -> w.messages.any { it.localId == "local-a" && it.status == MessageStatus.Failed } }
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertTrue(api.sentIds().isEmpty() && api.queuedStateAsks.value.isEmpty())
+        h.viewModel.retryFailedMessage("local-a")
+        assertEquals("not dispatched", api.sendCalls.first { it.isNotEmpty() }.single().second.text)
+        h.close()
+    }
+
+    @Test fun `no receipt after cold start preserves the original message without replay`() = runTest {
+        val api = OutboxApi()
+        val outbox = outbox()
+        outbox.remember(input("local-a", "preserved"))
+        outbox.markAttempted(SESSION_ID, "local-a", command = true)
+        val h = harness(api, outbox)
+        h.viewModel.start()
+        outbox.version.first { outbox.list(SESSION_ID).singleOrNull()?.failed != null }
+        assertEquals("preserved", outbox.list(SESSION_ID).single().input.text)
+        assertTrue(api.sentIds().isEmpty() && api.queuedStateAsks.value.isEmpty())
+        h.close()
+    }
+
     @Test
     fun `a send stopped on its wire is not carried any more`() = runTest {
         val api = OutboxApi()
@@ -462,6 +628,8 @@ class ChatViewModelOutboxTest {
 
 /** Scripted sends and hub words for the outbox's lifecycle. */
 private class OutboxApi : FakeMessagesApi() {
+    var recovery: ((String, String) -> app.berry.protocol.wire.SessionCommandReceipt?)? = null
+    override suspend fun readOutboxReceipt(sessionId: String, commandId: String) = recovery?.invoke(sessionId, commandId)
     val sendCalls = MutableStateFlow<List<Pair<String, SendMessageRequest>>>(emptyList())
     val sendFailures = ArrayDeque<Exception>()
     var sendGate: CompletableDeferred<Unit>? = null

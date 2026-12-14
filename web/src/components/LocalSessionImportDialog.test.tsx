@@ -37,7 +37,7 @@ function session(overrides: Partial<LocalSessionListItem> = {}): LocalSessionLis
         modifiedAt: 1_700_000_000_000,
         messageCount: 3,
         model: 'gemini-3.8-flash',
-        hapiSessionId: 'hapi-existing',
+        hapiSessionId: 'berry-existing',
         ...overrides
     }
 }

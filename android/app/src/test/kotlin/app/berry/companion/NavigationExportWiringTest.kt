@@ -108,7 +108,7 @@ class NavigationExportWiringTest {
     fun `all three root destinations pass the active hub export support`() {
         // Both screen parameters default to null, so an omitted root argument still compiles.
         // Guard the three call sites separately from the hermetic Compose interaction tests below.
-        val fixtures = File(checkNotNull(System.getProperty("hapi.fixtures.dir")))
+        val fixtures = File(checkNotNull(System.getProperty("berry.fixtures.dir")))
         val source = fixtures.parentFile.parentFile.resolve("android/app/src/main/kotlin/app/berry/companion")
         val nav = source.resolve("Navigation.kt").readText()
         val destinations = Regex("""(?ms)^([ \t]+)(HomeScreen|ChatHost)\(.*?^\1\)""").findAll(nav)

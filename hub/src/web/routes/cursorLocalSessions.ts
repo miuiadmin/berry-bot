@@ -4,7 +4,7 @@
  * REST pair matches other flavors (`/api/cursor/sessions`,
  * `/api/cursor/import-sessions`). List uses ListLocalSessions; import runs
  * PrepareCursorImport (ACP verify + legacy transplant) then creates an
- * attach-only HAPI row — Cursor scrollback comes from ACP resume, not
+ * attach-only Berry Bot row — Cursor scrollback comes from ACP resume, not
  * message backfill.
  */
 
@@ -19,7 +19,7 @@ import {
     buildImportedCursorSessionMetadata
 } from '../../cursor/cursorImportMetadata'
 import { pickImportMachine } from './localSessions/machinePick'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 
 const CURSOR_IMPORT_NAMESPACE_ERROR = 'Cursor session import is not available outside the default namespace'
 const NO_CURSOR_SESSION_SELECTED_ERROR = 'No Cursor sessions selected'

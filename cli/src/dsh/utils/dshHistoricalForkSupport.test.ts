@@ -12,7 +12,7 @@ describe.skipIf(process.platform === 'win32')('DSH historical fork toolchain', (
     let which: ReturnType<typeof vi.fn<(command: string) => string | null>>
 
     beforeEach(() => {
-        root = mkdtempSync(join(tmpdir(), 'hapi-dsh-fork-cli-'))
+        root = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-fork-cli-'))
         const lib = join(root, 'lib')
         mkdirSync(lib)
         officialBin = join(lib, 'bin.js')
@@ -23,10 +23,10 @@ describe.skipIf(process.platform === 'win32')('DSH historical fork toolchain', (
         writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
         which = vi.fn((command: string) => command === 'node' ? node : command === 'dsh' ? officialBin : null)
         vi.stubGlobal('Bun', { which })
-        vi.stubEnv('HAPI_DSH_ACP_COMMAND', undefined)
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', undefined)
-        vi.stubEnv('HAPI_DSH_ACP_CONFIG', undefined)
-        vi.stubEnv('HAPI_DSH_FORK_CLI', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_COMMAND', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_CONFIG', undefined)
+        vi.stubEnv('BERRY_DSH_FORK_CLI', undefined)
     })
 
     afterEach(() => {
@@ -38,31 +38,31 @@ describe.skipIf(process.platform === 'win32')('DSH historical fork toolchain', (
     it('auto-detects the stock package, and resolves an opted-in sidecar instead of the Desktop launcher', () => {
         const auto = resolveDshHistoricalToolchain()
         expect(auto).toMatchObject({ node, bin: expect.stringMatching(/\/lib\/bin\.js$/) })
-        vi.stubEnv('HAPI_DSH_ACP_COMMAND', desktop)
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', '["--profile","acp"]')
+        vi.stubEnv('BERRY_DSH_ACP_COMMAND', desktop)
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', '["--profile","acp"]')
         which.mockImplementation((command) => command === 'node' ? node : desktop)
         expect(resolveDshHistoricalToolchain()).toBeNull()
-        vi.stubEnv('HAPI_DSH_FORK_CLI', officialBin)
+        vi.stubEnv('BERRY_DSH_FORK_CLI', officialBin)
         which.mockClear()
         expect(resolveDshHistoricalToolchain()).toEqual(auto)
         expect(which.mock.calls).toEqual([['node']])
     })
 
     it('rejects a relative or invalid explicit sidecar instead of falling back to the stock CLI', () => {
-        vi.stubEnv('HAPI_DSH_FORK_CLI', 'lib/bin.js')
+        vi.stubEnv('BERRY_DSH_FORK_CLI', 'lib/bin.js')
         expect(resolveDshHistoricalToolchain()).toBeNull()
-        vi.stubEnv('HAPI_DSH_FORK_CLI', desktop)
+        vi.stubEnv('BERRY_DSH_FORK_CLI', desktop)
         expect(resolveDshHistoricalToolchain()).toBeNull()
-        vi.stubEnv('HAPI_DSH_FORK_CLI', officialBin)
+        vi.stubEnv('BERRY_DSH_FORK_CLI', officialBin)
         rmSync(join(root, 'lib', 'profile-boot.js'))
         expect(resolveDshHistoricalToolchain()).toBeNull()
     })
 
     it('requires the exact tested package and a stock ACP profile even with an explicit sidecar', () => {
-        vi.stubEnv('HAPI_DSH_FORK_CLI', officialBin)
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', '["--profile","acp","--patch","other.yml"]')
+        vi.stubEnv('BERRY_DSH_FORK_CLI', officialBin)
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', '["--profile","acp","--patch","other.yml"]')
         expect(resolveDshHistoricalToolchain()).toBeNull()
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', '["--profile","acp"]')
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', '["--profile","acp"]')
         writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.4' }))
         expect(resolveDshHistoricalToolchain()).toBeNull()
     })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import type { LocalTranscript, LocalTranscriptMessage } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptMessage } from '@berry/protocol/localTranscript'
 import type { StoredMessage } from '../../../store'
 import { matchAnchored } from './matchAnchored'
 
@@ -21,7 +21,7 @@ function transcriptMessage(id: string, text: string, anchor?: string): LocalTran
 function storedMessage(localId: string, text: string): StoredMessage {
     return {
         id: `stored-${localId}`,
-        sessionId: 'hapi-1',
+        sessionId: 'berry-1',
         content: userContent(text),
         createdAt: 1,
         seq: 1,
@@ -161,8 +161,8 @@ describe('anchored match: R4/R5 without a cursor', () => {
         expect(result.status).toBe('transcript_diverged')
     })
 
-    it('reports already_in_hapi for a HAPI-created session with a delta (R5)', () => {
-        const stored = [storedMessage('local-1', 'hello from hapi')]
+    it('reports already_in_hapi for a Berry Bot-created session with a delta (R5)', () => {
+        const stored = [storedMessage('local-1', 'hello from berry')]
         const result = matchAnchored({
             storedMessages: stored,
             transcript: transcript([transcriptMessage(`${PREFIX}a`, 'one')]),
@@ -183,8 +183,8 @@ describe('anchored match: R4/R5 without a cursor', () => {
         expect(result).toEqual({ status: 'ok', delta: [] })
     })
 
-    it('ignores HAPI-side extras when the transcript has no delta', () => {
-        const stored = [storedMessage(`${PREFIX}a`, 'one'), storedMessage('local-1', 'hapi turn')]
+    it('ignores Berry Bot-side extras when the transcript has no delta', () => {
+        const stored = [storedMessage(`${PREFIX}a`, 'one'), storedMessage('local-1', 'berry turn')]
         const result = matchAnchored({
             storedMessages: stored,
             transcript: transcript([transcriptMessage(`${PREFIX}a`, 'one')]),

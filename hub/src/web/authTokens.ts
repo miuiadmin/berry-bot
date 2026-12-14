@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { encodePasskeyUserHandle, PASSKEY_ACCOUNT_TAG_BYTES } from '@hapi/protocol/passkey'
+import { encodePasskeyUserHandle, PASSKEY_ACCOUNT_TAG_BYTES } from '@berry/protocol/passkey'
 import { SignJWT, jwtVerify } from 'jose'
 import { z } from 'zod'
 

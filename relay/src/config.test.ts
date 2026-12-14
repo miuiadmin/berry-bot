@@ -18,11 +18,11 @@ function baseEnv(): Record<string, string | undefined> {
 describe('loadConfigFromEnv', () => {
     test('supports Android-only and dual-provider deployments; requires at least one provider', () => {
         expect(loadConfigFromEnv({ RELAY_FCM_SERVICE_ACCOUNT_PATH: '/fcm.json' })).toMatchObject({
-            apns: null, fcm: { serviceAccountPath: '/fcm.json', packageName: 'run.hapi.companion' }
+            apns: null, fcm: { serviceAccountPath: '/fcm.json', packageName: 'com.berry.bot' }
         })
-        const both = loadConfigFromEnv({ ...baseEnv(), RELAY_FCM_SERVICE_ACCOUNT_PATH: '/fcm.json', RELAY_FCM_PACKAGE_NAME: 'my.app' })
+        const both = loadConfigFromEnv({ ...baseEnv(), RELAY_FCM_SERVICE_ACCOUNT_PATH: '/fcm.json', RELAY_FCM_PACKAGE_NAME: 'run.hapi.companion' })
         expect(both.apns).not.toBeNull()
-        expect(both.fcm?.packageName).toBe('my.app')
+        expect(both.fcm?.packageName).toBe('run.hapi.companion')
         expect(() => loadConfigFromEnv({})).toThrow('Configure APNs')
         expect(() => loadConfigFromEnv({ RELAY_FCM_SERVICE_ACCOUNT_PATH: '/fcm.json', RELAY_APNS_KEY_ID: 'incomplete' }))
             .toThrow('RELAY_APNS_KEY_P8_PATH')

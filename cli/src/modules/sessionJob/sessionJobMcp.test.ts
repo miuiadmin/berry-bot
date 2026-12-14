@@ -35,7 +35,7 @@ describe('sessionJobMcp', () => {
     it('description steers to job run and forbids MCP set', () => {
         expect(SESSION_JOB_TOOL_DESCRIPTION).toMatch(/OUTLIVES/i)
         expect(SESSION_JOB_TOOL_DESCRIPTION).toMatch(/do NOT use action=set/i)
-        expect(SESSION_JOB_TOOL_DESCRIPTION).toContain('hapi job run')
+        expect(SESSION_JOB_TOOL_DESCRIPTION).toContain('berry-bot job run')
         expect(SESSION_JOB_TOOL_DESCRIPTION).toMatch(/Own-session only/i)
         expect(SESSION_JOB_TOOL_DESCRIPTION).toMatch(/Do not call this as a routine session startup or completion check/i)
         expect(SESSION_JOB_TOOL_DESCRIPTION).toContain('{"action":"list"}')
@@ -101,7 +101,7 @@ describe('sessionJobMcp', () => {
         )
         expect(result.isError).toBe(true)
         expect(result.text).toMatch(/session_job failed:/)
-        expect(result.text).toMatch(/hapi job run/)
+        expect(result.text).toMatch(/berry-bot job run/)
         expect(result.text).toMatch(/sleep stub/)
     })
 
@@ -144,7 +144,7 @@ describe('sessionJobMcp', () => {
         )
         expect(result.isError).toBe(false)
         expect(result.text).toMatch(/already absent/)
-        expect(result.text).not.toMatch(/hapi job run/)
+        expect(result.text).not.toMatch(/berry-bot job run/)
     })
 
     it('says a live meter is the hub refusing to erase work in progress', async () => {
@@ -161,7 +161,7 @@ describe('sessionJobMcp', () => {
         expect(result.text).toMatch(/Stop the process first/)
         // MCP has no force: the operator's clear does, and the text names it rather than
         // inviting an agent to try a flag this surface does not have.
-        expect(result.text).toMatch(/hapi job clear <session> beets/)
+        expect(result.text).toMatch(/berry-bot job clear <session> beets/)
     })
 
     it('says a live meter is the hub refusing a status write, and names the operator\'s force', async () => {
@@ -179,9 +179,9 @@ describe('sessionJobMcp', () => {
         expect(result.isError).toBe(true)
         expect(result.text).toMatch(/meter is live/)
         expect(result.text).toMatch(/still reporting/)
-        expect(result.text).toMatch(/hapi job update --force/)
+        expect(result.text).toMatch(/berry-bot job update --force/)
         // It must not send the agent to `job clear`: nothing is being erased.
-        expect(result.text).not.toMatch(/hapi job clear/)
+        expect(result.text).not.toMatch(/berry-bot job clear/)
     })
 
     it('tells an agent a live job cannot be given a terminal status', () => {
@@ -202,7 +202,7 @@ describe('sessionJobMcp', () => {
             'sid-1'
         )
         expect(result.isError).toBe(true)
-        expect(result.text).toMatch(/hapi job run/)
+        expect(result.text).toMatch(/berry-bot job run/)
     })
 
     it('forwards null remaining so done/total can take over after a leftover meter', async () => {

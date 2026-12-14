@@ -19,10 +19,10 @@ object CodexImportMerge {
      */
     fun resolveCodexImportRedirectSessionId(
         merged: List<CodexDuplicateSessionGroup>,
-        importedHapiSessionIds: List<String>,
+        importedBerrySessionIds: List<String>,
     ): String? =
         merged.firstOrNull { !it.canonicalSessionId.isNullOrEmpty() }?.canonicalSessionId
-            ?: importedHapiSessionIds.firstOrNull()
+            ?: importedBerrySessionIds.firstOrNull()
 
     /**
      * `normalizeCodexScriptError`: blank → [fallback]; timeout / active-thread

@@ -65,7 +65,7 @@ async function buildInItsOwnProcess(
 }
 
 test.each(['bundle', 'executable'] as const)('loads passkey routes from a dynamic Bun %s in a fresh process', async (mode) => {
-    const dir = await mkdtemp(join(tmpdir(), 'hapi-passkey-bundle-'))
+    const dir = await mkdtemp(join(tmpdir(), 'berry-passkey-bundle-'))
     try {
         const entrypoint = join(dir, 'entry.ts')
         await writeFile(entrypoint, `

@@ -50,10 +50,10 @@ class SessionConfigSheetTest {
 
     private val default = CatalogOption(value = null, label = "Default")
     private val home = CatalogOption(
-        value = """["hapi-11111111","made-up-model"]""", label = "Made-up", group = "gw-home", isCurrent = true,
+        value = """["berry-11111111","made-up-model"]""", label = "Made-up", group = "gw-home", isCurrent = true,
     )
     private val away = CatalogOption(
-        value = """["hapi-22222222","made-up-model"]""", label = "Made-up", group = "gw-away",
+        value = """["berry-22222222","made-up-model"]""", label = "Made-up", group = "gw-away",
         enabled = false, unavailableReason = "machine-offline",
     )
 

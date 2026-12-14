@@ -1,8 +1,8 @@
 {
-    "name": "hapi-push-relay",
+    "name": "berry-relay",
     "private": true,
     "version": "0.1.0",
-    "description": "Official HAPI push relay - forwards E2E-encrypted push envelopes from self-hosted hubs to APNs and FCM, seeing ciphertext only",
+    "description": "Official Berry Bot push relay - forwards E2E-encrypted push envelopes from self-hosted hubs to APNs and FCM, seeing ciphertext only",
     "author": "weishu",
     "license": "AGPL-3.0-only",
     "type": "module",

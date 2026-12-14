@@ -1,5 +1,5 @@
 import type { AcpSdkBackend } from '@/agent/backends/acp';
-import type { CursorModelSummary } from '@hapi/protocol/apiTypes';
+import type { CursorModelSummary } from '@berry/protocol/apiTypes';
 
 export type CursorModelsSnapshot = {
     availableModels: CursorModelSummary[];

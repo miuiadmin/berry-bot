@@ -1,5 +1,5 @@
-import { attachedJobStateProjection } from '@hapi/protocol'
-import type { AttachedJob, AttachedJobPrimaryState } from '@hapi/protocol'
+import { attachedJobStateProjection } from '@berry/protocol'
+import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
 import type { Context } from 'hono'
 import type { WebAppEnv } from './middleware/auth'
 

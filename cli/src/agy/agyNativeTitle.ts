@@ -21,7 +21,7 @@ export type ReadAgyConversationTitle = (conversationId: string) => Promise<strin
 
 type QueryAgyConversationTitle = (conversationId: string) => Promise<unknown>
 
-/** Reads a native Anti-Gravity title and applies HAPI's placeholder filtering. */
+/** Reads a native Anti-Gravity title and applies Berry Bot's placeholder filtering. */
 export async function readAgyConversationTitle(
     conversationId: string,
     query: QueryAgyConversationTitle = queryAgyConversationTitle,

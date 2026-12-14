@@ -19,14 +19,14 @@ plugins {
 // drop in their own (see ../README.md "Firebase / push"); everyone else builds
 // without it — Firebase then never initializes and PushBinding reports push as
 // unavailable, so every push code path no-ops cleanly.
-val officialBuild = providers.gradleProperty("hapiOfficialBuild").map(String::toBooleanStrict).orElse(false).get()
-val localCandidate = providers.gradleProperty("hapiLocalCandidate").map(String::toBooleanStrict).orElse(false).get()
+val officialBuild = providers.gradleProperty("berryOfficialBuild").map(String::toBooleanStrict).orElse(false).get()
+val localCandidate = providers.gradleProperty("berryLocalCandidate").map(String::toBooleanStrict).orElse(false).get()
 require(!localCandidate || !officialBuild) { "A local candidate cannot be an official build" }
 val googleServicesFile = file("google-services.json")
 if (officialBuild) {
     require(googleServicesFile.isFile) { "Official builds require app/google-services.json" }
-    val expectedProject = providers.gradleProperty("hapiFirebaseProjectId").orNull?.trim()
-    require(!expectedProject.isNullOrBlank()) { "Official builds require -PhapiFirebaseProjectId=<official relay project>" }
+    val expectedProject = providers.gradleProperty("berryFirebaseProjectId").orNull?.trim()
+    require(!expectedProject.isNullOrBlank()) { "Official builds require -PberryFirebaseProjectId=<official relay project>" }
     val firebase = JsonSlurper().parse(googleServicesFile) as? Map<*, *>
     val project = firebase?.get("project_info") as? Map<*, *>
     require(project?.get("project_id") == expectedProject) { "Firebase project must match the official relay project" }
@@ -47,10 +47,10 @@ if (!localCandidate && googleServicesFile.exists()) {
 // or -P), environment (CI secrets), or android/local.properties (the
 // conventional gitignored home for machine-local secrets — NOT part of
 // gradle's own property chain, hence loaded explicitly):
-//   hapiUploadKeystore          / HAPI_UPLOAD_KEYSTORE           keystore path (~ ok)
-//   hapiUploadKeystorePassword  / HAPI_UPLOAD_KEYSTORE_PASSWORD
-//   hapiUploadKeyAlias          / HAPI_UPLOAD_KEY_ALIAS          default "upload"
-//   hapiUploadKeyPassword       / HAPI_UPLOAD_KEY_PASSWORD       default: store password
+//   berryUploadKeystore          / BERRY_UPLOAD_KEYSTORE           keystore path (~ ok)
+//   berryUploadKeystorePassword  / BERRY_UPLOAD_KEYSTORE_PASSWORD
+//   berryUploadKeyAlias          / BERRY_UPLOAD_KEY_ALIAS          default "upload"
+//   berryUploadKeyPassword       / BERRY_UPLOAD_KEY_PASSWORD       default: store password
 // All unset → release builds unsigned; the repo needs no secrets to build.
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
@@ -62,12 +62,12 @@ fun signingSecret(property: String, env: String): String? =
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
         ?: localProperties.getProperty(property)?.takeIf { it.isNotBlank() }
 
-val uploadKeystorePath = if (localCandidate) null else signingSecret("hapiUploadKeystore", "HAPI_UPLOAD_KEYSTORE")
+val uploadKeystorePath = if (localCandidate) null else signingSecret("berryUploadKeystore", "BERRY_UPLOAD_KEYSTORE")
     ?.replaceFirst(Regex("^~"), System.getProperty("user.home"))
 
 if (officialBuild) {
     require(uploadKeystorePath != null && file(uploadKeystorePath).isFile) { "Official builds require a release signing keystore" }
-    require(signingSecret("hapiUploadKeystorePassword", "HAPI_UPLOAD_KEYSTORE_PASSWORD") != null) {
+    require(signingSecret("berryUploadKeystorePassword", "BERRY_UPLOAD_KEYSTORE_PASSWORD") != null) {
         "Official builds require a release signing password"
     }
 }
@@ -92,13 +92,9 @@ if (officialBuild) {
     }
 }
 
-val hapiVersionCode = providers.gradleProperty("hapiVersionCode").orNull
 val berryVersionCode = providers.gradleProperty("berryVersionCode").orNull
-if (officialBuild) require(hapiVersionCode != null) { "Official builds require -PhapiVersionCode" }
-require(hapiVersionCode == null || berryVersionCode == null || hapiVersionCode == berryVersionCode) {
-    "hapiVersionCode and berryVersionCode disagree; pass a single explicit version code"
-}
-val chosenVersionCode = (hapiVersionCode ?: berryVersionCode)?.let { raw ->
+if (officialBuild) require(berryVersionCode != null) { "Official builds require -PberryVersionCode" }
+val chosenVersionCode = berryVersionCode?.let { raw ->
     val code = raw.toIntOrNull()
     require(code != null && code in 1..2_100_000_000) { "Android versionCode must be an integer between 1 and 2100000000" }
     code
@@ -110,25 +106,16 @@ android {
 
     defaultConfig {
         applicationId = "com.berry.bot"
+        manifestPlaceholders["berryAppLabel"] = "@string/app_name"
+        manifestPlaceholders["berryPairingScheme"] = "berrybot"
+        manifestPlaceholders["legacyPairingScheme"] = "hapicompanion"
         minSdk = 26
         targetSdk = 36
         // Berry releases carry an epoch-second code, independent of the
         // upstream commit count: the standalone repository only has Android
         // history, so a commit count would go backwards on the first import.
-        versionCode = providers.gradleProperty("berryVersionCode")
-            .map(String::toInt)
-            .orElse(gitCommitCount ?: 1)
-            .get()
-        // Berry version = <our semver>-<upstream release it tracks>. Preview
-        // builds pass berryVersionName; both set at once must agree.
-        versionName = providers.gradleProperty("berryVersionName")
-            .orElse(providers.gradleProperty("hapiVersionName").orElse("0.1.0"))
-            .get()
-        val hapiVersionName = providers.gradleProperty("hapiVersionName").orNull
-        val berryVersionName = providers.gradleProperty("berryVersionName").orNull
-        if (hapiVersionName != null && berryVersionName != null && hapiVersionName != berryVersionName) {
-            throw GradleException("hapiVersionName and berryVersionName disagree; pass a single explicit version name")
-        }
+        versionCode = chosenVersionCode
+        versionName = providers.gradleProperty("berryVersionName").orElse("0.1.9").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -136,10 +123,10 @@ android {
         if (uploadKeystorePath != null) {
             create("release") {
                 storeFile = File(uploadKeystorePath)
-                storePassword = signingSecret("hapiUploadKeystorePassword", "HAPI_UPLOAD_KEYSTORE_PASSWORD")
-                keyAlias = signingSecret("hapiUploadKeyAlias", "HAPI_UPLOAD_KEY_ALIAS") ?: "upload"
-                keyPassword = signingSecret("hapiUploadKeyPassword", "HAPI_UPLOAD_KEY_PASSWORD")
-                    ?: signingSecret("hapiUploadKeystorePassword", "HAPI_UPLOAD_KEYSTORE_PASSWORD")
+                storePassword = signingSecret("berryUploadKeystorePassword", "BERRY_UPLOAD_KEYSTORE_PASSWORD")
+                keyAlias = signingSecret("berryUploadKeyAlias", "BERRY_UPLOAD_KEY_ALIAS") ?: "upload"
+                keyPassword = signingSecret("berryUploadKeyPassword", "BERRY_UPLOAD_KEY_PASSWORD")
+                    ?: signingSecret("berryUploadKeystorePassword", "BERRY_UPLOAD_KEYSTORE_PASSWORD")
             }
         }
     }
@@ -155,10 +142,10 @@ android {
         // rather than crashing on the device.
         // The guard lives at configuration time, so it must read the property
         // directly (testBuildType is not yet assigned here).
-        if (providers.gradleProperty("hapiTestBuildType").orElse("debug").get() == "release") {
+        if (providers.gradleProperty("berryTestBuildType").orElse("debug").get() == "release") {
             throw GradleException(
                 "Connected tests against the minified release build are not supported; " +
-                    "use the default debug test build or -PhapiTestBuildType=profile",
+                    "use the default debug test build or -PberryTestBuildType=profile",
             )
         }
         release {
@@ -185,12 +172,13 @@ android {
             applicationIdSuffix = ".candidate"
             if ("release" !in matchingFallbacks) matchingFallbacks += "release"
             // Coexist with the installed app without intercepting its pairing links.
-            manifestPlaceholders["hapiAppLabel"] = "HAPI Chat Preview"
-            manifestPlaceholders["hapiPairingScheme"] = "hapicompanion-candidate"
+            manifestPlaceholders["berryAppLabel"] = "Berry Bot Preview"
+            manifestPlaceholders["berryPairingScheme"] = "berrybot-candidate"
+            manifestPlaceholders["legacyPairingScheme"] = "berrybot-candidate"
         }
     }
 
-    testBuildType = providers.gradleProperty("hapiTestBuildType").orElse("debug").get()
+    testBuildType = providers.gradleProperty("berryTestBuildType").orElse("debug").get()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -229,20 +217,20 @@ android {
             // Chat pipeline smoke tests replay golden fixtures from the repo
             // root (same wiring as :core:protocol / :core:data).
             test.systemProperty(
-                "hapi.fixtures.dir",
+                "berry.fixtures.dir",
                 rootDir.parentFile.resolve("shared/fixtures").absolutePath,
             )
             // The theme parity suite reads the design tokens generated from
-            // the web client (HapiTokensParityTest).
+            // the web client (BerryTokensParityTest).
             test.systemProperty(
-                "hapi.tokens.file",
-                rootDir.parentFile.resolve("shared/tokens/hapi-tokens.json").absolutePath,
+                "berry.tokens.file",
+                rootDir.parentFile.resolve("shared/tokens/berry-tokens.json").absolutePath,
             )
             // The icon parity suite reads the icons generated from the web
-            // client's JSX (HapiIconsParityTest).
+            // client's JSX (BerryIconsParityTest).
             test.systemProperty(
-                "hapi.icons.file",
-                rootDir.parentFile.resolve("shared/icons/hapi-icons.json").absolutePath,
+                "berry.icons.file",
+                rootDir.parentFile.resolve("shared/icons/berry-icons.json").absolutePath,
             )
         }
     }
@@ -271,7 +259,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 
-    // Passkey sign-in + management (Credential Manager; RP ID hapi.run).
+    // Passkey sign-in + management (Credential Manager; RP ID auth.hapi.run).
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
 

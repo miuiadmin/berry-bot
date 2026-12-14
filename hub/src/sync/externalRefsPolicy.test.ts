@@ -12,16 +12,16 @@ describe('externalRefsInMetadataValid', () => {
             externalRefs: [
                 {
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 1,
-                    url: 'https://github.com/tiann/hapi/pull/1',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/1',
                     role: 'primary'
                 },
                 {
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 2,
-                    url: 'https://github.com/tiann/hapi/pull/2',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/2',
                     role: 'primary'
                 }
             ]

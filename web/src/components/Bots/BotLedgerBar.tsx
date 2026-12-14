@@ -1,4 +1,4 @@
-import type { BotSummary } from '@hapi/protocol'
+import type { BotSummary } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 
 function LedgerIcon({ className }: { className?: string }) {

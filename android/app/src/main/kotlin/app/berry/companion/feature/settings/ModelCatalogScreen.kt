@@ -54,7 +54,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.ModelCallAuditRow
 import app.berry.protocol.wire.ModelCatalogGroupView
@@ -178,7 +178,7 @@ internal fun SettingsModelsContent(
                     Text(
                         text = summary,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.weight(1f).testTag("models-status-line"),
                     )
                 } else {
@@ -214,7 +214,7 @@ internal fun SettingsModelsContent(
                 Text(
                     text = stringResource(R.string.settings_models_loading),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.padding(14.dp),
                 )
             }
@@ -264,7 +264,7 @@ internal fun SettingsModelsContent(
                         Text(
                             text = stringResource(bodyRes),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                 }
@@ -273,7 +273,7 @@ internal fun SettingsModelsContent(
                 SettingsSection(title = null) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.settings_models_unreadable_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tokens.fg)
-                        Text(stringResource(R.string.settings_models_unreadable_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_unreadable_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                         BerryButton(
                             label = stringResource(R.string.settings_models_unreadable_ack),
                             onClick = onAcknowledgeUnreadable,
@@ -288,7 +288,7 @@ internal fun SettingsModelsContent(
                 SettingsSection(title = null) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.settings_models_unknown_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tokens.fg)
-                        Text(stringResource(R.string.settings_models_unknown_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_unknown_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                     }
                 }
             }
@@ -296,7 +296,7 @@ internal fun SettingsModelsContent(
                 SettingsSection(title = null) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.settings_models_off_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tokens.fg)
-                        Text(stringResource(R.string.settings_models_off_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_off_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                     }
                 }
             }
@@ -304,7 +304,7 @@ internal fun SettingsModelsContent(
                 SettingsSection(title = null) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.settings_models_empty_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tokens.fg)
-                        Text(stringResource(R.string.settings_models_empty_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_empty_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                     }
                 }
             }
@@ -435,7 +435,7 @@ internal fun SettingsModelsContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_models_disable_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tokens.fg)
-                        Text(stringResource(R.string.settings_models_disable_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_disable_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
                     }
                     BerryButton(
                         label = stringResource(R.string.settings_models_disable_button),
@@ -636,14 +636,14 @@ private fun CatalogMachineHeading(section: CatalogMachineSection) {
                     if (machine.online) R.string.settings_models_machine_online else R.string.settings_models_machine_offline,
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (machine.online) tokens.badgeSuccessText else MaterialTheme.hapi.hint,
+                color = if (machine.online) tokens.badgeSuccessText else MaterialTheme.berry.hint,
             )
         }
         val count = section.sourceIds.size + section.own.size
         Text(
             text = pluralStringResource(R.plurals.settings_models_group_count, count, count),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.testTag("catalog-section-count-${section.key}"),
         )
     }
@@ -722,7 +722,7 @@ private fun OwnRouteCard(route: ModelCatalogGroupView, machine: ModelCatalogMach
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(entry.name ?: entry.id, style = MaterialTheme.typography.bodyMedium, color = tokens.fg)
                         if (entry.name != null) {
-                            Text(entry.id, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.hapi.hint)
+                            Text(entry.id, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.berry.hint)
                         }
                     }
                 }
@@ -756,7 +756,7 @@ private fun KeyHolderChip(machine: ModelCatalogMachineStatus) {
         Text(
             text = words,
             style = MaterialTheme.typography.bodySmall,
-            color = if (online) tokens.badgeSuccessText else MaterialTheme.hapi.hint,
+            color = if (online) tokens.badgeSuccessText else MaterialTheme.berry.hint,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -826,7 +826,7 @@ private fun CatalogGatewayCard(
                 Icon(
                     imageVector = BerryIcons.Chevron,
                     contentDescription = null,
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                     modifier = Modifier.size(16.dp).rotate(if (folded) 0f else 90f),
                 )
                 Text(
@@ -841,7 +841,7 @@ private fun CatalogGatewayCard(
                 Text(
                     text = stringResource(R.string.settings_models_shown_count, shownCount, allModels.size),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     modifier = Modifier.testTag("gateway-count-${source.id}"),
                 )
@@ -870,7 +870,7 @@ private fun CatalogGatewayCard(
                             text = source.baseUrl,
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.weight(1f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -890,8 +890,8 @@ private fun CatalogGatewayCard(
                     // is visible before a model is ticked.
                     if (holderAgents.isEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(keyHoldersLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.hapi.hint)
-                            Text(keyNowhere, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint)
+                            Text(keyHoldersLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.berry.hint)
+                            Text(keyNowhere, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint)
                         }
                     } else {
                         Column(
@@ -914,13 +914,13 @@ private fun CatalogGatewayCard(
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.hapi.hint,
+                                        color = MaterialTheme.berry.hint,
                                     )
                                     if (holders.isEmpty()) {
                                         Text(
                                             text = keyNowhere,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.hapi.hint,
+                                            color = MaterialTheme.berry.hint,
                                         )
                                     } else {
                                         holders.forEach { machine ->
@@ -945,7 +945,7 @@ private fun CatalogGatewayCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(stringResource(R.string.settings_models_gateway_fast_model), style = MaterialTheme.typography.bodyMedium, color = tokens.fg)
-                            Text(claude.fastModel ?: "—", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.hapi.hint)
+                            Text(claude.fastModel ?: "—", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.berry.hint)
                         }
                     }
 
@@ -1008,7 +1008,7 @@ private fun CatalogGatewayCard(
  * One machine's chip under a model row (web `CHIP_CLASS`): green when some
  * agent on that machine reaches the gateway, red when none does and why, grey
  * when there is nothing to say yet — a machine away, never asked, on an old
- * hapi, or keeping its own setup for that agent.
+ * berry, or keeping its own setup for that agent.
  */
 @Composable
 private fun CatalogChipView(chip: ModelCatalogChip) {
@@ -1016,7 +1016,7 @@ private fun CatalogChipView(chip: ModelCatalogChip) {
     val (background, foreground, border) = when (chip.kind) {
         ModelCatalogChipKind.OK -> Triple(tokens.badgeSuccessBg, tokens.badgeSuccessText, tokens.badgeSuccessBorder)
         ModelCatalogChipKind.BAD -> Triple(tokens.badgeErrorBg, tokens.badgeErrorText, tokens.badgeErrorBorder)
-        ModelCatalogChipKind.MUTED -> Triple(tokens.subtleBg, MaterialTheme.hapi.hint, tokens.border)
+        ModelCatalogChipKind.MUTED -> Triple(tokens.subtleBg, MaterialTheme.berry.hint, tokens.border)
     }
     val text = when (val note = chip.note) {
         ModelCatalogChipNote.Reachable -> stringResource(R.string.settings_models_chip_ok, chip.machineName)
@@ -1100,7 +1100,7 @@ internal fun ModelCatalogModelRow(
                 }
             }
             if (model.name != null && model.name != model.model) {
-                Text(model.model, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.hapi.hint)
+                Text(model.model, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.berry.hint)
             }
             if (chips.isNotEmpty()) {
                 // Which machine can reach this gateway for this model, which cannot and why, and which was never
@@ -1191,7 +1191,7 @@ private fun MachinesSection(
             Text(
                 text = stringResource(R.string.settings_models_machines_none),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(14.dp),
             )
         } else {
@@ -1217,7 +1217,7 @@ private fun MachinesSection(
                                 "$conn · $relay"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (m.relayConnected && m.gone != true) tokens.badgeSuccessText else MaterialTheme.hapi.hint,
+                            color = if (m.relayConnected && m.gone != true) tokens.badgeSuccessText else MaterialTheme.berry.hint,
                         )
                     }
                     // Web `agentStatusLine` (`ModelCatalogMachines.tsx:21–24`):
@@ -1227,13 +1227,13 @@ private fun MachinesSection(
                     Text(
                         text = agentStatusLine("claude", m.claude.status, m.claude.note),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.testTag("machine-agent-claude-${m.machineId}"),
                     )
                     Text(
                         text = agentStatusLine("dsh", m.dsh.status, m.dsh.note),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.testTag("machine-agent-dsh-${m.machineId}"),
                     )
                     // Why the last read of this machine failed, and when: the hub's code in the page's words, and
@@ -1250,7 +1250,7 @@ private fun MachinesSection(
                             color = if (m.online) {
                                 if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
                             } else {
-                                MaterialTheme.hapi.hint
+                                MaterialTheme.berry.hint
                             },
                             modifier = Modifier.testTag("machine-last-read-failed-${m.machineId}"),
                         )
@@ -1269,7 +1269,7 @@ private fun MachinesSection(
                         Text(
                             text = stringResource(R.string.settings_models_machine_notice_handlers_not_registered),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                             modifier = Modifier.testTag("machine-note-${m.machineId}"),
                         )
                     }
@@ -1337,7 +1337,7 @@ private fun RecentCallsSection(
             Text(
                 text = stringResource(R.string.settings_models_calls_description),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("model-calls-description"),
             )
             if (machines.size > 1) {
@@ -1351,7 +1351,7 @@ private fun RecentCallsSection(
             }
             when {
                 callsState == null || callsState.loading -> {
-                    Text(stringResource(R.string.app_loading), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                    Text(stringResource(R.string.app_loading), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                 }
                 callsState.error != null -> {
                     Text(
@@ -1365,7 +1365,7 @@ private fun RecentCallsSection(
                     Text(
                         text = pluralStringResource(R.plurals.settings_models_calls_retained, res.retainedDays, res.retainedDays),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     val refused = res.refusedWithoutToken?.total ?: 0L
                     val limited = res.rateLimited?.total ?: 0L
@@ -1387,7 +1387,7 @@ private fun RecentCallsSection(
                         )
                     }
                     if (res.calls.isEmpty()) {
-                        Text(stringResource(R.string.settings_models_calls_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+                        Text(stringResource(R.string.settings_models_calls_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
                     } else {
                         res.calls.take(25).forEach { call ->
                             CallAuditRowItem(call, sources = sources, machines = machines)
@@ -1421,7 +1421,7 @@ private fun CallAuditRowItem(
         "ok" -> tokens.badgeSuccessText
         "error" -> if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
         "refused" -> tokens.badgeWarningText
-        else -> MaterialTheme.hapi.hint
+        else -> MaterialTheme.berry.hint
     }
     // A gateway the list no longer has is still named, by its id; so is a machine the hub no longer knows.
     val gatewayName = sources.firstOrNull { it.id == call.gateway }?.name ?: call.gateway
@@ -1439,7 +1439,7 @@ private fun CallAuditRowItem(
     val waitedFor = providerName?.takeIf { refused }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("model-call-row")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(formatCallAuditTime(call.at), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.hapi.hint)
+            Text(formatCallAuditTime(call.at), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.berry.hint)
             Text(gatewayName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = tokens.fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // How the call ended, in the page's words: a status alone reads as a number nobody can act on.
             Text(
@@ -1448,7 +1448,7 @@ private fun CallAuditRowItem(
                 fontWeight = FontWeight.SemiBold,
                 color = badgeColor,
             )
-            Text(modelCatalogCallDuration(call.ms), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.hapi.hint)
+            Text(modelCatalogCallDuration(call.ms), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.berry.hint)
         }
         val details = buildList {
             call.model?.let(::add)
@@ -1465,7 +1465,7 @@ private fun CallAuditRowItem(
             Text(
                 details.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
     }

@@ -1,10 +1,12 @@
 ---
-description: "Overview of the client API contract that native HAPI clients (iOS, Android and others) implement against a hub."
+description: "Overview of the client API contract that native Berry Bot clients (iOS, Android and others) implement against a hub."
 ---
 
 # Native client contract
 
-**Audience:** Implementers of native HAPI clients — the iOS app (`ios/`), the Android app (`android/`), and any other non-web client that talks to a hub's client API. These pages are the primary spec for that work: every claim is grounded in hub/web source, and each section names its source file so implementers (human or AI agent) can verify against code.
+**Design requirement, not a new endpoint:** Under [C1–C6](../../ARCHITECTURE_CONSTITUTION.md), joining an existing session must not spawn another run. A client subscription is not a device lease. Clients reconcile committed facts by identity and revision; a delayed approval must not override a settled decision. The [planned desktop client](../../ARCHITECTURE_RFC_003.md) uses user credentials for chat, not the co-installed device service’s credentials.
+
+**Audience:** Implementers of native Berry Bot clients — the iOS app (`ios/`), the Android app (`android/`), and any other non-web client that talks to a hub's client API. These pages are the primary spec for that work: every claim is grounded in hub/web source, and each section names its source file so implementers (human or AI agent) can verify against code.
 
 **Scope:** The HTTP contract between a client and one hub — pairing and auth, REST endpoints, SSE streaming, message pagination, message decoding, and error semantics. Core session/chat features use **REST + SSE**. Web terminals additionally use the JWT-authenticated Socket.IO `/terminal` namespace, outside this contract; `/cli` is the internal CLI↔hub namespace and is not a native-client API.
 
@@ -20,6 +22,10 @@ does not imply that both apps expose a corresponding UI.
 | [REST](./rest.md) | Interactive client APIs, other hub surfaces, request/response shapes, gzip negotiation |
 | [SSE](./sse.md) | `GET /api/events` stream: subscription modes, resume handshake, event ids, reconnect policy |
 | [Read state](./read-state.md) | Shared unread revisions, rendered-tail receipts, offline retry and migration |
+| [API rollout](./api-rollout.md) | Stable cohorts, usage counters, device and network acceptance |
+| [Agent directory](./agent-directory.md) | Model discovery, session capabilities and tool presentation rules |
+| [Session commands](./session-commands.md) | Negotiated writes, idempotency, receipt lookup and uncertain delivery |
+| [Timeline query](./timeline-query.md) | Opt-in tail reconciliation: negotiated full and incremental reads, recovery and rollout |
 | [Pagination](./pagination.md) | Message window: composite cursors, epoch reset, optimistic-send reconciliation |
 | [Messages](./messages.md) | `DecryptedMessage.content` decoding tree (`codex` / `output` / `event` families) |
 | [Errors](./errors.md) | `{status, code}` table, error body shapes, RPC-wrapped failure modes |
@@ -41,7 +47,7 @@ Source of truth: `hub/src/web/server.ts` (`/health` route), `shared/src/version.
 }
 ```
 
-- `protocolVersion` is the wire-protocol generation (`PROTOCOL_VERSION` in `shared/src/version.ts`, currently `1`), separate from app/hub release versions. Both native apps require it to equal their supported version and stop pairing on any mismatch. Sources: iOS `HapiClient/Auth/HubPairingService.swift`; Android `feature/pairing/PairingViewModel.kt`.
+- `protocolVersion` is the wire-protocol generation (`PROTOCOL_VERSION` in `shared/src/version.ts`, currently `1`), separate from app/hub release versions. Both native apps require it to equal their supported version and stop pairing on any mismatch. Sources: iOS `BerryClient/Auth/HubPairingService.swift`; Android `feature/pairing/PairingViewModel.kt`.
 - `capabilities` is **additive**: new hub features appear as new keys. Clients must ignore unknown keys and treat missing keys as "not supported". Feature-gate on capability keys, never on hub build versions.
 
 ## Executable spec: golden fixtures

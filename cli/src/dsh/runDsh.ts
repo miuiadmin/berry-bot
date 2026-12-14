@@ -17,13 +17,13 @@ import {
 } from '@/agentModelConfig/sessionLaunch'
 import { SessionModelProxy, applyLoopbackNoProxyToEnv } from '@/agentModelConfig/sessionProxy'
 import { onTurnAborted } from '@/agentModelConfig/turnAbort'
-import { DSH_OWN_ROUTE, type SessionLaunchPlan } from '@hapi/protocol/modelCatalog'
+import { DSH_OWN_ROUTE, type SessionLaunchPlan } from '@berry/protocol/modelCatalog'
 import { hubEntriesFromEnv } from '@/agentModelConfig/launchResolution'
 import { sweepStaleSessionFiles } from '@/agentModelConfig/staleSessionFiles'
 import { getInvokedCwd } from '@/utils/invokedCwd'
 import { logger } from '@/ui/logger'
 import type { AgentState, SessionPermissionMode } from '@/api/types'
-import type { Flavors, PermissionModeOf } from '@hapi/protocol/types'
+import type { Flavors, PermissionModeOf } from '@berry/protocol/types'
 
 import { DshRemoteLauncher } from './dshRemoteLauncher'
 import { readDshModelSelection } from './utils/dshSessionState'
@@ -65,7 +65,7 @@ export async function runDsh(opts: {
     startedBy?: 'runner' | 'terminal'
     startingMode?: 'remote'
     existingSessionId?: string
-    /** Fresh machine-spawn stub (`--hapi-session-id`); adopt via bootstrapSession. */
+    /** Fresh machine-spawn stub (`--berry-session-id`); adopt via bootstrapSession. */
     reservedSessionId?: string
     /** Native ACP session id from `--resume`; resumed via session/resume. */
     resumeSessionId?: string
@@ -116,7 +116,7 @@ export async function runDsh(opts: {
                 original: dshLaunch.fixed.original,
                 models: dshLaunch.fixed.models.map((entry) => ({ sourceId: entry.sourceId, modelId: entry.model.id })),
             })
-            logger.info(`[model-launch] fixed route pointed at the session proxy for this session; the machine's own route ${record.changed ? 'recorded at' : 'is already recorded at'} ${record.path}; hapi writes nothing of the machine's own`)
+            logger.info(`[model-launch] fixed route pointed at the session proxy for this session; the machine's own route ${record.changed ? 'recorded at' : 'is already recorded at'} ${record.path}; berry-bot writes nothing of the machine's own`)
         }
         if (dshLaunch.routes.length > 0 || dshLaunch.fixed) {
             if (!sessionModelProxy) {
@@ -212,7 +212,7 @@ export async function runDsh(opts: {
     // by who started the wrapper, not by whether a plan came at the start:
     // the runner does not always have one to give, and such a session must
     // keep the right to be switched later — its wrapper takes the plan the
-    // hub pushes then. A wrapper started from a terminal (`hapi resume`) has
+    // hub pushes then. A wrapper started from a terminal (`berry-bot resume`) has
     // no plan and never will: the session runs on the machine's own route,
     // and the hub must not switch it to a gateway of another machine. Said
     // either way, so that what a wrapper of before claimed for this session
@@ -329,7 +329,7 @@ export async function runDsh(opts: {
     })
     lifecycle.registerProcessHandlers()
     registerKillSessionHandler(session.rpcHandlerManager, lifecycle, session)
-    // `hapi resume` hands active sessions over via the HandoffLocal RPC before
+    // `berry-bot resume` hands active sessions over via the HandoffLocal RPC before
     // dispatching locally; without this registration an active DSH resume fails
     // with an unregistered-method error instead of archiving the running copy.
 
@@ -353,7 +353,7 @@ export async function runDsh(opts: {
         // Spawn-time sandbox preset only: read-only pins
         // DSH_PERMISSION_MODE=read-only and yolo danger-full-access on the
         // child env; default/safe-yolo leave it unset (server default
-        // workspace-write). Mid-session switches stay HAPI-side auto-approval
+        // workspace-write). Mid-session switches stay Berry Bot-side auto-approval
         // — dsh exposes no runtime mode RPC.
         permissionMode: opts.permissionMode,
         ...(catalogOverlayPath !== undefined ? { catalogOverlayPath, catalogFixedProxy: Boolean(initialLaunch?.dsh?.fixed) } : {}),

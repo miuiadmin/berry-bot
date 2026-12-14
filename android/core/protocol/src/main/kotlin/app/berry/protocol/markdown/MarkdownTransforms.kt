@@ -199,7 +199,7 @@ object MarkdownTransforms {
         builder.enabledBlockTypes(BLOCK_TYPES_WITHOUT_INDENTED_CODE)
 
     /**
-     * The canonical HAPI markdown parser builder: GFM tables + strikethrough
+     * The canonical Berry Bot markdown parser builder: GFM tables + strikethrough
      * (double tilde only, matching web `remark-gfm {singleTilde: false}` -- a
      * single tilde is common in shell prompts) + bare-URL autolink, with
      * indented code blocks disabled. Thread-safe and reusable once built.

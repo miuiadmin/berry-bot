@@ -10,7 +10,7 @@ import {
     isPermissionModeAllowedForFlavor,
     isSteeringSupportedForFlavor,
     isSteeringSupportedForSession,
-    resolveHapiYoloPermissionMode,
+    resolveBerryYoloPermissionMode,
     supportsEffort,
     supportsModelChange,
     getEffortConfigField,
@@ -61,17 +61,17 @@ describe('auto-approve mode', () => {
         ['claude', 'bypassPermissions'],
         ['codex', 'yolo'],
     ] as const)('%s uses %s, the only auto-approve mode in its list', (flavor, mode) => {
-        expect(resolveHapiYoloPermissionMode(flavor)).toBe(mode)
+        expect(resolveBerryYoloPermissionMode(flavor)).toBe(mode)
     })
 
     test('a flavor with modes but no auto-approve mode has none, and a flavor without modes has none', () => {
         expect(getPermissionModesForFlavor('claude')).not.toContain('yolo')
-        expect(resolveHapiYoloPermissionMode('pi')).toBeNull()
-        expect(resolveHapiYoloPermissionMode('hermes')).toBe('yolo')
+        expect(resolveBerryYoloPermissionMode('pi')).toBeNull()
+        expect(resolveBerryYoloPermissionMode('hermes')).toBe('yolo')
     })
 
     test.each(AGENT_FLAVORS)('%s: the auto-approve mode is one of its own modes', (flavor) => {
-        const mode = resolveHapiYoloPermissionMode(flavor)
+        const mode = resolveBerryYoloPermissionMode(flavor)
         if (mode !== null) expect(getPermissionModesForFlavor(flavor)).toContain(mode)
     })
 })
@@ -107,7 +107,7 @@ describe('the flavors of this fork', () => {
         for (const mode of PERMISSION_MODES) {
             expect(isPermissionModeAllowedForFlavor(mode, flavor)).toBe((modes as readonly string[]).includes(mode))
         }
-        expect(resolveHapiYoloPermissionMode(flavor)).toBe('yolo')
+        expect(resolveBerryYoloPermissionMode(flavor)).toBe('yolo')
         expect(getPermissionReplyStyle(flavor)).toBe('generic')
     })
 
@@ -154,12 +154,12 @@ describe('the flavors of this fork', () => {
 describe('YOLO toggle migration', () => {
     test('a flavor that migrates the saved toggle maps it to its auto-approve mode', () => {
         for (const flavor of ['agy', 'claude', 'codex', 'cursor'] as const) {
-            expect(getYoloToggleMigrationMode(flavor)).toBe(resolveHapiYoloPermissionMode(flavor))
+            expect(getYoloToggleMigrationMode(flavor)).toBe(resolveBerryYoloPermissionMode(flavor))
         }
     })
 
     test('a flavor that does not migrate has no migration mode even with an auto-approve mode', () => {
-        expect(resolveHapiYoloPermissionMode('copilot')).not.toBeNull()
+        expect(resolveBerryYoloPermissionMode('copilot')).not.toBeNull()
         expect(getYoloToggleMigrationMode('copilot')).toBeNull()
     })
 })
@@ -174,7 +174,7 @@ describe('unregistered flavors', () => {
         expect(usesNativePermissionSelect(flavor)).toBe(false)
         expect(usesSharedPermissionModeState(flavor)).toBe(false)
         expect(getYoloToggleMigrationMode(flavor)).toBeNull()
-        expect(resolveHapiYoloPermissionMode(flavor)).toBeNull()
+        expect(resolveBerryYoloPermissionMode(flavor)).toBeNull()
         expect(isSteeringSupportedForFlavor(flavor)).toBe(false)
         expect(isSteeringSupportedForSession({ flavor })).toBe(false)
     })

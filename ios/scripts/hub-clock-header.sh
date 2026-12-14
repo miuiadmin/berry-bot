@@ -12,15 +12,15 @@
 # `swift test` cannot run on a Mac whose toolchain is Command Line Tools only (no
 # `swift-testing` module, and `xcodebuild` is blocked on an unaccepted Xcode
 # licence), so the *real* `SessionListStore` is compiled above the real
-# `HapiClient` module with `swiftc` and driven through `refresh()`. Only the HTTP
+# `BerryClient` module with `swiftc` and driven through `refresh()`. Only the HTTP
 # transport is scripted; there is no hub, no network and no disk snapshot.
 #
 # The two modules come from `lib/swift-module-build.sh`, which builds them from
 # the checkout with `swiftc` — no `swift build`, and therefore no dependency on
 # where SwiftPM put its artifacts. That dependency is exactly what broke: on the
-# `xcode-27` CI image `.build` held no `HapiClient.swiftmodule` at all (three
+# `xcode-27` CI image `.build` held no `BerryClient.swiftmodule` at all (three
 # layouts, three CI-only reds), so this harness now depends on the checkout and
-# a toolchain and nothing else. A cold `ios/Packages/HapiKit/.build` — or none
+# a toolchain and nothing else. A cold `ios/Packages/BerryKit/.build` — or none
 # at all — runs the same as a warm one.
 #
 # CI: yes — `.github/workflows/ios.yml`, job `package-tests` (runner `xcode-27`,
@@ -42,4 +42,4 @@ source "$HERE/lib/swift-module-build.sh"
 
 # One source file: this harness drives the package's own store, so the modules
 # are the whole fixture (nothing is compiled in from the app target).
-hapi_run_swift_harness "$HERE/hub-clock-header-main.swift"
+berry_run_swift_harness "$HERE/hub-clock-header-main.swift"

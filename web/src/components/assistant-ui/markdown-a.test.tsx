@@ -52,7 +52,7 @@ function chatContext(overrides: Partial<HappyChatContextValue> = {}): HappyChatC
     return {
         api: {} as ApiClient,
         sessionId: 'session-1',
-        metadata: { path: '/home/ada/coding/hapi', host: 'local' },
+        metadata: { path: '/home/ada/coding/berry', host: 'local' },
         terminalToolDisplayMode: 'compact',
         showSessionSummaryInChat: false,
         disabled: false,
@@ -65,8 +65,8 @@ function chatContext(overrides: Partial<HappyChatContextValue> = {}): HappyChatC
     }
 }
 
-const STORAGE_KEY = 'hapi-allowed-schemes'
-const OPEN_NEW_TAB_STORAGE_KEY = 'hapi-open-external-links-in-new-tab'
+const STORAGE_KEY = 'berry-allowed-schemes'
+const OPEN_NEW_TAB_STORAGE_KEY = 'berry-open-external-links-in-new-tab'
 
 beforeEach(() => {
     localStorage.clear()
@@ -319,7 +319,7 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
 
     it('routes in-workspace absolute file href to FilePathAnchor when chat is present', () => {
         renderA(
-            { href: '/home/ada/coding/hapi/docs/a.md', children: 'abs' },
+            { href: '/home/ada/coding/berry/docs/a.md', children: 'abs' },
             chatContext()
         )
         const link = document.querySelector('a')
@@ -346,15 +346,15 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
         expect(document.querySelector('.aui-md-a-inert')?.textContent).toBe('win')
     })
 
-    it('routes hapi-file-candidate Windows href through containment to FilePathAnchor', () => {
-        const path = 'C:\\Users\\ada\\coding\\hapi\\docs\\a.md'
+    it('routes berry-file-candidate Windows href through containment to FilePathAnchor', () => {
+        const path = 'C:\\Users\\ada\\coding\\berry\\docs\\a.md'
         renderA(
             {
-                href: 'hapi-file-candidate:' + encodeURIComponent(path),
+                href: 'berry-file-candidate:' + encodeURIComponent(path),
                 children: 'win',
             },
             chatContext({
-                metadata: { path: 'C:\\Users\\ada\\coding\\hapi', host: 'local' },
+                metadata: { path: 'C:\\Users\\ada\\coding\\berry', host: 'local' },
             })
         )
         const link = document.querySelector('a')
@@ -362,10 +362,10 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
         expect(link!.getAttribute('href')).toContain('/sessions/session-1/file?')
     })
 
-    it('renders non-Windows hapi-file-candidate payloads as inert (no SPA navigate bypass)', () => {
+    it('renders non-Windows berry-file-candidate payloads as inert (no SPA navigate bypass)', () => {
         renderA(
             {
-                href: 'hapi-file-candidate:' + encodeURIComponent('/settings'),
+                href: 'berry-file-candidate:' + encodeURIComponent('/settings'),
                 children: 'spoof',
             },
             chatContext()
@@ -374,20 +374,20 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
         expect(document.querySelector('.aui-md-a-inert')?.textContent).toBe('spoof')
     })
 
-    it('renders empty hapi-file-candidate payload as inert (no custom-scheme confirm)', () => {
-        renderA({ href: 'hapi-file-candidate:', children: 'empty' }, chatContext())
+    it('renders empty berry-file-candidate payload as inert (no custom-scheme confirm)', () => {
+        renderA({ href: 'berry-file-candidate:', children: 'empty' }, chatContext())
         expect(document.querySelector('a')).toBeNull()
         expect(document.querySelector('.aui-md-a-inert')?.textContent).toBe('empty')
     })
 
-    it('renders uppercase hapi-file-candidate scheme as inert when payload is empty', () => {
-        renderA({ href: 'HAPI-FILE-CANDIDATE:', children: 'upper' }, chatContext())
+    it('renders uppercase berry-file-candidate scheme as inert when payload is empty', () => {
+        renderA({ href: 'BERRY-FILE-CANDIDATE:', children: 'upper' }, chatContext())
         expect(document.querySelector('a')).toBeNull()
         expect(document.querySelector('.aui-md-a-inert')?.textContent).toBe('upper')
     })
 
-    it('renders percent-encoded hapi-file-candidate scheme as inert when payload is empty', () => {
-        renderA({ href: 'hapi%2Dfile%2Dcandidate:', children: 'enc' }, chatContext())
+    it('renders percent-encoded berry-file-candidate scheme as inert when payload is empty', () => {
+        renderA({ href: 'berry%2Dfile%2Dcandidate:', children: 'enc' }, chatContext())
         expect(document.querySelector('a')).toBeNull()
         expect(document.querySelector('.aui-md-a-inert')?.textContent).toBe('enc')
     })
@@ -403,7 +403,7 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
 
     it('expands ~/ and routes to FilePathAnchor when workspace metadata is present', () => {
         renderA(
-            { href: '~/coding/hapi/docs/a.md', children: 'tilde' },
+            { href: '~/coding/berry/docs/a.md', children: 'tilde' },
             chatContext()
         )
         const link = document.querySelector('a')

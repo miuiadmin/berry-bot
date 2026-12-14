@@ -62,7 +62,7 @@ class ModelNoteWordsTest {
         // A dsh value: its model, not the pair.
         assertEquals(
             context.getString(R.string.model_catalog_fallback_body, "made-up-small", "made-up-gone", context.getString(R.string.model_catalog_reason_machine_offline)),
-            fallbackWords(context, note(to = """["hapi-22222222","made-up-small"]""", toSourceId = null), gateways).body,
+            fallbackWords(context, note(to = """["berry-22222222","made-up-small"]""", toSourceId = null), gateways).body,
         )
         // The gateway's id is there but its name is not known: the model alone.
         assertEquals(

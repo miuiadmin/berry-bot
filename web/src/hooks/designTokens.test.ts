@@ -7,7 +7,7 @@ import { buildTokenModel, normalizeColor, oklchToSrgb, PALETTE_ENTRIES, readDefa
 // equal a fresh generation from the web client's own theme sources. A failure
 // means the web's theme changed — run `bun run gen:tokens` from the repo root
 // and commit the diff. That is what keeps the Android theme
-// (`android/.../ui/theme/HapiTokens.kt`) and `shared/tokens/hapi-tokens.json`
+// (`android/.../ui/theme/BerryTokens.kt`) and `shared/tokens/berry-tokens.json`
 // in step with this client.
 
 // `--app-*` properties of index.css that are not colors. A new one fails the
@@ -15,12 +15,12 @@ import { buildTokenModel, normalizeColor, oklchToSrgb, PALETTE_ENTRIES, readDefa
 const NON_COLOR_TOKENS = ['chat-font-size', 'chat-line-height', 'font-scale', 'message-action-size']
 
 describe('design tokens generated from the web theme', () => {
-    it('shared/tokens/hapi-tokens.json matches a fresh generation', async () => {
+    it('shared/tokens/berry-tokens.json matches a fresh generation', async () => {
         const model = await buildTokenModel()
         expect(readFileSync(tokenPaths().json, 'utf8')).toBe(renderTokensJson(model))
     })
 
-    it('the Android HapiTokens.kt matches a fresh generation', async () => {
+    it('the Android BerryTokens.kt matches a fresh generation', async () => {
         const model = await buildTokenModel()
         expect(readFileSync(tokenPaths().kotlin, 'utf8')).toBe(renderKotlin(model))
     })

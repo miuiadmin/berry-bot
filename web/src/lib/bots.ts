@@ -1,4 +1,4 @@
-import type { BotItem, BotSummary, CreateBotRequest, NeedsYouResponse } from '@hapi/protocol'
+import type { BotItem, BotSummary, CreateBotRequest, NeedsYouResponse } from '@berry/protocol'
 
 const BOT_NAME_MAX_LENGTH = 40
 const BOT_PURPOSE_MAX_LENGTH = 500
@@ -6,7 +6,7 @@ const BOT_ITEM_TITLE_MAX_LENGTH = 200
 const BOT_ITEM_DETAIL_MAX_LENGTH = 4000
 const BOT_ITEM_COMMENT_MAX_LENGTH = 4000
 const HOME_PATH_MAX_LENGTH = 4096
-const BOT_HOME_DEFAULT_ROOT = '~/.hapi/bots'
+const BOT_HOME_DEFAULT_ROOT = '~/.berry-bot/bots'
 
 function botHomeSlug(name: string): string {
     return name
@@ -88,7 +88,7 @@ export type CreateBotDraft = {
     agent: string | null
     /** null leaves the mode to the hub's default for bots; a value is the owner's explicit choice. */
     permissionMode: string | null
-    /** '' uses the hub default, `~/.hapi/bots/<slug>`. */
+    /** '' uses the hub default, `~/.berry-bot/bots/<slug>`. */
     homeDir: string
 }
 
@@ -121,7 +121,7 @@ export function previewBotHomeDir(name: string): string | null {
  * Validates the form the way the contract does (same limits, same name
  * rules) and hands back a request the hub accepts. The folder preview
  * being empty while the default folder is wanted is an error: the hub
- * would place the bot directly in `~/.hapi/bots/`.
+ * would place the bot directly in `~/.berry-bot/bots/`.
  */
 export function buildCreateBotRequest(draft: CreateBotDraft): { request: CreateBotRequest } | { error: CreateBotDraftError } {
     const name = draft.name.trim()

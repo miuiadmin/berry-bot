@@ -37,7 +37,7 @@ describe('MarkdownRenderer', () => {
             </I18nProvider>
         )
 
-        const grid = document.querySelector('[data-hapi-code-grid="true"]') as HTMLElement | null
+        const grid = document.querySelector('[data-berry-code-grid="true"]') as HTMLElement | null
         expect(grid?.style.gridTemplateColumns).toBe('calc(3ch + 1.5rem) max-content')
         expect(document.querySelectorAll('[data-line-number]')).toHaveLength(123)
     })

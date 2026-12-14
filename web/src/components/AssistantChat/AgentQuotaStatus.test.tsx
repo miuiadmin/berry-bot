@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentQuotaBucket, AgentQuotasResponse } from '@hapi/protocol/apiTypes'
+import type { AgentQuotaBucket, AgentQuotasResponse } from '@berry/protocol/apiTypes'
 import { I18nProvider } from '@/lib/i18n-context'
 import {
     AgentQuotaStatus,

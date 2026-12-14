@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { SessionCache } from './sessionCache'
 import type { EventPublisher } from './eventPublisher'
-import type { SyncEvent } from '@hapi/protocol'
+import type { SyncEvent } from '@berry/protocol'
 import type { Store } from '../store'
 
 describe('refreshSession session-removed namespace', () => {

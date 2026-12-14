@@ -50,7 +50,7 @@ sealed interface PasskeyIssue {
     /** The selected passkey belongs to a Hub other than the one entered. */
     data object WrongHub : PasskeyIssue
 
-    /** The device has no HAPI passkey. */
+    /** The device has no Berry Bot passkey. */
     data object NoCredentialOnDevice : PasskeyIssue
 
     /** No passkey provider is available on this device. */

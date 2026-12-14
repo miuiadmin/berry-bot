@@ -5,8 +5,8 @@ import { traceMessages, type TracedMessage } from '@/chat/tracer'
 import { dedupeAgentEvents, foldApiErrorEvents } from '@/chat/reducerEvents'
 import { collectTitleChanges, ensureToolBlock, getPermissions } from '@/chat/reducerTools'
 import { reduceTimeline } from '@/chat/reducerTimeline'
-import { isObject } from '@hapi/protocol'
-import { isRedundantGoalStatusMessageText } from '@hapi/protocol/messages'
+import { isObject } from '@berry/protocol'
+import { isRedundantGoalStatusMessageText } from '@berry/protocol/messages'
 
 // Calculate context size from usage data
 function calculateContextSize(usage: UsageData): number {

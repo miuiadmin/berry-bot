@@ -4,7 +4,6 @@
     <string name="chat_chrome_status_stopped">セッションは停止中</string>
     <string name="chat_chrome_network_offline">ネットワークに接続されていません</string>
     <string name="chat_chrome_status_waiting">操作を待っています</string>
-    <string name="chat_chrome_status_working">処理中</string>
     <string name="chat_chrome_server_unreachable">サーバーに接続できません</string>
     <string name="chat_chrome_session_unreachable">この会話に接続できません</string>
     <string name="chat_chrome_signin_refresh_failed">ログイン状態を更新できません</string>

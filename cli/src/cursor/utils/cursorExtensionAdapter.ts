@@ -2,7 +2,7 @@ import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentState } from '@/api/types';
 import type { AcpSdkBackend } from '@/agent/backends/acp';
 import { logger } from '@/ui/logger';
-import { asString, isObject } from '@hapi/protocol';
+import { asString, isObject } from '@berry/protocol';
 import type { AgentMessage, PlanItem } from '@/agent/types';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -78,7 +78,7 @@ export class CursorExtensionAdapter {
     }
 
     /**
-     * The HAPI id of the tool call these params name: the backend's lifetime
+     * The Berry Bot id of the tool call these params name: the backend's lifetime
      * id, so cards and requests land on the call's ACP tool messages.
      */
     private toolCallLifetimeId(params: unknown, kind: 'request' | 'update' | 'terminal'): string | null {

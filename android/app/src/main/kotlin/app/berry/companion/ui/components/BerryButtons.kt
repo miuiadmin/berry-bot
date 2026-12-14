@@ -60,13 +60,13 @@ fun BerryButton(
     val tokens = MaterialTheme.berryTokens
     val shape = RoundedCornerShape(14.dp)
     val reducedMotion = rememberReducedMotion()
-    val haptics = rememberHapiHaptics()
+    val haptics = rememberBerryHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 0.96f else 1f,
         animationSpec = BerryMotion.expressiveSpatialFast(reducedMotion),
-        label = "hapi-button-press-scale",
+        label = "berry-button-press-scale",
     )
     Row(
         modifier = modifier
@@ -103,7 +103,7 @@ fun BerryButton(
                 },
             )
             .padding(horizontal = if (size == BerryButtonSize.Medium) 16.dp else 12.dp)
-            .testTag("hapi-button"),
+            .testTag("berry-button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {

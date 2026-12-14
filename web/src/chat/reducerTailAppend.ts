@@ -5,7 +5,7 @@ import { getPermissions, isChangeTitleToolName } from '@/chat/reducerTools'
 import { dedupeAgentEvents, foldApiErrorEvents } from '@/chat/reducerEvents'
 import { isCliOutputText, mergeCliOutputBlocks } from '@/chat/reducerCliOutput'
 import { isSubagentToolName } from '@/chat/subagentTool'
-import { asString } from '@hapi/protocol'
+import { asString } from '@berry/protocol'
 
 export type ReduceChatBlocksResult = ReturnType<typeof reduceChatBlocks>
 

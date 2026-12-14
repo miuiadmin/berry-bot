@@ -8,7 +8,6 @@ import { getColorThemeOptions, getColorThemePreview, useColorTheme, type ColorTh
 import { getFontScaleOptions, useFontScale } from '@/hooks/useFontScale'
 import { getTerminalFontSizeOptions, useTerminalFontSize } from '@/hooks/useTerminalFontSize'
 import { getSessionListStatusModeOptions, useSessionListStatusMode } from '@/hooks/useSessionListStatusMode'
-import { getStatusStackModeOptions, useStatusStackMode } from '@/hooks/useStatusStackMode'
 import { isIndicatorSmoothingEnabled, setIndicatorSmoothing } from '@/hooks/useLowRateAnimation'
 import { useKeepUnreadSessionsVisible } from '@/hooks/useKeepUnreadSessionsVisible'
 import { usePinInProgressSessions } from '@/hooks/usePinInProgressSessions'
@@ -144,7 +143,6 @@ export default function SettingsDisplayPage() {
     const { fontScale, setFontScale } = useFontScale()
     const { terminalFontSize, setTerminalFontSize } = useTerminalFontSize()
     const { sessionListStatusMode, setSessionListStatusMode } = useSessionListStatusMode()
-    const { statusStackMode, setStatusStackMode } = useStatusStackMode()
     const { pinInProgressMode, setPinInProgressMode } = usePinInProgressSessions()
     const { keepUnreadSessionsVisible, setKeepUnreadSessionsVisible } = useKeepUnreadSessionsVisible()
     const { appBadgeEnabled, setAppBadgeEnabled } = useAppBadgePreference()
@@ -206,16 +204,6 @@ export default function SettingsDisplayPage() {
                     value={sessionListStatusMode}
                     options={getSessionListStatusModeOptions().map((option) => ({ value: option.value, label: t(option.labelKey) }))}
                     onChange={setSessionListStatusMode}
-                />
-            </SettingsSection>
-
-            <SettingsSection title={t('settings.display.statusStackMode')} description={t('settings.display.statusStackMode.description')}>
-                <SettingsChoiceGroup
-                    label={t('settings.display.statusStackMode')}
-                    hideLabel
-                    value={statusStackMode}
-                    options={getStatusStackModeOptions().map((option) => ({ value: option.value, label: t(option.labelKey) }))}
-                    onChange={setStatusStackMode}
                 />
             </SettingsSection>
 

@@ -26,7 +26,7 @@ import app.berry.companion.ui.components.FullTextCopyState
 import app.berry.companion.ui.components.rememberFullTextCopy
 import app.berry.companion.ui.components.rememberFullTextCopyOnClick
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.chat.MessageMetadataLabels
 import app.berry.protocol.chat.VisibleChatBlock
 import java.text.SimpleDateFormat
@@ -73,6 +73,11 @@ internal fun MessageActionsRow(
     afterEndMargin: Dp = 0.dp,
     /** Reserved in the same row as the delivered timestamp/actions. */
     sendStatus: (@Composable () -> Unit)? = null,
+    /**
+     * The agent is writing this reply right now: the blue breathing light rides the row, at its start — the left of
+     * the share button and the timestamp, where the reader is already looking.
+     */
+    thinking: Boolean = false,
 ) {
     val copy: FullTextCopyState? = when {
         copyText != null && copyText.isNotBlank() -> rememberFullTextCopy(copyText, revertAfterMs = 1_500)
@@ -113,7 +118,7 @@ internal fun MessageActionsRow(
             branch?.let { onClick ->
                 val branchLabel = stringResource(R.string.branch_menu)
                 MessageActionButton(onClick = onClick, tag = "chat-message-branch", description = branchLabel) {
-                    Icon(BerryIcons.Fork, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(14.dp))
+                    Icon(BerryIcons.Fork, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -121,7 +126,7 @@ internal fun MessageActionsRow(
             edit?.let { onClick ->
                 val editLabel = stringResource(R.string.chat_message_edit)
                 MessageActionButton(onClick = onClick, tag = "chat-message-edit", description = editLabel) {
-                    Icon(BerryIcons.Edit, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(14.dp))
+                    Icon(BerryIcons.Edit, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -129,7 +134,7 @@ internal fun MessageActionsRow(
             resend?.let { onClick ->
                 val resendLabel = stringResource(R.string.chat_message_resend)
                 MessageActionButton(onClick = onClick, tag = "chat-message-resend", description = resendLabel) {
-                    Icon(BerryIcons.Refresh, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(14.dp))
+                    Icon(BerryIcons.Refresh, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -137,7 +142,7 @@ internal fun MessageActionsRow(
             delete?.let { onClick ->
                 val deleteLabel = stringResource(R.string.chat_message_delete)
                 MessageActionButton(onClick = onClick, tag = "chat-message-delete", description = deleteLabel) {
-                    Icon(BerryIcons.Trash, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(14.dp))
+                    Icon(BerryIcons.Trash, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -145,7 +150,7 @@ internal fun MessageActionsRow(
             info?.let { onClick ->
                 MessageActionButton(onClick = onClick, tag = "chat-message-info", description = detailsLabel) {
                     // web `InfoIcon`, 14px.
-                    Icon(BerryIcons.Info, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(14.dp))
+                    Icon(BerryIcons.Info, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -155,7 +160,7 @@ internal fun MessageActionsRow(
                 Text(
                     text = timestamp,
                     style = BerryTypography.caption.copy(fontSize = 10.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier
                         .padding(start = 4.dp)
                         .testTag("chat-message-time"),
@@ -174,7 +179,8 @@ internal fun MessageActionsRow(
             editButton()
             copyButton()
         } else {
-            // An agent response's row: copy, fork/rewind, branch, share, delete, details, time.
+            // An agent response's row: the working light, copy, fork/rewind, branch, share, delete, details, time.
+            if (thinking) MessageThinkingLight(Modifier.testTag("chat-response-thinking"))
             copyButton()
             historyActions()
             branchButton()

@@ -70,7 +70,7 @@ import app.berry.companion.ui.components.ZoomableImage
 import app.berry.companion.ui.components.ZoomableImageContent
 import app.berry.companion.ui.components.ZoomableImageViewerDialog
 import app.berry.companion.ui.components.rememberPulseAlpha
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.GeneratedImageBlock
 import coil.compose.AsyncImage
@@ -131,7 +131,7 @@ private fun GeneratedMediaCard(block: GeneratedImageBlock, modifier: Modifier = 
                 Text(
                     text = stringResource(R.string.media_displayed_header, label, block.fileName),
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -307,7 +307,7 @@ private fun GeneratedMediaErrorRow(
         Text(
             text = stringResource(R.string.media_displayed_unavailable, label, reason),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         if (onRetry != null) {
             TextButton(
@@ -367,12 +367,12 @@ private fun GeneratedImageCardContent(block: GeneratedImageBlock, modifier: Modi
                     imageVector = BerryImageGlyph,
                     contentDescription = null,
                     modifier = Modifier.padding(end = 4.dp).size(16.dp),
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                 )
                 Text(
                     text = block.fileName,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             }
         }
@@ -581,7 +581,7 @@ private fun GeneratedVideoPlayer(file: File, block: GeneratedImageBlock, label: 
                 stringResource(R.string.media_playback_failed),
             ),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         return
     }
@@ -643,7 +643,7 @@ private fun GeneratedAudioPlayer(file: File, label: String) {
                 stringResource(R.string.media_playback_failed),
             ),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         return
     }
@@ -696,7 +696,7 @@ private fun GeneratedAudioPlayer(file: File, label: String) {
         Text(
             text = "${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
     }
 }
@@ -797,7 +797,7 @@ private fun GeneratedFileActions(file: File, block: GeneratedImageBlock) {
         Icon(
             painterResource(R.drawable.ic_file),
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(24.dp),
         )
         Text(

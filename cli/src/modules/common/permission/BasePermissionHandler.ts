@@ -1,6 +1,6 @@
 import type { AgentState } from "@/api/types";
-import type { PermissionMode } from "@hapi/protocol/types";
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import type { PermissionMode } from "@berry/protocol/types";
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { isPlaceholderToolName } from '@/agent/utils';
 
 type RpcHandlerManagerLike = {
@@ -63,7 +63,7 @@ const AUTO_APPROVE_EXACT_TOOL_NAMES = new Set([
 ]);
 export type AutoApprovalContext = {
     /** Set only from trusted transport metadata (e.g. MCP elicitation envelope), never from tool args. */
-    trustedHapiMcp?: boolean;
+    trustedBerryMcp?: boolean;
     /**
      * The request could not be classified (kind+rawInput both absent, the
      * title is its only identity). Write-hint heuristics must fail closed in
@@ -72,7 +72,7 @@ export type AutoApprovalContext = {
     unclassifiable?: boolean;
 };
 
-const HAPI_LINK_PR_TOOL_NAMES = new Set([
+const BERRY_LINK_PR_TOOL_NAMES = new Set([
     'link_pr',
     'link pull request',
     'happy__link_pr',
@@ -82,18 +82,18 @@ const HAPI_LINK_PR_TOOL_NAMES = new Set([
     'mcp__happy__link_pr'
 ]);
 
-function isVerifiedHapiLinkPrTool(toolName: string, context?: AutoApprovalContext): boolean {
-    if (!HAPI_LINK_PR_TOOL_NAMES.has(toolName.toLowerCase())) {
+function isVerifiedBerryLinkPrTool(toolName: string, context?: AutoApprovalContext): boolean {
+    if (!BERRY_LINK_PR_TOOL_NAMES.has(toolName.toLowerCase())) {
         return false
     }
-    if (context?.trustedHapiMcp) {
+    if (context?.trustedBerryMcp) {
         return true
     }
     return false
 }
 // session_job is intentionally NOT in this name-only allowlist: ACP titles are
 // spoofable (tool-name derivation prefers backend title). Auto-approve only via
-// trusted HAPI bridge config (Codex tools map / Claude --allowedTools).
+// trusted Berry Bot bridge config (Codex tools map / Claude --allowedTools).
 // ping_peer / inspect_peer / spawn_peer intentionally omitted from always-approve:
 // they can resume+inject into another session, read peer histories, or create a
 // new session with an injected remit, so permission modes must still gate them.
@@ -194,12 +194,12 @@ export function resolveToolAutoApprovalDecision(
     const decisionForMode: AutoApprovalDecision = (mode === 'yolo' || mode === 'always-proceed') ? 'approved_for_session' : 'approved';
 
     // link_pr mutates session metadata — never auto-approve in read-only,
-    // even when the call arrives on a trusted HAPI MCP transport.
-    if (HAPI_LINK_PR_TOOL_NAMES.has(lowerTool) && mode === 'read-only') {
+    // even when the call arrives on a trusted Berry Bot MCP transport.
+    if (BERRY_LINK_PR_TOOL_NAMES.has(lowerTool) && mode === 'read-only') {
         return null;
     }
 
-    if (isVerifiedHapiLinkPrTool(lowerTool, context)) {
+    if (isVerifiedBerryLinkPrTool(lowerTool, context)) {
         return decisionForMode;
     }
 

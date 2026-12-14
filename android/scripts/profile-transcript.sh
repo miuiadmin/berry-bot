@@ -6,11 +6,11 @@ sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -z "$sdk" ] && [ -f local.properties ]; then sdk=$(sed -n 's/^sdk.dir=//p' local.properties); fi
 : "${sdk:?Set ANDROID_HOME to an installed Android SDK}"
 export ANDROID_HOME="$sdk"
-output=${HAPI_PROFILE_OUTPUT:-$(mktemp -d /tmp/hapi-android-frames.XXXXXX)}
+output=${BERRY_PROFILE_OUTPUT:-$(mktemp -d /tmp/berry-android-frames.XXXXXX)}
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
 export ANDROID_AVD_HOME
-ANDROID_AVD_HOME=$(mktemp -d /tmp/hapi-profile-avd.XXXXXX)
+ANDROID_AVD_HOME=$(mktemp -d /tmp/berry-profile-avd.XXXXXX)
 serial=emulator-5584
 pid=
 cleanup() {
@@ -20,18 +20,18 @@ cleanup() {
 trap cleanup EXIT
 adb="$sdk/platform-tools/adb"
 if "$adb" devices | grep -q "$serial"; then echo 'Test port occupied; refusing existing device'; exit 1; fi
-./gradlew -PhapiTestBuildType=profile :app:assembleProfile :app:assembleProfileAndroidTest > "$output/build.log" 2>&1
-system_image=${HAPI_PROFILE_SYSTEM_IMAGE:-system-images;android-35;google_apis_playstore;arm64-v8a}
-printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n HapiFrameProfile -k "$system_image" -p "$ANDROID_AVD_HOME/device"
+./gradlew -PberryTestBuildType=profile :app:assembleProfile :app:assembleProfileAndroidTest > "$output/build.log" 2>&1
+system_image=${BERRY_PROFILE_SYSTEM_IMAGE:-system-images;android-35;google_apis_playstore;arm64-v8a}
+printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n BerryFrameProfile -k "$system_image" -p "$ANDROID_AVD_HOME/device"
 cat >> "$ANDROID_AVD_HOME/device/config.ini" <<'EOF'
 hw.lcd.width=1080
 hw.lcd.height=1920
 hw.lcd.density=420
 hw.gpu.enabled=yes
 EOF
-gpu=${HAPI_PROFILE_GPU:-host}
+gpu=${BERRY_PROFILE_GPU:-host}
 printf 'system_image=%s\ngpu=%s\nbuild=profile (non-debuggable, unminified)\n' "$system_image" "$gpu" > "$output/environment.txt"
-"$sdk/emulator/emulator" -avd HapiFrameProfile -no-window -no-audio -no-snapshot -no-boot-anim \
+"$sdk/emulator/emulator" -avd BerryFrameProfile -no-window -no-audio -no-snapshot -no-boot-anim \
     -gpu "$gpu" -port 5584 -memory 4096 -cores 4 > "$output/emulator.log" 2>&1 &
 pid=$!
 booted=false
@@ -52,7 +52,7 @@ if [ "$booted" != true ]; then echo 'Emulator boot timed out'; exit 1; fi
 "$adb" -s "$serial" install -r -t app/build/outputs/apk/androidTest/profile/app-profile-androidTest.apk
 sleep 30 # keep install/boot work out of the measured intervals
 "$adb" -s "$serial" logcat -c
-if [ "${HAPI_PROFILE_TRACE:-0}" = 1 ]; then
+if [ "${BERRY_PROFILE_TRACE:-0}" = 1 ]; then
     cat > "$output/perfetto.config" <<'EOF'
 buffers { size_kb: 262144 fill_policy: RING_BUFFER }
 duration_ms: 180000
@@ -61,7 +61,7 @@ data_sources {
     config {
         name: "linux.ftrace"
         ftrace_config {
-            atrace_apps: "com.berry.hapi"
+            atrace_apps: "com.berry.bot"
             atrace_categories: "gfx"
             atrace_categories: "view"
             ftrace_events: "sched/sched_switch"
@@ -73,19 +73,19 @@ data_sources { config { name: "linux.process_stats" } }
 EOF
     # Perfetto's SELinux domain cannot read /data/local/tmp on user images.
     "$adb" -s "$serial" shell perfetto --background-wait --txt -c - \
-        -o /data/misc/perfetto-traces/hapi-scroll.pftrace < "$output/perfetto.config" > "$output/perfetto-start.txt"
+        -o /data/misc/perfetto-traces/berry-scroll.pftrace < "$output/perfetto.config" > "$output/perfetto-start.txt"
 fi
-"$adb" -s "$serial" shell am instrument -w -r -e hapiScrollProfile true \
-    -e class app.hapi.companion.feature.chat.ChatFrameProfileTest \
-    com.berry.hapi.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/instrumentation.log"
-"$adb" -s "$serial" pull /sdcard/Android/data/com.berry.hapi/files/scroll-profile "$output/"
-if [ "${HAPI_PROFILE_TRACE:-0}" = 1 ]; then
+"$adb" -s "$serial" shell am instrument -w -r -e berryScrollProfile true \
+    -e class app.berry.companion.feature.chat.ChatFrameProfileTest \
+    com.berry.bot.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/instrumentation.log"
+"$adb" -s "$serial" pull /sdcard/Android/data/com.berry.bot/files/scroll-profile "$output/"
+if [ "${BERRY_PROFILE_TRACE:-0}" = 1 ]; then
     trace_pid=$(tr -d '\r' < "$output/perfetto-start.txt" | awk '/^[0-9]+$/ {print $1}')
     if [ -n "$trace_pid" ]; then "$adb" -s "$serial" shell kill -INT "$trace_pid"; fi
     sleep 3
-    "$adb" -s "$serial" pull /data/misc/perfetto-traces/hapi-scroll.pftrace "$output/"
+    "$adb" -s "$serial" pull /data/misc/perfetto-traces/berry-scroll.pftrace "$output/"
 fi
 "$adb" -s "$serial" logcat -d > "$output/logcat.txt"
-grep HapiFrameProfile "$output/logcat.txt" || true
+grep BerryFrameProfile "$output/logcat.txt" || true
 grep -q '^OK (' "$output/instrumentation.log"
 echo "Profile artifacts: $output"

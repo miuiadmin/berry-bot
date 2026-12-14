@@ -1,4 +1,4 @@
-import { getAgyModelLabel, getClaudeModelLabel, parseClaudeCatalogValue, parseDshModelValue } from '@hapi/protocol'
+import { getAgyModelLabel, getClaudeModelLabel, parseClaudeCatalogValue, parseDshModelValue } from '@berry/protocol'
 
 type SessionModelSource = {
     model?: string | null

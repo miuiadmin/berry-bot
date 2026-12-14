@@ -5,7 +5,7 @@ import { createBotAuthSource, BotClientError, botErrorMessage, exitCodeForBotCli
 import type { CommandDefinition } from './types'
 
 /**
- * `hapi peer-answer <session> <requestId>` — answer another session's pending
+ * `berry-bot peer-answer <session> <requestId>` — answer another session's pending
  * request on its behalf: a worker's tool-permission prompt (`--approve` /
  * `--deny`, explicitly) or its structured question (`--option` / `--text` for
  * one question, `--answer <n>=…` for each of several, `--deny` to cancel).
@@ -24,17 +24,17 @@ export type ParsedPeerAnswerArgs = {
 }
 
 export const PEER_ANSWER_USAGE =
-    'usage: hapi peer-answer <sessionIdPrefix> <requestId> (--approve | --deny) | for a question: [--question <n>] [--option <text|n>]… [--text "…"] | [--answer <n>=<text|n>]… | --deny'
+    'usage: berry-bot peer-answer <sessionIdPrefix> <requestId> (--approve | --deny) | for a question: [--question <n>] [--option <text|n>]… [--text "…"] | [--answer <n>=<text|n>]… | --deny'
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi peer-answer')} - Answer another session's pending request
+${chalk.bold('berry-bot peer-answer')} - Answer another session's pending request
 
 ${chalk.bold('Usage:')}
-  hapi peer-answer <sessionIdPrefix> <requestId> --approve | --deny          a permission prompt (explicit, nothing else)
-  hapi peer-answer <sessionIdPrefix> <requestId> --deny                       cancel a question
-  hapi peer-answer <sessionIdPrefix> <requestId> --option <text|n> [--option …] [--text "…"]   one question
-  hapi peer-answer <sessionIdPrefix> <requestId> --answer <n>=<text|n> [--answer …]            several questions, one per question
+  berry-bot peer-answer <sessionIdPrefix> <requestId> --approve | --deny          a permission prompt (explicit, nothing else)
+  berry-bot peer-answer <sessionIdPrefix> <requestId> --deny                       cancel a question
+  berry-bot peer-answer <sessionIdPrefix> <requestId> --option <text|n> [--option …] [--text "…"]   one question
+  berry-bot peer-answer <sessionIdPrefix> <requestId> --answer <n>=<text|n> [--answer …]            several questions, one per question
 
 ${chalk.bold('Options:')}
   --approve            allow a tool permission, once
@@ -48,8 +48,8 @@ ${chalk.bold('Options:')}
 
 ${chalk.bold('Notes:')}
   Every question must get an answer; a partial set is refused and nothing is sent.
-  Find the request with \`hapi inspect-peer <session>\` (pending requests: id, tool) or look for
-  rows marked [waiting] in \`hapi ping-peer --list\`. Resolves the session by id prefix.
+  Find the request with \`berry-bot inspect-peer <session>\` (pending requests: id, tool) or look for
+  rows marked [waiting] in \`berry-bot ping-peer --list\`. Resolves the session by id prefix.
   Same hub token/namespace as this CLI. Never approve deleting, force-pushing, merging or
   spending on your owner's behalf: deny and put it to them instead.
 
@@ -194,7 +194,7 @@ export async function handlePeerAnswerCommand(args: string[], deps: BotClientOpt
             answers: parsed.answers
         }
     })
-    console.log(chalk.green(`hapi peer-answer: ${result.plan.summary}  (${result.tool} on ${result.sessionId}, request ${result.requestId})`))
+    console.log(chalk.green(`berry-bot peer-answer: ${result.plan.summary}  (${result.tool} on ${result.sessionId}, request ${result.requestId})`))
 }
 
 export const peerAnswerCommand: CommandDefinition = {
@@ -207,10 +207,10 @@ export const peerAnswerCommand: CommandDefinition = {
             await handlePeerAnswerCommand(commandArgs)
         } catch (error) {
             if (error instanceof BotClientError) {
-                console.error(chalk.red('hapi peer-answer:'), error.message)
+                console.error(chalk.red('berry-bot peer-answer:'), error.message)
                 process.exit(exitCodeForBotClientError(error))
             }
-            console.error(chalk.red('hapi peer-answer:'), botErrorMessage(error))
+            console.error(chalk.red('berry-bot peer-answer:'), botErrorMessage(error))
             if (process.env.DEBUG) {
                 console.error(error)
             }

@@ -1,9 +1,8 @@
 import { existsSync, statSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { settingsLockPathFor, settingsLockStaleMs, withSettingsFileLock } from '@hapi/protocol/settingsFileLock'
+import { settingsLockPathFor, settingsLockStaleMs, withSettingsFileLock } from '@berry/protocol/settingsFileLock'
 
 export interface Settings {
     machineId?: string
@@ -45,7 +44,7 @@ export interface Settings {
      */
     sessionSummaryContract?: boolean
     /** Hub-wide defaults for MCP/CLI spawn_peer (Layer 0 A2A). */
-    peerSpawnDefaults?: import('@hapi/protocol/peerSpawnDefaults').PeerSpawnDefaults
+    peerSpawnDefaults?: import('@berry/protocol/peerSpawnDefaults').PeerSpawnDefaults
     /**
      * When true, web chat shows a compact AGENT_NOTIFY_SUMMARY row.
      * Default off: render/copy strip the footer; store stays raw.
@@ -98,7 +97,7 @@ export interface Settings {
     /**
      * Detailed-logging level 0-3 (0 off / 1 metadata default / 2 detail+
      * sampling / 3 full debug with 24h auto-fallback). Research report
-     * 2026-11-20; env HAPI_TELEMETRY_LEVEL hard-overrides at read time.
+     * 2026-11-20; env BERRY_TELEMETRY_LEVEL hard-overrides at read time.
      */
     telemetryLevel?: 0 | 1 | 2 | 3
     /** Internal: when telemetryLevel last changed (L3 auto-fallback clock). */
@@ -107,13 +106,13 @@ export interface Settings {
      * Hub-centralized non-secret model configuration pushed to connected runners
      * (Claude Code, DSH). Absent until first save; inert when unset.
      */
-    agentModelConfig?: import('@hapi/protocol/agentModelConfig').HubAgentModelConfig
+    agentModelConfig?: import('@berry/protocol/agentModelConfig').HubAgentModelConfig
     /**
      * One model list for every machine: the gateways with a key per agent and
      * the models each offers. Holds no key; absent until the first runner
      * that can be read has been read.
      */
-    modelCatalog?: import('@hapi/protocol/modelCatalog').ModelCatalog
+    modelCatalog?: import('@berry/protocol/modelCatalog').ModelCatalog
     /**
      * The owner switched the model catalog off. It stays off (no runner brings
      * it back by registering) until a machine is read again from the page.
@@ -363,11 +362,7 @@ function describeLockFailure(settingsFile: string, error: unknown): unknown {
     return new Error(said, { cause: error })
 }
 
-/** The hub's data directory as its start resolves it — the rule of `Configuration.create()`: `HAPI_HOME`, else `~/.hapi`. */
-export function hubDataDirAtStart(): string {
-    const home = process.env.HAPI_HOME
-    return home ? home.replace(/^~/, homedir()) : join(homedir(), '.hapi')
-}
+export { resolveHubHome as hubDataDirAtStart } from './paths'
 
 /**
  * How much longer than the lock's stale threshold the hub's start waits for

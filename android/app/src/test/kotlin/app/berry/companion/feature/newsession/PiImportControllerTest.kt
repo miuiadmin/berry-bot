@@ -84,7 +84,7 @@ class PiImportControllerTest {
         }
         var importResult: PiImportSessionsResponse = PiImportSessionsResponse(success = true)
         var importThrows: Exception? = null
-        var reopenResult: ReopenSessionResponse = ReopenSessionResponse(sessionId = "hapi-reopened", resumed = true)
+        var reopenResult: ReopenSessionResponse = ReopenSessionResponse(sessionId = "berry-reopened", resumed = true)
 
         override suspend fun spawn(machineId: String, request: SpawnSessionRequest): SpawnResponse =
             throw UnsupportedOperationException()
@@ -268,13 +268,13 @@ class PiImportControllerTest {
                 results = listOf(
                     PiImportResult(
                         piSessionId = "pi-native-1",
-                        berrySessionId = "hapi-imported-1",
+                        berrySessionId = "berry-imported-1",
                         action = "created",
                         appended = 2,
                     ),
                 ),
             )
-            reopenResult = ReopenSessionResponse(sessionId = "hapi-imported-1", resumed = true)
+            reopenResult = ReopenSessionResponse(sessionId = "berry-imported-1", resumed = true)
         }
         val applied = mutableListOf<String>()
         val controller = buildController(gateway, applied = applied)
@@ -304,8 +304,8 @@ class PiImportControllerTest {
         val result = controller.importAtCreate(request)
         advanceUntilIdle()
 
-        assertEquals(PiImportAtCreateResult.Imported("hapi-imported-1"), result)
-        assertEquals(listOf("hapi-imported-1"), gateway.reopenCalls)
+        assertEquals(PiImportAtCreateResult.Imported("berry-imported-1"), result)
+        assertEquals(listOf("berry-imported-1"), gateway.reopenCalls)
         assertFalse(controller.state.value.importingAtCreate)
     }
 
@@ -328,7 +328,7 @@ class PiImportControllerTest {
     }
 
     @Test
-    fun `missing hapi session id falls back to the envelope error`() = runTest {
+    fun `missing berry session id falls back to the envelope error`() = runTest {
         val gateway = FakeGateway().apply {
             importResult = PiImportSessionsResponse(success = false, error = "import unavailable")
         }
@@ -364,10 +364,10 @@ class PiImportControllerTest {
             success = true,
             machineId = "machine-b",
             results = listOf(
-                PiImportResult(piSessionId = "pi-machine-b", berrySessionId = "hapi-machine-b", action = "created", appended = 1),
+                PiImportResult(piSessionId = "pi-machine-b", berrySessionId = "berry-machine-b", action = "created", appended = 1),
             ),
         )
-        gateway.reopenResult = ReopenSessionResponse(sessionId = "hapi-machine-b", resumed = true)
+        gateway.reopenResult = ReopenSessionResponse(sessionId = "berry-machine-b", resumed = true)
         val controller = buildController(gateway)
 
         // Scan for machine A hangs; the machine changes before it answers.
@@ -397,7 +397,7 @@ class PiImportControllerTest {
             importMachineId = controller.state.value.machineId,
         )
         assertEquals("machine-b", request.machineId)
-        assertEquals(PiImportAtCreateResult.Imported("hapi-machine-b"), controller.importAtCreate(request))
+        assertEquals(PiImportAtCreateResult.Imported("berry-machine-b"), controller.importAtCreate(request))
     }
 
     // ----------------------------------------------------------- bulk import --
@@ -418,10 +418,10 @@ class PiImportControllerTest {
                 success = false,
                 machineId = "machine-1",
                 results = listOf(
-                    PiImportResult(piSessionId = "pi-native-1", berrySessionId = "hapi-1", action = "created", appended = 1),
+                    PiImportResult(piSessionId = "pi-native-1", berrySessionId = "berry-1", action = "created", appended = 1),
                     PiImportResult(
                         piSessionId = "pi-native-2",
-                        berrySessionId = "hapi-2",
+                        berrySessionId = "berry-2",
                         error = PiImportError(code = "session_active", message = "active"),
                     ),
                 ),
@@ -464,8 +464,8 @@ class PiImportControllerTest {
             importResult = PiImportSessionsResponse(
                 success = true,
                 results = listOf(
-                    PiImportResult(piSessionId = "pi-1", berrySessionId = "hapi-1"),
-                    PiImportResult(piSessionId = "pi-2", berrySessionId = "hapi-2"),
+                    PiImportResult(piSessionId = "pi-1", berrySessionId = "berry-1"),
+                    PiImportResult(piSessionId = "pi-2", berrySessionId = "berry-2"),
                 ),
             )
         }

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "hapi-website",
+      "name": "berry-bot-website",
       "dependencies": {
         "@lobehub/icons": "^5.14.0",
         "express": "^4.21.2",

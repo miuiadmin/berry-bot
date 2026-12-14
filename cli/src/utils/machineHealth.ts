@@ -2,8 +2,8 @@ import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { availableParallelism, cpus, freemem, homedir, loadavg, platform, totalmem, uptime } from 'node:os'
-import type { MachineHealth } from '@hapi/protocol/types'
-import { MachineHealthSchema } from '@hapi/protocol/schemas'
+import type { MachineHealth } from '@berry/protocol/types'
+import { MachineHealthSchema } from '@berry/protocol/schemas'
 
 type CpuTimesSnapshot = {
     idle: number

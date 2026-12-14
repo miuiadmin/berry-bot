@@ -6,7 +6,7 @@
  * path may spawn/resume the agent.
  */
 
-import type { AttachedJobStatus } from '@hapi/protocol'
+import type { AttachedJobStatus } from '@berry/protocol'
 
 export type JobWakeSnapshot = {
     key: string
@@ -22,7 +22,7 @@ export function isTerminalJobStatus(status: AttachedJobStatus): boolean {
 }
 
 /**
- * localId prefix for job-complete wake prompts (`hapi job run --wake-on-terminal`).
+ * localId prefix for job-complete wake prompts (`berry-bot job run --wake-on-terminal`).
  * Only a real CLI `messages-consumed` ACK confirms delivery; rows stay queued
  * and replayable across `session-end` so an unconsumed wake is never lost.
  */
@@ -36,7 +36,7 @@ export function buildJobWakeLocalId(jobKey: string, claimId: string): string {
 export function buildJobTerminalWakePrompt(job: JobWakeSnapshot): string {
     const detail = job.detail?.trim() ? job.detail.trim() : '(none)'
     const lines = [
-        `[hapi job] Attached job "${job.key}" (${job.label}) reached status=${job.status}.`,
+        `[berry job] Attached job "${job.key}" (${job.label}) reached status=${job.status}.`,
         `Detail: ${detail}`,
     ]
     if (job.runId) {

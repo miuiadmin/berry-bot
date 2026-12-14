@@ -16,8 +16,8 @@ import { getToolName } from "./getToolName";
 import { EnhancedMode, PermissionMode } from "../loop";
 import { getToolDescriptor } from "./getToolDescriptor";
 import { delay } from "@/utils/time";
-import { isObject } from "@hapi/protocol";
-import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from "@hapi/protocol/rpcMethods";
+import { isObject } from "@berry/protocol";
+import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from "@berry/protocol/rpcMethods";
 import {
     BasePermissionHandler,
     type PendingPermissionRequest,
@@ -339,7 +339,7 @@ export class PermissionHandler extends BasePermissionHandler<PermissionResponse,
                 // control_cancel_request) leaves the request live in agentState, so
                 // a later answer still passes the hub's requests[id] check and
                 // reaches handleMissingPendingResponse below instead of being
-                // rejected up front (hapi#1735).
+                // rejected up front (berry-bot#1735).
                 this.finalizeRequest(id, {
                     status: 'canceled',
                     reason: 'Permission request aborted'
@@ -541,7 +541,7 @@ export class PermissionHandler extends BasePermissionHandler<PermissionResponse,
         // of a silent no-op: RpcHandlerManager.handleRequest catches this and
         // returns it as `{ error: message }`, which the hub's RpcGateway now
         // turns into a 409 for the operator instead of accepting a doomed
-        // answer with no feedback (hapi#1735). The message is the shared
+        // answer with no feedback (berry-bot#1735). The message is the shared
         // PERMISSION_REQUEST_NOT_FOUND_MESSAGE constant so the hub can match
         // on it specifically rather than treating any error here as "not found".
         logger.debug(PERMISSION_REQUEST_NOT_FOUND_MESSAGE);

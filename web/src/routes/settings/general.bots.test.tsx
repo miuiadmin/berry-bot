@@ -28,7 +28,6 @@ vi.mock('@/hooks/queries/useFeatures', () => ({
 }))
 
 vi.mock('@/components/settings/CompanionPairing', () => ({ CompanionPairing: () => <div>Companion pairing</div> }))
-vi.mock('@/components/settings/PasskeySettings', () => ({ PasskeySettings: () => <div>Passkeys</div> }))
 vi.mock('@/components/settings/PushNotificationsControl', () => ({ PushNotificationsControl: () => <div>Push</div> }))
 
 function settings(overrides: Record<string, unknown> = {}) {

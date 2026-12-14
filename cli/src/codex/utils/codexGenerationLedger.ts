@@ -4,7 +4,7 @@ import { generationTimeMs, type GenerationIdleWindow } from '@/agent/generationC
  * One Codex turn's tok/s bookkeeping, agy-style: the round minus the spans
  * spent running tools or waiting for the user, over the round's output-token
  * delta. Tool windows prefer Codex's own measurements (an item's
- * startedAtMs/completedAtMs or a command's durationMs); HAPI receive moments
+ * startedAtMs/completedAtMs or a command's durationMs); Berry Bot receive moments
  * fill in when an item carries no native timing. The token numerator is the
  * thread-cumulative `total.output_tokens` delta across the round, so a turn
  * is only measurable when a pre-round usage snapshot exists — either the

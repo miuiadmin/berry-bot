@@ -15,7 +15,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
  * features try/catch, so an unreadable settings.json knocked
  * githubPrAwareness and prChipDisplay back to their defaults too. The
  * telemetry read now degrades alone; this suite pins that with a real
- * initialized configuration (fresh HAPI_HOME so the singleton is ours).
+ * initialized configuration (fresh BERRY_HOME so the singleton is ours).
  */
 
 function makeEngine(): SyncEngine {
@@ -45,11 +45,11 @@ let previousHome: string | undefined
 let previousTelemetryEnv: string | undefined
 
 beforeAll(async () => {
-    previousHome = process.env.HAPI_HOME
-    previousTelemetryEnv = process.env.HAPI_TELEMETRY_LEVEL
-    delete process.env.HAPI_TELEMETRY_LEVEL
-    homeDir = await mkdtemp(join(tmpdir(), 'hapi-bootstrap-fault-'))
-    process.env.HAPI_HOME = homeDir
+    previousHome = process.env.BERRY_HOME
+    previousTelemetryEnv = process.env.BERRY_TELEMETRY_LEVEL
+    delete process.env.BERRY_TELEMETRY_LEVEL
+    homeDir = await mkdtemp(join(tmpdir(), 'berry-bootstrap-fault-'))
+    process.env.BERRY_HOME = homeDir
     // githubPrAwareness=true from the settings file so a regression to the
     // shared catch is observable (it would answer enabled:false/'default').
     await writeFile(join(homeDir, 'settings.json'), JSON.stringify({ githubPrAwareness: true }), 'utf8')
@@ -60,14 +60,14 @@ beforeAll(async () => {
 afterAll(async () => {
     _resetConfigurationForTests()
     if (previousHome === undefined) {
-        delete process.env.HAPI_HOME
+        delete process.env.BERRY_HOME
     } else {
-        process.env.HAPI_HOME = previousHome
+        process.env.BERRY_HOME = previousHome
     }
     if (previousTelemetryEnv === undefined) {
-        delete process.env.HAPI_TELEMETRY_LEVEL
+        delete process.env.BERRY_TELEMETRY_LEVEL
     } else {
-        process.env.HAPI_TELEMETRY_LEVEL = previousTelemetryEnv
+        process.env.BERRY_TELEMETRY_LEVEL = previousTelemetryEnv
     }
     if (homeDir) {
         await rm(homeDir, { recursive: true, force: true })

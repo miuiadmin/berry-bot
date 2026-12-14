@@ -14,7 +14,7 @@ export interface AcpSessionTitleController {
     markManualTitle: () => void;
 }
 
-/** Creates a normalized, deduplicated native-title sink for a HAPI session. */
+/** Creates a normalized, deduplicated native-title sink for a Berry Bot session. */
 export function createAcpSessionTitleSync(client: AcpSessionTitleClient): AcpSessionTitleController {
     let lastTitle: string | null = null;
     // Survives launcher recreation / session resume via session metadata, so a
@@ -50,7 +50,7 @@ export function createAcpSessionTitleSync(client: AcpSessionTitleClient): AcpSes
     };
 }
 
-/** Syncs agent-generated ACP session titles into HAPI session metadata. */
+/** Syncs agent-generated ACP session titles into Berry Bot session metadata. */
 export function registerAcpSessionTitleSync(
     backend: AcpSessionTitleBackend,
     client: AcpSessionTitleClient,

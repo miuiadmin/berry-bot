@@ -16,12 +16,14 @@ export function startRunnerControlServer({
   stopSession,
   spawnSession,
   requestShutdown,
+  requestHandoff,
   onHappySessionWebhook
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   requestShutdown: () => void;
+  requestHandoff?: () => Promise<'started' | 'already_current' | 'disabled' | 'busy'>;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata) => void;
 }): Promise<{ port: number; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
@@ -168,6 +170,21 @@ export function startRunnerControlServer({
             error: result.errorMessage
           };
       }
+    });
+
+    // Trigger immediate version handoff after OTA binary replacement
+    typed.post('/handoff', {
+      schema: {
+        response: {
+          200: z.object({
+            status: z.enum(['started', 'already_current', 'disabled', 'busy'])
+          })
+        }
+      }
+    }, async () => {
+      logger.debug('[CONTROL SERVER] Handoff request received');
+      const status = requestHandoff ? await requestHandoff() : 'disabled';
+      return { status };
     });
 
     // Stop runner

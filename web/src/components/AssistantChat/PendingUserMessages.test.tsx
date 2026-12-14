@@ -62,7 +62,7 @@ function mount(options: Options = {}) {
             <QueuedMessageActionsProvider api={api} sessionId={sid} pendingSchedule={next.pendingSchedule ?? null} pendingScheduleRevision={0} onEdit={next.onEdit} onCancelSending={next.onCancelSending}>
                 {/* The rows sit in the thread's own list, after the thread's messages. */}
                 <div className="happy-thread-messages flex flex-col gap-3">
-                    <div data-hapi-message-role="assistant">the answer so far</div>
+                    <div data-berry-message-role="assistant">the answer so far</div>
                     <PendingUserMessages sessionId={sid} agentBusy={next.agentBusy ?? false} />
                 </div>
             </QueuedMessageActionsProvider>
@@ -87,8 +87,8 @@ const stoppedWaitingRetry = () => vi.fn((): 'dropped-again' => {
 })
 /** Still remembered, with what the hub said of its row: it goes on being watched. */
 const stillWatchedAs = (word: 'cancelled' | 'taken') => [expect.objectContaining({ localId: 'local-1', again: true, word })]
-const waitingRows = () => [...document.querySelectorAll('[data-hapi-pending-row]')]
-const row = (text: string) => within(screen.getByText(text).closest('[data-hapi-pending-row]')!)
+const waitingRows = () => [...document.querySelectorAll('[data-berry-pending-row]')]
+const row = (text: string) => within(screen.getByText(text).closest('[data-berry-pending-row]')!)
 const statusOf = (text: string) => row(text).getByTestId('user-send-status')
 
 /** A row's actions live behind its menu (PendingRowMenu), opened on purpose: open it and read its buttons there. */
@@ -135,7 +135,7 @@ describe('PendingUserMessages', () => {
         expect(rows).toHaveLength(1)
         const list = document.querySelector('.happy-thread-messages')!
         expect(list.lastElementChild).toBe(rows[0])
-        expect(rows[0]).toHaveAttribute('data-hapi-message-role', 'user')
+        expect(rows[0]).toHaveAttribute('data-berry-message-role', 'user')
         expect(rows[0]!.querySelector('.happy-user-bubble')).toHaveTextContent('take this')
         expect(rows[0]!.querySelector('.happy-user-bubble')!.className).toContain('ml-auto')
     })
@@ -235,17 +235,17 @@ describe('PendingUserMessages', () => {
             appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'just sent' }))
         })
         expect(waitingRows()).toHaveLength(1)
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // The mark is the row's for as long as it is drawn, whatever makes it draw again: the thread
         // plays the entrance once per row (HappyThread).
         view.show({ agentBusy: true })
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
     })
 
     it('does not mark, and so does not animate, what was already waiting when the conversation opened', () => {
         ingestIncomingMessages(sid, [serverRow('was already waiting')])
         mount()
-        expect(waitingRows()[0]).not.toHaveAttribute('data-hapi-local-send')
+        expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
     })
 
     it('does not animate a row a second time when a refused cancel puts it back', async () => {
@@ -254,7 +254,7 @@ describe('PendingUserMessages', () => {
         act(() => {
             appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'just sent' }))
         })
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // The hub's copy takes the place of this device's, and the request settles; then the user
         // cancels, and the hub cannot.
         act(() => { ingestIncomingMessages(sid, [userRow('server-2', 'local-new', 'just sent', { seq: 5 })]) })
@@ -266,7 +266,7 @@ describe('PendingUserMessages', () => {
         fireEvent.click(menu.getByRole('button', { name: 'queuedMessages.cancel' }))
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
         await waitFor(() => expect(waitingRows()).toHaveLength(1))
-        expect(waitingRows()[0]).not.toHaveAttribute('data-hapi-local-send')
+        expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
     })
 
     it('keeps the first of several waiting messages: the ones behind it are the queue panel\'s, not the thread\'s', () => {
@@ -300,7 +300,7 @@ describe('PendingUserMessages', () => {
         view.show({ agentBusy: false })
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveTextContent('typed during the turn')
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
     })
 
     it('keeps in the thread a message it drew while the agent was free, when the agent turns busy', async () => {
@@ -361,12 +361,12 @@ describe('PendingUserMessages', () => {
     it('hands the thread\'s place to the next one when the one before it is taken, and that is when it arrives', async () => {
         ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: 2_000, seq: 4 }])
         mount()
-        expect(waitingRows()[0]).not.toHaveAttribute('data-hapi-local-send')
+        expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
         act(() => { markMessagesConsumed(sid, ['local-a'], 9_000) })
         await waitFor(() => expect(screen.queryByText('first')).toBeNull())
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveTextContent('second')
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // Taken together, they leave together: nothing is handed on.
         act(() => { markMessagesConsumed(sid, ['local-b'], 9_500) })
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
@@ -377,7 +377,7 @@ describe('PendingUserMessages', () => {
         act(() => {
             appendOptimisticMessage(sid, userRow('local-old', 'local-old', 'drawn long ago', { seq: null, createdAt: 1_000, status: 'sending', originalText: 'drawn long ago' }))
         })
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // It leaves the list — a cancel the hub refuses puts such a row back — and 32 others are drawn after it.
         act(() => { markSendAborted(sid, 'local-old') })
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
@@ -389,7 +389,7 @@ describe('PendingUserMessages', () => {
         // Back in the list: it is so long since it was drawn that it is not remembered any more, and it arrives.
         act(() => { resetAbortedSends() })
         await waitFor(() => expect(waitingRows()).toHaveLength(1))
-        expect(waitingRows()[0]).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
     })
 
     it('cancel asks the hub to drop it, and the row goes', async () => {
@@ -805,7 +805,7 @@ describe('PendingUserMessages', () => {
     it('keeps the settled row\'s footprint: the bubble holds only its words, and under it one actions row where the time will be, so being taken moves nothing', () => {
         ingestIncomingMessages(sid, [serverRow('这是一条很长很长的消息，发出去的时候还在路上，看它旁边的按钮会不会把它挤窄')])
         mount()
-        const message = screen.getByText(/这是一条很长很长的消息/).closest<HTMLElement>('[data-hapi-pending-row]')!
+        const message = screen.getByText(/这是一条很长很长的消息/).closest<HTMLElement>('[data-berry-pending-row]')!
         const bubble = message.querySelector<HTMLElement>('.happy-user-bubble')!
         // The bubble holds its words and nothing of what is becoming of them: no state line inside
         // it, no buttons — the settled message's bubble is this same shape.
@@ -816,7 +816,7 @@ describe('PendingUserMessages', () => {
         // margin, height and alignment of the row the message's time and actions take once it is
         // taken (MessageActions; see UserMessage.test.tsx for the settled row's own footprint).
         expect(message.children).toHaveLength(2)
-        const footer = message.querySelector<HTMLElement>('[data-hapi-pending-footer]')!
+        const footer = message.querySelector<HTMLElement>('[data-berry-pending-footer]')!
         expect(message.lastElementChild).toBe(footer)
         expect(footer.className.split(/\s+/)).toEqual(['mt-1', 'flex', 'h-5', 'items-center', 'gap-1', 'justify-end'])
         // A small, quiet indicator where the time will be — the page's hint colour, not the bubble's —

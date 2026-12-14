@@ -73,10 +73,7 @@ internal enum class ChatTitleStatus(@StringRes val label: Int) {
     RECONNECTING(R.string.connection_reconnecting),
     RESTORING(R.string.chat_status_restoring),
     WAITING(R.string.chat_chrome_status_waiting),
-    WORKING(R.string.chat_chrome_status_working),
     ONLINE(R.string.chat_status_online);
-
-    val breathes: Boolean get() = this == WORKING
 }
 
 internal fun chatTitleStatus(
@@ -92,7 +89,8 @@ internal fun chatTitleStatus(
     recovering -> ChatTitleStatus.RECONNECTING
     !known -> ChatTitleStatus.UNKNOWN
     header.pendingRequestsCount > 0 -> ChatTitleStatus.WAITING
-    header.thinking -> ChatTitleStatus.WORKING
+    // `thinking` deliberately does not reach this light: the agent's own "working" glow belongs to the reply it is
+    // writing (web `ThinkingIndicator`), and this light answers one question only — is the session reachable.
     else -> ChatTitleStatus.ONLINE
 }
 
@@ -105,21 +103,16 @@ internal fun ChatTitleStatusLight(status: ChatTitleStatus) {
         status == ChatTitleStatus.UNKNOWN
     val color = when (status) {
         ChatTitleStatus.ONLINE -> StatusColors.Green
-        ChatTitleStatus.WORKING -> StatusColors.Blue
         ChatTitleStatus.WAITING, ChatTitleStatus.RECONNECTING, ChatTitleStatus.RESTORING -> tokens.badgeWarningText
         else -> tokens.hint
     }
-    val glow = if (status.breathes) rememberPulseAlpha("chat-title-breath", from = 0.25f, to = 0.90f, periodMillis = 950) else 0f
     Box(
         Modifier.size(14.dp)
             .testTag("chat-title-status")
             .semantics { contentDescription = label }
             .drawBehind {
-                if (status.breathes) {
-                    drawCircle(color.copy(alpha = 0.20f * glow), radius = (4f + 2f * glow).dp.toPx())
-                }
                 if (hollow) drawCircle(color, radius = 3.5.dp.toPx(), style = Stroke(1.3.dp.toPx()))
-                else drawCircle(color.copy(alpha = if (status.breathes) 0.70f + 0.30f * glow else 1f), radius = 4.dp.toPx())
+                else drawCircle(color, radius = 4.dp.toPx())
             },
     )
 }

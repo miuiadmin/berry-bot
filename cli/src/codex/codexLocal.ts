@@ -10,7 +10,7 @@ import {
 import { getCodexSystemPrompt } from './utils/systemPrompt';
 import type { ReasoningEffort } from './appServerTypes';
 import { resolveCodexCommand } from './utils/codexExecutable';
-import type { McpServersConfig } from './utils/buildHapiMcpBridge';
+import type { McpServersConfig } from './utils/buildBerryMcpBridge';
 
 const CODEX_OPTIONS_WITH_VALUE = new Set([
     '-a',
@@ -74,7 +74,7 @@ function findResumeSessionIdIndex(args: string[], resumeIndex: number): number {
 }
 
 /**
- * Filter out the Codex resume selector which is managed internally by hapi.
+ * Filter out the Codex resume selector which is managed internally by berry-bot.
  * Codex accepts global options before the subcommand, for example
  * `codex --sandbox danger-full-access resume --last`.
  */
@@ -100,11 +100,11 @@ export function filterResumeSubcommand(args: string[]): string[] {
     ));
 
     if (lastIndex !== -1) {
-        logger.debug("[CodexLocal] Filtered 'resume --last' - session managed by hapi");
+        logger.debug("[CodexLocal] Filtered 'resume --last' - session managed by berry-bot");
     } else if (sessionIdIndex !== -1) {
-        logger.debug(`[CodexLocal] Filtered 'resume ${args[sessionIdIndex]}' - session managed by hapi`);
+        logger.debug(`[CodexLocal] Filtered 'resume ${args[sessionIdIndex]}' - session managed by berry-bot`);
     } else {
-        logger.debug("[CodexLocal] Filtered 'resume' - session managed by hapi");
+        logger.debug("[CodexLocal] Filtered 'resume' - session managed by berry-bot");
     }
 
     return filtered;
@@ -163,7 +163,7 @@ export async function codexLocal(opts: {
 
     if (opts.codexArgs) {
         // Before the first launch, Codex still needs the user's selector (for
-        // example `resume --last`). Once hapi has the concrete session ID, it
+        // example `resume --last`). Once berry-bot has the concrete session ID, it
         // prepends that ID above and removes the original selector here.
         const safeArgs = opts.sessionId
             ? filterResumeSubcommand(opts.codexArgs)

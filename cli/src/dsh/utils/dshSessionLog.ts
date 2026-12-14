@@ -2,8 +2,8 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 
 /**
  * Durable DSH session reader (disk side of the local-session import).

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { MACHINE_CAPABILITIES, SESSION_TASK_MAX_ACTIVE_PER_SESSION, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX, buildSessionTaskMessageLocalId } from '@hapi/protocol'
-import type { SyncEvent } from '@hapi/protocol/types'
+import { MACHINE_CAPABILITIES, SESSION_TASK_MAX_ACTIVE_PER_SESSION, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX, buildSessionTaskMessageLocalId } from '@berry/protocol'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import type { StoredSessionTask } from '../store/sessionTasks'
 import { SessionCache } from './sessionCache'
@@ -214,7 +214,7 @@ describe('SyncEngine: bots and receipts wiring', () => {
         const h = harness()
         const { botId, home } = await createBot(h)
 
-        expect(h.spawnedDirs).toEqual(['/resolved/home/me/.hapi/bots/ops'])
+        expect(h.spawnedDirs).toEqual(['/resolved/home/me/.berry-bot/bots/ops'])
         expect(h.sessions.has(home)).toBe(true)
         expect(h.engine.botService.homeChatBot(home)?.id).toBe(botId)
         const first = h.hubMessages(home)
@@ -331,7 +331,7 @@ describe('SyncEngine: the real spawn path for a home chat', () => {
             return { type: 'success', sessionId: args[17] as string }
         }
         const result = await SyncEngine.prototype.spawnSession.call(
-            h.engine, 'mac', '/home/me/.hapi/bots/ops', 'claude',
+            h.engine, 'mac', '/home/me/.berry-bot/bots/ops', 'claude',
             undefined, undefined, undefined, 'simple', undefined, undefined, undefined, 'acceptEdits',
             undefined, undefined, undefined, undefined, undefined, 'default', undefined,
             { reservedSessionId: sessionId, name: 'Ops' }
@@ -347,7 +347,7 @@ describe('SyncEngine: the real spawn path for a home chat', () => {
         const adopted = h.store.sessions.adoptPreallocatedSession(
             sessionId,
             `cli-${sessionId}`,
-            { path: '/home/me/.hapi/bots/ops', host: 'localhost', flavor: 'claude', machineId: 'mac', startedBy: 'runner', startedFromRunner: true, hostPid: 4242 },
+            { path: '/home/me/.berry-bot/bots/ops', host: 'localhost', flavor: 'claude', machineId: 'mac', startedBy: 'runner', startedFromRunner: true, hostPid: 4242 },
             { controlledByUser: false },
             'default'
         )
@@ -369,7 +369,7 @@ describe('SyncEngine: the real spawn path for a home chat', () => {
         cache.renameSession = async () => { throw new Error('disk full') }
 
         const result = await SyncEngine.prototype.spawnSession.call(
-            h.engine, 'mac', '/home/me/.hapi/bots/ops', 'claude',
+            h.engine, 'mac', '/home/me/.berry-bot/bots/ops', 'claude',
             undefined, undefined, undefined, 'simple', undefined, undefined, undefined, 'acceptEdits',
             undefined, undefined, undefined, undefined, undefined, 'default', undefined,
             { reservedSessionId: 'home-2', name: 'Ops' }

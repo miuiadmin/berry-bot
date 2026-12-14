@@ -69,7 +69,7 @@ import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryDialogConfirmButton
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryIcons
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 
 
 /**
@@ -87,7 +87,7 @@ internal fun ShareTurnEntry(
             BerryIcons.ShareTurn,
             contentDescription = null,
             modifier = Modifier.size(14.dp),
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
         )
     }
 }
@@ -135,7 +135,7 @@ internal object ShareTurnCardActions {
 
     /**
      * The preview's code copy (E): the block's own source, as text. The web's
-     * code header copies the same thing (`data-hapi-code-copy`).
+     * code header copies the same thing (`data-berry-code-copy`).
      */
     fun copyText(context: Context, text: String, label: String): Boolean {
         if (text.isEmpty()) return false

@@ -96,9 +96,9 @@ function renderCard(options: {
     getGeneratedImageBlob?: ReturnType<typeof vi.fn>
 }) {
     if (options.locale) {
-        localStorage.setItem('hapi-lang', options.locale)
+        localStorage.setItem('berry-lang', options.locale)
     } else {
-        localStorage.removeItem('hapi-lang')
+        localStorage.removeItem('berry-lang')
     }
 
     const getGeneratedImageBlob = options.getGeneratedImageBlob ?? vi.fn(async () => new Blob(['x'], { type: options.mimeType ?? 'image/png' }))
@@ -292,7 +292,7 @@ describe('GeneratedImageCard media fetch, viewport lazy loading, and retry', () 
         expect(startedIds).toEqual(['img-1', 'img-2', 'img-3'])
 
         // Card 4 leaves viewport while still queued: it must never start
-        const card4 = container.querySelector('[data-hapi-generated-media-id="img-4"]')!
+        const card4 = container.querySelector('[data-berry-generated-media-id="img-4"]')!
         triggerIntersection(false, card4)
 
         // Complete the first 3 requests -> only img-5 should start next
@@ -374,14 +374,14 @@ describe('GeneratedImageCard media fetch, viewport lazy loading, and retry', () 
         renderCard({ mimeType: 'application/octet-stream' })
 
         const prepareButton = screen.getByRole('button', { name: 'Prepare download' })
-        expect(prepareButton.closest('[data-hapi-generated-media-id]')).toHaveAttribute('data-hapi-generated-media-id', 'img-1')
-        expect(prepareButton).toHaveAttribute('data-hapi-generated-media-download', 'true')
+        expect(prepareButton.closest('[data-berry-generated-media-id]')).toHaveAttribute('data-berry-generated-media-id', 'img-1')
+        expect(prepareButton).toHaveAttribute('data-berry-generated-media-download', 'true')
         fireEvent.click(prepareButton)
 
         await waitFor(() => {
             expect(screen.getByRole('link', { name: /Download clip\.mp4/ })).toHaveAttribute('download', 'clip.mp4')
         })
-        expect(screen.getByRole('link', { name: /Download clip\.mp4/ }).closest('[data-hapi-generated-media-id]')).toHaveAttribute('data-hapi-generated-media-loaded', 'true')
-        expect(screen.getByRole('link', { name: /Download clip\.mp4/ })).toHaveAttribute('data-hapi-generated-media-download', 'true')
+        expect(screen.getByRole('link', { name: /Download clip\.mp4/ }).closest('[data-berry-generated-media-id]')).toHaveAttribute('data-berry-generated-media-loaded', 'true')
+        expect(screen.getByRole('link', { name: /Download clip\.mp4/ })).toHaveAttribute('data-berry-generated-media-download', 'true')
     })
 })

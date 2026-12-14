@@ -6,14 +6,14 @@
  */
 
 import { trimIdent } from '@/utils/trimIdent';
-import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@hapi/protocol/sessionCitation';
+import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@berry/protocol/sessionCitation';
 import { isPeerToolsDisabled } from '@/modules/common/peerTools';
 import { withSessionJobInstruction } from '@/modules/common/sessionJobInstruction';
 import { withSessionSummaryInstruction } from '@/modules/common/sessionSummaryInstruction';
 import { buildPerTurnTitleParagraph, buildTitleSteer, isAutoTitlePerTurnEnabled } from '@/modules/common/titleInstruction';
 
 /**
- * Title instruction for Codex to call the hapi MCP tool (per-turn mode off —
+ * Title instruction for Codex to call the berry-bot MCP tool (per-turn mode off —
  * kept verbatim as the default so off-mode prompts stay byte-identical).
  * Note: Codex exposes MCP tools under the `functions.` namespace,
  * so the tool is called as `functions.hapi__change_title`.

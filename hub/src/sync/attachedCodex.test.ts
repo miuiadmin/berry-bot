@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import type { Metadata } from '@hapi/protocol/types'
+import type { Metadata } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SessionCache } from './sessionCache'

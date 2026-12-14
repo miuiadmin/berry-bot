@@ -12,7 +12,7 @@ for (const mobile of [false, true]) {
         })
 
         test('keeps the completed summary while sending, queueing and starting a new response', async ({ page }) => {
-            const screenshots = process.env.HAPI_SUMMARY_SCREENSHOTS
+            const screenshots = process.env.BERRY_SUMMARY_SCREENSHOTS
             const prefix = mobile ? 'mobile' : 'desktop'
             const firstText = page.getByTestId('summary-text').first()
             // Observe every DOM mutation during the handoff, not only its final state.

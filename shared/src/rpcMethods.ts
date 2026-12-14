@@ -20,6 +20,7 @@ export const RPC_METHODS = {
     SpawnHappySession: 'spawn-happy-session',
     StopSession: 'stop-session',
     StopRunner: 'stop-runner',
+    UpgradeRunner: 'upgrade-runner',
     ListMachineDirectory: 'list-directory',
     PathExists: 'path-exists',
     AgentAvailability: 'agent-availability',
@@ -57,7 +58,7 @@ export const RPC_METHODS = {
     ListPiModelsForMachine: 'listPiModelsForMachine',
     ListCodexSessions: 'listCodexSessions',
     ListLocalSessions: 'listLocalSessions',
-    /** Cursor-only: ACP verify + legacy→ACP transplant before creating a HAPI row. */
+    /** Cursor-only: ACP verify + legacy→ACP transplant before creating a Berry Bot row. */
     PrepareCursorImport: 'prepareCursorImport',
     ArchiveCodexSession: 'archiveCodexSession',
     ListCursorModels: 'listCursorModels',

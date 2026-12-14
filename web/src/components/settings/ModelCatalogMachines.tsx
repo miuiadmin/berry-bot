@@ -1,4 +1,4 @@
-import type { ModelCatalogAgent, ModelCatalogMachineStatus } from '@hapi/protocol/modelCatalog'
+import type { ModelCatalogAgent, ModelCatalogMachineStatus } from '@berry/protocol/modelCatalog'
 import { formatCallTime } from '@/components/settings/ModelCatalogCalls'
 import { HOLDER_OFFLINE_CLASS, HOLDER_ONLINE_CLASS } from '@/components/settings/ModelCatalogGatewayCard'
 import { useTranslation } from '@/lib/use-translation'

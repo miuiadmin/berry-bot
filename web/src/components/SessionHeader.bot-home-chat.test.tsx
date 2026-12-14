@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BotSummary } from '@hapi/protocol'
+import type { BotSummary } from '@berry/protocol'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
 import { SessionHeader } from './SessionHeader'
@@ -20,7 +20,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: '',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',

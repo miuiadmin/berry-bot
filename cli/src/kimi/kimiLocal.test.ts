@@ -13,13 +13,13 @@ vi.mock('@/agent/agentLaunchCommand', () => ({
 }));
 
 describe('kimiLocal peer-tools child env (#2056)', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS;
 
     afterEach(() => {
         if (original === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS;
+            delete process.env.BERRY_DISABLE_PEER_TOOLS;
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = original;
+            process.env.BERRY_DISABLE_PEER_TOOLS = original;
         }
         resetPeerToolsForTests();
         vi.mocked(spawnWithTerminalGuard).mockClear();
@@ -38,22 +38,22 @@ describe('kimiLocal peer-tools child env (#2056)', () => {
     }
 
     it('pins the disabled session snapshot into the child env', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
-        expect((await spawnedEnv(true)).HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
+        expect((await spawnedEnv(true)).BERRY_DISABLE_PEER_TOOLS).toBe('1');
     });
 
     it('pins an explicit enabled snapshot', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
-        expect((await spawnedEnv(false)).HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
+        expect((await spawnedEnv(false)).BERRY_DISABLE_PEER_TOOLS).toBe('0');
     });
 
     it('keeps a machine-level deploy override authoritative over the snapshot', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1';
-        expect((await spawnedEnv(false)).HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1';
+        expect((await spawnedEnv(false)).BERRY_DISABLE_PEER_TOOLS).toBe('1');
     });
 
     it('falls back to the module state when no snapshot was captured', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
-        expect((await spawnedEnv()).HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
+        expect((await spawnedEnv()).BERRY_DISABLE_PEER_TOOLS).toBe('0');
     });
 });

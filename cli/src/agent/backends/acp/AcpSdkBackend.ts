@@ -1,6 +1,6 @@
-import type { AgentFlavor } from '@hapi/protocol';
+import type { AgentFlavor } from '@berry/protocol';
 import type { AgentBackend, AgentMessage, AgentSessionConfig, FormElicitationRequest, FormElicitationResponse, PermissionRequest, PermissionResponse, PromptContent } from '@/agent/types';
-import { asString, isObject } from '@hapi/protocol';
+import { asString, isObject } from '@berry/protocol';
 import { AcpStdioTransport, isAcpIndeterminateError, isAcpTimeoutError, markAcpIndeterminate, type AcpStderrError } from './AcpStdioTransport';
 import { AcpMessageHandler, isUsableRawInput, type AcpTextChunkMode } from './AcpMessageHandler';
 import { ACP_SESSION_UPDATE_TYPES, OPENCODE_CHILD_SESSION_UPDATES, OPENCODE_CHILD_UPDATE_METHOD } from './constants';
@@ -175,11 +175,11 @@ export const DEFAULT_ACP_SILENT_WATCHDOG_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * Resolves the silent liveness watchdog threshold for ACP prompts (`R3-15`).
- * Reads `HAPI_ACP_SILENT_WATCHDOG_MS`: `0` / `off` / `false` disables it;
+ * Reads `BERRY_ACP_SILENT_WATCHDOG_MS`: `0` / `off` / `false` disables it;
  * any positive integer overrides the 10-minute default.
  */
 export function resolveAcpSilentWatchdogMs(env: NodeJS.ProcessEnv = process.env): number {
-    const raw = env.HAPI_ACP_SILENT_WATCHDOG_MS?.trim();
+    const raw = env.BERRY_ACP_SILENT_WATCHDOG_MS?.trim();
     if (!raw) {
         return DEFAULT_ACP_SILENT_WATCHDOG_MS;
     }
@@ -198,7 +198,7 @@ export class AcpSdkBackend implements AgentBackend {
     private sessionClosedByCancelHandler: (() => void) | null = null;
     private readonly pendingPermissions = new Map<string, PendingPermission>();
     /**
-     * HAPI id per agent tool call lifetime. Agents may reuse their ids every
+     * Berry Bot id per agent tool call lifetime. Agents may reuse their ids every
      * turn (for example, `question:0`, `shell:0`), so every tool message,
      * permission request and form elicitation leaves this backend under the
      * lifetime id instead of the agent's id. Kept across prompts and child
@@ -355,13 +355,13 @@ export class AcpSdkBackend implements AgentBackend {
         cancelMode?: AcpCancelMode;
         /**
          * Where open tool call lifetimes survive a restart. Defaults to a file
-         * per ACP session under the HAPI home when this process serves a HAPI
+         * per ACP session under the Berry Bot home when this process serves a Berry Bot
          * session; `null` disables persistence.
          */
         toolCallLifetimeStore?: ToolCallLifetimeStore | null;
         /**
          * Silent liveness watchdog threshold in ms while `session/prompt` is in
-         * flight (`0` disables; defaults to `HAPI_ACP_SILENT_WATCHDOG_MS` or 10m).
+         * flight (`0` disables; defaults to `BERRY_ACP_SILENT_WATCHDOG_MS` or 10m).
          * Only fails the turn if the child process is dead or liveness probe fails.
          */
         silentWatchdogMs?: number;
@@ -449,7 +449,7 @@ export class AcpSdkBackend implements AgentBackend {
                     }
                 },
                 clientInfo: {
-                    name: 'hapi',
+                    name: 'berry-bot',
                     version: packageJson.version
                 }
             }, preflight ? { timeoutMs: preflight.timeoutMs } : undefined),
@@ -971,7 +971,7 @@ export class AcpSdkBackend implements AgentBackend {
     /**
      * Called when ACP reports foreground state / permission for harness wake (#1470 / #1502).
      * `true` = sustained `running` (debounced), `requires_action`, or permission.
-     * `false` = `state_update` idle (skipped while a HAPI prompt turn is still draining).
+     * `false` = `state_update` idle (skipped while a Berry Bot prompt turn is still draining).
      * Launchers should ignore no-ops when session.thinking already matches.
      */
     setAgentActivityListener(listener: AgentActivityListener | null): void {
@@ -1692,7 +1692,7 @@ export class AcpSdkBackend implements AgentBackend {
     /**
      * Drop buffered speech on the current message handler without emitting.
      * Cursor post-done silence (#2267): call while the silence gate still
-     * applies, before opening the next HAPI prompt, so prompt()'s pre-swap
+     * applies, before opening the next Berry Bot prompt, so prompt()'s pre-swap
      * drain cannot resurrect a suppressed harness-resume live snapshot.
      */
     async discardPendingMessageBuffers(): Promise<void> {
@@ -1793,7 +1793,7 @@ export class AcpSdkBackend implements AgentBackend {
     }
 
     /**
-     * The HAPI id of the agent tool call `agentToolCallId` for an event of
+     * The Berry Bot id of the agent tool call `agentToolCallId` for an event of
      * `kind`. For launcher code that receives agent ids outside session
      * updates (extension requests), so its cards match the tool messages.
      */
@@ -1867,7 +1867,7 @@ export class AcpSdkBackend implements AgentBackend {
         }
         this.activeSessionId = sessionId;
         // Calls of this session still open when a previous process stopped
-        // keep their ids (an agent that outlives HAPI's restart may report them).
+        // keep their ids (an agent that outlives Berry Bot's restart may report them).
         const stored = this.toolCallLifetimeStore?.load(sessionId) ?? [];
         if (stored.length > 0) this.toolCallLifetimes.restore(stored);
     }
@@ -2376,7 +2376,7 @@ export class AcpSdkBackend implements AgentBackend {
             ? this.resolveToolCallLifetimeId(agentToolCallId, 'request', sessionId)
             : toolCallId;
         // Its own id per request; toolCallId keeps it on the call's card.
-        const hapiRequestId = agentToolCallId ? this.toolCallLifetimes.allocateRequestId(lifetimeToolCallId) : toolCallId;
+        const berryRequestId = agentToolCallId ? this.toolCallLifetimes.allocateRequestId(lifetimeToolCallId) : toolCallId;
         const rawOutput = 'rawOutput' in toolCall ? toolCall.rawOutput : undefined;
         const options = Array.isArray(params.options)
             ? params.options
@@ -2541,7 +2541,7 @@ export class AcpSdkBackend implements AgentBackend {
     /**
      * The agent's own per-prompt turn count when its result carries one
      * (google-antigravity/antigravity-cli#1045: agy ACP does not report it —
-     * HAPI then counts model calls from agy's transcript instead). Accepted
+     * Berry Bot then counts model calls from agy's transcript instead). Accepted
      * from `usage.num_turns`/`numTurns`, the response top level, or `_meta`.
      */
     extractNumTurns(response: unknown): number | undefined {

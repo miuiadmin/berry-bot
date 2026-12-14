@@ -141,6 +141,14 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
         true
     }
 
+    /** A refusal must never be persisted as a legacy request in flight. */
+    suspend fun postOutboxedMessage(sessionId: String, message: SendMessageRequest, beforeSend: suspend (OutboxTransition) -> Unit): Boolean {
+        beforeSend(OutboxTransition.Legacy)
+        return postMessage(sessionId, message)
+    }
+
+    suspend fun readOutboxReceipt(sessionId: String, commandId: String): app.berry.protocol.wire.SessionCommandReceipt? = null
+
     /** Shared root creation; only the initiating client navigates. */
     suspend fun clearConversation(sessionId: String): ResumeSessionResponse
 
@@ -296,6 +304,10 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
      * session, null clears back to the account default.
      */
     suspend fun setServiceTier(sessionId: String, serviceTier: String?)
+
+    /** Optional UI hints. Implementations without an independently negotiated grant remain local. */
+    val agentDirectoryGrant: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
+    suspend fun getAgentProfile(sessionId: String, flavor: String): app.berry.protocol.wire.AgentProfile? = null
 
     /** `GET /api/sessions/:id/codex-models` (RPC-wrapped: check `success`). */
     suspend fun getSessionCodexModels(sessionId: String): CodexModelsResponse
@@ -474,3 +486,6 @@ interface SessionConfigModesApi {
         throw UnsupportedOperationException("setCopilotAgentMode not wired")
     }
 }
+
+/** Distinct durable checkpoints, including both ways a command can leave the command path. */
+enum class OutboxTransition { Legacy, Command, LegacyFallback, NotDispatched }

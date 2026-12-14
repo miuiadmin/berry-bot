@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import { Store } from '../../store'
 import { SyncEngine, type Machine } from '../../sync/syncEngine'
 import { RpcRegistry } from '../../socket/rpcRegistry'
@@ -209,7 +209,7 @@ describe('Codex Desktop import routes', () => {
 
             expect(result.success).toBe(false)
             if (result.success) throw new Error('Expected active-session transcript import to fail')
-            expect(result.error).toContain('matching HAPI session is active')
+            expect(result.error).toContain('matching Berry Bot session is active')
             expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(1)
             expect(store.messages.getAllMessages(liveSession.id)).toHaveLength(1)
         } finally {
@@ -783,7 +783,7 @@ describe('Codex Desktop import routes', () => {
     })
 
     it('allows Codex transcript endpoints in the default namespace', async () => {
-        const codexHome = mkdtempSync(join(tmpdir(), 'hapi-codex-home-route-test-'))
+        const codexHome = mkdtempSync(join(tmpdir(), 'berry-codex-home-route-test-'))
         process.env.CODEX_HOME = codexHome
 
         try {

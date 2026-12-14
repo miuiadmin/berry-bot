@@ -1,6 +1,8 @@
 # Berry Bot
 
-> 跨端 AI 编程代理工作台与移动伴侣 —— 统一管理 **Hub · Runner/CLI · Web · Berry Bot Android · iOS**。
+> 一个工作空间，多个 AI Agent。换设备接着聊，任务仍在原来的电脑上执行。
+
+**产品纲领**：[架构宪法](docs/ARCHITECTURE_CONSTITUTION.md)要求对话独立于窗口，消息可核验，断线和升级后可恢复。[规划中的桌面工作台](docs/ARCHITECTURE_RFC_003.md)将聚合本机多个 AI Agent，与手机、Web 接续同一会话。桌面应用尚未发布。
 
 [![Release](https://img.shields.io/github/v/release/miuiadmin/berry-bot?display_name=tag)](https://github.com/miuiadmin/berry-bot/releases/latest)
 [![API Version](https://img.shields.io/badge/API-v1-2ea44f)](docs/VERSIONING.md)
@@ -92,7 +94,7 @@ cd android
 
 ## 开发文档与 Agent 协作规范
 
-本仓库已建立完整的开发者与 AI Coding Agent 协作文档体系：
+**[《Berry Bot 架构宪法》](docs/ARCHITECTURE_CONSTITUTION.md)**：弱网下可以慢，但消息要能找回，结果要能核验，重连后要自动补齐。所有客户端遵守同一套可靠性标准。
 
 - [**AGENTS.md**](AGENTS.md) — AI Agent 与贡献者协作总纲、仓库不变量与验证门禁
 - [**docs/DEVELOPMENT.md**](docs/DEVELOPMENT.md) — 开发者总手册（模块架构、测试命令、打包与原子部署 SOP）

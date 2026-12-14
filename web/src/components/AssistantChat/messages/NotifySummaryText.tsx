@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import type { TextMessagePartComponent, TextMessagePartProps } from '@assistant-ui/react'
 import type { ReactNode } from 'react'
-import { splitNotifySummary, stripNotifySummaryFooter, type NotifySummary } from '@hapi/protocol/messages'
+import { splitNotifySummary, stripNotifySummaryFooter, type NotifySummary } from '@berry/protocol/messages'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { MarkdownText } from '@/components/assistant-ui/markdown-text'
 import { CheckIcon } from '@/components/icons'
@@ -113,11 +113,11 @@ function withSearchSourceMarker(source: SearchSourceMarker, content: ReactNode):
     if (!source.id || content === null || content === undefined) return content
     return (
         <div
-            data-hapi-source-message-id={source.id}
+            data-berry-source-message-id={source.id}
             // Every id this part was built from, so a hit on a later row (for
             // example the terminal snapshot of a stream that kept both rows)
             // anchors to this part instead of the group-wide marker.
-            data-hapi-source-part-message-ids={
+            data-berry-source-part-message-ids={
                 source.ids && source.ids.length > 0 ? source.ids.join(' ') : undefined
             }
         >

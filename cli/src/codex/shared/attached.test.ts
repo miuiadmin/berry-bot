@@ -13,7 +13,7 @@ describe('explicit external attachment preflight', () => {
         await expect(validateAttachedEndpoint(endpoint)).rejects.toThrow('Attach requires');
     });
     it.skipIf(process.platform === 'win32')('accepts a private same-user socket and official-style symlink, refuses unsafe modes and files', async () => {
-        const home = await mkdtemp(join(tmpdir(), 'hapi-attach-preflight-'));
+        const home = await mkdtemp(join(tmpdir(), 'berry-bot-attach-preflight-'));
         cleanup.push(() => rm(home, { recursive: true, force: true }));
         await chmod(home, 0o700);
         const path = join(home, 'engine.sock'); const server = createServer();

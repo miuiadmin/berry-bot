@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { toSessionSummary, type BotSummary, type Session } from '@hapi/protocol'
+import { toSessionSummary, type BotSummary, type Session } from '@berry/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider } from '@/lib/toast-context'
@@ -80,7 +80,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: '',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',
@@ -207,7 +207,7 @@ describe('SessionList: the way to make a bot', () => {
     it('opens the create dialog from the toolbar also while the bots block has stepped aside under a filter', async () => {
         const api = supportingApi([bot()])
         // A machine filter narrows the list, and the bots block goes with it.
-        window.localStorage.setItem('hapi-session-list-machine-filter', 'm1')
+        window.localStorage.setItem('berry-session-list-machine-filter', 'm1')
         renderWithHeader(api as unknown as ApiClient, {
             machines: [machine(), machine('m2')],
             sessions: [session('home-1', 'm1'), session('other', 'm2')]

@@ -7,12 +7,12 @@ import type {
     ModelCatalogModel,
     ModelCatalogSourceView,
     ModelCatalogStatusResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { ApiError } from '@/api/client'
 import { formatCallTime } from '@/components/settings/ModelCatalogCalls'
 import { MODEL_CALLS_POLL_MS } from '@/hooks/queries/useModelCatalog'
 import { I18nProvider } from '@/lib/i18n-context'
-import { MODEL_CALL_REASON_CODES } from '@hapi/protocol/modelCatalog'
+import { MODEL_CALL_REASON_CODES } from '@berry/protocol/modelCatalog'
 import { en } from '@/lib/locales'
 import { queryKeys } from '@/lib/query-keys'
 import SettingsModelsPage from './models'

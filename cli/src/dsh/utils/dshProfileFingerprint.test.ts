@@ -9,12 +9,12 @@ describe('resolveDshProfileDir', () => {
         expect(resolveDshProfileDir({}, '/home/tester')).toBe('/home/tester/.dsh/profiles/acp')
     })
 
-    it('prefers an explicit HAPI_DSH_PROFILE_DIR', () => {
-        expect(resolveDshProfileDir({ HAPI_DSH_PROFILE_DIR: ' /custom/profile ' }, '/home/tester')).toBe('/custom/profile')
+    it('prefers an explicit BERRY_DSH_PROFILE_DIR', () => {
+        expect(resolveDshProfileDir({ BERRY_DSH_PROFILE_DIR: ' /custom/profile ' }, '/home/tester')).toBe('/custom/profile')
     })
 
     it('uses DSH_HOME and the actual CLI profile rather than the inherited DSH_PROFILE', () => {
-        expect(resolveDshProfileDir({ DSH_HOME: '~/isolated', DSH_PROFILE: 'wrong', HAPI_DSH_ACP_ARGS_JSON: '["--profile=canary"]' }, '/home/tester'))
+        expect(resolveDshProfileDir({ DSH_HOME: '~/isolated', DSH_PROFILE: 'wrong', BERRY_DSH_ACP_ARGS_JSON: '["--profile=canary"]' }, '/home/tester'))
             .toBe('/home/tester/isolated/profiles/canary')
     })
 
@@ -29,7 +29,7 @@ describe('DshProfileFingerprint', () => {
     let fixture = ''
     let homePatch = ''
     beforeEach(() => {
-        fixture = mkdtempSync(join(tmpdir(), 'hapi-dsh-fingerprint-'))
+        fixture = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-fingerprint-'))
         dir = join(fixture, 'profile')
         mkdirSync(dir)
         const home = join(fixture, 'home')
@@ -102,7 +102,7 @@ describe('DshProfileFingerprint', () => {
         const extra = join(dir, 'my.patch.yml')
         const profile = join(dir, 'profiles', 'canary')
         const read = () => readDshLaunchFingerprint({
-            DSH_HOME: dir, PATH: '', HAPI_DSH_ACP_ARGS_JSON: JSON.stringify(['--profile=canary', '--patch', extra]),
+            DSH_HOME: dir, PATH: '', BERRY_DSH_ACP_ARGS_JSON: JSON.stringify(['--profile=canary', '--patch', extra]),
         }, { cwd: fixture })
         mkdirSync(profile, { recursive: true })
         const before = await read()
@@ -124,7 +124,7 @@ describe('DshProfileFingerprint', () => {
         const home = join(fixture, 'home')
         const inactiveProfile = join(home, 'profiles', 'acp')
         mkdirSync(inactiveProfile, { recursive: true })
-        const env = { PATH: '', DSH_HOME: home, HAPI_DSH_PROFILE_DIR: dir }
+        const env = { PATH: '', DSH_HOME: home, BERRY_DSH_PROFILE_DIR: dir }
         const read = () => readDshLaunchFingerprint(env, { cwd: fixture })
         const before = await read()
         expect(before).not.toBeNull()
@@ -146,12 +146,12 @@ describe('DshProfileFingerprint', () => {
         mkdirSync(cwd)
         const env = {
             PATH: '', DSH_HOME: '../home',
-            HAPI_DSH_ACP_ARGS_JSON: JSON.stringify(['--profile', 'acp', '--patch=extra.yml', '--config', 'config.yml']),
+            BERRY_DSH_ACP_ARGS_JSON: JSON.stringify(['--profile', 'acp', '--patch=extra.yml', '--config', 'config.yml']),
         }
         const read = () => readDshLaunchFingerprint(env, { cwd })
         const initial = await read()
         expect(initial).not.toBeNull()
-        // The child's workspace and home can both differ from HAPI's cwd.
+        // The child's workspace and home can both differ from Berry Bot's cwd.
         writeFileSync(join(fixture, '.env'), 'TEST_CONFIG=not-a-launch-input\n')
         expect(await read()).toBe(initial)
         let before = initial
@@ -180,11 +180,11 @@ describe('DshProfileFingerprint', () => {
 
     it.skipIf(process.platform === 'win32')('resolves spawn commands and relative PATH entries against the spawn cwd', async () => {
         const home = join(fixture, 'home')
-        const wrapper = join(fixture, 'tool', 'hapi-dsh-fixture')
+        const wrapper = join(fixture, 'tool', 'berry-bot-dsh-fixture')
         mkdirSync(join(fixture, 'tool'))
         const inputs = [
-            { DSH_HOME: home, PATH: '', HAPI_DSH_ACP_COMMAND: './tool/hapi-dsh-fixture' },
-            { DSH_HOME: home, PATH: 'tool', HAPI_DSH_ACP_COMMAND: 'hapi-dsh-fixture' },
+            { DSH_HOME: home, PATH: '', BERRY_DSH_ACP_COMMAND: './tool/berry-bot-dsh-fixture' },
+            { DSH_HOME: home, PATH: 'tool', BERRY_DSH_ACP_COMMAND: 'berry-bot-dsh-fixture' },
         ]
         const readBoth = () => Promise.all(inputs.map(env => readDshLaunchFingerprint(env, { cwd: fixture })))
         const before = await readBoth()

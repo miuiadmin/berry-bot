@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { SCHEMA_VERSION, Store } from '.'
 
 it('upgrades timestamp-era history to a read baseline exactly once', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-read-migration-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-read-migration-'))
     try {
         const path = join(dir, 'hub.db')
         const before = new Store(path)
@@ -33,7 +33,7 @@ it('upgrades timestamp-era history to a read baseline exactly once', () => {
     } finally { Bun.gc(true); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
 })
 it('creates and backfills search tables when upgrading a base v32 database', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-search-v32-migration-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-search-v32-migration-'))
     try {
         const path = join(dir, 'hub.db')
         const before = new Store(path)
@@ -59,7 +59,7 @@ it('creates and backfills search tables when upgrading a base v32 database', () 
 })
 
 it('upgrades a genuine v26 schema without read-state or search table shortcuts', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-v26-current-migration-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-v26-current-migration-'))
     try {
         const path = join(dir, 'hub.db')
         const before = new Store(path)

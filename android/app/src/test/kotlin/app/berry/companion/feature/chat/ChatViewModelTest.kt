@@ -267,7 +267,7 @@ internal fun chatHomeBot(
     id = id,
     name = name,
     machineId = "m1",
-    homeDir = "~/.hapi/bots/release-manager",
+    homeDir = "~/.berry-bot/bots/release-manager",
     agent = "claude",
     homeChatSessionId = homeChatSessionId,
     state = state,
@@ -654,7 +654,7 @@ class ChatViewModelTest {
             page("tail", false),
         )
         h.sessionStore.detailToLoad = detailSession().copy(
-            metadata = SessionMetadata(path = "/data/github/hapi", host = "box", flavor = "claude"),
+            metadata = SessionMetadata(path = "/data/github/berry", host = "box", flavor = "claude"),
             agentState = AgentState(requests = mapOf("req_bash" to AgentStateRequest(tool = "Bash"))),
             thinking = true,
         )
@@ -666,7 +666,7 @@ class ChatViewModelTest {
         // Web `registerVoiceHooksStore` + `getAgentLabel` + the `agentState.requests` the
         // permission tool resolves its decision against.
         assertEquals(SESSION_ID, context.session.id)
-        assertEquals("/data/github/hapi", context.session.projectPath)
+        assertEquals("/data/github/berry", context.session.projectPath)
         assertEquals("Claude", context.session.agentLabel)
         assertNull(context.session.title, "no name and no summary: the header prints no title line")
         assertEquals(listOf("m1", "m2"), context.messages.map { it.id })
@@ -729,7 +729,7 @@ class ChatViewModelTest {
         val gates = MutableStateFlow(SessionHeaderMetadata(project = false))
         val h = Harness(this, ScriptedTransport(listOf("ok")), headerMetadata = gates)
         h.sessionStore.detailToLoad = detailSession().copy(
-            metadata = SessionMetadata(path = "/data/github/hapi", host = "box", flavor = "claude", machineId = "machine-1"),
+            metadata = SessionMetadata(path = "/data/github/berry", host = "box", flavor = "claude", machineId = "machine-1"),
         )
         // The hub lists online runners only, so the row is gone — the cache is
         // what still names it (web `useMachineLabels`), not an id prefix.
@@ -768,12 +768,12 @@ class ChatViewModelTest {
         val h = Harness(this, ScriptedTransport(listOf("ok")), headerMetadata = gates)
         h.sessionStore.detailToLoad = detailSession().copy(
             metadata = SessionMetadata(
-                path = "/data/github/hapi",
+                path = "/data/github/berry",
                 host = "box",
                 flavor = "claude",
                 machineId = "machine-1",
                 worktree = WorktreeMetadata(
-                    basePath = "/data/github/hapi",
+                    basePath = "/data/github/berry",
                     branch = "fix/insets",
                     name = "231",
                 ),
@@ -801,7 +801,7 @@ class ChatViewModelTest {
         val initial = h.viewModel.uiState.first { it.header.secondary != null }
         assertEquals("claude", initial.header.agentLabel)
         assertEquals(HeaderSecondary.Kind.PROJECT, initial.header.secondary?.kind)
-        assertEquals("github/hapi", initial.header.secondary?.value)
+        assertEquals("github/berry", initial.header.secondary?.value)
         assertTrue(initial.header.showLabels)
 
         // Project off: the machine comes next.
@@ -827,7 +827,7 @@ class ChatViewModelTest {
     @Test
     fun `Default workers cannot mutate paging state outside the UI dispatcher`() = runTest {
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val ui = Executors.newSingleThreadExecutor { Thread(it, "hapi-history-ui") }.asCoroutineDispatcher()
+        val ui = Executors.newSingleThreadExecutor { Thread(it, "berry-history-ui") }.asCoroutineDispatcher()
         try {
             // Real worker threads and a separate serial UI executor, not a
             // shared single-threaded TestDispatcher hiding producer/UI races.
@@ -1150,8 +1150,8 @@ class ChatViewModelTest {
     @Test
     fun `fixture transcripts render to visible blocks`() = runTest {
         val fixturesDir = File(
-            System.getProperty("hapi.fixtures.dir")
-                ?: error("hapi.fixtures.dir not set (app/build.gradle.kts testOptions)"),
+            System.getProperty("berry.fixtures.dir")
+                ?: error("berry.fixtures.dir not set (app/build.gradle.kts testOptions)"),
         )
         val fixtures = listOf(
             "claude-tool-use-result-pair.json" to { blocks: List<app.berry.protocol.chat.VisibleChatBlock> ->
@@ -1210,8 +1210,8 @@ class ChatViewModelTest {
     @Test
     fun `concise view keeps a round's message and reply, and turns off again`() = runTest {
         val fixturesDir = File(
-            System.getProperty("hapi.fixtures.dir")
-                ?: error("hapi.fixtures.dir not set (app/build.gradle.kts testOptions)"),
+            System.getProperty("berry.fixtures.dir")
+                ?: error("berry.fixtures.dir not set (app/build.gradle.kts testOptions)"),
         )
         val document = BerryJson.parseToJsonElement(File(fixturesDir, "chat/claude-tool-use-result-pair.json").readText()).jsonObject
         val rawMessages = document.getValue("input").jsonObject.getValue("messages") as JsonArray
@@ -1252,8 +1252,8 @@ class ChatViewModelTest {
     @Test
     fun `the goal-mode banner comes and goes as the session's goal changes under the open conversation`() = runTest {
         val fixturesDir = File(
-            System.getProperty("hapi.fixtures.dir")
-                ?: error("hapi.fixtures.dir not set (app/build.gradle.kts testOptions)"),
+            System.getProperty("berry.fixtures.dir")
+                ?: error("berry.fixtures.dir not set (app/build.gradle.kts testOptions)"),
         )
         fun wire(name: String): List<DecryptedMessage> {
             val document = BerryJson.parseToJsonElement(File(fixturesDir, "chat/$name.json").readText()).jsonObject

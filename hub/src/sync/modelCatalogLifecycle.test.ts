@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import { setSettingsLockMaxAttemptsForTests } from '@hapi/protocol/settingsFileLock'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import { setSettingsLockMaxAttemptsForTests } from '@berry/protocol/settingsFileLock'
 import {
     MODEL_LAUNCH_LIMITS,
     ModelLaunchPlanSchema,
@@ -14,7 +14,7 @@ import {
     type ModelCatalogModel,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import type { ModelRelayService } from '../relay/modelRelay'
 import type { Machine } from './machineCache'
@@ -71,7 +71,7 @@ const refusal = (work: Promise<unknown>): Promise<{ name: string; code?: string;
     })
 
 async function setup(): Promise<Harness> {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-catalog-lifecycle-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-catalog-lifecycle-'))
     dirs.push(dir)
     __resetSettingsReadCacheForTests()
     const h: Harness = {

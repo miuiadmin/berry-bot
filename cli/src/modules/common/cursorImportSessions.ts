@@ -19,7 +19,7 @@ import {
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { PrepareCursorImportRpcResponse } from '@hapi/protocol/apiTypes'
+import type { PrepareCursorImportRpcResponse } from '@berry/protocol/apiTypes'
 import { AcpVerifyProbe, type AcpProbeOptions } from '@/cursor/acpVerifyProbe'
 
 const CURSOR_SESSION_ID_RE = /^[A-Za-z0-9_.-]+$/
@@ -59,7 +59,7 @@ export interface CursorImportableSessionSummary {
     sourceFormat: CursorImportSourceFormat
     modifiedAt: number
     sizeBytes: number
-    alreadyImportedHapiSessionId?: string | null
+    alreadyImportedBerrySessionId?: string | null
 }
 
 export interface CursorImportSessionsDeps {
@@ -225,7 +225,7 @@ function summarizeSession(args: {
         sourceFormat: args.sourceFormat,
         modifiedAt: args.mtimeMs,
         sizeBytes: args.sizeBytes,
-        alreadyImportedHapiSessionId: null
+        alreadyImportedBerrySessionId: null
     }
 }
 
@@ -346,7 +346,7 @@ async function verifyCursorStore(args: {
 }): Promise<{ kind: 'ok' } | { kind: 'init_failed'; message: string } | { kind: 'load_failed'; message: string } | { kind: 'timeout'; message: string } | { kind: 'spawn_failed'; message: string }> {
     const tmpDir = args.deps.tmpDir ?? (() => tmpdir())
     const verifyTimeoutMs = args.deps.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS
-    const tmpRoot = mkdtempSync(join(tmpDir(), `hapi-cursor-import-verify-${args.uuid.slice(0, 8)}-`))
+    const tmpRoot = mkdtempSync(join(tmpDir(), `berry-bot-cursor-import-verify-${args.uuid.slice(0, 8)}-`))
     const fakeAcpSessionDir = join(tmpRoot, '.cursor', 'acp-sessions', args.uuid)
     try {
         mkdirSync(fakeAcpSessionDir, { recursive: true })
@@ -367,7 +367,7 @@ async function verifyCursorStore(args: {
         const env: NodeJS.ProcessEnv = {
             ...process.env,
             HOME: tmpRoot,
-            HAPI_HOME: tmpRoot,
+            BERRY_HOME: tmpRoot,
             NO_COLOR: '1'
         }
         if (process.platform === 'win32') {
@@ -385,7 +385,7 @@ async function verifyCursorStore(args: {
         const probeFactory = args.deps.createProbe ?? ((probeEnv: NodeJS.ProcessEnv, agentLookupHome: string): AcpVerifyProbe => {
             const opts: AcpProbeOptions = {
                 env: probeEnv,
-                hapiHome: tmpRoot,
+                berryHome: tmpRoot,
                 agentLookupHome,
                 timeoutMs: DEFAULT_INIT_TIMEOUT_MS
             }
@@ -512,7 +512,7 @@ export async function prepareCursorImportOnDisk(options: {
 }): Promise<PrepareCursorImportRpcResponse> {
     const deps = options.deps ?? {}
     const now = deps.now ?? (() => Date.now())
-    const hostNameFn = deps.hostName ?? (() => process.env.HAPI_HOSTNAME?.trim() || hostname())
+    const hostNameFn = deps.hostName ?? (() => process.env.BERRY_HOSTNAME?.trim() || hostname())
     const log = deps.logger ?? noopLogger()
     const start = now()
 
@@ -568,7 +568,7 @@ export async function prepareCursorImportOnDisk(options: {
     if (!resolvedWorkspacePath?.trim()) {
         return failure(
             'ambiguous_legacy_store',
-            `Cursor import (${sourceFormat}) requires workspacePath so the imported HAPI session can be resumed`
+            `Cursor import (${sourceFormat}) requires workspacePath so the imported Berry Bot session can be resumed`
         )
     }
 

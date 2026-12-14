@@ -65,7 +65,7 @@ describe('prepareCached', () => {
     })
 
     it('allows a file-backed Store to remove its database directory after close', () => {
-        const directory = mkdtempSync(join(tmpdir(), 'hapi-statement-cache-close-'))
+        const directory = mkdtempSync(join(tmpdir(), 'berry-statement-cache-close-'))
         const dbPath = join(directory, 'test.db')
         let store: Store | undefined
         try {

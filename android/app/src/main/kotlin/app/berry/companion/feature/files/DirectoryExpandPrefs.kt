@@ -30,7 +30,7 @@ internal val Context.filesDirExpandDataStore: DataStore<Preferences> by preferen
 
 /**
  * Browse-tree expanded-directory set — the Android twin of web sessionStorage
- * `hapi-dir-expanded-{sessionId}` (web `DirectoryTree.tsx`: a JSON string
+ * `berry-dir-expanded-{sessionId}` (web `DirectoryTree.tsx`: a JSON string
  * array of session-root-relative paths, default root-only, written on every
  * expand/collapse). Web keys by session only because a browser tab talks to
  * one hub; Android pairs several hubs, so entries are scoped `hub:session`

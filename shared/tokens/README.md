@@ -6,7 +6,7 @@ and nothing in it is edited by hand.
 
 | File | Content | Web source of truth |
 |------|---------|---------------------|
-| `hapi-tokens.json` | the built-in light / dark / OLED themes, what each color theme overrides, and the picker's swatches | `web/src/index.css`, `web/src/hooks/useColorTheme.ts` |
+| `berry-tokens.json` | the built-in light / dark / OLED themes, what each color theme overrides, and the picker's swatches | `web/src/index.css`, `web/src/hooks/useColorTheme.ts` |
 
 A token is named after the web client's CSS custom property without its
 `--app-` prefix (`--app-chat-user-bg` is `chat-user-bg`). A value is what a
@@ -18,7 +18,7 @@ The file follows the W3C Design Tokens Community Group notation (`$value`,
 ## Regenerate
 
 ```sh
-bun run gen:tokens            # from the repo root: rewrites this file and HapiTokens.kt
+bun run gen:tokens            # from the repo root: rewrites this file and BerryTokens.kt
 bun run gen:tokens --check    # exits 1 if either is stale
 ```
 
@@ -31,15 +31,15 @@ port of it.
 
 - **Web**: `web/src/hooks/designTokens.test.ts` compares both generated files
   with a fresh generation on every `bun run test:web`.
-- **Android**: `android/.../ui/theme/HapiTokens.kt` is generated from the same
-  model, and `HapiTokensParityTest` checks the colors the app paints with —
+- **Android**: `android/.../ui/theme/BerryTokens.kt` is generated from the same
+  model, and `BerryTokensParityTest` checks the colors the app paints with —
   the built-in themes, every color theme, the picker swatches — against this
   file.
 
 ## Consumers
 
-- **Android** (`android/`): `HapiTokens.kt` holds the built-in themes as
-  `HapiTokenSet`; read them in a composable through `MaterialTheme.hapiTokens`.
+- **Android** (`android/`): `BerryTokens.kt` holds the built-in themes as
+  `BerryTokenSet`; read them in a composable through `MaterialTheme.berryTokens`.
 - **iOS / HarmonyOS**: not yet. They can read this file the way
-  `HapiTokensParityTest` does (resolve the repo checkout from the test file
+  `BerryTokensParityTest` does (resolve the repo checkout from the test file
   and parse the JSON).

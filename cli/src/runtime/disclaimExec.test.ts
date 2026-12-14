@@ -11,7 +11,7 @@ import {
     type SpawnExecNative
 } from './disclaimExec'
 
-const EXE = '/Users/me/.local/bin/hapi-local'
+const EXE = '/Users/me/.local/bin/berry-bot-local'
 
 type FakeNative = SpawnExecNative & { exec: ReturnType<typeof vi.fn>; setenv: ReturnType<typeof vi.fn> }
 
@@ -55,7 +55,7 @@ describe('shouldDisclaimResponsibility', () => {
 
 describe('reexecArgv', () => {
     it('drops the virtual bunfs entry of a compiled binary', () => {
-        expect(reexecArgv(['bun', '/$bunfs/root/hapi', 'runner', 'start-sync'], EXE)).toEqual([EXE, 'runner', 'start-sync'])
+        expect(reexecArgv(['bun', '/$bunfs/root/berry-bot', 'runner', 'start-sync'], EXE)).toEqual([EXE, 'runner', 'start-sync'])
     })
 
     it('keeps the real entry script in dev mode', () => {
@@ -73,6 +73,7 @@ describe('runDisclaimExec', () => {
 
         expect(() => runDisclaimExec(EXE, argv, () => native, log)).toThrow('replaced')
         expect(native.unsetenv).toHaveBeenCalledWith(DISCLAIM_RESPONSIBILITY_ENV)
+        expect(native.unsetenv).toHaveBeenCalledWith('HAPI_DISCLAIM_RESPONSIBILITY')
         expect(native.exec).toHaveBeenCalledWith(EXE, argv, true)
         expect(log).not.toHaveBeenCalled()
     })
@@ -142,7 +143,7 @@ describe('isRequestForThisProcess', () => {
 })
 
 describe('handleDisclaimExecEntry', () => {
-    const argv = ['bun', '/$bunfs/root/hapi', 'runner', 'start-sync']
+    const argv = ['bun', '/$bunfs/root/berry-bot', 'runner', 'start-sync']
     const PARENT = 4242
 
     it('does nothing without a request', async () => {
@@ -181,11 +182,11 @@ describe('handleDisclaimExecEntry', () => {
         const env: NodeJS.ProcessEnv = { [DISCLAIM_RESPONSIBILITY_ENV]: String(PARENT) }
 
         await handleDisclaimExecEntry({
-            env, argv, argv0: '/usr/local/bin/hapi', execPath: EXE, platform: 'darwin', ppid: PARENT,
+            env, argv, argv0: '/usr/local/bin/berry-bot', execPath: EXE, platform: 'darwin', ppid: PARENT,
             loadNative: async () => () => native, writeStderr: vi.fn()
         })
 
-        expect(native.exec.mock.calls[0]).toEqual([EXE, ['/usr/local/bin/hapi', 'runner', 'start-sync'], true])
+        expect(native.exec.mock.calls[0]).toEqual([EXE, ['/usr/local/bin/berry-bot', 'runner', 'start-sync'], true])
         expect(env[DISCLAIM_RESPONSIBILITY_ENV]).toBeUndefined()
     })
 

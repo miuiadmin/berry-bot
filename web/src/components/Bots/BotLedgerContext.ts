@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { BotSummary, UpdateBotItemRequest } from '@hapi/protocol'
+import type { BotSummary, UpdateBotItemRequest } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import type { useBotMutations } from '@/hooks/queries/useBots'
 

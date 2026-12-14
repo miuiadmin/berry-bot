@@ -58,7 +58,7 @@ internal class AppBadgeNotifier(context: Context) {
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val notification = NotificationCompat.Builder(localized, NotificationChannels.APP_BADGE_CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_hapi)
+                .setSmallIcon(R.drawable.ic_stat_berry)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setNumber(count)

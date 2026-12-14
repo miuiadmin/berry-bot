@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /** Visual weight of a [ChatActionButton]. */
@@ -49,7 +49,7 @@ fun ChatActionButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val haptics = rememberHapiHaptics()
+    val haptics = rememberBerryHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale = animateFloatAsState(

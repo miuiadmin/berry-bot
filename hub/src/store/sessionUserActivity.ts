@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import { isObject, unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol'
+import { isObject, unwrapRoleWrappedRecordEnvelope } from '@berry/protocol'
 import { decodeMessageContent } from './contentCodec'
 import { prepareCached } from './statementCache'
 

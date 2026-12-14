@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type { Session } from '../sync/syncEngine'
 import { VisibilityTracker } from '../visibility/visibilityTracker'
 import { ServerChanChannel } from './channel'
@@ -37,7 +37,7 @@ describe('ServerChanChannel', () => {
         globalThis.fetch = fetchMock as unknown as typeof fetch
 
         try {
-            const channel = new ServerChanChannel('SCT_TEST', 'https://hapi.example.com')
+            const channel = new ServerChanChannel('SCT_TEST', 'https://berry.example.com')
             await channel.sendSessionCompletion(createSession({
                 id: 'session-complete',
                 metadata: {
@@ -52,7 +52,7 @@ describe('ServerChanChannel', () => {
             const url = call?.[0]
             const init = call?.[1] as RequestInit | undefined
             expect(String(url)).toContain('https://sctapi.ftqq.com/SCT_TEST.send')
-            expect((init?.body as URLSearchParams).get('title')).toBe('HAPI Session completed')
+            expect((init?.body as URLSearchParams).get('title')).toBe('Berry Bot Session completed')
         } finally {
             globalThis.fetch = originalFetch
         }
@@ -68,7 +68,7 @@ describe('ServerChanChannel', () => {
             visibilityTracker.registerConnection('visible-1', 'default', 'visible')
             const channel = new ServerChanChannel(
                 'SCT_TEST',
-                'https://hapi.example.com',
+                'https://berry.example.com',
                 visibilityTracker,
                 true
             )
@@ -92,7 +92,7 @@ describe('ServerChanChannel', () => {
             // Background-only, with the page open: a session's news would be held back; the hub's own is not.
             const visibilityTracker = new VisibilityTracker()
             visibilityTracker.registerConnection('visible-1', 'default', 'visible')
-            const channel = new ServerChanChannel('SCT_TEST', 'https://hapi.example.com', visibilityTracker, true)
+            const channel = new ServerChanChannel('SCT_TEST', 'https://berry.example.com', visibilityTracker, true)
             const message = 'machine Work laptop (m-work) has been online for 6 minutes without its relay socket connected'
             await channel.sendHubAlert(message)
 
@@ -100,7 +100,7 @@ describe('ServerChanChannel', () => {
             const call = fetchMock.mock.calls[0] as unknown[] | undefined
             expect(String(call?.[0])).toContain('https://sctapi.ftqq.com/SCT_TEST.send')
             const body = (call?.[1] as RequestInit | undefined)?.body as URLSearchParams
-            expect(body.get('title')).toBe('HAPI hub')
+            expect(body.get('title')).toBe('Berry Bot hub')
             expect(body.get('desp')).toBe(message)
         } finally {
             globalThis.fetch = originalFetch
@@ -117,7 +117,7 @@ describe('ServerChanChannel', () => {
             visibilityTracker.registerConnection('visible-1', 'default', 'visible')
             const channel = new ServerChanChannel(
                 'SCT_TEST',
-                'https://hapi.example.com',
+                'https://berry.example.com',
                 visibilityTracker,
                 false
             )
@@ -140,7 +140,7 @@ describe('ServerChanChannel', () => {
             visibilityTracker.registerConnection('hidden-1', 'default', 'hidden')
             const channel = new ServerChanChannel(
                 'SCT_TEST',
-                'https://hapi.example.com',
+                'https://berry.example.com',
                 visibilityTracker,
                 true
             )
@@ -163,7 +163,7 @@ describe('ServerChanChannel', () => {
             visibilityTracker.registerConnection('visible-1', 'other-namespace', 'visible')
             const channel = new ServerChanChannel(
                 'SCT_TEST',
-                'https://hapi.example.com',
+                'https://berry.example.com',
                 visibilityTracker,
                 true
             )

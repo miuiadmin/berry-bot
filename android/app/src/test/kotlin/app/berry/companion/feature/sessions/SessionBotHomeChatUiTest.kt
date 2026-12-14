@@ -33,7 +33,7 @@ import app.berry.companion.feature.chat.summary
 import app.berry.companion.testing.JvmClock
 import app.berry.companion.ui.components.BerryToastHostState
 import app.berry.companion.ui.components.BerryToastTimer
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.data.api.ApiError
 import app.berry.data.sse.SseEngine
@@ -214,7 +214,7 @@ class SessionBotHomeChatUiTest {
         openListMenu()
         button(R.string.sessions_action_archive).performClick()
         compose.waitUntil(5_000) { toasts.toasts.isNotEmpty() }
-        compose.onNodeWithTag("hapi-dialog").assertDoesNotExist()
+        compose.onNodeWithTag("berry-dialog").assertDoesNotExist()
         assertEquals(listOf("archive:$SESSION_ID"), calls.toList())
         assertEquals(context.getString(R.string.sessions_archived_title), toasts.toasts.single().words.title)
     }
@@ -332,7 +332,7 @@ class SessionBotHomeChatUiTest {
         chatModel = model
         val graph = if (chat) appGraph.value else null
         compose.setContent {
-            CompositionLocalProvider(LocalHapiToasts provides toasts, LocalSessionActionFailures provides failures) {
+            CompositionLocalProvider(LocalBerryToasts provides toasts, LocalSessionActionFailures provides failures) {
                 BerryTheme(darkTheme = false, dynamicColor = false) {
                     Surface(Modifier.fillMaxSize()) {
                         if (model != null && graph != null) {
@@ -384,7 +384,7 @@ class SessionBotHomeChatUiTest {
 
     private fun waitForDialogToClose() {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("hapi-dialog").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
+            compose.onAllNodesWithTag("berry-dialog").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
         }
     }
 

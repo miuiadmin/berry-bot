@@ -14,13 +14,13 @@ import { runtimePath } from '@/projectPath'
 import { getInvokedCwd } from '@/utils/invokedCwd'
 import { getProcessStartMarker } from '@/utils/process'
 import { readWorktreeEnv } from '@/utils/worktreeEnv'
-import { CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import { hasStableProcessIdentity } from '@/utils/codeIdentity'
 import { resolveDshHistoricalToolchain } from '@/dsh/utils/dshHistoricalForkSupport'
-import { exportHapiBotEnv, exportHapiSessionEnv } from '@/agent/hapiSessionEnv'
+import { exportBerryBotEnv, exportBerrySessionEnv } from '@/agent/berrySessionEnv'
 import packageJson from '../../package.json'
 
-export { HAPI_SESSION_ID_ENV, HAPI_BOT_ID_ENV, exportHapiSessionEnv, exportHapiBotEnv, exportHapiHubAuthEnv } from '@/agent/hapiSessionEnv'
+export { BERRY_SESSION_ID_ENV, BERRY_BOT_ID_ENV, exportBerrySessionEnv, exportBerryBotEnv, exportBerryHubAuthEnv } from '@/agent/berrySessionEnv'
 
 export type SessionStartedBy = 'runner' | 'terminal'
 
@@ -89,7 +89,7 @@ export function buildMachineMetadata(options?: {
     const installedCliMtimeMs = getInstalledCliMtimeMs()
     const startedCliMtimeMs = options?.startedCliMtimeMs ?? installedCliMtimeMs
     const base: MachineMetadata = {
-        host: process.env.HAPI_HOSTNAME || os.hostname(),
+        host: process.env.BERRY_HOSTNAME || os.hostname(),
         platform: os.platform(),
         happyCliVersion: packageJson.version,
         homeDir: os.homedir(),
@@ -109,7 +109,7 @@ export function buildMachineMetadata(options?: {
         ...(typeof startedCliMtimeMs === 'number' ? { startedCliMtimeMs } : {}),
         ...(typeof installedCliMtimeMs === 'number' ? { installedCliMtimeMs } : {}),
         // Always boolean so hub merge can clear a prior true on unsupervised restart.
-        supervisedRestart: process.env.HAPI_RUNNER_SUPERVISED === '1',
+        supervisedRestart: process.env.BERRY_RUNNER_SUPERVISED === '1',
     }
 }
 
@@ -133,7 +133,7 @@ export function buildSessionMetadata(options: {
 
     return {
         path: options.workingDirectory,
-        host: process.env.HAPI_HOSTNAME || os.hostname(),
+        host: process.env.BERRY_HOSTNAME || os.hostname(),
         version: packageJson.version,
         os: os.platform(),
         machineId: options.machineId,
@@ -319,8 +319,8 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
     const session = api.sessionSyncClient(sessionInfo)
 
     if (options.exportSessionEnv !== false) {
-        exportHapiSessionEnv(sessionInfo.id)
-        exportHapiBotEnv(sessionInfo.botId ? { id: sessionInfo.botId, name: sessionInfo.metadata?.name } : null)
+        exportBerrySessionEnv(sessionInfo.id)
+        exportBerryBotEnv(sessionInfo.botId ? { id: sessionInfo.botId, name: sessionInfo.metadata?.name } : null)
     }
 
     if (options.reportStarted !== false) await reportSessionStarted(sessionInfo.id, metadata)
@@ -404,11 +404,11 @@ export async function bootstrapLazySession(options: SessionBootstrapOptions): Pr
         },
         onMaterialized: (materialized, snapshot) => {
             // Export only after the hub row exists. Exporting the provisional id at
-            // bootstrap lets agents inherit HAPI_SESSION_ID before GET /api/sessions/:id
+            // bootstrap lets agents inherit BERRY_SESSION_ID before GET /api/sessions/:id
             // can resolve (and before hapiMcpUrl is persisted) — #1119 / PR #1121 Major.
             if (options.exportSessionEnv !== false) {
-                exportHapiSessionEnv(materialized.id)
-                exportHapiBotEnv((materialized as SessionBootstrapInfo).botId
+                exportBerrySessionEnv(materialized.id)
+                exportBerryBotEnv((materialized as SessionBootstrapInfo).botId
                     ? { id: (materialized as SessionBootstrapInfo).botId!, name: materialized.metadata?.name }
                     : null)
             }
@@ -449,16 +449,16 @@ export async function bootstrapExistingSession(options: {
     const sessionInfo = await api.getSession(options.sessionId)
     if (sessionInfo.metadata?.codexRuntime?.kind === 'attached') {
         if (options.metadataOverrides?.codexRuntime?.kind !== 'attached') {
-            throw new Error('Externally attached Codex sessions require hapi attach, not an owned cold resume')
+            throw new Error('Externally attached Codex sessions require berry-bot attach, not an owned cold resume')
         }
         if (sessionInfo.metadata.conversationHistoryDiverged) {
-            throw new Error('Native history changed; use hapi attach --new-view to create a fresh projection')
+            throw new Error('Native history changed; use berry-bot attach --new-view to create a fresh projection')
         }
     }
     // Shared Codex cold-resume calls bootstrap while holding native ownership.
     // The source reservation outlives the native fork through child startup.
     if (options.flavor === 'codex' && sessionInfo.metadata?.codexArchivedFork) {
-        throw new Error(`HAPI session ${options.sessionId} has a pending archived fork; retry that fork before resuming the source`)
+        throw new Error(`Berry Bot session ${options.sessionId} has a pending archived fork; retry that fork before resuming the source`)
     }
     // #1911 M1 belt: match hub merge-preserve scope — only hub-authored archive.
     // CLI self-archive (archivedBy=cli) must still reopen; hub clears before spawn
@@ -468,7 +468,7 @@ export async function bootstrapExistingSession(options: {
         && sessionInfo.metadata?.archivedBy === 'hub'
     ) {
         throw new Error(
-            `HAPI session ${options.sessionId} is hub-archived; refuse --existing-session-id reopen `
+            `Berry Bot session ${options.sessionId} is hub-archived; refuse --existing-session-id reopen `
             + '(use hub reopen to clear archive metadata first)'
         )
     }
@@ -500,8 +500,8 @@ export async function bootstrapExistingSession(options: {
     }
 
     if (options.exportSessionEnv !== false) {
-        exportHapiSessionEnv(sessionInfo.id)
-        exportHapiBotEnv(sessionInfo.botId ? { id: sessionInfo.botId, name: sessionInfo.metadata?.name } : null)
+        exportBerrySessionEnv(sessionInfo.id)
+        exportBerryBotEnv(sessionInfo.botId ? { id: sessionInfo.botId, name: sessionInfo.metadata?.name } : null)
     }
 
     if (options.reportStarted !== false) await reportSessionStarted(sessionInfo.id, metadata)

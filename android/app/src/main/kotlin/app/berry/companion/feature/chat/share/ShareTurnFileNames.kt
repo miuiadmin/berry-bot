@@ -7,7 +7,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Export file naming for shared turns: `HAPI-<sanitized title>-<local
+ * Export file naming for shared turns: `Berry Bot-<sanitized title>-<local
  * timestamp>.png`. Title sanitizing keeps the name a single safe path
  * segment on any platform.
  */
@@ -66,7 +66,7 @@ object ShareTurnFileNames {
 
     /**
      * Full export name with a local-time `yyyyMMddHHmmss` stamp, e.g.
-     * `HAPI-Release Notes-20260802103045.png`.
+     * `Berry Bot-Release Notes-20260802103045.png`.
      */
     fun shareImageFileName(
         title: String,

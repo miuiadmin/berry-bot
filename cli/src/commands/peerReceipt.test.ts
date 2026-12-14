@@ -7,7 +7,7 @@ import * as tokenInit from '@/ui/tokenInit'
 import { PingPeerError } from '@/modules/pingPeer/pingPeer'
 import { SpawnPeerError } from '@/modules/spawnPeer/spawnPeer'
 import { BotClientError } from '@/modules/bot/botClient'
-import { HAPI_BOT_ID_ENV, HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_BOT_ID_ENV, BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 import { assertReceiptFeasible, handlePingPeerCommand, parsePingPeerArgs, settleReceipt } from './pingPeer'
 import { handleSpawnPeerCommand, parseSpawnPeerArgs } from './spawnPeer'
 
@@ -17,7 +17,7 @@ const spawned = { sessionId: CHILD, name: 'Worker', localId: 'ping-peer-abc', fl
 
 describe('--receipt parsing', () => {
     afterEach(() => {
-        delete process.env[HAPI_BOT_ID_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
     })
 
     it('is absent unless given, in both flag forms, and validates its value', () => {
@@ -34,52 +34,52 @@ describe('--receipt parsing', () => {
     })
 
     it('parses --item and --bot for spawn-peer, and refuses --item without a bot', () => {
-        delete process.env[HAPI_BOT_ID_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
         const parsed = parseSpawnPeerArgs(['--dir', '/tmp', '--name', 'W', 'msg', '--item', '12', '--bot', 'bot-1'])
         expect(parsed.item).toBe(12)
         expect(parsed.bot).toBe('bot-1')
         expect(parseSpawnPeerArgs(['--dir', '/tmp', '--name', 'W', 'msg', '--item=item-abc', '--bot', 'bot-1']).item).toBe('item-abc')
         expect(() => parseSpawnPeerArgs(['--dir', '/tmp', '--name', 'W', 'msg', '--item', '12'])).toThrow(/needs a bot/)
-        process.env[HAPI_BOT_ID_ENV] = 'bot-env'
+        process.env[BERRY_BOT_ID_ENV] = 'bot-env'
         expect(parseSpawnPeerArgs(['--dir', '/tmp', '--name', 'W', 'msg', '--item', '12']).item).toBe(12)
         expect(() => parseSpawnPeerArgs(['--dir', '/tmp', '--name', 'W', 'msg', '--item'])).toThrow(/requires an item/)
     })
 })
 
 describe('assertReceiptFeasible', () => {
-    afterEach(() => { delete process.env[HAPI_SESSION_ID_ENV] })
+    afterEach(() => { delete process.env[BERRY_SESSION_ID_ENV] })
 
     it('refuses an explicit receipt outside a session and lets the default through', () => {
-        delete process.env[HAPI_SESSION_ID_ENV]
-        expect(() => assertReceiptFeasible('hub')).toThrow(/HAPI_SESSION_ID/)
+        delete process.env[BERRY_SESSION_ID_ENV]
+        expect(() => assertReceiptFeasible('hub')).toThrow(/BERRY_SESSION_ID/)
         expect(() => assertReceiptFeasible(undefined)).not.toThrow()
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
         expect(() => assertReceiptFeasible('caller')).not.toThrow()
     })
 })
 
 describe('settleReceipt (shell path)', () => {
     beforeEach(() => {
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
     })
 
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env[HAPI_BOT_ID_ENV]
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it('does nothing outside a bot session without --receipt', async () => {
         const register = vi.spyOn(receipts, 'registerReceipt')
-        expect(await settleReceipt({ explicit: undefined, task: pinged, command: 'hapi x' })).toBe('')
+        expect(await settleReceipt({ explicit: undefined, task: pinged, command: 'berry-bot x' })).toBe('')
         expect(register).not.toHaveBeenCalled()
     })
 
     it('registers a hub receipt by default in a bot session, for any flavor', async () => {
-        process.env[HAPI_BOT_ID_ENV] = 'bot-1'
+        process.env[BERRY_BOT_ID_ENV] = 'bot-1'
         const register = vi.spyOn(receipts, 'registerReceipt').mockResolvedValue({ id: 'r1' } as never)
         const forward = vi.spyOn(peerMessages, 'forwardPeerReply')
-        const note = await settleReceipt({ explicit: undefined, task: pinged, command: 'hapi x' })
+        const note = await settleReceipt({ explicit: undefined, task: pinged, command: 'berry-bot x' })
         expect(register).toHaveBeenCalledWith(CHILD, { parentSessionId: 'home-1', taskLocalId: 'ping-peer-abc', kind: 'turn_end' })
         expect(forward).not.toHaveBeenCalled()
         expect(note).toBe('; the hub will post its reply here when its turn ends')
@@ -88,7 +88,7 @@ describe('settleReceipt (shell path)', () => {
     it('explains instead of blocking when the hub refuses the receipt, even for an explicit --receipt hub', async () => {
         vi.spyOn(receipts, 'registerReceipt').mockRejectedValue(new BotClientError('request_failed', 'register reply receipt failed: HTTP 404', 404))
         const forward = vi.spyOn(peerMessages, 'forwardPeerReply')
-        const note = await settleReceipt({ explicit: 'hub', task: pinged, command: 'hapi x' })
+        const note = await settleReceipt({ explicit: 'hub', task: pinged, command: 'berry-bot x' })
         expect(forward).not.toHaveBeenCalled()
         expect(note).toContain('hub receipt registration failed (register reply receipt failed: HTTP 404)')
         expect(note).toContain('inspect_peer')
@@ -98,7 +98,7 @@ describe('settleReceipt (shell path)', () => {
         const register = vi.spyOn(receipts, 'registerReceipt')
         const forward = vi.spyOn(peerMessages, 'forwardPeerReply').mockResolvedValue(undefined)
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-        const note = await settleReceipt({ explicit: 'caller', task: { ...pinged, flavor: 'codex' }, command: 'hapi x' })
+        const note = await settleReceipt({ explicit: 'caller', task: { ...pinged, flavor: 'codex' }, command: 'berry-bot x' })
         expect(register).not.toHaveBeenCalled()
         expect(forward).toHaveBeenCalledWith({ peerSessionId: CHILD, taskLocalId: 'ping-peer-abc', callerSessionId: 'home-1' })
         expect(log).toHaveBeenCalledWith(expect.stringContaining("waiting for the peer's turn to end"))
@@ -111,7 +111,7 @@ describe('settleReceipt (shell path)', () => {
             .mockResolvedValueOnce({ id: 'r1' } as never)
         const forward = vi.spyOn(peerMessages, 'forwardPeerReply')
         const auth = { get: vi.fn(async () => ({ apiUrl: 'http://hub.test', jwt: 'jwt', http: {} as never })) }
-        const note = await settleReceipt({ explicit: 'hub', task: pinged, command: 'hapi x', auth })
+        const note = await settleReceipt({ explicit: 'hub', task: pinged, command: 'berry-bot x', auth })
         expect(register).toHaveBeenCalledTimes(2)
         expect(register).toHaveBeenLastCalledWith(CHILD, expect.objectContaining({ parentSessionId: 'home-1', auth }))
         expect(forward).not.toHaveBeenCalled()
@@ -119,7 +119,7 @@ describe('settleReceipt (shell path)', () => {
     })
 
     it('ping-peer prints the receipt note after the delivery line and refuses --receipt outside a session', async () => {
-        process.env[HAPI_BOT_ID_ENV] = 'bot-1'
+        process.env[BERRY_BOT_ID_ENV] = 'bot-1'
         vi.spyOn(tokenInit, 'initializeToken').mockResolvedValue(undefined)
         vi.spyOn(peerMessages, 'pingPeer').mockResolvedValue(pinged)
         vi.spyOn(receipts, 'registerReceipt').mockResolvedValue({ id: 'r1' } as never)
@@ -128,7 +128,7 @@ describe('settleReceipt (shell path)', () => {
         expect(log).toHaveBeenCalledTimes(1)
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/OK - accepted for .*; the hub will post its reply here when its turn ends/))
 
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
         await expect(handlePingPeerCommand([CHILD, 'hello', '--receipt', 'hub'])).rejects.toMatchObject({ code: 'bad_args' })
     })
 })
@@ -136,13 +136,13 @@ describe('settleReceipt (shell path)', () => {
 describe('spawn-peer --item', () => {
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env[HAPI_BOT_ID_ENV]
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it('--bot without --receipt defaults to the hub receipt, like the env marker does', async () => {
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
-        delete process.env[HAPI_BOT_ID_ENV]
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
+        delete process.env[BERRY_BOT_ID_ENV]
         vi.spyOn(tokenInit, 'initializeToken').mockResolvedValue(undefined)
         vi.spyOn(peerSpawn, 'spawnPeer').mockResolvedValue(spawned)
         const register = vi.spyOn(receipts, 'registerReceipt').mockResolvedValue({ id: 'r1' } as never)
@@ -155,8 +155,8 @@ describe('spawn-peer --item', () => {
     })
 
     it('attaches the new session to the item and keeps the spawn on a failed attach', async () => {
-        process.env[HAPI_BOT_ID_ENV] = 'bot-1'
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
+        process.env[BERRY_BOT_ID_ENV] = 'bot-1'
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
         vi.spyOn(tokenInit, 'initializeToken').mockResolvedValue(undefined)
         vi.spyOn(peerSpawn, 'spawnPeer').mockResolvedValue(spawned)
         vi.spyOn(receipts, 'registerReceipt').mockResolvedValue({ id: 'r1' } as never)
@@ -176,8 +176,8 @@ describe('spawn-peer --item', () => {
     })
 
     it('without --bot and without the env marker nothing is registered', async () => {
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
-        delete process.env[HAPI_BOT_ID_ENV]
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
+        delete process.env[BERRY_BOT_ID_ENV]
         vi.spyOn(tokenInit, 'initializeToken').mockResolvedValue(undefined)
         vi.spyOn(peerSpawn, 'spawnPeer').mockResolvedValue(spawned)
         const register = vi.spyOn(receipts, 'registerReceipt')

@@ -23,7 +23,7 @@ class BerryTypographyScaleTest {
         assertEquals(15.sp, BerryTypography.body.fontSize)
         assertEquals(28.sp, BerryTypography.body.lineHeight)
         // The Material slot keeps 16/24, the web's text-base: reading text reads
-        // the token through LocalHapiTypeStyles, not this slot.
+        // the token through LocalBerryTypeStyles, not this slot.
         assertEquals(platformDefaults.bodyLarge.fontSize, BerryTypography.scale.bodyLarge.fontSize)
         assertEquals(platformDefaults.bodyLarge.lineHeight, BerryTypography.scale.bodyLarge.lineHeight)
     }

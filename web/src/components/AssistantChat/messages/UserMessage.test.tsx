@@ -142,8 +142,8 @@ describe('user-only completed fork boundary', () => {
         expect(root.lastElementChild).toBe(actions)
         expect(actions.className.split(/\s+/)).toEqual(['happy-message-actions', 'mt-1', 'flex', 'h-5', 'items-center', 'gap-1', 'justify-end'])
         // It is no pending row: no arrival marker, so the entrance never plays for it again.
-        expect(root).not.toHaveAttribute('data-hapi-pending-row')
-        expect(root).not.toHaveAttribute('data-hapi-local-send')
+        expect(root).not.toHaveAttribute('data-berry-pending-row')
+        expect(root).not.toHaveAttribute('data-berry-local-send')
     })
 
     it('retains current-fork semantics for the same card when idle', async () => {
@@ -222,7 +222,7 @@ describe('user-only completed fork boundary', () => {
     })
 })
 
-describe('HAPI system notes', () => {
+describe('Berry Bot system notes', () => {
     beforeEach(() => {
         localStorage.clear()
         state.thread.isRunning = false
@@ -237,10 +237,10 @@ describe('HAPI system notes', () => {
 
     it('renders a job wake as a status line, not an operator bubble', () => {
         mount()
-        const root = document.querySelector('[data-hapi-message-role="system-note"]')
+        const root = document.querySelector('[data-berry-message-role="system-note"]')
         expect(root).not.toBeNull()
         expect(screen.getByText(/Attached job "batch"/)).toBeTruthy()
-        expect(document.querySelector('[data-hapi-message-role="user"]')).toBeNull()
+        expect(document.querySelector('[data-berry-message-role="user"]')).toBeNull()
     })
 })
 
@@ -260,7 +260,7 @@ describe('a prompt a task sent', () => {
         const restore = promptWithLocalId('hapi-task:t1:1')
         try {
             mount()
-            const bubble = document.querySelector('[data-hapi-message-role="user"]')
+            const bubble = document.querySelector('[data-berry-message-role="user"]')
             expect(bubble).toBeTruthy()
             expect(within(bubble as HTMLElement).getByText('From task')).toBeTruthy()
             expect(screen.getByText('check progress')).toBeTruthy()

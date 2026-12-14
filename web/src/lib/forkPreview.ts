@@ -1,7 +1,7 @@
 import { normalizeDecryptedMessage } from '@/chat/normalize'
 import { reduceChatBlocks } from '@/chat/reducer'
 import { buildVisibleChatBlocks, visibleBlockRole, type VisibleChatBlock } from '@/chat/toolGroups'
-import type { ForkPreviewResponse, ForkPreviewRow } from '@hapi/protocol/forkBoundary'
+import type { ForkPreviewResponse, ForkPreviewRow } from '@berry/protocol/forkBoundary'
 import type { DecryptedMessage } from '@/types/api'
 
 export type ForkPreviewTurn = {

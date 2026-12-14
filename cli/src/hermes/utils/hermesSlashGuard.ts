@@ -4,7 +4,7 @@
  * stripped, and when the first whitespace-delimited token is `/name` of a
  * known command, the text NEVER reaches the model — `/clear` wipes the
  * conversation, `/new` starts one, `/undo` rewinds it, `/discard` drops a
- * lost turn, `/branch` forks it. A plain HAPI chat send that merely starts
+ * lost turn, `/branch` forks it. A plain Berry Bot chat send that merely starts
  * with one of those verbs must not destroy the session by accident.
  *
  * Mirror of hermes's rule (unknown `/words` and paths like `/etc/hosts` are
@@ -49,7 +49,7 @@ export type HermesSlashGuardResult = {
  * verb: the notice line both breaks the leading-`/` interception (hermes
  * lstrips only whitespace, and the text now starts with `[`) and tells the
  * user in the echoed content that hermes verbs must be typed deliberately
- * (i.e. in a native hermes client, not through HAPI).
+ * (i.e. in a native hermes client, not through Berry Bot).
  */
 export function escapeHermesDestructiveSlash(text: string): HermesSlashGuardResult {
     const verb = hermesSlashVerb(text)

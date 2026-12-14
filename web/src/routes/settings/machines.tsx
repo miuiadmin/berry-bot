@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@hapi/protocol'
-import type { AgentModelConfigMachineStatus } from '@hapi/protocol/agentModelConfig'
+import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
+import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
 import type { ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { useAppContext } from '@/lib/app-context'
@@ -44,18 +44,39 @@ function MachineRow(props: {
     onRestart?: () => void
     /** A restart of many is under way: the row's button is here, but not for pressing. */
     restartDisabled?: boolean
+    canUpgradeRunner?: boolean
 }) {
     const { t } = useTranslation()
     const queryClient = useQueryClient()
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | null>(null)
+    const [upgradeNotice, setUpgradeNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
     const savingRef = useRef(false)
 
     const label = getMachineTitle(props.machine)
     const host = props.machine.metadata?.host
     const platform = props.machine.metadata?.platform
     const subtitle = [host, platform].filter(Boolean).join(' · ')
+    const cliVersion = props.machine.metadata?.happyCliVersion
+
+    const upgradeMutation = useMutation({
+        mutationFn: async () => {
+            if (!props.api) throw new Error('API unavailable')
+            return await props.api.upgradeMachineRunner(props.machine.id)
+        },
+        onMutate: () => setUpgradeNotice(null),
+        onSuccess: (result) => {
+            setUpgradeNotice({ tone: 'ok', text: result.message })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
+        },
+        onError: (err) => {
+            setUpgradeNotice({
+                tone: 'error',
+                text: err instanceof Error && err.message ? err.message : t('settings.machines.upgradeRunnerFailed'),
+            })
+        },
+    })
 
     const renameMutation = useMutation({
         mutationFn: async (displayName: string) => {
@@ -147,23 +168,49 @@ function MachineRow(props: {
                 {/* One machine's sessions only: the same dialog, asked about this machine. The button is here whatever
                     the run is doing and says so with `disabled` — a button that vanishes moves the row and takes the
                     focus with it, while the same action at the top of the page is only disabled (2026-12-11 audit). */}
-                {props.onRestart && props.onlineCount > 0 ? (
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={props.restartDisabled}
-                        aria-disabled={props.restartDisabled || undefined}
-                        aria-label={restartLabel}
-                        onClick={props.onRestart}
-                    >
-                        {/* Narrow screens: the Russian label alone is 29 characters and eats the row, so the phone
-                            gets the glyph and the name stays in `aria-label`. */}
-                        <RefreshIcon className="h-4 w-4 sm:hidden" />
-                        <span className="hidden sm:inline">{t('settings.machines.restartAll.machineButton')}</span>
-                    </Button>
-                ) : null}
+                <div className="flex shrink-0 items-center gap-2">
+                    {props.canUpgradeRunner ? (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={upgradeMutation.isPending}
+                            aria-label={`${t('settings.machines.upgradeRunner')}: ${label}`}
+                            onClick={() => upgradeMutation.mutate()}
+                        >
+                            {upgradeMutation.isPending
+                                ? t('settings.machines.upgradingRunner')
+                                : `${t('settings.machines.upgradeRunner')}${cliVersion ? ` (${cliVersion})` : ''}`}
+                        </Button>
+                    ) : null}
+                    {props.onRestart && props.onlineCount > 0 ? (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={props.restartDisabled}
+                            aria-disabled={props.restartDisabled || undefined}
+                            aria-label={restartLabel}
+                            onClick={props.onRestart}
+                        >
+                            {/* Narrow screens: the Russian label alone is 29 characters and eats the row, so the phone
+                                gets the glyph and the name stays in `aria-label`. */}
+                            <RefreshIcon className="h-4 w-4 sm:hidden" />
+                            <span className="hidden sm:inline">{t('settings.machines.restartAll.machineButton')}</span>
+                        </Button>
+                    ) : null}
+                </div>
             </div>
+            {upgradeNotice ? (
+                <div
+                    role={upgradeNotice.tone === 'error' ? 'alert' : 'status'}
+                    className={upgradeNotice.tone === 'error'
+                        ? 'mt-1 text-xs text-red-600 dark:text-red-400'
+                        : 'mt-1 text-xs text-[var(--app-hint)]'}
+                >
+                    {upgradeNotice.text}
+                </div>
+            ) : null}
             {error ? <div role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</div> : null}
         </div>
     )
@@ -259,6 +306,11 @@ export default function SettingsMachinesPage() {
                             onlineCount={onlineOf(machine.id)}
                             restartDisabled={restartBusy}
                             onRestart={isOwner ? () => askRestart({ machineIds: [machine.id] }) : undefined}
+                            canUpgradeRunner={Boolean(
+                                isOwner
+                                && machine.active
+                                && machine.metadata?.capabilities?.includes('upgrade-runner')
+                            )}
                         />
                     ))
                 )}

@@ -6,6 +6,6 @@ import { report } from './report'
 
 const missingSymbol = process.argv.includes('--missing-symbol')
 await handleDisclaimExecEntry(missingSymbol
-    ? { loadNative: async () => () => loadDarwinSpawnExec({ disclaimSymbol: 'hapi_missing_symbol_for_test' }) }
+    ? { loadNative: async () => () => loadDarwinSpawnExec({ disclaimSymbol: 'berry_missing_symbol_for_test' }) }
     : {})
 report({ fallbackNote: takeDisclaimFallbackNote() })

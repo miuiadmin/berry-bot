@@ -5,14 +5,14 @@ import {
     type ProbeModelSourceResult,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { MachineKeyStore, keyFor } from '@/modelRelay/machineKeys'
 
 const DEFAULT_TIMEOUT_MS = 8_000
 const DEFAULT_CONCURRENCY = 4
 const MAX_LISTED_MODELS = 4000
 const MAX_MODEL_ID_LENGTH = 256
-const PROBE_USER_AGENT = 'hapi-model-probe'
+const PROBE_USER_AGENT = 'berry-bot-model-probe'
 
 /**
  * Compatibility path suffixes common on Anthropic-style proxy gateways (e.g.

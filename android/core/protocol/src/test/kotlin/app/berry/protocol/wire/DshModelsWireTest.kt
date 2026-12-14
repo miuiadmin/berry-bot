@@ -18,8 +18,8 @@ class DshModelsWireTest {
     fun `a dsh list from the catalog decodes with the gateway, reachability and reason of each row`() {
         val response = BerryJson.decodeFromString<DshModelsResponse>(
             """{"success":true,"catalogRevision":7,"availableModels":[
-                {"modelId":"[\"hapi-11111111\",\"made-up-model\"]","name":"Made-up","sourceId":"src_aaaaaaaa","sourceName":"gw-home","available":true},
-                {"modelId":"[\"hapi-22222222\",\"made-up-model\"]","name":"Made-up","sourceId":"src_bbbbbbbb","sourceName":"gw-away",
+                {"modelId":"[\"berry-11111111\",\"made-up-model\"]","name":"Made-up","sourceId":"src_aaaaaaaa","sourceName":"gw-home","available":true},
+                {"modelId":"[\"berry-22222222\",\"made-up-model\"]","name":"Made-up","sourceId":"src_bbbbbbbb","sourceName":"gw-away",
                  "available":false,"unavailableReason":"machine-offline","isCurrent":true}
             ]}""",
         )

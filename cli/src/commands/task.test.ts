@@ -34,14 +34,14 @@ describe('parseTaskArgs', () => {
 
     it.each([
         [['add'], /needs the text: --text/],
-        [['pause', 'abc', 'extra'], /unexpected arg: extra \(hapi task pause takes one task id\)/],
+        [['pause', 'abc', 'extra'], /unexpected arg: extra \(berry-bot task pause takes one task id\)/],
         [['list', 'abc', 'extra'], /unexpected arg/],
         [['add', '--text', 'a', '--text', 'b'], /several --text need --queue/],
         [['add', '--queue', '--at', 'in 1h', '--text', 'a'], /not --queue/],
         [['add', '--text', 'x'], /--every .* or --at/],
-        [['pause'], /hapi task pause <taskId>/],
+        [['pause'], /berry-bot task pause <taskId>/],
         [['list', 'abc'], /takes no task id/],
-        [['pause', 'abc', '--every', '2h'], /only valid with hapi task add/],
+        [['pause', 'abc', '--every', '2h'], /only valid with berry-bot task add/],
         [['delete', 'abc', '--text', 'x'], /--text is only valid/],
         [['frobnicate'], /unknown action/],
         [['add', '--max-runs', '0', '--text', 'x', '--every', '1h'], /positive integer/],
@@ -54,11 +54,11 @@ describe('parseTaskArgs', () => {
 describe('handleTaskCommand', () => {
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env.HAPI_SESSION_ID
+        delete process.env.BERRY_SESSION_ID
     })
 
-    it('targets HAPI_SESSION_ID by default and names the next run', async () => {
-        process.env.HAPI_SESSION_ID = 'home-1'
+    it('targets BERRY_SESSION_ID by default and names the next run', async () => {
+        process.env.BERRY_SESSION_ID = 'home-1'
         const add = vi.spyOn(tasksModule, 'addTask').mockResolvedValue({
             // Half a minute of slack: the handler formats against its own clock a few
             // ms later, and 2h minus a few ms humanizes as "1h59m59s" under load.
@@ -132,7 +132,7 @@ describe('handleTaskCommand', () => {
     })
 })
 
-describe('hapi task help', () => {
+describe('berry-bot task help', () => {
     afterEach(() => { vi.restoreAllMocks() })
 
     it('--help prints the help and needs no hub credential', () => {
@@ -140,22 +140,22 @@ describe('hapi task help', () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
         expect(handleTaskHelpOrUsage(['--help'])).toBe('handled')
         expect(log).toHaveBeenCalledTimes(1)
-        expect(log).toHaveBeenCalledWith(expect.stringContaining('hapi task add --every 2h'))
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('berry-bot task add --every 2h'))
         expect(log).toHaveBeenCalledWith(expect.stringContaining('--session <id>'))
         expect(log).toHaveBeenCalledWith(expect.stringContaining('Exit codes:'))
         expect(log).toHaveBeenCalledWith(expect.stringContaining('2026-11-28 = local midnight'))
         expect(token).not.toHaveBeenCalled()
     })
 
-    it('a bare `hapi task` prints the help and fails with the usage line', () => {
+    it('a bare `berry-bot task` prints the help and fails with the usage line', () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-        expect(() => handleTaskHelpOrUsage([])).toThrow(/missing action; usage: hapi task add\|list/)
+        expect(() => handleTaskHelpOrUsage([])).toThrow(/missing action; usage: berry-bot task add\|list/)
         expect(log).toHaveBeenCalledTimes(1)
         expect(handleTaskHelpOrUsage(['list'])).toBe('run')
     })
 })
 
-describe('hapi task --session inside a bot session', () => {
+describe('berry-bot task --session inside a bot session', () => {
     const full = () => ({
         id: 'aaaaaaaa-1', sessionId: 's', kind: 'repeat' as const, items: [{ text: 'x' }], intervalMs: 7_200_000, maxRuns: null, totalRuns: null,
         runCount: 0, nextRunAt: Date.now() + 7_200_000, startAt: 1, pending: false, lastRunAt: null, lastError: null, createdAt: 1, updatedAt: 1, state: 'active' as const
@@ -163,13 +163,13 @@ describe('hapi task --session inside a bot session', () => {
 
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env.HAPI_SESSION_ID
-        delete process.env.HAPI_BOT_ID
+        delete process.env.BERRY_SESSION_ID
+        delete process.env.BERRY_BOT_ID
     })
 
     function bot() {
-        process.env.HAPI_SESSION_ID = 'home-1'
-        process.env.HAPI_BOT_ID = 'bot-1'
+        process.env.BERRY_SESSION_ID = 'home-1'
+        process.env.BERRY_BOT_ID = 'bot-1'
         const list = vi.spyOn(tasksModule, 'listTasks').mockResolvedValue([full()])
         vi.spyOn(console, 'log').mockImplementation(() => {})
         return list
@@ -214,8 +214,8 @@ describe('hapi task --session inside a bot session', () => {
     })
 
     it('outside a bot session --session <other> still works as before', async () => {
-        delete process.env.HAPI_BOT_ID
-        process.env.HAPI_SESSION_ID = 'home-1'
+        delete process.env.BERRY_BOT_ID
+        process.env.BERRY_SESSION_ID = 'home-1'
         const list = vi.spyOn(tasksModule, 'listTasks').mockResolvedValue([])
         vi.spyOn(console, 'log').mockImplementation(() => {})
         await handleTaskCommand(['list', '--session', 'other'])

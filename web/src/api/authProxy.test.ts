@@ -89,7 +89,7 @@ describe('fetchThroughAuthProxy', () => {
 
 describe('buildAuthProxyReauthUrl', () => {
     it('builds a cache-busting reauth url on the hub origin', () => {
-        expect(buildAuthProxyReauthUrl('https://h.example', 123)).toBe('https://h.example/?hapi_reauth=123')
+        expect(buildAuthProxyReauthUrl('https://h.example', 123)).toBe('https://h.example/?berry_reauth=123')
     })
 })
 
@@ -102,7 +102,7 @@ describe('openAuthProxySignIn', () => {
         openAuthProxySignIn('https://app.example', win)
 
         expect(assign).toHaveBeenCalledTimes(1)
-        expect(assign.mock.calls[0][0]).toMatch(/^https:\/\/app\.example\/\?hapi_reauth=\d+$/)
+        expect(assign.mock.calls[0][0]).toMatch(/^https:\/\/app\.example\/\?berry_reauth=\d+$/)
         expect(open).not.toHaveBeenCalled()
     })
 
@@ -114,7 +114,7 @@ describe('openAuthProxySignIn', () => {
         openAuthProxySignIn('https://hub.example', win)
 
         expect(open).toHaveBeenCalledTimes(1)
-        expect(open.mock.calls[0][0]).toMatch(/^https:\/\/hub\.example\/\?hapi_reauth=\d+$/)
+        expect(open.mock.calls[0][0]).toMatch(/^https:\/\/hub\.example\/\?berry_reauth=\d+$/)
         expect(open.mock.calls[0][1]).toBe('_blank')
         expect(open.mock.calls[0][2]).toBe('noopener,noreferrer')
         expect(assign).not.toHaveBeenCalled()

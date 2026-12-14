@@ -4,19 +4,19 @@
  * Background (2026-11-11 load storm): the runner's Bun event loop was starved
  * for 39 minutes while the process stayed alive — zero heartbeats, zero logs,
  * no reconnects. Every in-process supervisor shares the frozen loop, and even
- * `hapi runner stop` hung, so nothing short of walking up to the machine
+ * `berry-bot runner stop` hung, so nothing short of walking up to the machine
  * could recover it. The mitigation is deliberately out-of-process:
  *
- * 1. The runner refreshes a heartbeat file (<hapi-home>/runner-heartbeat) at
+ * 1. The runner refreshes a heartbeat file (<berry-bot-home>/runner-heartbeat) at
  *    the very top of every heartbeat tick, before any await/network work — so
  *    the file only goes stale when the event loop itself is frozen. The
  *    file's second line records whether the runner is supervised
- *    (HAPI_RUNNER_SUPERVISED=1), its third line the runner's pid, and its
+ *    (BERRY_RUNNER_SUPERVISED=1), its third line the runner's pid, and its
  *    fourth line the runner process's start time (ps lstart) so the
  *    watchdog can refuse to kill a recycled pid.
  * 2. A macOS LaunchAgent runs a pure-bash watchdog script every 60s. If the
  *    heartbeat is stale while its recorded pid still looks like a live
- *    runner process (`hapi runner start`, or `… index.ts runner start`
+ *    runner process (`berry-bot runner start`, or `… index.ts runner start`
  *    when launched from a source checkout) AND the runner advertised a
  *    supervisor, the script kill -9's that exact pid so the external guard
  *    can respawn a fresh runner. An unsupervised runner is never killed:
@@ -24,12 +24,12 @@
  *    recoverable machine for an offline one.
  *
  * Per-instance scoping: every piece of watchdog state (heartbeat file,
- * script, launchd label, kill victim) is keyed to the runner's HAPI_HOME.
- * Concurrent runner instances always live in different HAPI_HOMEs (the
+ * script, launchd label, kill victim) is keyed to the runner's BERRY_HOME.
+ * Concurrent runner instances always live in different BERRY_HOMEs (the
  * per-home runner lock forces a same-home duplicate to exit), so the
  * resolved home is the instance key. The default single-instance setup
- * (HAPI_HOME unset) keeps the historical ~/.hapi paths and the unsuffixed
- * com.hapi.watchdog label; a custom HAPI_HOME gets a short-hash-suffixed
+ * (BERRY_HOME unset) keeps the historical ~/.berry-bot paths and the unsuffixed
+ * com.hapi.watchdog label; a custom BERRY_HOME gets a short-hash-suffixed
  * label and state inside its own home, so one instance's heartbeat can
  * never satisfy — or arm a kill against — another instance's watchdog.
  *
@@ -41,7 +41,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'os';
 import { dirname, join } from 'node:path';
-import { resolveHapiHomeDir } from '@/configuration';
+import { resolveBerryHomeDir } from '@/configuration';
 import { logger } from '@/ui/logger';
 import { getProcessStartMarker } from '@/utils/process';
 
@@ -49,8 +49,8 @@ export const WATCHDOG_LABEL = 'com.hapi.watchdog';
 export const WATCHDOG_STALE_SECONDS = 300;
 /**
  * pgrep -f pattern (ERE) recognizing a live runner process in EITHER launch
- * shape: the compiled CLI (`hapi runner start`, bare or path-prefixed) or a
- * source checkout (`bun …/hapi/cli/src/index.ts runner start`) — a
+ * shape: the compiled CLI (`berry-bot runner start`, bare or path-prefixed) or a
+ * source checkout (`bun …/berry-bot/cli/src/index.ts runner start`) — a
  * checkout-launched runner needs the same watchdog protection as a compiled
  * one, and its recorded pid must pass the script's pattern-membership
  * check too (a pattern it cannot match would silently disarm both).
@@ -58,21 +58,21 @@ export const WATCHDOG_STALE_SECONDS = 300;
  * processes, and neither alternative matches the watchdog script itself
  * (/bin/bash …/watchdog.sh).
  */
-export const WATCHDOG_RUNNER_PATTERN = '(hapi|index\\.ts) runner start';
+export const WATCHDOG_RUNNER_PATTERN = '(berry-bot|index\\.ts) runner start';
 export const WATCHDOG_INTERVAL_SECONDS = 60;
 
 /**
  * Short stable suffix isolating watchdog state between runner instances.
- * Empty for the default setup (HAPI_HOME unset) so names, paths and the
+ * Empty for the default setup (BERRY_HOME unset) so names, paths and the
  * launchd label stay exactly as they were; a short sha256 prefix of the
  * resolved home otherwise (long enough to avoid collisions between
  * concurrent homes, short enough for launchd labels and file names).
  */
 export function watchdogInstanceSuffix(env: NodeJS.ProcessEnv = process.env): string {
-    if (!env.HAPI_HOME) {
+    if (!env.BERRY_HOME) {
         return '';
     }
-    const digest = createHash('sha256').update(resolveHapiHomeDir(env)).digest('hex');
+    const digest = createHash('sha256').update(resolveBerryHomeDir(env)).digest('hex');
     return `-${digest.slice(0, 8)}`;
 }
 
@@ -83,12 +83,12 @@ export function watchdogLabel(env: NodeJS.ProcessEnv = process.env): string {
 
 /**
  * Path of the heartbeat file watched by the out-of-process watchdog. Lives
- * inside the runner's own HAPI_HOME (same resolution as the runner state
+ * inside the runner's own BERRY_HOME (same resolution as the runner state
  * file) so concurrent instances never share a heartbeat: a fresh heartbeat
  * from instance A must not keep instance B's watchdog satisfied.
  */
 export function runnerHeartbeatPath(env: NodeJS.ProcessEnv = process.env): string {
-    return join(resolveHapiHomeDir(env), 'runner-heartbeat');
+    return join(resolveBerryHomeDir(env), 'runner-heartbeat');
 }
 
 /**
@@ -117,7 +117,7 @@ function runnerProcessStartMarker(pid: number): string | null {
  * Refresh the heartbeat file with the current epoch milliseconds. Called
  * unconditionally at the top of every heartbeat tick and once at startup, so
  * a fresh file means "the event loop is alive". The second line records
- * whether THIS runner is supervised (HAPI_RUNNER_SUPERVISED=1): the
+ * whether THIS runner is supervised (BERRY_RUNNER_SUPERVISED=1): the
  * out-of-process watchdog only kills a frozen runner that advertised a
  * supervisor which will respawn it — killing an unsupervised (default
  * detached) runner would take the machine offline with nothing to restart
@@ -135,7 +135,7 @@ function runnerProcessStartMarker(pid: number): string | null {
  */
 export function touchRunnerHeartbeat(
     now: number = Date.now(),
-    supervised: boolean = process.env.HAPI_RUNNER_SUPERVISED === '1',
+    supervised: boolean = process.env.BERRY_RUNNER_SUPERVISED === '1',
     pid: number = process.pid,
     processStart: string | null = runnerProcessStartMarker(pid)
 ): void {
@@ -196,7 +196,7 @@ export interface WatchdogScriptOptions {
      * transition would silently disarm the watchdog protecting a
      * still-running old runner. The fallback is narrowed to the one case a
      * pid-less heartbeat can still prove: pgrep must return EXACTLY ONE
-     * candidate. With several candidates (a runner from another HAPI_HOME,
+     * candidate. With several candidates (a runner from another BERRY_HOME,
      * or lock-less default-home processes from source checkouts / old
      * versions) the heartbeat cannot say which one it belongs to, so the
      * script logs and skips instead of guessing. A home owned by a current
@@ -213,7 +213,7 @@ function legacyVictimFallbackBlock(): string {
   # supervision claim only, no pid line. This script shape is generated for
   # the DEFAULT home alone — but the single-instance premise those old
   # runners ran under no longer holds on today's machines (runners from
-  # other HAPI_HOMEs, lock-less default-home processes from source
+  # other BERRY_HOMEs, lock-less default-home processes from source
   # checkouts or old versions all match the same pattern), so the
   # historical first-pgrep-line pick would be a guess that can kill a
   # healthy instance. Only act when the process table itself proves the
@@ -232,7 +232,7 @@ function legacyVictimFallbackBlock(): string {
 
 /**
  * Generate the pure-bash watchdog script. No Bun/Node dependency: it has to
- * run (and kill) even when every HAPI process on the machine is frozen.
+ * run (and kill) even when every Berry Bot process on the machine is frozen.
  */
 export function buildWatchdogScript(opts: WatchdogScriptOptions): string {
     const staleSeconds = opts.staleSeconds ?? WATCHDOG_STALE_SECONDS;
@@ -240,10 +240,10 @@ export function buildWatchdogScript(opts: WatchdogScriptOptions): string {
     const label = opts.label ?? WATCHDOG_LABEL;
     const legacyFallback = opts.legacyHeartbeatVictimFallback === true ? legacyVictimFallbackBlock() : '  exit 0\n';
     return `#!/bin/bash
-# Generated by hapi (${label}) — do not edit.
+# Generated by berry-bot (${label}) — do not edit.
 # Kills the runner when its heartbeat file goes stale while the process is
 # still alive (frozen event loop); the external guard respawns a fresh one.
-# Every path here is scoped to one runner instance (its HAPI_HOME), and the
+# Every path here is scoped to one runner instance (its BERRY_HOME), and the
 # kill victim is the pid the runner recorded in its own heartbeat.
 set -u
 
@@ -282,7 +282,7 @@ fi
 # Destructive recovery only for supervised runners. The kill assumes an
 # external supervisor (launchd KeepAlive, pm2, systemd, guard script) will
 # respawn a fresh runner afterwards — that promise is exactly what
-# HAPI_RUNNER_SUPERVISED=1 advertises, and the runner rewrites it into the
+# BERRY_RUNNER_SUPERVISED=1 advertises, and the runner rewrites it into the
 # heartbeat file's second line on every tick. An unsupervised (default
 # detached) runner must be left alone: killing it would take the machine
 # offline with nothing to restart it, and the rewrite above guarantees a
@@ -296,7 +296,7 @@ fi
 # Victim selection must be instance-exact: the heartbeat's third line
 # records the pid of the runner that owns THIS heartbeat file. A bare
 # \`pgrep -f\` matches every runner process on the machine — both launch
-# shapes, including runner instances from other HAPI_HOMEs — so picking
+# shapes, including runner instances from other BERRY_HOMEs — so picking
 # any pgrep line could kill the wrong instance. Only kill the recorded
 # pid, and only while it still matches the runner pattern (guards against
 # OS pid reuse). A recorded pid that no longer matches is never
@@ -345,7 +345,7 @@ export interface WatchdogPlistOptions {
 /**
  * Generate the macOS LaunchAgent plist that runs the watchdog script on a
  * fixed interval (plus once at login). The label is per runner instance so
- * concurrent instances (different HAPI_HOMEs) each get their own agent.
+ * concurrent instances (different BERRY_HOMEs) each get their own agent.
  */
 export function buildWatchdogPlist(opts: WatchdogPlistOptions): string {
     const intervalSeconds = opts.intervalSeconds ?? WATCHDOG_INTERVAL_SECONDS;
@@ -385,7 +385,7 @@ function readFileIfExists(path: string): string | undefined {
  * transition rewrites the DEFAULT home's script on behalf of an instance
  * that does not own it, and the default home's own runner configured its
  * threshold when it installed that script (possibly widened via
- * HAPI_RUNNER_HEARTBEAT_INTERVAL because it runs a slow heartbeat cadence).
+ * BERRY_RUNNER_HEARTBEAT_INTERVAL because it runs a slow heartbeat cadence).
  * The rewrite must preserve that threshold: substituting this instance's
  * env-derived value could either stretch the default home's protection
  * window (disarming it) or shrink it below a slow-but-healthy runner's
@@ -416,13 +416,13 @@ function runLaunchctl(args: string[]): Promise<boolean> {
  * every failure is swallowed and logged at debug level so the watchdog can
  * never block or break runner startup.
  *
- * - HAPI_RUNNER_WATCHDOG=0 → 'disabled' (operator opt-out)
+ * - BERRY_RUNNER_WATCHDOG=0 → 'disabled' (operator opt-out)
  * - non-darwin platforms → 'skipped'
  */
 export async function ensureWatchdogInstalled(): Promise<WatchdogInstallResult> {
     try {
-        if (process.env.HAPI_RUNNER_WATCHDOG === '0') {
-            logger.debug('[RUNNER WATCHDOG] Disabled via HAPI_RUNNER_WATCHDOG=0');
+        if (process.env.BERRY_RUNNER_WATCHDOG === '0') {
+            logger.debug('[RUNNER WATCHDOG] Disabled via BERRY_RUNNER_WATCHDOG=0');
             return 'disabled';
         }
         if (process.platform !== 'darwin') {
@@ -434,29 +434,29 @@ export async function ensureWatchdogInstalled(): Promise<WatchdogInstallResult> 
         }
 
         // Per-instance state: everything lives inside the runner's own
-        // HAPI_HOME (same resolution as the runner state file), and the
+        // BERRY_HOME (same resolution as the runner state file), and the
         // launchd label carries a short hash of that home so concurrent
-        // instances never fight over one agent. With HAPI_HOME unset the
-        // historical ~/.hapi paths and com.hapi.watchdog label are kept.
+        // instances never fight over one agent. With BERRY_HOME unset the
+        // historical ~/.berry-bot paths and com.hapi.watchdog label are kept.
         const home = os.homedir();
-        const hapiHome = resolveHapiHomeDir();
+        const berryHome = resolveBerryHomeDir();
         const label = watchdogLabel();
-        const logDir = join(hapiHome, 'logs');
+        const logDir = join(berryHome, 'logs');
         mkdirSync(logDir, { recursive: true });
 
         // The stale threshold must always leave room for a healthy runner:
         // when the operator slows the in-process heartbeat
-        // (HAPI_RUNNER_HEARTBEAT_INTERVAL) past the default cadence, widen the
+        // (BERRY_RUNNER_HEARTBEAT_INTERVAL) past the default cadence, widen the
         // window instead of kill-looping a slow-but-healthy runner.
         const heartbeatIntervalMs = Number.parseInt(
-            process.env.HAPI_RUNNER_HEARTBEAT_INTERVAL || '60000',
+            process.env.BERRY_RUNNER_HEARTBEAT_INTERVAL || '60000',
             10
         );
         const staleSeconds = Number.isFinite(heartbeatIntervalMs) && heartbeatIntervalMs > 120_000
             ? Math.ceil(heartbeatIntervalMs / 1000) + WATCHDOG_STALE_SECONDS
             : WATCHDOG_STALE_SECONDS;
 
-        const scriptPath = join(hapiHome, 'watchdog.sh');
+        const scriptPath = join(berryHome, 'watchdog.sh');
         const script = buildWatchdogScript({
             heartbeatPath: runnerHeartbeatPath(),
             staleSeconds,
@@ -488,8 +488,8 @@ export async function ensureWatchdogInstalled(): Promise<WatchdogInstallResult> 
         // default label itself: a concurrent default-home instance owns it.
         if (label !== WATCHDOG_LABEL) {
             try {
-                const defaultHome = resolveHapiHomeDir({ ...process.env, HAPI_HOME: undefined });
-                if (defaultHome !== hapiHome) {
+                const defaultHome = resolveBerryHomeDir({ ...process.env, BERRY_HOME: undefined });
+                if (defaultHome !== berryHome) {
                     const defaultScriptPath = join(defaultHome, 'watchdog.sh');
                     const defaultScript = buildWatchdogScript({
                         heartbeatPath: join(defaultHome, 'runner-heartbeat'),

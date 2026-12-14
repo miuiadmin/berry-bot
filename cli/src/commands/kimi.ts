@@ -3,8 +3,8 @@ import { authAndSetupMachineIfNeeded } from '@/ui/auth'
 import { initializeToken } from '@/ui/tokenInit'
 import { maybeAutoStartServer } from '@/utils/autoStartServer'
 import type { CommandDefinition } from './types'
-import { Flavors } from '@hapi/protocol/modes'
-import type { PermissionModeOf } from '@hapi/protocol/types'
+import { Flavors } from '@berry/protocol/modes'
+import type { PermissionModeOf } from '@berry/protocol/types'
 
 export const kimiCommand: CommandDefinition = {
     name: 'kimi',
@@ -28,18 +28,18 @@ export const kimiCommand: CommandDefinition = {
                 const arg = commandArgs[i]
                 if (arg === '--started-by') {
                     options.startedBy = commandArgs[++i] as 'runner' | 'terminal'
-                } else if (arg === '--hapi-starting-mode') {
+                } else if (arg === '--berry-starting-mode') {
                     const value = commandArgs[++i]
                     if (value === 'local' || value === 'remote') {
                         options.startingMode = value
                     } else {
-                        throw new Error('Invalid --hapi-starting-mode (expected local or remote)')
+                        throw new Error('Invalid --berry-starting-mode (expected local or remote)')
                     }
-                } else if (arg === '--hapi-session-id') {
+                } else if (arg === '--berry-session-id') {
                     // Adopt-stub: create bootstrap with reserved id (not reopen).
                     const sessionId = commandArgs[++i]
                     if (!sessionId) {
-                        throw new Error('Missing --hapi-session-id value')
+                        throw new Error('Missing --berry-session-id value')
                     }
                     options.reservedSessionId = sessionId
                 } else if (arg === '--existing-session-id') {

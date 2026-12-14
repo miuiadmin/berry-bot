@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PERMISSION_MODE_LABELS } from '@hapi/protocol'
+import { PERMISSION_MODE_LABELS } from '@berry/protocol'
 import { ApiError } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { EMPTY_QUEUE_DRAFT, EMPTY_REPEAT_DRAFT } from '@/lib/sessionTasks'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TELEMETRY_KINDS } from '@hapi/protocol/telemetry'
+import { TELEMETRY_KINDS } from '@berry/protocol/telemetry'
 
 vi.mock('@/lib/telemetryClient', () => ({
     telemetryClient: { capture: vi.fn(), setTrigger: vi.fn(), getLevel: vi.fn(() => 1) },
@@ -605,10 +605,10 @@ describe('session open trace: the first page leaves on the tap', () => {
 })
 
 describe('session open trace debug hook', () => {
-    const hookOnWindow = () => (window as unknown as { __hapiOpenTrace?: SessionOpenTraceDebugHook }).__hapiOpenTrace
+    const hookOnWindow = () => (window as unknown as { __berryOpenTrace?: SessionOpenTraceDebugHook }).__berryOpenTrace
 
     afterEach(() => {
-        delete (window as unknown as { __hapiOpenTrace?: SessionOpenTraceDebugHook }).__hapiOpenTrace
+        delete (window as unknown as { __berryOpenTrace?: SessionOpenTraceDebugHook }).__berryOpenTrace
     })
 
     // The dialog shows the timeline on request; measuring tools read the same object without opening it.

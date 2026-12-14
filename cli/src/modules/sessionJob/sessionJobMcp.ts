@@ -3,12 +3,12 @@
  * Same discovery class as ping_peer / inspect_peer — tool catalog, not docs-only.
  *
  * Hard contract: MCP cannot create a long-lived bar (action=set is refused).
- * Create meters with Shell + `hapi job run` (babysitter). MCP is for
+ * Create meters with Shell + `berry-bot job run` (babysitter). MCP is for
  * update / clear / list after a supervisor or CLI wrapper owns heartbeats.
  */
 
 import { z } from 'zod'
-import type { AttachedJobPatch } from '@hapi/protocol'
+import type { AttachedJobPatch } from '@berry/protocol'
 import {
     SessionJobError,
     SESSION_JOB_GATE,
@@ -42,7 +42,7 @@ export const SESSION_JOB_SET_REFUSED_TEXT = [
  * Write for selection, not for humans browsing a README.
  */
 export const SESSION_JOB_TOOL_DESCRIPTION = [
-    'Progress meter on THIS HAPI session for work that OUTLIVES the agent turn.',
+    'Progress meter on THIS Berry Bot session for work that OUTLIVES the agent turn.',
     SESSION_JOB_GATE,
     'Own-session only. CRITICAL: do NOT use action=set — it is refused.',
     'Do not call this as a routine session startup or completion check. Use {"action":"list"} only when you need to inspect an existing background meter. Do not retry identical arguments after a validation error.',
@@ -58,7 +58,7 @@ export const SESSION_JOB_TOOL_DESCRIPTION = [
 
 export const sessionJobInputSchema: z.ZodTypeAny = z.object({
     action: z.enum(['set', 'update', 'clear', 'list']).describe(
-        'set=REFUSED (use Shell hapi job run). update=heartbeat/progress/status; clear=remove; list=show jobs'
+        'set=REFUSED (use Shell berry-bot job run). update=heartbeat/progress/status; clear=remove; list=show jobs'
     ),
     jobKey: z.string().trim().min(1).max(128).optional().describe(
         'Stable job key (alnum . _ -). Required for update/clear.'
@@ -124,10 +124,10 @@ export async function handleSessionJobTool(
 ): Promise<{ text: string; isError: boolean }> {
     // Own-session only — sessionId is not in the schema so auto-approve cannot
     // become a silent cross-session write (cold-review pass 3 Major).
-    const sessionIdPrefix = (defaultSessionId || process.env.HAPI_SESSION_ID || '').trim()
+    const sessionIdPrefix = (defaultSessionId || process.env.BERRY_SESSION_ID || '').trim()
     if (!sessionIdPrefix) {
         return {
-            text: 'own session id required (set HAPI_SESSION_ID / call from a HAPI-wrapped session)',
+            text: 'own session id required (set BERRY_SESSION_ID / call from a Berry Bot-wrapped session)',
             isError: true
         }
     }
@@ -212,11 +212,11 @@ export async function handleSessionJobTool(
                 text: args.action === 'clear'
                     ? 'session_job failed: the meter is live (the hub refuses to drop a job that is still reporting).'
                         + ' Stop the process first, or ask the operator to clear it with'
-                        + ` \`hapi job clear <session> ${key}\`.`
+                        + ` \`berry-bot job clear <session> ${key}\`.`
                     : 'session_job failed: the meter is live (the hub refuses to change a job that is still reporting).'
                         + ' Its supervisor is writing the same row, so a status set here would be overwritten'
                         + ' and could fire the job wake into running work. Report progress only, or stop the'
-                        + ` process first; an operator can force it with \`hapi job update --force\`.`,
+                        + ` process first; an operator can force it with \`berry-bot job update --force\`.`,
                 isError: true
             }
         }

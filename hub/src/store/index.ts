@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { readHubEnv } from '../config/environment'
 import { MachineStore } from './machineStore'
 import { MessageStore } from './messageStore'
 import { addMessage } from './messages'
@@ -14,6 +15,7 @@ import {
     type OnlinePruneConfig,
     type OnlinePruneStats
 } from './onlineMessagePruner'
+import { ensureTimelineIndex, readTimelineStamp } from './timelineStamp'
 import { clearCachedStatements } from './statementCache'
 import { openWithPatience } from './databaseOpen'
 import { WriteGate } from './writeGate'
@@ -26,6 +28,7 @@ import { SessionJobsStore } from './sessionJobsStore'
 import { SESSION_TASK_RUNS_TABLE_SQL, SESSION_TASKS_TABLE_SQL, SessionTaskStore } from './sessionTasks'
 import { BOTS_TABLE_SQL, BotStore } from './bots'
 import { SESSION_RECEIPTS_TABLE_SQL, SessionReceiptStore } from './sessionReceipts'
+import { CommandLedgerStore } from './commandLedger'
 import { SessionRedirectStore } from './sessionRedirectStore'
 import { SessionStore } from './sessionStore'
 import { UserStore } from './userStore'
@@ -68,6 +71,8 @@ export { BotStore } from './bots'
 export type { StoredBot, StoredBotItem, StoredBotItemEvent } from './bots'
 export { SessionReceiptStore } from './sessionReceipts'
 export type { StoredSessionReceipt } from './sessionReceipts'
+export { CommandLedgerStore, COMMAND_LEDGER_TABLE_SQL, COMMAND_LEDGER_TTL_MS, PENDING_UNKNOWN_MS, COMMAND_LEDGER_MAX_BODY_BYTES, COMMAND_LEDGER_PRUNE_BATCH, fitsCommandLedgerBody } from './commandLedger'
+export type { CommandKey, LedgerEntry, CommandClaimResult, CommandPeekResult } from './commandLedger'
 export { SessionStore } from './sessionStore'
 export { UserStore } from './userStore'
 export { PasskeyStore } from './passkeyStore'
@@ -146,6 +151,8 @@ export class Store {
     readonly sessionTasks: SessionTaskStore
     readonly bots: BotStore
     readonly sessionReceipts: SessionReceiptStore
+    /** Command idempotency ledger (`commandLedger.ts`); installed lazily, independent of the receipts. */
+    readonly commandLedger: CommandLedgerStore
     readonly sessionRedirects: SessionRedirectStore
     readonly usage: UsageStore
     readonly turns: TurnStore
@@ -161,7 +168,15 @@ export class Store {
         return this._dbPath
     }
 
-    constructor(dbPath: string) {
+    private timelineIndexReady = false
+
+    /** Opaque equality token. Null means unknown, never a clean hit. */
+    getTimelineStamp(sessionId: string, namespace: string): string | null {
+        if (this.closed || !this.timelineIndexReady) return null
+        return readTimelineStamp(this.db, sessionId, namespace)
+    }
+
+    constructor(dbPath: string, options?: { timelineIndex?: boolean }) {
         this._dbPath = dbPath
         if (dbPath !== ':memory:' && !dbPath.startsWith('file::memory:')) {
             const dir = dirname(dbPath)
@@ -210,6 +225,17 @@ export class Store {
                 db.exec('PRAGMA journal_size_limit = 0')
                 this.db = db
                 this.initSchema()
+                // Install under the same open/retry/close guard as other schema work.
+                if (readHubEnv('BERRY_COMMAND_LEDGER') === '1') new CommandLedgerStore(db).ensureInstalled()
+                // Dark deployments never install write triggers. Once installed, maintain
+                // and repair them even when reads are disabled; another Hub may share this DB.
+                const index = readHubEnv('BERRY_TIMELINE_INDEX')
+                const requested = options?.timelineIndex ?? (index === '1' || (index !== '0' &&
+                    (readHubEnv('BERRY_TIMELINE_READ') === '1' || readHubEnv('BERRY_PREVIEW_BATCH') === '1')))
+                if (requested || db.prepare("SELECT 1 FROM sqlite_master WHERE name='timeline_stamps' OR name='timeline_messages_insert' LIMIT 1").get()) {
+                    ensureTimelineIndex(db)
+                    this.timelineIndexReady = true
+                }
             },
         )
         this.writeGate = new WriteGate({ db: this.db })
@@ -235,6 +261,7 @@ export class Store {
         this.sessionTasks = new SessionTaskStore(this.db)
         this.bots = new BotStore(this.db)
         this.sessionReceipts = new SessionReceiptStore(this.db)
+        this.commandLedger = new CommandLedgerStore(this.db)
         this.sessionRedirects = new SessionRedirectStore(this.db)
         this.usage = new UsageStore(this.db)
         this.turns = new TurnStore(this.db)
@@ -1199,7 +1226,7 @@ export class Store {
 
     /**
      * tiann/hapi#921 (scratchlist v2.2): attachment metadata JSON column.
-     * Bytes live on hub filesystem under HAPI_HOME/scratchlist-attachments/.
+     * Bytes live on hub filesystem under BERRY_HOME/scratchlist-attachments/.
      * Upstream ladder: V11→V12 = session_scratchlist (#896); V12–V14 =
      * message_epochs reconciliation; this step is V14→V15 for attachments.
      *
@@ -1716,7 +1743,7 @@ export class Store {
     /**
      * The sweep of stale job meters reads `WHERE status = 'running' AND heartbeat_at < ?`,
      * which the table's one index (`session_id, status, updated_at`) cannot serve: every
-     * minute would be a full scan of a table that only ever grows (one row per `hapi job
+     * minute would be a full scan of a table that only ever grows (one row per `berry-bot job
      * run`). The index is added here rather than in a versioned migration on purpose —
      * a schema version is a door the build before this one cannot open, and an index is
      * not: a rollback has to start on the database the newer build left behind.

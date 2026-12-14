@@ -27,7 +27,7 @@ function makeSession(initial: Metadata) {
 }
 
 describe('Session Claude id rotation', () => {
-    it('records the rotated-away Claude id so a resume by it finds this HAPI session', () => {
+    it('records the rotated-away Claude id so a resume by it finds this Berry Bot session', () => {
         const { session, metadata } = makeSession({ path: '/tmp', host: 'h' })
 
         session.onSessionFound('claude-a')

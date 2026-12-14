@@ -13,10 +13,10 @@ function parseArgsJson(raw: string): string[] {
     try {
         value = JSON.parse(raw)
     } catch {
-        throw new Error('HAPI_DSH_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_DSH_ACP_ARGS_JSON must be a JSON array of strings')
     }
     if (!Array.isArray(value) || value.some((arg) => typeof arg !== 'string')) {
-        throw new Error('HAPI_DSH_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_DSH_ACP_ARGS_JSON must be a JSON array of strings')
     }
     return value
 }
@@ -29,17 +29,17 @@ export function resolveDshAcpCommand(env: DshAcpEnvironment = process.env): {
     command: string
     args: string[]
 } {
-    const override = env.HAPI_DSH_ACP_COMMAND?.trim()
+    const override = env.BERRY_DSH_ACP_COMMAND?.trim()
     const command = override || DSH_DEFAULT_ACP_COMMAND
-    if (env.HAPI_DSH_ACP_ARGS_JSON?.trim()) {
-        return { command, args: parseArgsJson(env.HAPI_DSH_ACP_ARGS_JSON.trim()) }
+    if (env.BERRY_DSH_ACP_ARGS_JSON?.trim()) {
+        return { command, args: parseArgsJson(env.BERRY_DSH_ACP_ARGS_JSON.trim()) }
     }
-    const config = env.HAPI_DSH_ACP_CONFIG?.trim()
+    const config = env.BERRY_DSH_ACP_CONFIG?.trim()
     if (config) {
         // The official CLI has no `--config` flag: it composes config overlays
         // via `--patch` on top of a profile, so a config-only override still
         // needs `--profile acp`. Legacy community servers that speak
-        // `--config` must be pinned with HAPI_DSH_ACP_COMMAND.
+        // `--config` must be pinned with BERRY_DSH_ACP_COMMAND.
         if (override) return { command, args: ['--config', config] }
         return { command, args: [...DSH_DEFAULT_ACP_ARGS, '--patch', config] }
     }
@@ -50,7 +50,7 @@ export function resolveDshAcpCommand(env: DshAcpEnvironment = process.env): {
 }
 
 /**
- * Env overlay resolving the spawn-time HAPI permission mode onto DSH's
+ * Env overlay resolving the spawn-time Berry Bot permission mode onto DSH's
  * `DSH_PERMISSION_MODE` sandbox preset (read-only / workspace-write /
  * danger-full-access).
  *
@@ -58,11 +58,11 @@ export function resolveDshAcpCommand(env: DshAcpEnvironment = process.env): {
  * read-only preset, `yolo` pins danger-full-access, and `default` /
  * `safe-yolo` stay UNSET so the server applies its own default
  * (workspace-write). A session that never specified a mode (undefined) now
- * also pins danger-full-access: HAPI-side auto-approval is the product
+ * also pins danger-full-access: Berry Bot-side auto-approval is the product
  * default for DSH (user decision 2026-11-17) — the model must be able to
  * install/enable its own plugins without every step hitting a permission
  * card. The preset is read at process spawn only — DSH has no runtime mode
- * RPC, so mid-session mode switches remain HAPI-side auto-approval decisions
+ * RPC, so mid-session mode switches remain Berry Bot-side auto-approval decisions
  * over request_permission and never reach this overlay. A machine-level
  * `DSH_PERMISSION_MODE` already present in the env stays authoritative,
  * mirroring the peer-tools overlay.
@@ -89,8 +89,8 @@ export function createDshBackend(
         command,
         args: opts.questionBridge ? [...args, '--patch', opts.questionBridge.patchPath] : args,
         env: filterEnv({ ...env, ...dshPermissionModeEnvOverlay(opts.permissionMode, env), ...(opts.questionBridge ? {
-            HAPI_DSH_QUESTIONS_URL: opts.questionBridge.url,
-            HAPI_DSH_QUESTIONS_TOKEN: opts.questionBridge.token,
+            BERRY_DSH_QUESTIONS_URL: opts.questionBridge.url,
+            BERRY_DSH_QUESTIONS_TOKEN: opts.questionBridge.token,
         } : {}) }),
         flavor: 'dsh',
         // Verified against the DSH 0.2.2-rc.1 source: session/cancel is a

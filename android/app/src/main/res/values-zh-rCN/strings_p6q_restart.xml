@@ -33,7 +33,7 @@
     <string name="restart_all_failed_invalid_permission_mode">这个会话的 flavor 没有这个权限模式</string>
 
     <string name="restart_error_namespace_forbidden">「重启全部会话」只有 hub 所有者能用。</string>
-    <string name="restart_error_restart_disabled">这个 hub 关掉了重启会话的功能（HAPI_SESSION_RESTART=off）。</string>
+    <string name="restart_error_restart_disabled">这个 hub 关掉了重启会话的功能（BERRY_SESSION_RESTART=off）。</string>
     <string name="restart_error_run_in_progress">这里已经有一批重启在跑了，稍后打开就能看到它的进度。</string>
     <string name="restart_error_run_not_found">这一批已经没了：hub 不再留着它，或者 hub 重启过。</string>
     <string name="restart_error_run_not_running">这一批已经结束了，没有可停的。</string>

@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { DshForkTurnProof } from '@hapi/protocol/apiTypes'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol/modes'
+import type { DshForkTurnProof } from '@berry/protocol/apiTypes'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol/modes'
 import type { StoredMessage } from '../store/types'
 
 function unsupported(): never {
-    throw new Error('Stored HAPI history does not have a verifiable DSH turn shape')
+    throw new Error('Stored Berry Bot history does not have a verifiable DSH turn shape')
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -20,7 +20,7 @@ function rejectTruncation(value: unknown): void {
     const pending = [value]
     while (pending.length > 0) {
         const item = pending.pop()
-        if (typeof item === 'string' && /…\[hapi: truncated \d+ chars\]…/.test(item)) unsupported()
+        if (typeof item === 'string' && /…\[(?:berry|hapi): truncated \d+ chars\]…/.test(item)) unsupported()
         if (item && typeof item === 'object') {
             for (const child of Object.values(item)) pending.push(child)
         }
@@ -47,7 +47,7 @@ type Turn = {
 }
 
 /**
- * Project one full persisted HAPI snapshot, in `getAllMessages` (seq ASC) order.
+ * Project one full persisted Berry Bot snapshot, in `getAllMessages` (seq ASC) order.
  * The anchor is the exact invoked user localId and the cut is BEFORE that user.
  * A historical assistant action uses the next user localId, supplied by the UI.
  * The caller must also prove the complete sequence against durable native events.
@@ -164,6 +164,6 @@ export function projectDshForkProof(messages: readonly StoredMessage[], messageL
         invoked.push(row)
     }
     finishTurn()
-    if (cut === undefined || !keptTurnCount) throw new Error('No completed DSH turn before the selected HAPI user message')
+    if (cut === undefined || !keptTurnCount) throw new Error('No completed DSH turn before the selected Berry Bot user message')
     return { turns, keptTurnCount, prefix: invoked.slice(0, cut) }
 }

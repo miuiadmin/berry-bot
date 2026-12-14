@@ -1,25 +1,25 @@
 ---
-description: "Let agents list, inspect, message and spawn other HAPI sessions with the peer tools, delivery modes (auto, queue, steer) and reply forwarding."
+description: "Let agents list, inspect, message and spawn other Berry Bot sessions with the peer tools, delivery modes (auto, queue, steer) and reply forwarding."
 ---
 
 # Peer sessions
 
-Agents running under HAPI can find, read, message, and start other HAPI sessions on the same hub and namespace. Use this to hand work to another agent, ask a session that already has the context, or split a task across several sessions and collect the answers.
+Agents running under Berry Bot can find, read, message, and start other Berry Bot sessions on the same hub and namespace. Use this to hand work to another agent, ask a session that already has the context, or split a task across several sessions and collect the answers.
 
-The agent does this through four MCP tools that HAPI adds to the session. The same actions are available as `hapi` shell commands.
+The agent does this through four MCP tools that Berry Bot adds to the session. The same actions are available as `berry-bot` shell commands.
 
 ## The tools
 
 | MCP tool | Shell fallback | What it does |
 |----------|----------------|--------------|
-| `list_peers` | `hapi ping-peer --list [--all]` | List peer sessions: id, active, busy/idle, agent, machine, working directory, name. Active sessions only unless `includeInactive` (`--all`). Default 30 rows, max 100. |
-| `inspect_peer` | `hapi inspect-peer <id> [--limit N]` | Read a session's metadata and recent message text (default 30 messages, max 100). Read-only; it never resumes the session. |
-| `ping_peer` | `hapi ping-peer <id> <message>` | Send a message to another session. |
-| `spawn_peer` | `hapi spawn-peer --dir PATH --name TITLE <message>` | Create a new session and deliver its first message (the remit). |
+| `list_peers` | `berry-bot ping-peer --list [--all]` | List peer sessions: id, active, busy/idle, agent, machine, working directory, name. Active sessions only unless `includeInactive` (`--all`). Default 30 rows, max 100. |
+| `inspect_peer` | `berry-bot inspect-peer <id> [--limit N]` | Read a session's metadata and recent message text (default 30 messages, max 100). Read-only; it never resumes the session. |
+| `ping_peer` | `berry-bot ping-peer <id> <message>` | Send a message to another session. |
+| `spawn_peer` | `berry-bot spawn-peer --dir PATH --name TITLE <message>` | Create a new session and deliver its first message (the remit). |
 
 Sessions are addressed by id or a unique id prefix (8 characters is usually enough; the full UUID is best). Titles are only labels — the tools and the agent's instructions treat the UUID as the identity, so renaming a session never breaks a reference.
 
-Inside a session, prefer the MCP tools. The shell commands use the CLI's own hub URL and token (`HAPI_API_URL` / `CLI_API_TOKEN`, or `~/.hapi/settings.json` from `hapi auth login`); on a runner that talks to a hub on another host, `list_peers` already works with the session's credentials while `hapi ping-peer --list` needs that configuration. See [Installation → Split hub + remote runner](./installation.md#split-hub-remote-runner-peer-discovery).
+Inside a session, prefer the MCP tools. The shell commands use the CLI's own hub URL and token (`BERRY_API_URL` / `CLI_API_TOKEN`, or `~/.berry-bot/settings.json` from `berry-bot auth login`); on a runner that talks to a hub on another host, `list_peers` already works with the session's credentials while `berry-bot ping-peer --list` needs that configuration. See [Installation → Split hub + remote runner](./installation.md#split-hub-remote-runner-peer-discovery).
 
 For Claude, `list_peers` is pre-approved; `inspect_peer`, `ping_peer`, and `spawn_peer` go through the normal permission prompt unless the session's permission mode auto-approves them.
 
@@ -46,25 +46,25 @@ Agents are instructed that `/sessions/<id>` is a hub path, not a file, and to ca
 
 Steering is supported for remote Claude, Codex, OpenCode, Pi, Cursor ACP, and Antigravity (ACP) sessions. Steering does not abort the target's turn or guarantee an immediate answer. Use `steer` for findings the peer needs now, such as a correction or blocker; use `queue` for updates that can wait.
 
-From the shell: `hapi ping-peer <id> <message> --delivery-mode auto|queue|steer`. Read the message from a file with `--message-file PATH`, or from stdin with `--message-file -`.
+From the shell: `berry-bot ping-peer <id> <message> --delivery-mode auto|queue|steer`. Read the message from a file with `--message-file PATH`, or from stdin with `--message-file -`.
 
 When `auto` cannot confirm a steer after the hub accepted the message, it keeps that one accepted message instead of sending it again, and the result says why it did not steer. If a send is unconfirmed, inspect the target before retrying.
 
 ### Inactive peers
 
-`ping_peer` refuses an inactive target and sends nothing, unless you pass `wake: true` (shell: `--wake`). Waking resumes the session, waits for it to come online (default 60 s; `--wait SECONDS` or `HAPI_WAIT_ACTIVE_SECS`), then queues the message. The shell command exits with code 5 when it refuses an inactive target.
+`ping_peer` refuses an inactive target and sends nothing, unless you pass `wake: true` (shell: `--wake`). Waking resumes the session, waits for it to come online (default 60 s; `--wait SECONDS` or `BERRY_WAIT_ACTIVE_SECS`), then queues the message. The shell command exits with code 5 when it refuses an inactive target.
 
 Agents are told to wake a peer only when you asked for it or the handed-off work requires that peer to act — never for status or "done" notes — and to message only peers tied to their task: a session you cited, their parent, or sessions they spawned. `list_peers` is a directory, not a broadcast list.
 
 ### Waiting for a reply
 
-Pass `waitForReply: true` to `ping_peer` or `spawn_peer` and the calling agent can end its turn. When the peer's turn ends, HAPI posts the peer's latest reply back into the calling session as a new message, which starts the caller's next turn:
+Pass `waitForReply: true` to `ping_peer` or `spawn_peer` and the calling agent can end its turn. When the peer's turn ends, Berry Bot posts the peer's latest reply back into the calling session as a new message, which starts the caller's next turn:
 
 - If the peer took further messages before finishing, the reply to your task and the peer's latest reply are both included.
 - If the task is canceled before it runs, or the peer stops without replying, the caller is told so.
-- HAPI stops waiting after 6 hours and tells the caller to check the peer with `inspect_peer`.
+- Berry Bot stops waiting after 6 hours and tells the caller to check the peer with `inspect_peer`.
 
-Reply forwarding is MCP-only (no shell flag) and runs inside the calling session's HAPI process: if that process exits first, the reply stays only in the peer session. Pi peers do not report the end of a turn, so the tool returns immediately and asks the caller to check with `inspect_peer` instead.
+Reply forwarding is MCP-only (no shell flag) and runs inside the calling session's Berry Bot process: if that process exits first, the reply stays only in the peer session. Pi peers do not report the end of a turn, so the tool returns immediately and asks the caller to check with `inspect_peer` instead.
 
 To hand the waiting to the hub instead, pass `replyVia: 'hub'` (shell: `--receipt hub`). The hub then posts the peer's reply back into the calling session when its turn ends, whether or not the calling session's process is still running, and for peers of every agent. A bot's home chat uses this by default; everywhere else the default is unchanged. See [Bots](./bots.md).
 
@@ -88,7 +88,7 @@ To hand the waiting to the hub instead, pass `replyVia: 'hub'` (shell: `--receip
 
 ### Parent stamp
 
-When a session spawns a peer (MCP `spawn_peer`, or `hapi spawn-peer` with `HAPI_SESSION_ID` set), HAPI prepends a `## Parent` block to the remit with a `[title](/sessions/<uuid>)` link to the spawning session. The child can always find and message its parent by UUID, even after either session is renamed. The block is not added twice if the remit already cites the parent under `## Parent`. An in-session MCP spawn without a known parent session id is refused.
+When a session spawns a peer (MCP `spawn_peer`, or `berry-bot spawn-peer` with `BERRY_SESSION_ID` set), Berry Bot prepends a `## Parent` block to the remit with a `[title](/sessions/<uuid>)` link to the spawning session. The child can always find and message its parent by UUID, even after either session is renamed. The block is not added twice if the remit already cites the parent under `## Parent`. An in-session MCP spawn without a known parent session id is refused.
 
 ### Spawn defaults
 
@@ -111,7 +111,7 @@ Any session can be the target of `ping_peer` and `inspect_peer`, whatever its ag
 
 ## Disabling peer tools
 
-Set `HAPI_DISABLE_PEER_TOOLS=1` (or `true` / `yes`) in the runner's environment to keep agents out of other sessions. The four tools are not registered, the peer instructions are dropped from agent system prompts, and `hapi ping-peer` / `inspect-peer` / `spawn-peer` run from inside a wrapped agent fail with an explicit error. Agents that see a pasted `/sessions/<id>` are told to ask you for the context instead. Your own terminal, without the variable, keeps full CLI access. See [Installation → Disabling peer tools on a runner](./installation.md#disabling-peer-tools-on-a-runner).
+Set `BERRY_DISABLE_PEER_TOOLS=1` (or `true` / `yes`) in the runner's environment to keep agents out of other sessions. The four tools are not registered, the peer instructions are dropped from agent system prompts, and `berry-bot ping-peer` / `inspect-peer` / `spawn-peer` run from inside a wrapped agent fail with an explicit error. Agents that see a pasted `/sessions/<id>` are told to ask you for the context instead. Your own terminal, without the variable, keeps full CLI access. See [Installation → Disabling peer tools on a runner](./installation.md#disabling-peer-tools-on-a-runner).
 
 ## Limits
 

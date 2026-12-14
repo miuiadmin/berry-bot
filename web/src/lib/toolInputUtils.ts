@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 
 export function getInputString(input: unknown, key: string): string | null {
     if (!isObject(input)) return null

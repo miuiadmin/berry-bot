@@ -1,10 +1,10 @@
 ---
-description: "Fork, rewind, branch across harnesses and export HAPI conversations, with per-agent support for Claude Code, Codex, OpenCode, Grok and Pi."
+description: "Fork, rewind, branch across harnesses and export Berry Bot conversations, with per-agent support for Claude Code, Codex, OpenCode, Grok and Pi."
 ---
 
 # Fork, rewind, branch and export
 
-HAPI gives you four ways to work with a conversation's history:
+Berry Bot gives you four ways to work with a conversation's history:
 
 | Action | What it does | Source session |
 |--------|--------------|----------------|
@@ -17,7 +17,7 @@ None of these touch your files. A fork or rewind changes only the conversation; 
 
 ## Which agents support what
 
-Fork and rewind use each agent's own history API, so support depends on the agent. HAPI shows a control only after the agent reports that it supports it. If you don't see a button, the session doesn't support that action.
+Fork and rewind use each agent's own history API, so support depends on the agent. Berry Bot shows a control only after the agent reports that it supports it. If you don't see a button, the session doesn't support that action.
 
 | Agent | Fork latest turn | Fork at a message | Rewind | Fork from session list | Branch from this session |
 |-------|------------------|-------------------|--------|------------------------|--------------------------|
@@ -28,17 +28,17 @@ Fork and rewind use each agent's own history API, so support depends on the agen
 | Pi | Yes¹ | Yes¹ | Yes¹ | — | — |
 | Gemini, Kimi, Copilot, Cursor, Antigravity, DeepSeek Harness | — | — | — | — | — |
 
-¹ Detected when the session starts. HAPI shows the control only if the installed agent version provides the API:
+¹ Detected when the session starts. Berry Bot shows the control only if the installed agent version provides the API:
 
 - **Grok Build:** its fork and rewind extension methods.
 - **OpenCode:** the v2 history API. OpenCode v1 never gets these controls. Rewind also needs v2's staged revert endpoints.
-- **Pi:** its fork and history-entry RPC commands. HAPI's code assumes Pi 0.83 or later.
+- **Pi:** its fork and history-entry RPC commands. Berry Bot's code assumes Pi 0.83 or later.
 
 Export works for every session, whatever the agent.
 
 ## Fork
 
-A fork creates a new HAPI session from a copy of the agent's native conversation and opens it. Its title starts as **Fork: _source title_**. The new session gets the transcript up to the fork point, and the source session isn't changed.
+A fork creates a new Berry Bot session from a copy of the agent's native conversation and opens it. Its title starts as **Fork: _source title_**. The new session gets the transcript up to the fork point, and the source session isn't changed.
 
 ### Fork from the latest turn
 
@@ -48,31 +48,31 @@ When the agent finishes a turn, a **Fork** button appears in the action row of t
 
 On agents that support it, earlier user messages also show **Fork**. The new session keeps everything **before** that message. The message you picked and everything after it are left out, so you can send a different prompt from that point.
 
-A message gets the button only if HAPI recorded a native history point for it. Messages from before the agent supported history points, or messages HAPI couldn't map to a native turn, have no button.
+A message gets the button only if Berry Bot recorded a native history point for it. Messages from before the agent supported history points, or messages Berry Bot couldn't map to a native turn, have no button.
 
 ### Fork while Codex is working
 
 Codex can fork a completed turn while another turn is still running:
 
 - **In chat:** user messages whose turns have completed keep their **Fork** button while Codex works on a later turn.
-- **From the session list:** open the session's menu and choose **Fork session**. If a turn is running, HAPI forks **through the last completed turn**. The running turn is left out, and the source session keeps working. If no turn has completed yet, the action is disabled and explains why.
+- **From the session list:** open the session's menu and choose **Fork session**. If a turn is running, Berry Bot forks **through the last completed turn**. The running turn is left out, and the source session keeps working. If no turn has completed yet, the action is disabled and explains why.
 
 ### Fork an archived Codex session
 
-You can also fork an inactive Codex session from its chat, or an archived one from the session list. The source machine must be online, and its runner must support archived Codex forks. HAPI forks the stored native thread without reopening the source and without sending it a prompt. For recovery details, see [Codex shared sessions → Fork an archived conversation](./codex-shared-sessions.md#fork-an-archived-conversation).
+You can also fork an inactive Codex session from its chat, or an archived one from the session list. The source machine must be online, and its runner must support archived Codex forks. Berry Bot forks the stored native thread without reopening the source and without sending it a prompt. For recovery details, see [Codex shared sessions → Fork an archived conversation](./codex-shared-sessions.md#fork-an-archived-conversation).
 
 ### When fork is unavailable
 
-HAPI refuses a fork, apart from the Codex cases above, when:
+Berry Bot refuses a fork, apart from the Codex cases above, when:
 
 - the agent is still working on a turn
 - the session has queued messages that haven't been sent yet
 - the session is running in local (terminal) mode. Use remote mode. Codex shared sessions don't have this restriction.
-- the session's native history no longer matches HAPI's copy
+- the session's native history no longer matches Berry Bot's copy
 
 ## Rewind
 
-**Rewind** appears on user messages for Grok Build, OpenCode v2 and Pi. It removes that message and everything after it from the session, both in the agent's native history and in HAPI's transcript. You then continue from the turn before it. After you confirm, the chat refreshes to the shortened history.
+**Rewind** appears on user messages for Grok Build, OpenCode v2 and Pi. It removes that message and everything after it from the session, both in the agent's native history and in Berry Bot's transcript. You then continue from the turn before it. After you confirm, the chat refreshes to the shortened history.
 
 ::: warning
 Rewind permanently deletes the later conversation, and files are not restored. To keep the original, fork instead.
@@ -108,7 +108,7 @@ You can't rewind while the agent is working, while messages are queued, in local
 - The source can't have a turn running or queued messages. Inactive sources can be branched.
 - The reference text must fit in 256 KiB. If it doesn't, pick an earlier boundary.
 
-If the request fails or its response is lost, submit the dialog again without changing any options. HAPI then recovers the same branch session instead of creating a second one.
+If the request fails or its response is lost, submit the dialog again without changing any options. Berry Bot then recovers the same branch session instead of creating a second one.
 
 ## Export
 
@@ -121,7 +121,7 @@ Export the conversation from the web app's session header menu or the session li
 
 The file is named `<title>-<id prefix>-<date>.json` or `.md`.
 
-- **Over 20,000 messages:** HAPI warns you first. You can still choose **Download anyway**.
+- **Over 20,000 messages:** Berry Bot warns you first. You can still choose **Download anyway**.
 - **Estimated over 100 MB:** the hub refuses the export.
 
 ## Mobile apps

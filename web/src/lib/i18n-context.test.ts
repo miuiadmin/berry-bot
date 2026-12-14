@@ -57,7 +57,7 @@ describe('normalizeLocaleTag', () => {
 
 describe('detectInitialLocale', () => {
     it('prefers an explicit stored choice over Telegram', () => {
-        localStorage.setItem('hapi-lang', 'en')
+        localStorage.setItem('berry-lang', 'en')
         setTelegramLanguage('ru')
 
         expect(detectInitialLocale()).toBe('en')
@@ -124,7 +124,7 @@ describe('applyLateTelegramLocale', () => {
     })
 
     it('does not override a manual choice made while the SDK loaded', () => {
-        localStorage.setItem('hapi-lang', 'en')
+        localStorage.setItem('berry-lang', 'en')
         const apply = vi.fn()
 
         expect(applyLateTelegramLocale('ru', apply)).toBe(false)

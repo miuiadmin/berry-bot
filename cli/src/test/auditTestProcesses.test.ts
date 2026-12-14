@@ -19,7 +19,7 @@ describe('findTestOwnedProcesses', () => {
             process.execPath,
             ['-e', 'setInterval(() => {}, 1000)'],
             {
-                env: { ...process.env, HAPI_TEST_MARKER: markerValue },
+                env: { ...process.env, BERRY_TEST_MARKER: markerValue },
                 stdio: 'ignore',
             }
         )
@@ -42,7 +42,7 @@ describe('findTestOwnedProcesses', () => {
         const child = spawnMarkedChild(markerValue)
         await new Promise<void>((resolve) => child.once('spawn', () => resolve()))
 
-        const marker = `HAPI_TEST_MARKER=${markerValue}`
+        const marker = `BERRY_TEST_MARKER=${markerValue}`
         let found = findTestOwnedProcesses(marker)
         // The scan runs immediately after spawn; allow a short settling window
         // for the process table to reflect the new child.
@@ -58,10 +58,10 @@ describe('findTestOwnedProcesses', () => {
             ppid: process.pid,
         })
         expect(found[0].rssKb).toBeGreaterThan(0)
-        expect(found[0].command).not.toContain(`HAPI_TEST_MARKER=${markerValue}`)
+        expect(found[0].command).not.toContain(`BERRY_TEST_MARKER=${markerValue}`)
     })
 
     it('returns an empty list when no process carries the marker', () => {
-        expect(findTestOwnedProcesses(`HAPI_TEST_MARKER=nonexistent-${Date.now()}`)).toEqual([])
+        expect(findTestOwnedProcesses(`BERRY_TEST_MARKER=nonexistent-${Date.now()}`)).toEqual([])
     })
 })

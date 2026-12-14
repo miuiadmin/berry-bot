@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import type { ClaudeModelSummary, ClaudeModelsResponse } from '@hapi/protocol/apiTypes'
+import type { ClaudeModelSummary, ClaudeModelsResponse } from '@berry/protocol/apiTypes'
 import { getDefaultClaudeCodePath } from '@/claude/sdk/utils'
 import { withBunRuntimeEnv } from '@/utils/bunRuntime'
 import { killProcessByChildProcess } from '../../utils/process'
@@ -21,7 +21,7 @@ interface CacheEntry {
 // cached: a user who just logged in should not wait out the TTL.
 const CACHE_TTL_MS = 5 * 60_000
 const PROBE_TIMEOUT_MS = 15_000
-const PROBE_REQUEST_ID = 'hapi-claude-models-probe'
+const PROBE_REQUEST_ID = 'berry-bot-claude-models-probe'
 const cache = new Map<string, CacheEntry>()
 const inflight = new Map<string, Promise<ListClaudeModelsResponse>>()
 let cacheGeneration = 0
@@ -239,7 +239,7 @@ export function _resetClaudeModelsCacheForTests(): void {
 
 /** Throws on failure; the RPC handler turns that into an error response. */
 export async function listClaudeModels(): Promise<ListClaudeModelsResponse> {
-    // Keyed by executable: HAPI_CLAUDE_PATH can point a runner at a different
+    // Keyed by executable: BERRY_CLAUDE_PATH can point a runner at a different
     // claude install, whose catalog is its own.
     const executable = getDefaultClaudeCodePath()
     const now = Date.now()

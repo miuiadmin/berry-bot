@@ -41,7 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -186,7 +186,7 @@ fun BerryTextField(
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
-                        Text(text = placeholder, style = textStyle, color = MaterialTheme.hapi.hint)
+                        Text(text = placeholder, style = textStyle, color = MaterialTheme.berry.hint)
                     }
                     inner()
                 }

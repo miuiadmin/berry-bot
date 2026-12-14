@@ -1,4 +1,4 @@
-import { requiresRuntimeEffortOptions, usesFixedEffortOptions } from '@hapi/protocol'
+import { requiresRuntimeEffortOptions, usesFixedEffortOptions } from '@berry/protocol'
 
 export type CodexComposerReasoningEffortOption = {
     value: string | null

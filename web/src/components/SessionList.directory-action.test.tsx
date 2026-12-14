@@ -15,16 +15,16 @@ const SEARCH_PLACEHOLDER = 'Search title/path/Agent/machine/ID…'
 
 afterEach(() => {
     cleanup()
-    localStorage.removeItem('hapi-session-preview-limit')
+    localStorage.removeItem('berry-session-preview-limit')
     // Explicit off keeps the rest of this file independent of the default.
-    localStorage.setItem('hapi-pin-in-progress-sessions', 'off')
-    localStorage.removeItem('hapi-session-list-machine-filter')
+    localStorage.setItem('berry-pin-in-progress-sessions', 'off')
+    localStorage.removeItem('berry-session-list-machine-filter')
 })
 
 beforeEach(() => {
     // This file picks the pin mode explicitly, so every suite here models a
     // device that already went through the fork's one-time restore.
-    localStorage.setItem('hapi-pin-in-progress-restored-v1', '1')
+    localStorage.setItem('berry-pin-in-progress-restored-v1', '1')
 })
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
@@ -395,7 +395,7 @@ describe('SessionList time filter', () => {
         const session = makeSession({
             id: 'session-1',
             updatedAt: Date.now(),
-            metadata: { path: '/work/hapi', name: 'Session' }
+            metadata: { path: '/work/berry', name: 'Session' }
         })
 
         renderWithProviders(
@@ -429,7 +429,7 @@ describe('SessionList time filter', () => {
         const session = makeSession({
             id: 'session-1',
             updatedAt: Date.now(),
-            metadata: { path: '/work/hapi', name: 'Session' }
+            metadata: { path: '/work/berry', name: 'Session' }
         })
 
         renderWithProviders(
@@ -469,7 +469,7 @@ describe('SessionList collapsed search', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: Date.now(),
-                    metadata: { path: '/work/hapi', name: 'Session' }
+                    metadata: { path: '/work/berry', name: 'Session' }
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -817,14 +817,14 @@ describe('SessionList selection', () => {
             active: true,
             updatedAt: 200,
             lastUserMessageAt: 200,
-            metadata: { path: '/work/hapi', name: 'First session', flavor: 'codex' }
+            metadata: { path: '/work/berry', name: 'First session', flavor: 'codex' }
         })
         const second = makeSession({
             id: 'session-second',
             active: true,
             updatedAt: 100,
             lastUserMessageAt: 100,
-            metadata: { path: '/work/hapi', name: 'Second session', flavor: 'codex' }
+            metadata: { path: '/work/berry', name: 'Second session', flavor: 'codex' }
         })
 
         const renderList = (sessions: SessionSummary[]) => (
@@ -893,7 +893,7 @@ describe('SessionList collapse behavior', () => {
     }
 
     function getProjectPanel(): Element {
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         const panel = header.nextElementSibling
         if (!panel) {
             throw new Error('Expected project collapse panel')
@@ -902,7 +902,7 @@ describe('SessionList collapse behavior', () => {
     }
 
     it('keeps a selected running path collapsed across live session-list refreshes', async () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const baseSessions = [
             makeSession({
                 id: 'session-running',
@@ -910,12 +910,12 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 pendingRequestsCount: 1,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-old',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Older task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Older task', flavor: 'codex' },
             })
         ]
         const { rerender } = render(renderSessionList(baseSessions))
@@ -940,14 +940,14 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('leaves active sessions in directory groups when pin-in-progress is off', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'off')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'off')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
@@ -958,26 +958,26 @@ describe('SessionList collapse behavior', () => {
         render(renderSessionList(sessions, null))
 
         expect(screen.queryByTitle('In progress')).toBeNull()
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Running task/ })).toBeInTheDocument()
         // Active group stays expanded by default so the project glance is immediate.
-        expect(screen.getByTitle('/work/hapi').nextElementSibling?.getAttribute('data-open')).toBe('true')
+        expect(screen.getByTitle('/work/berry').nextElementSibling?.getAttribute('data-open')).toBe('true')
     })
 
     it('pins active sessions into In progress when mode is all activity', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -989,7 +989,7 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('keeps project-pinned active sessions in their project group when the preference is on', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-pinned-running',
@@ -997,12 +997,12 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 pinned: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Pinned running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Pinned running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1014,7 +1014,7 @@ describe('SessionList collapse behavior', () => {
 
     it('keeps In progress above project-pin groups; project pin stays first inside its group', () => {
         // Legacy true → all (tri-state); floater under In progress; project folders stay below.
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'true')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'true')
         const sessions = [
             makeSession({
                 id: 'session-global',
@@ -1072,7 +1072,7 @@ describe('SessionList collapse behavior', () => {
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1082,8 +1082,8 @@ describe('SessionList collapse behavior', () => {
 
         render(renderSessionList(sessions, null, { 'machine-1': 'NUC' }))
 
-        expect(screen.getByTitle('work/hapi')).toBeInTheDocument()
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(screen.getByTitle('work/berry')).toBeInTheDocument()
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
     })
 
     it('keeps machine labels on global pinned rows with multiple machines', () => {
@@ -1093,7 +1093,7 @@ describe('SessionList collapse behavior', () => {
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1117,19 +1117,19 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(screen.getByText('work/hapi · NUC')).toHaveAttribute('title', 'work/hapi · NUC')
+        expect(screen.getByText('work/berry · NUC')).toHaveAttribute('title', 'work/berry · NUC')
         expect(screen.getByText('work/docs · Laptop')).toHaveAttribute('title', 'work/docs · Laptop')
     })
 
     it('omits the machine label from global pinned rows when filtered to one machine', () => {
-        localStorage.setItem('hapi-session-list-machine-filter', 'machine-1')
+        localStorage.setItem('berry-session-list-machine-filter', 'machine-1')
         const sessions = [
             makeSession({
                 id: 'session-global-pinned-one',
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1153,13 +1153,13 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(screen.getByTitle('work/hapi')).toBeInTheDocument()
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(screen.getByTitle('work/berry')).toBeInTheDocument()
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
         expect(screen.queryByRole('button', { name: /Other global pinned task/ })).toBeNull()
     })
 
     it('omits the redundant machine label from pinned rows with one machine', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'true')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'true')
         const sessions = [
             makeSession({
                 id: 'session-running',
@@ -1167,7 +1167,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1177,12 +1177,12 @@ describe('SessionList collapse behavior', () => {
 
         render(renderSessionList(sessions, null, { 'machine-1': 'NUC' }))
 
-        expect(getSessionPath('work/hapi')).toHaveAttribute('title', 'work/hapi')
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(getSessionPath('work/berry')).toHaveAttribute('title', 'work/berry')
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
     })
 
     it('keeps machine labels on pinned rows with multiple machines', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'true')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'true')
         const sessions = [
             makeSession({
                 id: 'session-running',
@@ -1190,7 +1190,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1215,13 +1215,13 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(getSessionPath('work/hapi · NUC')).toHaveAttribute('title', 'work/hapi · NUC')
+        expect(getSessionPath('work/berry · NUC')).toHaveAttribute('title', 'work/berry · NUC')
         expect(getSessionPath('work/docs · Laptop')).toHaveAttribute('title', 'work/docs · Laptop')
     })
 
     it('omits the machine label when a multi-machine list is filtered to one machine', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'true')
-        localStorage.setItem('hapi-session-list-machine-filter', 'machine-1')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'true')
+        localStorage.setItem('berry-session-list-machine-filter', 'machine-1')
         const sessions = [
             makeSession({
                 id: 'session-running',
@@ -1229,7 +1229,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1254,13 +1254,13 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(getSessionPath('work/hapi')).toHaveAttribute('title', 'work/hapi')
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(getSessionPath('work/berry')).toHaveAttribute('title', 'work/berry')
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
         expect(screen.queryByRole('button', { name: /Other machine task/ })).toBeNull()
     })
 
     it('pins idle sessions with a running attachedJob when mode is jobs', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'jobs')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'jobs')
         const sessions = [
             makeSession({
                 id: 'session-beets',
@@ -1282,7 +1282,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Thinking agent', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Thinking agent', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1291,12 +1291,12 @@ describe('SessionList collapse behavior', () => {
         expect(screen.getByText(/Jobs \(1\)/)).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Music drain/ })).toBeInTheDocument()
         // Thinking agent is not a long-running job — stays in directory under jobs mode.
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Thinking agent/ })).toBeInTheDocument()
     })
 
     it('keeps job and working sessions in their directory groups when the preference was never set (fork default)', () => {
-        localStorage.removeItem('hapi-pin-in-progress-sessions')
+        localStorage.removeItem('berry-pin-in-progress-sessions')
         const sessions = [
             makeSession({
                 id: 'session-beets',
@@ -1318,7 +1318,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Thinking agent', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Thinking agent', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1329,21 +1329,21 @@ describe('SessionList collapse behavior', () => {
         expect(screen.queryByTitle('In progress')).toBeNull()
         fireEvent.click(screen.getByTitle('/music'))
         expect(screen.getByRole('button', { name: /Music drain/ })).toBeInTheDocument()
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Thinking agent/ })).toBeInTheDocument()
     })
 
     it.each(['jobs', 'all'] as const)('restores a device stuck on the stored %s: nothing floats on the first load', (stored) => {
         // Upstream #1424 persisted these under the same key a real choice uses.
-        localStorage.setItem('hapi-pin-in-progress-sessions', stored)
-        localStorage.removeItem('hapi-pin-in-progress-restored-v1')
+        localStorage.setItem('berry-pin-in-progress-sessions', stored)
+        localStorage.removeItem('berry-pin-in-progress-restored-v1')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-pending',
@@ -1356,8 +1356,8 @@ describe('SessionList collapse behavior', () => {
         render(renderSessionList(sessions, null))
 
         expect(screen.queryByTitle('In progress')).toBeNull()
-        expect(localStorage.getItem('hapi-pin-in-progress-sessions')).toBe('off')
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(localStorage.getItem('berry-pin-in-progress-sessions')).toBe('off')
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Running task/ })).toBeInTheDocument()
         expect(screen.getByTitle('/work/other')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Pending task/ })).toBeInTheDocument()
@@ -1367,7 +1367,7 @@ describe('SessionList collapse behavior', () => {
         vi.useFakeTimers()
         try {
             const now = Date.now()
-            localStorage.setItem('hapi-pin-in-progress-sessions', 'jobs')
+            localStorage.setItem('berry-pin-in-progress-sessions', 'jobs')
             const sessions = [makeSession({ id: 'stale', active: false, updatedAt: now,
                 metadata: { path: '/batch', name: 'History' }, attachedJob: {
                     key: 'job', label: 'Batch', status: 'running', startedAt: now - 900_000,
@@ -1385,7 +1385,7 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('keeps a real agent turn in Running when a job is also attached (#1553)', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-job-thinking',
@@ -1413,7 +1413,7 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('puts pending operator action ahead of Jobs when both apply', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'jobs')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'jobs')
         const sessions = [
             makeSession({
                 id: 'session-job-and-pending',
@@ -1448,7 +1448,7 @@ describe('SessionList collapse behavior', () => {
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1459,20 +1459,20 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('keeps quiet connected sessions in directory groups when pin-in-progress is on', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-pending',
@@ -1489,13 +1489,13 @@ describe('SessionList collapse behavior', () => {
         expect(screen.getByText(/pending \(1\)/)).toBeInTheDocument()
         expect(screen.queryByText(/Idle \(/)).toBeNull()
         // Quiet active stays under its project directory, not an Idle pin bucket.
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Quiet task/ })).toBeInTheDocument()
         expect(getProjectPanel().getAttribute('data-open')).toBe('true')
     })
 
     it('keeps new-session-in-directory actions for projects whose rows all floated', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const onNewSessionInDirectory = vi.fn()
         const sessions = [
             makeSession({
@@ -1503,7 +1503,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', machineId: 'machine-1', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', machineId: 'machine-1', name: 'Running task', flavor: 'codex' },
             }),
         ]
         renderWithProviders(
@@ -1522,23 +1522,23 @@ describe('SessionList collapse behavior', () => {
 
         expect(screen.getByTitle('In progress')).toBeInTheDocument()
         // The project header survives as an action-only header.
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         expect(header.nextElementSibling).toBeNull()
 
         fireEvent.click(screen.getByRole('button', { name: 'New session in this directory' }))
         expect(onNewSessionInDirectory).toHaveBeenCalledWith({
             machineId: 'machine-1',
-            directory: '/work/hapi',
+            directory: '/work/berry',
         })
     })
 
     it('keeps an explicit fold when a selected job expires and moves back into its project', async () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
-        const idle = makeSession({ id: 'idle', active: true, metadata: { path: '/work/hapi', name: 'Idle' } })
-        const job = makeSession({ id: 'job', active: false, metadata: { path: '/work/hapi', name: 'Batch' },
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
+        const idle = makeSession({ id: 'idle', active: true, metadata: { path: '/work/berry', name: 'Idle' } })
+        const job = makeSession({ id: 'job', active: false, metadata: { path: '/work/berry', name: 'Batch' },
             attachedJob: { key: 'batch', label: 'Batch', status: 'running', startedAt: 1, updatedAt: 1, heartbeatAt: Date.now() } })
         const { rerender } = render(renderSessionList([idle, job], null))
-        fireEvent.click(screen.getByTitle('/work/hapi'))
+        fireEvent.click(screen.getByTitle('/work/berry'))
         expect(getProjectPanel().getAttribute('data-open')).toBeNull()
         rerender(renderSessionList([idle, job], 'job'))
         rerender(renderSessionList([idle, { ...job, attachedJob: { ...job.attachedJob!, heartbeatAt: 1 } }], 'job'))
@@ -1551,12 +1551,12 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-first',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-next',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Next task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Next task', flavor: 'codex' },
             })
         ]
         const { rerender } = render(renderSessionList(sessions))
@@ -1572,7 +1572,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 110,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
         ], 'session-next'))
 
@@ -1587,12 +1587,12 @@ describe('SessionList collapse behavior', () => {
                 id: 'session-pinned',
                 pinned: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Pinned task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Pinned task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1605,20 +1605,20 @@ describe('SessionList collapse behavior', () => {
     it('does not pin quiet connected sessions as in-progress (#1404 jobs stand)', () => {
         // Connected (session.active) ≠ working. Mode key `all` floats jobs +
         // working + pending only — never quiet connected sockets.
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1632,19 +1632,19 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('keeps the running section open while searching even when collapsed', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions))
@@ -1674,17 +1674,17 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
 
-        const projectHeader = screen.getByTitle('/work/hapi')
+        const projectHeader = screen.getByTitle('/work/berry')
         const projectPanel = projectHeader.nextElementSibling
         expect(projectPanel?.getAttribute('data-open')).toBeNull()
 
@@ -1717,17 +1717,17 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-selected',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Selected task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Selected task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-match',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, 'session-selected'))
 
-        const projectHeader = screen.getByTitle('/work/hapi')
+        const projectHeader = screen.getByTitle('/work/berry')
         const projectPanel = projectHeader.nextElementSibling
         await waitFor(() => {
             expect(projectPanel?.getAttribute('data-open')).toBe('true')
@@ -1749,14 +1749,14 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('toggles the running section with the keyboard', () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
         const sessions = [
             makeSession({
                 id: 'session-running',
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions))
@@ -1797,12 +1797,12 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('keeps the configured session preview fold while searching', () => {
-        localStorage.setItem('hapi-session-preview-limit', '2')
+        localStorage.setItem('berry-session-preview-limit', '2')
         const sessions = Array.from({ length: 4 }, (_, index) => makeSession({
             id: `matching-${index + 1}`,
             updatedAt: 100 - index,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Matching task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1829,11 +1829,11 @@ describe('SessionList collapse behavior', () => {
         const sessions = [makeSession({
             id: 'session-closed',
             updatedAt: 100,
-            metadata: { path: '/work/hapi', name: 'Closed task', flavor: 'codex' },
+            metadata: { path: '/work/berry', name: 'Closed task', flavor: 'codex' },
         })]
         render(renderSessionList(sessions, null))
 
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         expect(screen.queryByRole('button', { name: /Closed task/ })).toBeNull()
 
         fireEvent.click(header)
@@ -1852,11 +1852,11 @@ describe('SessionList collapse behavior', () => {
         const sessions = [makeSession({
             id: 'session-closed',
             updatedAt: 100,
-            metadata: { path: '/work/hapi', name: 'Closed task', flavor: 'codex' },
+            metadata: { path: '/work/berry', name: 'Closed task', flavor: 'codex' },
         })]
         render(renderSessionList(sessions, null))
 
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         fireEvent.click(header)
         const row = screen.getByRole('button', { name: /Closed task/ })
         fireEvent.contextMenu(row)
@@ -1874,19 +1874,19 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('expands and collapses the session preview one batch at a time', () => {
-        localStorage.setItem('hapi-session-preview-limit', '2')
+        localStorage.setItem('berry-session-preview-limit', '2')
         const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
             id: `session-${index + 1}`,
             updatedAt: 100 - index,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
         }))
 
         render(renderSessionList(sessions, null))
-        fireEvent.click(screen.getByTitle('/work/hapi'))
+        fireEvent.click(screen.getByTitle('/work/berry'))
 
         expect(screen.getByRole('button', { name: 'Expand 2' })).toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Collapse 2' })).toBeNull()
@@ -1918,14 +1918,14 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('does not offer a no-op collapse when required sessions exceed the preview limit', () => {
-        localStorage.setItem('hapi-session-preview-limit', '2')
+        localStorage.setItem('berry-session-preview-limit', '2')
         const sessions = Array.from({ length: 4 }, (_, index) => makeSession({
             id: `session-${index + 1}`,
             updatedAt: 100 - index,
             active: index > 0,
             pendingRequestsCount: index > 0 ? 1 : 0,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1949,14 +1949,14 @@ describe('SessionList collapse behavior', () => {
     })
 
     it('expands from the rendered count when required sessions exceed the preview limit', () => {
-        localStorage.setItem('hapi-session-preview-limit', '2')
+        localStorage.setItem('berry-session-preview-limit', '2')
         const sessions = Array.from({ length: 8 }, (_, index) => makeSession({
             id: `session-${index + 1}`,
             updatedAt: 100 - index,
             active: index < 5,
             pendingRequestsCount: index < 5 ? 1 : 0,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1983,12 +1983,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2030,7 +2030,7 @@ describe('SessionList search toggle', () => {
             const matchingSession = makeSession({
                 id: 'content-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2082,13 +2082,13 @@ describe('SessionList search toggle', () => {
     })
 
     it('applies the active-only sidebar filter to content-search results', async () => {
-        localStorage.setItem('hapi-show-active-sessions-only', 'true')
+        localStorage.setItem('berry-show-active-sessions-only', 'true')
         vi.useFakeTimers()
         try {
             const inactiveMatch = makeSession({
                 id: 'inactive-content-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Inactive content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Inactive content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2131,24 +2131,24 @@ describe('SessionList search toggle', () => {
             expect(screen.queryByRole('button', { name: /Inactive content match/ })).toBeNull()
         } finally {
             vi.useRealTimers()
-            localStorage.removeItem('hapi-show-active-sessions-only')
+            localStorage.removeItem('berry-show-active-sessions-only')
         }
     })
 
     it('passes the filtered sidebar session scope before applying the content result limit', async () => {
-        localStorage.setItem('hapi-show-active-sessions-only', 'true')
+        localStorage.setItem('berry-show-active-sessions-only', 'true')
         vi.useFakeTimers()
         try {
             const activeMatch = makeSession({
                 id: 'active-content-match',
                 active: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Active content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Active content match', flavor: 'codex' },
             })
             const inactiveMatch = makeSession({
                 id: 'inactive-content-match',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Inactive content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Inactive content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({ results: [] }),
@@ -2184,7 +2184,7 @@ describe('SessionList search toggle', () => {
             )
         } finally {
             vi.useRealTimers()
-            localStorage.removeItem('hapi-show-active-sessions-only')
+            localStorage.removeItem('berry-show-active-sessions-only')
         }
     })
 
@@ -2195,7 +2195,7 @@ describe('SessionList search toggle', () => {
             const session = makeSession({
                 id: 'content-truncated',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content truncated', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content truncated', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2239,7 +2239,7 @@ describe('SessionList search toggle', () => {
             const session = makeSession({
                 id: 'content-partial',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content partial', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content partial', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2300,7 +2300,7 @@ describe('SessionList search toggle', () => {
                     sessions={[makeSession({
                         id: 'short-query-session',
                         updatedAt: 100,
-                        metadata: { path: '/work/hapi', name: 'Short query session', flavor: 'codex' },
+                        metadata: { path: '/work/berry', name: 'Short query session', flavor: 'codex' },
                     })]}
                     selectedSessionId={null}
                     onSelect={vi.fn()}
@@ -2332,12 +2332,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-jelly',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'jellybot task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'jellybot task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2377,12 +2377,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2411,7 +2411,7 @@ describe('SessionList search toggle', () => {
         expect(screen.queryByPlaceholderText(SEARCH_PLACEHOLDER)).toBeNull()
         expect(screen.getByRole('button', { name: SEARCH_LABEL })).toHaveFocus()
         // The filter no longer narrows the (collapsed again) project group.
-        expect(within(screen.getByTitle('/work/hapi')).getByText('(2)')).toBeInTheDocument()
+        expect(within(screen.getByTitle('/work/berry')).getByText('(2)')).toBeInTheDocument()
     })
 
     it('keeps collapsed search chrome from sharing a shrink row with header actions (tiann/hapi#2039)', () => {
@@ -2420,7 +2420,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2484,7 +2484,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2531,7 +2531,7 @@ describe('SessionList search toggle', () => {
     }
 
     it('folds primary actions into More on a narrow empty-query header (tiann/hapi#2040)', () => {
-        localStorage.setItem('hapi-font-scale', '1.3')
+        localStorage.setItem('berry-font-scale', '1.3')
         stubHeaderWidth(320)
 
         const now = Date.now()
@@ -2542,7 +2542,7 @@ describe('SessionList search toggle', () => {
                         id: 'session-a',
                         updatedAt: now,
                         metadata: {
-                            path: '/work/hapi',
+                            path: '/work/berry',
                             name: 'Machine A task',
                             flavor: 'codex',
                             machineId: 'machine-a',
@@ -2582,11 +2582,11 @@ describe('SessionList search toggle', () => {
         expect(screen.queryByTestId('session-list-header-overflow')).toBeNull()
 
         vi.unstubAllGlobals()
-        localStorage.removeItem('hapi-font-scale')
+        localStorage.removeItem('berry-font-scale')
     })
 
     it('lets a long query chip yield so More stays on-screen at 320px / 130% (tiann/hapi#2040)', () => {
-        localStorage.setItem('hapi-font-scale', '1.3')
+        localStorage.setItem('berry-font-scale', '1.3')
         // Phone row 320px; actions leftover crushed to ~80px (the bug geometry).
         // Search must cap itself so machine menu + More still fit in that row.
         stubHeaderWidth({ row: 320, actions: 80 })
@@ -2614,7 +2614,7 @@ describe('SessionList search toggle', () => {
                         id: 'session-a',
                         updatedAt: now,
                         metadata: {
-                            path: '/work/hapi',
+                            path: '/work/berry',
                             name: 'Machine A task',
                             flavor: 'codex',
                             machineId: 'machine-a',
@@ -2666,7 +2666,7 @@ describe('SessionList search toggle', () => {
             Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffset)
         }
         vi.unstubAllGlobals()
-        localStorage.removeItem('hapi-font-scale')
+        localStorage.removeItem('berry-font-scale')
     })
 
     it('keeps primary actions inline on a Quest-width empty-query header (tiann/hapi#2040)', () => {
@@ -2679,7 +2679,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: Date.now(),
-                    metadata: { path: '/work/hapi', name: 'Quest width', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Quest width', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2731,7 +2731,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Wide header', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Wide header', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2765,7 +2765,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Idle search', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Idle search', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2792,7 +2792,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2851,7 +2851,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2905,7 +2905,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
             makeSession({
                 id: 'session-1',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
             }),
         ]))
 

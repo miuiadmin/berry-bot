@@ -1,6 +1,6 @@
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
-import { piToTranscript, piToTranscriptSummary } from '@hapi/protocol/localTranscript'
-import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
+import { piToTranscript, piToTranscriptSummary } from '@berry/protocol/localTranscript'
+import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import { listLocalPiSessionSummaries, listLocalPiSessionsWithMessagesByIds } from '../../piSessions'
 import type { CliLocalSessionSource, LocalSessionSourceListItem } from '../types'
 

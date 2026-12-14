@@ -80,7 +80,7 @@ describe('parsePluginManagerResult', () => {
 })
 
 describe('PluginManagerView in ToolCard', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it('shows the action and target chips while running', () => {
         const { view } = renderPlugin(pluginBlock())

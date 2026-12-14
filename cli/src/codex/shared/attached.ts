@@ -63,7 +63,7 @@ export async function* loadedThreadIds(client: CodexAppServerClient): AsyncGener
 
 export async function requireLoadedThread(client: CodexAppServerClient, threadId: string): Promise<void> {
     for await (const id of loadedThreadIds(client)) if (id === threadId) return;
-    throw new Error('Thread is not loaded in the external engine. Open it in the owning desktop first; HAPI will not cold-resume it.');
+    throw new Error('Thread is not loaded in the external engine. Open it in the owning desktop first; Berry Bot will not cold-resume it.');
 }
 
 export function assertAttachableRoot(thread: Record<string, unknown>, threadId: string): string {
@@ -105,7 +105,7 @@ export async function runAttachedRuntime(raw: AttachedOptions, onReady?: (ready:
         if (signal?.aborted) stop();
         assertRunning();
         await observer.connect();
-        const initialized = await observer.initialize({ clientInfo: { name: 'hapi_attached_observer', version: '1' }, capabilities: { experimentalApi: true } });
+        const initialized = await observer.initialize({ clientInfo: { name: 'berry_attached_observer', version: '1' }, capabilities: { experimentalApi: true } });
         const homePath = string(record(initialized).codexHome);
         if (!homePath || !isAbsolute(homePath)) throw new Error('External engine did not report CODEX_HOME');
         const home = await realpath(homePath);

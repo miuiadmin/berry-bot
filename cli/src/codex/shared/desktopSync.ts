@@ -102,7 +102,7 @@ export async function syncCodexDesktop(home: string, signal: AbortSignal, checkS
                         // Discovery never claims server requests or subscribes to a root.
                         client.setServerRequestHandler(() => {})
                         await client.connect()
-                        const info = await client.initialize({ clientInfo: { name: 'hapi_desktop_sync', version: '1' }, capabilities: { experimentalApi: true } })
+                        const info = await client.initialize({ clientInfo: { name: 'berry_desktop_sync', version: '1' }, capabilities: { experimentalApi: true } })
                         const nativeHome = string(info.codexHome)
                         if (!nativeHome || await realpath(nativeHome) !== await realpath(home)) {
                             throw new Error('Desktop daemon reported a different CODEX_HOME')

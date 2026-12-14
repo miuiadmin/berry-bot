@@ -25,7 +25,7 @@ import type { SendMessageInput } from '@/hooks/mutations/useSendMessage'
  * message the user has no other copy of: a send is refused before it leaves the composer instead
  * (see useSendMessage), which keeps it.
  */
-const STORAGE_KEY = 'hapi:send-outbox:v1'
+const STORAGE_KEY = 'berry:send-outbox:v1'
 /** How many sends one page keeps here at most. */
 export const SEND_OUTBOX_CAPACITY = 50
 /** Write debounce interval (flushed immediately on `pagehide` / `visibilitychange:hidden`). */

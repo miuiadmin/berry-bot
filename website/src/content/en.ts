@@ -2,11 +2,11 @@
 // Inline `backticks` render as <code>; see components/Rich.tsx.
 export const en = {
     meta: {
-        title: "HAPI — Run coding agents locally, control them from anywhere",
+        title: "Berry Bot — Run coding agents locally, control them from anywhere",
         description:
-            "HAPI is an open-source, local-first platform for running Claude Code, Codex, Cursor Agent and other coding agents on your own machine and controlling them from the web, iPhone, iPad, Android, Mac or Telegram.",
+            "Berry Bot is an open-source, local-first platform for running Claude Code, Codex, Cursor Agent and other coding agents on your own machine and controlling them from the web, iPhone, iPad, Android, Mac or Telegram.",
         ogLocale: "en_US",
-        notFoundTitle: "Page not found — HAPI",
+        notFoundTitle: "Page not found — Berry Bot",
     },
     nav: {
         skip: "Skip to content",
@@ -31,10 +31,10 @@ export const en = {
         titleA: "Run coding agents on your machine.",
         titleB: "Steer them from anywhere.",
         lead:
-            "HAPI wraps Claude Code, Codex, Cursor Agent and other agent CLIs on your own computer. Follow progress, approve tools and keep the conversation going from your phone, tablet or browser — then pick the same session back up in the terminal.",
+            "Berry Bot wraps Claude Code, Codex, Cursor Agent and other agent CLIs on your own computer. Follow progress, approve tools and keep the conversation going from your phone, tablet or browser — then pick the same session back up in the terminal.",
         tryLabel: "Try it now",
-        demoLabel: "A HAPI session running in the terminal and continued on a phone",
-        terminalTitle: "~/focusflow — hapi codex",
+        demoLabel: "A Berry Bot session running in the terminal and continued on a phone",
+        terminalTitle: "~/focusflow — berry-bot codex",
         terminalLines: [
             "Build FocusFlow CLI",
             "Ran python3 -m unittest — 17 passed",
@@ -43,18 +43,18 @@ export const en = {
         terminalLocal: "local · typing in the terminal",
         terminalRemote: "remote · controlled from phone",
         handoff: "same session",
-        phoneAlt: "HAPI iPhone app showing a Codex session's release handoff summary",
+        phoneAlt: "Berry Bot iPhone app showing a Codex session's release handoff summary",
     },
     agents: {
         title: "Works with the agent CLIs you already use",
         body:
-            "HAPI wraps the official agent CLIs instead of replacing them: same terminal UI, same configuration, same muscle memory. Start one with `hapi claude`, `hapi codex`, `hapi cursor` and so on, or run `hapi` and pick from the agents installed on your machine.",
+            "Berry Bot wraps the official agent CLIs instead of replacing them: same terminal UI, same configuration, same muscle memory. Start one with `berry-bot claude`, `berry-bot codex`, `berry-bot cursor` and so on, or run `berry-bot` and pick from the agents installed on your machine.",
         link: "Support matrix",
     },
     life: {
         kicker: "Vibe coding",
         title: "Your desk is optional.",
-        lead: "Your agents keep working on your machine while you get on with your day. HAPI pings you when they need you.",
+        lead: "Your agents keep working on your machine while you get on with your day. Berry Bot pings you when they need you.",
         cards: [
             { title: "Go explore", body: "Head out for a hike or a coffee. The session keeps running on your computer, not in someone else's cloud." },
             { title: "Sip & approve", body: "A notification lands on your phone. Read the plan, tap Approve, and get back to your latte." },
@@ -65,11 +65,11 @@ export const en = {
         kicker: "How it works",
         title: "Your machine does the work. Your phone is just a window.",
         body:
-            "HAPI has three parts: the `hapi` CLI wraps a coding agent on your computer, a hub that you host syncs every session, and clients — the web app, native apps or Telegram — connect to that hub. The agent always executes on your machine; remote mode only changes where you control it from.",
+            "Berry Bot has three parts: the `berry-bot` CLI wraps a coding agent on your computer, a hub that you host syncs every session, and clients — the web app, native apps or Telegram — connect to that hub. The agent always executes on your machine; remote mode only changes where you control it from.",
         steps: [
             {
                 title: "Run it on your machine",
-                body: "Start the hub with `hapi hub --relay`, then launch an agent with `hapi`. The terminal prints a web URL and QR codes.",
+                body: "Start the hub with `berry-bot hub --relay`, then launch an agent with `berry-bot`. The terminal prints a web URL and QR codes.",
             },
             {
                 title: "Control it from anywhere",
@@ -82,14 +82,14 @@ export const en = {
         ],
         diagram: {
             machine: "Your machine",
-            machineSub: "agent CLI + hapi",
+            machineSub: "agent CLI + berry-bot",
             hub: "Your hub",
             hubSub: "self-hosted, single binary",
             clients: "Anywhere",
             clientsSub: "web · iOS · Android · Mac · Telegram",
         },
         codex:
-            "With Codex 0.154.0 or newer, the terminal and HAPI clients share one session at the same time — no switch needed.",
+            "With Codex 0.154.0 or newer, the terminal and Berry Bot clients share one session at the same time — no switch needed.",
     },
     features: {
         kicker: "Features",
@@ -112,7 +112,7 @@ export const en = {
                     {
                         icon: "plus",
                         title: "Start sessions remotely",
-                        body: "Run `hapi runner start`, then pick a machine, directory and agent from New Session in the apps.",
+                        body: "Run `berry-bot runner start`, then pick a machine, directory and agent from New Session in the apps.",
                     },
                     {
                         icon: "calendar-clock",
@@ -164,7 +164,7 @@ export const en = {
                     {
                         icon: "users",
                         title: "Peer sessions",
-                        body: "Agents can list, inspect, message and spawn other HAPI sessions, so one agent can delegate work to another.",
+                        body: "Agents can list, inspect, message and spawn other Berry Bot sessions, so one agent can delegate work to another.",
                     },
                     {
                         icon: "list",
@@ -184,7 +184,7 @@ export const en = {
         kicker: "Security & privacy",
         title: "Your code and history stay on hardware you control",
         body:
-            "HAPI is decentralized. There is no central HAPI account server: you run your own hub, and session history is stored there (in `~/.hapi/` by default).",
+            "Berry Bot is decentralized. There is no central Berry Bot account server: you run your own hub, and session history is stored there (in `~/.berry-bot/` by default).",
         points: [
             {
                 icon: "server",
@@ -194,7 +194,7 @@ export const en = {
             {
                 icon: "lock",
                 title: "End-to-end encrypted relay",
-                body: "`hapi hub --relay` gives you a public HTTPS URL with no port forwarding. Traffic is encrypted with WireGuard + TLS; the relay forwards it and does not host your history.",
+                body: "`berry-bot hub --relay` gives you a public HTTPS URL with no port forwarding. Traffic is encrypted with WireGuard + TLS; the relay forwards it and does not host your history.",
             },
             {
                 icon: "key",
@@ -220,8 +220,8 @@ export const en = {
             tools: { alt: "Tool details for a completed bash command with test output in the iPhone app", caption: "Tool calls" },
             diff: { alt: "Syntax-highlighted diff of a new Python file in the iPhone app", caption: "Diffs" },
             changes: { alt: "Git changes view listing staged and unstaged files in the iPhone app", caption: "Changes" },
-            foldable: { alt: "HAPI Android app on an unfolded foldable with the session list beside the chat", caption: "Android foldable" },
-            ipad: { alt: "HAPI iPad app with session sidebar and a Codex conversation", caption: "iPad" },
+            foldable: { alt: "Berry Bot Android app on an unfolded foldable with the session list beside the chat", caption: "Android foldable" },
+            ipad: { alt: "Berry Bot iPad app with session sidebar and a Codex conversation", caption: "iPad" },
         },
         plans: [
             {
@@ -230,7 +230,7 @@ export const en = {
             },
             {
                 name: "Native apps",
-                body: "iPhone & iPad (iOS 17+) and Android 8+, with native push. The App Store app also runs on Apple silicon Macs (macOS 14+).",
+                body: "iPhone & iPad (iOS 17+) and Android 8+, with native push. The iOS app also runs on Apple silicon Macs (macOS 14+).",
             },
             {
                 name: "Telegram",
@@ -239,23 +239,23 @@ export const en = {
         ],
     },
     stores: {
-        appStoreSmall: "Download on the",
-        googlePlaySmall: "Get it on",
+        appStoreSmall: "Build for",
+        googlePlaySmall: "Build for",
     },
     install: {
         kicker: "Install",
         title: "Up and running in a minute",
         body: "You need Node.js for `npx`, plus at least one supported agent CLI installed and signed in.",
         steps: [
-            { title: "Start the hub with the encrypted relay", cmd: "npx @twsxtd/hapi hub --relay" },
-            { title: "Start a coding session", cmd: "npx @twsxtd/hapi" },
+            { title: "Start the hub with the encrypted relay", cmd: "npx @berry/cli hub --relay" },
+            { title: "Start a coding session", cmd: "npx @berry/cli" },
         ],
         step3Title: "Open the URL on your phone",
         step3Body:
             "Scan the QR code shown in the terminal and enter the access token printed on first run. Or pair a native app with the companion QR code.",
         globalTitle: "Prefer a global install?",
-        globalCmds: ["npm install -g @twsxtd/hapi", "brew install tiann/tap/hapi"],
-        globalBody: "Then it's just `hapi hub --relay` and `hapi` (or `hapi claude`, `hapi codex`, …).",
+        globalCmds: ["npm install -g @berry/cli"],
+        globalBody: "Then it's just `berry-bot hub --relay` and `berry-bot` (or `berry-bot claude`, `berry-bot codex`, …).",
         copy: "Copy",
         copied: "Copied",
         guide: "Full quick start",
@@ -265,36 +265,36 @@ export const en = {
         title: "Questions, answered",
         items: [
             {
-                q: "What is HAPI?",
-                a: "HAPI is a local-first, self-hosted platform for running AI coding agents such as Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on your computer and controlling them remotely from your phone, tablet or browser.",
+                q: "What is Berry Bot?",
+                a: "Berry Bot is a local-first, self-hosted platform for running AI coding agents such as Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on your computer and controlling them remotely from your phone, tablet or browser.",
             },
             {
-                q: "Is HAPI free?",
-                a: "The CLI, hub and web app/PWA are open source under AGPL-3.0 and free. The native iOS, Android and macOS apps are paid downloads that add a native interface and native push notifications.",
+                q: "Is Berry Bot free?",
+                a: "The CLI, hub and web app/PWA are open source under AGPL-3.0 and free. The native iOS, Android and macOS apps add a native interface and native push notifications.",
             },
             {
-                q: "Why are the native apps paid?",
-                a: "Three reasons: the relay server that gives your hub a public URL costs money to run; Apple and Google developer accounts aren't free either; and it lets my wife know I'm not just messing around. ;) That said, the native apps are open source too: the iOS and Android code lives in the same repository, so you're welcome to build them yourself. The CLI, hub and web app stay free.",
+                q: "Why are the upstream native apps paid?",
+                a: "Upstream's store downloads help cover relay hosting and Apple and Google developer accounts. You can build the Berry Bot apps from source in this repository.",
             },
             {
-                q: "Which coding agents does HAPI support?",
+                q: "Which coding agents does Berry Bot support?",
                 a: "Claude Code, Codex, Cursor Agent, Grok Build, OpenCode, Kimi, GitHub Copilot, Antigravity, Pi and DeepSeek Harness. Claude Code is the recommended option; feature support varies per agent.",
             },
             {
-                q: "How do I access HAPI from my phone?",
-                a: "Run `hapi hub --relay` to get a public HTTPS URL and QR code, then open it in your phone's browser or pair a native app. You can also use your own tunnel (Cloudflare Tunnel, Tailscale) or a local network URL in the browser.",
+                q: "How do I access Berry Bot from my phone?",
+                a: "Run `berry-bot hub --relay` to get a public HTTPS URL and QR code, then open it in your phone's browser or pair a native app. You can also use your own tunnel (Cloudflare Tunnel, Tailscale) or a local network URL in the browser.",
             },
             {
                 q: "Is my data safe?",
-                a: "Session history stays on the hub you operate, not on a central HAPI server. The built-in relay is end-to-end encrypted with WireGuard + TLS, and access requires your 256-bit token or a registered passkey. Agents still use the model providers you configure.",
+                a: "Session history stays on the hub you operate, not on a central Berry Bot server. The built-in relay is end-to-end encrypted with WireGuard + TLS, and access requires your 256-bit token or a registered passkey. Agents still use the model providers you configure.",
             },
             {
                 q: "Does the agent keep running if my laptop sleeps?",
                 a: "No. Remote mode changes where you control the agent, not where it runs. The machine running the CLI or runner has to stay awake.",
             },
             {
-                q: "How is HAPI different from Happy?",
-                a: "HAPI is inspired by Happy, but decentralized: instead of a cloud server storing encrypted data, each user runs their own hub as a single binary, and the optional relay only forwards encrypted traffic.",
+                q: "How is Berry Bot different from Happy?",
+                a: "Berry Bot is inspired by Happy, but decentralized: instead of a cloud server storing encrypted data, each user runs their own hub as a single binary, and the optional relay only forwards encrypted traffic.",
             },
         ],
         more: "More answers in the FAQ",
@@ -304,17 +304,17 @@ export const en = {
         body: "Start a session at your desk, approve the next step from the trail, and finish it back at the keyboard.",
         primary: "Get started",
         secondary: "Star on GitHub",
-        mascotsAlt: "Three friendly HAPI robot mascots standing side by side",
+        mascotsAlt: "Three friendly Berry Bot robot mascots standing side by side",
     },
     footer: {
-        tagline: "Local-first remote control for coding agents. HAPI (哈皮) is a Chinese transliteration of “happy”.",
+        tagline: "Local-first remote control for coding agents.",
         product: "Product",
         resources: "Resources",
         community: "Community",
         quickStart: "Quick start",
         agents: "Supported agents",
         nativeApps: "Native apps",
-        whyHapi: "Why HAPI",
+        whyBerry: "Why Berry Bot",
         llms: "llms.txt",
         privacy: "Privacy",
         releases: "Releases",

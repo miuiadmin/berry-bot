@@ -1,6 +1,6 @@
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
-import { dshToTranscript, dshToTranscriptSummary } from '@hapi/protocol/localTranscript'
-import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
+import { dshToTranscript, dshToTranscriptSummary } from '@berry/protocol/localTranscript'
+import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import { listDshSessionSummaries, readDshSessionTranscriptsByIds } from '@/dsh/utils/dshSessionLog'
 import type { CliLocalSessionSource, LocalSessionSourceListItem } from '../types'
 

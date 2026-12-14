@@ -45,7 +45,7 @@ export function WaitingRow(props: { msg: DecryptedMessage; position: number; act
     return (
         <li
             data-testid="pending-panel-row"
-            data-hapi-waiting-row="true"
+            data-berry-waiting-row="true"
             className="flex items-start gap-2 min-w-0 rounded-lg bg-[var(--app-secondary-bg)] px-3 py-2 shadow-sm"
         >
             <div className="flex-1 min-w-0">

@@ -7,7 +7,7 @@ import { AttachedHistoryChangedError, validateAttachedHistory } from './attached
 const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true }))); });
 async function checkpoint() {
-    const home = await mkdtemp(join(tmpdir(), 'hapi-attached-history-')); homes.push(home);
+    const home = await mkdtemp(join(tmpdir(), 'berry-bot-attached-history-')); homes.push(home);
     return join(home, 'checkpoints', 'history.json');
 }
 const turn = (id: string, text = id, status = 'completed') => ({ id, status, items: [{ id, type: 'agentMessage', text }] });

@@ -912,12 +912,12 @@ describe('NewSession launch preferences', () => {
         // is greyed, Create waits, and the form says why.
         mocks.dshCatalogRevision = 7
         mocks.dshModels = [
-            { modelId: '["hapi-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
-            { modelId: '["hapi-bbbbbbbb","made-up-small"]', name: 'Made-up Small', sourceId: 'src_bbbbbbbb', sourceName: 'Work gateway', available: false, unavailableReason: 'machine-offline' },
+            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
+            { modelId: '["berry-bbbbbbbb","made-up-small"]', name: 'Made-up Small', sourceId: 'src_bbbbbbbb', sourceName: 'Work gateway', available: false, unavailableReason: 'machine-offline' },
         ]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'dsh-session' })
         savePreferredAgent('dsh')
-        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["hapi-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
+        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["berry-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
 
         renderWithQuery(
             <NewSession
@@ -930,8 +930,8 @@ describe('NewSession launch preferences', () => {
             />
         )
         // Let the list settle: the old form put the pick back to Default as soon as the list arrived.
-        await waitFor(() => expect(screen.getByTestId('model-options-disabled')).toHaveTextContent('["hapi-bbbbbbbb","made-up-small"]'))
-        await waitFor(() => expect(screen.getByTestId('model')).toHaveTextContent('["hapi-bbbbbbbb","made-up-small"]'))
+        await waitFor(() => expect(screen.getByTestId('model-options-disabled')).toHaveTextContent('["berry-bbbbbbbb","made-up-small"]'))
+        await waitFor(() => expect(screen.getByTestId('model')).toHaveTextContent('["berry-bbbbbbbb","made-up-small"]'))
         await waitFor(() => expect(screen.getByTestId('create')).toBeDisabled())
         expect(screen.getByTestId('model-error')).toHaveTextContent('newSession.model.outOfReach')
         expect(screen.queryByTestId('model-error')).not.toHaveTextContent('loadFailed')
@@ -942,10 +942,10 @@ describe('NewSession launch preferences', () => {
         // A pair the answering list does not offer at all (the gateway was removed): nothing to keep.
         mocks.dshCatalogRevision = 7
         mocks.dshModels = [
-            { modelId: '["hapi-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
+            { modelId: '["berry-aaaaaaaa","made-up-big"]', name: 'Made-up Big', sourceId: 'src_aaaaaaaa', sourceName: 'Home gateway', available: true },
         ]
         savePreferredAgent('dsh')
-        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["hapi-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
+        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["berry-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
 
         renderWithQuery(
             <NewSession
@@ -969,7 +969,7 @@ describe('NewSession launch preferences', () => {
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'dsh-session' })
         mocks.dshModelsError = 'Not connected'
         savePreferredAgent('dsh')
-        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["hapi-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
+        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["berry-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
 
         renderWithQuery(
             <NewSession
@@ -983,13 +983,13 @@ describe('NewSession launch preferences', () => {
         )
         // The row says the model, taken out of the pair, right after Default.
         await waitFor(() => expect(screen.getByTestId('model-options')).toHaveTextContent('Default,made-up-small'))
-        expect(screen.getByTestId('model-options')).not.toHaveTextContent('hapi-bbbbbbbb')
+        expect(screen.getByTestId('model-options')).not.toHaveTextContent('berry-bbbbbbbb')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
 
         // The create goes out with what the field shows: the remembered pair.
         await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('dsh-session'))
-        expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'dsh', model: '["hapi-bbbbbbbb","made-up-small"]' }))
+        expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'dsh', model: '["berry-bbbbbbbb","made-up-small"]' }))
     })
 
     it('shows a remembered dsh model of the list as a row of its own while the list is still loading, and Create waits for the list', async () => {
@@ -997,7 +997,7 @@ describe('NewSession launch preferences', () => {
         // field does not read Default meanwhile; the list's own rows take over once it answers, and Create waits for it.
         mocks.dshModelsLoading = true
         savePreferredAgent('dsh')
-        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["hapi-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
+        savePreferredLaunchSettings('machine-1', 'dsh', { model: '["berry-bbbbbbbb","made-up-small"]', cursorSelectedBase: 'auto', effort: 'auto', modelReasoningEffort: 'default' })
 
         renderWithQuery(
             <NewSession
@@ -1010,7 +1010,7 @@ describe('NewSession launch preferences', () => {
             />
         )
         await waitFor(() => expect(screen.getByTestId('model-options')).toHaveTextContent('Default,made-up-small'))
-        expect(screen.getByTestId('model-options')).not.toHaveTextContent('hapi-bbbbbbbb')
+        expect(screen.getByTestId('model-options')).not.toHaveTextContent('berry-bbbbbbbb')
         await waitFor(() => expect(screen.getByTestId('create')).toBeDisabled())
         expect(screen.getByTestId('model')).toHaveTextContent('made-up-small')
         expect(mocks.spawnSession).not.toHaveBeenCalled()
@@ -1622,7 +1622,7 @@ describe('NewSession launch preferences', () => {
         expect(mocks.spawnSession).toHaveBeenCalledTimes(1)
     })
 
-    it('imports the selected Pi history and resumes the canonical HAPI session', async () => {
+    it('imports the selected Pi history and resumes the canonical Berry Bot session', async () => {
         savePreferredAgent('pi')
         const piApi = {
             getPiSessions: vi.fn().mockResolvedValue({
@@ -1640,9 +1640,9 @@ describe('NewSession launch preferences', () => {
             importPiSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: 'machine-1',
-                results: [{ piSessionId: 'pi-native-1', hapiSessionId: 'hapi-imported-1', action: 'created', appended: 2 }]
+                results: [{ piSessionId: 'pi-native-1', hapiSessionId: 'berry-imported-1', action: 'created', appended: 2 }]
             }),
-            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'hapi-imported-1', resumed: true })
+            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-1', resumed: true })
         } as unknown as ApiClient
 
         renderWithQuery(
@@ -1661,13 +1661,13 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('select-pi-history'))
         fireEvent.click(screen.getByTestId('create'))
 
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('hapi-imported-1'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('berry-imported-1'))
         expect(piApi.importPiSessions).toHaveBeenCalledWith({
             sessionIds: ['pi-native-1'],
             cwd: 'C:\\repo',
             machineId: 'machine-1'
         })
-        expect(piApi.reopenSession).toHaveBeenCalledWith('hapi-imported-1')
+        expect(piApi.reopenSession).toHaveBeenCalledWith('berry-imported-1')
         expect(mocks.spawnSession).not.toHaveBeenCalled()
     })
 
@@ -1693,9 +1693,9 @@ describe('NewSession launch preferences', () => {
             importDshSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: 'machine-1',
-                results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'hapi-imported-dsh', action: 'created', appended: 40 }]
+                results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
             }),
-            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'hapi-imported-dsh', resumed: true })
+            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-dsh', resumed: true })
         } as unknown as ApiClient
 
         renderWithQuery(
@@ -1714,13 +1714,13 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('select-dsh-history'))
         fireEvent.click(screen.getByTestId('create'))
 
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('hapi-imported-dsh'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('berry-imported-dsh'))
         const request = (dshApi.importDshSessions as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>
         expect(request).toMatchObject({ sessionIds: ['dsh-native-1'], cwd: 'C:\\repo', machineId: 'machine-1' })
         // No effort was picked: the key stays absent so the level the native
         // session ran with survives the import.
         expect(request).not.toHaveProperty('modelReasoningEffort')
-        expect(dshApi.reopenSession).toHaveBeenCalledWith('hapi-imported-dsh')
+        expect(dshApi.reopenSession).toHaveBeenCalledWith('berry-imported-dsh')
         expect(mocks.spawnSession).not.toHaveBeenCalled()
     })
 
@@ -1734,9 +1734,9 @@ describe('NewSession launch preferences', () => {
                 .mockResolvedValue({
                     success: true,
                     machineId: 'machine-1',
-                    results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'hapi-imported-dsh', action: 'created', appended: 40 }]
+                    results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
                 }),
-            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'hapi-imported-dsh', resumed: true })
+            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-dsh', resumed: true })
         } as unknown as ApiClient
 
         renderWithQuery(
@@ -1768,7 +1768,7 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByTestId('create')).toHaveAttribute('aria-busy', 'false')
 
         fireEvent.click(screen.getByTestId('create'))
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('hapi-imported-dsh'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('berry-imported-dsh'))
     })
 
     it('bulk-imports the chosen DSH sessions in the background', async () => {
@@ -1780,8 +1780,8 @@ describe('NewSession launch preferences', () => {
                 success: true,
                 machineId: 'machine-1',
                 results: [
-                    { dshSessionId: 'dsh-native-1', hapiSessionId: 'hapi-1', action: 'created', appended: 3 },
-                    { dshSessionId: 'dsh-native-2', hapiSessionId: 'hapi-2', action: 'created', appended: 4 }
+                    { dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-1', action: 'created', appended: 3 },
+                    { dshSessionId: 'dsh-native-2', hapiSessionId: 'berry-2', action: 'created', appended: 4 }
                 ]
             })
         } as unknown as ApiClient
@@ -1836,12 +1836,12 @@ describe('NewSession launch preferences', () => {
                 return {
                     success: true,
                     machineId: 'machine-1',
-                    results: [{ claudeSessionId: 'claude-native-1', hapiSessionId: 'hapi-claude-1', action: 'created', appended: 2 }]
+                    results: [{ claudeSessionId: 'claude-native-1', hapiSessionId: 'berry-claude-1', action: 'created', appended: 2 }]
                 }
             }),
             reopenSession: vi.fn().mockImplementation(async () => {
                 calls.push('reopen')
-                return { ok: true, sessionId: 'hapi-claude-1', resumed: true }
+                return { ok: true, sessionId: 'berry-claude-1', resumed: true }
             })
         } as unknown as ApiClient
 
@@ -1862,7 +1862,7 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('select-claude-history'))
         fireEvent.click(screen.getByTestId('create'))
 
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('hapi-claude-1'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('berry-claude-1'))
         expect(claudeApi.importClaudeSessions).toHaveBeenCalledWith({
             sessionIds: ['claude-native-1'],
             cwd: 'C:\\repo',
@@ -1895,9 +1895,9 @@ describe('NewSession launch preferences', () => {
             importPiSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: machineB.id,
-                results: [{ piSessionId: 'pi-machine-b', hapiSessionId: 'hapi-machine-b', action: 'created', appended: 1 }]
+                results: [{ piSessionId: 'pi-machine-b', hapiSessionId: 'berry-machine-b', action: 'created', appended: 1 }]
             }),
-            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'hapi-machine-b', resumed: true })
+            reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-machine-b', resumed: true })
         } as unknown as ApiClient
 
         renderWithQuery(
@@ -1938,7 +1938,7 @@ describe('NewSession launch preferences', () => {
 
         fireEvent.click(screen.getByTestId('select-pi-history'))
         fireEvent.click(screen.getByTestId('create'))
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('hapi-machine-b'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('berry-machine-b'))
         expect(piApi.importPiSessions).toHaveBeenCalledWith({
             sessionIds: ['pi-machine-b'],
             cwd: 'C:\\repo',
@@ -1966,8 +1966,8 @@ describe('NewSession launch preferences', () => {
                 success: false,
                 machineId: 'machine-1',
                 results: [
-                    { piSessionId: 'pi-native-1', hapiSessionId: 'hapi-1', action: 'created', appended: 1 },
-                    { piSessionId: 'pi-native-2', hapiSessionId: 'hapi-2', error: { code: 'session_active', message: 'active' } }
+                    { piSessionId: 'pi-native-1', hapiSessionId: 'berry-1', action: 'created', appended: 1 },
+                    { piSessionId: 'pi-native-2', hapiSessionId: 'berry-2', error: { code: 'session_active', message: 'active' } }
                 ]
             })
         } as unknown as ApiClient
@@ -2399,7 +2399,7 @@ describe('NewSession launch preferences', () => {
                     }))
                 }
             }
-            expect(localStorage.getItem('hapi:newSession:yolo')).toBeNull()
+            expect(localStorage.getItem('berry:newSession:yolo')).toBeNull()
         }
     )
 
@@ -2426,7 +2426,7 @@ describe('NewSession launch preferences', () => {
         ['false', 'request-review']
     ] as const)('carries a stored YOLO toggle (%s) into the Antigravity mode %s', async (stored, expected) => {
         savePreferredAgent('agy')
-        localStorage.setItem('hapi:newSession:yolo', stored)
+        localStorage.setItem('berry:newSession:yolo', stored)
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'agy-session' })
         renderWithQuery(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await waitFor(() => expect(screen.getByTestId('permission-mode')).toHaveTextContent(expected))

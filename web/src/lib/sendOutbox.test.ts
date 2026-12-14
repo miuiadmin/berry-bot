@@ -95,7 +95,7 @@ describe('send outbox', () => {
     })
 
     it('survives storage that holds something else', () => {
-        sessionStorage.setItem('hapi:send-outbox:v1', '{"not":"an array"}')
+        sessionStorage.setItem('berry:send-outbox:v1', '{"not":"an array"}')
         reloadSendOutboxForTests()
         expect(listSends('session-1')).toEqual([])
         rememberSend(input('local-a'))
@@ -178,7 +178,7 @@ describe('send outbox', () => {
 
         vi.advanceTimersByTime(OUTBOX_PERSIST_DEBOUNCE_MS)
         expect(setItemSpy).toHaveBeenCalledTimes(1)
-        const saved = JSON.parse(localStorage.getItem('hapi:send-outbox:v1') ?? '[]')
+        const saved = JSON.parse(localStorage.getItem('berry:send-outbox:v1') ?? '[]')
         expect(saved).toHaveLength(2)
 
         rememberSend(input('local-3'))
@@ -196,15 +196,15 @@ describe('send outbox', () => {
 
     it('migrates legacy sessionStorage outbox entries once into localStorage', () => {
         resetSendOutbox()
-        localStorage.removeItem('hapi:send-outbox:v1')
-        sessionStorage.setItem('hapi:send-outbox:v1', JSON.stringify([
+        localStorage.removeItem('berry:send-outbox:v1')
+        sessionStorage.setItem('berry:send-outbox:v1', JSON.stringify([
             { input: input('legacy-1', 'session-legacy'), failed: 'offline' }
         ]))
         reloadSendOutboxForTests()
 
         expect(listSends('session-legacy').map((entry) => entry.input.localId)).toEqual(['legacy-1'])
-        expect(sessionStorage.getItem('hapi:send-outbox:v1')).toBeNull()
-        const stored = JSON.parse(localStorage.getItem('hapi:send-outbox:v1') ?? '[]')
+        expect(sessionStorage.getItem('berry:send-outbox:v1')).toBeNull()
+        const stored = JSON.parse(localStorage.getItem('berry:send-outbox:v1') ?? '[]')
         expect(stored).toHaveLength(1)
         expect(stored[0].input.localId).toBe('legacy-1')
     })
@@ -226,7 +226,7 @@ describe('send outbox', () => {
 
         // In-memory entry retains original previewUrl, while localStorage strips the oversized previewUrl.
         expect(listSends('session-1')[0]?.input.attachments?.[0]?.previewUrl).toBe(hugePreview)
-        const stored = JSON.parse(localStorage.getItem('hapi:send-outbox:v1') ?? '[]')
+        const stored = JSON.parse(localStorage.getItem('berry:send-outbox:v1') ?? '[]')
         expect(stored[0].input.attachments[0].path).toBe('/tmp/photo.png')
         expect(stored[0].input.attachments[0].previewUrl).toBeUndefined()
 
@@ -248,9 +248,9 @@ describe('send outbox', () => {
         const remotePayload = JSON.stringify([
             { input: input('from-other-tab', 'session-x'), failed: 'network' }
         ])
-        localStorage.setItem('hapi:send-outbox:v1', remotePayload)
+        localStorage.setItem('berry:send-outbox:v1', remotePayload)
         window.dispatchEvent(new StorageEvent('storage', {
-            key: 'hapi:send-outbox:v1',
+            key: 'berry:send-outbox:v1',
             newValue: remotePayload,
         }))
 

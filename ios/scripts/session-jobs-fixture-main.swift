@@ -2,9 +2,9 @@
 // (`shared/src/sessionJobs.fixtures.json`).
 //
 // `swift test` cannot run in this repo: Command Line Tools ships no
-// `swift-testing` module, so the SPM test target (`HapiProtocolTests`) does not
+// `swift-testing` module, so the SPM test target (`BerryProtocolTests`) does not
 // build here (`xcodebuild` is blocked on an unaccepted Xcode licence). This
-// harness compiles the *same* verifier against the *real* `HapiProtocol`
+// harness compiles the *same* verifier against the *real* `BerryProtocol`
 // sources with `swiftc` and reports the same verdict, so the gate has evidence
 // that both ports agree rather than a claim that they should.
 //

@@ -94,8 +94,8 @@ import app.berry.companion.feature.chat.LocalChatMedia
 import app.berry.companion.ui.components.BerrySquareCheckGlyph
 import app.berry.companion.ui.components.BerrySquareGlyph
 import app.berry.companion.ui.theme.BerryExtendedColors
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
+import app.berry.companion.ui.theme.berry
 import app.berry.protocol.markdown.HrefDecision
 import app.berry.protocol.markdown.HrefPolicy
 import app.berry.protocol.markdown.MarkdownTransforms
@@ -216,7 +216,7 @@ internal val LocalMarkdownStreaming = staticCompositionLocalOf { MarkdownStreami
 // ── Entry point ──────────────────────────────────────────────────────────────
 
 /**
- * Renders chat markdown with the shared HAPI pipeline: source transforms and
+ * Renders chat markdown with the shared Berry Bot pipeline: source transforms and
  * parser configuration come from `:core:protocol` ([MarkdownTransforms.parse]:
  * table repair, GFM tables/strikethrough/autolink, indented code disabled,
  * `$…$`/`$$`/`\[...\]`/`\(...\)` math extraction), then this walker maps the AST
@@ -290,7 +290,7 @@ internal fun MarkdownDocument(
 ) {
     // The reading style is the theme's body token (the web's chat text,
     // 15/28), scaled by the display setting like every other reading surface.
-    val baseStyle = LocalHapiTypeStyles.current.body
+    val baseStyle = LocalBerryTypeStyles.current.body
     // An ordinary text row (including cold plain fallback) never enters media composition,
     // looks up Coil, or starts a coroutine for an unopened gallery.
     val gallery = parsed?.takeIf { it.imageOrdinals.isNotEmpty() }?.let { document ->
@@ -770,7 +770,7 @@ private fun MarkdownBlock(
             fallbackLabel = stringResource(R.string.code_plain_fallback),
         )
         is TableBlock -> MarkdownTable(node, parsed, preserveSoftBreaks)
-        is ThematicBreak -> HorizontalDivider(color = MaterialTheme.hapi.divider)
+        is ThematicBreak -> HorizontalDivider(color = MaterialTheme.berry.divider)
         is HtmlBlock -> HtmlBlockFallback(node.literal.orEmpty())
         is MathBlockNode -> KaTeXMathBlock(latex = node.latex)
         else -> if (node.firstChild != null) {
@@ -810,7 +810,7 @@ private fun MarkdownBlockQuote(node: BlockQuote, parsed: ParsedMarkdown, preserv
         MarkdownCalloutCard(node = node, kind = callout, parsed = parsed, preserveSoftBreaks = preserveSoftBreaks)
         return
     }
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val depth = remember(node) { blockquoteDepth(node) }
     val nested = depth > 0
     val barColor = if (nested) {
@@ -904,7 +904,7 @@ private fun MarkdownCalloutCard(
     parsed: ParsedMarkdown,
     preserveSoftBreaks: Boolean,
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val tokens = MaterialTheme.berryTokens
     val isDark = colors.isDark
     val accent = when (kind) {
@@ -1054,7 +1054,7 @@ private fun MarkdownListItem(
                         modifier = Modifier
                             .size(15.dp)
                             .clip(boxShape)
-                            .border(1.25.dp, MaterialTheme.hapi.hint.copy(alpha = 0.48f), boxShape)
+                            .border(1.25.dp, MaterialTheme.berry.hint.copy(alpha = 0.48f), boxShape)
                             .semantics { stateDescription = stateLabel }
                             .testTag("md-task-checkbox-unchecked"),
                     )
@@ -1067,7 +1067,7 @@ private fun MarkdownListItem(
                 Text(
                     text = marker,
                     style = LocalTextStyle.current,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .wrapContentWidth(unbounded = true, align = Alignment.Start)
@@ -1079,7 +1079,7 @@ private fun MarkdownListItem(
             // third of an em above the baseline. Drawn on an invisible glyph
             // of the text's own style: the device font's bullet is smaller,
             // and this way the disc follows whatever baseline the text gets.
-            val hint = MaterialTheme.hapi.hint
+            val hint = MaterialTheme.berry.hint
             val style = LocalTextStyle.current
             var line by remember(style) { mutableStateOf<DiscLine?>(null) }
             Text(
@@ -1145,7 +1145,7 @@ private fun HtmlBlockFallback(literal: String) {
             fontSize = 14.sp,
             lineHeight = 20.sp,
         ),
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
     )
 }
 
@@ -1159,7 +1159,7 @@ private val TableRuleThickness = 0.5.dp
 
 @Composable
 private fun MarkdownTable(table: TableBlock, parsed: ParsedMarkdown, preserveSoftBreaks: Boolean = false) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val tokens = MaterialTheme.berryTokens
     val rows = remember(table) { collectTableRows(table) }
     if (rows.isEmpty()) return
@@ -1415,7 +1415,7 @@ private fun MarkdownInlineText(
     preserveSoftBreaks: Boolean = false,
 ) {
     val handler = rememberUpdatedState(LocalMarkdownLinkHandler.current)
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val media = LocalChatMedia.current
     val resolvedStyle = if (textAlign != null) style.copy(textAlign = textAlign) else style
     val density = LocalDensity.current
@@ -1665,7 +1665,7 @@ private const val CODE_PAD_EM = 0.38f
 /** `rounded-md`. */
 private val CodeRadius = 6.dp
 
-private const val CODE_PAD_ID = "hapi-md-code-pad"
+private const val CODE_PAD_ID = "berry-md-code-pad"
 private const val CODE_PAD_TEXT = "\uFFFC"
 
 private fun codeBoxes(result: TextLayoutResult, run: IntRange, emPx: Float): List<CodeBox> {
@@ -1799,7 +1799,7 @@ internal class InlineMathPlaceholder(
     var run: IntRange = IntRange.EMPTY
 }
 
-private const val MATH_PLACEHOLDER_PREFIX = "hapi-md-math-"
+private const val MATH_PLACEHOLDER_PREFIX = "berry-md-math-"
 
 private fun AnnotatedString.Builder.appendInlineChildren(
     parent: Node,
@@ -1972,13 +1972,13 @@ private fun AnnotatedString.Builder.appendFilePathLink(
     if (monospace) {
         // A path in backticks keeps the web's code box around the linked text.
         appendCodeRun(ctx) {
-            withLink(LinkAnnotation.Clickable("hapi-file:$path", ctx.linkStyles, listener)) {
+            withLink(LinkAnnotation.Clickable("berry-file:$path", ctx.linkStyles, listener)) {
                 withStyle(ctx.codeSpanStyle.copy(color = ctx.colors.link)) { append(display) }
             }
         }
     } else {
         appendLinkSpan(ctx) {
-            withLink(LinkAnnotation.Clickable("hapi-file:$path", ctx.linkStyles, listener)) { append(display) }
+            withLink(LinkAnnotation.Clickable("berry-file:$path", ctx.linkStyles, listener)) { append(display) }
         }
     }
 }
@@ -1998,7 +1998,7 @@ private fun AnnotatedString.Builder.appendLinkSpan(ctx: InlineContext, block: An
 private fun AnnotatedString.Builder.appendSessionLink(sessionId: String, display: String, ctx: InlineContext) {
     val listener = MarkdownInlineListener(ctx.handler, MarkdownInlineAction.Session(sessionId))
     appendLinkSpan(ctx) {
-        withLink(LinkAnnotation.Clickable("hapi-session:$sessionId", ctx.linkStyles, listener)) {
+        withLink(LinkAnnotation.Clickable("berry-session:$sessionId", ctx.linkStyles, listener)) {
             append(display)
         }
     }
@@ -2033,7 +2033,7 @@ private fun AnnotatedString.Builder.appendLink(node: Link, ctx: InlineContext) {
     if (filePath != null) {
         val listener = MarkdownInlineListener(ctx.handler, MarkdownInlineAction.File(filePath, null))
         appendLinkSpan(ctx) {
-            withLink(LinkAnnotation.Clickable("hapi-file:$filePath", ctx.linkStyles, listener)) {
+            withLink(LinkAnnotation.Clickable("berry-file:$filePath", ctx.linkStyles, listener)) {
                 appendInlineChildren(node, ctx, insideLink = true)
             }
         }
@@ -2046,7 +2046,7 @@ private fun AnnotatedString.Builder.appendLink(node: Link, ctx: InlineContext) {
     if (citedSession != null) {
         val listener = MarkdownInlineListener(ctx.handler, MarkdownInlineAction.Session(citedSession))
         appendLinkSpan(ctx) {
-            withLink(LinkAnnotation.Clickable("hapi-session:$citedSession", ctx.linkStyles, listener)) {
+            withLink(LinkAnnotation.Clickable("berry-session:$citedSession", ctx.linkStyles, listener)) {
                 appendInlineChildren(node, ctx, insideLink = true)
             }
         }
@@ -2072,7 +2072,7 @@ private fun AnnotatedString.Builder.appendClassifiedLink(
             // host pushes exactly as a session citation pushes its chat.
             val listener = MarkdownInlineListener(ctx.handler, MarkdownInlineAction.Page(decision.target))
             appendLinkSpan(ctx) {
-                withLink(LinkAnnotation.Clickable("hapi-spa:${decision.target}", ctx.linkStyles, listener)) { content() }
+                withLink(LinkAnnotation.Clickable("berry-spa:${decision.target}", ctx.linkStyles, listener)) { content() }
             }
         }
         else -> {

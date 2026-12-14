@@ -29,7 +29,7 @@ describe('parsePeerAnswerArgs', () => {
     })
 
     it.each([
-        [['abc'], /usage: hapi peer-answer/],
+        [['abc'], /usage: berry-bot peer-answer/],
         [['abc', 'req'], /pass --approve or --deny/],
         [['abc', 'req', '--approve', '--deny'], /not both/],
         [['abc', 'req', '--approve', '--option', 'x'], /--approve is for permission requests/],
@@ -73,8 +73,8 @@ describe('handlePeerAnswerCommand', () => {
         const token = vi.spyOn(tokenInit, 'initializeToken')
         await expect(handlePeerAnswerCommand(['abc'])).rejects.toBeInstanceOf(BotClientError)
         // The command entry point shows the help with a usage slip.
-        expect(() => handlePeerAnswerHelpOrUsage(['abc'])).toThrow(/usage: hapi peer-answer/)
-        expect(log).toHaveBeenCalledWith(expect.stringContaining('hapi peer-answer <sessionIdPrefix> <requestId>'))
+        expect(() => handlePeerAnswerHelpOrUsage(['abc'])).toThrow(/usage: berry-bot peer-answer/)
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('berry-bot peer-answer <sessionIdPrefix> <requestId>'))
         expect(handlePeerAnswerHelpOrUsage(['--help'])).toBe('handled')
         expect(log).toHaveBeenCalledWith(expect.stringContaining('--answer <n>=<text|n>'))
         expect(log).toHaveBeenCalledWith(expect.stringContaining('Exit codes:'))

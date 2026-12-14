@@ -1,6 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type LazyExoticComponent, type ComponentType } from 'react'
 import { lazyWithRetry } from '@/lib/lazyWithRetry'
-import { NativeAppPromoButton, NativeAppPromoSheet } from '@/components/NativeAppPromo'
 import { useQueryClient } from '@tanstack/react-query'
 import {
     Outlet,
@@ -481,11 +480,6 @@ export function SessionsPage() {
                 tabIndex={-1}
                 className={`${isSessionsIndex ? 'hidden split:flex' : 'flex'} relative min-w-0 flex-1 flex-col bg-[var(--app-bg)] outline-none`}
             >
-                {isSessionsIndex ? (
-                    <div className="absolute right-3 top-[calc(var(--route-safe-area-top,env(safe-area-inset-top))+0.75rem)] z-10 hidden split:block">
-                        <NativeAppPromoButton />
-                    </div>
-                ) : null}
                 {!shouldShowSidebar ? (
                     <SidebarShowButton
                         showLabel={t('session.sidebar.show')}
@@ -497,7 +491,6 @@ export function SessionsPage() {
                 </div>
             </main>
             </div>
-            <NativeAppPromoSheet enabled={isSessionsIndex} />
         </>
     )
 }

@@ -24,9 +24,9 @@ afterEach(() => {
 })
 
 function tempDatabasePath(tag: string): string {
-    const dir = mkdtempSync(join(tmpdir(), `hapi-migration-${tag}-`))
+    const dir = mkdtempSync(join(tmpdir(), `berry-migration-${tag}-`))
     tempDirs.push(dir)
-    return join(dir, 'hapi.db')
+    return join(dir, 'berry.db')
 }
 
 const BOT_TABLES = ['bot_item_events', 'bot_items', 'bots', 'session_receipts']

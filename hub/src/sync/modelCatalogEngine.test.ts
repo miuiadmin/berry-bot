@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import { dshModelValue, type CollectModelSetupV2Response, type ModelLaunchPlan, type ProbeModelSourcesRequest } from '@hapi/protocol/modelCatalog'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import { dshModelValue, type CollectModelSetupV2Response, type ModelLaunchPlan, type ProbeModelSourcesRequest } from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import { readModelCatalog } from '../config/modelCatalog'
 import { ModelRelayService } from '../relay/modelRelay'
@@ -44,7 +44,7 @@ describe('SyncEngine with the model catalog', () => {
     })
 
     function make() {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-engine-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-engine-'))
         dirs.push(dir)
         const store = new Store(':memory:')
         const engine = new SyncEngine(store, {} as never, new RpcRegistry(), { broadcast() {} } as never)
@@ -191,7 +191,7 @@ describe('SyncEngine with the model catalog', () => {
 
         // The same for dsh: a route whose key holder is offline is refused, and the runner is told nothing.
         const dshActive = session('catalog-refused-dsh', 'm-home', 'dsh', WRAPPER_OF_THIS_BUILD)
-        const pick = dshModelValue(`hapi-${workId.slice(4)}`, 'qwen4-max')
+        const pick = dshModelValue(`berry-${workId.slice(4)}`, 'qwen4-max')
         await expect(engine.applySessionConfig(dshActive.id, { model: pick })).rejects.toBeInstanceOf(ModelUnavailableError)
         expect(calls.configured).toHaveLength(0)
 

@@ -92,7 +92,7 @@ describe('SessionListSearch content scope', () => {
 
 describe('SessionListSearch content-scope FUE', () => {
     afterEach(() => {
-        window.localStorage.removeItem('hapi.fue.v1.session-list-search-scope')
+        window.localStorage.removeItem('berry.fue.v1.session-list-search-scope')
     })
 
     it('shows a pulsing FUE dot on the scope toggle until acknowledged', () => {
@@ -118,7 +118,7 @@ describe('SessionListSearch content-scope FUE', () => {
         fireEvent.click(screen.getByTestId('session-list-search-scope'))
         fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
-        expect(window.localStorage.getItem('hapi.fue.v1.session-list-search-scope')).toBe('1')
+        expect(window.localStorage.getItem('berry.fue.v1.session-list-search-scope')).toBe('1')
         expect(screen.queryByRole('dialog', { name: 'New: search message text' })).not.toBeInTheDocument()
     })
 

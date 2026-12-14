@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import type { TranscriptionProviderInfo } from '@hapi/protocol/voice'
+import type { TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { I18nProvider } from '@/lib/i18n-context'
 import { useVoiceSettings } from './useVoiceSettings'
 
@@ -57,11 +57,11 @@ describe('useVoiceSettings', () => {
         await waitFor(() => expect(result.current.voices[0]?.id).toBe('dynamic-1'))
         act(() => result.current.setVoice('dynamic-1'))
 
-        expect(localStorage.getItem('hapi-voice-elevenlabs')).toBe('dynamic-1')
+        expect(localStorage.getItem('berry-voice-elevenlabs')).toBe('dynamic-1')
     })
 
     it('switches configured backends and restores the backend-specific selection', async () => {
-        localStorage.setItem('hapi-voice-elevenlabs', 'eleven-1')
+        localStorage.setItem('berry-voice-elevenlabs', 'eleven-1')
         fetchVoiceBackend.mockResolvedValue({
             backend: 'gemini-live',
             backends: ['gemini-live', 'elevenlabs'],
@@ -70,14 +70,14 @@ describe('useVoiceSettings', () => {
 
         await waitFor(() => expect(result.current.backend).toBe('gemini-live'))
         const refreshSpy = vi.fn()
-        window.addEventListener('hapi-voice-backends-refresh', refreshSpy)
+        window.addEventListener('berry-voice-backends-refresh', refreshSpy)
         act(() => result.current.setBackend('elevenlabs'))
 
         expect(result.current.backend).toBe('elevenlabs')
         expect(result.current.voiceId).toBe('eleven-1')
-        expect(localStorage.getItem('hapi-voice-backend')).toBe('elevenlabs')
+        expect(localStorage.getItem('berry-voice-backend')).toBe('elevenlabs')
         expect(refreshSpy).toHaveBeenCalled()
-        window.removeEventListener('hapi-voice-backends-refresh', refreshSpy)
+        window.removeEventListener('berry-voice-backends-refresh', refreshSpy)
     })
 
     it('stops a playing preview when the picker unmounts', async () => {
@@ -102,7 +102,7 @@ describe('useVoiceSettings', () => {
 
         act(() => result.current.previewVoice(result.current.voices[0]))
         expect(result.current.voiceId).toBe('jessica-x')
-        expect(localStorage.getItem('hapi-voice-elevenlabs')).toBe('jessica-x')
+        expect(localStorage.getItem('berry-voice-elevenlabs')).toBe('jessica-x')
     })
 
     it('uses realtime for the realtime-only browser provider', async () => {
@@ -113,7 +113,7 @@ describe('useVoiceSettings', () => {
         }
         Object.defineProperty(MockSpeechRecognition.prototype, 'processLocally', { value: false })
         vi.stubGlobal('SpeechRecognition', MockSpeechRecognition)
-        localStorage.setItem('hapi-transcription-mode', 'standard')
+        localStorage.setItem('berry-transcription-mode', 'standard')
 
         const { result } = renderHook(() => useVoiceSettings(), { wrapper: Wrapper })
 
@@ -133,7 +133,7 @@ describe('useVoiceSettings', () => {
         }
         Object.defineProperty(MockSpeechRecognition.prototype, 'processLocally', { value: false })
         vi.stubGlobal('SpeechRecognition', MockSpeechRecognition)
-        localStorage.setItem('hapi-transcription-provider', 'browser-local')
+        localStorage.setItem('berry-transcription-provider', 'browser-local')
 
         const { result } = renderHook(() => useVoiceSettings(), { wrapper: Wrapper })
 

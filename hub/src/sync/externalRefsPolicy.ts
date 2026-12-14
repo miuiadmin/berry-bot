@@ -2,7 +2,7 @@
  * Policy helpers for metadata.externalRefs under githubPrAwareness.
  */
 
-import { ExternalRefsSchema } from '@hapi/protocol/schemas'
+import { ExternalRefsSchema } from '@berry/protocol/schemas'
 
 export function stripExternalRefsWhenAwarenessDisabled(metadata: unknown, awarenessEnabled: boolean): unknown {
     if (awarenessEnabled) {

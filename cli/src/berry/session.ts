@@ -1,10 +1,10 @@
 import { ApiClient, ApiSessionClient } from '@/lib'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { AgentSessionBase } from '@/agent/sessionBase'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import type { BerryMode } from './types'
 
-/** Remote-only HAPI session wrapper for the Berry Agent ACP server. */
+/** Remote-only Berry Bot session wrapper for the Berry Agent ACP server. */
 export class BerrySession extends AgentSessionBase<BerryMode> {
     readonly startedBy: 'runner' | 'terminal'
 
@@ -38,7 +38,7 @@ export class BerrySession extends AgentSessionBase<BerryMode> {
             // Berry persists sessions in its own SQLite sessions.db (inside
             // its dataDir) and restores them through `session/load`
             // (agentCapabilities.loadSession — it has no session/resume).
-            // Keep the native id separate from the HAPI row id.
+            // Keep the native id separate from the Berry Bot row id.
             applySessionIdToMetadata: (metadata, sessionId) => ({
                 ...metadata,
                 berrySessionId: sessionId

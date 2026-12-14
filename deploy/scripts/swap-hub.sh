@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# swap-hub.sh — put a new hapi hub build in place, verifiably and reversibly.
+# swap-hub.sh — put a new berry-bot hub build in place, verifiably and reversibly.
 #
 # 2026-12-11: every hub deployment of v29.238 … v29.245 was a person typing
 # download → sha → stop → mv → reset-failed → start from memory. The order
@@ -23,7 +23,7 @@
 # rest. See `deploy/scripts/README.md`.
 #
 # Usage:
-#   sudo deploy/scripts/swap-hub.sh --tag v29.246-stack --asset /root/hapi-stage-v29.246-stack/hapi \
+#   sudo deploy/scripts/swap-hub.sh --tag v29.246-stack --asset /root/berry-stage-v29.246-stack/berry-bot \
 #     --sha256 2d6002c5… 
 #
 set -euo pipefail
@@ -31,11 +31,13 @@ set -euo pipefail
 readonly PROG="${0##*/}"
 
 # ---- the defaults a hub of ours is installed with -----------------------------
-SERVICE="hapi-hub"
-BIN="/usr/local/bin/hapi"
-DATA_DIR="/root/.hapi"
+SERVICE="berry-hub"
+BIN="/usr/local/bin/berry-bot"
+DATA_DIR="${BERRY_HOME:-${HAPI_HOME:-/root/.berry-bot}}"
+if [ -z "${BERRY_HOME:-}${HAPI_HOME:-}" ] && [ ! -e "$DATA_DIR" ] && [ -d /root/.hapi ]; then
+    DATA_DIR=/root/.hapi
+fi
 HEALTH_URL="http://127.0.0.1:3006/health"
-DROPIN_DIR="/etc/systemd/system/hapi-hub.service.d"
 TAG=""
 ASSET=""
 ASSET_URL=""
@@ -62,7 +64,7 @@ die()  { local code="$1"; shift; log "ERROR: $*"; exit "$code"; }
 
 usage() {
     cat <<'USAGE'
-swap-hub.sh — replace a running hapi hub with a build from a release asset.
+swap-hub.sh — replace a running berry-bot hub with a build from a release asset.
 
   --tag TAG             Version label of the build, e.g. v29.246-stack. Written to
                         /health as `version` and to the receipt.
@@ -70,15 +72,15 @@ swap-hub.sh — replace a running hapi hub with a build from a release asset.
   --asset-url URL       Fetch the binary from here into --stage-dir first.
   --sha256 HEX          Required. The asset is not installed unless it matches.
   --stage-dir DIR       Where the asset, the backups and RECEIPT.txt live.
-                        Default: /root/hapi-stage-<tag>
-  --bin PATH            Binary to replace. Default: /usr/local/bin/hapi
-  --service NAME        systemd unit. Default: hapi-hub
-  --data-dir DIR        Hub data directory (settings.json, hapi.db).
-                        Default: /root/.hapi
+                        Default: /root/berry-stage-<tag>
+  --bin PATH            Binary to replace. Default: /usr/local/bin/berry-bot
+  --service NAME        systemd unit. Default: berry-hub
+  --data-dir DIR        Hub data directory (settings.json, berry.db).
+                        Default: /root/.berry-bot
   --health-url URL      Default: http://127.0.0.1:3006/health
   --expect-version VER  The `version` /health must report. Default: --tag
   --keep N              How many .bak.pre-*-prev binaries to keep. Default: 3
-  --skip-db-backup      Do not copy hapi.db (it is backed up by default).
+  --skip-db-backup      Do not copy berry.db (it is backed up by default).
   --dry-run             Do everything that does not touch the installation, then
                         say what would happen. The service is not stopped.
   -h, --help            This text.
@@ -116,12 +118,15 @@ done
 [[ "$KEEP" =~ ^[0-9]+$ ]] || die "$EX_USAGE" "--keep takes a number"
 
 # The two paths the self-test has to be able to move out of the real system (see `swap-hub.test.sh`).
-DROPIN_DIR="${SWAP_DROPIN_DIR:-$DROPIN_DIR}"
+DROPIN_DIR="${SWAP_DROPIN_DIR:-/etc/systemd/system/${SERVICE}.service.d}"
 
-[ -n "$STAGE_DIR" ] || STAGE_DIR="/root/hapi-stage-${TAG}"
+[ -n "$STAGE_DIR" ] || STAGE_DIR="/root/berry-stage-${TAG}"
 [ -n "$EXPECT_VERSION" ] || EXPECT_VERSION="$TAG"
 SETTINGS="$DATA_DIR/settings.json"
-DB="$DATA_DIR/hapi.db"
+DB="${DB_PATH:-$DATA_DIR/berry.db}"
+if [ -z "${DB_PATH:-}" ] && [ ! -e "$DB" ] && [ -f "$DATA_DIR/hapi.db" ]; then
+    DB="$DATA_DIR/hapi.db"
+fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP_BIN="${BIN}.bak.pre-${TAG}-prev"
 DROPIN_BUILD_TAG="$DROPIN_DIR/20-build-tag.conf"
@@ -204,7 +209,7 @@ if command -v file >/dev/null 2>&1; then
     esac
     log "smoke: $FILE_TYPE"
 fi
-# `--version` is dependency-free in the CLI (it runs before HAPI_HOME exists), so
+# `--version` is dependency-free in the CLI (it runs before BERRY_HOME exists), so
 # a build that cannot even print its version is one not to install.
 ASSET_VERSION=""
 if [ "$DRY_RUN" -eq 0 ]; then
@@ -223,8 +228,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
 
 dry run — nothing was stopped and nothing was installed.
   would back up   $SETTINGS -> $SETTINGS.bak.pre-${TAG}-${STAMP}
-  would back up   $DB $( [ "$SKIP_DB_BACKUP" -eq 1 ] && printf '(skipped: --skip-db-backup)' || printf '-> %s.bak.pre-%s-%s (via sqlite3 .backup)' "$DB" "$TAG" "$STAMP" )
-  would write     $DROPIN_BUILD_TAG (Environment=HAPI_BUILD_TAG=$TAG)
+  would back up   $DB $( [ "$SKIP_DB_BACKUP" -eq 1 ] && printf '(skipped: --skip-db-backup)' || printf -- '-> %s.bak.pre-%s-%s (via sqlite3 .backup)' "$DB" "$TAG" "$STAMP" )
+  would write     $DROPIN_BUILD_TAG (Environment=BERRY_BUILD_TAG=$TAG)
   would stop      $SERVICE (waiting up to ${STOP_TIMEOUT_S}s for MainPID=0)
   would install   $ASSET -> $BIN (previous kept as $BACKUP_BIN)
   would start     $SERVICE and require /health version == $EXPECT_VERSION within ${HEALTH_TIMEOUT_S}s
@@ -261,7 +266,7 @@ if [ "$SKIP_DB_BACKUP" -eq 0 ] && [ -f "$DB" ]; then
 fi
 
 # ---- 6. the build tag the hub reports as its version -------------------------
-# `/health`'s `version` is `process.env.HAPI_BUILD_TAG` (hub/src/web/server.ts):
+# `/health`'s `version` is `process.env.BERRY_BUILD_TAG` (hub/src/web/server.ts):
 # set by hand it was gone at the next `systemctl restart`, and "which build is
 # live" went back to comparing hashes (2026-12-11 audit, D3).
 mkdir -p "$DROPIN_DIR"
@@ -275,7 +280,7 @@ cat > "$DROPIN_BUILD_TAG" <<EOF
 # The hub answers this as \`version\` on GET /health; the page reads it in
 # Settings → About. Read when the process starts, so a change needs a restart.
 [Service]
-Environment=HAPI_BUILD_TAG=${TAG}
+Environment=BERRY_BUILD_TAG=${TAG}
 EOF
 systemctl daemon-reload || die "$EX_BACKUP" "daemon-reload failed; $DROPIN_BUILD_TAG is in place"
 log "wrote $DROPIN_BUILD_TAG"

@@ -160,7 +160,7 @@ class ModelCatalogP6tTest {
     }
 
     @Test
-    fun `a machine never asked and one on an old hapi say so instead of a cross`() {
+    fun `a machine never asked and one on an old berry say so instead of a cross`() {
         val home = machine("m-home", "Home")
         val old = machine("m-old", "Attic", capable = false)
         val away = machine("m-away", "Cabin", online = false)

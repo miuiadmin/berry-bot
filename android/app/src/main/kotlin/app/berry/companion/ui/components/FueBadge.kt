@@ -40,7 +40,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import kotlin.math.max
 import kotlin.math.min
@@ -161,7 +161,7 @@ internal fun FueCalloutCard(
                     Icon(
                         BerryIcons.X,
                         contentDescription = null,
-                        tint = MaterialTheme.hapi.hint,
+                        tint = MaterialTheme.berry.hint,
                         modifier = Modifier.size(12.dp),
                     )
                 }

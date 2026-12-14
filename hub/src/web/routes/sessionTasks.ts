@@ -6,7 +6,7 @@ import {
     SESSION_TASK_MAX_ITEMS,
     SessionTaskRunListQuerySchema,
     UpdateSessionTaskRequestSchema
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSessionFromParam, requireSyncEngine } from './guards'

@@ -1,4 +1,4 @@
-import type { DecryptedMessage } from '@hapi/protocol'
+import type { DecryptedMessage } from '@berry/protocol'
 
 /**
  * Which rows of a message page carry conversation rather than tool activity.

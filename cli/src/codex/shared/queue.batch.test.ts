@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 
 it('delivers compatible pending messages as one ordered native submission without early consumption', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'hapi-native-batch-'));
+    const directory = await mkdtemp(join(tmpdir(), 'berry-bot-native-batch-'));
     directories.push(directory);
     const native: Array<{ id: string; clientUserMessageId: string; input: QueueInput }> = [];
     let sequence = 0;
@@ -90,7 +90,7 @@ function nativeServer() {
 }
 
 async function fixture() {
-    const directory = await mkdtemp(join(tmpdir(), 'hapi-native-batch-'));
+    const directory = await mkdtemp(join(tmpdir(), 'berry-bot-native-batch-'));
     directories.push(directory);
     const server = nativeServer();
     const consumed = vi.fn(); const uncertain = vi.fn(); const mirror = vi.fn();
@@ -247,7 +247,7 @@ it('does not extend a tail whose own append outcome is still unknown', async () 
     await queue.enqueue('original-C', text('MARKER-C'), false, 'same-mode');
     expect(native).toHaveLength(2);
     expect(native[1].input).toEqual(text('MARKER-C'));
-    expect(native[1].clientUserMessageId).toMatch(/^hapi-batch-/);
+    expect(native[1].clientUserMessageId).toMatch(/^berry-bot-batch-/);
 });
 
 it('does not treat an older queued snapshot as proof that an unresolved append failed', async () => {
@@ -267,7 +267,7 @@ it('does not extend a foreign native tail', async () => {
     await queue.enqueue('original-A', text('MARKER-A'), false, 'same-mode');
     expect(native).toHaveLength(2);
     expect(native[1].input).toEqual(text('MARKER-A'));
-    expect(native[1].clientUserMessageId).toMatch(/^hapi-batch-/);
+    expect(native[1].clientUserMessageId).toMatch(/^berry-bot-batch-/);
 });
 
 it('starts a fresh submission when the previous tail is gone', async () => {

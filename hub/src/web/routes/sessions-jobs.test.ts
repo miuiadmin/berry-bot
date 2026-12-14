@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { Hono } from 'hono'
-import { ATTACHED_JOB_STALE_MS, type AttachedJob, type AttachedJobPatch, type AttachedJobUpsert } from '@hapi/protocol'
+import { ATTACHED_JOB_STALE_MS, type AttachedJob, type AttachedJobPatch, type AttachedJobUpsert } from '@berry/protocol'
 import { Store } from '../../store'
 import { RpcRegistry } from '../../socket/rpcRegistry'
 import type { SessionCache } from '../../sync/sessionCache'
@@ -955,7 +955,7 @@ describe('DELETE /sessions/:id/jobs/:key and the meters it must not erase', () =
 /**
  * Writing to a meter is not the same act as erasing one, but it is the same
  * question: is this row work in progress? `PATCH`/`PUT` had no liveness guard at
- * all, so `hapi job update --status failed` could end a row whose supervisor was
+ * all, so `berry-bot job update --status failed` could end a row whose supervisor was
  * still reporting — the terminal status fired `wake_on_terminal` (the hub
  * resumes the session and posts a prompt *into* the running work) and the next
  * heartbeat wrote the row back, or the two raced (2026-12-11 audit, I-B).
@@ -1083,7 +1083,7 @@ describe('PATCH/PUT /sessions/:id/jobs/:key and the meters it must not end', () 
         const { app, store, audit, restore } = setup()
         try {
             liveRow(store, 'beets', { runId: 'run-a' })
-            // Exactly what `hapi job run` sends after the child exits.
+            // Exactly what `berry-bot job run` sends after the child exits.
             const res = await patch(app, 'beets', { status: 'completed', expectedRunId: 'run-a' })
 
             expect(res.status).toBe(200)

@@ -70,7 +70,7 @@ class P7bTooltipFocusTest {
             activeAt = 0,
             updatedAt = now,
             metadata = SessionSummaryMetadata(
-                path = "/data/github/hapi",
+                path = "/data/github/berry",
                 flavor = "claude",
                 summary = SummaryText("A row with marks"),
             ),
@@ -85,7 +85,7 @@ class P7bTooltipFocusTest {
         val row = SessionRowUi(
             summary = summary,
             title = "A row with marks",
-            projectLabel = "github/hapi",
+            projectLabel = "github/berry",
             worktreeLabel = null,
             flavor = "claude",
             unread = false,
@@ -96,7 +96,7 @@ class P7bTooltipFocusTest {
                     Box(Modifier.fillMaxSize()) {
                         SessionRows(
                             sections = listOf(
-                                SessionSectionUi(SessionSectionKind.DIRECTORY, listOf(row), title = "github/hapi", key = "k"),
+                                SessionSectionUi(SessionSectionKind.DIRECTORY, listOf(row), title = "github/berry", key = "k"),
                             ),
                             onOpen = { _, _ -> },
                             onLongPress = { _, _ -> },

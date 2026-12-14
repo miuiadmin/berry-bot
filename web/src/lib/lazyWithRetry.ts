@@ -3,7 +3,7 @@ import { createElement, lazy, type ComponentProps, type ComponentType, type Lazy
 export const DEFAULT_CHUNK_RETRY_COUNT = 2
 export const DEFAULT_CHUNK_RETRY_DELAY_MS = 500
 export const PRELOAD_ERROR_RELOAD_COOLDOWN_MS = 30_000
-const PRELOAD_RELOAD_STORAGE_KEY = 'hapi:chunk-preload-reload-at'
+const PRELOAD_RELOAD_STORAGE_KEY = 'berry:chunk-preload-reload-at'
 
 const CHUNK_LOAD_ERROR_PATTERNS = [
     /ChunkLoadError/i,

@@ -4,12 +4,16 @@ import app.berry.data.store.MachineListStore
 import app.berry.data.store.SessionListStore
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.SessionSummary
+import app.berry.protocol.wire.UpgradeRunnerResponse
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /** Transport seam over `PATCH /api/machines/:id` (fake in JVM tests). */
 fun interface RenameMachineGateway {
@@ -109,6 +113,13 @@ sealed interface RenameOutcome {
  * its sessions, and the run those clicks start ([restart]) — the same list the
  * session page holds is what a restart of everything takes, as on the web.
  */
+/** Per-machine OTA upgrade UI state. */
+data class RunnerUpgradeUiState(
+    val upgrading: Boolean = false,
+    val message: String? = null,
+    val isError: Boolean = false,
+)
+
 class MachinesViewModel(
     private val machineStore: MachineListStore,
     private val renameGateway: RenameMachineGateway,
@@ -117,9 +128,35 @@ class MachinesViewModel(
     sessionStore: SessionListStore,
     /** The five restart endpoints (web `useSessionRestartAll`'s `api`). */
     restartGateway: SessionRestartGateway,
+    private val upgradeRunnerGateway: (suspend (machineId: String) -> UpgradeRunnerResponse)? = null,
 ) {
 
     val machines = machineStore.machines
+
+    private val _upgradeStates = MutableStateFlow<Map<String, RunnerUpgradeUiState>>(emptyMap())
+    val upgradeStates: StateFlow<Map<String, RunnerUpgradeUiState>> = _upgradeStates
+
+    fun upgradeRunner(machineId: String) {
+        val gateway = upgradeRunnerGateway ?: return
+        if (_upgradeStates.value[machineId]?.upgrading == true) return
+        _upgradeStates.update { it + (machineId to RunnerUpgradeUiState(upgrading = true)) }
+        scope.launch {
+            try {
+                val res = gateway(machineId)
+                val failed = res.status == "error"
+                _upgradeStates.update {
+                    it + (machineId to RunnerUpgradeUiState(upgrading = false, message = res.message, isError = failed))
+                }
+                if (!failed) runCatching { machineStore.refresh() }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                _upgradeStates.update {
+                    it + (machineId to RunnerUpgradeUiState(upgrading = false, message = error.message, isError = true))
+                }
+            }
+        }
+    }
 
     /** Online sessions in all, per machine, and by name — the page's counts and the dialog's rows. */
     val online: StateFlow<OnlineSessions> = sessionStore.sessions

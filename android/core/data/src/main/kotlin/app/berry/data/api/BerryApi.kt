@@ -1,5 +1,7 @@
 package app.berry.data.api
 
+import java.util.UUID
+
 import app.berry.data.clock.HubClock
 import app.berry.data.store.BotApi
 import app.berry.data.store.WARM_BUDGET
@@ -45,6 +47,11 @@ import app.berry.protocol.wire.SessionRestartRunStarted
 import app.berry.protocol.wire.SessionReadStateResponse
 import app.berry.data.auth.HubUrls
 import app.berry.protocol.wire.AgentAvailabilityResponse
+import app.berry.protocol.wire.AgentDirectory
+import app.berry.protocol.wire.HubCapabilities
+import app.berry.protocol.wire.decodeAgentDirectory
+import app.berry.protocol.wire.decodeAgentProfile
+import app.berry.protocol.wire.AgentProfile
 import app.berry.protocol.wire.ApprovePermissionRequest
 import app.berry.protocol.wire.AuthRequest
 import app.berry.protocol.wire.AuthResponse
@@ -53,6 +60,8 @@ import app.berry.protocol.wire.CancelMessageResponse
 import app.berry.protocol.wire.MessageContextResponse
 import app.berry.protocol.wire.ModelErrorBridgeResponse
 import app.berry.protocol.wire.RetryIndeterminateMessageResponse
+import app.berry.protocol.wire.UpgradeRunnerRequest
+import app.berry.protocol.wire.UpgradeRunnerResponse
 import app.berry.protocol.wire.DeliverQueuedMessageNowResponse
 import app.berry.protocol.wire.ForceStopRequest
 import app.berry.protocol.wire.ForceStopResponse
@@ -90,6 +99,25 @@ import app.berry.protocol.wire.MachinePathsExistsResponse
 import app.berry.protocol.wire.MachinesResponse
 import app.berry.protocol.wire.RestartRunnerResponse
 import app.berry.protocol.wire.MessagesResponse
+import app.berry.protocol.wire.TimelineTailResponse
+import app.berry.protocol.wire.TimelineTailQuery
+import app.berry.protocol.wire.TimelineRangeQuery
+import app.berry.protocol.wire.TimelineRangeResponse
+import app.berry.protocol.wire.TimelineRangeIntent
+import app.berry.protocol.wire.TimelineCursor
+import app.berry.protocol.wire.PreviewBatchQuery
+import app.berry.protocol.wire.PreviewBatchResponse
+import app.berry.protocol.wire.ChangeCheckQuery
+import app.berry.protocol.wire.ChangeCheckResponse
+import app.berry.protocol.wire.PREVIEW_BATCH_MAX_BYTES
+import app.berry.protocol.wire.PREVIEW_MAX_BYTES_MIN
+import app.berry.protocol.wire.TIMELINE_BATCH_MAX
+import app.berry.protocol.wire.TIMELINE_PROJECTION_FULL
+import app.berry.protocol.wire.TIMELINE_PROJECTION_PREVIEW
+import app.berry.protocol.wire.TIMELINE_RANGE_VERSION
+import app.berry.protocol.wire.timelineBaseTokenValid
+import app.berry.protocol.wire.timelineSessionKeyValid
+import app.berry.protocol.window.TimelineRangeValidation
 import app.berry.protocol.wire.OpencodeModelsResponse
 import app.berry.protocol.wire.OpencodeModelVariantsResponse
 import app.berry.protocol.wire.OpencodeReasoningEffortResponse
@@ -151,6 +179,10 @@ import app.berry.protocol.wire.ScratchlistLimitsResponse
 import app.berry.protocol.wire.ScratchlistUploadResponse
 import app.berry.protocol.wire.SESSION_EXPORT_SCHEMA_VERSION
 import app.berry.protocol.wire.SendMessageRequest
+import app.berry.protocol.wire.SessionCommandReceipt
+import app.berry.protocol.wire.SessionCommandRequest
+import app.berry.protocol.wire.requireSessionCommandId
+import app.berry.protocol.wire.sessionCommandId
 import app.berry.protocol.wire.SessionContentMatchesResponse
 import app.berry.protocol.wire.SessionContentSearchRequest
 import app.berry.protocol.wire.SessionContentSearchResponse
@@ -198,6 +230,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -212,6 +246,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -285,6 +322,7 @@ class BerryApi internal constructor(
     private val hubClock: HubClock? = null,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val scopeTokenProvider: () -> String? = { null },
+    private val pairedClient: Boolean = false,
 ) : ChatSessionApi, SessionTasksApi, BotApi, ModelCatalogApi, VoiceApi {
     /** Public production entry point: cleartext hub origins are rejected. */
     constructor(
@@ -371,7 +409,7 @@ class BerryApi internal constructor(
 
     // ---------------------------------------------------------------- core --
 
-    private enum class CallTimeoutTier {
+    internal enum class CallTimeoutTier {
         /** GET uses the passed client as-is; non-GET writes apply the 30 s write callTimeout. */
         DEFAULT,
         /** Message page / context fetches (20 s). */
@@ -416,7 +454,7 @@ class BerryApi internal constructor(
         baseClient: OkHttpClient,
         tier: CallTimeoutTier,
         cancellableBodyRead: Boolean = false,
-    ): String = executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, ::readResponseText)
+    ): String = executeRawWith(method, url, body, baseClient, tier, cancellableBodyRead, read = ::readResponseText)
 
     /** [executeRaw] with the response read whole by [read] — status included, for an endpoint that reads the hub's refusal as its answer. */
     private suspend fun <T> executeRawWith(
@@ -426,11 +464,18 @@ class BerryApi internal constructor(
         baseClient: OkHttpClient,
         tier: CallTimeoutTier,
         cancellableBodyRead: Boolean,
+        singleAttempt: Boolean = false,
         read: (Response) -> T,
     ): T {
         val (callClient, timeoutMs) = resolveClientAndTimeout(method, baseClient, tier)
         val request = Request.Builder().url(url).method(method, body).build()
-        val call = callClient.newCall(request)
+        // A pooled connection can drop after the hub accepted a POST. Reconcile
+        // commands explicitly rather than letting OkHttp silently resubmit them.
+        val transport = if (singleAttempt) callClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .build() else callClient
+        val call = transport.newCall(request)
         try {
             if (cancellableBodyRead) {
                 // That path reads the body itself and only ever yields its text.
@@ -493,9 +538,259 @@ class BerryApi internal constructor(
 
     // ------------------------------------------------------ health & auth --
 
-    /** `GET /health` — no auth, outside `/api`. */
-    suspend fun health(): HubHealthResponse =
-        request("GET", url("health").build(), client = authClient)
+    @Volatile
+    override var supportsTimelineRead: Boolean = false
+        private set
+
+    /** `timelineRange:1` — range reads (before/after/around) of the timeline query endpoint. */
+    @Volatile
+    var supportsTimelineRange: Boolean = false
+        private set
+
+    /** `previewBatch:1` — `POST /api/sessions/previews` batched preview prewarm. */
+    @Volatile
+    var supportsPreviewBatch: Boolean = false
+        private set
+
+    /** `changeCheck:1` — `POST /api/sync/check` batched tail-page baseline checks. */
+    @Volatile
+    var supportsChangeCheck: Boolean = false
+        private set
+
+    private val directoryEnabled = MutableStateFlow(false)
+    override val agentDirectoryGrant = directoryEnabled.asStateFlow()
+    val supportsAgentDirectory: Boolean get() = directoryEnabled.value
+
+    @Volatile
+    var supportsSessionCommands: Boolean = false
+        private set
+
+    private val discoveryLock = Any()
+    private var discoveryGeneration = 0L
+
+    /** Invalidate old-origin work before the first request crosses to a fallback. */
+    fun invalidateDiscovery() {
+        synchronized(discoveryLock) {
+            discoveryGeneration++
+            applyCapabilities(null)
+        }
+        clearPrefetchedMessages()
+    }
+
+    private fun publishDiscovery(generation: Long, capabilities: HubCapabilities?) {
+        synchronized(discoveryLock) {
+            if (generation == discoveryGeneration) applyCapabilities(capabilities)
+        }
+    }
+
+    /** Anonymous pairing never requests a JWT. A paired client resolves only the explicit v1 canary hint. */
+    suspend fun health(): HubHealthResponse = discover(retryScoped = false)
+
+    /** Lifecycle discovery can retry a transient scoped read; pairing and settings
+     * still receive the public health result even if the optional read fails. */
+    suspend fun refreshDiscovery() { discover(retryScoped = true) }
+
+    private suspend fun discover(retryScoped: Boolean): HubHealthResponse {
+        val generation = synchronized(discoveryLock) { ++discoveryGeneration }
+        val health = request<HubHealthResponse>("GET", url("health").build(), client = authClient)
+        val advertised = health.capabilities
+        val capabilities = if (advertised?.scopedCapabilities == null) advertised else {
+            if (pairedClient && advertised.scopedCapabilities == JsonPrimitive(1)) {
+                try {
+                    val scoped = request<JsonObject>("GET", url("api", "client-capabilities").build())
+                    if (scoped["contract"] == JsonPrimitive(1)) {
+                        (scoped["capabilities"] as? JsonObject)?.let { BerryJson.decodeFromJsonElement<HubCapabilities>(it) }
+                    } else null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (retryScoped && (error is IOException || error is ApiError && error.status in 502..504)) {
+                        publishDiscovery(generation, null)
+                        throw error
+                    }
+                    // A failed optional read leaves the original, authenticated legacy paths intact.
+                    null
+                }
+            } else null
+        }
+        currentCoroutineContext().ensureActive()
+        publishDiscovery(generation, capabilities)
+        return health
+    }
+
+    private fun applyCapabilities(capabilities: HubCapabilities?) {
+        supportsTimelineRead = capabilities?.supportsTimelineRead == true
+        supportsTimelineRange = capabilities?.supportsTimelineRange == true
+        supportsPreviewBatch = capabilities?.supportsPreviewBatch == true
+        supportsChangeCheck = capabilities?.supportsChangeCheck == true
+        supportsSessionCommands = capabilities?.supportsSessionCommands == true
+        directoryEnabled.value = capabilities?.supportsAgentDirectory == true
+    }
+
+    /**
+     * The opt-out every timeline surface shares: an explicit 409 whose JSON
+     * body carries `code: timeline_unavailable` (a bare `error` string with
+     * the same words is never a machine code). Permission, transport and
+     * every other status propagate untouched.
+     */
+    private fun isTimelineUnavailable409(error: ApiError): Boolean {
+        if (error.status != 409 || error.code != TIMELINE_UNAVAILABLE_CODE) return false
+        val body = error.body?.let { text ->
+            try {
+                BerryJson.parseToJsonElement(text) as? JsonObject
+            } catch (_: SerializationException) {
+                null
+            }
+        }
+        return body?.get("code") == JsonPrimitive(TIMELINE_UNAVAILABLE_CODE)
+    }
+
+    override suspend fun queryTail(
+        sessionId: String,
+        query: TimelineTailQuery,
+    ): TimelineTailResponse? {
+        if (!supportsTimelineRead) return null
+        return try {
+            request<TimelineTailResponse>(
+                "POST", url("api", "sessions", sessionId, "timeline", "query").build(),
+                query.toJsonBody(), tier = CallTimeoutTier.MESSAGES, cancellableBodyRead = true,
+            )
+        } catch (error: ApiError) {
+            // ApiError.code also accepts a fallback `error` string, but this opt-out requires an explicit code.
+            if (!isTimelineUnavailable409(error)) throw error
+            supportsTimelineRead = false
+            null
+        }
+    }
+
+    /**
+     * One range query of `POST /api/sessions/:id/timeline/query`. Null when
+     * the capability is off, the request cannot be expressed in the range
+     * contract, the hub opted out through an explicit 409
+     * `timeline_unavailable`, or the success answer is not trustworthy —
+     * each of those means "perform exactly one legacy GET". Permission and
+     * transport errors propagate: they never degrade the read.
+     */
+    private suspend fun timelineRangeQuery(
+        sessionId: String,
+        query: TimelineRangeQuery,
+    ): TimelineRangeResponse? {
+        if (!supportsTimelineRange) return null
+        if (!TimelineRangeValidation.rangeIntentExpressible(query.intent)) return null
+        return try {
+            request<TimelineRangeResponse>(
+                "POST", url("api", "sessions", sessionId, "timeline", "query").build(),
+                query.toJsonBody(), tier = CallTimeoutTier.MESSAGES, cancellableBodyRead = true,
+            )
+        } catch (error: ApiError) {
+            if (!isTimelineUnavailable409(error)) throw error
+            supportsTimelineRange = false
+            null
+        } catch (_: SerializationException) {
+            // An untrusted success shape: one direct legacy read recovers it.
+            null
+        }
+    }
+
+    /** A range read for a [MessagesQuery.Before]/[MessagesQuery.After]; null ⇒ one legacy GET. */
+    private suspend fun timelineRangePage(
+        sessionId: String,
+        query: TimelineRangeQuery,
+    ): MessagesResponse? {
+        val response = timelineRangeQuery(sessionId, query) ?: return null
+        return TimelineRangeValidation.rangePage(sessionId, query, response)
+    }
+
+    /**
+     * `POST /api/sessions/previews` — one batched preview prewarm request
+     * (`previewBatch` capability): at most [TIMELINE_BATCH_MAX] sessions,
+     * fixed 20-row latest-direction preview pages without a read-through
+     * bound. The answer is provisional cold-paint material only — it can
+     * never stand in for a full direct read, and the authoritative tail sync
+     * on open is unchanged.
+     *
+     * The request is validated strictly, never silently repaired: an item
+     * count outside 1..[TIMELINE_BATCH_MAX], a duplicate session, an
+     * inexpressible session key or base token, or a `maxBytes` outside
+     * 4096..[PREVIEW_BATCH_MAX_BYTES] throws [IllegalArgumentException]
+     * before any byte hits the network. Null then means only: capability
+     * off, explicit 409 `timeline_unavailable`, or an untrusted answer — the
+     * per-session warmup path stays the fallback. Permission and transport
+     * errors propagate.
+     */
+    suspend fun previewSessions(
+        items: List<PreviewBatchQuery.Item>,
+        maxBytes: Int? = null,
+    ): PreviewBatchResponse? {
+        if (!supportsPreviewBatch) return null
+        require(items.size in 1..TIMELINE_BATCH_MAX) {
+            "preview batch accepts 1..$TIMELINE_BATCH_MAX items, got ${items.size}"
+        }
+        require(items.map { it.sessionId }.toSet().size == items.size) { "duplicate session in preview batch" }
+        for (item in items) {
+            require(timelineSessionKeyValid(item.sessionId)) { "inexpressible preview batch session key: ${item.sessionId}" }
+            require(item.base?.let(::timelineBaseTokenValid) != false) { "invalid preview base token for ${item.sessionId}" }
+        }
+        require(maxBytes == null || maxBytes in PREVIEW_MAX_BYTES_MIN..PREVIEW_BATCH_MAX_BYTES) {
+            "maxBytes must be $PREVIEW_MAX_BYTES_MIN..$PREVIEW_BATCH_MAX_BYTES, got $maxBytes"
+        }
+        val query = PreviewBatchQuery(contract = TIMELINE_RANGE_VERSION, items = items, maxBytes = maxBytes)
+        val response = try {
+            request<PreviewBatchResponse>(
+                "POST", url("api", "sessions", "previews").build(),
+                query.toJsonBody(), tier = CallTimeoutTier.MESSAGES, cancellableBodyRead = true,
+            )
+        } catch (error: ApiError) {
+            if (!isTimelineUnavailable409(error)) throw error
+            supportsPreviewBatch = false
+            return null
+        } catch (_: SerializationException) {
+            return null
+        }
+        return response.takeIf { TimelineRangeValidation.validPreviewBatch(query, it) }
+    }
+
+    /**
+     * `POST /api/sync/check` — one batched check of up to
+     * [TIMELINE_BATCH_MAX] sessions against their fixed 200-row full-text
+     * tail-page baseline tokens (`changeCheck` capability). For callers that
+     * ask; this client never polls it by default.
+     *
+     * The request is validated strictly, never silently repaired: item
+     * count, duplicates, session keys and baseline tokens must all fit the
+     * contract or the call throws [IllegalArgumentException] before any
+     * network activity. Null then means only: capability off, explicit 409
+     * `timeline_unavailable`, or an untrusted answer. Permission and
+     * transport errors propagate.
+     */
+    suspend fun syncCheck(items: List<ChangeCheckQuery.Item>): ChangeCheckResponse? {
+        if (!supportsChangeCheck) return null
+        require(items.size in 1..TIMELINE_BATCH_MAX) {
+            "sync check accepts 1..$TIMELINE_BATCH_MAX items, got ${items.size}"
+        }
+        require(items.map { it.sessionId }.toSet().size == items.size) { "duplicate session in sync check" }
+        for (item in items) {
+            require(timelineSessionKeyValid(item.sessionId)) { "inexpressible sync check session key: ${item.sessionId}" }
+            require(timelineBaseTokenValid(item.base)) { "invalid sync check baseline token for ${item.sessionId}" }
+        }
+        val query = ChangeCheckQuery(contract = TIMELINE_RANGE_VERSION, items = items)
+        val response = try {
+            request<ChangeCheckResponse>(
+                "POST", url("api", "sync", "check").build(),
+                query.toJsonBody(), tier = CallTimeoutTier.MESSAGES, cancellableBodyRead = true,
+            )
+        } catch (error: ApiError) {
+            if (!isTimelineUnavailable409(error)) throw error
+            supportsChangeCheck = false
+            return null
+        } catch (_: SerializationException) {
+            return null
+        }
+        return response.takeIf { TimelineRangeValidation.validChangeCheck(query, it) }
+    }
+
+    override suspend fun refetchLatest(sessionId: String, query: MessagesQuery.Latest): MessagesResponse =
+        fetchLatestMeasured(sessionId, query)
 
     /**
      * `POST /api/auth` — exchanges the pairing access token for a 4-hour JWT.
@@ -1080,7 +1375,17 @@ class BerryApi internal constructor(
             ids = query.ids,
             previewMode = query.previewMode,
         )
-        is MessagesQuery.Before -> getMessages(
+        is MessagesQuery.Before -> timelineRangePage(
+            sessionId,
+            TimelineRangeQuery(
+                contract = TIMELINE_RANGE_VERSION,
+                projection = timelineProjection(query.previewMode),
+                intent = TimelineRangeIntent.Before(
+                    cursor = TimelineCursor(at = query.beforeAt, seq = query.beforeSeq),
+                    limit = query.limit,
+                ),
+            ),
+        ) ?: getMessages(
             sessionId,
             limit = query.limit,
             beforeSeq = query.beforeSeq,
@@ -1088,7 +1393,19 @@ class BerryApi internal constructor(
             withRowHashes = true,
             previewMode = query.previewMode,
         )
-        is MessagesQuery.After -> getMessages(
+        is MessagesQuery.After -> timelineRangePage(
+            sessionId,
+            TimelineRangeQuery(
+                contract = TIMELINE_RANGE_VERSION,
+                projection = timelineProjection(query.previewMode),
+                intent = TimelineRangeIntent.After(
+                    cursor = TimelineCursor(at = query.afterAt, seq = query.afterSeq),
+                    limit = query.limit,
+                    until = timelineCursorOrNull(query.untilAt, query.untilSeq),
+                    epoch = query.epoch,
+                ),
+            ),
+        ) ?: getMessages(
             sessionId,
             limit = query.limit,
             afterSeq = query.afterSeq,
@@ -1101,14 +1418,47 @@ class BerryApi internal constructor(
         )
     }
 
+    /** `messages.preview.v1` is the range projection of the GET's `previewMode=1`. */
+    private fun timelineProjection(previewMode: Boolean): String =
+        if (previewMode) TIMELINE_PROJECTION_PREVIEW else TIMELINE_PROJECTION_FULL
+
+    private fun timelineCursorOrNull(at: Long?, seq: Long?): TimelineCursor? =
+        if (at == null || seq == null) null else TimelineCursor(at = at, seq = seq)
+
     /**
      * `GET /api/sessions/:id/messages/:messageId/context` — a bounded history
      * window centered on one message, or null when it does not resolve
      * ([MessagesApi] seam over the same call — the recovery sweep's
      * transport).
+     *
+     * When the hub advertises `timelineRange`, the `around` intent of
+     * `POST /api/sessions/:id/timeline/query` serves the same read: a
+     * validated answer (including a bare `null` for "does not resolve") is
+     * applied directly; an untrusted answer or the explicit 409
+     * `timeline_unavailable` falls back to exactly one legacy GET.
+     * Permission and transport errors propagate.
      */
-    override suspend fun getMessageContext(sessionId: String, messageId: String): MessageContextResponse? =
-        request("GET", url("api", "sessions", sessionId, "messages", messageId, "context").build(), tier = CallTimeoutTier.MESSAGES)
+    override suspend fun getMessageContext(sessionId: String, messageId: String): MessageContextResponse? {
+        if (supportsTimelineRange) {
+            val response = timelineRangeQuery(
+                sessionId,
+                TimelineRangeQuery(
+                    contract = TIMELINE_RANGE_VERSION,
+                    projection = TIMELINE_PROJECTION_FULL,
+                    intent = TimelineRangeIntent.Around(messageId = messageId),
+                ),
+            )
+            if (response != null) {
+                when (val outcome = TimelineRangeValidation.contextOutcome(sessionId, response)) {
+                    is TimelineRangeValidation.ContextOutcome.Resolved -> return outcome.data
+                    // A bare null data is the hub's own "does not resolve" — never re-read.
+                    TimelineRangeValidation.ContextOutcome.Unresolved -> return null
+                    TimelineRangeValidation.ContextOutcome.Invalid -> Unit
+                }
+            }
+        }
+        return request("GET", url("api", "sessions", sessionId, "messages", messageId, "context").build(), tier = CallTimeoutTier.MESSAGES)
+    }
 
     /**
      * `GET /api/sessions/:id/messages/:messageId` — fetches one full,
@@ -1149,36 +1499,144 @@ class BerryApi internal constructor(
         }
     }
 
-    /**
-     * `POST /api/sessions/:id/messages` — responds `{ok: true}` only; the
-     * message itself arrives via SSE (`message-received`), reconciled by
-     * `localId`.
-     */
-    override suspend fun sendMessage(sessionId: String, message: SendMessageRequest) {
-        request<Unit>("POST", url("api", "sessions", sessionId, "messages").build(), message.toJsonBody())
+    /** Explicit reconciliation is available even if /health has since revoked new commands. */
+    suspend fun getSessionCommandReceipt(sessionId: String, commandId: String): SessionCommandReceipt {
+        requireSessionCommandId(commandId)
+        currentCoroutineContext().ensureActive()
+        return commandReceipt(sessionId, commandId, null, CallTimeoutTier.DEFAULT)
     }
 
-    /** `DELETE /api/sessions/:id/messages/:messageId` — cancel a queued message. */
-    override suspend fun cancelMessage(sessionId: String, messageId: String): CancelMessageResponse =
-        request("DELETE", url("api", "sessions", sessionId, "messages", messageId).build())
+    private suspend fun commandReceipt(
+        sessionId: String,
+        commandId: String,
+        body: RequestBody?,
+        tier: CallTimeoutTier,
+    ): SessionCommandReceipt {
+        val endpoint = url("api", "sessions", sessionId, "commands")
+        if (body == null) endpoint.addPathSegment(commandId)
+        val text = executeRawWith(
+            if (body == null) "GET" else "POST", endpoint.build(), body, client, tier,
+            cancellableBodyRead = false, singleAttempt = true,
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            if (response.code != 200) throw ApiError.from(response.code, raw)
+            raw
+        }
+        val receipt = BerryJson.decodeFromString<SessionCommandReceipt>(text)
+        require(receipt.sessionId == sessionId && receipt.commandId == commandId)
+        return receipt
+    }
 
-    /** The same, `?automatic=1`: the page's own and not the user's hand (see [ChatSessionApi]). */
+    @PublishedApi
+    internal fun currentCommandGeneration(): Long? = synchronized(discoveryLock) {
+        if (!supportsSessionCommands) null else discoveryGeneration
+    }
+
+    /** null alone permits the legacy write. Ambiguous writes get one read, never another write. */
+    @PublishedApi
+    internal suspend fun submitCommand(
+        sessionId: String,
+        kind: String,
+        payload: JsonObject,
+        localId: String?,
+        tier: CallTimeoutTier,
+        generation: Long,
+    ): JsonObject? {
+        val id = sessionCommandId(localId)
+        val body = SessionCommandRequest(id, kind, payload, contract = 1).toJsonBody()
+        val receipt = try {
+            commandReceipt(sessionId, id, body, tier)
+        } catch (original: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (original is ApiError) {
+                // ApiError.code falls back to `error`, which must never authorize a replay.
+                val code = original.body?.let { raw ->
+                    runCatching { (BerryJson.parseToJsonElement(raw) as? JsonObject)?.get("code") }.getOrNull()
+                }
+                when {
+                    original.status == 409 && code == JsonPrimitive("commands_unavailable") -> {
+                        synchronized(discoveryLock) {
+                            if (generation == discoveryGeneration) supportsSessionCommands = false
+                        }
+                        return null
+                    }
+                    original.status == 409 && code == JsonPrimitive("command_pending") -> Unit
+                    original.status == 503 && code == JsonPrimitive("command_unknown") -> Unit
+                    else -> throw original
+                }
+            } else if (original !is IOException) throw original
+
+            val recovered = try {
+                getSessionCommandReceipt(sessionId, id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw original
+            }
+            if (recovered.kind != kind || recovered.state != "completed") throw original
+            recovered
+        }
+        require(receipt.kind == kind && receipt.state == "completed")
+        return requireNotNull(receipt.result)
+    }
+
+    private suspend inline fun <reified T> sessionWrite(
+        sessionId: String,
+        kind: String,
+        payload: JsonObject,
+        localId: String? = null,
+        tier: CallTimeoutTier = CallTimeoutTier.DEFAULT,
+        legacy: () -> T,
+    ): T {
+        currentCoroutineContext().ensureActive()
+        val generation = currentCommandGeneration() ?: return legacy()
+        val result = submitCommand(sessionId, kind, payload, localId, tier, generation) ?: return legacy()
+        @Suppress("UNCHECKED_CAST")
+        return if (T::class == Unit::class) Unit as T else BerryJson.decodeFromJsonElement(result)
+    }
+
+    private suspend inline fun <reified T> send(sessionId: String, message: SendMessageRequest): T {
+        val payload = BerryJson.encodeToJsonElement(message).jsonObject
+        return sessionWrite(sessionId, "send", payload, message.localId) {
+            request<T>("POST", url("api", "sessions", sessionId, "messages").build(), jsonBody(payload))
+        }
+    }
+
+    override suspend fun sendMessage(sessionId: String, message: SendMessageRequest) = send<Unit>(sessionId, message)
+
+    private suspend inline fun <reified T> messageAction(
+        sessionId: String,
+        messageId: String,
+        kind: String,
+        automatic: Boolean = false,
+    ): T {
+        val payload = buildJsonObject {
+            put("messageId", messageId)
+            if (automatic) put("automatic", true)
+        }
+        return sessionWrite(sessionId, kind, payload) {
+            val endpoint = url("api", "sessions", sessionId, "messages", messageId)
+            if (automatic) endpoint.setQueryParameter("automatic", "1")
+            if (kind == "cancel") request<T>("DELETE", endpoint.build())
+            else request<T>("POST", endpoint.addPathSegment(kind).build(), EMPTY_JSON)
+        }
+    }
+
+    override suspend fun cancelMessage(sessionId: String, messageId: String): CancelMessageResponse =
+        messageAction(sessionId, messageId, "cancel")
+
     override suspend fun cancelMessageOfThePage(sessionId: String, messageId: String): CancelMessageResponse =
-        request(
-            "DELETE",
-            url("api", "sessions", sessionId, "messages", messageId).build().newBuilder().setQueryParameter("automatic", "1").build(),
-        )
+        messageAction(sessionId, messageId, "cancel", automatic = true)
 
     override suspend fun retryIndeterminateMessage(sessionId: String, messageId: String): RetryIndeterminateMessageResponse =
-        request("POST", url("api", "sessions", sessionId, "messages", messageId, "retry").build(), EMPTY_JSON)
+        messageAction(sessionId, messageId, "retry")
 
-    /** `POST /api/sessions/:id/messages/:messageId/steer`. */
     override suspend fun steerMessage(sessionId: String, messageId: String): SteerQueuedMessageResponse =
-        request("POST", url("api", "sessions", sessionId, "messages", messageId, "steer").build(), EMPTY_JSON)
+        messageAction(sessionId, messageId, "steer")
 
-    /** `POST /api/sessions/:id/messages/:messageId/deliver-now` — the row's "send now". */
     override suspend fun deliverQueuedMessageNow(sessionId: String, messageId: String): DeliverQueuedMessageNowResponse =
-        request("POST", url("api", "sessions", sessionId, "messages", messageId, "deliver-now").build(), EMPTY_JSON)
+        messageAction(sessionId, messageId, "deliver-now")
 
     /** `POST /api/sessions/:id/messages/:messageId/delete` — delete a message or turn. */
     override suspend fun deleteMessage(
@@ -1192,9 +1650,41 @@ class BerryApi internal constructor(
             request.toJsonBody(),
         )
 
+    override suspend fun readOutboxReceipt(sessionId: String, commandId: String): SessionCommandReceipt =
+        getSessionCommandReceipt(sessionId, commandId)
+
+    override suspend fun postOutboxedMessage(
+        sessionId: String,
+        message: SendMessageRequest,
+        beforeSend: suspend (OutboxTransition) -> Unit,
+    ): Boolean {
+        val payload = BerryJson.encodeToJsonElement(message).jsonObject
+        val commandGeneration = currentCommandGeneration()
+        val useCommands = commandGeneration != null
+        beforeSend(if (useCommands) OutboxTransition.Command else OutboxTransition.Legacy)
+        currentCoroutineContext().ensureActive()
+        val command = if (useCommands && commandGeneration != null) {
+            try {
+                submitCommand(sessionId, "send", payload, message.localId, CallTimeoutTier.DEFAULT, commandGeneration)
+            } catch (error: ApiError) {
+                // These responses explicitly precede dispatch (or release the claim).
+                // Do not infer non-delivery from auth, timeout, conflict or a bare error string.
+                if (error.isPreDispatchRejection()) beforeSend(OutboxTransition.NotDispatched)
+                throw error
+            }
+        } else null
+        if (useCommands && command == null) {
+            // Explicit commands_unavailable. Persist the actual route before the legacy POST.
+            beforeSend(OutboxTransition.LegacyFallback)
+            currentCoroutineContext().ensureActive()
+        }
+        val answer: JsonElement = command ?: request("POST", url("api", "sessions", sessionId, "messages").build(), jsonBody(payload))
+        return (answer as? JsonObject)?.get("cancelledBeforeArrival") != JsonPrimitive(true)
+    }
+
     /** The send, read: the hub's `cancelledBeforeArrival` says it took nothing in (web `cancelledBeforeArrival`). */
     override suspend fun postMessage(sessionId: String, message: SendMessageRequest): Boolean {
-        val answer: JsonElement = request("POST", url("api", "sessions", sessionId, "messages").build(), message.toJsonBody())
+        val answer: JsonElement = send(sessionId, message)
         val turnedAway = (answer as? JsonObject)?.get("cancelledBeforeArrival") as? JsonPrimitive
         return turnedAway?.content != "true"
     }
@@ -1460,7 +1950,7 @@ class BerryApi internal constructor(
     }
 
     /*
-     * Session-attached long-running jobs (tiann/hapi#1404). The row's
+     * Session-attached long-running jobs (upstream #1404). The row's
      * `attachedJob` is only the primary running one; the delete flow lists
      * the whole set so it can drop the records that are *stale* before
      * `deleteSession`. A meter whose supervisor still reports belongs to the
@@ -1676,17 +2166,10 @@ class BerryApi internal constructor(
      * effort it does not offer. [effort] null clears it. Same budget.
      */
     override suspend fun setModelAndEffort(sessionId: String, model: String?, effort: String?) {
-        request<Unit>(
-            "POST",
-            url("api", "sessions", sessionId, "model").build(),
-            jsonBody(
-                buildJsonObject {
-                    put("model", model?.let(::JsonPrimitive) ?: JsonNull)
-                    put("effort", effort?.let(::JsonPrimitive) ?: JsonNull)
-                }
-            ),
-            tier = CallTimeoutTier.MODEL_SWITCH,
-        )
+        switchModel(sessionId, buildJsonObject {
+            put("model", model?.let(::JsonPrimitive) ?: JsonNull)
+            put("effort", effort?.let(::JsonPrimitive) ?: JsonNull)
+        })
     }
 
     /** `POST /api/sessions/:id/model` — `{provider, modelId}` variant (pi), on the same budget. */
@@ -1705,12 +2188,16 @@ class BerryApi internal constructor(
         setModel(sessionId, provider, modelId)
 
     private suspend fun setModelElement(sessionId: String, model: JsonElement) {
-        request<Unit>(
-            "POST",
-            url("api", "sessions", sessionId, "model").build(),
-            jsonBody(buildJsonObject { put("model", model) }),
-            tier = CallTimeoutTier.MODEL_SWITCH,
-        )
+        switchModel(sessionId, buildJsonObject { put("model", model) })
+    }
+
+    private suspend fun switchModel(sessionId: String, payload: JsonObject) {
+        sessionWrite<Unit>(sessionId, "model", payload, tier = CallTimeoutTier.MODEL_SWITCH) {
+            request<Unit>(
+                "POST", url("api", "sessions", sessionId, "model").build(), jsonBody(payload),
+                tier = CallTimeoutTier.MODEL_SWITCH,
+            )
+        }
     }
 
     /**
@@ -1775,25 +2262,25 @@ class BerryApi internal constructor(
      * catalog (RPC-wrapped: check `success`; 400 on other flavors).
      */
     override suspend fun getSessionCodexModels(sessionId: String): CodexModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "codex-models").build())
+        catalogRead(sessionId, "codex")
 
     /**
      * `GET /api/sessions/:id/opencode-reasoning-effort-options` — dynamic
      * efforts of the active opencode model (empty list ⇒ hide the section).
      */
     override suspend fun getSessionOpencodeReasoningEffortOptions(sessionId: String): OpencodeReasoningEffortResponse =
-        request("GET", url("api", "sessions", sessionId, "opencode-reasoning-effort-options").build())
+        catalogRead(sessionId, "opencode", "efforts")
 
     /**
      * `GET /api/sessions/:id/grok-reasoning-effort-options` — dynamic efforts
      * of the active grok model (static fallback list when empty).
      */
     override suspend fun getSessionGrokReasoningEffortOptions(sessionId: String): GrokReasoningEffortResponse =
-        request("GET", url("api", "sessions", sessionId, "grok-reasoning-effort-options").build())
+        catalogRead(sessionId, "grok", "efforts")
 
     /** `GET /api/sessions/:id/pi-models` — the active Pi session's model catalog. */
     override suspend fun getSessionPiModels(sessionId: String): PiModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "pi-models").build())
+        catalogRead(sessionId, "pi")
 
     /**
      * `GET /api/sessions/:id/dsh-models` — the active DSH session's model
@@ -1802,7 +2289,7 @@ class BerryApi internal constructor(
      * back verbatim when switching.
      */
     override suspend fun getSessionDshModels(sessionId: String): DshModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "dsh-models").build())
+        catalogRead(sessionId, "dsh")
 
     /**
      * `GET /api/sessions/:id/hermes-models` — the active Hermes session's
@@ -1810,7 +2297,7 @@ class BerryApi internal constructor(
      * values that must be sent back verbatim when switching.
      */
     override suspend fun getSessionHermesModels(sessionId: String): HermesModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "hermes-models").build())
+        catalogRead(sessionId, "hermes")
 
     /**
      * `GET /api/sessions/:id/zcode-models` — the active ZCode session's
@@ -1819,11 +2306,11 @@ class BerryApi internal constructor(
      * back verbatim when switching.
      */
     override suspend fun getSessionZcodeModels(sessionId: String): ZcodeModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "zcode-models").build())
+        catalogRead(sessionId, "zcode")
 
     /** `GET /api/sessions/:id/cursor-models` — ACP wires + CLI skus of the active cursor session. */
     override suspend fun getSessionCursorModels(sessionId: String): CursorModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "cursor-models").build())
+        catalogRead(sessionId, "cursor")
 
     // -------------------------------------------------- copilot & kimi (session) --
     // The running session's own catalogs (web `useCopilotModels`,
@@ -1837,7 +2324,7 @@ class BerryApi internal constructor(
      * 400 on another flavor; 409 `session_inactive` once the session stops.
      */
     override suspend fun getSessionCopilotModels(sessionId: String): CopilotModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "copilot-models").build())
+        catalogRead(sessionId, "copilot")
 
     /**
      * `GET /api/sessions/:id/kimi-models` — the session discovers its models
@@ -1845,7 +2332,7 @@ class BerryApi internal constructor(
      * works without a background runner. RPC-wrapped.
      */
     override suspend fun getSessionKimiModels(sessionId: String): KimiModelsResponse =
-        request("GET", url("api", "sessions", sessionId, "kimi-models").build())
+        catalogRead(sessionId, "kimi")
 
     /**
      * `GET /api/sessions/:id/copilot-reasoning-effort-options` — the effort
@@ -1855,11 +2342,11 @@ class BerryApi internal constructor(
      * yet", not a failure to report.
      */
     override suspend fun getSessionCopilotReasoningEffortOptions(sessionId: String): GrokReasoningEffortResponse =
-        request("GET", url("api", "sessions", sessionId, "copilot-reasoning-effort-options").build())
+        catalogRead(sessionId, "copilot", "efforts")
 
     /** `GET /api/sessions/:id/kimi-reasoning-effort-options` — Kimi's `thought_level` for the active model, same shape and contract. */
     override suspend fun getSessionKimiReasoningEffortOptions(sessionId: String): GrokReasoningEffortResponse =
-        request("GET", url("api", "sessions", sessionId, "kimi-reasoning-effort-options").build())
+        catalogRead(sessionId, "kimi", "efforts")
 
     // --------------------------------------------------------- model error --
     // Web `acknowledgeModelError` / `bridgeModelError` (`api/client.ts`); the
@@ -1936,12 +2423,26 @@ class BerryApi internal constructor(
     suspend fun restartMachineRunner(machineId: String): RestartRunnerResponse =
         request("POST", url("api", "machines", machineId, "restart-runner").build(), EMPTY_JSON)
 
+    /** `POST /api/machines/:id/upgrade-runner` — remote OTA upgrade via GitHub Release + atomic handoff. */
+    suspend fun upgradeMachineRunner(
+        machineId: String,
+        upgrade: UpgradeRunnerRequest = UpgradeRunnerRequest(),
+    ): UpgradeRunnerResponse =
+        request(
+            "POST",
+            url("api", "machines", machineId, "upgrade-runner").build(),
+            upgrade.toJsonBody(),
+            tier = CallTimeoutTier.CATALOG_COLLECT,
+        )
+
     /**
      * `POST /api/machines/:id/spawn`. The response discriminates on `type`,
      * not HTTP status — a failed spawn is still HTTP 200 with `type: 'error'`.
      */
-    suspend fun spawnSession(machineId: String, spawn: SpawnSessionRequest): SpawnResponse =
-        request("POST", url("api", "machines", machineId, "spawn").build(), spawn.toJsonBody())
+    suspend fun spawnSession(machineId: String, spawn: SpawnSessionRequest): SpawnResponse {
+        val withRequestId = if (spawn.requestId != null) spawn else spawn.copy(requestId = UUID.randomUUID().toString())
+        return request("POST", url("api", "machines", machineId, "spawn").build(), withRequestId.toJsonBody())
+    }
 
     /** Installed/static-configured Agents reported by the selected runner. */
     suspend fun getMachineAgentAvailability(machineId: String): AgentAvailabilityResponse =
@@ -2116,7 +2617,7 @@ class BerryApi internal constructor(
      * (web ref: `useCodexModels`). Added in B-M3d.
      */
     override suspend fun getMachineCodexModels(machineId: String): CodexModelsResponse =
-        request("GET", url("api", "machines", machineId, "codex-models").build())
+        catalogRead(machineId, "codex", machine = true)
 
     /**
      * `GET /api/machines/:id/grok-models?cwd=` — directory-scoped Grok probe
@@ -2124,29 +2625,83 @@ class BerryApi internal constructor(
      * Auto gate, web ref: `useGrokModelsForCwd`); the cwd must exist.
      */
     suspend fun getMachineGrokModelsForCwd(machineId: String, cwd: String): GrokModelsResponse =
-        request(
-            "GET",
-            url("api", "machines", machineId, "grok-models")
-                .apply { addQueryParameter("cwd", cwd) }
-                .build(),
-        )
+        getMachineGrokModels(machineId, cwd)
 
-    // -------------------------------------------- flavor model catalogs --
+    // Only malformed 200s and explicit withdrawal permit a legacy read. In particular,
+    // do not swallow timeouts, cancellation, permission or runner failures.
+    private suspend fun <T> directoryRead(target: HttpUrl, decode: (String) -> T): T? {
+        if (!supportsAgentDirectory) return null
+        currentCoroutineContext().ensureActive()
+        val text = try {
+            requestText("GET", target)
+        } catch (e: ApiError) {
+            if (e.status != 409) throw e
+            val code = e.body?.let { raw -> runCatching { BerryJson.parseToJsonElement(raw).jsonObject["code"] }.getOrNull() }
+            if (code != JsonPrimitive("agent_directory_unavailable")) throw e
+            directoryEnabled.value = false
+            return null
+        }
+        currentCoroutineContext().ensureActive()
+        return try { decode(text) } catch (_: IllegalArgumentException) { null }
+    }
+
+    suspend fun getAgentDirectory(
+        id: String, flavor: String, section: String = "models", machine: Boolean = false,
+        cwd: String? = null, refresh: Boolean = false,
+    ): AgentDirectory? {
+        require(section in setOf("models", "efforts", "variants"))
+        val scope = if (machine) "machine" else "session"
+        val target = url("api", "${scope}s", id, "agent-directory")
+            .addQueryParameter("flavor", flavor).addQueryParameter("section", section)
+        if (cwd != null) target.addQueryParameter("cwd", cwd)
+        if (refresh) target.addQueryParameter("refresh", "true")
+        return directoryRead(target.build()) { decodeAgentDirectory(it, scope, id, flavor, section) }
+    }
+
+    override suspend fun getAgentProfile(sessionId: String, flavor: String): AgentProfile? =
+        directoryRead(url("api", "sessions", sessionId, "agent-profile").build()) {
+            decodeAgentProfile(it, sessionId, flavor)
+        }
+
+    private suspend inline fun <reified T> catalogRead(
+        id: String, flavor: String, section: String = "models", machine: Boolean = false,
+        cwd: String? = null, refresh: Boolean = false,
+    ): T {
+        val directory = getAgentDirectory(id, flavor, section, machine, cwd, refresh)
+        if (directory != null) {
+            try {
+                return BerryJson.decodeFromJsonElement<T>(directory.restore())
+            } catch (_: IllegalArgumentException) {
+                // Bad provider-specific fields: fall back once, just like an invalid envelope.
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        val suffix = when (section) {
+            "efforts" -> "reasoning-effort-options"
+            "variants" -> "model-variants"
+            else -> "models"
+        }
+        val target = url("api", if (machine) "machines" else "sessions", id, "$flavor-$suffix")
+        if (cwd != null) target.addQueryParameter("cwd", cwd)
+        if (refresh) target.addQueryParameter("refresh", "true")
+        return request("GET", target.build())
+    }
+
+    suspend fun getSessionOpencodeModels(sessionId: String): OpencodeModelsResponse = catalogRead(sessionId, "opencode")
+    suspend fun getSessionGrokModels(sessionId: String): GrokModelsResponse = catalogRead(sessionId, "grok")
+
     // Pre-spawn per-flavor model catalogs (web ref: `web/src/api/client.ts`,
     // `web/src/components/NewSession/index.tsx`). All RPC-wrapped — check
     // `success`; a runner without the machine RPC answers 503 `rpc_target_missing`
     // → [ApiError] and callers hide/fall back the picker.
 
     /** `GET /api/machines/:id/agy-models?refresh=true` — refresh skips the machine's catalog cache (Retry only). */
-    override suspend fun getMachineAgyModels(machineId: String, refresh: Boolean): AgyModelsResponse {
-        val target = url("api", "machines", machineId, "agy-models")
-        if (refresh) target.addQueryParameter("refresh", "true")
-        return request("GET", target.build())
-    }
+    override suspend fun getMachineAgyModels(machineId: String, refresh: Boolean): AgyModelsResponse =
+        catalogRead(machineId, "agy", machine = true, refresh = refresh)
 
     /** `GET /api/machines/:id/pi-models`. */
     suspend fun getMachinePiModels(machineId: String): PiModelsResponse =
-        request("GET", url("api", "machines", machineId, "pi-models").build())
+        catalogRead(machineId, "pi", machine = true)
 
     /**
      * `GET /api/machines/:id/claude-models` — the machine's Claude model
@@ -2155,7 +2710,7 @@ class BerryApi internal constructor(
      * can reach it (`catalogRevision` present).
      */
     override suspend fun getMachineClaudeModels(machineId: String): ClaudeModelsResponse =
-        request("GET", url("api", "machines", machineId, "claude-models").build())
+        catalogRead(machineId, "claude", machine = true)
 
     /**
      * `GET /api/machines/:id/dsh-models` — pre-spawn DSH model catalog
@@ -2163,46 +2718,31 @@ class BerryApi internal constructor(
      * config-option values sent back verbatim at spawn.
      */
     suspend fun getMachineDshModels(machineId: String): DshModelsResponse =
-        request("GET", url("api", "machines", machineId, "dsh-models").build())
+        catalogRead(machineId, "dsh", machine = true)
 
     /** `GET /api/machines/:id/cursor-models` — also merged into the session cursor catalog. */
     override suspend fun getMachineCursorModels(machineId: String): CursorModelsResponse =
-        request("GET", url("api", "machines", machineId, "cursor-models").build())
+        catalogRead(machineId, "cursor", machine = true)
 
     /** `GET /api/machines/:id/opencode-models?cwd=` — catalog is cwd-scoped. */
-    suspend fun getMachineOpencodeModels(machineId: String, cwd: String): OpencodeModelsResponse {
-        val target = url("api", "machines", machineId, "opencode-models")
-            .addQueryParameter("cwd", cwd)
-        return request("GET", target.build())
-    }
+    suspend fun getMachineOpencodeModels(machineId: String, cwd: String): OpencodeModelsResponse =
+        catalogRead(machineId, "opencode", machine = true, cwd = cwd)
 
     /** `GET /api/machines/:id/opencode-model-variants?cwd=` — null [cwd] omits the query. */
-    suspend fun getMachineOpencodeModelVariants(machineId: String, cwd: String? = null): OpencodeModelVariantsResponse {
-        val target = url("api", "machines", machineId, "opencode-model-variants")
-        cwd?.let { target.addQueryParameter("cwd", it) }
-        return request("GET", target.build())
-    }
+    suspend fun getMachineOpencodeModelVariants(machineId: String, cwd: String? = null): OpencodeModelVariantsResponse =
+        catalogRead(machineId, "opencode", "variants", machine = true, cwd = cwd)
 
     /** `GET /api/machines/:id/grok-models?cwd=` — catalog is cwd-scoped. */
-    suspend fun getMachineGrokModels(machineId: String, cwd: String): GrokModelsResponse {
-        val target = url("api", "machines", machineId, "grok-models")
-            .addQueryParameter("cwd", cwd)
-        return request("GET", target.build())
-    }
+    suspend fun getMachineGrokModels(machineId: String, cwd: String): GrokModelsResponse =
+        catalogRead(machineId, "grok", machine = true, cwd = cwd)
 
     /** `GET /api/machines/:id/copilot-models?cwd=` — catalog is cwd-scoped. */
-    suspend fun getMachineCopilotModels(machineId: String, cwd: String): CopilotModelsResponse {
-        val target = url("api", "machines", machineId, "copilot-models")
-            .addQueryParameter("cwd", cwd)
-        return request("GET", target.build())
-    }
+    suspend fun getMachineCopilotModels(machineId: String, cwd: String): CopilotModelsResponse =
+        catalogRead(machineId, "copilot", machine = true, cwd = cwd)
 
     /** `GET /api/machines/:id/kimi-models?cwd=` — catalog is cwd-scoped. */
-    suspend fun getMachineKimiModels(machineId: String, cwd: String): KimiModelsResponse {
-        val target = url("api", "machines", machineId, "kimi-models")
-            .addQueryParameter("cwd", cwd)
-        return request("GET", target.build())
-    }
+    suspend fun getMachineKimiModels(machineId: String, cwd: String): KimiModelsResponse =
+        catalogRead(machineId, "kimi", machine = true, cwd = cwd)
     // ------------------------------------------------------ codex sync (A) --
 
     /**
@@ -2337,7 +2877,7 @@ class BerryApi internal constructor(
     }
 
     /**
-     * `POST /api/<flavor>/import-sessions` — import local sessions into HAPI. Uses [LocalImportRequest.toJsonObject]
+     * `POST /api/<flavor>/import-sessions` — import local sessions into Berry Bot. Uses [LocalImportRequest.toJsonObject]
      * so explicit `null` launch fields survive serialization (the hub checks key presence to clear stale config
      * on re-import).
      */
@@ -2751,7 +3291,7 @@ class BerryApi internal constructor(
         request("GET", url("api", "storage", "sqlite").build())
 
     // --------------------------------------------------------- scratchlist --
-    // Per-session operator notes (tiann/hapi#893, B-M4d). Mutations bump
+    // Per-session operator notes (upstream #893, B-M4d). Mutations bump
     // `scratchlistUpdatedAt` in the session's SSE patch — a bare refetch
     // trigger for [getScratchlist]. Error codes:
     // `app.berry.protocol.wire.ScratchlistErrorCodes`.
@@ -2918,6 +3458,9 @@ class BerryApi internal constructor(
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
+
+        /** The hub's machine code revoking every timeline surface (409 `timeline_unavailable`). */
+        const val TIMELINE_UNAVAILABLE_CODE = "timeline_unavailable"
 
         /** Payloads strictly above 2 MiB use chunked binary upload (`R3-13`). */
         const val CHUNKED_UPLOAD_THRESHOLD_BYTES: Int = 2 * 1024 * 1024

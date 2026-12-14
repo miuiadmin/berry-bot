@@ -50,6 +50,8 @@ internal fun TranscriptMessageContent(
     onShareTurn: ((VisibleChatBlock) -> Unit)? = null,
     onShowMessageInfo: ((VisibleChatBlock) -> Unit)? = null,
     onBranchMessage: ((localId: String?, messageId: String?) -> Unit)? = null,
+    /** The agent is working on this row — the transcript sets it for the last row only. */
+    thinking: Boolean = false,
 ) {
     // History actions ride under EVERY top-level row, not
     // just text blocks: the latest completed boundary can
@@ -205,6 +207,7 @@ internal fun TranscriptMessageContent(
                 info = footer?.detailsBlock?.let { details -> onShowMessageInfo?.let { show -> { show(details) } } },
                 timestamp = (footer?.timestamp ?: userTime)?.let { rememberMessageTimestamp(it) },
                 afterEndMargin = endMarginOf(block),
+                thinking = thinking && !isUserRow,
             )
         }
     }
@@ -226,8 +229,10 @@ private fun FailedUserMessageFooter(
     val resumeFailure = localId?.let { interactions?.sendResumeFailures?.collectAsState()?.value?.get(it) }
     val awaitingWords = stringResource(R.string.send_awaiting_cancel)
     val resumeWords = resumeFailure?.let { stringResource(it.message) }
+    val pending = localId != null && localId in interactions?.pendingReceipts?.collectAsState()?.value.orEmpty()
     val reason = when {
         awaitingCancel -> awaitingWords
+        pending -> stringResource(R.string.send_receipt_unknown)
         !resumeWords.isNullOrBlank() -> resumeWords
         localId != null && !failures[localId].isNullOrBlank() -> failures[localId]!!
         else -> stringResource(R.string.send_status_failed)

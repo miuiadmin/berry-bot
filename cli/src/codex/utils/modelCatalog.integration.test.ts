@@ -8,19 +8,19 @@ import { CodexAppServerClient } from '../codexAppServerClient';
 import { sharedLaunchConfig } from '../shared/launch';
 
 // Opt-in native check; no credentials, inference calls, or production config changes.
-const executable = process.env.HAPI_TEST_CODEX_BIN;
-const fixture = process.env.HAPI_TEST_CODEX_CATALOG;
+const executable = process.env.BERRY_TEST_CODEX_BIN;
+const fixture = process.env.BERRY_TEST_CODEX_CATALOG;
 describe.skipIf(!executable || !fixture)('local model catalog with native Codex', () => {
     it.each(['standalone', 'shared-resume', 'configured-standalone'])('loads the configured catalog offline for %s', async mode => {
-        const home = mkdtempSync(join(tmpdir(), 'hapi-catalog-native-'));
+        const home = mkdtempSync(join(tmpdir(), 'berry-bot-catalog-native-'));
         const catalog = JSON.parse(readFileSync(fixture!, 'utf8'));
-        catalog.models[0].display_name = 'HAPI local catalog probe';
+        catalog.models[0].display_name = 'Berry Bot local catalog probe';
         const path = join(home, 'models_cache.json');
         writeFileSync(path, JSON.stringify(catalog));
         vi.stubEnv('CODEX_HOME', home);
-        vi.stubEnv('HAPI_CODEX_MODEL_CATALOG_JSON', mode === 'configured-standalone' ? '' : path);
+        vi.stubEnv('BERRY_CODEX_MODEL_CATALOG_JSON', mode === 'configured-standalone' ? '' : path);
         if (mode === 'configured-standalone') writeFileSync(join(home, 'config.toml'), `model_catalog_json=${JSON.stringify(path)}\n`);
-        vi.stubEnv('HAPI_CODEX_APP_SERVER_BIN', executable!);
+        vi.stubEnv('BERRY_CODEX_APP_SERVER_BIN', executable!);
         for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
             vi.stubEnv(name, 'http://127.0.0.1:9');
         }
@@ -32,7 +32,7 @@ describe.skipIf(!executable || !fixture)('local model catalog with native Codex'
                 const client = new CodexAppServerClient({ cwd: home });
                 try {
                     await client.connect();
-                    await client.initialize({ clientInfo: { name: 'hapi-catalog-test', version: '1' }, capabilities: null });
+                    await client.initialize({ clientInfo: { name: 'berry-bot-catalog-test', version: '1' }, capabilities: null });
                     models = (await client.listModels()).data ?? [];
                 } finally {
                     await client.disconnect();
@@ -60,7 +60,7 @@ describe.skipIf(!executable || !fixture)('local model catalog with native Codex'
                             }
                         });
                         child.stdin.write(JSON.stringify({ id: 1, method: 'initialize', params: {
-                            clientInfo: { name: 'hapi-catalog-test', version: '1' }
+                            clientInfo: { name: 'berry-bot-catalog-test', version: '1' }
                         } }) + '\n');
                     });
                 } finally {
@@ -72,7 +72,7 @@ describe.skipIf(!executable || !fixture)('local model catalog with native Codex'
                     });
                 }
             }
-            expect(models).toContainEqual(expect.objectContaining({ displayName: 'HAPI local catalog probe' }));
+            expect(models).toContainEqual(expect.objectContaining({ displayName: 'Berry Bot local catalog probe' }));
         } finally {
             vi.unstubAllEnvs();
             rmSync(home, { recursive: true, force: true });

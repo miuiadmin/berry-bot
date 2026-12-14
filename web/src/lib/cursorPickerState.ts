@@ -1,4 +1,4 @@
-import { CURSOR_AUTO_MODEL_ID, isCursorAcpCatalogModelId, isCursorAutoModelId } from '@hapi/protocol'
+import { CURSOR_AUTO_MODEL_ID, isCursorAcpCatalogModelId, isCursorAutoModelId } from '@berry/protocol'
 import type { CursorModelSummary } from '@/types/api'
 import {
     appendCliSkusToCatalog,

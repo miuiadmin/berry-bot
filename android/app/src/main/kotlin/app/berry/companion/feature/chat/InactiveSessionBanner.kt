@@ -14,7 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /** What the stopped session's notice says (web `session.inactive.*`). */
@@ -81,7 +81,7 @@ internal fun InactiveSessionBanner(kind: InactiveSessionBanner, modifier: Modifi
         Text(
             text = stringResource(kind.label),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             textAlign = TextAlign.Center,
         )
     }

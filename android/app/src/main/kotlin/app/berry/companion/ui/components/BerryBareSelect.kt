@@ -43,7 +43,7 @@ internal fun BerryBareSelect(
     height: Dp = 24.dp,
     style: TextStyle = MaterialTheme.typography.bodyLarge,
     color: Color = Color.Unspecified,
-    tag: String = "hapi-bare-select",
+    tag: String = "berry-bare-select",
 ) {
     var expanded by remember { mutableStateOf(false) }
     val tokens = MaterialTheme.berryTokens

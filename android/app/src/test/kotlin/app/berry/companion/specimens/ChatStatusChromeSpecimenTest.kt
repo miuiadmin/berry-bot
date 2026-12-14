@@ -57,7 +57,7 @@ class ChatStatusChromeSpecimenTest {
                                         thinking = !reconnecting,
                                     ),
                                     reconnecting = reconnecting,
-                                    sessionStatus = if (reconnecting) ChatTitleStatus.RECONNECTING else ChatTitleStatus.WORKING,
+                                    sessionStatus = if (reconnecting) ChatTitleStatus.RECONNECTING else ChatTitleStatus.ONLINE,
                                     onBack = {}, onRetry = {}, actions = {},
                                 )
                                 if (reconnecting) ChatConnectionCard(ChatConnectionNotice(ChatConnectionKind.SERVER)) {}

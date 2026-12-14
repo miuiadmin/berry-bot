@@ -4,7 +4,7 @@ import type {
     PrChipDisplayProfile,
     PrChipTone,
     ResolvedPrChipDisplay
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import {
     DEFAULT_PR_CHIP_DISPLAY,
     formatGithubPrChipLabel,

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SETTINGS_LOCK_MIN_STALE_MS, settingsLockStaleMs, setSettingsLockMaxAttemptsForTests, setSettingsLockStaleMsForTests, withSettingsFileLock } from '@hapi/protocol/settingsFileLock'
+import { SETTINGS_LOCK_MIN_STALE_MS, settingsLockStaleMs, setSettingsLockMaxAttemptsForTests, setSettingsLockStaleMsForTests, withSettingsFileLock } from '@berry/protocol/settingsFileLock'
 import { _resetConfigurationForTests } from './configuration'
 import { getSettingsFile } from './config/settings'
 import { startHub } from './startHub'
@@ -23,7 +23,7 @@ const LEFTOVER_MARGIN_MS = 1_000
 
 const dirs: string[] = []
 const savedEnv: Record<string, string | undefined> = {}
-const ENV_KEYS = ['HAPI_HOME', 'HAPI_LISTEN_PORT', 'HAPI_LISTEN_HOST', 'HAPI_TEXT_SNAPSHOT_BACKFILL', 'HAPI_TELEMETRY_LEVEL'] as const
+const ENV_KEYS = ['BERRY_HOME', 'BERRY_LISTEN_PORT', 'BERRY_LISTEN_HOST', 'BERRY_TEXT_SNAPSHOT_BACKFILL', 'BERRY_TELEMETRY_LEVEL'] as const
 
 function freePort(): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -38,7 +38,7 @@ function freePort(): Promise<number> {
 
 /** A data directory as a killed hub leaves it: settings written, the lock directory still there. */
 function homeOfAKilledHub(): { dir: string; lockPath: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-start-lock-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-start-lock-'))
     dirs.push(dir)
     writeFileSync(getSettingsFile(dir), JSON.stringify({ listenHost: '127.0.0.1' }, null, 2))
     // The lock directory, with the mtime of "just now" — the killed hub was alive a moment ago.
@@ -75,11 +75,11 @@ describe('the hub starting with a leftover lock on its settings file', () => {
     })
 
     async function start(dir: string): Promise<Awaited<ReturnType<typeof startHub>>> {
-        process.env.HAPI_HOME = dir
-        process.env.HAPI_LISTEN_PORT = String(await freePort())
-        process.env.HAPI_LISTEN_HOST = '127.0.0.1'
-        process.env.HAPI_TEXT_SNAPSHOT_BACKFILL = '0'
-        process.env.HAPI_TELEMETRY_LEVEL = '0'
+        process.env.BERRY_HOME = dir
+        process.env.BERRY_LISTEN_PORT = String(await freePort())
+        process.env.BERRY_LISTEN_HOST = '127.0.0.1'
+        process.env.BERRY_TEXT_SNAPSHOT_BACKFILL = '0'
+        process.env.BERRY_TELEMETRY_LEVEL = '0'
         return await startHub({ args: ['--no-relay'] })
     }
 
@@ -93,7 +93,7 @@ describe('the hub starting with a leftover lock on its settings file', () => {
         const hub = await start(dir)
         try {
             const after = Date.now() - startedAt
-            expect(said.join('\n')).toContain('HAPI Hub is ready!')
+            expect(said.join('\n')).toContain('Berry Bot Hub is ready!')
             // Said in plain words, before the wait.
             expect(said.join('\n')).toMatch(/settings\.json is locked by another process \(a hub that was killed while writing it\?\); waiting up to \d+s/)
             // It waited about as long as the lock needed to grow stale (and not much longer).
@@ -106,12 +106,12 @@ describe('the hub starting with a leftover lock on its settings file', () => {
 
     it('does not wait when there is no lock', async () => {
         setSettingsLockStaleMsForTests(STALE_MS)
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-start-nolock-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-start-nolock-'))
         dirs.push(dir)
         const startedAt = Date.now()
         const hub = await start(dir)
         try {
-            expect(said.join('\n')).toContain('HAPI Hub is ready!')
+            expect(said.join('\n')).toContain('Berry Bot Hub is ready!')
             expect(said.join('\n')).not.toContain('waiting up to')
             expect(Date.now() - startedAt).toBeLessThan(STALE_MS)
         } finally {
@@ -124,7 +124,7 @@ describe('the hub starting with a leftover lock on its settings file', () => {
         const stale = settingsLockStaleMs()
         // The operation that wants the lock gives up quickly once the wait is over (the hub's own setting: five seconds).
         setSettingsLockMaxAttemptsForTests(3)
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-start-held-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-start-held-'))
         dirs.push(dir)
         writeFileSync(getSettingsFile(dir), JSON.stringify({ listenHost: '127.0.0.1' }, null, 2))
         const lockPath = `${getSettingsFile(dir)}.hapi.lock`

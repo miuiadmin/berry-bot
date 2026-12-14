@@ -41,7 +41,7 @@ describe('LoginPrompt', () => {
         fireEvent.change(screen.getByPlaceholderText('Access token'), { target: { value: 'token' } })
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
-        const hubInput = await screen.findByPlaceholderText('https://hapi.example.com')
+        const hubInput = await screen.findByPlaceholderText('https://berry.example.com')
         expect(screen.getByText('Hub URL required. Please set it before signing in.')).toBeInTheDocument()
 
         fireEvent.change(hubInput, { target: { value: 'https://hub.example.com' } })
@@ -130,7 +130,7 @@ describe('LoginPrompt redirected hub requests', () => {
         fireEvent.click(await screen.findByRole('button', { name: OPEN_BUTTON }))
 
         expect(assign).toHaveBeenCalledTimes(1)
-        expect(assign.mock.calls[0][0]).toMatch(new RegExp(`^${window.location.origin}/\\?hapi_reauth=\\d+$`))
+        expect(assign.mock.calls[0][0]).toMatch(new RegExp(`^${window.location.origin}/\\?berry_reauth=\\d+$`))
     })
 
     it('shows the notice for a redirect error handed down by the parent', () => {
@@ -148,7 +148,7 @@ describe('LoginPrompt redirected hub requests', () => {
 
         expect(assign).not.toHaveBeenCalled()
         expect(open).toHaveBeenCalledTimes(1)
-        expect(open.mock.calls[0][0]).toMatch(/^https:\/\/hub\.example\/\?hapi_reauth=\d+$/)
+        expect(open.mock.calls[0][0]).toMatch(/^https:\/\/hub\.example\/\?berry_reauth=\d+$/)
         open.mockRestore()
     })
 

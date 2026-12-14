@@ -39,7 +39,7 @@ import app.berry.companion.feature.sessions.words
 import app.berry.companion.ui.components.ChatActionButton
 import app.berry.companion.ui.components.ChatActionProminence
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.CatalogOption
 import app.berry.protocol.catalog.CodexCollaborationMode
@@ -208,7 +208,7 @@ internal fun SessionConfigSheetContent(
                 // may be asked again on the stale word, only waited on.
                 config.switchRemoteUnconfirmed -> Text(
                     text = stringResource(R.string.chat_config_switch_unconfirmed),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
@@ -264,7 +264,7 @@ internal fun SessionConfigSheetContent(
                     Text(
                         text = stringResource(R.string.chat_config_loading_models),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
@@ -272,7 +272,7 @@ internal fun SessionConfigSheetContent(
                 Text(
                     text = stringResource(R.string.chat_config_models_unavailable),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                 )
             } else {
                 val currentModel = normalizedCurrentModel(config)
@@ -462,7 +462,7 @@ private fun Notice(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
         )
     }
@@ -705,7 +705,7 @@ fun SessionCatalogDialog(
     LaunchedEffect(holder) { holder.loadNow() }
     var filter by remember { mutableStateOf("") }
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
 
     BerryAlertDialog(
         onDismissRequest = onDismiss,

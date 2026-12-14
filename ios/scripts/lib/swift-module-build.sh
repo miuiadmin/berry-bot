@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# swift-module-build.sh — build the HapiKit modules the script harnesses run
+# swift-module-build.sh — build the BerryKit modules the script harnesses run
 # against, with `swiftc` alone.
 #
 # Sourced (never executed) by `session-list-job-states.sh`, `hub-clock-header.sh`
@@ -9,7 +9,7 @@
 #
 # Why not `swift build`: the two module-linking harnesses used to run
 # `swift build --build-path .build/harness` and then hunt for a
-# `HapiClient.swiftmodule` and `<Target>.build/*.o` under `.build`. On the
+# `BerryClient.swiftmodule` and `<Target>.build/*.o` under `.build`. On the
 # `xcode-27` CI image that hunt comes back empty — the build puts its artifacts
 # somewhere else (`.build/debug/Modules` locally, `.build/out/Products/Debug`
 # under Xcode, and neither layout is guaranteed) — which is three CI-only reds
@@ -20,8 +20,8 @@
 # So the harnesses build the two modules themselves, in the order the manifest
 # declares them, with the same one-shot `swiftc` the fixture harness uses:
 #
-#   HapiProtocol  (Foundation only)  -> HapiProtocol.swiftmodule + libHapiProtocol.dylib
-#   HapiClient    (imports the above)-> HapiClient.swiftmodule   + libHapiClient.dylib
+#   BerryProtocol  (Foundation only)  -> BerryProtocol.swiftmodule + libBerryProtocol.dylib
+#   BerryClient    (imports the above)-> BerryClient.swiftmodule   + libBerryClient.dylib
 #
 # and link the harness executable against those two dylibs. Nothing here reads
 # or writes `.build`, nothing needs a manifest, a package resolution or a
@@ -29,33 +29,33 @@
 # a warm one. That is the property the CI red was about — the harnesses now
 # depend on the checkout and a toolchain, and on nothing else.
 #
-# Every compilation goes through `hapi_swiftc`, which on failure prints the
+# Every compilation goes through `berry_swiftc`, which on failure prints the
 # `swiftc` flags it ran (plus how many source files) and then the compiler's own
 # output verbatim, so the log says which file and which line — not "compile
 # failed".
 
 # The checkout this file lives in: .../ios/scripts/lib/swift-module-build.sh
-readonly HAPI_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly HAPI_IOS_DIR="$(cd "$HAPI_SCRIPTS_DIR/.." && pwd)"
-readonly HAPI_PACKAGE_DIR="$HAPI_IOS_DIR/Packages/HapiKit"
+readonly BERRY_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly BERRY_IOS_DIR="$(cd "$BERRY_SCRIPTS_DIR/.." && pwd)"
+readonly BERRY_PACKAGE_DIR="$BERRY_IOS_DIR/Packages/BerryKit"
 
-# hapi_target_sources_dir <Target> — the target's source root.
-hapi_target_sources_dir() {
-    printf '%s' "$HAPI_PACKAGE_DIR/Sources/$1"
+# berry_target_sources_dir <Target> — the target's source root.
+berry_target_sources_dir() {
+    printf '%s' "$BERRY_PACKAGE_DIR/Sources/$1"
 }
 
-# hapi_swift_sources <Target> — the target's Swift sources, one per line, sorted.
+# berry_swift_sources <Target> — the target's Swift sources, one per line, sorted.
 # An explicit file list is what `swiftc` takes (it has no `--package-path`), and
 # sorting keeps the diagnostics — and therefore a red log — stable run to run.
-hapi_swift_sources() {
-    find "$(hapi_target_sources_dir "$1")" -name '*.swift' -print 2>/dev/null | LC_ALL=C sort
+berry_swift_sources() {
+    find "$(berry_target_sources_dir "$1")" -name '*.swift' -print 2>/dev/null | LC_ALL=C sort
 }
 
-# hapi_swiftc <what> <log> [swiftc arguments...] — run one compilation, and on
+# berry_swiftc <what> <log> [swiftc arguments...] — run one compilation, and on
 # failure report *what* ran and *what the compiler said* (never a bare "did not
 # compile": that is what made the artifact-lookup break look like a build
 # failure of the harness itself).
-hapi_swiftc() {
+berry_swiftc() {
     local what="$1" log="$2"
     shift 2
     local flags=() arg sources=0 status
@@ -82,24 +82,24 @@ hapi_swiftc() {
     return "$status"
 }
 
-# hapi_build_swift_module <Target> <outdir> [extra swiftc flags...] — one
+# berry_build_swift_module <Target> <outdir> [extra swiftc flags...] — one
 # module: a `.swiftmodule` (what `-I` reads) and a dylib (what `-l` links)
 # side by side in <outdir>. `-swift-version 6` is the language mode
 # `swift-tools-version: 6.0` gives the package under SwiftPM; the harnesses are
 # kept on the same mode so a harness does not pass where the package would not.
-hapi_build_swift_module() {
+berry_build_swift_module() {
     local target="$1" outdir="$2"
     shift 2
     local sources=() file
     while IFS= read -r file; do
         sources+=("$file")
-    done < <(hapi_swift_sources "$target")
+    done < <(berry_swift_sources "$target")
     if [ "${#sources[@]}" -eq 0 ]; then
         printf 'FAIL  %s  no %s sources under %s\n' \
-            "$LABEL" "$target" "$(hapi_target_sources_dir "$target")"
+            "$LABEL" "$target" "$(berry_target_sources_dir "$target")"
         return 1
     fi
-    hapi_swiftc "$target module" "$outdir/$target.swiftc.log" \
+    berry_swiftc "$target module" "$outdir/$target.swiftc.log" \
         -swift-version 6 \
         -emit-module \
         -emit-library \
@@ -109,7 +109,7 @@ hapi_build_swift_module() {
         "$@" "${sources[@]}"
 }
 
-# hapi_run_swift_harness <main.swift> [more swift sources...] — build both
+# berry_run_swift_harness <main.swift> [more swift sources...] — build both
 # modules in a scratch directory, compile the harness against them (the main
 # file and any real sources it needs from outside the package, e.g. the app's
 # `SessionListModel.swift`), run it, and exit with its status. The scratch
@@ -120,7 +120,7 @@ hapi_build_swift_module() {
 # top-level code is not what its entry point is. `-Xlinker -rpath` is belt and
 # braces — the dylibs' install names are absolute here — so the binary also
 # runs if a toolchain ever emits `@rpath/` install names instead.
-hapi_run_swift_harness() {
+berry_run_swift_harness() {
     local main="$1"
     shift
     local file sources=()
@@ -132,21 +132,21 @@ hapi_run_swift_harness() {
         sources+=("$file")
     done
 
-    BUILD="$(mktemp -d "${TMPDIR:-/tmp}/hapi-$LABEL.XXXXXX")" || {
+    BUILD="$(mktemp -d "${TMPDIR:-/tmp}/berry-$LABEL.XXXXXX")" || {
         printf 'FAIL  %s  cannot create a build directory under %s\n' "$LABEL" "${TMPDIR:-/tmp}"
         return 1
     }
     trap 'rm -rf "$BUILD"' EXIT
 
-    hapi_build_swift_module HapiProtocol "$BUILD" || return 1
-    hapi_build_swift_module HapiClient "$BUILD" \
-        -I "$BUILD" -L "$BUILD" -lHapiProtocol || return 1
-    hapi_swiftc "the harness" "$BUILD/harness.swiftc.log" \
+    berry_build_swift_module BerryProtocol "$BUILD" || return 1
+    berry_build_swift_module BerryClient "$BUILD" \
+        -I "$BUILD" -L "$BUILD" -lBerryProtocol || return 1
+    berry_swiftc "the harness" "$BUILD/harness.swiftc.log" \
         -parse-as-library \
         -I "$BUILD" \
         -L "$BUILD" \
-        -lHapiProtocol \
-        -lHapiClient \
+        -lBerryProtocol \
+        -lBerryClient \
         -Xlinker -rpath -Xlinker "$BUILD" \
         -o "$BUILD/harness" \
         "${sources[@]}" || return 1

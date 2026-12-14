@@ -2,7 +2,7 @@ import type {
     TelemetryBatch,
     TelemetryDomain,
     TelemetryEvent,
-} from '@hapi/protocol/telemetry'
+} from '@berry/protocol/telemetry'
 import {
     TELEMETRY_KIND_META,
     TELEMETRY_MAX_EVENTS_PER_BATCH,

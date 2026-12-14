@@ -184,7 +184,7 @@ class PlanProposalTest {
     @Test fun plansReflowAcrossThemeAndFontScaleChanges() {
         val dark = mutableStateOf(false)
         val scale = mutableStateOf(1f)
-        val plan = "# 实施计划\n\n- Inspect **input.plan**\n\n| Client | Ready |\n| --- | --- |\n| Android | Yes |\n\n```kotlin\nval ready = true\n```\n\n[Documentation](https://hapi.run)\n\nEnd of plan"
+        val plan = "# 实施计划\n\n- Inspect **input.plan**\n\n| Client | Ready |\n| --- | --- |\n| Android | Yes |\n\n```kotlin\nval ready = true\n```\n\n[Documentation](https://github.com/miuiadmin/berry-bot)\n\nEnd of plan"
         val block = previewToolCall("theme-plan", "ExitPlanMode", input = mapOf("plan" to plan))
         compose.setContent {
             BerryTheme(darkTheme = dark.value, dynamicColor = false) {

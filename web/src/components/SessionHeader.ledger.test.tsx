@@ -17,7 +17,7 @@ function session(): Session {
         updatedAt: 0,
         active: true,
         activeAt: 0,
-        metadata: { flavor: 'claude', path: '/Users/me/.hapi/bots/rel', host: 'mac' },
+        metadata: { flavor: 'claude', path: '/Users/me/.berry-bot/bots/rel', host: 'mac' },
         metadataVersion: 0,
         agentState: null,
         agentStateVersion: 0,

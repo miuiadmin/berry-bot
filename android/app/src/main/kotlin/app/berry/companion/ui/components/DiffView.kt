@@ -55,7 +55,7 @@ import app.berry.companion.ui.markdown.CodeWrapState
 import app.berry.companion.ui.markdown.LocalCodeWrap
 import app.berry.companion.ui.theme.BerryExtendedColors
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.git.DiffChangeKind
 import app.berry.protocol.git.DiffFile
@@ -187,7 +187,7 @@ fun DiffView(
     compactLineLimit: Int = 12,
     size: DiffTextSize = DiffTextSize.COMPACT,
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     // Web `--app-fg`: what a context row reads in. Not the inline-code colour
     // it used to take — a diff's unchanged lines are body text, not code spans.
     val bodyText = MaterialTheme.berryTokens.fg
@@ -322,7 +322,7 @@ internal fun VirtualizedDiffList(
     listState: LazyListState? = null,
     size: DiffTextSize = DiffTextSize.COMPACT,
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val bodyText = MaterialTheme.berryTokens.fg
     val codeWrap = LocalCodeWrap.current
     // Both branches below are one list: the state is called unconditionally so

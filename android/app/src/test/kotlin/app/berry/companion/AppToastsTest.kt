@@ -25,7 +25,7 @@ import androidx.navigation.compose.rememberNavController
 import app.berry.companion.feature.sessions.ChatOpenTarget
 import app.berry.companion.feature.toasts.HubNoticeEvent
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.feature.sessions.LocalSessionActionFailures
 import app.berry.companion.feature.sessions.SessionActionFailure
 import app.berry.companion.feature.sessions.SessionActionFailures
@@ -59,7 +59,7 @@ class AppToastsTest {
             BerryTheme(darkTheme = false, dynamicColor = false) {
                 AppToasts(rememberNavController(), hubGraph = null) {
                     // Any page of the app: here one that says a pin could not be updated when touched.
-                    val toasts = LocalHapiToasts.current
+                    val toasts = LocalBerryToasts.current
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Box(
                             Modifier.fillMaxSize().clickable {
@@ -173,7 +173,7 @@ class AppToastsTest {
                 val nav = rememberNavController()
                 navController = nav
                 AppToasts(nav, hubGraph = null) {
-                    CollectHubToasts(nav, "https://hub.example", events, LocalHapiToasts.current, onOpenCurrentChat = openCurrent)
+                    CollectHubToasts(nav, "https://hub.example", events, LocalBerryToasts.current, onOpenCurrentChat = openCurrent)
                     NavHost(nav, startDestination = Routes.HOME) {
                         composable(Routes.HOME) { Text("Home") }
                         composable(Routes.CHAT, arguments = chatNavArguments) { entry ->

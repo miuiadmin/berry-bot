@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { AttachedJob } from '@hapi/protocol'
+import type { AttachedJob } from '@berry/protocol'
 import { useSessionActions } from './useSessionActions'
 import { ApiError, ApiTimeoutError, type ApiClient } from '@/api/client'
 

@@ -1,10 +1,10 @@
 ---
-description: "Contract for native companion apps (Android phone, Wear OS and iOS) that pair with a HAPI hub and receive push notifications."
+description: "Contract for native companion apps (Android phone, Wear OS and iOS) that pair with a Berry Bot hub and receive push notifications."
 ---
 
 # Native companion API contract (phone + Wear + iOS)
 
-**Audience:** Implementers of native companion apps (Android phone + Wear OS via FCM, iOS via APNs) that pair with a hapi hub.
+**Audience:** Implementers of native companion apps (Android phone + Wear OS via FCM, iOS via APNs) that pair with a Berry Bot hub.
 
 **Auth:** Exchange the pairing `code` / CLI access token with `POST /api/auth`:
 `{ "accessToken": "<code>" }`. Use the returned JWT as `Authorization: Bearer <token>`
@@ -141,7 +141,12 @@ and web sends alike; clients do not send a `sentFrom` field. See
 
 ## Android relay
 
-The official Android app includes the maintainer's Firebase client
+A self-hosted Berry Bot relay defaults to the FCM package `com.berry.bot`.
+For an existing upstream deployment targeting the previous application, set
+`RELAY_FCM_PACKAGE_NAME=run.hapi.companion`. The Firebase client and relay
+credentials must match the app being served.
+
+The upstream Android app includes the maintainer's Firebase client
 configuration. A current hub without private Firebase credentials sends to
 `https://push.hapi.run`; users only pair and allow notifications. Google Play
 services and FCM network access are still required. Runtime Firebase project
@@ -172,7 +177,7 @@ dropped, never interpreted as plaintext. Unwrapped direct-FCM data remains
 supported.
 
 The encrypted envelope is capped at 3200 Base64 bytes. If needed, the hub
-removes `notifySummary`, then falls back to a minimal `HAPI / New activity`
+removes `notifySummary`, then falls back to a minimal `Berry Bot / New activity`
 notification retaining type, session ID, request ID and contract version.
 It never truncates ciphertext or action IDs. If even the minimum exceeds the
 cap, the send fails and the registration is retained.
@@ -189,7 +194,7 @@ existing plaintext payload.
 
 iOS is a first-class native companion with the **same notification contract**
 as Android, delivered over APNs instead of FCM. Like Android relay delivery,
-the payload is **end-to-end encrypted**: neither Apple nor the optional hapi push relay
+the payload is **end-to-end encrypted**: neither Apple nor the optional upstream push relay
 can read notification content (PUSH SPEC v1).
 
 ### Registration
@@ -233,7 +238,7 @@ AAD      = ASCII "hapi-push-v1"
 ```
 
 Golden test vector (key `0x00..0x1f`, nonce `0x00..0x0b`):
-[`shared/fixtures/push/envelope-v1.json`](https://github.com/tiann/hapi/blob/main/shared/fixtures/push/envelope-v1.json) -
+[`shared/fixtures/push/envelope-v1.json`](https://github.com/miuiadmin/berry-bot/blob/main/shared/fixtures/push/envelope-v1.json) -
 the iOS implementation must reproduce it byte-for-byte.
 
 ### APNs request (what the device receives)
@@ -242,14 +247,14 @@ the iOS implementation must reproduce it byte-for-byte.
 {
   "aps": {
     "mutable-content": 1,
-    "alert": { "title": "HAPI", "body": "New activity" },
+    "alert": { "title": "Berry Bot", "body": "New activity" },
     "sound": "default"
   },
   "hapi": { "v": 1, "e": "<envelope>" }
 }
 ```
 
-The generic `"HAPI / New activity"` alert is the no-decrypt fallback. The
+The generic `"Berry Bot / New activity"` alert is the no-decrypt fallback. The
 app's **Notification Service Extension** (invoked via `mutable-content: 1`)
 decrypts `hapi.e` with the Keychain `pushKey` and replaces title/body with
 the real content; `hapi.v` is the envelope version (currently `1`).
@@ -262,23 +267,23 @@ identity replace older ones.
 
 ### Transports: self-host (direct APNs) vs official relay
 
-The hub picks one of two transports via `HAPI_IOS_PUSH` (or the
-`iosPushMode` field in `~/.hapi/settings.json` — every variable below has a
+The hub picks one of two transports via `BERRY_IOS_PUSH` (or the
+`iosPushMode` field in `~/.berry-bot/settings.json` — every variable below has a
 settings.json equivalent, see [Environment](#environment-hub-operator)):
 
 | Mode | Who talks to Apple | Requirements |
 |------|--------------------|--------------|
-| `relay` (default) | The hapi push relay (`https://push.hapi.run`), which holds the APNs credentials for the official app | none |
+| `relay` (default) | The upstream push relay (`https://push.hapi.run`), which holds the APNs credentials for the official app | none |
 | `apns` | The hub itself, over HTTP/2 with an ES256 provider JWT | Apple developer account: `.p8` auth key, key id, team id, bundle id |
 | `off` | nobody | - |
 
 ```bash
 # default: official relay (zero setup)
-HAPI_IOS_PUSH=relay
-HAPI_PUSH_RELAY_URL=https://push.hapi.run   # override for a self-hosted relay
+BERRY_IOS_PUSH=relay
+BERRY_PUSH_RELAY_URL=https://push.hapi.run   # override for a self-hosted relay
 
 # self-host: direct APNs, no relay involved
-HAPI_IOS_PUSH=apns
+BERRY_IOS_PUSH=apns
 APNS_KEY_P8_PATH=/path/to/AuthKey_XXXXXXXXXX.p8
 APNS_KEY_ID=XXXXXXXXXX
 APNS_TEAM_ID=YYYYYYYYYY
@@ -291,7 +296,7 @@ bundle ID, and `APNS_ENV` must match the environment of its device token.
 Changing the developer account or bundle ID for a self-build requires matching
 provider configuration; the official relay's credentials cannot deliver to
 an arbitrary self-signed app. A self-hosted relay must use matching credentials
-as well. See the [iOS build instructions](https://github.com/tiann/hapi/blob/main/ios/README.md#push-notifications).
+as well. See the [iOS build instructions](https://github.com/miuiadmin/berry-bot/blob/main/ios/README.md#push-notifications).
 
 Relay protocol (for self-hosted relays): `POST {relayUrl}/v1/push` with
 `{"platform":"ios","token":"<hex>","envelope":"<base64>","collapseId":"...","priority":10}`;
@@ -309,7 +314,7 @@ Apple's push infrastructure and the relay (official or self-hosted) see
 **ciphertext plus routing metadata only** (APNs token, collapse id, timing,
 size). The `pushKey` never leaves the device except to the operator's own
 hub over the authenticated registration call. Operators who prefer zero
-third-party involvement beyond Apple run `HAPI_IOS_PUSH=apns`.
+third-party involvement beyond Apple run `BERRY_IOS_PUSH=apns`.
 
 Like the FCM channel, iOS push fires unconditionally for registered devices
 and suppresses the Web Push fallback for the namespace when a send succeeds
@@ -319,7 +324,7 @@ and suppresses the Web Push fallback for the namespace when a send succeeds
 
 ## Environment (hub operator)
 
-| `HAPI_ANDROID_PUSH` | Behavior |
+| `BERRY_ANDROID_PUSH` | Behavior |
 |---|---|
 | `auto` (default) | Configured `FCM_SERVICE_ACCOUNT_PATH`: direct FCM; otherwise official relay |
 | `relay` | Force the relay, ignoring private Firebase credentials |
@@ -328,11 +333,11 @@ and suppresses the Web Push fallback for the namespace when a send succeeds
 
 ```bash
 # Default: no Firebase configuration needed for official Android apps.
-HAPI_ANDROID_PUSH=auto
-HAPI_PUSH_RELAY_URL=https://push.hapi.run
+BERRY_ANDROID_PUSH=auto
+BERRY_PUSH_RELAY_URL=https://push.hapi.run
 
 # Private-project builds must match the service account's Firebase project.
-HAPI_ANDROID_PUSH=fcm
+BERRY_ANDROID_PUSH=fcm
 FCM_SERVICE_ACCOUNT_PATH=/path/to/service-account.json
 ```
 
@@ -341,11 +346,11 @@ explicit credentials or an unknown Android mode disable the channel with a
 diagnostic; they never silently switch private tokens to the official
 project. One hub selects one Android transport/project; mixing builds from
 different Firebase projects is unsupported. iOS transport selection
-(`HAPI_IOS_PUSH`, `APNS_*`) is independent. The push relay does not depend on
-whether the hub's network tunnel (`--relay`) is enabled.
+(`BERRY_IOS_PUSH`, `APNS_*`) is independent. The push relay does not depend on
+whether the hub's network tunnel is enabled (always false since 0.1.7).
 
 Push configuration follows the hub-wide rule (env > `settings.json` >
-default; an env value is persisted into `~/.hapi/settings.json` on first
+default; an env value is persisted into `~/.berry-bot/settings.json` on first
 sight, so the variable only has to be passed once). settings.json keys:
 `androidPushMode`, `fcmServiceAccountPath`, `iosPushMode`, `iosPushRelayUrl`, `apnsKeyP8Path`,
 `apnsKeyId`, `apnsTeamId`, `apnsBundleId`, `apnsEnv`. The historical

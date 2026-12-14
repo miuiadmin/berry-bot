@@ -17,7 +17,7 @@ for (const mobile of [false, true]) {
         await expect(unknown.getByText('Duration', { exact: true })).toHaveCount(0)
         await expect(unknown.getByText('0.0s', { exact: true })).toHaveCount(0)
         await expect(page.getByTestId('success').getByText('2.5s', { exact: true })).toBeVisible()
-        const directory = process.env.HAPI_TASK_SCREENSHOTS ?? testInfo.outputDir
+        const directory = process.env.BERRY_TASK_SCREENSHOTS ?? testInfo.outputDir
         await mkdir(directory, { recursive: true })
         await page.screenshot({ path: join(directory, `late-command-${mobile ? 'mobile' : 'desktop'}-${testInfo.project.name}.png`), fullPage: true })
         // Details use the same native duration and still expose the command output.

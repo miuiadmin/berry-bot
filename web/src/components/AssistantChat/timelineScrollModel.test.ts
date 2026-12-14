@@ -207,19 +207,19 @@ describe('rawMessageIdFromRowId + resolveScrollAnchorTarget', () => {
     }
 
     it('parses the raw message id out of a rendered row id', () => {
-        expect(rawMessageIdFromRowId('hapi-message-user-text:raw-msg-9')).toBe('raw-msg-9')
-        expect(rawMessageIdFromRowId('hapi-message-tool-group:live-1')).toBe('live-1')
-        expect(rawMessageIdFromRowId('hapi-message-plain')).toBeNull()
+        expect(rawMessageIdFromRowId('berry-message-user-text:raw-msg-9')).toBe('raw-msg-9')
+        expect(rawMessageIdFromRowId('berry-message-tool-group:live-1')).toBe('live-1')
+        expect(rawMessageIdFromRowId('berry-message-plain')).toBeNull()
         expect(rawMessageIdFromRowId('other-prefix:x')).toBeNull()
-        expect(rawMessageIdFromRowId('hapi-message-user-text:')).toBeNull()
+        expect(rawMessageIdFromRowId('berry-message-user-text:')).toBeNull()
     })
 
     it('resolves the anchor by row id first', () => {
         const { viewport, list } = buildThread()
         const row = document.createElement('div')
-        row.id = 'hapi-message-user-text:raw-1'
+        row.id = 'berry-message-user-text:raw-1'
         list.append(row)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-user-text:raw-1' })).toBe(row)
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-1' })).toBe(row)
     })
 
     it('falls back to the merged row carrying the anchor source message', () => {
@@ -228,40 +228,40 @@ describe('rawMessageIdFromRowId + resolveScrollAnchorTarget', () => {
         // source id it absorbed.
         const { viewport, list } = buildThread()
         const merged = document.createElement('div')
-        merged.id = 'hapi-message-tool-group:merged-7'
-        merged.setAttribute('data-hapi-source-message-ids', 'raw-39 raw-41 raw-42')
+        merged.id = 'berry-message-tool-group:merged-7'
+        merged.setAttribute('data-berry-source-message-ids', 'raw-39 raw-41 raw-42')
         list.append(merged)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-tool-call:raw-41' })).toBe(merged)
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-tool-call:raw-41' })).toBe(merged)
     })
 
     it('falls back to a single-source or part-id marker inside the row', () => {
         const { viewport, list } = buildThread()
         const row = document.createElement('div')
-        row.id = 'hapi-message-agent:agent-3'
+        row.id = 'berry-message-agent:agent-3'
         const marker = document.createElement('span')
-        marker.setAttribute('data-hapi-source-message-id', 'raw-77')
+        marker.setAttribute('data-berry-source-message-id', 'raw-77')
         row.append(marker)
         list.append(row)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-user-text:raw-77' })).toBe(row)
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-77' })).toBe(row)
 
         const partRow = document.createElement('div')
-        partRow.id = 'hapi-message-agent:agent-4'
-        partRow.setAttribute('data-hapi-source-part-message-ids', 'raw-80 raw-81')
+        partRow.id = 'berry-message-agent:agent-4'
+        partRow.setAttribute('data-berry-source-part-message-ids', 'raw-80 raw-81')
         list.append(partRow)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-user-text:raw-81' })).toBe(partRow)
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-81' })).toBe(partRow)
     })
 
     it('returns null when nothing names the anchor', () => {
         const { viewport, list } = buildThread()
         const other = document.createElement('div')
-        other.id = 'hapi-message-user-text:raw-99'
+        other.id = 'berry-message-user-text:raw-99'
         list.append(other)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-tool-call:raw-41' })).toBeNull()
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-tool-call:raw-41' })).toBeNull()
         // A row with the anchor's id outside this viewport is not this
         // viewport's to restore, and carries no source marker to match.
         const outside = document.createElement('div')
-        outside.id = 'hapi-message-user-text:raw-100'
+        outside.id = 'berry-message-user-text:raw-100'
         document.body.append(outside)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'hapi-message-user-text:raw-100' })).toBeNull()
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-100' })).toBeNull()
     })
 })

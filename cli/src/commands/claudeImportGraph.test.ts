@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 
 it('loads the runner-side Claude runtime without terminal UI or other launchers', () => {
-    const home = mkdtempSync(join(tmpdir(), 'hapi-import-graph-'))
+    const home = mkdtempSync(join(tmpdir(), 'berry-bot-import-graph-'))
     try {
         const snapshot = join(home, 'modules.json')
         execFileSync('bun', ['-e', `
@@ -28,12 +28,12 @@ it('loads the runner-side Claude runtime without terminal UI or other launchers'
                     process.exit(0)
                 }
             }))
-            process.env.HAPI_CLAUDE_PATH = process.execPath
+            process.env.BERRY_CLAUDE_PATH = process.execPath
             const { runCli } = await import('./src/commands/runCli')
             await runCli()
         `, '--', 'claude', '--started-by', 'runner', '--fork-session'], {
             cwd: fileURLToPath(new URL('../../', import.meta.url)),
-            env: { ...process.env, HAPI_HOME: home, SNAPSHOT: snapshot },
+            env: { ...process.env, BERRY_HOME: home, SNAPSHOT: snapshot },
             encoding: 'utf8',
             timeout: 15_000,
             maxBuffer: 4 * 1024 * 1024

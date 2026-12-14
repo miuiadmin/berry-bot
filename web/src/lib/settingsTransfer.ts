@@ -1,5 +1,5 @@
-import { VOICE_PERSONALITY_STORAGE_KEY } from '@hapi/protocol/voice-personality'
-import { LEGACY_ELEVENLABS_VOICE_STORAGE_KEY, VOICE_BACKEND_PREFERENCE_STORAGE_KEY, VOICE_PICKER_STORAGE_KEYS } from '@hapi/protocol/voicePickerCatalog'
+import { VOICE_PERSONALITY_STORAGE_KEY } from '@berry/protocol/voice-personality'
+import { LEGACY_ELEVENLABS_VOICE_STORAGE_KEY, VOICE_BACKEND_PREFERENCE_STORAGE_KEY, VOICE_PICKER_STORAGE_KEYS } from '@berry/protocol/voicePickerCatalog'
 import { CHAT_SHORTCUTS_STORAGE_KEY } from './chatShortcuts'
 
 /**
@@ -13,67 +13,69 @@ import { CHAT_SHORTCUTS_STORAGE_KEY } from './chatShortcuts'
  */
 export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     // Display
-    'hapi-appearance',
-    'hapi-color-theme',
-    'hapi-theme-colors',
-    'hapi-font-scale',
-    'hapi-terminal-font-size',
-    'hapi-lang',
-    'hapi.groupSettings.v1', // stack: project-group pin/rename display names
-    'hapi-code-wrap',
-    'hapi-tool-card-display-mode',
-    'hapi-tool-grouping-mode', // legacy fallbacks, still read when the key above is unset
-    'hapi-terminal-tool-display-mode',
-    'hapi-tool-group-bg',
-    'hapi-user-message-bg',
-    'hapi-concise-chat-mode',
-    'hapi-reasoning-collapsed',
-    'hapi-codex-exploration-collapsed',
-    'hapi-session-header-metadata',
-    'hapi.filePreview.markdownMode.v1',
+    'berry-appearance',
+    'berry-color-theme',
+    'berry-theme-colors',
+    'berry-font-scale',
+    'berry-terminal-font-size',
+    'berry-lang',
+    'berry.groupSettings.v1', // stack: project-group pin/rename display names
+    'berry-code-wrap',
+    'berry-tool-card-display-mode',
+    'berry-tool-grouping-mode', // legacy fallbacks, still read when the key above is unset
+    'berry-terminal-tool-display-mode',
+    'berry-tool-group-bg',
+    'berry-user-message-bg',
+    'berry-concise-chat-mode',
+    'berry-reasoning-collapsed',
+    'berry-codex-exploration-collapsed',
+    'berry-session-header-metadata',
+    'berry.filePreview.markdownMode.v1',
     // Chat and composer
     CHAT_SHORTCUTS_STORAGE_KEY,
-    'hapi-composer-enter-behavior',
-    'hapi-composer-toolbar-layout',
-    'hapi.composer.richMentions',
-    'hapi-open-external-links-in-new-tab',
-    'hapi-auto-bridge-transient-model-errors',
-    'hapi.sessionExportFormat',
+    'berry-composer-enter-behavior',
+    'berry-composer-toolbar-layout',
+    'berry.composer.richMentions',
+    'berry-open-external-links-in-new-tab',
+    'berry-auto-bridge-transient-model-errors',
+    'berry.sessionExportFormat',
     // Sessions, machines, files
-    'hapi-app-badge-enabled',
-    'hapi-keep-unread-sessions-visible',
-    'hapi-smooth-list-indicators',
-    'hapi-pin-in-progress-sessions',
-    'hapi-session-list-status-mode',
+    'berry-app-badge-enabled',
+    'berry-keep-unread-sessions-visible',
+    'berry-smooth-list-indicators',
+    'berry-pin-in-progress-sessions',
+    'berry-session-list-status-mode',
     // Where the top status column sits: in place above the page, or floating over it.
-    'hapi-status-stack-mode',
-    'hapi-session-list-status',
-    'hapi-session-list-compact-rows',
-    'hapi-session-list-show-presence-badge',
-    'hapi-smooth-list-indicators',
-    'hapi-session-list-eager-loading',
-    'hapi-session-list-baseline-mode',
-    'hapi-session-list-sort',
-    'hapi-session-list-active-first',
-    'hapi-session-list-unread-only',
-    'hapi-show-active-sessions-only', // legacy fallback for hapi-session-list-status
-    'hapi-session-preview-limit',
-    'hapi-machine-labels',
-    'hapi-directory-sort',
-    'hapi:workspaceBrowserShowHidden',
+    'berry-status-stack-mode',
+    'berry-session-list-status',
+    'berry-session-list-compact-rows',
+    'berry-session-list-show-presence-badge',
+    'berry-smooth-list-indicators',
+    'berry-session-list-eager-loading',
+    'berry-session-list-baseline-mode',
+    'berry-session-list-sort',
+    'berry-session-list-active-first',
+    'berry-session-list-unread-only',
+    'berry-show-active-sessions-only', // legacy fallback for berry-session-list-status
+    'berry-session-preview-limit',
+    'berry-machine-labels',
+    'berry-directory-sort',
+    'berry:workspaceBrowserShowHidden',
     // Voice
-    'hapi-voice-mode',
-    'hapi-voice-lang',
-    'hapi-voice-proactive',
-    'hapi-transcription-provider',
-    'hapi-transcription-mode',
+    'berry-voice-mode',
+    'berry-voice-lang',
+    'berry-voice-proactive',
+    'berry-transcription-provider',
+    'berry-transcription-mode',
     VOICE_BACKEND_PREFERENCE_STORAGE_KEY,
     ...Object.values(VOICE_PICKER_STORAGE_KEYS),
     LEGACY_ELEVENLABS_VOICE_STORAGE_KEY,
     VOICE_PERSONALITY_STORAGE_KEY,
 ]
 
-const FORMAT = 'hapi-web-settings'
+const FORMAT = 'berry-web-settings'
+/** Files exported before the rename carry the old tag; they import the same way. */
+const LEGACY_FORMAT = 'hapi-web-settings'
 
 export type SettingsFile = {
     format: typeof FORMAT
@@ -101,10 +103,10 @@ export function importSettings(text: string, storage: Storage = localStorage): n
     const file = parsed as Partial<SettingsFile> | null
     if (
         typeof file !== 'object' || file === null
-        || file.format !== FORMAT || file.version !== 1
+        || (file.format !== FORMAT && file.format !== LEGACY_FORMAT) || file.version !== 1
         || typeof file.settings !== 'object' || file.settings === null || Array.isArray(file.settings)
     ) {
-        throw new Error('Not a HAPI settings file')
+        throw new Error('Not a Berry Bot settings file')
     }
     const settings = file.settings
     let applied = 0

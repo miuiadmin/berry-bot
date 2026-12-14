@@ -1,28 +1,28 @@
 ---
-description: "Track agent working time with hapi usage, token usage per session, and Claude, Codex and Antigravity plan quotas and rate limits."
+description: "Track agent working time with berry-bot usage, token usage per session, and Claude, Codex and Antigravity plan quotas and rate limits."
 ---
 
 # Usage and quotas
 
-HAPI answers three different questions about how much your agents are doing:
+Berry Bot answers three different questions about how much your agents are doing:
 
 | Question | Where | Scope |
 |----------|-------|-------|
-| When were agents working, and for how long? | `hapi usage` (CLI) | Your namespace |
+| When were agents working, and for how long? | `berry-bot usage` (CLI) | Your namespace |
 | How many tokens did they process? | **Settings → Token usage** (web), **Settings → Usage** (iOS / Android) | Hub owner only |
 | How much of my plan's rate limit is left? | The [CLI account quotas](#cli-account-quotas) section in Settings, or the quota chip next to the web composer | Hub owner for Settings; any session for the chip |
 
-## Agent activity: `hapi usage`
+## Agent activity: `berry-bot usage`
 
 The hub records each agent **turn** — from the moment a session starts thinking until it stops — in its database. Turns survive hub restarts: on startup the hub closes turns that the previous process left open at the session's newest message, and if the agent keeps thinking within 10 minutes of the restart, the same turn continues.
 
-`hapi usage` reads those turns back across every machine connected to the hub:
+`berry-bot usage` reads those turns back across every machine connected to the hub:
 
 ```bash
-hapi usage                                    # last 24 hours
-hapi usage --since 7d
-hapi usage --since 2026-10-01 --until 2026-10-08
-hapi usage --json                             # machine-readable, schema hapi.activity.v1
+berry-bot usage                                    # last 24 hours
+berry-bot usage --since 7d
+berry-bot usage --since 2026-10-01 --until 2026-10-08
+berry-bot usage --json                             # machine-readable, schema hapi.activity.v1
 ```
 
 `--since` and `--until` accept relative durations (`30m`, `24h`, `7d`), an ISO date, or epoch milliseconds. A window can be at most 31 days.
@@ -46,11 +46,11 @@ Only the part of each turn inside the window is counted, and time spent waiting 
 | `4` | Hub too old to answer |
 | `1` | Any other error |
 
-`hapi usage` authenticates like the other CLI commands — `HAPI_API_URL` / `CLI_API_TOKEN`, or the settings saved by `hapi auth login`. It reports the namespace of that token; it is not restricted to the hub owner. See the [CLI reference](./cli-reference.md) for shared options.
+`berry-bot usage` authenticates like the other CLI commands — `BERRY_API_URL` / `CLI_API_TOKEN`, or the settings saved by `berry-bot auth login`. It reports the namespace of that token; it is not restricted to the hub owner. See the [CLI reference](./cli-reference.md) for shared options.
 
 ## Token usage dashboard
 
-**Settings → Token usage** in the web app (and **Settings → Usage** in the iOS and Android apps) shows tokens processed while agents ran under HAPI, for the last 7 days, 30 days, or all time:
+**Settings → Token usage** in the web app (and **Settings → Usage** in the iOS and Android apps) shows tokens processed while agents ran under Berry Bot, for the last 7 days, 30 days, or all time:
 
 - Totals: processed tokens, non-cached tokens, input, output, cache read, cache creation, cache hit rate, and request count
 - A daily trend, plus breakdowns by agent and by model
@@ -86,7 +86,7 @@ On Android, open **Settings → Usage → CLI account quotas** and tap **Refresh
 
 Other agents do not report account quotas. Agents that are not installed on a machine are hidden from the list.
 
-If a card says **Update the runner on this machine to view CLI account quotas**, that machine's runner predates quota support — upgrade HAPI there and restart the runner.
+If a card says **Update the runner on this machine to view CLI account quotas**, that machine's runner predates quota support — upgrade Berry Bot there and restart the runner.
 
 ### Plan quota next to the composer
 
@@ -101,4 +101,4 @@ In a web chat, a compact chip next to the context meter shows the current agent'
 
 - [Session list](./session-list.md) — live session status
 - [Configuration](./configuration.md)
-- [Authentication](./authentication.md) — signing the CLI in for `hapi usage`
+- [Authentication](./authentication.md) — signing the CLI in for `berry-bot usage`

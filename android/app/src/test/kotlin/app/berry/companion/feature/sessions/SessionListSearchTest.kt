@@ -77,20 +77,20 @@ class SessionListSearchTest {
         assertFalse(SessionListSearch.isWildcardSearch("coding"))
 
         // Non-wildcard queries stay substring matches.
-        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/hapi", "coding/hapi"))
+        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/berry", "coding/berry"))
         // Wildcards are a FULL-VALUE match (not search-anywhere): `*` spans
         // path segments, `?` eats exactly one code point.
-        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/hapi", "*coding/hapi*"))
-        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/hapi", "*coding?hapi"))
+        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/berry", "*coding/berry*"))
+        assertTrue(SessionListSearch.matchesSearchQuery("/work/coding/berry", "*coding?berry"))
         // Without a leading star the pattern must match from the value's start.
-        assertFalse(SessionListSearch.matchesSearchQuery("/work/coding/hapi", "coding?hapi"))
-        assertFalse(SessionListSearch.matchesSearchQuery("/work/coding/hapi", "coding??hapi"))
+        assertFalse(SessionListSearch.matchesSearchQuery("/work/coding/berry", "coding?berry"))
+        assertFalse(SessionListSearch.matchesSearchQuery("/work/coding/berry", "coding??berry"))
         // Star backtracking: the greedy first match must be retried.
         assertTrue(SessionListSearch.matchesSearchQuery("a-b-c", "a*b*c"))
         assertFalse(SessionListSearch.matchesSearchQuery("a-b", "a*c"))
         // Trailing stars may dangle past the input.
-        assertTrue(SessionListSearch.matchesSearchQuery("hapi", "hapi***"))
-        assertFalse(SessionListSearch.matchesSearchQuery("hapi", "hapix*"))
+        assertTrue(SessionListSearch.matchesSearchQuery("berry", "berry***"))
+        assertFalse(SessionListSearch.matchesSearchQuery("berry", "berryx*"))
     }
 
     @Test
@@ -108,9 +108,9 @@ class SessionListSearchTest {
             "sess-1",
             name = "Named",
             summaryText = "Working on it",
-            path = "/data/github/hapi",
+            path = "/data/github/berry",
             machineId = "m1",
-            worktree = WorktreeMetadata(basePath = "/data/github/hapi", branch = "fix", name = "devbox-branch"),
+            worktree = WorktreeMetadata(basePath = "/data/github/berry", branch = "fix", name = "devbox-branch"),
         )
         val fields = SessionListSearch.collectSessionSearchFields(session, machineLabel = "MacBook")
         assertEquals(listOf("Named"), fields.title)
@@ -118,16 +118,16 @@ class SessionListSearchTest {
         assertEquals(listOf("Working on it"), fields.summary)
         assertEquals(listOf("claude"), fields.flavor)
         assertEquals(listOf("MacBook"), fields.machine)
-        assertEquals(listOf("/data/github/hapi", "/data/github/hapi"), fields.path)
+        assertEquals(listOf("/data/github/berry", "/data/github/berry"), fields.path)
         assertEquals(listOf("sess-1"), fields.id)
     }
 
     @Test
     fun `worktree label falls back to the last path segment`() {
         assertEquals(
-            "hapi",
+            "berry",
             SessionListSearch.worktreeLabel(
-                summary("s", worktree = WorktreeMetadata(basePath = "/x", branch = "main", name = "", worktreePath = "/data/github/hapi")),
+                summary("s", worktree = WorktreeMetadata(basePath = "/x", branch = "main", name = "", worktreePath = "/data/github/berry")),
             ),
         )
         assertNull(SessionListSearch.worktreeLabel(summary("s")))

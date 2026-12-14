@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-const items = (page: Page) => page.locator('[data-hapi-composer-attachment-id]')
+const items = (page: Page) => page.locator('[data-berry-composer-attachment-id]')
 const handles = (page: Page) => page.getByTestId('attachment-drag-handle')
-const item = (page: Page, name: string) => page.locator(`[data-hapi-composer-attachment-id="${name}"]`)
+const item = (page: Page, name: string) => page.locator(`[data-berry-composer-attachment-id="${name}"]`)
 test.use({ serviceWorkers: 'block' })
 
 async function screenshot(page: Page, path: (name: string) => string, name: string) {
@@ -66,7 +66,7 @@ for (const touch of [false, true]) {
             await expect(item(page, 'first.png').getByTestId('attachment-drag-handle')).toHaveCSS('opacity', '1')
             await screenshot(page, (name) => testInfo.outputPath(name), 'mixed-attachments')
             await item(page, 'notes.txt').getByTestId('attachment-drag-handle').press('Home')
-            await expect(items(page).first()).toHaveAttribute('data-hapi-composer-attachment-id', 'notes.txt')
+            await expect(items(page).first()).toHaveAttribute('data-berry-composer-attachment-id', 'notes.txt')
             await item(page, 'first.png').hover()
             await activate(item(page, 'first.png').getByRole('button', { name: 'Remove attachment' }))
             await expect(handles(page)).toHaveCount(0)
@@ -90,7 +90,7 @@ for (const touch of [false, true]) {
             await activate(page.getByRole('button', { name: 'Add second file', exact: true }))
             await expect(handles(page)).toHaveCount(2)
             await item(page, 'other.txt').getByTestId('attachment-drag-handle').press('Home')
-            await expect(items(page).first()).toHaveAttribute('data-hapi-composer-attachment-id', 'other.txt')
+            await expect(items(page).first()).toHaveAttribute('data-berry-composer-attachment-id', 'other.txt')
             await activate(item(page, 'other.txt').getByRole('button', { name: 'Remove attachment' }))
             await expect(handles(page)).toHaveCount(0)
             await expect(item(page, 'notes.txt')).toBeVisible()

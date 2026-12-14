@@ -4,10 +4,10 @@ import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
 
 /**
- * #1911 Major: fresh machine spawns must preallocate a HAPI row id and pass it
+ * #1911 Major: fresh machine spawns must preallocate a Berry Bot row id and pass it
  * to the runner so buildCliArgs can stamp argv before the first webhook.
  */
-describe('SyncEngine.spawnSession preallocates HAPI id for fresh machine spawns', () => {
+describe('SyncEngine.spawnSession preallocates Berry Bot id for fresh machine spawns', () => {
     it('creates a hub row and forwards that id as reservedSessionId', async () => {
         const store = new Store(':memory:')
         const engine = new SyncEngine(
@@ -738,6 +738,77 @@ describe('SyncEngine.spawnSession preallocates HAPI id for fresh machine spawns'
 
             expect(result.type).toBe('error')
             expect(store.sessions.getSession(allocatedId!)?.id).toBe(allocatedId)
+        } finally {
+            engine.stop()
+        }
+    })
+
+    it('deduplicates concurrent and repeated spawnSession calls with the same requestId', async () => {
+        const store = new Store(':memory:')
+        const engine = new SyncEngine(
+            store,
+            {} as never,
+            new RpcRegistry(),
+            { broadcast() {} } as never
+        )
+
+        try {
+            engine.getOrCreateMachine(
+                'machine-dedupe',
+                { host: 'localhost', platform: 'linux', happyCliVersion: '0.1.8' },
+                null,
+                'default'
+            )
+            engine.handleMachineAlive({ machineId: 'machine-dedupe', time: Date.now() })
+
+            let rpcCalls = 0
+            ;(engine as unknown as { rpcGateway: { spawnSession: unknown } }).rpcGateway.spawnSession =
+                async (
+                    _machineId: string,
+                    _directory: string,
+                    _agent?: string,
+                    _model?: string,
+                    _modelReasoningEffort?: string,
+                    _yolo?: boolean,
+                    _sessionType?: string,
+                    _worktreeName?: string,
+                    _resumeSessionId?: string,
+                    _effort?: string,
+                    _permissionMode?: string,
+                    _serviceTier?: string,
+                    _existingSessionId?: string,
+                    _collaborationMode?: string,
+                    _copilotAgentMode?: string,
+                    _startingMode?: string,
+                    _forkSession?: boolean,
+                    reservedSessionId?: string
+                ) => {
+                    rpcCalls++
+                    await new Promise((resolve) => setTimeout(resolve, 20))
+                    return { type: 'success' as const, sessionId: reservedSessionId! }
+                }
+
+            const [r1, r2] = await Promise.all([
+                engine.spawnSession(
+                    'machine-dedupe', '/tmp/project', 'claude',
+                    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                    undefined, undefined, undefined, undefined, 'default', undefined, { requestId: 'req-abc-123' }
+                ),
+                engine.spawnSession(
+                    'machine-dedupe', '/tmp/project', 'claude',
+                    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                    undefined, undefined, undefined, undefined, 'default', undefined, { requestId: 'req-abc-123' }
+                ),
+            ])
+            const r3 = await engine.spawnSession(
+                'machine-dedupe', '/tmp/project', 'claude',
+                undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                undefined, undefined, undefined, undefined, 'default', undefined, { requestId: 'req-abc-123' }
+            )
+
+            expect(rpcCalls).toBe(1)
+            expect(r1).toEqual(r2)
+            expect(r1).toEqual(r3)
         } finally {
             engine.stop()
         }

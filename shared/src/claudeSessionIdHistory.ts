@@ -1,6 +1,6 @@
 /**
  * Claude rotates its native session id on some resumes and local↔remote
- * switches. A HAPI session keeps every id it has owned so a later resume by an
+ * switches. A Berry Bot session keeps every id it has owned so a later resume by an
  * older id still finds it. History never contains the current id.
  */
 

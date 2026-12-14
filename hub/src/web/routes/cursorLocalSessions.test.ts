@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { Store } from '../../store'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import { createCursorLocalSessionRoutes } from './cursorLocalSessions'
 
 function authApp(store: Store, engine: SyncEngine) {
@@ -174,7 +174,7 @@ describe('cursor local session routes', () => {
             }),
             getOrCreateSession: (_tag: string, metadata: Record<string, unknown>) => {
                 created.push({ metadata })
-                return { id: 'hapi-cur-new' }
+                return { id: 'berry-cur-new' }
             }
         } as unknown as SyncEngine
 
@@ -191,7 +191,7 @@ describe('cursor local session routes', () => {
         expect(body.success).toBe(true)
         expect(body.results).toEqual([{
             cursorSessionId: 'cur-new',
-            hapiSessionId: 'hapi-cur-new',
+            hapiSessionId: 'berry-cur-new',
             action: 'created',
             appended: 0
         }])

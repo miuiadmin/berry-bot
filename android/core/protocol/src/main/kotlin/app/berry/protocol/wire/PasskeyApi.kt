@@ -221,11 +221,11 @@ object NativePasskeys {
         return buildJsonObject {
             put("challenge", input.getValue("challenge"))
             put("timeout", 120000)
-            put("rp", buildJsonObject { put("id", RP_ID); put("name", "HAPI") })
+            put("rp", buildJsonObject { put("id", RP_ID); put("name", "Berry Bot") })
             val user = input.getValue("user").objOrNull!!
             put("user", buildJsonObject {
                 put("id", user.getValue("id")); put("name", user.getValue("name"))
-                put("displayName", "HAPI · ${URI(hubUrl).rawAuthority.lowercase()}")
+                put("displayName", "Berry Bot · ${URI(hubUrl).rawAuthority.lowercase()}")
             })
             put("pubKeyCredParams", buildJsonArray {
                 for (alg in listOf(-7, -257)) add(buildJsonObject { put("alg", alg); put("type", "public-key") })

@@ -22,7 +22,7 @@ function renderDialog(overrides: Partial<Parameters<typeof RenameSessionDialog>[
 
 describe('RenameSessionDialog title-lock FUE', () => {
     afterEach(() => {
-        window.localStorage.removeItem('hapi.fue.v1.session-title-lock')
+        window.localStorage.removeItem('berry.fue.v1.session-title-lock')
     })
 
     it('shows a pulsing FUE dot on the lock toggle until acknowledged', () => {
@@ -48,7 +48,7 @@ describe('RenameSessionDialog title-lock FUE', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Lock title against agent updates' }))
         fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
-        expect(window.localStorage.getItem('hapi.fue.v1.session-title-lock')).toBe('1')
+        expect(window.localStorage.getItem('berry.fue.v1.session-title-lock')).toBe('1')
         expect(screen.queryByRole('dialog', { name: 'New: lock this title' })).not.toBeInTheDocument()
     })
 

@@ -55,7 +55,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.markdown.Markdown
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.AgentEvent
 import app.berry.protocol.chat.GoalResult
@@ -121,7 +121,7 @@ private fun GoalStatusCard(block: AgentEventBlock, result: GoalResult, raw: Stri
     var expanded by rememberSaveable(block.id) { mutableStateOf(false) }
     val onCardExpand = LocalOnTranscriptCardExpand.current
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val body = BerryTypography.wholeLines(MaterialTheme.typography.bodySmall)
     // web: a message padded 4px above and below, the card at most 92% wide,
     // `rounded-[20px] bg-[var(--app-tool-card-bg)] p-3`.
@@ -188,7 +188,7 @@ private fun GoalStatusCard(block: AgentEventBlock, result: GoalResult, raw: Stri
 @Composable
 private fun GoalInlineSummary(result: GoalResult) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     if (result is GoalResult.Empty) {
         Text(stringResource(R.string.tool_goal_empty), style = MaterialTheme.typography.bodyMedium, color = hint)
         return
@@ -276,7 +276,7 @@ fun AgentEventBlockView(block: AgentEventBlock, modifier: Modifier = Modifier) {
         LaunchedEffect(block.id, expanded) {
             if (expanded) interactions?.ensureFullMessage?.invoke(block.id)
         }
-        val hint = MaterialTheme.hapi.hint
+        val hint = MaterialTheme.berry.hint
         val tokens = MaterialTheme.berryTokens
         // (Lines whole, as the web's 16px line boxes are.)
         val body = BerryTypography.wholeLines(MaterialTheme.typography.bodySmall)
@@ -380,7 +380,7 @@ fun AgentEventBlockView(block: AgentEventBlock, modifier: Modifier = Modifier) {
         return
     }
     val presentation = remember(block) { getEventPresentation(block.event) }
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val body = BerryTypography.wholeLines(MaterialTheme.typography.bodySmall)
     val time = lineTime
     // web `SystemStatusLine`: a message padded 4px above and below, its line
@@ -453,7 +453,7 @@ private fun StatusEmoji(emoji: String, modifier: Modifier = Modifier) {
     Text(
         text = emoji,
         style = BerryTypography.wholeLines(MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)),
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         textAlign = TextAlign.Center,
         // (Drawn, not read: a tag is the node's one property.)
         modifier = modifier.width(15.dp).clearAndSetSemantics { this.testTag = "status-emoji" },

@@ -1,6 +1,7 @@
 package app.berry.data.send
 
 import java.nio.file.Files
+import app.berry.data.api.OutboxTransition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,6 +14,21 @@ import app.berry.protocol.wire.AttachmentMetadata
 
 /** The web's `lib/sendOutbox.ts`: what is carried, in what order, and what outlives the process. */
 class SendOutboxTest {
+
+    @Test fun `disk failure before POST does not leave a phantom command awaiting a receipt`() = runTest {
+        val storage = object : SendOutboxStore {
+            override suspend fun load() = emptyList<OutboxedSend>()
+            override fun save(entries: List<OutboxedSend>) {
+                if (entries.any { it.commandAttempt }) throw java.io.IOException("full")
+            }
+        }
+        val box = outbox(storage)
+        box.remember(input(localId = "first"))
+        kotlin.test.assertFailsWith<java.io.IOException> { box.markAttempted("s1", "first", command = true) }
+        val entry = box.list("s1").single()
+        assertFalse(entry.commandAttempt)
+        assertNull(entry.attemptedAt)
+    }
 
     private var clock = 1_000L
 
@@ -259,6 +275,69 @@ class SendOutboxTest {
         assertEquals("l1", entry.input.localId)
         assertEquals(3_000L, entry.attemptedAt)
         assertEquals("why", entry.failed)
+    }
+
+    @Test fun `withdrawal and rejected manual retry survive restart without losing scheduling or ordering`() = runTest {
+        val dir = Files.createTempDirectory("command-transition").toFile()
+        try {
+            val disk = SendOutboxStore.OnDisk(dir.resolve("outbox.json"))
+            val box = outbox(disk)
+            val original = input(localId = "a").copy(scheduledAt = 88_000L)
+            box.remember(original)
+            box.markAttempted("s1", "a", command = true)
+            box.checkpoint("s1", "a", OutboxTransition.LegacyFallback)
+            val released = disk.load().single()
+            assertFalse(released.commandAttempt)
+            assertEquals(clock, released.attemptedAt)
+            box.markAttempted("s1", "a", command = true)
+            assertTrue(box.rejectCommand(box.list("s1").single()))
+            val restarted = outbox(disk)
+            restarted.whenLoaded()
+            val failed = restarted.list("s1").single()
+            assertTrue(failed.rejectedCommand && !failed.commandAttempt && failed.failed != null)
+            restarted.remember(input(localId = "b"))
+            assertFalse(restarted.retryRejected(failed, original.copy(localId = "b")))
+            assertFalse(restarted.retryRejected(failed, original.copy(sessionId = "s2", localId = "c")))
+            assertTrue(restarted.retryRejected(failed, original.copy(localId = "c")))
+            assertFalse(restarted.retryRejected(failed, original.copy(localId = "d")))
+            assertEquals(listOf("b", "c"), restarted.list("s1").map { it.input.localId })
+            val written = disk.load()
+            assertEquals(listOf("b", "c"), written.map { it.input.localId })
+            assertEquals(88_000L, written.last().input.scheduledAt)
+            assertNull(written.last().attemptedAt)
+            assertFalse(written.last().commandAttempt || written.last().rejectedCommand)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `a pre-dispatch refusal survives death before the error reaches the UI`() = runTest {
+        val dir = Files.createTempDirectory("command-refusal").toFile()
+        try {
+            val disk = SendOutboxStore.OnDisk(dir.resolve("outbox.json"))
+            val box = outbox(disk)
+            box.remember(input(localId = "busy"))
+            box.checkpoint("s1", "busy", OutboxTransition.Command)
+            box.checkpoint("s1", "busy", OutboxTransition.NotDispatched)
+            val restored = outbox(disk)
+            restored.whenLoaded()
+            val entry = restored.list("s1").single()
+            assertFalse(entry.commandAttempt || entry.rejectedCommand)
+            assertEquals("", entry.failed)
+            assertEquals("busy", entry.input.localId)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `failed route transition preserves pending marker and blocks fallback`() = runTest {
+        var fail = false
+        val disk = object : SendOutboxStore {
+            override suspend fun load() = emptyList<OutboxedSend>()
+            override fun save(entries: List<OutboxedSend>) { if (fail) throw java.io.IOException("full") }
+        }
+        val box = outbox(disk)
+        box.remember(input(localId = "a"))
+        box.markAttempted("s1", "a", command = true)
+        fail = true
+        kotlin.test.assertFailsWith<java.io.IOException> { box.checkpoint("s1", "a", OutboxTransition.LegacyFallback) }
+        assertTrue(box.list("s1").single().commandAttempt)
     }
 
     @Test

@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'hapi:composer-drafts'
+const STORAGE_KEY = 'berry:composer-drafts'
 const MAX_DRAFTS = 50
 export const DRAFT_PERSIST_DEBOUNCE_MS = 500
 

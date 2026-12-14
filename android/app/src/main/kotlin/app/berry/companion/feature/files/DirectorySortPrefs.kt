@@ -48,7 +48,7 @@ class DirectorySortPrefs(private val dataStore: DataStore<Preferences>) {
 }
 
 /**
- * The files page's tab, remembered app-wide — the Android twin of web localStorage key `hapi-files-tab` (web
+ * The files page's tab, remembered app-wide — the Android twin of web localStorage key `berry-files-tab` (web
  * `files.tsx` `readFilesTab` validates and falls back to `changes`; `persistFilesTab` writes on every pick).
  */
 class FilesTabPrefs(private val dataStore: DataStore<Preferences>) {

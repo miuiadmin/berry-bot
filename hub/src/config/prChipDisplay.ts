@@ -4,12 +4,12 @@ import {
     DEFAULT_PR_CHIP_DISPLAY,
     mergePrChipDisplayProfile,
     type PrChipDisplayProfile
-} from '@hapi/protocol'
+} from '@berry/protocol'
 
 const DISPLAY_FILE = 'pr-chip-display.json'
 
 /**
- * Load estate PR chip display overrides from `$HAPI_HOME/pr-chip-display.json`.
+ * Load estate PR chip display overrides from `$BERRY_HOME/pr-chip-display.json`.
  * Missing / invalid file → upstream generic defaults (no Meta vocabulary).
  */
 export function loadPrChipDisplayProfile(dataDir: string): PrChipDisplayProfile {

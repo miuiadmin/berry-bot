@@ -1,4 +1,4 @@
-import type { SessionTask } from '@hapi/protocol'
+import type { SessionTask } from '@berry/protocol'
 import type { DecryptedMessage } from '@/types/api'
 import { nextScheduledRelease } from '@/lib/pending-messages'
 

@@ -81,7 +81,7 @@ const after = (messages: DecryptedMessage[], epoch: number, overrides: Partial<M
 /** A persisted window holding `messages`, its tail at the newest row, read under `epoch`. */
 function persistWindow(id: string, messages: DecryptedMessage[], epoch: number): void {
     const newest = messages.at(-1)!
-    sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+    sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
         messages,
         hasMore: true,
         oldestPositionAt: messages[0]!.invokedAt,

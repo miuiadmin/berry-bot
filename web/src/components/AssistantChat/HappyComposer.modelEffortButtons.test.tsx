@@ -146,7 +146,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
         runtime.toolbarLayout = null
         runtime.snapshot.thread.isRunning = false
         runtime.cancelRun.mockClear()
-        localStorage.removeItem('hapi.fue.v1.rich-composer-mentions')
+        localStorage.removeItem('berry.fue.v1.rich-composer-mentions')
         runtime.snapshot.thread.isDisabled = false
         runtime.sentIntents = []
     })
@@ -553,7 +553,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
         expect(screen.queryByText('Effort')).toBeNull()
     })
     it('first-use Escape dismisses FUE before settings and never aborts the running turn', () => {
-        localStorage.removeItem('hapi.fue.v1.rich-composer-mentions')
+        localStorage.removeItem('berry.fue.v1.rich-composer-mentions')
         runtime.snapshot.thread.isRunning = true
         runtime.cancelRun.mockClear()
         renderComposer('claude')
@@ -570,7 +570,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
     })
 
     it('leaves another modal its Escape while settings are open', () => {
-        localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1')
+        localStorage.setItem('berry.fue.v1.rich-composer-mentions', '1')
         renderComposer('claude')
         fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
         const modal = document.createElement('div')
@@ -585,7 +585,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
     })
 
     it.each(['trigger', 'menu', 'input'])('Escape closes settings from %s without aborting a running turn', origin => {
-        localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1')
+        localStorage.setItem('berry.fue.v1.rich-composer-mentions', '1')
         runtime.snapshot.thread.isRunning = true
         runtime.cancelRun.mockClear()
         renderComposer('claude')
@@ -603,7 +603,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
         runtime.snapshot.thread.isRunning = false
     })
     it.each(['Sonnet 4', 'High'])('returns focus to the %s settings trigger', label => {
-        localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1')
+        localStorage.setItem('berry.fue.v1.rich-composer-mentions', '1')
         renderComposer('claude')
         const trigger = screen.getByRole('button', { name: label })
         fireEvent.click(trigger)
@@ -614,7 +614,7 @@ describe('HappyComposer generic model/effort value buttons', () => {
     })
 
     it('keeps settings and input focus during IME Escape', () => {
-        localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1')
+        localStorage.setItem('berry.fue.v1.rich-composer-mentions', '1')
         runtime.snapshot.thread.isRunning = true
         renderComposer('claude')
         fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
@@ -655,7 +655,7 @@ describe('model picker rows from the hub catalog', () => {
         runtime.snapshot.thread.isDisabled = false
         runtime.cancelRun.mockClear()
         runtime.sentIntents = []
-        localStorage.removeItem('hapi.fue.v1.rich-composer-mentions')
+        localStorage.removeItem('berry.fue.v1.rich-composer-mentions')
     })
 
     it('heads the rows with their gateway once each', () => {
@@ -764,7 +764,7 @@ describe('model picker rows from the hub catalog', () => {
     const manyOptions = [
         { value: null, label: 'Default' },
         ...gateways.flatMap((gateway) => [1, 2, 3, 4].map((n) => ({
-            value: `hapi-${gateway.toLowerCase()}:m-${n}`,
+            value: `berry-${gateway.toLowerCase()}:m-${n}`,
             label: `m-${gateway.toLowerCase()}-${n}`,
             group: `Gateway ${gateway}`,
             ...(gateway === 'Three' && n === 2 ? { isCurrent: true } : {}),
@@ -777,7 +777,7 @@ describe('model picker rows from the hub catalog', () => {
     const typeIntoFilter = (text: string) => fireEvent.change(screen.getByTestId('model-picker-filter'), { target: { value: text } })
 
     it('gives a long list a filter: what is typed leaves the models and gateways that match, and "Show more models…" stays', () => {
-        renderComposer('claude', { model: 'hapi-three:m-2', availableModelOptions: manyOptions })
+        renderComposer('claude', { model: 'berry-three:m-2', availableModelOptions: manyOptions })
         openPicker('m-three-2')
 
         // Every gateway is headed once, as a name one can click.
@@ -806,7 +806,7 @@ describe('model picker rows from the hub catalog', () => {
 
     it('shows every gateway as a name that says how many models it holds, opens only the one the session is on, and opens and closes a gateway from its name', () => {
         const onModelChange = vi.fn()
-        renderComposer('claude', { model: 'hapi-three:m-2', availableModelOptions: manyOptions, onModelChange })
+        renderComposer('claude', { model: 'berry-three:m-2', availableModelOptions: manyOptions, onModelChange })
         openPicker('m-three-2')
 
         // Every gateway is on the sheet as a name; only the one the session is on has its models under it.
@@ -845,7 +845,7 @@ describe('model picker rows from the hub catalog', () => {
     it('opens the gateway whose row the session names when two gateways offer a model of the same name and the hub marks both', () => {
         // "m-one-2" and "m-four-2" are the same model on two gateways: the hub marks each row the session could be on.
         const options = manyOptions.map((option) => ({ ...option, isCurrent: option.label === 'm-one-2' || option.label === 'm-four-2' }))
-        renderComposer('claude', { model: 'hapi-four:m-2', availableModelOptions: options })
+        renderComposer('claude', { model: 'berry-four:m-2', availableModelOptions: options })
         openPicker('m-four-2')
 
         expect(heading('Gateway One')).toHaveAttribute('aria-expanded', 'false')
@@ -866,7 +866,7 @@ describe('model picker rows from the hub catalog', () => {
     })
 
     it('starts a long list over each time the sheet opens: nothing typed, only the gateway the session is on open', () => {
-        renderComposer('claude', { model: 'hapi-three:m-2', availableModelOptions: manyOptions })
+        renderComposer('claude', { model: 'berry-three:m-2', availableModelOptions: manyOptions })
         openPicker('m-three-2')
         typeIntoFilter('four')
         fireEvent.click(heading('Gateway Four'))

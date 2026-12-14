@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { parse as parseYaml } from 'yaml'
-import type { ModelLaunchPlan, SessionLaunchPlan } from '@hapi/protocol/modelCatalog'
+import type { ModelLaunchPlan, SessionLaunchPlan } from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { withCatalogDshOverlayEnv } from './dshEnv'
 import {
-    HAPI_HUB_ENTRY_ENV,
-    HAPI_MODEL_LAUNCH_ENV,
-    HAPI_MODEL_LAUNCH_VIA_STDIN_ENV,
+    BERRY_HUB_ENTRY_ENV,
+    BERRY_MODEL_LAUNCH_ENV,
+    BERRY_MODEL_LAUNCH_VIA_STDIN_ENV,
     CATALOG_FIXED_ROUTE_KEY_ENV,
     SESSION_LAUNCH_MAX_BYTES,
     applyCatalogRouteKeysToEnv,
@@ -51,7 +51,7 @@ describe('sessionLaunch', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-launch-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-session-launch-'))
         dirs.push(dir)
         return dir
     }
@@ -79,10 +79,10 @@ describe('sessionLaunch', () => {
         },
         dsh: {
             routes: [{
-                route: 'hapi-bbbbbbbb',
+                route: 'berry-bbbbbbbb',
                 displayName: 'Other Gateway',
                 baseUrl: 'https://other.example.com',
-                apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                 apiKey: 'sk-dsh-secret-never-on-disk',
                 models: [{ id: 'm1', name: 'Model 1', contextWindow: 1000000 }],
             }],
@@ -105,10 +105,10 @@ describe('sessionLaunch', () => {
     const runnerInput = (chunks: string[]): Readable => Readable.from(chunks)
     const planText = (plan: unknown): string => JSON.stringify(plan)
     /** The runner's mark: the plan is on standard input. */
-    const marked = (): Record<string, string> => ({ [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' })
+    const marked = (): Record<string, string> => ({ [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' })
     /** A wrapper the runner marked reading its standard input; the environment holds only what is said. */
     const fromRunner = (plan: unknown, env: NodeJS.ProcessEnv = {}, chunks?: string[]) => {
-        env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV] = '1'
+        env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV] = '1'
         return readSessionLaunch({ input: runnerInput(chunks ?? [planText(plan)]), env })
     }
     /** A wrapper an old runner started: no mark, nothing on its standard input. */
@@ -120,11 +120,11 @@ describe('sessionLaunch', () => {
         // The pipe delivers the plan in pieces that cut through a token: only the end of it means it is whole.
         const plan = await fromRunner(samplePlan, env, [text.slice(0, 20), text.slice(20, 29), text.slice(29, 400), text.slice(400)])
         expect(plan).toEqual(samplePlan)
-        expect(HAPI_MODEL_LAUNCH_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in env).toBe(false)
         expect(env.OTHER).toBe('keep')
         expect(log.warn).not.toHaveBeenCalled()
         // The mark has done its job: a child of this wrapper must not take it for its own and read a standard input nobody ends.
-        expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
     })
 
     it('tells the runner, on its standard error, that the plan is read and how many bytes came: the one who can know whether it arrived is this process', async () => {
@@ -161,8 +161,8 @@ describe('sessionLaunch', () => {
         vi.resetModules()
         const fresh = await import('./sessionLaunch')
         stderrWrites.length = 0
-        await fresh.readSessionLaunch({ input: runnerInput([planText(samplePlan)]), env: { [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' } })
-        await fresh.readSessionLaunch({ input: runnerInput([planText(samplePlan)]), env: { [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' } })
+        await fresh.readSessionLaunch({ input: runnerInput([planText(samplePlan)]), env: { [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' } })
+        await fresh.readSessionLaunch({ input: runnerInput([planText(samplePlan)]), env: { [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' } })
         expect(stderrWrites).toHaveLength(2)
         expect(process.stderr.listenerCount('error')).toBe(before + 1)
         // What the stream would have raised after the runner went: swallowed, and swallowed again.
@@ -175,36 +175,36 @@ describe('sessionLaunch', () => {
         await fromRunner(samplePlan, withPlan)
         const nothingCame: NodeJS.ProcessEnv = { OTHER: 'keep' }
         await fromRunner(undefined, nothingCame, [])
-        const overKeyboard: NodeJS.ProcessEnv = { [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: '1', OTHER: 'keep' }
+        const overKeyboard: NodeJS.ProcessEnv = { [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: '1', OTHER: 'keep' }
         await readSessionLaunch({ input: Object.assign(new PassThrough(), { isTTY: true }), env: overKeyboard })
         for (const env of [withPlan, nothingCame, overKeyboard]) {
-            expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
             expect(env.OTHER).toBe('keep')
         }
     })
 
     it('finds the plan in the environment only during the upgrade window (a runner of the previous build started the wrapper), and deletes it from there', async () => {
         const env: NodeJS.ProcessEnv = {
-            [HAPI_MODEL_LAUNCH_ENV]: planText(samplePlan),
+            [BERRY_MODEL_LAUNCH_ENV]: planText(samplePlan),
             OTHER: 'keep',
         }
         expect(await fromOldRunner(env)).toEqual(samplePlan)
-        expect(HAPI_MODEL_LAUNCH_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in env).toBe(false)
         expect(env.OTHER).toBe('keep')
         expect(log.warn).not.toHaveBeenCalled()
     })
 
     it('once the pipe brought a plan, the environment is not looked at', async () => {
-        const env: NodeJS.ProcessEnv = { [HAPI_MODEL_LAUNCH_ENV]: planText({ ...samplePlan, catalogRevision: 99 }) }
+        const env: NodeJS.ProcessEnv = { [BERRY_MODEL_LAUNCH_ENV]: planText({ ...samplePlan, catalogRevision: 99 }) }
         expect(await fromRunner(samplePlan, env)).toEqual(samplePlan)
-        expect(HAPI_MODEL_LAUNCH_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in env).toBe(false)
         expect(log.warn).not.toHaveBeenCalled()
     })
 
     it('the mark is taken only as the runner writes it; anything else is no mark', async () => {
         for (const value of ['true', '0', '', ' 1']) {
             const neverEnding = new PassThrough()
-            const env: NodeJS.ProcessEnv = { [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: value }
+            const env: NodeJS.ProcessEnv = { [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: value }
             const outcome = await Promise.race([
                 readSessionLaunch({ input: neverEnding, env }).then(() => 'returned', () => 'threw'),
                 new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 500)),
@@ -222,7 +222,7 @@ describe('sessionLaunch', () => {
         expect(await fromRunner(undefined, env, [])).toBeNull()
         expect(log.warn).toHaveBeenCalledOnce()
         expect(String(log.warn.mock.calls[0]![0])).toMatch(/^\[model-launch\] Starting without the hub's launch plan: the runner said it would be on standard input, but nothing came$/)
-        expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in env).toBe(false)
     })
 
     it('without the runner\'s mark, standard input is not read: a pipe that never ends does not hold the wrapper up', async () => {
@@ -288,7 +288,7 @@ describe('sessionLaunch', () => {
         const configDir = machineWithClaudeKey('sk-read-on-this-machine', 'https://gw.example.com/')
         const env: NodeJS.ProcessEnv = {
             CLAUDE_CONFIG_DIR: configDir,
-            [HAPI_HUB_ENTRY_ENV]: 'https://hub.example.com',
+            [BERRY_HUB_ENTRY_ENV]: 'https://hub.example.com',
         }
 
         const plan = await fromRunner({
@@ -314,14 +314,14 @@ describe('sessionLaunch', () => {
                 },
             },
         })
-        expect(HAPI_MODEL_LAUNCH_ENV in env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in env).toBe(false)
         // The entry is not a secret: children may read it.
-        expect(env[HAPI_HUB_ENTRY_ENV]).toBe('https://hub.example.com')
+        expect(env[BERRY_HUB_ENTRY_ENV]).toBe('https://hub.example.com')
         expect(log.warn).not.toHaveBeenCalled()
     })
 
-    it('resolves the hub\'s plan for a gateway whose key is elsewhere: the hub\'s entry from HAPI_HUB_ENTRY, the session token as the key, framed', async () => {
-        const env: NodeJS.ProcessEnv = { [HAPI_HUB_ENTRY_ENV]: 'https://hub.example.com/' }
+    it('resolves the hub\'s plan for a gateway whose key is elsewhere: the hub\'s entry from BERRY_HUB_ENTRY, the session token as the key, framed', async () => {
+        const env: NodeJS.ProcessEnv = { [BERRY_HUB_ENTRY_ENV]: 'https://hub.example.com/' }
 
         const plan = await fromRunner({
             catalogRevision: 5,
@@ -350,7 +350,7 @@ describe('sessionLaunch', () => {
         expect(log.warn).not.toHaveBeenCalled()
     })
 
-    it('without HAPI_HUB_ENTRY the entry is the hub the CLI is configured with', async () => {
+    it('without BERRY_HUB_ENTRY the entry is the hub the CLI is configured with', async () => {
         const plan = await fromRunner({
             catalogRevision: 5,
             claude: { sourceId: 'src_aaaaaaaa', baseUrl: 'https://gw.example.com', env: { ANTHROPIC_MODEL: 'm' }, keyHere: false },
@@ -361,17 +361,17 @@ describe('sessionLaunch', () => {
     })
 
     it('resolves the hub\'s dsh routes: the hub\'s entry for dsh, the session token as each key, framed; the own route as it was', async () => {
-        const env: NodeJS.ProcessEnv = { [HAPI_HUB_ENTRY_ENV]: 'https://hub.example.com' }
+        const env: NodeJS.ProcessEnv = { [BERRY_HUB_ENTRY_ENV]: 'https://hub.example.com' }
         const plan = await fromRunner({
             catalogRevision: 7,
             dsh: {
                 own: { config: { baseURL: 'https://home.example.com', maxTokens: 256000 }, models: [{ id: 'own-1' }] },
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Other Gateway',
                     sourceId: 'src_bbbbbbbb',
                     baseUrl: 'https://other.example.com/v1',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     api: 'openai-responses',
                     models: [{ id: 'm1' }],
                     keyHere: false,
@@ -384,10 +384,10 @@ describe('sessionLaunch', () => {
             dsh: {
                 own: { config: { baseURL: 'https://home.example.com', maxTokens: 256000 }, models: [{ id: 'own-1' }] },
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Other Gateway',
                     baseUrl: 'https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     apiKey: TOKEN,
                     api: 'openai-responses',
                     models: [{ id: 'm1' }],
@@ -399,11 +399,14 @@ describe('sessionLaunch', () => {
         // What is written for dsh names the entry and the variable, never the token.
         const yaml = buildCatalogDshOverlayYaml(plan!.dsh!.routes, plan!.dsh!.own)
         expect(yaml).toContain('baseURL: https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb')
-        expect(yaml).toContain('apiKeyEnv: HAPI_DSH_KEY_bbbbbbbb')
+        expect(yaml).toContain('apiKeyEnv: BERRY_DSH_KEY_bbbbbbbb')
         expect(yaml).not.toContain(TOKEN)
         const childEnv: NodeJS.ProcessEnv = {}
         applyCatalogRouteKeysToEnv(plan!.dsh!.routes, childEnv)
-        expect(childEnv).toEqual({ HAPI_DSH_KEY_bbbbbbbb: TOKEN })
+        expect(childEnv).toEqual({
+            BERRY_DSH_KEY_bbbbbbbb: TOKEN,
+            HAPI_DSH_KEY_bbbbbbbb: TOKEN,
+        })
     })
 
     it('a plan this machine cannot start as asked means no plan: a warning says why, naming no key or token', async () => {
@@ -427,7 +430,7 @@ describe('sessionLaunch', () => {
             // A dsh route to a gateway this machine holds the key for.
             ['an own dsh gateway as a catalog route', 'sk-read-on-this-machine', {
                 catalogRevision: 7,
-                dsh: { routes: [{ route: 'hapi-bbbbbbbb', displayName: 'Other Gateway', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] },
+                dsh: { routes: [{ route: 'berry-bbbbbbbb', displayName: 'Other Gateway', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] },
                 relay: { token: TOKEN, sources: ['src_bbbbbbbb'] },
             }, /"Other Gateway" is one of this machine's own dsh gateways/],
         ]
@@ -436,10 +439,10 @@ describe('sessionLaunch', () => {
             log.warn.mockClear()
             const env: NodeJS.ProcessEnv = {
                 CLAUDE_CONFIG_DIR: machineWithClaudeKey(machineKey),
-                [HAPI_HUB_ENTRY_ENV]: 'https://hub.example.com',
+                [BERRY_HUB_ENTRY_ENV]: 'https://hub.example.com',
             }
             expect(await fromRunner(hubPlan, env), what).toBeNull()
-            expect(HAPI_MODEL_LAUNCH_ENV in env, what).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_ENV in env, what).toBe(false)
             expect(log.warn, what).toHaveBeenCalledOnce()
             const warning = String(log.warn.mock.calls[0]![0])
             expect(warning, what).toMatch(/^\[model-launch\] Starting without the hub's launch plan: /)
@@ -479,11 +482,11 @@ describe('sessionLaunch', () => {
             id: 'llm-pi-ai',
             config: {
                 providers: {
-                    'hapi-bbbbbbbb': {
+                    'berry-bbbbbbbb': {
                         displayName: 'Other Gateway',
                         api: 'anthropic-messages',
                         baseURL: 'https://other.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         models: [{ id: 'm1', name: 'Model 1', contextWindow: 1000000, maxTokens: 131072 }],
                     },
                 },
@@ -505,7 +508,7 @@ describe('sessionLaunch', () => {
         expect(third).toEqual({ path: overlayPath, changed: true })
         const parsedThird = parseYaml(readFileSync(overlayPath, 'utf8')) as Array<{ id: string; config: { providers: Record<string, { models: Array<Record<string, unknown>> }> } }>
         // llm-pi-ai only accepts text/image under `input`; pdf is stripped so the block stays valid.
-        expect(parsedThird[0].config.providers['hapi-bbbbbbbb'].models[0]).toEqual({ id: 'm1', input: ['text', 'image'], maxTokens: 131072 })
+        expect(parsedThird[0].config.providers['berry-bbbbbbbb'].models[0]).toEqual({ id: 'm1', input: ['text', 'image'], maxTokens: 131072 })
     })
 
     it('applies route keys to env and wires withCatalogDshOverlayEnv (machine overlay first, then the catalog one)', async () => {
@@ -518,11 +521,12 @@ describe('sessionLaunch', () => {
 
         const env: NodeJS.ProcessEnv = {}
         applyCatalogRouteKeysToEnv(routes, env)
+        expect(env.BERRY_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
         expect(env.HAPI_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
 
         // Both overlays present: the machine's own first, the catalog's after it.
         const withBoth = withCatalogDshOverlayEnv(env, overlayPath, machineOverlayPath)
-        expect(JSON.parse(withBoth.HAPI_DSH_ACP_ARGS_JSON!)).toEqual([
+        expect(JSON.parse(withBoth.BERRY_DSH_ACP_ARGS_JSON!)).toEqual([
             '--profile', 'acp',
             '--patch', machineOverlayPath,
             '--patch', overlayPath,
@@ -530,13 +534,13 @@ describe('sessionLaunch', () => {
 
         // Catalog overlay only (no machine overlay given, or missing on disk).
         const catalogOnly = withCatalogDshOverlayEnv(env, overlayPath)
-        expect(JSON.parse(catalogOnly.HAPI_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
+        expect(JSON.parse(catalogOnly.BERRY_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
         const missingMachine = withCatalogDshOverlayEnv(env, overlayPath, join(dir, 'no-machine-overlay.yml'))
-        expect(JSON.parse(missingMachine.HAPI_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
+        expect(JSON.parse(missingMachine.BERRY_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
 
         // Machine overlay only: the catalog file is gone, the machine's own values are kept.
         const machineOnly = withCatalogDshOverlayEnv(env, join(dir, 'nope.yml'), machineOverlayPath)
-        expect(JSON.parse(machineOnly.HAPI_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', machineOverlayPath])
+        expect(JSON.parse(machineOnly.BERRY_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', machineOverlayPath])
 
         // Neither exists: the environment is returned untouched.
         const missingOverlay = withCatalogDshOverlayEnv(env, join(dir, 'nope.yml'))
@@ -546,10 +550,10 @@ describe('sessionLaunch', () => {
 
 describe('catalog DSH overlay: the machine\'s own route', () => {
     const route = {
-        route: 'hapi-bbbbbbbb',
+        route: 'berry-bbbbbbbb',
         displayName: 'Company',
         baseUrl: 'https://work.example.com',
-        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
         apiKey: 'sk-route-key-never-on-disk',
         models: [{ id: 'b-m1' }],
     }
@@ -575,7 +579,7 @@ describe('catalog DSH overlay: the machine\'s own route', () => {
             models: [{ id: 'old-only', name: 'Old', contextWindow: 1000000, maxTokens: 131072 }, { id: 'newly-ticked', maxTokens: 131072 }],
         })
         // The extra routes are unchanged by it.
-        expect(Object.keys((entries[1]?.config.providers as Record<string, unknown>) ?? {})).toEqual(['hapi-bbbbbbbb'])
+        expect(Object.keys((entries[1]?.config.providers as Record<string, unknown>) ?? {})).toEqual(['berry-bbbbbbbb'])
     })
 
     it('without an own route the file holds the extra routes only', () => {
@@ -584,7 +588,7 @@ describe('catalog DSH overlay: the machine\'s own route', () => {
     })
 
     it('a route table that carries a credential is refused before anything is written, and the refusal names the place, never the value', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-launch-refused-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-session-launch-refused-'))
         dirs.push(dir)
         const path = join(dir, 'catalog-dsh-overlay.yml')
         const secret = 'sk-written-into-the-plan'
@@ -596,7 +600,7 @@ describe('catalog DSH overlay: the machine\'s own route', () => {
     })
 
     it('writes it (no key on disk) and rewrites when the hub adds a model', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-launch-own-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-session-launch-own-'))
         dirs.push(dir)
         const path = join(dir, 'catalog-dsh-overlay.yml')
         const first = await writeCatalogDshOverlay([route], { overlayPath: path, own })
@@ -638,10 +642,10 @@ describe('catalog DSH overlay: every model row carries an output cap', () => {
 
     it('caps a route\'s rows too, whether the route defined them or they were read from a gateway\'s list', () => {
         const route = {
-            route: 'hapi-bbbbbbbb',
+            route: 'berry-bbbbbbbb',
             displayName: 'Company',
             baseUrl: 'https://work.example.com',
-            apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+            apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
             apiKey: TOKEN,
             models: [{ id: 'listed' }, { id: 'defined' }, { id: 'defined-capped' }],
             rawModels: {
@@ -650,7 +654,7 @@ describe('catalog DSH overlay: every model row carries an output cap', () => {
             },
         }
         const entries = parseYaml(buildCatalogDshOverlayYaml([route])) as Array<{ id: string; config: { providers: Record<string, { models: Array<Record<string, unknown>> }> } }>
-        const rows = entries[0]?.config.providers['hapi-bbbbbbbb']?.models
+        const rows = entries[0]?.config.providers['berry-bbbbbbbb']?.models
         expect(rows?.map((row) => [row.id, row.maxTokens])).toEqual([
             ['listed', 131072],
             ['defined', 131072],
@@ -686,7 +690,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
             maxTokens: 128000,
             thinking: 'enabled',
             baseURL: PROXY,
-            apiKeyEnv: 'HAPI_DSH_KEY_FIXED',
+            apiKeyEnv: 'BERRY_DSH_KEY_FIXED',
             models: [{ id: 'glm-5.4', name: 'GLM 5.4', contextWindow: 200000, maxTokens: 131072 }, { id: 'claude-x', maxTokens: 131072 }],
         })
         // The token and the hub's address are in the proxy's memory only.
@@ -701,18 +705,18 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
         // The machine's own route speaks the Anthropic protocol: the name is defined under it, at the address that protocol asks for.
         const anthropic = providersOf(buildCatalogDshOverlayYaml([], undefined,
             { original: { ...original, api: 'anthropic-messages' }, baseURL: 'https://gw.example.com/v1', models: [] },
-            undefined, [{ provider: 'hapi-0ldname1', modelId: 'glm-5.4' }]))!
-        expect(anthropic['hapi-0ldname1']).toEqual({
+            undefined, [{ provider: 'berry-0ldname1', modelId: 'glm-5.4' }]))!
+        expect(anthropic['berry-0ldname1']).toEqual({
             api: 'anthropic-messages',
             baseURL: 'https://gw.example.com',
-            apiKeyEnv: 'HAPI_DSH_KEY_FIXED',
+            apiKeyEnv: 'BERRY_DSH_KEY_FIXED',
             models: [{ id: 'glm-5.4', maxTokens: 131072 }],
         })
         // An own route that speaks another protocol: that one, and its address as written.
         const openai = providersOf(buildCatalogDshOverlayYaml([], undefined,
             { original: { ...original, api: 'openai-completions' }, baseURL: 'https://gw.example.com/v1', models: [] },
-            undefined, [{ provider: 'hapi-0ldname2', modelId: 'glm-5.4' }]))!
-        expect(openai['hapi-0ldname2']).toMatchObject({ api: 'openai-completions', baseURL: 'https://gw.example.com/v1' })
+            undefined, [{ provider: 'berry-0ldname2', modelId: 'glm-5.4' }]))!
+        expect(openai['berry-0ldname2']).toMatchObject({ api: 'openai-completions', baseURL: 'https://gw.example.com/v1' })
     })
 
     it('still writes the `llm-pi-ai` row for a machine whose dsh the hub fills, and none at all for one with a fixed route', () => {
@@ -721,7 +725,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
         expect(ids(buildCatalogDshOverlayYaml([]))).toEqual(['llm-pi-ai'])
         // A machine whose own fixed route is repeated: its `llm-pi-ai` row is empty to begin with, so none is written.
         expect(ids(buildCatalogDshOverlayYaml([], { config: {}, models: [] }))).toEqual(['llm-deepseek'])
-        expect(ids(buildCatalogDshOverlayYaml([{ route: 'hapi-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }]))).toEqual(['llm-pi-ai'])
+        expect(ids(buildCatalogDshOverlayYaml([{ route: 'berry-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }]))).toEqual(['llm-pi-ai'])
         // With nowhere to point it at, the fixed route is left out — and the machine's own row is still not written.
         expect(ids(buildCatalogDshOverlayYaml([], undefined, { original, models: [] }))).toEqual([])
     })
@@ -738,11 +742,11 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
                 { model: { id: 'gpt-6.2-astra', name: 'GPT 6.2 Astra' } },
             ],
         }]
-        const catalogRoute = { route: 'hapi-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }
+        const catalogRoute = { route: 'berry-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }
         const providersOf = (yaml: string) => (parseYaml(yaml) as Array<{ id: string; config: { providers?: Record<string, Record<string, unknown>> } }>).find((entry) => entry.id === 'llm-pi-ai')?.config.providers
         // Beside a route of the catalog: the machine's own first, as it defines it (everything it said kept), then the catalog's.
         const beside = providersOf(buildCatalogDshOverlayYaml([catalogRoute], undefined, undefined, ownRoutes))!
-        expect(Object.keys(beside)).toEqual(['gateway', 'hapi-bbbbbbbb'])
+        expect(Object.keys(beside)).toEqual(['gateway', 'berry-bbbbbbbb'])
         expect(beside.gateway).toEqual({
             displayName: 'Gateway A', apiKeyEnv: 'GW_A_DSH_KEY', api: 'openai-responses', baseURL: 'https://gw-a.example.com/v1', reasoning: 'high',
             models: [
@@ -765,7 +769,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
     })
 
     it('writes the pointed route without the token; a machine route that carries a credential is refused before anything is written', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-launch-fixed-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-session-launch-fixed-'))
         dirs.push(dir)
         const path = join(dir, 'catalog-dsh-overlay.yml')
         await expect(writeCatalogDshOverlay([], { overlayPath: path, fixed: { ...fixed, original: { ...original, apiKey: 'sk-written-into-it' } }, fixedRouteBaseUrl: PROXY })).rejects.toThrow(/^A dsh route of the launch plan carries a credential \(fixedRoute\.apiKey\); the plan is not used$/)
@@ -790,7 +794,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
     })
 
     it('records the machine\'s own fixed route and the way back before anything is pointed: for the machine\'s owner only, and only when it changes', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-session-launch-record-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-session-launch-record-'))
         dirs.push(dir)
         const path = join(dir, 'agent-model-config', 'fixed-route-record.json')
         expect(fixedRouteRecordPath(join(dir, 'agent-model-config'))).toBe(path)
@@ -807,7 +811,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
             pointedAt: { apiKeyEnv: CATALOG_FIXED_ROUTE_KEY_ENV, models: under },
             rollback: [expect.any(String), expect.any(String), expect.any(String)],
         })
-        // What it says about the way back: nothing of the machine's own was changed, a dsh outside hapi runs on the machine's own route, and how to look.
+        // What it says about the way back: nothing of the machine's own was changed, a dsh outside berry-bot runs on the machine's own route, and how to look.
         const rollback = record.rollback as string[]
         expect(rollback[0]).toMatch(/does not write the machine's own dsh files/)
         expect(rollback[1]).toMatch(/switched off/)
@@ -827,8 +831,12 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
 
     it('the pointed route reads its key from its own variable, which holds the session proxy\'s token', () => {
         const env: NodeJS.ProcessEnv = {}
-        applyFixedRouteKeyToEnv('hapi-proxy-0123456789abcdef', env)
-        expect(env).toEqual({ HAPI_DSH_KEY_FIXED: 'hapi-proxy-0123456789abcdef' })
-        expect(CATALOG_FIXED_ROUTE_KEY_ENV).toBe('HAPI_DSH_KEY_FIXED')
+        applyFixedRouteKeyToEnv('berry-proxy-0123456789abcdef', env)
+        // The name this build writes, plus the one an overlay of an earlier build still names.
+        expect(env).toEqual({
+            BERRY_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
+            HAPI_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
+        })
+        expect(CATALOG_FIXED_ROUTE_KEY_ENV).toBe('BERRY_DSH_KEY_FIXED')
     })
 })

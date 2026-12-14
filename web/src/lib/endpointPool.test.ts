@@ -30,6 +30,7 @@ describe('endpointPool', () => {
     afterEach(() => {
         resetEndpointPoolsForTests()
         localStorage.clear()
+        vi.unstubAllGlobals()
         vi.useRealTimers()
         vi.restoreAllMocks()
     })
@@ -52,7 +53,14 @@ describe('endpointPool', () => {
         expect(resolveActiveTransportOrigin('https://hub.example.com')).toBe('https://hub.example.com')
     })
 
-    it('reads fallback origins from localStorage hapi_fallback_origins', () => {
+    it('prefers Berry origins but supports existing hub injection', () => {
+        vi.stubGlobal('__HAPI_FALLBACK_ORIGINS__', ['https://old.example'])
+        expect(readConfiguredFallbackOrigins()).toEqual(['https://old.example'])
+        vi.stubGlobal('__BERRY_FALLBACK_ORIGINS__', ['https://new.example'])
+        expect(readConfiguredFallbackOrigins()).toEqual(['https://new.example'])
+    })
+
+    it('reads fallback origins from localStorage berry_fallback_origins', () => {
         writeConfiguredFallbackOrigins(['https://backup1.example:8443', 'https://backup2.example'])
         expect(localStorage.getItem(FALLBACK_ORIGINS_STORAGE_KEY)).toBe(
             JSON.stringify(['https://backup1.example:8443', 'https://backup2.example'])

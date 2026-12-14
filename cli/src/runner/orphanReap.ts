@@ -1,13 +1,14 @@
+import { isWorkbenchBinary } from '@/runtime/compatibility'
 /**
  * Argv-based discovery of runner-spawned driver CLI processes that are no
  * longer present in the runner's in-memory / resume-process maps.
  *
  * Detached children (PPID=1 after KillMode=process runner bounce) can survive
  * with no tracking entry. `stopSession` must still be able to reap them when
- * the hub archives by HAPI session id — matching `--started-by runner` plus
- * an explicit `--existing-session-id` / `--hapi-session-id` flag.
+ * the hub archives by Berry Bot session id — matching `--started-by runner` plus
+ * an explicit `--existing-session-id` / `--berry-session-id` flag.
  *
- * Also matches HAPI MCP stdio bridge helpers (`mcp --url … --hapi-session-id`)
+ * Also matches Berry Bot MCP stdio bridge helpers (`mcp --url … --berry-session-id`)
  * which the agent spawns without `--started-by runner` (#2003).
  *
  * Windows: do not use ps-list. Its fastlist vendor binary is often missing from
@@ -39,9 +40,9 @@ export type OrphanTarget = {
     needsPublicationDrain?: false
 }
 
-/** True when cmd looks like a HAPI driver CLI (binary or bun/node src/index.ts). */
-export function isHapiDriverCliCommand(cmd: string, name = ''): boolean {
-    const isHappyBinary = name === 'hapi' || name === 'hapi.exe' || /\bhapi(\.exe)?\b/.test(cmd)
+/** True when cmd looks like a Berry Bot driver CLI (binary or bun/node src/index.ts). */
+export function isBerryDriverCliCommand(cmd: string, name = ''): boolean {
+    const isHappyBinary = isWorkbenchBinary(cmd, name)
     const isDevMode = cmd.includes('src/index.ts')
     return (
         isHappyBinary
@@ -52,39 +53,39 @@ export function isHapiDriverCliCommand(cmd: string, name = ''): boolean {
     )
 }
 
-function commandHasHapiSessionIdFlag(cmd: string, sessionId: string): boolean {
+function commandHasBerrySessionIdFlag(cmd: string, sessionId: string): boolean {
     if (!sessionId) return false
     const escaped = sessionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    // Require an explicit HAPI id flag. Do not match bare `--resume <native-id>`
-    // — that is the agent session, not the HAPI row id.
+    // Require an explicit Berry Bot id flag. Do not match bare `--resume <native-id>`
+    // — that is the agent session, not the Berry Bot row id.
     return new RegExp(
-        `(?:^|\\s)(?:--existing-session-id|--hapi-session-id)(?:\\s+|=)${escaped}(?:\\s|$)`
+        `(?:^|\\s)(?:--existing-session-id|--berry-session-id|--hapi-session-id)(?:\\s+|=)${escaped}(?:\\s|$)`
     ).test(cmd)
 }
 
 /**
  * Token-aware match: session id must appear as its own argv token (or after
- * `--existing-session-id=` / `--hapi-session-id=`), and the process must claim
+ * `--existing-session-id=` / `--berry-session-id=`), and the process must claim
  * `--started-by runner` (or `--started-by=runner`).
  */
 export function commandMatchesRunnerSpawnedSession(cmd: string, sessionId: string): boolean {
     if (!sessionId || !cmd.includes('--started-by')) return false
     if (!/(?:^|\s)--started-by(?:\s+|=)runner(?:\s|$)/.test(cmd)) return false
-    return commandHasHapiSessionIdFlag(cmd, sessionId)
+    return commandHasBerrySessionIdFlag(cmd, sessionId)
 }
 
 /**
- * HAPI MCP stdio bridge helpers (`hapi … mcp --url …`) are spawned by the agent,
+ * Berry Bot MCP stdio bridge helpers (`berry-bot … mcp --url …`) are spawned by the agent,
  * not the runner — they never carry `--started-by runner`. After #1911 roots are
  * reaped, these helpers often survive (OOM of the root only, KillMode=process
- * races) and keep holding RAM. Match them by stamped `--hapi-session-id` (#2003).
+ * races) and keep holding RAM. Match them by stamped `--berry-session-id` (#2003).
  */
-export function commandMatchesHapiMcpBridgeForSession(cmd: string, sessionId: string): boolean {
+export function commandMatchesBerryMcpBridgeForSession(cmd: string, sessionId: string): boolean {
     if (!sessionId) return false
     // Subcommand token `mcp` near a `--url` flag (bridge signature).
     if (!/(?:^|\s)mcp(?:\s|$)/.test(cmd)) return false
     if (!/(?:^|\s)--url(?:\s+|=)/.test(cmd)) return false
-    return commandHasHapiSessionIdFlag(cmd, sessionId)
+    return commandHasBerrySessionIdFlag(cmd, sessionId)
 }
 
 export function selectOrphanTargetsForSession(
@@ -101,17 +102,17 @@ export function selectOrphanTargetsForSession(
         if (pid === self) continue
         const cmd = proc.cmd || ''
         const name = proc.name || ''
-        if (!isHapiDriverCliCommand(cmd, name)) continue
+        if (!isBerryDriverCliCommand(cmd, name)) continue
         if (
             !commandMatchesRunnerSpawnedSession(cmd, sessionId)
-            && !commandMatchesHapiMcpBridgeForSession(cmd, sessionId)
+            && !commandMatchesBerryMcpBridgeForSession(cmd, sessionId)
         ) {
             continue
         }
         targets.push({
             pid,
             startMarker: proc.startMarker === undefined ? null : proc.startMarker,
-            ...(!commandMatchesRunnerSpawnedSession(cmd, sessionId) && commandMatchesHapiMcpBridgeForSession(cmd, sessionId)
+            ...(!commandMatchesRunnerSpawnedSession(cmd, sessionId) && commandMatchesBerryMcpBridgeForSession(cmd, sessionId)
                 ? { needsPublicationDrain: false as const } : {}),
         })
     }

@@ -5,10 +5,10 @@ import {
     findInlineSecret,
     type ModelLaunchPlan,
     type SessionLaunchPlan,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { normalizeGatewayUrl } from '@/modelRelay/machineKeys'
 import { claudeKeyOnThisMachine } from './collect'
-import { HAPI_HUB_ENTRY_ENV } from './sessionLaunch'
+import { BERRY_HUB_ENTRY_ENV } from './sessionLaunch'
 import { getActiveHubBaseUrl } from '@/api/hubEntryManager'
 
 /**
@@ -136,7 +136,7 @@ export async function resolveModelLaunch(
  */
 export function resolveLaunchForThisWrapper(raw: unknown, env: NodeJS.ProcessEnv = process.env): Promise<SessionLaunchPlan> {
     return resolveModelLaunch(raw, {
-        hubEntry: env[HAPI_HUB_ENTRY_ENV] || getActiveHubBaseUrl(),
+        hubEntry: env[BERRY_HUB_ENTRY_ENV] || getActiveHubBaseUrl(),
         claudeKey: () => claudeKeyOnThisMachine({ env }),
     })
 }
@@ -149,27 +149,27 @@ export function isLaunchPlan(raw: unknown): raw is ModelLaunchPlan | SessionLaun
 /**
  * The hub's entries a session may use, in the order the session's proxy tries
  * them: the one its plan's addresses are built on first, then the runner's
- * fallbacks (`HAPI_API_FALLBACK_URLS`). No secret: the runner puts it in the
+ * fallbacks (`BERRY_API_FALLBACK_URLS`). No secret: the runner puts it in the
  * wrapper's environment, the wrapper reads it once when it starts and gives
  * it to its proxy, which goes on to the next entry when one cannot be
- * connected to. (The hub's entry itself, `HAPI_HUB_ENTRY`, stays in the
+ * connected to. (The hub's entry itself, `BERRY_HUB_ENTRY`, stays in the
  * environment: every plan a model switch brings is resolved against it.)
  */
-export const HAPI_HUB_ENTRIES_ENV = 'HAPI_HUB_ENTRIES'
+export const BERRY_HUB_ENTRIES_ENV = 'BERRY_HUB_ENTRIES'
 
 /** How many entries are taken from the variable: a machine names a handful. */
 export const HUB_ENTRIES_MAX = 16
 
 /**
- * The table the runner handed over in `HAPI_HUB_ENTRIES_ENV`: hub addresses,
+ * The table the runner handed over in `BERRY_HUB_ENTRIES_ENV`: hub addresses,
  * trimmed, without trailing slashes or repeats. `undefined` when it named
  * none — nothing set, not a list of web addresses, or more than is taken —
  * and the session then has the one entry its plan was built on.
  */
 export function hubEntriesFromEnv(env: NodeJS.ProcessEnv = process.env): string[] | undefined {
-    const raw = env[HAPI_HUB_ENTRIES_ENV]
+    const raw = env[BERRY_HUB_ENTRIES_ENV]
     // Read once; not left behind for the wrapper's children.
-    delete env[HAPI_HUB_ENTRIES_ENV]
+    delete env[BERRY_HUB_ENTRIES_ENV]
     if (typeof raw !== 'string' || raw.trim().length === 0) return undefined
     let parsed: unknown
     try {

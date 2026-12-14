@@ -1,5 +1,5 @@
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
-import { cursorCliSkuBaseId, cursorModelBaseId, cursorModelBaseMatches, isCursorAutoModelId, matchCliSkuToAcpWireId, parseCursorSkuParamHints, parseCursorWireParams, resolveCursorLegacyModelBase } from '@hapi/protocol';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
+import { cursorCliSkuBaseId, cursorModelBaseId, cursorModelBaseMatches, isCursorAutoModelId, matchCliSkuToAcpWireId, parseCursorSkuParamHints, parseCursorWireParams, resolveCursorLegacyModelBase } from '@berry/protocol';
 import type { AcpSdkBackend } from '@/agent/backends/acp';
 import { logger } from '@/ui/logger';
 
@@ -27,7 +27,7 @@ export function resolveCursorModeAfterPlanApproval(
     return mode;
 }
 
-/** True when HAPI permission mode should spawn/toggle Cursor Auto-review. */
+/** True when Berry Bot permission mode should spawn/toggle Cursor Auto-review. */
 export function isCursorAutoReviewMode(mode: PermissionModeOf<typeof Flavors.cursor> | undefined): boolean {
     return mode === 'autoReview';
 }

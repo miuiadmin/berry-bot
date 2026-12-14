@@ -8,6 +8,7 @@ import { MessageMetadata, buildMessageMetadataLabels, type MessageMetadataProps 
 import { MessageTimestamp } from './MessageTimestamp'
 import { cn } from '@/lib/utils'
 import { ShareTurnButton } from './ShareTurnButton'
+import { ThinkingIndicator } from '@/components/AssistantChat/ThinkingIndicator'
 import { MessageActionButton } from './MessageActionButton'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import type { SessionMetadataSummary } from '@/types/api'
@@ -58,6 +59,14 @@ export function selectThreadIsRunning(state: MessageActionsAuiState): boolean {
     return state.thread?.isRunning ?? false
 }
 
+type MessageActionsThreadState = MessageActionsAuiState & { thread?: { messages?: readonly { id: string }[] } | null }
+
+/** Id of the newest message, as a primitive so the selector stays Object.is-stable. */
+export function selectLastMessageId(state: MessageActionsThreadState): string | null {
+    const messages = state.thread?.messages
+    return messages && messages.length > 0 ? messages[messages.length - 1]!.id : null
+}
+
 export function MessageActions({
     align,
     copyText,
@@ -74,6 +83,10 @@ export function MessageActions({
     const { copied, copy } = useCopyToClipboard()
     const { t } = useTranslation()
     const threadIsRunning = useAuiState((state) => selectThreadIsRunning(state))
+    const currentMessageId = useAuiState((state) => state.message.id)
+    const lastMessageId = useAuiState((state) => selectLastMessageId(state as MessageActionsThreadState))
+    // The agent's own light: it belongs to the reply it is writing, so only that row carries it.
+    const showsThinking = threadIsRunning && lastMessageId !== null && lastMessageId === currentMessageId
     const canCopy = Boolean(copyText)
     const hasMetadata = metadata ? buildMessageMetadataLabels(metadata).length > 0 : false
     const actionsLocked = historyActionPending
@@ -135,6 +148,7 @@ onClick={() => { void onFork() }}
                 {align === 'end' ? shareButton : null}
                 {align === 'end' ? historyButtons : null}
                 {align === 'end' ? copyButton : null}
+                {align === 'start' && showsThinking ? <ThinkingIndicator className="mr-1" /> : null}
                 {align === 'start' ? copyButton : null}
                 {align === 'start' ? historyButtons : null}
                 {align === 'start' ? shareButton : null}

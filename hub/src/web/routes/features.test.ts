@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { DEFAULT_PR_CHIP_DISPLAY } from '@hapi/protocol'
+import { DEFAULT_PR_CHIP_DISPLAY } from '@berry/protocol'
 import { Hono } from 'hono'
 import type { WebAppEnv } from '../middleware/auth'
 import { createFeaturesRoutes, type FeaturesRouteDeps } from './features'
@@ -21,6 +21,29 @@ function createApp(
 }
 
 describe('features routes', () => {
+    it('negotiates the same display-only catalog on GET and PATCH, gated by exact opt-in', async () => {
+        const previous = process.env.BERRY_TOOL_SEMANTICS
+        const app = createApp({
+            getGithubPrAwareness: () => ({ enabled: false, source: 'default' }),
+            setGithubPrAwareness: async () => {}
+        })
+        try {
+            process.env.BERRY_TOOL_SEMANTICS = 'true'
+            expect(await (await app.request('/api/features')).json()).not.toHaveProperty('toolSemantics')
+            process.env.BERRY_TOOL_SEMANTICS = '1'
+            const get = await (await app.request('/api/features')).json() as { toolSemantics: unknown }
+            const patch = await app.request('/api/features', { method: 'PATCH', body: '{"githubPrAwareness":true}' })
+            expect(await patch.json()).toHaveProperty('toolSemantics', get.toolSemantics)
+            expect(get.toolSemantics).toMatchObject({ version: 1, tools: expect.arrayContaining([
+                expect.objectContaining({ canonicalName: 'Bash', category: 'shell' })
+            ]) })
+            expect(JSON.stringify(get.toolSemantics)).not.toMatch(/"(input|args|result|output|callId)"/)
+        } finally {
+            if (previous === undefined) delete process.env.BERRY_TOOL_SEMANTICS
+            else process.env.BERRY_TOOL_SEMANTICS = previous
+        }
+    })
+
     it('returns githubPrAwareness default off plus generic prChipDisplay', async () => {
         const app = createApp({
             getGithubPrAwareness: () => ({ enabled: false, source: 'default' }),

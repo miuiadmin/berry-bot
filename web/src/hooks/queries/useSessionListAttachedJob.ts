@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { hashKey, useQueryClient } from '@tanstack/react-query'
-import type { AttachedJob, AttachedJobPrimaryState } from '@hapi/protocol'
+import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
 import type { SessionsResponse } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 

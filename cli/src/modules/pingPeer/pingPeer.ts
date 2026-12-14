@@ -3,7 +3,7 @@
  * plus read-only inspectPeer (GET session + messages, never resume)
  * and setPeerPermissionMode (POST /api/sessions/:id/permission-mode).
  *
- * Shared by `hapi ping-peer` / `hapi inspect-peer` / `hapi set-mode` and MCP
+ * Shared by `berry-bot ping-peer` / `berry-bot inspect-peer` / `berry-bot set-mode` and MCP
  * `ping_peer` / `inspect_peer`. Uses the same hub JWT flow as the web app
  * (`POST /api/auth` with CLI_API_TOKEN), scoped to the token's namespace.
  * Callers must not invent parallel auth or arbitrary hosts.
@@ -18,8 +18,8 @@ import {
     isSteeringSupportedForSession,
     hasActiveSteeringTurn,
     type MessageDeliveryMode,
-} from '@hapi/protocol'
-import { normalizeSessionIdPrefix } from '@hapi/protocol/sessionCitation'
+} from '@berry/protocol'
+import { normalizeSessionIdPrefix } from '@berry/protocol/sessionCitation'
 import { isPeerToolsDisabled } from '@/modules/common/peerTools'
 import { getAuthToken } from '@/api/auth'
 import { getActiveHubBaseUrl } from '@/api/hubEntryManager'
@@ -50,8 +50,8 @@ export class PingPeerError extends Error {
 
 /**
  * Defense-in-depth gate for the peer-tools switch (hub toggle or
- * HAPI_DISABLE_PEER_TOOLS): the MCP server and CLI surface refuse earlier,
- * but any other caller (stale --tools bridge, shell `hapi ping-peer` from a
+ * BERRY_DISABLE_PEER_TOOLS): the MCP server and CLI surface refuse earlier,
+ * but any other caller (stale --tools bridge, shell `berry-bot ping-peer` from a
  * wrapped agent) lands here and fails loudly.
  *
  * MCP handlers pass their session's create-time snapshot so a later session
@@ -64,7 +64,7 @@ function assertPeerToolsEnabled(sessionPreference?: boolean): void {
     if (sessionPreference ?? isPeerToolsDisabled()) {
         throw new PingPeerError(
             'disabled',
-            'peer session tools are disabled (disabled by your hub administrator, or HAPI_DISABLE_PEER_TOOLS is set)'
+            'peer session tools are disabled (disabled by your hub administrator, or BERRY_DISABLE_PEER_TOOLS is set)'
         )
     }
 }
@@ -186,8 +186,8 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 const AUTH_RECOVERY_HINT =
-    'On a remote runner, set HAPI_API_URL to the runner hub, and set CLI_API_TOKEN ' +
-    'or run `hapi auth login` to save the token. Inside a HAPI session prefer MCP ' +
+    'On a remote runner, set BERRY_API_URL to the runner hub, and set CLI_API_TOKEN ' +
+    'or run `berry-bot auth login` to save the token. Inside a Berry Bot session prefer MCP ' +
     '`list_peers` / `ping_peer` / `inspect_peer`, which use the session CLI credentials.'
 
 export function resolveApiUrl(apiUrl?: string): string {
@@ -195,7 +195,7 @@ export function resolveApiUrl(apiUrl?: string): string {
     if (!raw) {
         throw new PingPeerError(
             'bad_args',
-            `HAPI API URL is empty. ${AUTH_RECOVERY_HINT}`
+            `Berry Bot API URL is empty. ${AUTH_RECOVERY_HINT}`
         )
     }
     // Peer messaging only targets the configured hub - never accept host overrides
@@ -213,7 +213,7 @@ export function resolveAccessToken(accessToken?: string): string {
     if (!token) {
         throw new PingPeerError(
             'bad_args',
-            `CLI_API_TOKEN is required (run \`hapi auth login\`). ${AUTH_RECOVERY_HINT}`
+            `CLI_API_TOKEN is required (run \`berry-bot auth login\`). ${AUTH_RECOVERY_HINT}`
         )
     }
     return token
@@ -683,7 +683,7 @@ export function formatPeerSessionState(session: PingPeerSessionSummary): string 
 }
 
 /**
- * Human/agent-readable shortlist for MCP `list_peers` and `hapi ping-peer --list`.
+ * Human/agent-readable shortlist for MCP `list_peers` and `berry-bot ping-peer --list`.
  * Newest `updatedAt` first. Same hub/namespace as the caller credentials.
  */
 export function formatPeerSessionsList(
@@ -917,7 +917,7 @@ export type InspectPeerMessage = {
 }
 
 export type InspectPeerPendingRequest = {
-    /** Reply with `hapi peer-answer <session> <id>` (the request map key). */
+    /** Reply with `berry-bot peer-answer <session> <id>` (the request map key). */
     id: string
     tool: string
     createdAt: number | null
@@ -1135,8 +1135,8 @@ export function formatInspectPeerReport(result: InspectPeerResult): string {
         lines.push(`  - id ${request.id}  tool ${request.tool}${since}`)
     }
     if (pending.length > 0) {
-        lines.push(`  answer with: hapi peer-answer ${result.sessionId} <request id> --approve | --deny   (permission prompt)`)
-        lines.push(`               hapi peer-answer ${result.sessionId} <request id> --answer <n>=<option or text>… [--deny]   (question; n from 1)`)
+        lines.push(`  answer with: berry-bot peer-answer ${result.sessionId} <request id> --approve | --deny   (permission prompt)`)
+        lines.push(`               berry-bot peer-answer ${result.sessionId} <request id> --answer <n>=<option or text>… [--deny]   (question; n from 1)`)
     }
     lines.push(`messages (text snippets, newest page): ${result.messages.length}`)
     if (result.messages.length === 0) {

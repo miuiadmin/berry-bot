@@ -3,21 +3,21 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { getHapiBaseUrl, installHapiAuth } from './helpers/hapi-live'
+import { berryEnv, getBerryBaseUrl, installBerryAuth } from './helpers/berry-live'
 
-// The task Runner must inherit CODEX_HOME=<HAPI_FORK_TEST_DIR>/codex-home.
+// The task Runner must inherit CODEX_HOME=<BERRY_FORK_TEST_DIR>/codex-home.
 // Uses the installed Codex binary and a deterministic local Responses server,
 // with a real isolated Hub, Runner, machine and browser. Never use production.
-const enabled = process.env.HAPI_LIVE === '1' && process.env.HAPI_FORK_LIVE === '1'
-    && Boolean(process.env.HAPI_FORK_TEST_DIR) && Boolean(process.env.HAPI_ACCESS_TOKEN)
+const enabled = berryEnv('LIVE') === '1' && berryEnv('FORK_LIVE') === '1'
+    && Boolean(berryEnv('FORK_TEST_DIR')) && Boolean(berryEnv('ACCESS_TOKEN'))
 
 for (const mobile of [false, true]) {
     test(`historical Codex fork preserves a running source (${mobile ? 'mobile' : 'desktop'})`, async ({ page, request }, testInfo) => {
-        test.skip(!enabled, 'Requires an isolated Full environment and explicit HAPI_FORK_LIVE opt-in')
+        test.skip(!enabled, 'Requires an isolated Full environment and explicit BERRY_FORK_LIVE opt-in')
         test.setTimeout(180_000)
-        const base = process.env.HAPI_FORK_LOCAL_URL ?? getHapiBaseUrl()
-        const directory = process.env.HAPI_FORK_TEST_DIR!
-        const accessToken = process.env.HAPI_ACCESS_TOKEN!
+        const base = berryEnv('FORK_LOCAL_URL') ?? getBerryBaseUrl()
+        const directory = berryEnv('FORK_TEST_DIR')!
+        const accessToken = berryEnv('ACCESS_TOKEN')!
         const auth = await request.post(`${base}/api/auth`, { data: { accessToken } })
         expect(auth.ok()).toBe(true)
         const headers = { Authorization: `Bearer ${(await auth.json()).token}` }
@@ -96,10 +96,10 @@ for (const mobile of [false, true]) {
                 headers, data: { messageLocalId: running }
             })
             expect(activeBoundary.status()).toBe(409)
-            await installHapiAuth(page, base, accessToken)
+            await installBerryAuth(page, base, accessToken)
             await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 })
             await page.goto(`${base}/sessions/${source}`)
-            const boundary = page.locator('[data-hapi-message-role="user"]').filter({ hasText: excluded })
+            const boundary = page.locator('[data-berry-message-role="user"]').filter({ hasText: excluded })
             await expect(boundary).toBeVisible()
             await boundary.hover()
             await expect(boundary.getByRole('button', { name: 'Rewind', exact: true })).toHaveCount(0)
@@ -118,8 +118,8 @@ for (const mobile of [false, true]) {
             expect(childHistory).toContain(retained)
             expect(childHistory).not.toContain(excluded)
             expect(childHistory).not.toContain(running)
-            await expect(page.locator('[data-hapi-message-role="user"]').getByText(retained, { exact: true })).toBeVisible()
-            await expect(page.locator('[data-hapi-message-role="user"]').getByText(excluded, { exact: true })).toHaveCount(0)
+            await expect(page.locator('[data-berry-message-role="user"]').getByText(retained, { exact: true })).toBeVisible()
+            await expect(page.locator('[data-berry-message-role="user"]').getByText(excluded, { exact: true })).toHaveCount(0)
             await api(`/sessions/${child}/messages`, { text: childProbe, localId: childProbe })
             await expect.poll(() => messages(child), { timeout: 30_000 }).toContain('CHILD_CONTEXT_OK')
             const childInput = modelInputs.find(input => input.includes(childProbe))!

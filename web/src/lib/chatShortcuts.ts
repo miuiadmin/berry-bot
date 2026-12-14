@@ -1,4 +1,4 @@
-export const CHAT_SHORTCUTS_STORAGE_KEY = 'hapi-chat-shortcuts'
+export const CHAT_SHORTCUTS_STORAGE_KEY = 'berry-chat-shortcuts'
 
 export const DEFAULT_CHAT_SHORTCUTS = {
     send: 'alt+s',

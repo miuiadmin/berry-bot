@@ -23,7 +23,7 @@ vi.mock('@/ui/logger', () => ({
 import { codexLocal, filterResumeSubcommand } from './codexLocal';
 
 const codexScriptPath = win32.join('toolchains', 'nodejs', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-const hapiCommandPath = win32.join('hapi-bin', 'hapi.exe');
+const berryCommandPath = win32.join('berry-bot-bin', 'berry-bot.exe');
 const workspacePath = win32.join('workspace', 'project');
 
 describe('filterResumeSubcommand', () => {
@@ -109,7 +109,7 @@ describe('codexLocal', () => {
             onSessionFound: vi.fn(),
             mcpServers: {
                 hapi: {
-                    command: hapiCommandPath,
+                    command: berryCommandPath,
                     args: ['mcp', '--url', 'http://127.0.0.1:63995/'],
                     tools: {
                         change_title: {
@@ -164,9 +164,9 @@ describe('codexLocal', () => {
             env: Record<string, string | undefined>;
             args: string[];
         };
-        // A fresh `hapi ping-peer` in the agent's shell resolves the pinned
+        // A fresh `berry-bot ping-peer` in the agent's shell resolves the pinned
         // value, not the wrapper process's module memory.
-        expect(spawnOptions.env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        expect(spawnOptions.env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
         const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
         expect(instructionsArg).toBeDefined();
         expect(instructionsArg).toContain('are disabled on this machine');
@@ -188,15 +188,15 @@ describe('codexLocal', () => {
             env: Record<string, string | undefined>;
             args: string[];
         };
-        expect(spawnOptions.env.HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        expect(spawnOptions.env.BERRY_DISABLE_PEER_TOOLS).toBe('0');
         const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
         // The rule for messaging a peer sits in the tool's own description; the steer names the tool that reads one.
         expect(instructionsArg).toContain('hapi__inspect_peer');
     });
 
     it('keeps a machine-level env override authoritative over the session snapshot (#2056)', async () => {
-        const original = process.env.HAPI_DISABLE_PEER_TOOLS;
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1';
+        const original = process.env.BERRY_DISABLE_PEER_TOOLS;
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1';
         try {
             const controller = new AbortController();
             await codexLocal({
@@ -211,12 +211,12 @@ describe('codexLocal', () => {
                 args: string[];
             };
             // No session overlay: the deploy-time env inherits unchanged.
-            expect(spawnOptions.env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+            expect(spawnOptions.env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
             const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
             expect(instructionsArg).not.toContain('hapi__ping_peer');
         } finally {
-            if (original === undefined) delete process.env.HAPI_DISABLE_PEER_TOOLS;
-            else process.env.HAPI_DISABLE_PEER_TOOLS = original;
+            if (original === undefined) delete process.env.BERRY_DISABLE_PEER_TOOLS;
+            else process.env.BERRY_DISABLE_PEER_TOOLS = original;
         }
     });
 

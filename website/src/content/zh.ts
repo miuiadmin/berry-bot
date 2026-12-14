@@ -3,11 +3,11 @@ import type { Content } from "./en";
 // 简体中文文案。所有说法需与 README.md 和 docs/guide/*.md 保持一致。
 export const zh: Content = {
     meta: {
-        title: "HAPI — 在本机运行编程代理，随时随地远程掌控",
+        title: "Berry Bot — 在本机运行编程代理，随时随地远程掌控",
         description:
-            "HAPI 是开源、本地优先的平台：在你自己的电脑上运行 Claude Code、Codex、Cursor Agent 等编程代理，并通过网页、iPhone、iPad、Android、Mac 或 Telegram 远程控制。",
+            "Berry Bot 是开源、本地优先的平台：在你自己的电脑上运行 Claude Code、Codex、Cursor Agent 等编程代理，并通过网页、iPhone、iPad、Android、Mac 或 Telegram 远程控制。",
         ogLocale: "zh_CN",
-        notFoundTitle: "页面不存在 — HAPI",
+        notFoundTitle: "页面不存在 — Berry Bot",
     },
     nav: {
         skip: "跳到正文",
@@ -32,10 +32,10 @@ export const zh: Content = {
         titleA: "编程代理跑在你的电脑上，",
         titleB: "你在哪里都能掌控。",
         lead:
-            "HAPI 在你自己的电脑上包装 Claude Code、Codex、Cursor Agent 等代理 CLI。用手机、平板或浏览器查看进度、批准工具调用、继续对话——回到桌前，在终端里接着用同一个会话。",
+            "Berry Bot 在你自己的电脑上包装 Claude Code、Codex、Cursor Agent 等代理 CLI。用手机、平板或浏览器查看进度、批准工具调用、继续对话——回到桌前，在终端里接着用同一个会话。",
         tryLabel: "马上试试",
-        demoLabel: "一个 HAPI 会话在终端中运行，并在手机上继续",
-        terminalTitle: "~/focusflow — hapi codex",
+        demoLabel: "一个 Berry Bot 会话在终端中运行，并在手机上继续",
+        terminalTitle: "~/focusflow — berry-bot codex",
         terminalLines: [
             "Build FocusFlow CLI",
             "Ran python3 -m unittest — 17 passed",
@@ -44,18 +44,18 @@ export const zh: Content = {
         terminalLocal: "本地 · 在终端中输入",
         terminalRemote: "远程 · 由手机控制",
         handoff: "同一个会话",
-        phoneAlt: "HAPI iPhone App 中显示的 Codex 会话发布交接摘要",
+        phoneAlt: "Berry Bot iPhone App 中显示的 Codex 会话发布交接摘要",
     },
     agents: {
         title: "支持你正在用的代理 CLI",
         body:
-            "HAPI 包装官方代理 CLI，而不是替代它们：同样的终端界面、同样的配置、同样的使用习惯。用 `hapi claude`、`hapi codex`、`hapi cursor` 等命令直接启动，或运行 `hapi` 从本机已安装的代理中选择。",
+            "Berry Bot 包装官方代理 CLI，而不是替代它们：同样的终端界面、同样的配置、同样的使用习惯。用 `berry-bot claude`、`berry-bot codex`、`berry-bot cursor` 等命令直接启动，或运行 `berry-bot` 从本机已安装的代理中选择。",
         link: "支持矩阵",
     },
     life: {
         kicker: "Vibe Coding",
         title: "不必守在电脑前。",
-        lead: "代理在你的电脑上继续干活，你照常过你的一天。需要你的时候，HAPI 会提醒你。",
+        lead: "代理在你的电脑上继续干活，你照常过你的一天。需要你的时候，Berry Bot 会提醒你。",
         cards: [
             { title: "出去走走", body: "去爬山，去喝杯咖啡。会话一直跑在你自己的电脑上，而不是别人的云上。" },
             { title: "边喝边批", body: "手机上收到一条通知。看一眼计划，点一下批准，然后继续喝你的拿铁。" },
@@ -66,11 +66,11 @@ export const zh: Content = {
         kicker: "工作原理",
         title: "电脑负责干活，手机只是一扇窗。",
         body:
-            "HAPI 由三部分组成：`hapi` CLI 在你的电脑上包装编程代理；由你自己托管的 hub 同步所有会话；Web、原生 App 或 Telegram 等客户端连接到这个 hub。代理始终在你的电脑上执行，远程模式只是改变了你在哪里控制它。",
+            "Berry Bot 由三部分组成：`berry-bot` CLI 在你的电脑上包装编程代理；由你自己托管的 hub 同步所有会话；Web、原生 App 或 Telegram 等客户端连接到这个 hub。代理始终在你的电脑上执行，远程模式只是改变了你在哪里控制它。",
         steps: [
             {
                 title: "在自己的电脑上运行",
-                body: "用 `hapi hub --relay` 启动 hub，再用 `hapi` 启动一个代理。终端会显示网页地址和二维码。",
+                body: "用 `berry-bot hub --relay` 启动 hub，再用 `berry-bot` 启动一个代理。终端会显示网页地址和二维码。",
             },
             {
                 title: "在任何地方控制",
@@ -83,13 +83,13 @@ export const zh: Content = {
         ],
         diagram: {
             machine: "你的电脑",
-            machineSub: "代理 CLI + hapi",
+            machineSub: "代理 CLI + berry-bot",
             hub: "你的 hub",
             hubSub: "自托管，单一可执行文件",
             clients: "任何地方",
             clientsSub: "Web · iOS · Android · Mac · Telegram",
         },
-        codex: "使用 Codex 0.154.0 或更新版本时，终端和 HAPI 客户端可同时使用同一个会话，无需切换。",
+        codex: "使用 Codex 0.154.0 或更新版本时，终端和 Berry Bot 客户端可同时使用同一个会话，无需切换。",
     },
     features: {
         kicker: "功能",
@@ -112,7 +112,7 @@ export const zh: Content = {
                     {
                         icon: "plus",
                         title: "远程新建会话",
-                        body: "运行 `hapi runner start`，然后在 App 的新建会话中选择机器、目录和代理。",
+                        body: "运行 `berry-bot runner start`，然后在 App 的新建会话中选择机器、目录和代理。",
                     },
                     {
                         icon: "calendar-clock",
@@ -164,7 +164,7 @@ export const zh: Content = {
                     {
                         icon: "users",
                         title: "对等会话",
-                        body: "代理可以列出、查看、发消息给其他 HAPI 会话，或新建会话，把工作委派给另一个代理。",
+                        body: "代理可以列出、查看、发消息给其他 Berry Bot 会话，或新建会话，把工作委派给另一个代理。",
                     },
                     {
                         icon: "list",
@@ -183,7 +183,7 @@ export const zh: Content = {
     security: {
         kicker: "安全与隐私",
         title: "代码和历史记录，留在你掌控的硬件上",
-        body: "HAPI 是去中心化的。没有中心化的 HAPI 账户服务器：hub 由你自己运行，会话历史就存在那里（默认在 `~/.hapi/`）。",
+        body: "Berry Bot 是去中心化的。没有中心化的 Berry Bot 账户服务器：hub 由你自己运行，会话历史就存在那里（默认在 `~/.berry-bot/`）。",
         points: [
             {
                 icon: "server",
@@ -193,7 +193,7 @@ export const zh: Content = {
             {
                 icon: "lock",
                 title: "端到端加密中继",
-                body: "`hapi hub --relay` 无需端口转发即可获得公网 HTTPS 地址。流量经 WireGuard + TLS 加密；中继只负责转发，不保存你的历史记录。",
+                body: "`berry-bot hub --relay` 无需端口转发即可获得公网 HTTPS 地址。流量经 WireGuard + TLS 加密；中继只负责转发，不保存你的历史记录。",
             },
             {
                 icon: "key",
@@ -217,8 +217,8 @@ export const zh: Content = {
             tools: { alt: "iPhone App 中一次已完成 bash 命令的工具详情和测试输出", caption: "工具调用" },
             diff: { alt: "iPhone App 中新 Python 文件的语法高亮 diff", caption: "Diff" },
             changes: { alt: "iPhone App 中列出已暂存和未暂存文件的 Git 变更视图", caption: "变更" },
-            foldable: { alt: "展开的 Android 折叠屏上，HAPI 会话列表与聊天并排显示", caption: "Android 折叠屏" },
-            ipad: { alt: "HAPI iPad App 的会话侧边栏与 Codex 对话", caption: "iPad" },
+            foldable: { alt: "展开的 Android 折叠屏上，Berry Bot 会话列表与聊天并排显示", caption: "Android 折叠屏" },
+            ipad: { alt: "Berry Bot iPad App 的会话侧边栏与 Codex 对话", caption: "iPad" },
         },
         plans: [
             {
@@ -227,7 +227,7 @@ export const zh: Content = {
             },
             {
                 name: "原生 App",
-                body: "iPhone 与 iPad（iOS 17+）以及 Android 8+，支持原生推送。App Store 版也能在 Apple 芯片 Mac（macOS 14+）上运行。",
+                body: "iPhone 与 iPad（iOS 17+）以及 Android 8+，支持原生推送。iOS 版也能在 Apple 芯片 Mac（macOS 14+）上运行。",
             },
             {
                 name: "Telegram",
@@ -236,22 +236,22 @@ export const zh: Content = {
         ],
     },
     stores: {
-        appStoreSmall: "下载于",
-        googlePlaySmall: "下载于",
+        appStoreSmall: "构建指南",
+        googlePlaySmall: "构建指南",
     },
     install: {
         kicker: "安装",
         title: "一分钟上手",
         body: "`npx` 需要 Node.js；另外至少安装并登录一个受支持的代理 CLI。",
         steps: [
-            { title: "启动带加密中继的 hub", cmd: "npx @twsxtd/hapi hub --relay" },
-            { title: "启动编程会话", cmd: "npx @twsxtd/hapi" },
+            { title: "启动带加密中继的 hub", cmd: "npx @berry/cli hub --relay" },
+            { title: "启动编程会话", cmd: "npx @berry/cli" },
         ],
         step3Title: "在手机上打开地址",
         step3Body: "扫描终端中的二维码，输入首次运行时打印的访问令牌；也可以用配对二维码连接原生 App。",
         globalTitle: "想全局安装？",
-        globalCmds: ["npm install -g @twsxtd/hapi", "brew install tiann/tap/hapi"],
-        globalBody: "之后只需 `hapi hub --relay` 和 `hapi`（或 `hapi claude`、`hapi codex` 等）。",
+        globalCmds: ["npm install -g @berry/cli"],
+        globalBody: "之后只需 `berry-bot hub --relay` 和 `berry-bot`（或 `berry-bot claude`、`berry-bot codex` 等）。",
         copy: "复制",
         copied: "已复制",
         guide: "完整快速开始",
@@ -261,36 +261,36 @@ export const zh: Content = {
         title: "你可能想问",
         items: [
             {
-                q: "HAPI 是什么？",
-                a: "HAPI 是本地优先、自托管的平台，用于在你的电脑上运行 Claude Code、Codex、Cursor Agent、Grok Build、OpenCode 等 AI 编程代理，并通过手机、平板或浏览器远程控制它们。",
+                q: "Berry Bot 是什么？",
+                a: "Berry Bot 是本地优先、自托管的平台，用于在你的电脑上运行 Claude Code、Codex、Cursor Agent、Grok Build、OpenCode 等 AI 编程代理，并通过手机、平板或浏览器远程控制它们。",
             },
             {
-                q: "HAPI 免费吗？",
-                a: "CLI、hub 和 Web 应用/PWA 基于 AGPL-3.0 开源且免费。iOS、Android 和 macOS 原生 App 为付费下载，提供原生界面和原生推送通知。",
+                q: "Berry Bot 免费吗？",
+                a: "CLI、hub 和 Web 应用/PWA 基于 AGPL-3.0 开源且免费。iOS、Android 和 macOS 原生 App 提供原生界面和原生推送通知。",
             },
             {
-                q: "为什么原生 App 要付费？",
-                a: "三个原因：一是给 hub 提供公网地址的 relay 服务器要花钱运行；二是 Apple 和 Google 的开发者账号也不便宜；三是让我妻子知道我没有在瞎搞 ;) 不过无论如何，原生 App 的代码同样是开源的：iOS 和 Android 代码就在同一个仓库里，你也可以自行编译使用。CLI、hub 和 Web 应用依然免费。",
+                q: "上游原生 App 为什么要付费？",
+                a: "上游商店版的收入用于分担中继服务器以及 Apple 和 Google 开发者账号的费用。你可以使用本仓库的源码自行构建 Berry Bot 客户端。",
             },
             {
-                q: "HAPI 支持哪些编程代理？",
+                q: "Berry Bot 支持哪些编程代理？",
                 a: "Claude Code、Codex、Cursor Agent、Grok Build、OpenCode、Kimi、GitHub Copilot、Antigravity、Pi 和 DeepSeek Harness。推荐使用 Claude Code，各代理的功能支持有所不同。",
             },
             {
-                q: "怎样在手机上访问 HAPI？",
-                a: "运行 `hapi hub --relay` 获得公网 HTTPS 地址和二维码，用手机浏览器打开或配对原生 App 即可。也可以使用自己的隧道（Cloudflare Tunnel、Tailscale），或在浏览器中使用局域网地址。",
+                q: "怎样在手机上访问 Berry Bot？",
+                a: "运行 `berry-bot hub --relay` 获得公网 HTTPS 地址和二维码，用手机浏览器打开或配对原生 App 即可。也可以使用自己的隧道（Cloudflare Tunnel、Tailscale），或在浏览器中使用局域网地址。",
             },
             {
                 q: "我的数据安全吗？",
-                a: "会话历史保存在你运行的 hub 上，而不是中心化的 HAPI 服务器。内置中继使用 WireGuard + TLS 端到端加密，访问需要 256 位令牌或已注册的通行密钥。代理仍会使用你配置的模型服务商。",
+                a: "会话历史保存在你运行的 hub 上，而不是中心化的 Berry Bot 服务器。内置中继使用 WireGuard + TLS 端到端加密，访问需要 256 位令牌或已注册的通行密钥。代理仍会使用你配置的模型服务商。",
             },
             {
                 q: "笔记本休眠后代理还会继续运行吗？",
                 a: "不会。远程模式改变的是你在哪里控制代理，而不是代理在哪里运行。运行 CLI 或 runner 的机器必须保持唤醒。",
             },
             {
-                q: "HAPI 和 Happy 有什么不同？",
-                a: "HAPI 受 Happy 启发，但采用去中心化架构：不是由云端服务器保存加密数据，而是每个用户以单一可执行文件运行自己的 hub，可选的中继只转发加密流量。",
+                q: "Berry Bot 和 Happy 有什么不同？",
+                a: "Berry Bot 受 Happy 启发，但采用去中心化架构：不是由云端服务器保存加密数据，而是每个用户以单一可执行文件运行自己的 hub，可选的中继只转发加密流量。",
             },
         ],
         more: "查看完整常见问题",
@@ -300,17 +300,17 @@ export const zh: Content = {
         body: "在桌前开始一个会话，在路上批准下一步，回到键盘前把它做完。",
         primary: "立即开始",
         secondary: "在 GitHub 上 Star",
-        mascotsAlt: "三个友好的 HAPI 机器人吉祥物并排站立",
+        mascotsAlt: "三个友好的 Berry Bot 机器人吉祥物并排站立",
     },
     footer: {
-        tagline: "面向编程代理的本地优先远程控制。HAPI（哈皮）是 “Happy” 的中文音译。",
+        tagline: "面向编程代理的本地优先远程控制。",
         product: "产品",
         resources: "资源",
         community: "社区",
         quickStart: "快速开始",
         agents: "支持的代理",
         nativeApps: "原生 App",
-        whyHapi: "为什么选 HAPI",
+        whyBerry: "为什么选 Berry Bot",
         llms: "llms.txt",
         privacy: "隐私",
         releases: "版本发布",

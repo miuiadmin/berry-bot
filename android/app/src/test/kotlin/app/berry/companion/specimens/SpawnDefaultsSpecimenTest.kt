@@ -64,7 +64,7 @@ class SpawnDefaultsSpecimenTest {
         val agy = text("agy")
         assertClose(24.dp, agy.left, "first agent cell left (12 wrapper + 12 card)")
         assertClose(38.dp, agy.bottom - agy.top, "agent cell height")
-        val berry = text("berry")
+        val berry = text("berry", exact = true)
         assertClose(8.dp, berry.left - agy.right, "8 between the cells of a row")
         val copilot = text("copilot")
         assertClose(24.dp, copilot.left, "sixth agent cell left")

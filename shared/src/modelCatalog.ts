@@ -26,7 +26,10 @@ import { DshModelEntrySchema } from './agentModelConfig'
 export const MODEL_SOURCE_ID_PATTERN = /^src_[a-z0-9]{8}$/
 export const MODEL_CATALOG_ID_PATTERN = /^m_[a-z0-9]{8}$/
 /** A route of the dsh `llm-pi-ai` plugin that stands for one catalog source. */
-export const CATALOG_DSH_ROUTE_PATTERN = /^hapi-[a-z0-9]{8}$/
+export const CATALOG_DSH_ROUTE_PREFIX = 'berry-'
+/** The prefix builds before the rename wrote; still parsed, never emitted. */
+export const LEGACY_CATALOG_DSH_ROUTE_PREFIX = 'hapi-'
+export const CATALOG_DSH_ROUTE_PATTERN = /^(?:berry|hapi)-[a-z0-9]{8}$/
 
 /**
  * The address a dsh route to a gateway is written with, and the one the
@@ -42,7 +45,10 @@ export function dshRouteAddress(baseUrl: string, protocol: string | undefined): 
     if ((protocol ?? DSH_DEFAULT_PROTOCOL) !== 'anthropic-messages') return baseUrl
     return baseUrl.replace(/\/v1\/*$/i, '')
 }
-export const CATALOG_DSH_KEY_ENV_PATTERN = /^HAPI_DSH_KEY_[a-z0-9]{8}$/
+export const CATALOG_DSH_KEY_ENV_PREFIX = 'BERRY_DSH_KEY_'
+/** The variable names written before the rename; still accepted so an existing plan keeps working. */
+export const LEGACY_CATALOG_DSH_KEY_ENV_PREFIX = 'HAPI_DSH_KEY_'
+export const CATALOG_DSH_KEY_ENV_PATTERN = /^(?:BERRY|HAPI)_DSH_KEY_[a-z0-9]{8}$/
 
 export type ModelCatalogAgent = 'claude' | 'dsh'
 export const MODEL_CATALOG_AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh']
@@ -1116,16 +1122,30 @@ export type SetModelCatalogModelsShownRequest = z.infer<typeof SetModelCatalogMo
 
 /** The dsh route a catalog source is mounted under; a machine's own gateway stays on dsh's fixed `deepseek-official` route. */
 export function catalogRouteName(sourceId: string): string {
-    return `hapi-${sourceId.slice('src_'.length)}`
+    return `${CATALOG_DSH_ROUTE_PREFIX}${sourceId.slice('src_'.length)}`
 }
 
 export function catalogKeyEnvName(sourceId: string): string {
-    return `HAPI_DSH_KEY_${sourceId.slice('src_'.length)}`
+    return `${CATALOG_DSH_KEY_ENV_PREFIX}${sourceId.slice('src_'.length)}`
+}
+
+/** The name this build writes. A plan read from an older build may carry the legacy one. */
+export function canonicalCatalogRoute(route: string): string {
+    return route.startsWith(LEGACY_CATALOG_DSH_ROUTE_PREFIX)
+        ? `${CATALOG_DSH_ROUTE_PREFIX}${route.slice(LEGACY_CATALOG_DSH_ROUTE_PREFIX.length)}`
+        : route
+}
+
+/** The variable this build sets. Legacy names are accepted on read, mapped here on write. */
+export function canonicalCatalogKeyEnv(name: string): string {
+    return name.startsWith(LEGACY_CATALOG_DSH_KEY_ENV_PREFIX)
+        ? `${CATALOG_DSH_KEY_ENV_PREFIX}${name.slice(LEGACY_CATALOG_DSH_KEY_ENV_PREFIX.length)}`
+        : name
 }
 
 /** The environment variable dsh reads a catalog source's key from. */
 export function sourceIdOfCatalogRoute(route: string): string | null {
-    const match = /^hapi-([a-z0-9]{8})$/.exec(route)
+    const match = /^(?:berry|hapi)-([a-z0-9]{8})$/.exec(route)
     return match ? `src_${match[1]}` : null
 }
 

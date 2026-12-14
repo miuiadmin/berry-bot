@@ -5,7 +5,7 @@
  * Registered only in a bot's home chat (`client.botId`). One item per
  * deliverable and per decision; `ask` puts an item to the owner as a
  * structured question and ends the bot's turn until the owner comments.
- * Shell twin: `hapi item`.
+ * Shell twin: `berry-bot item`.
  */
 
 import { z } from 'zod'
@@ -19,7 +19,7 @@ import {
     BOT_ITEM_TITLE_MAX_LENGTH,
     type BotItem,
     type BotItemStatus
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import {
     BOT_ITEM_STATUSES,
     askItem,

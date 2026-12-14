@@ -207,7 +207,7 @@ class AppGraph(context: Context) {
     val voicePrefs: VoicePrefs = DataStoreVoicePrefs(appContext.berryDataStore)
 
     /**
-     * The General page's push switch (web `hapi.push.disabled`, inverted).
+     * The General page's push switch (web `berry.push.disabled`, inverted).
      * Off closes [deviceRegistrar]'s token source below: every automatic
      * registration path then reads "push unavailable" and no-ops, exactly as
      * a build without Firebase would.
@@ -238,7 +238,7 @@ class AppGraph(context: Context) {
         .stateIn(scope, SharingStarted.Eagerly, null)
     /**
      * Codex import markers (thread id → imported-at), the DataStore twin of
-     * the web's localStorage `hapi.codexImportedSessions`. App-wide
+     * the web's localStorage `berry.codexImportedSessions`. App-wide
      * for the same reason as [newSessionPrefs].
      */
     val codexImportedSessionsStore: CodexImportedSessionsStore =
@@ -269,7 +269,7 @@ class AppGraph(context: Context) {
 
     /**
      * Browse-tree expanded directories, per hub+session (web sessionStorage
-     * `hapi-dir-expanded` twin); own DataStore — expand toggles are bursty
+     * `berry-dir-expanded` twin); own DataStore — expand toggles are bursty
      * writes (chat-drafts precedent).
      */
     val directoryExpandPrefs: DirectoryExpandPrefs = DirectoryExpandPrefs(appContext.filesDirExpandDataStore)
@@ -364,6 +364,9 @@ class AppGraph(context: Context) {
      * consumes and clears.
      */
     val pendingBindLink = MutableStateFlow<BindLink?>(null)
+    // Independent of auth notices: a malformed replacement invalidates the previous
+    // confirmation immediately, without discarding an unrelated sign-in warning.
+    val invalidBindLink = MutableStateFlow(false)
 
     /**
      * Session id from a tapped push notification, waiting for navigation
@@ -518,7 +521,7 @@ class AppGraph(context: Context) {
 
     /** The release feed's own name for this client — GitHub wants a UA, and a bare one is anonymous. */
     private val updateUserAgent: String =
-        "hapi-android/${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        "berry-android/${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     /**
      * "Is a later build published?" — compared on the asset name's trailing

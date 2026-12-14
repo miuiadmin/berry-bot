@@ -2,7 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 
 export const DEFAULT_CONCISE_CHAT_MODE = false
 
-const CONCISE_CHAT_MODE_STORAGE_KEY = 'hapi-concise-chat-mode'
+const CONCISE_CHAT_MODE_STORAGE_KEY = 'berry-concise-chat-mode'
 
 function isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof document !== 'undefined'

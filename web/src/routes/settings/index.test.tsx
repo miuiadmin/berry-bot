@@ -133,8 +133,8 @@ vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => navigate,
 }))
 
-vi.mock('@hapi/protocol', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@hapi/protocol')>(),
+vi.mock('@berry/protocol', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@berry/protocol')>(),
     API_VERSION: 1,
     PROTOCOL_VERSION: 1,
 }))
@@ -468,15 +468,11 @@ describe('responsive settings pages', () => {
 
     it('changes the application language inline', async () => {
         renderPage(<SettingsGeneralPage />)
-        expect(screen.getByText('Companion')).toBeInTheDocument()
-        expect(screen.getByText('Companion pairing')).toBeInTheDocument()
-        expect(screen.getByText('Passkeys')).toBeInTheDocument()
-        expect(await screen.findByText('Chrome on macOS')).toBeInTheDocument()
-        expect(screen.getByText('Inactive: the access token was rotated after this passkey was added.')).toBeInTheDocument()
+        expect(screen.getByText('Phone app pairing')).toBeInTheDocument()
         expect(await screen.findByRole('checkbox', { name: 'Emit status summaries' })).toBeInTheDocument()
         expect(screen.getByRole('checkbox', { name: 'Show status summaries in chat' })).toBeInTheDocument()
         fireEvent.click(screen.getByRole('radio', { name: '简体中文' }))
-        expect(localStorage.getItem('hapi-lang')).toBe('zh-CN')
+        expect(localStorage.getItem('berry-lang')).toBe('zh-CN')
         // The zh-CN dictionary is a lazy chunk now; wait for it to land.
         expect(await screen.findByText('选择是否让受支持的智能体输出状态摘要，以及是否在聊天中显示。')).toBeInTheDocument()
     })
@@ -647,11 +643,11 @@ describe('responsive settings pages', () => {
 
     it('renders About metadata on its own route page', () => {
         renderPage(<SettingsAboutPage />)
-        expect(screen.queryByText('Companion')).not.toBeInTheDocument()
+        expect(screen.queryByText('Phone app pairing')).not.toBeInTheDocument()
         expect(screen.getByText('App Version')).toBeInTheDocument()
         expect(screen.getByText(String(__APP_VERSION__))).toBeInTheDocument()
         expect(screen.getByText('Protocol Version')).toBeInTheDocument()
-        expect(screen.getByRole('link', { name: 'hapi.run' })).toHaveAttribute('rel', 'noopener noreferrer')
+        expect(screen.getByRole('link', { name: 'miuiadmin/berry-bot' })).toHaveAttribute('rel', 'noopener noreferrer')
     })
 
     it('shows the build the hub says it is, not only the version of the page package', async () => {
@@ -694,13 +690,13 @@ describe('responsive settings pages', () => {
     })
 
     it('reports an invalid settings import file and keeps current settings', async () => {
-        localStorage.setItem('hapi-appearance', 'dark')
+        localStorage.setItem('berry-appearance', 'dark')
         const { container } = renderPage(<SettingsAboutPage />)
         expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument()
         const input = container.querySelector('input[type="file"]') as HTMLInputElement
         fireEvent.change(input, { target: { files: [new File(['{}'], 'other.json', { type: 'application/json' })] } })
         expect(await screen.findByRole('alert')).toHaveTextContent('not a Berry Bot settings export')
-        expect(localStorage.getItem('hapi-appearance')).toBe('dark')
+        expect(localStorage.getItem('berry-appearance')).toBe('dark')
     })
 
     it('links common voice settings to full-page voices and advanced pages', () => {

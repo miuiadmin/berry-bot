@@ -46,7 +46,7 @@ function createFakeChild() {
 
 afterEach(() => {
     vi.clearAllMocks()
-    delete process.env.HAPI_CLAUDE_PATH
+    delete process.env.BERRY_CLAUDE_PATH
 })
 
 describe('Query', () => {
@@ -128,7 +128,7 @@ describe('Query', () => {
     it('propagates prompt stream failures through query()', async () => {
         const child = createFakeChild()
         spawnMock.mockReturnValueOnce(child)
-        process.env.HAPI_CLAUDE_PATH = 'claude'
+        process.env.BERRY_CLAUDE_PATH = 'claude'
 
         const { query } = await import('./query')
         const prompt = {
@@ -147,7 +147,7 @@ describe('Query', () => {
         const child = createFakeChild()
         spawnMock.mockReturnValueOnce(child)
         killProcessMock.mockReturnValueOnce(new Promise<void>(() => {}))
-        process.env.HAPI_CLAUDE_PATH = 'claude'
+        process.env.BERRY_CLAUDE_PATH = 'claude'
 
         const { query } = await import('./query')
         const prompt = {
@@ -162,17 +162,17 @@ describe('Query', () => {
         await expect(result.next()).rejects.toThrow('prompt failed')
     })
 
-    it('places additional launch arguments before HAPI settings', async () => {
+    it('places additional launch arguments before Berry Bot settings', async () => {
         const child = createFakeChild()
         spawnMock.mockReturnValueOnce(child)
-        process.env.HAPI_CLAUDE_PATH = 'claude'
+        process.env.BERRY_CLAUDE_PATH = 'claude'
 
         const { query } = await import('./query')
         query({
             prompt: 'hello',
             options: {
                 additionalArgs: ['--plugin-dir', '/tmp/plugin'],
-                settingsPath: '/tmp/hapi-settings.json'
+                settingsPath: '/tmp/berry-bot-settings.json'
             }
         })
 
@@ -187,7 +187,7 @@ describe('Query', () => {
         delete process.env.DEBUG
         const child = createFakeChild()
         spawnMock.mockReturnValueOnce(child)
-        process.env.HAPI_CLAUDE_PATH = 'claude'
+        process.env.BERRY_CLAUDE_PATH = 'claude'
 
         try {
             const { query, STDERR_TAIL_BUFFER_BYTES } = await import('./query')

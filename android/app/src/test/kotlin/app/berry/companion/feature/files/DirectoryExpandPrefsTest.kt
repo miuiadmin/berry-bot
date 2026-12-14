@@ -17,7 +17,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * Expanded-directory set round-trips against a real temp-file Preferences
  * DataStore (pure JVM), plus the pure encode/decode degradation rules — the
- * web sessionStorage `hapi-dir-expanded-{sessionId}` JSON-array twin
+ * web sessionStorage `berry-dir-expanded-{sessionId}` JSON-array twin
  * (`DirectoryTree.tsx` `readExpanded`: non-array payloads fall back to the
  * root-only default).
  */

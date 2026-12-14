@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 
-import { hasConversationMessageContent } from '@hapi/protocol/messages'
+import { hasConversationMessageContent } from '@berry/protocol/messages'
 import { decodeMessageContent } from './contentCodec'
 import { prepareCached } from './statementCache'
 
@@ -46,6 +46,7 @@ import {
     copyMessageToSession as copyStoredMessageToSession,
     copyMessagesToSession as copyStoredMessagesToSession,
     getAllMessages,
+    findNewestMessage,
     getMessagesAfterSeq,
     getMaxSeq,
     getMinSeq,
@@ -192,6 +193,10 @@ export class MessageStore {
         return getMessagesAfterPosition(this.db, sessionId, limit, after, until, options)
     }
 
+    findNewestMessage(sessionId: string, accepts: (message: StoredMessage) => boolean): StoredMessage | null {
+        return findNewestMessage(this.db, sessionId, accepts)
+    }
+
     getNewestMessagePosition(sessionId: string): MessagePosition | null {
         return getNewestMessagePosition(this.db, sessionId)
     }
@@ -208,7 +213,7 @@ export class MessageStore {
         return getLocalMessageStates(this.db, sessionId, localIds)
     }
 
-    getUninvokedLocalMessages(sessionId: string, options?: { deliverableOnly?: boolean; withRowHash?: boolean }): StoredMessage[] {
+    getUninvokedLocalMessages(sessionId: string, options?: { deliverableOnly?: boolean; withRowHash?: boolean; limit?: number }): StoredMessage[] {
         return getUninvokedLocalMessages(this.db, sessionId, options)
     }
 

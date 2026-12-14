@@ -6,7 +6,7 @@ import type { CopilotSession } from './session';
 import { CopilotRemoteLauncher } from './copilotRemoteLauncher';
 import type { AgentMessage } from '@/agent/types';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import type { RemoteLauncherTerminalHandlers } from '@/modules/common/remote/RemoteLauncherBase';
 
 const abortHarness = vi.hoisted(() => {
@@ -85,8 +85,8 @@ vi.mock('./utils/permissionHandler', () => ({
 }));
 
 vi.mock('@/ui/ink/CopilotDisplay', () => ({ CopilotDisplay: () => null }));
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async () => ({ server: { stop: () => {} }, mcpServers: {} })
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async () => ({ server: { stop: () => {} }, mcpServers: {} })
 }));
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 

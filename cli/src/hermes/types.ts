@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 
 export type HermesMode = {
     /** Opaque ACP config-option value (Hermes: `provider:model` picker id).
@@ -11,7 +11,7 @@ export type HermesMode = {
      * mapped to Hermes's 'default' (provider default); undefined = no
      * change. */
     modelReasoningEffort?: string | null
-    /** HAPI permission mode attached to the outgoing turn. undefined = the
+    /** Berry Bot permission mode attached to the outgoing turn. undefined = the
      * session default ('default'); the launcher pushes changes to Hermes via
      * session/set_mode before prompting. */
     permissionMode?: PermissionMode

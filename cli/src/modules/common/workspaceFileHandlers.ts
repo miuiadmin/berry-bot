@@ -7,8 +7,8 @@ import type {
     FileReadResponse,
     ListDirectoryResponse,
     StatFilesResponse,
-} from '@hapi/protocol/apiTypes'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol/apiTypes'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { runGitCommand } from './handlers/git'
 import { run as runRipgrep, runFileSearch, type FileSearchOptions } from '@/modules/ripgrep/index'

@@ -7,7 +7,11 @@ import app.berry.data.auth.InMemoryCredentialStore
 import app.berry.data.fakeJwt
 import app.berry.protocol.wire.ApprovePermissionRequest
 import app.berry.protocol.wire.AttachedJobPrimaryState
+import app.berry.protocol.wire.ChangeCheckQuery
+import app.berry.protocol.wire.ChangeCheckStatus
 import app.berry.protocol.wire.GithubPrAwarenessFeature
+import app.berry.protocol.wire.PreviewBatchItem
+import app.berry.protocol.wire.PreviewBatchQuery
 import app.berry.protocol.wire.UpdateFeaturesRequest
 import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.protocol.wire.SendMessageRequest
@@ -881,7 +885,7 @@ class BerryApiTest {
     @Test
     fun `sqlite storage usage decodes and a 403 surfaces as coded ApiError`() {
         server.enqueue(
-            ok("""{"path":"/x/hapi.db","databaseBytes":100,"walBytes":20,"shmBytes":4,"totalBytes":124}""")
+            ok("""{"path":"/x/berry.db","databaseBytes":100,"walBytes":20,"shmBytes":4,"totalBytes":124}""")
         )
         val storage = runBlocking { session.api.getSqliteStorageUsage() }
         assertEquals("/api/storage/sqlite", server.takeRequest().path)
@@ -893,6 +897,29 @@ class BerryApiTest {
         )
         val error = assertFailsWith<ApiError> { runBlocking { session.api.getSqliteStorageUsage() } }
         assertEquals(403, error.status)
+    }
+
+    @Test
+    fun `timeline uses cached health and only explicit unavailable disables it`() = runBlocking {
+        val api = session.api
+        val query = app.berry.protocol.window.TailReconciliation.query(false, null)
+        assertNull(api.queryTail("s", query))
+        assertEquals(0, server.requestCount)
+        server.enqueue(ok("""{"status":"ok","protocolVersion":1,"capabilities":{"timelineRead":1}}"""))
+        api.health()
+        assertEquals("/health", server.takeRequest().path)
+        for (status in listOf(403, 404, 409)) {
+            server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"timeline_unavailable"}"""))
+            assertEquals(status, assertFailsWith<ApiError> { api.queryTail("s", query) }.status)
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/sessions/s/timeline/query", request.path)
+            assertEquals("Bearer $jwt", request.getHeader("Authorization"))
+            assertEquals(true, api.supportsTimelineRead)
+        }
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"timeline_unavailable"}"""))
+        assertNull(api.queryTail("s", query))
+        assertEquals(false, api.supportsTimelineRead)
     }
 
     @Test
@@ -1429,5 +1456,549 @@ class BerryApiTest {
         server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404).setBody("""{"error":"Message not found"}"""))
         val missing = runBlocking { session.api.getMessage("s1", "m-missing") }
         assertEquals(null, missing)
+    }
+
+    // ------------------------------------------------- timeline range & batch --
+
+    private fun nextRequest() = checkNotNull(server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)) {
+        "No HTTP request within 2s (observed ${server.requestCount})"
+    }
+
+    private fun enableCapabilities(vararg flags: String) {
+        val caps = flags.joinToString(",") { """"$it":1""" }
+        server.enqueue(ok("""{"status":"ok","protocolVersion":1,"capabilities":{$caps}}"""))
+        runBlocking { session.api.health() }
+        assertEquals("/health", nextRequest().path)
+    }
+
+    /** A real hub `before` answer: original MessagesResponse under `data`, rows with rowHash, no manifest. */
+    private val rangeBeforeResponse = """
+        {"contract":1,"sessionId":"s1","projection":"messages.v1","kind":"before",
+         "data":{"messages":[{"id":"m1","seq":1,"createdAt":1000,
+            "content":{"role":"user","content":{"type":"text","text":"hi"}},"rowHash":"h1"}],
+           "page":{"direction":"before","limit":50,"epoch":3,"reset":false,
+             "nextBeforeSeq":1,"nextBeforeAt":900,"nextAfterSeq":null,"nextAfterAt":null,
+             "snapshotHeadSeq":10,"snapshotHeadAt":5000,"hasMore":false}}}
+    """.trimIndent()
+
+    /** A real hub `after` answer carrying the read-through bound (full projection, last page). */
+    private val rangeAfterResponse = """
+        {"contract":1,"sessionId":"s1","projection":"messages.v1","kind":"after",
+         "data":{"messages":[{"id":"m2","seq":6,"createdAt":1500,
+            "content":{"role":"agent","content":{"type":"text","text":"ok"}},"rowHash":"h2"}],
+           "page":{"direction":"after","limit":200,"epoch":7,"reset":false,"readThroughRevision":4,
+             "nextBeforeSeq":null,"nextBeforeAt":null,"nextAfterSeq":6,"nextAfterAt":1500,
+             "snapshotHeadSeq":8,"snapshotHeadAt":2000,"hasMore":false}}}
+    """.trimIndent()
+
+    private val rangeAroundResponse = """
+        {"contract":1,"sessionId":"s1","projection":"messages.v1","kind":"around",
+         "data":{"messages":[{"id":"m1","seq":1,"createdAt":1000,
+             "content":{"role":"user","content":{"type":"text","text":"hi"}}},
+             {"id":"m2","seq":2,"createdAt":1000,
+              "content":{"role":"agent","content":{"type":"text","text":"mid"}}}],
+           "targetMessageId":"m2",
+           "page":{"epoch":3,"nextBeforeSeq":1,"nextBeforeAt":900,
+             "snapshotHeadSeq":5,"snapshotHeadAt":2500,"hasMore":false}}}
+    """.trimIndent()
+
+    /** The legacy GET page the one-shot fallback lands on. */
+    private val legacyGetPage = """
+        {"messages":[{"id":"m9","seq":9,"createdAt":9000,
+            "content":{"role":"user","content":{"type":"text","text":"legacy"}},"rowHash":"h9"}],
+         "page":{"direction":"before","limit":50,"epoch":3,"reset":false,
+           "nextBeforeSeq":9,"nextBeforeAt":8900,"nextAfterSeq":null,"nextAfterAt":null,
+           "snapshotHeadSeq":10,"snapshotHeadAt":5000,"hasMore":false}}
+    """.trimIndent()
+
+    @Test
+    fun `health switches the three timeline surfaces independently and only on the number 1`() = runBlocking {
+        val api = session.api
+        server.enqueue(
+            ok("""{"status":"ok","protocolVersion":1,"capabilities":{"timelineRange":"1","previewBatch":true,"changeCheck":2}}"""),
+        )
+        api.health()
+        assertEquals(false, api.supportsTimelineRange)
+        assertEquals(false, api.supportsPreviewBatch)
+        assertEquals(false, api.supportsChangeCheck)
+
+        server.enqueue(
+            ok("""{"status":"ok","protocolVersion":1,"capabilities":{"timelineRange":1,"previewBatch":1,"changeCheck":1,"timelineRead":1}}"""),
+        )
+        api.health()
+        assertEquals(true, api.supportsTimelineRange)
+        assertEquals(true, api.supportsPreviewBatch)
+        assertEquals(true, api.supportsChangeCheck)
+        assertEquals(true, api.supportsTimelineRead)
+    }
+
+    @Test
+    fun `before reads go through timeline query with the contract body and no legacy GET`() = runBlocking {
+        enableCapabilities("timelineRange")
+        server.enqueue(ok(rangeBeforeResponse))
+        val response = session.api.getMessages(
+            "s1",
+            MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 50),
+        )
+        val post = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("POST", post.method)
+        assertEquals("/api/sessions/s1/timeline/query", post.path)
+        assertEquals("Bearer $jwt", post.getHeader("Authorization"))
+        assertEquals(
+            """{"contract":1,"projection":"messages.v1","intent":{"kind":"before","cursor":{"at":1000,"seq":5},"limit":50}}""",
+            post.body.readUtf8(),
+        )
+        assertEquals("m1", response.messages.single().id)
+        assertEquals("h1", response.messages.single().rowHash)
+        assertEquals("before", response.page.direction)
+        assertEquals(3L, response.page.epoch)
+    }
+
+    @Test
+    fun `after reads carry until and epoch and preview projection maps to messages preview v1`() = runBlocking {
+        enableCapabilities("timelineRange")
+        server.enqueue(ok(rangeAfterResponse))
+        val response = session.api.getMessages(
+            "s1",
+            MessagesQuery.After(
+                afterAt = 1000,
+                afterSeq = 5,
+                untilAt = 2000,
+                untilSeq = 8,
+                epoch = 7,
+                limit = 200,
+            ),
+        )
+        val post = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/sessions/s1/timeline/query", post.path)
+        assertEquals(
+            """{"contract":1,"projection":"messages.v1","intent":{"kind":"after","cursor":{"at":1000,"seq":5},"limit":200,"until":{"at":2000,"seq":8},"epoch":7}}""",
+            post.body.readUtf8(),
+        )
+        assertEquals("after", response.page.direction)
+        assertEquals(4L, response.page.readThroughRevision)
+        assertEquals(6L, response.page.nextAfterSeq)
+
+        // Preview projection: previewMode=1 maps to messages.preview.v1, until omitted when null.
+        server.enqueue(
+            ok(
+                rangeAfterResponse
+                    .replace(""""projection":"messages.v1"""", """"projection":"messages.preview.v1"""")
+                    .replace(""""readThroughRevision":4,""", ""),
+            ),
+        )
+        session.api.getMessages(
+            "s1",
+            MessagesQuery.After(afterAt = 1000, afterSeq = 5, untilAt = null, untilSeq = null, epoch = 7, limit = 200, previewMode = true),
+        )
+        val previewPost = nextRequest()
+        assertEquals(
+            """{"contract":1,"projection":"messages.preview.v1","intent":{"kind":"after","cursor":{"at":1000,"seq":5},"limit":200,"epoch":7}}""",
+            previewPost.body.readUtf8(),
+        )
+    }
+
+    @Test
+    fun `an inexpressible limit stays on the legacy GET without posting`() = runBlocking {
+        enableCapabilities("timelineRange")
+        server.enqueue(ok(legacyGetPage))
+        val response = session.api.getMessages(
+            "s1",
+            MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 500),
+        )
+        val get = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("GET", get.method)
+        assertEquals("/api/sessions/s1/messages", get.requestUrl!!.encodedPath)
+        assertEquals("500", get.requestUrl!!.queryParameter("limit"))
+        assertEquals("m9", response.messages.single().id)
+    }
+
+    @Test
+    fun `untrusted before or after answers recover with exactly one legacy GET and keep the capability`() = runBlocking {
+        val invalidBodies = listOf(
+            // Wrong session echo.
+            rangeBeforeResponse.replace(""""sessionId":"s1"""", """"sessionId":"other""""),
+            // Wrong kind label.
+            rangeBeforeResponse.replace(""""kind":"before"""", """"kind":"after""""),
+            // Page direction must match the intent.
+            rangeBeforeResponse.replace(""""direction":"before"""", """"direction":"after""""),
+            // The page answers with the requested width.
+            rangeBeforeResponse.replace(""""limit":50,""", """"limit":49,"""),
+            // A range page never carries the latest-page manifest.
+            rangeBeforeResponse.replace(
+                """"snapshotHeadSeq":10,"snapshotHeadAt":5000,"hasMore":false}}""",
+                """"snapshotHeadSeq":10,"snapshotHeadAt":5000,"hasMore":false,"rowHashes":[{"id":"m1","hash":"h1"}]}}""",
+            ),
+            // before never carries a read-through bound.
+            rangeBeforeResponse.replace(
+                """"direction":"before","limit":50,"epoch":3,"reset":false,""",
+                """"direction":"before","limit":50,"epoch":3,"reset":false,"readThroughRevision":4,""",
+            ),
+            // A before/after row always carries its row hash.
+            rangeBeforeResponse.replace(",\"rowHash\":\"h1\"", ""),
+            // Row ids must be unique.
+            rangeBeforeResponse.replace(
+                "\"rowHash\":\"h1\"}]",
+                "\"rowHash\":\"h1\"},{\"id\":\"m1\",\"seq\":2,\"createdAt\":1100," +
+                    "\"content\":{\"role\":\"user\"},\"rowHash\":\"h1\"}]",
+            ),
+            // reset is an after-only verdict.
+            rangeBeforeResponse.replace(""""reset":false,""", """"reset":true,"""),
+            // Malformed success shape: the data envelope is not a page.
+            """{"contract":1,"sessionId":"s1","projection":"messages.v1","kind":"before","data":{"messages":[]}}""",
+        )
+        for ((index, body) in invalidBodies.withIndex()) {
+            assertTrue(body != rangeBeforeResponse, "Invalid fixture $index did not alter the response")
+            val api = session.api
+            enableCapabilities("timelineRange")
+            val requestsBefore = server.requestCount
+            server.enqueue(ok(body))
+            server.enqueue(ok(legacyGetPage))
+            val response = api.getMessages(
+                "s1",
+                MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 50),
+            )
+            assertEquals("/api/sessions/s1/timeline/query", nextRequest().path)
+            assertEquals("/api/sessions/s1/messages", nextRequest().requestUrl!!.encodedPath)
+            assertEquals("m9", response.messages.single().id)
+            // Exactly one POST plus exactly one legacy GET this round — no retries.
+            assertEquals(requestsBefore + 2, server.requestCount)
+            // An untrusted answer never revokes the capability.
+            assertEquals(true, api.supportsTimelineRange)
+        }
+    }
+
+    @Test
+    fun `after answers that are really a reset latest page apply as the catch-up reset`() = runBlocking {
+        enableCapabilities("timelineRange")
+        server.enqueue(
+            ok(
+                rangeAfterResponse.replace(
+                    """"page":{"direction":"after","limit":200,"epoch":7,"reset":false,"readThroughRevision":4,""",
+                    """"page":{"direction":"latest","limit":200,"epoch":9,"reset":true,""",
+                ).replace(""""nextAfterSeq":6,"nextAfterAt":1500,""", """"nextAfterSeq":null,"nextAfterAt":null,"""),
+            ),
+        )
+        val response = session.api.getMessages(
+            "s1",
+            MessagesQuery.After(afterAt = 1000, afterSeq = 5, untilAt = 2000, untilSeq = 8, epoch = 7, limit = 200),
+        )
+        assertEquals(2, server.requestCount)
+        assertEquals("latest", response.page.direction)
+        assertEquals(true, response.page.reset)
+        assertEquals(9L, response.page.epoch)
+    }
+
+    @Test
+    fun `getMessageContext resolves around reads and applies a bare null without a legacy GET`() = runBlocking {
+        enableCapabilities("timelineRange")
+        server.enqueue(ok(rangeAroundResponse))
+        val context = runBlocking { session.api.getMessageContext("s1", "m2") }
+        val post = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("POST", post.method)
+        assertEquals("/api/sessions/s1/timeline/query", post.path)
+        assertEquals(
+            """{"contract":1,"projection":"messages.v1","intent":{"kind":"around","messageId":"m2"}}""",
+            post.body.readUtf8(),
+        )
+        assertEquals("m2", context?.targetMessageId)
+        assertEquals(2, context?.messages?.size)
+
+        // The hub's own "does not resolve" is the bare null data — never re-read.
+        server.enqueue(
+            ok("""{"contract":1,"sessionId":"s1","projection":"messages.v1","kind":"around","data":null}"""),
+        )
+        val unresolved = runBlocking { session.api.getMessageContext("s1", "missing") }
+        nextRequest()
+        assertEquals(null, unresolved)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `getMessageContext falls back to one legacy GET on an untrusted or opted-out around answer`() = runBlocking {
+        val api = session.api
+        enableCapabilities("timelineRange")
+        val legacyContext = """
+            {"messages":[{"id":"m8","seq":8,"createdAt":8000,
+                "content":{"role":"agent","content":{"type":"text","text":"legacy"}}}],
+             "targetMessageId":"m8",
+             "page":{"epoch":3,"nextBeforeSeq":1,"nextBeforeAt":900,
+               "snapshotHeadSeq":9,"snapshotHeadAt":4500,"hasMore":false}}
+        """.trimIndent()
+
+        // Untrusted: wrong session echo on a resolved answer.
+        server.enqueue(ok(rangeAroundResponse.replace(""""sessionId":"s1"""", """"sessionId":"other"""")))
+        server.enqueue(ok(legacyContext))
+        val viaFallback = runBlocking { api.getMessageContext("s1", "m2") }
+        assertEquals("/api/sessions/s1/timeline/query", nextRequest().path)
+        assertEquals("/api/sessions/s1/messages/m2/context", nextRequest().requestUrl!!.encodedPath)
+        assertEquals("m8", viaFallback?.targetMessageId)
+        assertEquals(true, api.supportsTimelineRange)
+
+        // Opt-out: explicit 409 code revokes the capability and falls back once.
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"timeline_unavailable"}"""))
+        server.enqueue(ok(legacyContext))
+        val afterOptOut = runBlocking { api.getMessageContext("s1", "m2") }
+        assertEquals("/api/sessions/s1/timeline/query", nextRequest().path)
+        assertEquals("/api/sessions/s1/messages/m2/context", nextRequest().requestUrl!!.encodedPath)
+        assertEquals("m8", afterOptOut?.targetMessageId)
+        assertEquals(false, api.supportsTimelineRange)
+
+        // Permission errors never degrade to the legacy read.
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(403, assertFailsWith<ApiError> { runBlocking { api.getMessageContext("s1", "m2") } }.status)
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test
+    fun `timeline range permission and transport errors propagate without a fallback GET`() = runBlocking {
+        val api = session.api
+        // 401 is excluded: TokenAuthenticator answers it with a silent re-auth round trip.
+        for (status in listOf(403, 404, 409)) {
+            enableCapabilities("timelineRange")
+            server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"timeline_unavailable"}"""))
+            assertEquals(
+                status,
+                assertFailsWith<ApiError> { api.getMessages("s1", MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 50)) }.status,
+            )
+            val request = nextRequest()
+            assertEquals("/api/sessions/s1/timeline/query", request.path)
+            assertEquals(true, api.supportsTimelineRange)
+        }
+    }
+
+    @Test
+    fun `an explicit 409 timeline_unavailable revokes the range capability and falls back once`() = runBlocking {
+        val api = session.api
+        enableCapabilities("timelineRange")
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"timeline_unavailable"}"""))
+        server.enqueue(ok(legacyGetPage))
+        val response = runBlocking {
+            api.getMessages("s1", MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 50))
+        }
+        assertEquals("/api/sessions/s1/timeline/query", nextRequest().path)
+        assertEquals("/api/sessions/s1/messages", nextRequest().requestUrl!!.encodedPath)
+        assertEquals("m9", response.messages.single().id)
+        assertEquals(false, api.supportsTimelineRange)
+
+        // After the revocation the next read is the plain GET, no extra POST.
+        server.enqueue(ok(legacyGetPage))
+        runBlocking { api.getMessages("s1", MessagesQuery.Before(beforeAt = 1000, beforeSeq = 5, limit = 50)) }
+        assertEquals("/api/sessions/s1/messages", nextRequest().requestUrl!!.encodedPath)
+        assertEquals(4, server.requestCount)
+    }
+
+    private val previewBatchResponse = """
+        {"contract":1,"items":[
+          {"sessionId":"s1","status":"changed","next":"tok_2",
+           "data":{"messages":[{"id":"m1","seq":1,"createdAt":1000,
+               "content":{"role":"user","content":{"type":"text","text":"hi"}},"rowHash":"h1"}],
+             "page":{"direction":"latest","limit":20,"epoch":3,"reset":false,
+               "nextBeforeSeq":1,"nextBeforeAt":900,"nextAfterSeq":null,"nextAfterAt":null,
+               "snapshotHeadSeq":10,"snapshotHeadAt":5000,"hasMore":false}}},
+          {"sessionId":"s2","status":"hit","next":"tok_3"},
+          {"sessionId":"s3","status":"unavailable"},
+          {"sessionId":"s4","status":"deferred"}]}
+    """.trimIndent()
+
+    @Test
+    fun `preview batch round-trips the request contract and decodes all four statuses`() = runBlocking {
+        val api = session.api
+        enableCapabilities("previewBatch")
+        server.enqueue(ok(previewBatchResponse))
+        val response = api.previewSessions(
+            listOf(
+                PreviewBatchQuery.Item(sessionId = "s1"),
+                PreviewBatchQuery.Item(sessionId = "s2", base = "tok_1"),
+                PreviewBatchQuery.Item(sessionId = "s3"),
+                PreviewBatchQuery.Item(sessionId = "s4", base = "tok_9"),
+            ),
+            maxBytes = 8192,
+        )
+        val post = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("POST", post.method)
+        assertEquals("/api/sessions/previews", post.path)
+        assertEquals("Bearer $jwt", post.getHeader("Authorization"))
+        assertEquals(
+            """{"contract":1,"items":[{"sessionId":"s1"},{"sessionId":"s2","base":"tok_1"},""" +
+                """{"sessionId":"s3"},{"sessionId":"s4","base":"tok_9"}],"maxBytes":8192}""",
+            post.body.readUtf8(),
+        )
+        val items = response?.items ?: error("preview response expected")
+        assertEquals(4, items.size)
+        val changed = items[0] as PreviewBatchItem.Changed
+        assertEquals("tok_2", changed.next)
+        assertEquals(20, changed.data.page.limit)
+        assertEquals("latest", changed.data.page.direction)
+        assertEquals(null, changed.data.page.readThroughRevision)
+        assertEquals(null, changed.data.page.rowHashes)
+        assertEquals("h1", changed.data.messages.single().rowHash)
+        assertEquals("tok_3", (items[1] as PreviewBatchItem.Hit).next)
+        assertTrue(items[2] is PreviewBatchItem.Unavailable)
+        assertTrue(items[3] is PreviewBatchItem.Deferred)
+    }
+
+    @Test
+    fun `preview batch is strictly validated and never silently repaired`() = runBlocking {
+        val api = session.api
+        // Capability off: no request at all.
+        assertEquals(null, api.previewSessions(listOf(PreviewBatchQuery.Item("s1"))))
+        assertEquals(0, server.requestCount)
+
+        enableCapabilities("previewBatch")
+        // Too many items, duplicates, inexpressible keys, bad tokens and out-of-range
+        // maxBytes all throw before any byte hits the network.
+        val tooMany = (1..9).map { PreviewBatchQuery.Item("s$it") }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(tooMany) }
+        assertFailsWith<IllegalArgumentException> {
+            api.previewSessions(listOf(PreviewBatchQuery.Item("s1"), PreviewBatchQuery.Item("s1")))
+        }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(listOf(PreviewBatchQuery.Item("s/x"))) }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(listOf(PreviewBatchQuery.Item("s1", base = "bad token"))) }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(listOf(PreviewBatchQuery.Item("s1")), maxBytes = 100) }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(listOf(PreviewBatchQuery.Item("s1")), maxBytes = 300000) }
+        assertFailsWith<IllegalArgumentException> { api.previewSessions(emptyList()) }
+        assertEquals(1, server.requestCount) // only /health
+    }
+
+    @Test
+    fun `untrusted or opted-out preview answers return null`() = runBlocking {
+        val api = session.api
+        enableCapabilities("previewBatch")
+        val request = listOf(
+            PreviewBatchQuery.Item("s1"),
+            PreviewBatchQuery.Item("s2", base = "tok_1"),
+            PreviewBatchQuery.Item("s3"),
+            PreviewBatchQuery.Item("s4", base = "tok_9"),
+        )
+
+        val invalidAnswers = listOf(
+            // Session echo must match the request exactly.
+            previewBatchResponse.replace(
+                "{\"sessionId\":\"s1\",\"status\":\"changed\"",
+                "{\"sessionId\":\"s9\",\"status\":\"changed\"",
+            ),
+            // Item count and order must match the request.
+            previewBatchResponse.replace(
+                """{"sessionId":"s4","status":"deferred"}]}""",
+                """{"sessionId":"s4","status":"deferred"},{"sessionId":"s5","status":"unavailable"}]}""",
+            ),
+            // The fixed preview width is 20 rows.
+            previewBatchResponse.replace(""""limit":20,""", """"limit":19,"""),
+            // The preview page never carries the manifest.
+            previewBatchResponse.replace(""""hasMore":false}}}""", """"hasMore":false,"rowHashes":[{"id":"m1","hash":"h1"}]}}}"""),
+            // A changed row always carries its row hash.
+            previewBatchResponse.replace(",\"rowHash\":\"h1\"", ""),
+        )
+        for (body in invalidAnswers) {
+            server.enqueue(ok(body))
+            assertEquals(null, api.previewSessions(request))
+            nextRequest()
+        }
+
+        // A hit answers a base the caller actually sent.
+        server.enqueue(ok(previewBatchResponse))
+        assertEquals(
+            null,
+            api.previewSessions(listOf(PreviewBatchQuery.Item("s1"), PreviewBatchQuery.Item("s2"))),
+        )
+        nextRequest()
+
+        // Permission errors propagate.
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(403, assertFailsWith<ApiError> { api.previewSessions(request) }.status)
+
+        // Explicit opt-out revokes the capability.
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"timeline_unavailable"}"""))
+        assertEquals(null, api.previewSessions(request))
+        nextRequest()
+        assertEquals(false, api.supportsPreviewBatch)
+    }
+
+    @Test
+    fun `sync check round-trips the request contract and decodes the five statuses`() = runBlocking {
+        val api = session.api
+        // Capability off: no request, no answer.
+        assertEquals(null, api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view"))))
+        assertEquals(0, server.requestCount)
+
+        enableCapabilities("changeCheck")
+        server.enqueue(
+            ok(
+                """{"contract":1,"items":[{"sessionId":"s1","status":"unchanged"},
+                    {"sessionId":"s2","status":"changed"},{"sessionId":"s3","status":"reset"},
+                    {"sessionId":"s4","status":"unavailable"},{"sessionId":"s5","status":"deferred"}]}""",
+            ),
+        )
+        val response = api.syncCheck(
+            listOf(
+                ChangeCheckQuery.Item("s1", "view1"),
+                ChangeCheckQuery.Item("s2", "view2"),
+                ChangeCheckQuery.Item("s3", "view3"),
+                ChangeCheckQuery.Item("s4", "view4"),
+                ChangeCheckQuery.Item("s5", "view5"),
+            ),
+        )
+        val post = nextRequest()
+        assertEquals(2, server.requestCount)
+        assertEquals("POST", post.method)
+        assertEquals("/api/sync/check", post.path)
+        assertEquals("Bearer $jwt", post.getHeader("Authorization"))
+        assertEquals(
+            """{"contract":1,"items":[{"sessionId":"s1","base":"view1"},{"sessionId":"s2","base":"view2"},""" +
+                """{"sessionId":"s3","base":"view3"},{"sessionId":"s4","base":"view4"},""" +
+                """{"sessionId":"s5","base":"view5"}]}""",
+            post.body.readUtf8(),
+        )
+        val items = response?.items ?: error("sync check response expected")
+        assertEquals(
+            listOf(
+                ChangeCheckStatus.UNCHANGED,
+                ChangeCheckStatus.CHANGED,
+                ChangeCheckStatus.RESET,
+                ChangeCheckStatus.UNAVAILABLE,
+                ChangeCheckStatus.DEFERRED,
+            ),
+            items.map { it.status },
+        )
+
+        // Unknown status strings make the whole answer untrusted.
+        server.enqueue(ok("""{"contract":1,"items":[{"sessionId":"s1","status":"flapped"}]}"""))
+        assertEquals(null, api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view1"))))
+        nextRequest()
+
+        // Echo order must match.
+        server.enqueue(ok("""{"contract":1,"items":[{"sessionId":"s9","status":"unchanged"}]}"""))
+        assertEquals(null, api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view1"))))
+        nextRequest()
+
+        // Permission errors propagate, then the opt-out revokes.
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(403, assertFailsWith<ApiError> { api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view1"))) }.status)
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"timeline_unavailable"}"""))
+        assertEquals(null, api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view1"))))
+        nextRequest()
+        assertEquals(false, api.supportsChangeCheck)
+    }
+
+    @Test
+    fun `sync check input is strictly validated before any network activity`() = runBlocking {
+        val api = session.api
+        enableCapabilities("changeCheck")
+        assertFailsWith<IllegalArgumentException> { api.syncCheck(emptyList()) }
+        assertFailsWith<IllegalArgumentException> {
+            api.syncCheck((1..9).map { ChangeCheckQuery.Item("s$it", "view") })
+        }
+        assertFailsWith<IllegalArgumentException> {
+            api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "view"), ChangeCheckQuery.Item("s1", "view")))
+        }
+        assertFailsWith<IllegalArgumentException> { api.syncCheck(listOf(ChangeCheckQuery.Item("s/x", "view"))) }
+        assertFailsWith<IllegalArgumentException> { api.syncCheck(listOf(ChangeCheckQuery.Item("s1", "bad token"))) }
+        assertEquals(1, server.requestCount) // only /health
     }
 }

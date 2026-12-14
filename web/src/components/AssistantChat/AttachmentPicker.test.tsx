@@ -20,7 +20,7 @@ function renderPicker(props: Partial<ComponentProps<typeof AttachmentPicker>> = 
 }
 
 describe('AttachmentPicker', () => {
-    it('opens one HAPI-styled panel with photo, camera, and file actions', () => {
+    it('opens one Berry Bot-styled panel with photo, camera, and file actions', () => {
         renderPicker()
 
         fireEvent.click(screen.getByTestId('composer-attachment-picker-trigger'))

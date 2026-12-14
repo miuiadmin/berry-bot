@@ -21,7 +21,7 @@ A page keeps note of the messages it has sent that the hub has not answered, fai
 Each waiting row has (a prompt sent by a repeat or queue task is the exception, see [Repeat and queue tasks](#repeat-and-queue-tasks)):
 
 - **Edit** — cancels the queued message and puts its text (and schedule, if any) back in the composer. For a message whose request is still on its way the hub is asked first, and the text goes back once it has cancelled it. Until then the message is kept; if the composer holds a draft by then, or the hub could not be reached, it stays in the conversation as not sent, with its text, to be edited from there — and when the hub could not be reached, only once it has confirmed the cancel can that message be sent again. When the hub says the agent had already taken the message, it is a sent message; when it could not cancel it, the message stays and asks for the outcome to be resolved.
-- **Cancel** — removes it. A message whose request is still on its way is stopped on the device, and is not taken in if that request reaches the hub afterwards; the hub is asked about it until it has answered, how the cancel went is then said, and the cancel stands even if the page is closed meanwhile. A message HAPI cannot make out — the CLI could not say whether it had passed it on — is not confirmed by the page on its own: it stays in the queue, with Retry and Cancel, for the user to decide.
+- **Cancel** — removes it. A message whose request is still on its way is stopped on the device, and is not taken in if that request reaches the hub afterwards; the hub is asked about it until it has answered, how the cancel went is then said, and the cancel stands even if the page is closed meanwhile. A message Berry Bot cannot make out — the CLI could not say whether it had passed it on — is not confirmed by the page on its own: it stays in the queue, with Retry and Cancel, for the user to decide.
 - **Steer** — shown only when the agent supports it (see below).
 
 Sending in the web app always queues. To push a queued message into the running turn, press its **Steer** button.
@@ -70,7 +70,7 @@ Press the tab to open the panel over the conversation. It closes on a press outs
 
 Steer appears only while the session is active, a turn is running, and the session is controlled remotely (not from the local terminal). Scheduled messages cannot be steered.
 
-If HAPI cannot confirm whether a steer reached the agent, the row says so and offers **Retry** or **Cancel**. A failed steer leaves the message in the queue.
+If Berry Bot cannot confirm whether a steer reached the agent, the row says so and offers **Retry** or **Cancel**. A failed steer leaves the message in the queue.
 
 ### On iOS and Android
 
@@ -178,8 +178,8 @@ The hub owner can enable one automatic retry after a transient Cursor model erro
 
 Typing a trigger character opens a suggestion list.
 
-- **`/` slash commands** — the agent's built-in commands plus user, project, and plugin commands the CLI discovers. Codex built-ins that HAPI cannot run remotely (for example `/review`, `/undo`, `/diff`) show a notice instead; use natural language or run them in the local Codex TUI.
-- **`@` session mentions** — mention another HAPI session. In the web app it becomes a chip; on send, the message includes that session's full ID so the agent can `inspect_peer` or `ping_peer` it (see [Peer sessions](./peer-sessions.md)). Inactive sessions are grouped in a collapsible section.
+- **`/` slash commands** — the agent's built-in commands plus user, project, and plugin commands the CLI discovers. Codex built-ins that Berry Bot cannot run remotely (for example `/review`, `/undo`, `/diff`) show a notice instead; use natural language or run them in the local Codex TUI.
+- **`@` session mentions** — mention another Berry Bot session. In the web app it becomes a chip; on send, the message includes that session's full ID so the agent can `inspect_peer` or `ping_peer` it (see [Peer sessions](./peer-sessions.md)). Inactive sessions are grouped in a collapsible section.
 - **`@` file mentions** — Codex and Copilot sessions also list files from the session's working directory.
 - **`$` skills** — skills available to the session.
 
@@ -193,7 +193,7 @@ On narrow screens the web app shows a source picker with **Photos**, **Camera**,
 
 ### Size limits
 
-- **Web:** files larger than 8 MB are uploaded in chunks, so large files do not have to fit in browser memory. The default limit is **512 MiB per file**. Change it with `HAPI_MAX_UPLOAD_BYTES` (bytes, capped at 10 GiB). The hub and the CLI each enforce this variable, so set it on both. If the CLI is too old for chunked uploads, the web app falls back to a single upload limited to 50 MB.
+- **Web:** files larger than 8 MB are uploaded in chunks, so large files do not have to fit in browser memory. The default limit is **512 MiB per file**. Change it with `BERRY_MAX_UPLOAD_BYTES` (bytes, capped at 10 GiB). The hub and the CLI each enforce this variable, so set it on both. If the CLI is too old for chunked uploads, the web app falls back to a single upload limited to 50 MB.
 - **iOS and Android:** up to 50 MB per file. Images larger than 4 MB are downscaled to 2048 px on the longest edge and re-encoded as JPEG before upload.
 
 Attachments cannot be combined with scheduled send.

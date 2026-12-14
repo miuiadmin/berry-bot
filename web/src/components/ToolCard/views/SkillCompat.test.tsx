@@ -29,7 +29,7 @@ function renderSkill(block: ToolCallBlock) {
 }
 
 describe('lowercase skill tool compat', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it('titles the card from the DSH {name} input', () => {
         renderSkill(skillBlock({ name: 'berryos-dev' }))

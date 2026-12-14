@@ -96,7 +96,7 @@ export function CodeBlock(props: {
             : { overflowY: 'hidden' as const }
 
     return (
-        <div ref={hostRef} data-hapi-code-block="true" className="aui-code-surface relative min-w-0 max-w-full overflow-hidden rounded-xl bg-[var(--app-code-bg)] shadow-none">
+        <div ref={hostRef} data-berry-code-block="true" className="aui-code-surface relative min-w-0 max-w-full overflow-hidden rounded-xl bg-[var(--app-code-bg)] shadow-none">
             <div className="aui-code-surface-header flex items-center justify-between gap-3 bg-[var(--app-code-header-bg)] pl-[22px] pr-[10px] py-2">
                 <div className="min-w-0 flex-1 truncate font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--app-code-header-fg)]">
                     {label}
@@ -105,10 +105,10 @@ export function CodeBlock(props: {
                     {showWrapToggle ? (
                         <button
                             type="button"
-                            data-hapi-code-wrap-toggle="true"
-                            data-hapi-wrap-enable-label={t('code.wrap.enable')}
-                            data-hapi-wrap-disable-label={t('code.wrap.disable')}
-                            data-hapi-share-export-exclude="true"
+                            data-berry-code-wrap-toggle="true"
+                            data-berry-wrap-enable-label={t('code.wrap.enable')}
+                            data-berry-wrap-disable-label={t('code.wrap.disable')}
+                            data-berry-share-export-exclude="true"
                             onClick={(event) => {
                                 event.stopPropagation()
                                 setCodeWrap(!codeWrap)
@@ -123,10 +123,10 @@ export function CodeBlock(props: {
                     {showCopyButton ? (
                         <button
                             type="button"
-                            data-hapi-code-copy="true"
-                            data-hapi-copy-label={t('code.copy')}
-                            data-hapi-copied-label={t('message.copied')}
-                            data-hapi-share-export-exclude="true"
+                            data-berry-code-copy="true"
+                            data-berry-copy-label={t('code.copy')}
+                            data-berry-copied-label={t('message.copied')}
+                            data-berry-share-export-exclude="true"
                             onClick={(event) => {
                                 event.stopPropagation()
                                 copy(props.code)
@@ -134,10 +134,10 @@ export function CodeBlock(props: {
                             className="rounded-md p-1 text-[var(--app-code-header-fg)] transition-colors hover:bg-[var(--app-code-copy-hover-bg)] hover:text-[var(--app-fg)]"
                             title={t('code.copy')}
                         >
-                            <span data-hapi-copy-default="true" className={copied ? 'hidden' : ''}>
+                            <span data-berry-copy-default="true" className={copied ? 'hidden' : ''}>
                                 <CopyIcon className="h-3.5 w-3.5" />
                             </span>
-                            <span data-hapi-copy-success="true" className={copied ? '' : 'hidden'}>
+                            <span data-berry-copy-success="true" className={copied ? '' : 'hidden'}>
                                 <CheckIcon className="h-3.5 w-3.5" />
                             </span>
                         </button>
@@ -146,12 +146,12 @@ export function CodeBlock(props: {
             </div>
 
             <div
-                data-hapi-code-body="true"
+                data-berry-code-body="true"
                 className={`min-w-0 w-full max-w-full ${codeWrap ? '' : 'overflow-x-auto'}`}
                 style={bodyStyle}
             >
                 <pre
-                    data-hapi-code-grid="true"
+                    data-berry-code-grid="true"
                     className={`shiki m-0 grid ${codeWrap ? 'w-full' : 'w-max min-w-full'} font-mono ${codeTextClass}`}
                     style={codeGridStyle}
                 >

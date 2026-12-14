@@ -108,7 +108,7 @@ describe('a runner asked to stop while the hub cannot be reached', () => {
     let home: string
 
     beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-stop-hub-away-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-hub-away-'))
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
             handlers = capturedHandlers
@@ -119,10 +119,10 @@ describe('a runner asked to stop while the hub cannot be reached', () => {
             mocks.exits.push({ code: code ?? 0, at: Date.now() })
             return undefined as never
         }) as never)
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
-        vi.stubEnv('HAPI_RUNNER_HEARTBEAT_INTERVAL', '3600000')
-        vi.stubEnv('HAPI_DISABLE_VERSION_HANDOFF', '1')
-        vi.stubEnv('HAPI_API_FALLBACK_URLS', '')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HEARTBEAT_INTERVAL', '3600000')
+        vi.stubEnv('BERRY_DISABLE_VERSION_HANDOFF', '1')
+        vi.stubEnv('BERRY_API_FALLBACK_URLS', '')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         runnerPromise = startRunner()
         await vi.waitFor(() => { expect(handlers.requestShutdown).toBeTypeOf('function') })

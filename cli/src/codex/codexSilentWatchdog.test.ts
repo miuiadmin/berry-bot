@@ -9,10 +9,10 @@ describe('Codex silent liveness watchdog (R3-15)', () => {
     it('resolves silent watchdog threshold from env with 10-minute default and disable support', () => {
         expect(DEFAULT_CODEX_SILENT_WATCHDOG_MS).toBe(10 * 60_000);
         expect(resolveCodexSilentWatchdogMs({})).toBe(600_000);
-        expect(resolveCodexSilentWatchdogMs({ HAPI_CODEX_SILENT_WATCHDOG_MS: '120000' })).toBe(120_000);
-        expect(resolveCodexSilentWatchdogMs({ HAPI_CODEX_SILENT_WATCHDOG_MS: '0' })).toBe(0);
-        expect(resolveCodexSilentWatchdogMs({ HAPI_CODEX_SILENT_WATCHDOG_MS: 'off' })).toBe(0);
-        expect(resolveCodexSilentWatchdogMs({ HAPI_CODEX_SILENT_WATCHDOG_MS: 'bogus' })).toBe(600_000);
+        expect(resolveCodexSilentWatchdogMs({ BERRY_CODEX_SILENT_WATCHDOG_MS: '120000' })).toBe(120_000);
+        expect(resolveCodexSilentWatchdogMs({ BERRY_CODEX_SILENT_WATCHDOG_MS: '0' })).toBe(0);
+        expect(resolveCodexSilentWatchdogMs({ BERRY_CODEX_SILENT_WATCHDOG_MS: 'off' })).toBe(0);
+        expect(resolveCodexSilentWatchdogMs({ BERRY_CODEX_SILENT_WATCHDOG_MS: 'bogus' })).toBe(600_000);
     });
 
     it('CodexAppServerClient.probeLiveness reports dead when disconnected or child exited', async () => {

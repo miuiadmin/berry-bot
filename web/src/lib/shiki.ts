@@ -305,14 +305,14 @@ export function clearHighlightCache(): void {
 /** How far outside the thread viewport a block still counts as visible (one screen, like the spec says). */
 const VISIBILITY_ROOT_MARGIN = '100% 0px'
 /** Event a caller dispatches on a code block (bubbles to the hook's host) to highlight it without the debounce. */
-export const HIGHLIGHT_NOW_EVENT = 'hapi-highlight-now'
+export const HIGHLIGHT_NOW_EVENT = 'berry-highlight-now'
 /** Attribute on the thread's scroll container (HappyThread.tsx); the nearest one is the IO root. */
-const THREAD_VIEWPORT_SELECTOR = '[data-hapi-thread-viewport]'
+const THREAD_VIEWPORT_SELECTOR = '[data-berry-thread-viewport]'
 
 /** Settled for a caller that waits for highlights: has tokens, or the hook gave up on this code. */
 function isHighlightSettled(pre: Element): boolean {
     if (pre.querySelector('[style*="--shiki"]')) return true
-    const state = pre.closest('[data-hapi-code-block], [data-hapi-code-body]')?.getAttribute('data-hapi-highlight-state')
+    const state = pre.closest('[data-berry-code-block], [data-berry-code-body]')?.getAttribute('data-berry-highlight-state')
     return state === 'unsupported' || state === 'failed'
 }
 
@@ -366,7 +366,7 @@ function useHighlightedCode<T>(
                 const highlighter = await getLanguageHighlighter(lang)
                 if (cancelled) return
                 if (!highlighter) {
-                    element?.setAttribute('data-hapi-highlight-state', 'unsupported')
+                    element?.setAttribute('data-berry-highlight-state', 'unsupported')
                     return
                 }
                 const run = () => {
@@ -383,7 +383,7 @@ function useHighlightedCode<T>(
             } catch {
                 // Offline/chunk/tokenization failures retain readable plain text.
                 if (!cancelled) {
-                    element?.setAttribute('data-hapi-highlight-state', 'failed')
+                    element?.setAttribute('data-berry-highlight-state', 'failed')
                     setResult(null)
                 }
             }
@@ -418,7 +418,7 @@ function useHighlightedCode<T>(
         }
 
         // verify-fix (v-render-b): a caller that needs the block highlighted *now* (the share-turn
-        // snapshot) dispatches `hapi-highlight-now` on the block; no debounce, cache first.
+        // snapshot) dispatches `berry-highlight-now` on the block; no debounce, cache first.
         const highlightNow = () => {
             if (cancelled) return
             started = true
@@ -436,7 +436,7 @@ function useHighlightedCode<T>(
             }
             void highlight(true)
         }
-        element?.addEventListener('hapi-highlight-now', highlightNow)
+        element?.addEventListener('berry-highlight-now', highlightNow)
         if (element && typeof IntersectionObserver !== 'undefined') {
             observer = new IntersectionObserver((entries) => {
                 if (cancelled) return
@@ -462,7 +462,7 @@ function useHighlightedCode<T>(
             cancelled = true
             stop()
             observer?.disconnect()
-            element?.removeEventListener('hapi-highlight-now', highlightNow)
+            element?.removeEventListener('berry-highlight-now', highlightNow)
         }
     }, [code, lang, render])
 

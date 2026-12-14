@@ -40,10 +40,11 @@ import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.MACHINE_DISPLAY_NAME_MAX_LENGTH
 import app.berry.protocol.wire.Machine
+import app.berry.protocol.wire.RunnerSkew
 import app.berry.protocol.wire.SessionRestartStaleJob
 import kotlinx.coroutines.launch
 
@@ -78,6 +79,7 @@ fun MachinesScreen(
     val machines by viewModel.machines.collectAsState()
     val online by viewModel.online.collectAsState()
     val restart by viewModel.restart.state.collectAsState()
+    val upgradeStates by viewModel.upgradeStates.collectAsState()
     val scope = rememberCoroutineScope()
 
     MachinesScreenContent(
@@ -100,6 +102,8 @@ fun MachinesScreen(
         onPreviewPlan = viewModel.restart::previewPlan,
         onClearStaleMeter = { meter -> scope.launch { viewModel.restart.clearStaleMeter(meter) } },
         onDismiss = viewModel.restart::dismiss,
+        upgradeStates = upgradeStates,
+        onUpgradeRunner = viewModel::upgradeRunner,
     )
 }
 
@@ -132,6 +136,8 @@ internal fun MachinesScreenContent(
     /** Removes one stale background-job record the plan named (P6s). */
     onClearStaleMeter: (SessionRestartStaleJob) -> Unit = {},
     onDismiss: () -> Unit = {},
+    upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
+    onUpgradeRunner: ((String) -> Unit)? = null,
 ) {
     // The restart controls stand down while a run of this page's own is open (web `restart.stage === 'idle'`).
     val idle = restart.stage == RestartStage.IDLE
@@ -158,6 +164,8 @@ internal fun MachinesScreenContent(
             // row and takes the focus with it (web `restartDisabled`, 2026-12-11 audit; ported in P6t).
             onRestartMachine = if (isOwner) onAskMachine else null,
             restartEnabled = idle,
+            upgradeStates = upgradeStates,
+            onUpgradeRunner = if (isOwner) onUpgradeRunner else null,
         )
     }
 
@@ -193,7 +201,7 @@ private fun RestartAllHeader(onlineCount: Int, enabled: Boolean, onRestartAll: (
         Text(
             text = stringResource(R.string.restart_all_online_count, onlineCount),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier
                 .weight(1f)
                 .testTag("restart-online-count")
@@ -224,6 +232,8 @@ internal fun MachineListContent(
     onRestartMachine: ((String) -> Unit)? = null,
     /** Whether that button may be pressed now: false while a run (or a confirm) of this page's own is open. */
     restartEnabled: Boolean = true,
+    upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
+    onUpgradeRunner: ((String) -> Unit)? = null,
 ) {
     SettingsSection(title = stringResource(R.string.machines_your)) {
         if (machines.isEmpty()) {
@@ -231,7 +241,7 @@ internal fun MachineListContent(
             Text(
                 text = stringResource(R.string.machines_empty),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.padding(12.dp),
             )
         } else {
@@ -246,6 +256,16 @@ internal fun MachineListContent(
                         onlineCount = onlineOf(machine.id),
                         onRestart = onRestartMachine?.let { ask -> { ask(machine.id) } },
                         restartEnabled = restartEnabled,
+                        upgradeState = upgradeStates[machine.id],
+                        onUpgradeRunner = if (
+                            onUpgradeRunner != null
+                            && machine.active
+                            && RunnerSkew.CAPABILITY_UPGRADE_RUNNER in (machine.metadata?.capabilities ?: emptyList())
+                        ) {
+                            { onUpgradeRunner(machine.id) }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -281,6 +301,8 @@ internal fun MachineRow(
     onRestart: (() -> Unit)? = null,
     /** False while a run of the page's own is open: the button stays where it is, and waits. */
     restartEnabled: Boolean = true,
+    upgradeState: RunnerUpgradeUiState? = null,
+    onUpgradeRunner: (() -> Unit)? = null,
 ) {
     var editing by rememberSaveable(machine.id) { mutableStateOf(false) }
     var draft by rememberSaveable(machine.id) { mutableStateOf("") }
@@ -392,7 +414,7 @@ internal fun MachineRow(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -405,17 +427,48 @@ internal fun MachineRow(
                 }
             }
             // One machine's sessions only: the same dialog, asked about this machine (web `MachineRow`).
-            if (onRestart != null && onlineCount > 0) {
-                BerryButton(
-                    // The visible label is the short one; the row's own name travels in the button's label.
-                    label = stringResource(R.string.restart_all_machine_button),
-                    onClick = onRestart,
-                    enabled = !saving && restartEnabled,
-                    variant = BerryButtonVariant.Outline,
-                    size = BerryButtonSize.Small,
-                    modifier = Modifier
-                        .testTag("restart-machine-button")
-                        .semantics { contentDescription = restartLabel },
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onUpgradeRunner != null) {
+                    val upgrading = upgradeState?.upgrading == true
+                    val ver = machine.metadata?.happyCliVersion?.takeIf { it.isNotBlank() }
+                    BerryButton(
+                        label = if (upgrading) {
+                            stringResource(R.string.machines_upgrading_runner)
+                        } else {
+                            stringResource(R.string.machines_upgrade_runner) + (ver?.let { " ($it)" } ?: "")
+                        },
+                        onClick = onUpgradeRunner,
+                        enabled = !saving && !upgrading,
+                        variant = BerryButtonVariant.Outline,
+                        size = BerryButtonSize.Small,
+                        modifier = Modifier.testTag("upgrade-runner-button"),
+                    )
+                }
+                if (onRestart != null && onlineCount > 0) {
+                    BerryButton(
+                        // The visible label is the short one; the row's own name travels in the button's label.
+                        label = stringResource(R.string.restart_all_machine_button),
+                        onClick = onRestart,
+                        enabled = !saving && restartEnabled,
+                        variant = BerryButtonVariant.Outline,
+                        size = BerryButtonSize.Small,
+                        modifier = Modifier
+                            .testTag("restart-machine-button")
+                            .semantics { contentDescription = restartLabel },
+                    )
+                }
+            }
+        }
+        upgradeState?.takeIf { !it.upgrading }?.let { state ->
+            val msg = state.message?.takeIf { it.isNotBlank() }
+                ?: if (state.isError) stringResource(R.string.machines_upgrade_runner_failed) else null
+            if (msg != null) {
+                val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isError) red else MaterialTheme.berry.hint,
+                    modifier = Modifier.padding(top = 4.dp).testTag("machine-upgrade-status"),
                 )
             }
         }
@@ -467,7 +520,7 @@ private fun ModelConfigBadge(state: String, onOpen: (() -> Unit)?, modifier: Mod
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier

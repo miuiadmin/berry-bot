@@ -6,10 +6,10 @@ export type TerminalToolDisplayMode = 'compact' | 'detailed'
 
 export const DEFAULT_TOOL_CARD_DISPLAY_MODE: ToolCardDisplayMode = 'grouped'
 
-const STORAGE_KEY = 'hapi-tool-card-display-mode'
-const LEGACY_GROUPING_STORAGE_KEY = 'hapi-tool-grouping-mode'
-const LEGACY_TERMINAL_STORAGE_KEY = 'hapi-terminal-tool-display-mode'
-const CHANGE_EVENT = 'hapi-tool-card-display-mode-change'
+const STORAGE_KEY = 'berry-tool-card-display-mode'
+const LEGACY_GROUPING_STORAGE_KEY = 'berry-tool-grouping-mode'
+const LEGACY_TERMINAL_STORAGE_KEY = 'berry-terminal-tool-display-mode'
+const CHANGE_EVENT = 'berry-tool-card-display-mode-change'
 
 export function getToolCardDisplayModeOptions(): ReadonlyArray<{ value: ToolCardDisplayMode; labelKey: string }> {
     return [

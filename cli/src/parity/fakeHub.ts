@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server as HttpServer } from 'n
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Server, type ServerOptions, type Socket } from '../../../hub/node_modules/socket.io'
-import type { UpdateMetadataAck, UpdateStateAck } from '@hapi/protocol'
+import type { UpdateMetadataAck, UpdateStateAck } from '@berry/protocol'
 
 import { monotonicTimeMs } from '../utils/time'
 

@@ -1,5 +1,5 @@
 import type { Metadata } from '@/api/types';
-import type { SessionStopPreparationLease } from '@hapi/protocol/rpcMethods';
+import type { SessionStopPreparationLease } from '@berry/protocol/rpcMethods';
 import { monotonicTimeMs } from '@/utils/time';
 
 type LocalPublicationClient = {

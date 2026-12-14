@@ -11,7 +11,7 @@ function toggleTheme() {
     const next = current === "dark" ? "light" : "dark";
     root.dataset.theme = next;
     try {
-        localStorage.setItem("hapi-theme", next);
+        localStorage.setItem("berry-theme", next);
     } catch {
         // Ignore storage errors
     }
@@ -36,10 +36,10 @@ export function SiteHeader({ page }: { page: Page }) {
             <a className="skip-link" href="#main">
                 {t.nav.skip}
             </a>
-            <div className="wrap flex h-16 items-center gap-6">
-                <a href={home} className="brand" aria-label="HAPI">
+            <div className="wrap flex h-16 items-center gap-2 sm:gap-6">
+                <a href={home} className="brand" aria-label="Berry Bot">
                     <Mark className="h-7 w-auto text-coral" />
-                    <span className="brand-word">HAPI</span>
+                    <span className="brand-word">Berry Bot</span>
                 </a>
                 <nav aria-label={t.nav.primary} className="hidden flex-1 lg:block">
                     <ul className="flex items-center gap-1">
@@ -55,7 +55,7 @@ export function SiteHeader({ page }: { page: Page }) {
                 <div className="ml-auto flex items-center gap-1.5 lg:ml-0">
                     <a className="docs-btn" href={DOCS.home}>
                         <BookOpen aria-hidden size={16} />
-                        {t.nav.docs}
+                        <span className="max-[400px]:sr-only">{t.nav.docs}</span>
                     </a>
                     <a
                         className="icon-btn text-sm font-semibold"

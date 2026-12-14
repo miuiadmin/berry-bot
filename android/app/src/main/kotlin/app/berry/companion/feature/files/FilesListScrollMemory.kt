@@ -11,7 +11,7 @@ import androidx.compose.runtime.snapshotFlow
  * workspace's third column swapping the browser for the viewer and back, or the
  * page leaving and returning — lands where the reader stopped instead of at the
  * top. The Android twin of the web's `sessionStorage` entry
- * `hapi-dir-scroll-<sessionId>:<activeTab>` (`web/src/routes/sessions/files.tsx`,
+ * `berry-dir-scroll-<sessionId>:<activeTab>` (`web/src/routes/sessions/files.tsx`,
  * `SCROLL_KEY_PREFIX`), which the web restores on mount and writes on unmount.
  *
  * Android needs it for one more reason than the web does: the three lists are
@@ -56,7 +56,7 @@ class FilesListScrollMemory(private val capacity: Int = MAX_ENTRIES) {
         /** App-wide map, the stand-in for one browsing session's `sessionStorage`. */
         val shared = FilesListScrollMemory()
 
-        internal const val KEY_PREFIX = "hapi-dir-scroll-"
+        internal const val KEY_PREFIX = "berry-dir-scroll-"
         /** The search results list's key segment (the two tabs keep their storage keys). */
         internal const val SEARCH_TAB = "search"
         internal const val MAX_ENTRIES = 64
@@ -73,7 +73,7 @@ class FilesListScrollKeys(
     val hubUrl: String,
     val sessionId: String,
 ) {
-    /** The tab's own list (web `hapi-dir-scroll-<sessionId>:<activeTab>`). */
+    /** The tab's own list (web `berry-dir-scroll-<sessionId>:<activeTab>`). */
     fun key(tab: FilesTab): String = memory.key(hubUrl, sessionId, tab.storageKey)
 
     /** The search results list, which stands in for either tab while a query is typed. */

@@ -26,7 +26,7 @@ function pull() {
         body: 'Searching Home buries title hits below recent /home/ path matches.',
         head: { sha: HEAD }, base: { sha: BASE, ref: 'main' },
         user: { login: 'contributor' }, state: 'open', draft: false, labels: [],
-        html_url: 'https://github.com/tiann/hapi/pull/1842',
+        html_url: 'https://github.com/miuiadmin/berry-bot/pull/1842',
     };
 }
 
@@ -67,14 +67,14 @@ function finding(overrides = {}) {
 
 function review(overrides = {}) {
     return {
-        id: 1, body: 'Previous review\n\n*HAPI Bot*', commit_id: HEAD, state: 'COMMENTED',
+        id: 1, body: 'Previous review\n\n*Berry Bot*', commit_id: HEAD, state: 'COMMENTED',
         user: { type: 'Bot', login: 'github-actions[bot]' }, submitted_at: '2026-09-13T00:00:00Z',
         ...overrides,
     };
 }
 
 function harness(t) {
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'hapi-pr-review-test-'));
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'berry-pr-review-test-'));
     t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
     const state = {
         pull: pull(), reviews: [], posts: [], outputs: {}, diffReads: 0, getCalls: 0,
@@ -82,7 +82,7 @@ function harness(t) {
     };
     const labelNames = () => state.pull.labels.map(label => label.name);
     const env = { GITHUB_WORKSPACE: path.resolve(__dirname, '../..'), RUNNER_TEMP: temporary };
-    const context = { repo: { owner: 'tiann', repo: 'hapi' }, payload: { pull_request: { number: 1842 } } };
+    const context = { repo: { owner: 'miuiadmin', repo: 'berry-bot' }, payload: { pull_request: { number: 1842 } } };
     const core = {
         info: () => {},
         warning: message => { state.warnings.push(message); },
@@ -120,7 +120,7 @@ function harness(t) {
             createReview: async payload => {
                 state.posts.push(payload);
                 if (state.publishError) throw state.publishError;
-                return { data: { html_url: 'https://github.com/tiann/hapi/pull/1842#pullrequestreview-1' } };
+                return { data: { html_url: 'https://github.com/miuiadmin/berry-bot/pull/1842#pullrequestreview-1' } };
             },
         } },
         paginate: async (method, params) => {
@@ -211,7 +211,7 @@ test('renders Chinese status labels and questions, preserving the bot signature'
     assert.match(body, /实现方向 — 未评审/);
     assert.match(body, /代码实现 — 未评审/);
     assert.match(body, /需要支持哪种用户操作/);
-    assert.ok(body.endsWith('*HAPI Bot*'));
+    assert.ok(body.endsWith('*Berry Bot*'));
     assert.doesNotMatch(body, /未发现可报告的代码缺陷/);
 });
 
@@ -270,7 +270,7 @@ test('fingerprint includes title, body, head, target and policy, excluding norma
 
 test('requires a submitted review from an allowed bot and an exact generated footer', () => {
     const snapshot = { pull: { head_sha: HEAD }, input_id: 'f'.repeat(64) };
-    const body = `Reviewed\n\n${marker(snapshot.input_id)}\n*HAPI Bot*`;
+    const body = `Reviewed\n\n${marker(snapshot.input_id)}\n*Berry Bot*`;
     const valid = review({ body });
     const candidates = [
         valid,
@@ -399,7 +399,7 @@ test('prompt JSON examples satisfy the publisher contract', () => {
 });
 
 test('reads the fixed head against its merge base, including spaces, Unicode, renames and deletions', t => {
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'hapi-review-diff-test-'));
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'berry-review-diff-test-'));
     t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
     const git = (...args) => execFileSync('git', args, { cwd: temporary, encoding: 'utf8' });
     const commit = () => git('-c', 'user.name=Review test', '-c', 'user.email=review@example.invalid',

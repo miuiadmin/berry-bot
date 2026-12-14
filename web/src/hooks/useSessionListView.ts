@@ -44,16 +44,16 @@ export const DEFAULT_SESSION_LIST_VIEW: SessionListView = {
     baselineMode: false
 }
 
-const SORT_KEY = 'hapi-session-list-sort'
-const STATUS_KEY = 'hapi-session-list-status'
-const ACTIVE_FIRST_KEY = 'hapi-session-list-active-first'
-const UNREAD_ONLY_KEY = 'hapi-session-list-unread-only'
-const COMPACT_ROWS_KEY = 'hapi-session-list-compact-rows'
-const SHOW_PRESENCE_BADGE_KEY = 'hapi-session-list-show-presence-badge'
-const EAGER_LOADING_KEY = 'hapi-session-list-eager-loading'
-const BASELINE_MODE_KEY = 'hapi-session-list-baseline-mode'
+const SORT_KEY = 'berry-session-list-sort'
+const STATUS_KEY = 'berry-session-list-status'
+const ACTIVE_FIRST_KEY = 'berry-session-list-active-first'
+const UNREAD_ONLY_KEY = 'berry-session-list-unread-only'
+const COMPACT_ROWS_KEY = 'berry-session-list-compact-rows'
+const SHOW_PRESENCE_BADGE_KEY = 'berry-session-list-show-presence-badge'
+const EAGER_LOADING_KEY = 'berry-session-list-eager-loading'
+const BASELINE_MODE_KEY = 'berry-session-list-baseline-mode'
 // Pre-status "Show active sessions only" setting; read once as the default status.
-const LEGACY_ACTIVE_ONLY_KEY = 'hapi-show-active-sessions-only'
+const LEGACY_ACTIVE_ONLY_KEY = 'berry-show-active-sessions-only'
 
 const SORTS: readonly SessionListSort[] = ['last-message', 'created']
 const STATUSES: readonly SessionListStatus[] = ['all', 'active', 'archived']

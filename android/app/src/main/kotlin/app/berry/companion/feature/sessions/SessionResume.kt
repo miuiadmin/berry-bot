@@ -63,7 +63,7 @@ fun resolveAgentSessionIdFromMetadata(metadata: SessionMetadata?): String? {
  *
  * Cursor: a definitive [cursorChatOnDisk] `false` still blocks. Probe failure
  * / unknown (`null`) must NOT be treated as missing data — allow reopen and
- * show honest messaging (tiann/hapi#1084).
+ * show honest messaging (upstream #1084).
  */
 fun inactiveSessionCanResume(
     active: Boolean,

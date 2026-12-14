@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The list sections outside the directory groups that fold, and the stored
- * key each one answers to (web `hapi.closed-sections.v1`). `PINNED` holds the
+ * key each one answers to (web `berry.closed-sections.v1`). `PINNED` holds the
  * sessions pinned everywhere, `IN_PROGRESS` the floating work section, and
  * `BOTS` the top bots section — all are sections of their own, not
  * directories, so they need keys that can never collide with a group key
@@ -48,7 +48,7 @@ enum class SessionSectionFold(val storedKey: String) {
  * Per-directory-group and per-section collapse overrides for the grouped
  * session list (web `SessionList.tsx` `collapseOverrides` + the two saved
  * section folds). Web keeps the groups in a plain in-memory `Map` that a
- * reload drops and the sections in `hapi.closed-sections.v1:<scope>`; Android
+ * reload drops and the sections in `berry.closed-sections.v1:<scope>`; Android
  * processes get killed constantly, so both persist (DataStore twin below),
  * keyed by the account's own scope (`hubKey`).
  */

@@ -10,7 +10,7 @@ const BUILD_YEAR = String(new Date().getFullYear());
 function devSsr(): Plugin {
     let server: ViteDevServer;
     return {
-        name: "hapi-dev-ssr",
+        name: "berry-dev-ssr",
         apply: "serve",
         configureServer(s) {
             server = s;
@@ -37,6 +37,7 @@ function devSsr(): Plugin {
 export default defineConfig({
     plugins: [react(), tailwindcss(), devSsr()],
     define: {
+        "import.meta.env.BERRY_SITE_URL": JSON.stringify(process.env.BERRY_SITE_URL ? new URL(process.env.BERRY_SITE_URL).origin : ""),
         __BUILD_YEAR__: JSON.stringify(BUILD_YEAR),
     },
     resolve: {

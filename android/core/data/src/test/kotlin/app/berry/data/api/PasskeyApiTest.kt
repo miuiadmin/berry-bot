@@ -29,7 +29,7 @@ class PasskeyApiTest {
     private val jwt = fakeJwt(expSeconds = 4_000_000_000)
 
     private val creationOptions =
-        """{"rp":{"id":"auth.hapi.run","name":"HAPI"},"user":{"id":"dXNlcg","name":"hapi@hub"},"challenge":"Y2g"}"""
+        """{"rp":{"id":"auth.hapi.run","name":"Berry Bot"},"user":{"id":"dXNlcg","name":"berry@hub"},"challenge":"Y2g"}"""
     private val assertion =
         """{"id":"Y3JlZA","rawId":"Y3JlZA","type":"public-key","response":{"clientDataJSON":"e30"}}"""
 

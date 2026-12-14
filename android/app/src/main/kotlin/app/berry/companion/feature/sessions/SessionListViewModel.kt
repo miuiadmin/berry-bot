@@ -122,7 +122,7 @@ data class SessionRowUi(
     val runningJob: AttachedJob? get() = summary.runningAttachedJob
 }
 
-/** Work that outlives the agent (tiann/hapi#1404); web `hasRunningAttachedJob`. */
+/** Work that outlives the agent (upstream #1404); web `hasRunningAttachedJob`. */
 val SessionSummary.runningAttachedJob: AttachedJob?
     get() = attachedJob?.takeIf { it.isRunning }
 
@@ -593,7 +593,7 @@ class SessionListViewModel(
     /**
      * Cursor chat-store probe (`GET /api/sessions/:id/cursor-chat-store`).
      * Fail-loud default: an unwired probe throws, which the gate catches as
-     * "unknown" → soft-allow reopen + unverified hint (tiann/hapi#1084).
+     * "unknown" → soft-allow reopen + unverified hint (upstream #1084).
      * Navigation wires it to the hub API.
      */
     private val cursorChatStoreProbe: suspend (String) -> CursorChatStoreStatus = {
@@ -726,7 +726,7 @@ class SessionListViewModel(
 
     /**
      * The saved folds of the two sections above the directory groups (web
-     * `hapi.closed-sections.v1:<scope>`), hub-scoped through
+     * `berry.closed-sections.v1:<scope>`), hub-scoped through
      * [SessionGroupCollapsePrefs.sections]. Absent = open, which is where a
      * fresh account begins; a fold is only ever written by a tap made with no
      * filter on ([setSectionCollapsed]).
@@ -1187,7 +1187,7 @@ class SessionListViewModel(
         // reading it is measured against come from one clock.
         scope.launch { sseState.collect { state -> stampOutageOnThisClock(state) } }
         scope.launch { fallbackPoll() }
-        // The machine pick (web `hapi-session-list-machine-filter`): restored
+        // The machine pick (web `berry-session-list-machine-filter`): restored
         // before the first list is built, so a list the operator narrowed
         // last time opens narrowed instead of flashing All. A pick no machine
         // answers falls back to All in the invalidator below.
@@ -1861,7 +1861,7 @@ class SessionListViewModel(
 
     /**
      * A pinned / in-progress header tap: flip that section's saved fold. The
-     * web keeps these two in `hapi.closed-sections.v1:<scope>` beside the
+     * web keeps these two in `berry.closed-sections.v1:<scope>` beside the
      * directory folds, and so does this — hub-scoped, so two accounts on one
      * phone keep their own.
      *
@@ -2545,7 +2545,7 @@ class SessionListViewModel(
 
     /**
      * As [deleteSession], with the job-record clearing the row asked for
-     * (tiann/hapi#1404): `clearAttachedJobs` is true when the row still holds
+     * (upstream #1404): `clearAttachedJobs` is true when the row still holds
      * a `running` attached job. The store erases only the records that stopped
      * reporting (a live meter is the hub's to refuse, 2026-12-11 audit); false
      * — the web's "just delete" — lists nothing and lets the 409 flow say so.

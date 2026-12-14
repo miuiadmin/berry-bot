@@ -1,35 +1,35 @@
 ---
-description: "Paid native HAPI apps for iOS, Android and macOS (Mac Catalyst): pairing with your hub, passkey sign-in, notifications and settings."
+description: "Native Berry Bot apps for iOS, Android and macOS (Mac Catalyst): pairing with your hub, passkey sign-in, notifications and settings."
 ---
 
 # Native apps (iOS / Android)
 
-HAPI offers native iOS and Android apps for controlling sessions on a hub
+Berry Bot offers native iOS and Android apps for controlling sessions on a hub
 you run. Agents execute on your CLI/Runner machines; the hub stores the session
 history. The apps connect directly to that hub and share the same conversations
 as the [Web/PWA](./pwa.md).
 
-The native apps are paid downloads. The [Web/PWA](./pwa.md) is free, works in
+The [Web/PWA](./pwa.md) is free, works in
 any phone browser and still covers some features on iOS; see
 [Features available through the web](#features-available-through-the-web).
 
 ## Install
 
-| Platform | Device requirement | Download |
+| Platform | Device requirement | Build instructions |
 |---|---|---|
-| iOS / iPadOS | iOS 17 or newer | [App Store](https://apps.apple.com/app/id6805699104) |
-| macOS | macOS 14 or newer, Apple silicon (same App Store purchase as iOS, runs via Mac Catalyst) | [App Store](https://apps.apple.com/app/id6805699104) |
-| Android | Android 8.0 (API 26) or newer | [Google Play](https://play.google.com/store/apps/details?id=run.hapi.companion) |
+| iOS / iPadOS | iOS 17 or newer | [iOS](https://github.com/miuiadmin/berry-bot/blob/main/ios/README.md) |
+| macOS | macOS 14 or newer, Apple silicon (Mac Catalyst) | [iOS](https://github.com/miuiadmin/berry-bot/blob/main/ios/README.md) |
+| Android | Android 8.0 (API 26) or newer | [Android](https://github.com/miuiadmin/berry-bot/blob/main/android/README.md) |
 
-Store builds include native push through the encrypted push relay; no Firebase
+The upstream project sells its own native apps through the [App Store](https://apps.apple.com/app/id6805699104) and [Google Play](https://play.google.com/store/apps/details?id=run.hapi.companion). These are not Berry Bot builds. Upstream store builds include native push through the encrypted push relay; no Firebase
 or Apple developer setup is needed on your hub. See [Notifications](#notifications).
 
 ### Build from source (developers)
 
 The app source is in the repository. Development builds follow the
-[iOS README](https://github.com/tiann/hapi/blob/main/ios/README.md) (Xcode 27.1
-or newer, shared `Hapi` scheme; device builds require signing) or the
-[Android README](https://github.com/tiann/hapi/blob/main/android/README.md)
+[iOS README](https://github.com/miuiadmin/berry-bot/blob/main/ios/README.md) (Xcode 27.1
+or newer, shared `Berry` scheme; device builds require signing) or the
+[Android README](https://github.com/miuiadmin/berry-bot/blob/main/android/README.md)
 (JDK 17+, Android SDK, Gradle wrapper). Self-built apps need their own push
 configuration; see [Notifications](#notifications).
 
@@ -38,14 +38,14 @@ configuration; see [Notifications](#notifications).
 1. Start your hub, or use an existing HTTPS hub endpoint:
 
    ```bash
-   hapi hub --relay
+   berry-bot hub
    ```
 
 2. Open the native app and choose a pairing method:
 
    - **Scan QR:** use the in-app scanner with either QR code printed by the
      hub. Web **Settings → Companion pairing** also shows the companion QR.
-   - **Open a pairing link:** `hapicompanion://bind` opens the app's pairing
+   - **Open a pairing link:** `berrybot://bind` (or legacy `hapicompanion://bind`) opens the app's pairing
      flow. Confirm the hub before pairing.
    - **Enter manually:** supply the hub URL and access token printed by the
      hub. On iOS, enter just the domain/IP and optional port; the separate
@@ -75,20 +75,20 @@ without a usable scanner.
 
 After you pair a device with the access token, you can add a passkey for that hub in **Settings → Passkeys**. iOS syncs it through iCloud Keychain, and Android 9+ through Google Password Manager. On another device, choose **Sign in with a passkey** and pick the credential in the system sheet (it shows the Hub address): one check signs you in to that Hub, without typing its URL. Manual Hub entry remains available for long addresses or credentials without a discoverable address.
 
-- Web and App passkeys use the shared `auth.hapi.run` relying party. Register once in either client to sign in to that same Hub from both. Configure the Hub’s `HAPI_PUBLIC_URL` as its canonical HTTPS origin; no association files are needed on your own domain.
+- Web and App passkeys use the shared `auth.hapi.run` relying party. Native builds need the correct app and signing identity in the RP’s association files; see the [auth contract](../api/client-contract/auth.md). Configure the Hub’s `BERRY_PUBLIC_URL` as its canonical HTTPS origin; no association files are needed on your own domain.
 - Rotating the hub's access token, or deleting the passkey, signs out every device that signed in with it.
 - See [Authentication](./authentication.md) for all sign-in methods.
 
 ## Sessions and everyday use
 
-Start an agent on your computer with `hapi` and choose an installed agent, or
+Start an agent on your computer with `berry-bot` and choose an installed agent, or
 run a [specific agent command](./agents.md). The session appears in the app.
 
 To create sessions from your phone, start a [Runner](./installation.md#runner-setup)
 on the machine that will execute the agent:
 
 ```bash
-hapi runner start
+berry-bot runner start
 ```
 
 In the app, select **New Session**, choose an online machine, directory and
@@ -100,7 +100,7 @@ directory browsing and session creation.
 |---|---|
 | Chat and permissions | Streaming messages, history, tool inspection, approvals and question answering on both platforms. |
 | Composer | Text, photos/camera/files, drafts, queued-message actions, `/` command suggestions and steering when supported by the session. Both apps offer `@` references to other sessions, plus file references on Codex/Copilot. Android keeps a chosen session reference as one inline chip that is inserted, moved and deleted as a unit (`@name` on the wire); iOS, and file references on both apps, are editable text. |
-| Android incoming shares | Share files, photos, text or links to HAPI, choose a session and confirm sending from its composer. The picker can switch paired hubs and explicitly restore stopped sessions. |
+| Android incoming shares | Share files, photos, text or links to Berry Bot, choose a session and confirm sending from its composer. The picker can switch paired hubs and explicitly restore stopped sessions. |
 | Session controls | Both support pin, rename, stopping a turn and sending to resume an inactive session. Active sessions can be archived; inactive sessions can be reopened explicitly or deleted. |
 | Files and Git | Open **Session files** from the chat menu to browse/search files, inspect Git status and read diffs. |
 | Scratchlist | On iOS, tap the tray beside the composer attachment button to enter **Save draft** mode; Android uses the chat menu. Text and attachments sync within the session. |
@@ -110,9 +110,9 @@ directory browsing and session creation.
 
 ### Share to an Android session
 
-In another app, choose **Share → HAPI**, then select a session. Use the hub
+In another app, choose **Share → Berry Bot**, then select a session. Use the hub
 menu to choose another paired hub, or search the session list. A stopped
-session asks for restoration before files can upload. HAPI adds the files and
+session asks for restoration before files can upload. Berry Bot adds the files and
 any accompanying text to the session composer, preserving its existing draft;
 review the content and tap **Send**.
 
@@ -207,15 +207,14 @@ is suppressed locally because the conversation is already visible.
 
 | App build | Push requirements |
 |---|---|
-| Google Play build | A current hub uses the encrypted push relay by default when no private FCM credentials are configured. Google Play services and FCM connectivity are required. |
-| App Store build | A current hub uses the encrypted push relay by default. No Apple developer credentials are needed on the user's hub. |
+| Upstream Google Play build | A current hub uses the encrypted push relay by default when no private FCM credentials are configured. Google Play services and FCM connectivity are required. |
+| Upstream App Store build | A current hub uses the encrypted push relay by default. No Apple developer credentials are needed on the user's hub. |
 | Private Android Firebase project | Bundle that project's client configuration and configure matching Firebase service-account credentials on the hub for direct FCM. |
 | Android without Firebase configuration | Session features work; FCM push is unavailable. |
 | Self-signed iOS build | Configure direct APNs or a self-hosted push relay with credentials matching the app's developer account, bundle ID and APNs environment. Follow the iOS README's signing instructions. |
 
 The official push relay carries encrypted notification content and routing
-metadata. It is separate from the network tunnel enabled by `hapi hub --relay`,
-so it also works with hubs reached through another HTTPS setup. Private direct
+metadata. It also works with hubs reached through another HTTPS setup. Private direct
 FCM delivery uses an unencrypted notification data payload; direct APNs remains
 encrypted. See [Notifications](./notifications.md#native-app-notifications)
 and the [push contract](../api/native-companion-contract.md) for configuration.
@@ -231,7 +230,7 @@ both platforms try paired hubs to resolve the session.
 | Symptom | Check |
 |---|---|
 | Pairing cannot reach the hub | Use the HTTPS hub origin, verify phone network access and certificate trust, and check the hub's listening address or reverse proxy. |
-| Protocol mismatch | Update the app from the App Store / Google Play and update the hub; both apps require the hub protocol version to equal their supported version. |
+| Protocol mismatch | Rebuild the app from the current source and update the hub; both apps require the hub protocol version to equal their supported version. |
 | Re-pairing requested | Use the current access token, including the intended namespace suffix. |
 | No machines for New Session | Start the Runner, verify its connection and namespace, and check agent availability on that machine. |
 | Microphone missing | Configure a standard transcription provider and ensure the hub is reachable. |

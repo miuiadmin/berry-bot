@@ -1,41 +1,41 @@
 ---
-description: "Coding agents supported by HAPI (Claude Code, Codex, Cursor, Grok Build, OpenCode, Kimi, Copilot, Antigravity, Pi, DeepSeek Harness) and which features each supports."
+description: "Coding agents supported by Berry Bot (Claude Code, Codex, Cursor, Grok Build, OpenCode, Kimi, Copilot, Antigravity, Pi, DeepSeek Harness) and which features each supports."
 ---
 
 # Supported Agents
 
-HAPI is a wrapper around AI coding agents. One CLI (`hapi <agent>`) starts any supported agent locally and exposes the same session for remote control from the web app, PWA, and Telegram — with permission prompts, message queueing, and seamless handoff between terminal and phone.
+Berry Bot is a wrapper around AI coding agents. One CLI (`berry-bot <agent>`) starts any supported agent locally and exposes the same session for remote control from the web app, PWA, and Telegram — with permission prompts, message queueing, and seamless handoff between terminal and phone.
 
-Run `hapi` without arguments to choose an agent interactively. The picker shows
+Run `berry-bot` without arguments to choose an agent interactively. The picker shows
 all supported agents alphabetically by command name; missing or misconfigured
-agents are disabled with a reason. Scripts must use `hapi <agent> [options]`.
-`hapi --help` shows HAPI's own help. Options after an agent name belong to that
+agents are disabled with a reason. Scripts must use `berry-bot <agent> [options]`.
+`berry-bot --help` shows Berry Bot's own help. Options after an agent name belong to that
 agent's integration; their supported syntax varies by agent.
 
 ## Support matrix
 
 | Agent | Command | Integration | Local | Remote | Permission modes | Resume |
 |-------|---------|-------------|:-----:|:------:|------------------|:------:|
-| Claude Code | `hapi claude` | Terminal wrapper (local) + `claude` in stream-json mode (remote) | ✓ | ✓ | `default` `acceptEdits` `auto` `bypassPermissions` `plan` | ✓ |
-| Codex | `hapi codex` | Native terminal + `codex app-server` (Codex 0.154.0+) | ✓ | ✓ | `default` `read-only` `autoReview` `yolo` (+ `plan` collaboration mode) | ✓ |
-| Cursor Agent | `hapi cursor` | ACP (`agent acp`); legacy stream-json resume | ✓ | ✓ | `default` `plan` `ask` `debug` `autoReview` `yolo` | ✓ |
-| Grok Build | `hapi grok` | ACP (`grok agent stdio`) | ✓ | ✓ | `default` `auto` `plan` `bypassPermissions` | ✓ |
-| GitHub Copilot | `hapi copilot` | ACP (`copilot --acp --stdio`) | ✓ | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
-| Kimi | `hapi kimi` | ACP (`kimi acp`) | ✓ | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
-| OpenCode | `hapi opencode` | ACP (`opencode acp`) | ✓ | ✓ | `default` `plan` `yolo` | ✓ |
-| DeepSeek Harness | `hapi dsh` | ACP (`dsh --profile acp` or configured server) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
-| Hermes | `hapi hermes` | ACP (`hermes acp`) | — | ✓ | `default` `safe-yolo` `yolo` | ✓ |
-| Berry Agent | `hapi berry` | ACP (`berry acp`) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
-| ZCode | `hapi zcode` | ACP via community bridge (`zcode-acp-server` driving the ZCode app CLI) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
-| Antigravity (agy) | `hapi agy` | ACP (`agy acp`, agy 1.5.0+); persistent stream-json for older agy | — | ✓ | `request-review` `acceptEdits` `plan` `always-proceed` | ✓ |
-| Pi | `hapi pi` | `pi --mode rpc` (JSON-line RPC over stdio) | — | ✓ | none (always auto-approve) | ✓ |
+| Claude Code | `berry-bot claude` | Terminal wrapper (local) + `claude` in stream-json mode (remote) | ✓ | ✓ | `default` `acceptEdits` `auto` `bypassPermissions` `plan` | ✓ |
+| Codex | `berry-bot codex` | Native terminal + `codex app-server` (Codex 0.154.0+) | ✓ | ✓ | `default` `read-only` `autoReview` `yolo` (+ `plan` collaboration mode) | ✓ |
+| Cursor Agent | `berry-bot cursor` | ACP (`agent acp`); legacy stream-json resume | ✓ | ✓ | `default` `plan` `ask` `debug` `autoReview` `yolo` | ✓ |
+| Grok Build | `berry-bot grok` | ACP (`grok agent stdio`) | ✓ | ✓ | `default` `auto` `plan` `bypassPermissions` | ✓ |
+| GitHub Copilot | `berry-bot copilot` | ACP (`copilot --acp --stdio`) | ✓ | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
+| Kimi | `berry-bot kimi` | ACP (`kimi acp`) | ✓ | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
+| OpenCode | `berry-bot opencode` | ACP (`opencode acp`) | ✓ | ✓ | `default` `plan` `yolo` | ✓ |
+| DeepSeek Harness | `berry-bot dsh` | ACP (`dsh --profile acp` or configured server) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
+| Hermes | `berry-bot hermes` | ACP (`hermes acp`) | — | ✓ | `default` `safe-yolo` `yolo` | ✓ |
+| Berry Agent | `berry-bot berry` | ACP (`berry acp`) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
+| ZCode | `berry-bot zcode` | ACP via community bridge (`zcode-acp-server` driving the ZCode app CLI) | — | ✓ | `default` `read-only` `safe-yolo` `yolo` | ✓ |
+| Antigravity (agy) | `berry-bot agy` | ACP (`agy acp`, agy 1.5.0+); persistent stream-json for older agy | — | ✓ | `request-review` `acceptEdits` `plan` `always-proceed` | ✓ |
+| Pi | `berry-bot pi` | `pi --mode rpc` (JSON-line RPC over stdio) | — | ✓ | none (always auto-approve) | ✓ |
 | Gemini CLI | — | **Removed** — Google sunset the consumer Gemini CLI (2026-06-18) | — | — | — | — |
 
-Gemini is no longer launchable: `hapi gemini` is kept as a tombstone command that prints a clear error, and existing Gemini sessions remain viewable in the web UI but cannot be resumed.
+Gemini is no longer launchable: `berry-bot gemini` is kept as a tombstone command that prints a clear error, and existing Gemini sessions remain viewable in the web UI but cannot be resumed.
 
 ### Feature support
 
-Steer, effort and history controls apply to sessions under remote control. The web UI shows a control only when the running session supports it; "probed" means HAPI checks the installed agent build at runtime and hides the control on builds without it.
+Steer, effort and history controls apply to sessions under remote control. The web UI shows a control only when the running session supports it; "probed" means Berry Bot checks the installed agent build at runtime and hides the control on builds without it.
 
 | Agent | Steer | Effort switch | Fork / rewind | Branch | Import local history |
 |-------|:-----:|:-------------:|:-------------:|:------:|:--------------------:|
@@ -52,7 +52,7 @@ Steer, effort and history controls apply to sessions under remote control. The w
 
 - **Steer** delivers a queued message into the running turn instead of waiting for it to end. See [Composer](./composer.md).
 - **Fork / rewind** use the agent's native history; **Branch** starts a new Claude Code or Codex session from a Claude Code or Codex conversation's visible history, optionally switching agents. See [Conversation history](./conversation-history.md).
-- **Import local history** brings sessions started outside HAPI into the session list. See [Import local sessions](./import-local-sessions.md).
+- **Import local history** brings sessions started outside Berry Bot into the session list. See [Import local sessions](./import-local-sessions.md).
 
 Source: `STEERING_SUPPORTED_FLAVORS` in `shared/src/modes.ts`, `shared/src/flavors.ts`, and the per-agent history capabilities in `shared/src/conversationHistory.ts`.
 
@@ -60,33 +60,33 @@ Source: `STEERING_SUPPORTED_FLAVORS` in `shared/src/modes.ts`, `shared/src/flavo
 
 ### ACP
 
-Most remote integrations speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) over stdio through a shared HAPI backend. ACP gives remote sessions bidirectional permission approval, plan/todo updates, question UI, model catalogs, and session resume via `session/load`. Cursor, Grok, Copilot, Kimi, OpenCode, Antigravity, DeepSeek Harness, Hermes, and Berry Agent remote sessions all run over ACP. DSH's official ACP server is automation-focused and currently supports committed assistant output, cancellation, one-shot permissions, native session resume via `session/resume`, per-turn model switching through `session/set_config_option`, and — since 0.2.2 — client MCP server mounts at `session/new`, which HAPI uses to bridge its own MCP tools into DSH sessions; it does not provide live tool/reasoning telemetry. Legacy or incompatible DSH ACP servers fall back to a fresh session when native resume is unavailable. Hermes' ACP adapter similarly resumes through `session/resume` (replaying its transcript, which HAPI suppresses in favor of its own Hub history) and exposes models as `category: "model"` config options applied with `session/set_config_option`. Berry Agent's ACP face exposes its SQLite session catalog through `session/list` and `session/resume` without transcript replay, and surfaces models the same config-option way.
+Most remote integrations speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) over stdio through a shared Berry Bot backend. ACP gives remote sessions bidirectional permission approval, plan/todo updates, question UI, model catalogs, and session resume via `session/load`. Cursor, Grok, Copilot, Kimi, OpenCode, Antigravity, DeepSeek Harness, Hermes, and Berry Agent remote sessions all run over ACP. DSH's official ACP server is automation-focused and currently supports committed assistant output, cancellation, one-shot permissions, native session resume via `session/resume`, per-turn model switching through `session/set_config_option`, and — since 0.2.2 — client MCP server mounts at `session/new`, which Berry Bot uses to bridge its own MCP tools into DSH sessions; it does not provide live tool/reasoning telemetry. Legacy or incompatible DSH ACP servers fall back to a fresh session when native resume is unavailable. Hermes' ACP adapter similarly resumes through `session/resume` (replaying its transcript, which Berry Bot suppresses in favor of its own Hub history) and exposes models as `category: "model"` config options applied with `session/set_config_option`. Berry Agent's ACP face exposes its SQLite session catalog through `session/list` and `session/resume` without transcript replay, and surfaces models the same config-option way.
 
 ### Permission modes
 
-Permission modes are per-agent — each flavor exposes its own set (see the matrix above). Set the mode at launch with `--permission-mode <mode>` or a shortcut flag (`--yolo`, `--plan`, `--auto-review`, depending on the agent), and switch it mid-session from the web UI or with `hapi set-mode <session-id-or-prefix> <mode>` (active sessions switch immediately; inactive ones use it on their next resume). Semantics vary per agent; see the per-agent sections below.
+Permission modes are per-agent — each flavor exposes its own set (see the matrix above). Set the mode at launch with `--permission-mode <mode>` or a shortcut flag (`--yolo`, `--plan`, `--auto-review`, depending on the agent), and switch it mid-session from the web UI or with `berry-bot set-mode <session-id-or-prefix> <mode>` (active sessions switch immediately; inactive ones use it on their next resume). Semantics vary per agent; see the per-agent sections below.
 
 ### Local and remote mode
 
-Work **locally** in the terminal or **remotely** from web/phone, keeping the same conversation when you hand off. The support matrix shows which interfaces each agent offers; DSH, Hermes, Berry Agent, Pi, and Antigravity accept input only through HAPI's remote interface.
+Work **locally** in the terminal or **remotely** from web/phone, keeping the same conversation when you hand off. The support matrix shows which interfaces each agent offers; DSH, Hermes, Berry Agent, Pi, and Antigravity accept input only through Berry Bot's remote interface.
 
 - **Remote → local:** continue in the terminal. If it shows the remote-control screen, press double-space to return to local input.
-- **Local → remote:** send a message from the web UI or phone; HAPI handles the handoff.
+- **Local → remote:** send a message from the web UI or phone; Berry Bot handles the handoff.
 
 See [Seamless Handoff](./how-it-works.md#seamless-handoff) for details.
 
 ### Resuming sessions
 
 ```bash
-hapi resume                # Interactive picker of resumable sessions on this machine
-hapi resume <session-id>   # Resume a specific HAPI session
+berry-bot resume                # Interactive picker of resumable sessions on this machine
+berry-bot resume <session-id>   # Resume a specific Berry Bot session
 ```
 
-`hapi resume` reopens the conversation on this machine, including active sessions you were using from your phone. Gemini cannot be resumed. DSH resume depends on the configured ACP server: current DSH ACP profiles restore the native session, while a fresh-session-only server starts a new session with a status message. Pi and Antigravity resume with input still controlled from HAPI rather than the terminal. Hermes resume restores the native gateway session through `session/resume`; the history replay it emits is suppressed because the Hub transcript is the UI source. Berry Agent resume restores the native SQLite session through `session/resume`.
+`berry-bot resume` reopens the conversation on this machine, including active sessions you were using from your phone. Gemini cannot be resumed. DSH resume depends on the configured ACP server: current DSH ACP profiles restore the native session, while a fresh-session-only server starts a new session with a status message. Pi and Antigravity resume with input still controlled from Berry Bot rather than the terminal. Hermes resume restores the native gateway session through `session/resume`; the history replay it emits is suppressed because the Hub transcript is the UI source. Berry Agent resume restores the native SQLite session through `session/resume`.
 
 ### Displaying images
 
-HAPI supports two image delivery methods: Markdown images embedded in conversation text and the `display_image` tool.
+Berry Bot supports two image delivery methods: Markdown images embedded in conversation text and the `display_image` tool.
 
 #### Client support
 
@@ -131,7 +131,7 @@ In Web/PWA, successfully loaded Markdown images can be clicked, tapped, or opene
 
 #### Using display_image
 
-Use the available HAPI `display_image` tool with an absolute filesystem path when:
+Use the available Berry Bot `display_image` tool with an absolute filesystem path when:
 
 - The image needs to be viewable in both Web/PWA and native clients.
 - The image is outside the session workspace.
@@ -149,16 +149,16 @@ Follow an explicit user or workspace preference when supported and permitted. Wi
 
 For a Web/PWA-only workflow, users can record a preference in their agent's workspace instruction file, such as `AGENTS.md`:
 
-> I use HAPI Web/PWA only. Prefer Markdown for local images that meet HAPI's workspace, size, and format requirements. Otherwise, use the available `display_image` tool when the file meets that tool's requirements.
+> I use Berry Bot Web/PWA only. Prefer Markdown for local images that meet Berry Bot's workspace, size, and format requirements. Otherwise, use the available `display_image` tool when the file meets that tool's requirements.
 
 Normally show each image once. Do not deliver the same image through both Markdown and a display tool, or redisplay a user-provided image, unless requested.
 
 Check each method's own requirements before using it. Do not switch delivery methods to bypass denied file access or tool approval.
 
 
-### Mathematical formulas in HAPI Markdown
+### Mathematical formulas in Berry Bot Markdown
 
-HAPI renders LaTeX-style mathematics through KaTeX. When generating or revising Markdown intended for display in HAPI, follow these rules exactly:
+Berry Bot renders LaTeX-style mathematics through KaTeX. When generating or revising Markdown intended for display in Berry Bot, follow these rules exactly:
 
 - Use `\( ... \)` for inline mathematics.
 - Use `\[ ... \]` for standalone display mathematics.
@@ -172,9 +172,9 @@ Before sending a response, check every mathematical expression for the correct d
 
 ## Cursor Agent
 
-HAPI supports [Cursor Agent CLI](https://cursor.com/docs/cli/using) for running Cursor's AI coding agent with remote control via web and phone.
+Berry Bot supports [Cursor Agent CLI](https://cursor.com/docs/cli/using) for running Cursor's AI coding agent with remote control via web and phone.
 
-When Cursor resumes mid-idle (for example after a Shell `notify_on_output` wake) and emits ACP activity, HAPI bumps session thinking over the normal `session-alive` keepalive so the list does not stay stuck idle. See [FAQ](./faq.md#why-did-my-session-look-idle-when-the-agent-woke-itself).
+When Cursor resumes mid-idle (for example after a Shell `notify_on_output` wake) and emits ACP activity, Berry Bot bumps session thinking over the normal `session-alive` keepalive so the list does not stay stuck idle. See [FAQ](./faq.md#why-did-my-session-look-idle-when-the-agent-woke-itself).
 
 ### Prerequisites
 
@@ -192,18 +192,18 @@ agent --version
 ### Usage
 
 ```bash
-hapi cursor                    # Start Cursor Agent session
-hapi cursor resume <chatId>    # Resume a specific chat
-hapi cursor --continue         # Resume the most recent chat
-hapi cursor --plan             # Start in Plan mode (shortcut)
-hapi cursor --mode plan        # Start in Plan mode
-hapi cursor --mode ask         # Start in Ask mode
-hapi cursor --auto-review      # Start with Auto (Smart Auto)
-hapi cursor --yolo             # Bypass approval prompts (--force)
-hapi cursor --model <model>    # Specify model
-hapi cursor --cursor-worktree              # Cursor-native worktree (auto-named)
-hapi cursor --cursor-worktree feature-x    # Cursor-native worktree (named)
-hapi cursor --cursor-add-dir ../shared     # Extra workspace root (repeatable)
+berry-bot cursor                    # Start Cursor Agent session
+berry-bot cursor resume <chatId>    # Resume a specific chat
+berry-bot cursor --continue         # Resume the most recent chat
+berry-bot cursor --plan             # Start in Plan mode (shortcut)
+berry-bot cursor --mode plan        # Start in Plan mode
+berry-bot cursor --mode ask         # Start in Ask mode
+berry-bot cursor --auto-review      # Start with Auto (Smart Auto)
+berry-bot cursor --yolo             # Bypass approval prompts (--force)
+berry-bot cursor --model <model>    # Specify model
+berry-bot cursor --cursor-worktree              # Cursor-native worktree (auto-named)
+berry-bot cursor --cursor-worktree feature-x    # Cursor-native worktree (named)
+berry-bot cursor --cursor-add-dir ../shared     # Extra workspace root (repeatable)
 ```
 
 Single-file ACP edits can display the before/after diff even when Cursor delivers it separately from the file path.
@@ -225,10 +225,10 @@ Cursor ACP questions accept the options offered by the agent. Skip leaves the qu
 
 ### Cursor-native worktree & multi-root
 
-- New Session **Worktree** for Cursor uses Cursor's `--worktree` (`~/.cursor/worktrees/<repo>/<name>`), not HAPI's sibling-directory worktree.
-- Exception: if the spawn `directory` is **already** a linked git worktree (HAPI feature worktree, `driver/`, etc.), the runner does **not** pass `--cursor-worktree` — nesting hangs ACP initialize ([#1085](https://github.com/tiann/hapi/issues/1085)). Use the directory as cwd instead.
+- New Session **Worktree** for Cursor uses Cursor's `--worktree` (`~/.cursor/worktrees/<repo>/<name>`), not Berry Bot's sibling-directory worktree.
+- Exception: if the spawn `directory` is **already** a linked git worktree (Berry Bot feature worktree, `driver/`, etc.), the runner does **not** pass `--cursor-worktree` — nesting hangs ACP initialize ([#1085](https://github.com/tiann/hapi/issues/1085)). Use the directory as cwd instead.
 - Mid-session: send `/worktree`, `/apply-worktree`, `/delete-worktree`, or `/add-dir <path>` (isolated pass-through).
-- CLI: `hapi cursor --cursor-worktree feature-x --cursor-add-dir ../shared`
+- CLI: `berry-bot cursor --cursor-worktree feature-x --cursor-add-dir ../shared`
 - ACP ignores Cursor's plain-text `Using worktree: …` stdout banner so remote `sessionType: worktree` can initialize (fixed in [#1085](https://github.com/tiann/hapi/issues/1085)). Other non-JSON ACP stdout remains a fatal protocol error.
 
 ### Slash pass-through (remote)
@@ -241,16 +241,16 @@ Interactive TUI-only commands (`/config`, `/mcp`, `/sandbox`, `/btw`, `/rewind`,
 
 ### Modes
 
-- **Local mode** - Run `hapi cursor` from terminal. Full interactive experience.
-- **Remote mode** - Spawn from web/phone when no terminal. New Cursor sessions use `agent acp` with HAPI permission approval, plan/question UI, and richer tool updates. Legacy sessions created before the ACP migration may still resume via the old `agent -p` stream-json path temporarily.
+- **Local mode** - Run `berry-bot cursor` from terminal. Full interactive experience.
+- **Remote mode** - Spawn from web/phone when no terminal. New Cursor sessions use `agent acp` with Berry Bot permission approval, plan/question UI, and richer tool updates. Legacy sessions created before the ACP migration may still resume via the old `agent -p` stream-json path temporarily.
 
 ### Model errors
 
-Cursor sometimes reports a transient model error inside a turn instead of failing it. HAPI detects these, shows a banner in the chat and an indicator in the session list, and sends a notification. **Bridge & retry** re-sends your last message as a one-shot recovery prompt; a new message from you always takes precedence. The hub owner can opt in to automatic retry (off by default).
+Cursor sometimes reports a transient model error inside a turn instead of failing it. Berry Bot detects these, shows a banner in the chat and an indicator in the session list, and sends a notification. **Bridge & retry** re-sends your last message as a one-shot recovery prompt; a new message from you always takes precedence. The hub owner can opt in to automatic retry (off by default).
 
 ### Limitations
 
-- **Multitask UI** - `/multitask` is slash-driven; HAPI does not yet provide an Agents Window-style fleet pane. Subagent `cursor/task` notifications show as CursorTask cards when the agent emits them.
+- **Multitask UI** - `/multitask` is slash-driven; Berry Bot does not yet provide an Agents Window-style fleet pane. Subagent `cursor/task` notifications show as CursorTask cards when the agent emits them.
 - **Legacy sessions** - Cursor sessions created before the ACP migration can still resume temporarily via stream-json. Start a new Cursor session to get ACP permissions, plans, todos, and question support.
 - **Session resume** - ACP sessions resume through `session/load`. Old stream-json `session_id` values are not loadable via ACP; those sessions keep using the legacy path until you start fresh.
 
@@ -260,7 +260,7 @@ New cursor remote sessions go through ACP, which handles `AskQuestion` via the b
 
 When running cursor-agent under `--print --output-format stream-json`, the cursor-agent CLI returns a synthetic `Questions skipped by the user, continue with the information you already have` response for the `AskQuestion` tool because there is no IDE surface to render the question. The agent's underlying model can interpret this as legitimate user consent and act on it.
 
-HAPI's legacy event converter intercepts this synthetic response and rewrites it to an explicit `no_input_surface` error (`status: failed`), so downstream consumers (web UI, Telegram, log readers) surface the fabrication as an error instead of silently passing through fabricated consent. The intercept scans the raw `tool_call` payload for the literal marker text and is scoped to `AskQuestion`-shaped (and converter-fallback `name=unknown`) calls; legitimate read/write/function tools are not affected.
+Berry Bot's legacy event converter intercepts this synthetic response and rewrites it to an explicit `no_input_surface` error (`status: failed`), so downstream consumers (web UI, Telegram, log readers) surface the fabrication as an error instead of silently passing through fabricated consent. The intercept scans the raw `tool_call` payload for the literal marker text and is scoped to `AskQuestion`-shaped (and converter-fallback `name=unknown`) calls; legitimate read/write/function tools are not affected.
 
 The intercept drains naturally with the legacy session population - resumed pre-ACP sessions are the only path that still hits this code.
 
@@ -268,7 +268,7 @@ Tracking issue: [tiann/hapi#784](https://github.com/tiann/hapi/issues/784).
 
 ## Grok Build
 
-HAPI can run the official Grok Build CLI locally and control the same coding session remotely from the Web/PWA.
+Berry Bot can run the official Grok Build CLI locally and control the same coding session remotely from the Web/PWA.
 
 ### Install
 
@@ -294,7 +294,7 @@ grok version
 
 ### Authenticate
 
-HAPI reuses the Grok CLI's local authentication. On a headless runner machine, authenticate once with device-code login:
+Berry Bot reuses the Grok CLI's local authentication. On a headless runner machine, authenticate once with device-code login:
 
 ```bash
 grok login --device-auth
@@ -306,89 +306,89 @@ Alternatively, configure an xAI API key in the runner environment:
 export XAI_API_KEY="xai-..."
 ```
 
-Do not place API keys in HAPI configuration files, logs, or a repository.
+Do not place API keys in Berry Bot configuration files, logs, or a repository.
 
 ### Start a session
 
 Start the native Grok Build TUI:
 
 ```bash
-hapi grok
+berry-bot grok
 ```
 
 Start with explicit launch settings:
 
 ```bash
-hapi grok --model grok-4.5 --effort low --permission-mode default
-hapi grok --yolo    # Shortcut for --permission-mode bypassPermissions
+berry-bot grok --model grok-4.5 --effort low --permission-mode default
+berry-bot grok --yolo    # Shortcut for --permission-mode bypassPermissions
 ```
 
-Sessions created from a HAPI runner start in remote mode automatically. Terminal-created sessions start in the native Grok TUI and can switch to remote control without parsing terminal output.
+Sessions created from a Berry Bot runner start in remote mode automatically. Terminal-created sessions start in the native Grok TUI and can switch to remote control without parsing terminal output.
 
 ### Permission modes
 
 Grok exposes four permission modes:
 
-- `default` — tool requests are shown in HAPI for approval or denial.
-- `auto` — Grok's own Auto mode: HAPI forwards Grok's `/auto` command to the session. Auto depends on account and CLI-build availability — if Grok does not advertise the `/auto` command, HAPI falls back to `default` and posts a notice in the session.
-- `plan` — HAPI asks Grok to plan only and rejects tool execution requests.
+- `default` — tool requests are shown in Berry Bot for approval or denial.
+- `auto` — Grok's own Auto mode: Berry Bot forwards Grok's `/auto` command to the session. Auto depends on account and CLI-build availability — if Grok does not advertise the `/auto` command, Berry Bot falls back to `default` and posts a notice in the session.
+- `plan` — Berry Bot asks Grok to plan only and rejects tool execution requests.
 - `bypassPermissions` — tool requests are automatically approved for the session (`--yolo` shortcut).
 
 Use `bypassPermissions` only in a trusted workspace.
 
 ### Resume and handoff
 
-Remote mode uses Grok's ACP stdio agent (`grok agent stdio`). HAPI stores the native Grok session ID and uses it for:
+Remote mode uses Grok's ACP stdio agent (`grok agent stdio`). Berry Bot stores the native Grok session ID and uses it for:
 
 - ACP `session/load` after a restart.
 - `grok --resume <session-id>` when switching back to the native TUI.
-- `hapi resume <hapi-session-id>` from a terminal.
+- `berry-bot resume <berry-session-id>` from a terminal.
 
-For a new local session, HAPI supplies a UUID with `grok --session-id`, so the session can be resumed without scraping the fullscreen TUI.
+For a new local session, Berry Bot supplies a UUID with `grok --session-id`, so the session can be resumed without scraping the fullscreen TUI.
 
 ### Fork and rewind
 
-When the Grok CLI build advertises them, HAPI uses Grok's ACP extension methods to fork the conversation (current point or from an earlier message, via `_x.ai/session/fork`) and to rewind the conversation to an earlier prompt (via `_x.ai/rewind/*`). Capabilities are probed per session, so older builds simply hide these controls.
+When the Grok CLI build advertises them, Berry Bot uses Grok's ACP extension methods to fork the conversation (current point or from an earlier message, via `_x.ai/session/fork`) and to rewind the conversation to an earlier prompt (via `_x.ai/rewind/*`). Capabilities are probed per session, so older builds simply hide these controls.
 
 ### Model and effort controls
 
-The Create page discovers Grok's ACP model catalog and the reasoning-effort choices advertised for each model. Remote sessions can switch both model and effort between turns; HAPI applies them through ACP `session/set_model` and `session/set_mode`. From the terminal, pick them at launch with `--model <model>` and `--effort <level>`.
+The Create page discovers Grok's ACP model catalog and the reasoning-effort choices advertised for each model. Remote sessions can switch both model and effort between turns; Berry Bot applies them through ACP `session/set_model` and `session/set_mode`. From the terminal, pick them at launch with `--model <model>` and `--effort <level>`.
 
-HAPI also exposes Grok's common slash commands, discovers skills from `.grok/skills`, `~/.grok/skills`, and shared `.agents/skills`, and asks Grok to set a concise HAPI session title after the first normal prompt.
+Berry Bot also exposes Grok's common slash commands, discovers skills from `.grok/skills`, `~/.grok/skills`, and shared `.agents/skills`, and asks Grok to set a concise Berry Bot session title after the first normal prompt.
 
 ### Current limitations
 
-- OAuth/device-code login must be completed outside the HAPI Web UI.
+- OAuth/device-code login must be completed outside the Berry Bot Web UI.
 - Grok subscription, credit, and model availability are controlled by xAI.
 
 If a remote session reports authentication failure, run `grok login --device-auth` on the runner machine and retry.
 
 ## DeepSeek Harness
 
-`hapi dsh` uses the shared ACP transport and keeps DSH's runtime outside HAPI. The
+`berry-bot dsh` uses the shared ACP transport and keeps DSH's runtime outside Berry Bot. The
 default entrypoint is the official `dsh` CLI with `--profile acp` (the ACP profile
 ships with `@deepseek-ai/dsh` since 0.2.0). Configure a different ACP server or a
-source checkout with `HAPI_DSH_ACP_COMMAND`, `HAPI_DSH_ACP_CONFIG`, or the JSON
-argument array `HAPI_DSH_ACP_ARGS_JSON`. `HAPI_DSH_ACP_CONFIG` passes a `--config`
-path to the server named by `HAPI_DSH_ACP_COMMAND`; on the default official CLI
+source checkout with `BERRY_DSH_ACP_COMMAND`, `BERRY_DSH_ACP_CONFIG`, or the JSON
+argument array `BERRY_DSH_ACP_ARGS_JSON`. `BERRY_DSH_ACP_CONFIG` passes a `--config`
+path to the server named by `BERRY_DSH_ACP_COMMAND`; on the default official CLI
 (which has no `--config` flag) it is applied as a `--patch` overlay on top of
 `--profile acp`.
 
 ```bash
 npm install -g @deepseek-ai/dsh@0.2.0-rc.2
-hapi dsh
+berry-bot dsh
 ```
 
 ### Interactive questions
 
-With the official `dsh --profile acp` launch, DSH asks through the existing HAPI
+With the official `dsh --profile acp` launch, DSH asks through the existing Berry Bot
 question card and waits in the same turn until you answer, skip, or stop. This
 uses DSH's native question tool rather than a timed MCP tool call. There is no
 new Hub setting or change to your DSH profile. The installed DSH must provide
 `@deepseek-ai/dsh-tool-ask-user` and the native question service (verified with
 `0.2.2-rc.5`). A custom ACP command keeps its existing behavior; if it wraps the
-official CLI and forwards `--patch`, opt in with `HAPI_DSH_NATIVE_QUESTIONS=1`.
-Set `HAPI_DSH_NATIVE_QUESTIONS=0` to disable the integration.
+official CLI and forwards `--patch`, opt in with `BERRY_DSH_NATIVE_QUESTIONS=1`.
+Set `BERRY_DSH_NATIVE_QUESTIONS=0` to disable the integration.
 
 The standalone legacy demo is still published as `@deepseek-ai/dsh-acp-demo`; use
 it through an explicit override and an exact version such as `0.1.0-rc.7` rather
@@ -400,16 +400,16 @@ npm install -g @deepseek-ai/dsh-acp-demo@0.1.0-rc.7
 
 The demo package has not tracked recent DSH releases; resume support here was
 validated against `@deepseek-ai/dsh` 0.2.0-rc.2 launched with `dsh --profile
-acp` (via `HAPI_DSH_ACP_COMMAND=dsh` and
-`HAPI_DSH_ACP_ARGS_JSON='["--profile","acp"]'`).
+acp` (via `BERRY_DSH_ACP_COMMAND=dsh` and
+`BERRY_DSH_ACP_ARGS_JSON='["--profile","acp"]'`).
 
 A published package still needs a DSH Cordis composition/config. A source
 checkout can be launched directly:
 
 ```bash
-export HAPI_DSH_ACP_COMMAND=pnpm
-export HAPI_DSH_ACP_ARGS_JSON='["--dir", "/path/to/deepseek-harness", "run", "demo:acp"]'
-hapi dsh
+export BERRY_DSH_ACP_COMMAND=pnpm
+export BERRY_DSH_ACP_ARGS_JSON='["--dir", "/path/to/deepseek-harness", "run", "demo:acp"]'
+berry-bot dsh
 ```
 
 Reasoning effort is switched through DSH's `reasoning_effort` ACP config option.
@@ -423,62 +423,62 @@ model switch (DSH itself resets it to the new model's default).
 Existing DSH sessions can be imported from `~/.dsh/sessions/` (see
 [Import local sessions](./import-local-sessions.md)).
 
-DSH sessions are remote-only. HAPI resumes DSH sessions through their native
+DSH sessions are remote-only. Berry Bot resumes DSH sessions through their native
 ACP session ids (`session/resume`); sessions without a native id report resume
 as unavailable rather than falling back to a fresh shell. Aborting a running
 turn (pause) closes the ACP session — the next message resumes the same durable
 session, so the conversation history survives the pause (a fresh session is
-only opened when the stored id no longer resumes). HAPI does not inject
+only opened when the stored id no longer resumes). Berry Bot does not inject
 MCP servers or expose an effort picker because the official ACP contract
 leaves those surfaces to the DSH composition; the model picker lists what the
-ACP server advertises. Permission policy is controlled HAPI-side through the
+ACP server advertises. Permission policy is controlled Berry Bot-side through the
 shared ACP permission bridge: pick a launch mode (`--permission-mode`, or
 `--yolo`) and switch mid-session from the web UI — resuming re-applies the
 stored mode and model. One-shot permission requests auto-approve under
-yolo-style modes and escalate to the standard HAPI permission card otherwise.
+yolo-style modes and escalate to the standard Berry Bot permission card otherwise.
 
-HAPI's `$` skill menu for DSH sessions reads the same skill roots DSH's own
+Berry Bot's `$` skill menu for DSH sessions reads the same skill roots DSH's own
 skill filesystem uses: `$DSH_HOME/skills` (`~/.dsh/skills` by default), the
 project's `.dsh/skills`, and the shared `~/.agents/skills` / `.agents/skills`
-directories. The MCP bridge HAPI mounts at session creation carries the
+directories. The MCP bridge Berry Bot mounts at session creation carries the
 `skill_lookup` tool, so a skill named in the prompt resolves through those
 same roots for DSH sessions too, exactly like the other ACP flavors.
 
 ## Hermes
 
-`hapi hermes` uses the shared ACP transport with the `hermes` CLI's `acp`
+`berry-bot hermes` uses the shared ACP transport with the `hermes` CLI's `acp`
 subcommand (`hermes acp`). The Hermes ACP adapter connects to (and, when
 absent, automatically starts) the local Hermes gateway daemon, so a normal
 Hermes installation on the runner machine is the only prerequisite. Configure a
-different entrypoint with `HAPI_HERMES_ACP_COMMAND` or a JSON argument array
-with `HAPI_HERMES_ACP_ARGS_JSON`; an overridden command receives no default
+different entrypoint with `BERRY_HERMES_ACP_COMMAND` or a JSON argument array
+with `BERRY_HERMES_ACP_ARGS_JSON`; an overridden command receives no default
 arguments.
 
-Hermes sessions are remote-only. HAPI stores the native Hermes gateway session
+Hermes sessions are remote-only. Berry Bot stores the native Hermes gateway session
 id and restores it with `session/resume` after a restart or archive; the
-adapter replays the session transcript on resume and HAPI suppresses that
+adapter replays the session transcript on resume and Berry Bot suppresses that
 replay, keeping its own Hub message history as the source for the chat UI.
 Model selection is available: the gateway's model catalog is exposed through
 the session RPC `ListHermesModels` (ids are opaque `provider:model` strings)
 and applied per turn with ACP `session/set_config_option`. Effort pickers are
 not exposed in v1; Hermes' `thought_level` config option can wire one up later.
 
-HAPI permission modes map onto Hermes's edit-approval axis: `default` keeps
+Berry Bot permission modes map onto Hermes's edit-approval axis: `default` keeps
 Hermes asking, `safe-yolo` maps to `accept_edits`, and `yolo` maps to
 `dont_ask`. Dangerous-command and sensitive-path approvals always surface as
-ACP `session/request_permission`; the HAPI permission bridge auto-approves
+ACP `session/request_permission`; the Berry Bot permission bridge auto-approves
 them according to the selected mode (`yolo` approves for the session,
 `safe-yolo` one turn at a time). Hermes has no read-only mode, so none is
 offered. Session titles are generated by the Hub, matching other ACP flavors
 without a native rename tool.
 
-HAPI's `$` skill menu for Hermes sessions reads the same skill roots Hermes
+Berry Bot's `$` skill menu for Hermes sessions reads the same skill roots Hermes
 itself uses: `$HERMES_HOME/skills` (`~/.hermes/skills` by default), the
 project's `.hermes/skills`, and the shared `~/.agents/skills` / `.agents/skills`
-directories. HAPI bridges its MCP server into Hermes sessions: the bridge is
+directories. Berry Bot bridges its MCP server into Hermes sessions: the bridge is
 mounted on both `session/new` and `session/resume`, and every respawned
 `hermes acp` child remounts the same server list. Through it, `ask_user_question`
-surfaces as the interactive question card on every HAPI client (Hermes's
+surfaces as the interactive question card on every Berry Bot client (Hermes's
 automation-only ACP profile has no native ask-user tool), `skill_lookup`
 resolves named skills from those same roots, and the peer tools ride along
 behind the peer-tools toggle. Slash commands are routed by the Hermes gateway
@@ -486,15 +486,15 @@ rather than read from files.
 
 ## Berry Agent
 
-`hapi berry` uses the shared ACP transport with the `berry` CLI's `acp`
+`berry-bot berry` uses the shared ACP transport with the `berry` CLI's `acp`
 subcommand (`berry acp`). The Berry CLI (berry-agent, Node.js ≥ 24) carries its
 own plugin runtime, so a normal berry-agent installation on the runner machine
 is the only prerequisite. Configure a different entrypoint with
-`HAPI_BERRY_ACP_COMMAND` or a JSON argument array with
-`HAPI_BERRY_ACP_ARGS_JSON`; an overridden command receives no default
+`BERRY_AGENT_ACP_COMMAND` or a JSON argument array with
+`BERRY_AGENT_ACP_ARGS_JSON`; an overridden command receives no default
 arguments.
 
-Berry sessions are remote-only. HAPI stores the native Berry session id (Berry
+Berry sessions are remote-only. Berry Bot stores the native Berry session id (Berry
 persists sessions in its own SQLite store) and restores it with
 `session/resume` after a restart or archive; the Hub message history remains
 the source for the chat UI. Model selection happens at spawn time only: the
@@ -503,28 +503,28 @@ the source for the chat UI. Model selection happens at spawn time only: the
 ACP face has no config-option surface, so there is no in-session model picker
 and no `ListBerryModels` catalog RPC. Effort pickers are not exposed.
 
-HAPI permission modes map onto Berry's sandbox axis: `default` maps to the
+Berry Bot permission modes map onto Berry's sandbox axis: `default` maps to the
 workspace-write sandbox, `read-only` maps to Berry's read-only sandbox,
 `safe-yolo` maps to `accept_edits`, and `yolo` maps to `dont_ask` (danger).
-Tool approvals always surface as ACP `session/request_permission`; the HAPI
+Tool approvals always surface as ACP `session/request_permission`; the Berry Bot
 permission bridge auto-approves them according to the selected mode (`yolo`
 approves for the session, `safe-yolo` one turn at a time). Session titles are
 generated by the Hub, matching other ACP flavors without a native rename tool.
 
-HAPI's `$` skill menu for Berry sessions reads the same skill roots berry-agent
+Berry Bot's `$` skill menu for Berry sessions reads the same skill roots berry-agent
 itself uses: `$BERRY_AGENT_DATA_DIR/skills` (`~/.berry-agent/skills` by
 default) and the shared `~/.agents/skills` / `.agents/skills` directories (the
-project layer is the shared `.agents/skills`). HAPI's MCP bridge (including
+project layer is the shared `.agents/skills`). Berry Bot's MCP bridge (including
 the `ask_user_question` tool and skill lookup) is seeded into each session's
 isolated data directory through Berry's plugin face — an `enabled.yaml`
-`core:mcp` row pointing at the HAPI MCP server with a 600s tool timeout —
+`core:mcp` row pointing at the Berry Bot MCP server with a 600s tool timeout —
 because Berry's ACP face rejects non-empty `mcpServers` mounts. Ask-user
 prompts surface through the shared permission card pipeline and are exempt
 from `yolo` auto-approval, so questions always reach the operator.
 
 ## ZCode
 
-`hapi zcode` drives Zhipu's GLM Coding Plan agent (the ZCode desktop app's
+`berry-bot zcode` drives Zhipu's GLM Coding Plan agent (the ZCode desktop app's
 bundled CLI) through the community `zcode-acp-server` ACP bridge
 (`npm install -g zcode-acp-server`, Node.js >= 22). The bridge is spawned as a
 bare command with two env overlays: `ZCODE_BIN` pointing at the app's bundled
@@ -535,41 +535,41 @@ provider table live inside the app bundle) and you must have logged in once
 interactively — credentials persist under `~/.zcode/v2`, and the app does not
 need to keep running.
 
-ZCode sessions are remote-only. HAPI permission modes map onto the bridge's
+ZCode sessions are remote-only. Berry Bot permission modes map onto the bridge's
 mode axis: `default` maps to `build`, `read-only` to `plan`, `safe-yolo` to
 `guarded`, and `yolo` to `yolo`; the mapping is applied at spawn and
 re-asserted at runtime and after respawns. Native sessions resume through ACP
 `session/resume` (the bridge hands out lazy session ids that stay stable
-across bridge restarts; HAPI stores the id as `zcodeSessionId`). Model
+across bridge restarts; Berry Bot stores the id as `zcodeSessionId`). Model
 selection uses the config-options rail: the `model` config option reports
-opaque `providerId\\modelId` values which HAPI lists through the
+opaque `providerId\\modelId` values which Berry Bot lists through the
 `listZcodeModels` session RPC and applies verbatim via
 `session/set_config_option`. AskUserQuestion prompts degrade to per-question
 `request_permission` popups (the bridge client does not advertise
-elicitation); HAPI detects this shape, renders it as the question-card
+elicitation); Berry Bot detects this shape, renders it as the question-card
 pipeline, and exempts it from `yolo` auto-approval. Abort goes through the
 standard `session/cancel` notification. Effort is not configurable (thought
 level variants are per-model inside ZCode).
 
 ## Other agents
 
-- **Claude Code** (`hapi claude`) — local sessions wrap the native TUI; remote sessions run the `claude` CLI with stream-json input/output. In remote sessions you can **Steer** a queued message into the running turn (Claude folds it in at the next tool boundary) and change the effort level without restarting Claude. [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code)
-- **Codex** (`hapi codex`) — OpenAI's Codex CLI, with terminal/Web control and a dedicated `plan` mode. See [Codex shared sessions](./codex-shared-sessions.md) for resume, terminal-exit behavior, and launch options. [openai/codex](https://github.com/openai/codex)
+- **Claude Code** (`berry-bot claude`) — local sessions wrap the native TUI; remote sessions run the `claude` CLI with stream-json input/output. In remote sessions you can **Steer** a queued message into the running turn (Claude folds it in at the next tool boundary) and change the effort level without restarting Claude. [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code)
+- **Codex** (`berry-bot codex`) — OpenAI's Codex CLI, with terminal/Web control and a dedicated `plan` mode. See [Codex shared sessions](./codex-shared-sessions.md) for resume, terminal-exit behavior, and launch options. [openai/codex](https://github.com/openai/codex)
 
-  The composer remembers and toggles **fast mode** (Codex's fast service tier) for remote sessions. Remote sessions also load the MCP servers configured in your Codex config alongside HAPI's own tools. To use a custom model catalog, set `HAPI_CODEX_MODEL_CATALOG_JSON` to an absolute path (or `~/…`); HAPI passes it to Codex as `model_catalog_json` unless you already pass that setting with `-c`.
-- **GitHub Copilot** (`hapi copilot`) — Copilot CLI over ACP (`copilot --acp --stdio`). Remote sessions can pick a reasoning effort in the composer when the active model offers one; HAPI applies it before the next turn through ACP `session/set_config_option`. [GitHub Copilot](https://github.com/features/copilot)
-- **Kimi** (`hapi kimi`) — Moonshot AI's Kimi CLI over ACP (`kimi acp`). Remote sessions can pick a thinking level in the composer when the active model offers one; HAPI applies it before the next turn through ACP `session/set_config_option`. [MoonshotAI/kimi-cli](https://github.com/MoonshotAI/kimi-cli)
-- **OpenCode** (`hapi opencode`) — the open-source OpenCode agent over ACP (`opencode acp`). Remote sessions support **Steer**; on OpenCode v2, steered messages are delivered at the next step boundary, and HAPI can fork and rewind the conversation through OpenCode's native history. Remote sessions on Windows with OpenCode v2 support `/compact` and show upstream retry status in the chat. Local OpenCode sessions can be imported into HAPI ([Import local sessions](./import-local-sessions.md)). [opencode.ai](https://opencode.ai)
-- **Antigravity** (`hapi agy`) — Google's Antigravity CLI (`agy`) over ACP
-  (`agy acp`, added in agy 1.5.0). HAPI checks `agy --version` when the
+  The composer remembers and toggles **fast mode** (Codex's fast service tier) for remote sessions. Remote sessions also load the MCP servers configured in your Codex config alongside Berry Bot's own tools. To use a custom model catalog, set `BERRY_CODEX_MODEL_CATALOG_JSON` to an absolute path (or `~/…`); Berry Bot passes it to Codex as `model_catalog_json` unless you already pass that setting with `-c`.
+- **GitHub Copilot** (`berry-bot copilot`) — Copilot CLI over ACP (`copilot --acp --stdio`). Remote sessions can pick a reasoning effort in the composer when the active model offers one; Berry Bot applies it before the next turn through ACP `session/set_config_option`. [GitHub Copilot](https://github.com/features/copilot)
+- **Kimi** (`berry-bot kimi`) — Moonshot AI's Kimi CLI over ACP (`kimi acp`). Remote sessions can pick a thinking level in the composer when the active model offers one; Berry Bot applies it before the next turn through ACP `session/set_config_option`. [MoonshotAI/kimi-cli](https://github.com/MoonshotAI/kimi-cli)
+- **OpenCode** (`berry-bot opencode`) — the open-source OpenCode agent over ACP (`opencode acp`). Remote sessions support **Steer**; on OpenCode v2, steered messages are delivered at the next step boundary, and Berry Bot can fork and rewind the conversation through OpenCode's native history. Remote sessions on Windows with OpenCode v2 support `/compact` and show upstream retry status in the chat. Local OpenCode sessions can be imported into Berry Bot ([Import local sessions](./import-local-sessions.md)). [opencode.ai](https://opencode.ai)
+- **Antigravity** (`berry-bot agy`) — Google's Antigravity CLI (`agy`) over ACP
+  (`agy acp`, added in agy 1.5.0). Berry Bot checks `agy --version` when the
   session starts; older agy releases, an agy whose version cannot be read,
   and an `agy acp` that fails to start keep the previous persistent
   stream-json integration (no approval prompts in
-  HAPI: tools without an allow-rule in agy's `settings.json` are auto-denied).
+  Berry Bot: tools without an allow-rule in agy's `settings.json` are auto-denied).
 
-  **Experimental:** HAPI makes agy usable, but Antigravity/agy itself has
+  **Experimental:** Berry Bot makes agy usable, but Antigravity/agy itself has
   protocol and runtime limitations that can affect reliability and usability.
-  These limitations are in agy, not HAPI; we do not recommend agy for routine
+  These limitations are in agy, not Berry Bot; we do not recommend agy for routine
   work when a more reliable agent is available.
 
   On ACP, one `agy acp` process serves the whole session. The agy conversation
@@ -581,36 +581,36 @@ level variants are per-model inside ZCode).
   prompt stopped before agy answered anything also goes back to the composer.
 
   On ACP, **Steer** a queued message to add it to the running turn instead of
-  waiting for the turn to end. HAPI sends it as another `session/prompt`; agy
+  waiting for the turn to end. Berry Bot sends it as another `session/prompt`; agy
   finishes any tool call already running, then continues the same turn with
   the new message. The turn's usage includes the steered part.
 
   Permission modes map to agy's session modes. `request-review` is agy's
   `default` mode, which asks only as agy's own `toolPermission` setting
   (`~/.gemini/antigravity-cli/settings.json`) says; on ACP its approval
-  requests show in HAPI. With `toolPermission: always-proceed`, agy runs
-  commands and edits without asking, so HAPI shows no approval prompts; set
-  it to `request-review` in agy to approve each command and edit from HAPI.
-  HAPI cannot override this per session. `acceptEdits` is agy's
+  requests show in Berry Bot. With `toolPermission: always-proceed`, agy runs
+  commands and edits without asking, so Berry Bot shows no approval prompts; set
+  it to `request-review` in agy to approve each command and edit from Berry Bot.
+  Berry Bot cannot override this per session. `acceptEdits` is agy's
   `accept-edits` mode, which also runs edits without asking, and `plan` is
   agy's `plan` mode, which writes a plan instead of running commands or
   edits. `always-proceed` approves every request automatically, including
-  one a PreToolUse hook marks `force_ask` (agy does not tell HAPI a request
+  one a PreToolUse hook marks `force_ask` (agy does not tell Berry Bot a request
   came from a hook). On ACP, mode changes apply to the next message without
   restarting agy. Conversation titles come from agy when available; otherwise
-  HAPI uses a cleaned first-prompt preview. On ACP each response's
+  Berry Bot uses a cleaned first-prompt preview. On ACP each response's
   details show the turn's token usage.
 
   Remote-only — there is no local terminal input path or PTY/TUI wrapper. MCP
   servers are loaded natively from `~/.gemini/config/mcp_config.json` or
-  workspace `.agents/mcp_config.json`, and over ACP HAPI attaches its own
+  workspace `.agents/mcp_config.json`, and over ACP Berry Bot attaches its own
   narrowed MCP bridge exposing self-session tools (`change_title`, `session_job`,
   `skill_lookup`). System prompt instructions (`_meta.antigravity.systemPrompt.append`),
   inline image prompts (`promptCapabilities.image` with `@path` fallback), and
   Antigravity manifest/plugin skill discovery are applied automatically when supported.
   [Google Antigravity](https://antigravity.google)
 
-  On ACP, HAPI offers agy's own slash commands in the `/` menu, including
+  On ACP, Berry Bot offers agy's own slash commands in the `/` menu, including
   `/swarm`. `/swarm board` (optionally `/swarm board #channel`) shows the
   swarm's members and board posts in the chat. Each response's details show
   the round's turn count, and running background commands stay visible while
@@ -623,26 +623,26 @@ level variants are per-model inside ZCode).
   In the web model picker, models with multiple effort variants appear once,
   with a separate effort selector showing the levels in the machine's catalog.
   For example, choose **Gemini 4 Argon** and **High**, or launch with
-  `hapi agy --model gemini-4-argon --effort high`. Models with only one listed
+  `berry-bot agy --model gemini-4-argon --effort high`. Models with only one listed
   variant keep their original name and have no effort selector. Model and effort
   changes apply to subsequently sent messages; queued messages keep their settings.
 
-- **Pi** (`hapi pi`) — the Pi coding agent running as `pi --mode rpc` (JSON-line RPC over piped stdio); remote-control only, no local TUI input path. [earendil-works/pi](https://github.com/earendil-works/pi)
+- **Pi** (`berry-bot pi`) — the Pi coding agent running as `pi --mode rpc` (JSON-line RPC over piped stdio); remote-control only, no local TUI input path. [earendil-works/pi](https://github.com/earendil-works/pi)
 
-  HAPI translates a subset of Pi's TUI slash commands to native Pi RPC calls, so they work from the web chat as well:
+  Berry Bot translates a subset of Pi's TUI slash commands to native Pi RPC calls, so they work from the web chat as well:
 
   - `/compact [instructions]` — manually compact context with optional custom summary instructions (runs Pi's `compact` RPC; the summary is rendered as a dedicated block in the chat with the token delta in its header).
   - `/session` — show session stats (messages, tokens, cost, context usage).
   - `/model [modelId]` — show the current model and available models, or switch with `/model <modelId>`.
-  - `/help` — list the commands supported from HAPI.
+  - `/help` — list the commands supported from Berry Bot.
 
   Pi's extension commands and prompt templates (discovered via `get_commands`) keep working from the `/` menu, and skills are available through `$skill-name` like other ACP flavors. Other Pi TUI builtins (e.g. `/tree`, `/export`, `/reload`) cannot run over RPC; typing them in web shows an explicit "terminal-only" notice instead of silently forwarding the text to the model.
 
   Pi sessions include a `hapi_display_image` tool for showing local PNG, JPEG, GIF, or WebP images up to 25 MiB in the chat. Images returned by Pi tools render inline even when the selected model has no vision support. The display tool also returns image bytes to Pi's model context.
 
-  On Pi versions with built-in MCP support (0.99+), HAPI also exposes its peer-session tools through Pi: `list_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Calls that read another session, send to it, or spawn a session require confirmation in the HAPI UI. `HAPI_DISABLE_PEER_TOOLS=1` hides the tools and keeps the disabled citation guidance in the system prompt.
+  On Pi versions with built-in MCP support (0.99+), Berry Bot also exposes its peer-session tools through Pi: `list_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Calls that read another session, send to it, or spawn a session require confirmation in the Berry Bot UI. `BERRY_DISABLE_PEER_TOOLS=1` hides the tools and keeps the disabled citation guidance in the system prompt.
 
 ## Related
 
 - [How it Works](./how-it-works.md) - Architecture and data flow
-- [Quick Start](./quick-start.md) - Install HAPI and start your first session
+- [Quick Start](./quick-start.md) - Install Berry Bot and start your first session

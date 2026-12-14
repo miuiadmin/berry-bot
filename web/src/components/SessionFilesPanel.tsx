@@ -9,7 +9,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 export const SESSION_FILES_PANEL_QUERY = '(min-width: 1200px)'
 
 export const SESSION_FILES_PANEL_RESIZE = {
-    storageKey: 'hapi-files-panel-width',
+    storageKey: 'berry-files-panel-width',
     minWidth: 320,
     maxWidth: 900,
     defaultWidth: 480,

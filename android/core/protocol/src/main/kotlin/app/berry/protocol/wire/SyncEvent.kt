@@ -261,7 +261,46 @@ sealed interface SyncEvent {
         @Serializable
         data class Data(
             val timestamp: Long,
+            /**
+             * Optional timeline-recovery marker, present only on the session-scoped
+             * pipe of a hub with the feature enabled. Absent on old hubs (and on
+             * frames the marker failed validation for): clients stay passive.
+             */
+            val timeline: Timeline? = null,
         )
+
+        /**
+         * `heartbeat.data.timeline = {contract, sessionId, stamp}` — the hub's
+         * repeated fingerprint of one session's message timeline. A client that
+         * keeps a message window for [sessionId] re-enters that window's
+         * authoritative recovery when the stamp is first seen or changes: the
+         * recovery is a row-hash reconcile, so a same-head edit (identical
+         * position, new content) is caught, which `after`-cursor catch-up alone
+         * cannot see.
+         *
+         * [SyncEvents.parse] drops a marker that fails [isWellFormed] (unknown
+         * contract, missing session, malformed stamp), so a decoded non-null
+         * marker is always one this client can act on.
+         */
+        @Serializable
+        data class Timeline(
+            val contract: Int = 0,
+            val sessionId: String? = null,
+            val stamp: String? = null,
+        ) {
+            /** The only marker contract this client understands; the hub stamps 32 lowercase hex. */
+            val isWellFormed: Boolean
+                get() = contract == CONTRACT &&
+                    !sessionId.isNullOrEmpty() &&
+                    (stamp?.let(STAMP::matches) == true)
+
+            companion object {
+                const val CONTRACT: Int = 1
+
+                /** `hub/src/web/routes/events.ts`: `/^[0-9a-f]{32}$/`. */
+                val STAMP: Regex = Regex("^[0-9a-f]{32}$")
+            }
+        }
     }
 
     /** Subscribe handshake; carries no SSE `id`. */
@@ -332,7 +371,7 @@ object SyncEvents {
             "stream-delta" -> SyncEvent.StreamDelta.serializer()
             "stream-baseline" -> SyncEvent.StreamBaseline.serializer()
             "stream-end" -> SyncEvent.StreamEnd.serializer()
-            "heartbeat" -> SyncEvent.Heartbeat.serializer()
+            "heartbeat" -> return parseHeartbeat(obj)
             "connection-changed" -> SyncEvent.ConnectionChanged.serializer()
             else -> return SyncEvent.Unknown(type = type, raw = obj)
         }
@@ -395,5 +434,50 @@ object SyncEvents {
                 OptionalField.Absent
             },
         )
+    }
+
+    /**
+     * `heartbeat` — decoded through a strict marker filter rather than straight
+     * deserialization. `data.timeline` is optional and advisory, but a plain
+     * [SyncEvent.Heartbeat.serializer] decode would fail the whole frame on a
+     * wrong-typed marker field and cost the frame its `data.timestamp` — the
+     * hub clock sample the client still needs. The marker is validated
+     * strictly first ([timelineMarkerOrNull]); a broken one is stripped from
+     * the JSON before decoding, so the heartbeat survives with the timestamp
+     * and `timeline = null` (old-hub shape).
+     */
+    private fun parseHeartbeat(obj: JsonObject): SyncEvent {
+        val data = obj["data"].objOrNull
+        if (data != null && data.containsKey("timeline") && timelineMarkerOrNull(data["timeline"]) == null) {
+            val withoutMarker = JsonObject(
+                obj.toMutableMap().apply {
+                    put("data", JsonObject(data.toMutableMap().apply { remove("timeline") }))
+                },
+            )
+            return decodeHeartbeat(withoutMarker, obj)
+        }
+        return decodeHeartbeat(obj, obj)
+    }
+
+    private fun decodeHeartbeat(target: JsonObject, raw: JsonObject): SyncEvent = try {
+        BerryJson.decodeFromJsonElement(SyncEvent.Heartbeat.serializer(), target)
+    } catch (_: Exception) {
+        SyncEvent.Unknown(type = "heartbeat", raw = raw)
+    }
+
+    /**
+     * The marker when [element] is a strictly-typed, well-formed timeline
+     * marker — every field a JSON string/number of the exact expected kind,
+     * [SyncEvent.Heartbeat.Timeline.CONTRACT], a non-empty session, a
+     * 32-lowercase-hex stamp. Anything else (including absent) is null.
+     */
+    private fun timelineMarkerOrNull(element: JsonElement?): SyncEvent.Heartbeat.Timeline? {
+        val timeline = element.objOrNull ?: return null
+        val marker = SyncEvent.Heartbeat.Timeline(
+            contract = timeline["contract"].intOrNull ?: return null,
+            sessionId = timeline["sessionId"].stringOrNull ?: return null,
+            stamp = timeline["stamp"].stringOrNull ?: return null,
+        )
+        return marker.takeIf { it.isWellFormed }
     }
 }

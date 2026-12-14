@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import type {
     OpencodeImportedMessage,
     OpencodeImportedMessageContent,
     OpencodeLocalSessionSummary,
     OpencodeLocalSessionWithMessages
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 
 const DEFAULT_OPENCODE_SESSION_SCAN_LIMIT = 200
 const LAST_USER_MESSAGE_MAX_LENGTH = 140

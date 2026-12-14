@@ -8,7 +8,7 @@ import { dirname, resolve } from 'node:path'
 import docsConfig from '../../docs/.vitepress/config'
 import { SUPPORTED_AGENTS } from '../src/const'
 
-const SITE = 'https://hapi.run'
+const SITE = process.env.BERRY_SITE_URL ? new URL(process.env.BERRY_SITE_URL).origin : ''
 const DOCS_BASE = '/docs/'
 const docsRoot = resolve(import.meta.dir, '../../docs')
 const outRoot = resolve(import.meta.dir, '../dist/public')
@@ -84,11 +84,11 @@ const privacy = await loadPage('/privacy', 'Privacy Policy')
 const allPages = [...sections.flatMap((s) => s.pages), privacy]
 
 const llmsTxt = [
-    '# HAPI',
+    '# Berry Bot',
     '',
-    `> HAPI is a local-first platform for running coding agents (${SUPPORTED_AGENTS.join(', ')}) on your own machine and controlling them remotely from the web app/PWA, native iOS, Android and macOS apps, or Telegram.`,
+    `> Berry Bot is a local-first platform for running coding agents (${SUPPORTED_AGENTS.join(', ')}) on your own machine and controlling them remotely from the web app/PWA, native iOS, Android and macOS apps, or Telegram.`,
     '',
-    'The `hapi` CLI (npm package `@twsxtd/hapi`) wraps the official agent CLIs; a self-hosted hub relays sessions to clients over REST + SSE, optionally through an end-to-end encrypted relay (WireGuard + TLS). Quick start: `npx @twsxtd/hapi hub --relay`, then `npx @twsxtd/hapi`. The CLI, hub and web app/PWA are free and open source under AGPL-3.0 (https://github.com/tiann/hapi); the native iOS, Android and macOS apps are paid.',
+    'The `berry-bot` CLI (npm package `@berry/cli`) wraps the official agent CLIs; a self-hosted hub relays sessions to clients over REST + SSE, optionally through an end-to-end encrypted relay (WireGuard + TLS). Quick start: `npx @berry/cli hub --relay`, then `npx @berry/cli`. The CLI, hub and web app/PWA are free and open source under AGPL-3.0 (https://github.com/miuiadmin/berry-bot); native apps can be built from source, separate from the paid upstream store builds.',
     '',
     `Website: ${SITE}/ (English), ${SITE}/zh/ (简体中文)`,
     '',
@@ -102,12 +102,12 @@ const llmsTxt = [
     '',
     `- [Full documentation](${SITE}/llms-full.txt): every docs page above in a single Markdown file`,
     `- [Privacy Policy](${mdUrl(privacy.link)})`,
-    '- [Source code](https://github.com/tiann/hapi)',
+    '- [Source code](https://github.com/miuiadmin/berry-bot)',
     '',
 ].join('\n')
 
 const llmsFullTxt = [
-    '# HAPI documentation',
+    '# Berry Bot documentation',
     '',
     `> Generated from ${SITE}${DOCS_BASE}. Each page starts with a \`Source:\` line pointing at its rendered URL.`,
     '',

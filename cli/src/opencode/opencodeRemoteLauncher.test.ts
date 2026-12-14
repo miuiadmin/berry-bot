@@ -10,10 +10,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpencodeConversationHistory } from './conversationHistory';
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas';
-import type { OpenCodeRewindReport } from '@hapi/protocol/apiTypes';
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas';
+import type { OpenCodeRewindReport } from '@berry/protocol/apiTypes';
 import { AcpSdkBackend } from '@/agent/backends/acp/AcpSdkBackend';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { getOpencodeNativeToolInstruction } from './utils/systemPrompt';
 import type { PromptContent } from '@/agent/types';
 import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
@@ -265,8 +265,8 @@ vi.mock('./utils/opencodeBackend', () => ({
         return harness.servePid;
     }),}));
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async (_client: unknown, options?: { onChangeTitle?: () => void; skillLookup?: { workingDirectory: string; flavor: string } }) => {
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async (_client: unknown, options?: { onChangeTitle?: () => void; skillLookup?: { workingDirectory: string; flavor: string } }) => {
         harness.bridgeOptions = options ?? null;
         return {
             server: { stop: () => { harness.cleanupEvents.push('cleanup:server-stop'); if (harness.serverStopError) throw harness.serverStopError; } },
@@ -676,8 +676,8 @@ function createSessionStub(
 
     const killHandlers: Array<() => void | Promise<void>> = [];
     const session = {
-        path: '/tmp/hapi-opencode-test',
-        logPath: '/tmp/hapi-opencode-test/test.log',
+        path: '/tmp/berry-bot-opencode-test',
+        logPath: '/tmp/berry-bot-opencode-test/test.log',
         client,
         queue,
         sessionId: null as string | null,
@@ -859,7 +859,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         const hub = createRewindHubProcess(); const gate = new OpenCodeRuntimeGate();
         const rows = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' },
             { id: 'u2', type: 'user', text: 'two' }, { id: 'a2', type: 'assistant', text: 'answer two' }];
-        const initial = await hub.call('init', { metadata: { path: '/tmp/hapi-opencode-test', host: 'fixture', flavor: 'opencode',
+        const initial = await hub.call('init', { metadata: { path: '/tmp/berry-bot-opencode-test', host: 'fixture', flavor: 'opencode',
             opencodeSessionId: 'acp-session-1', opencodeWorkerId: gate.workerId,
             opencodeWorkerProcess: { workerId: gate.workerId, pid: process.pid, startMarker: getProcessStartMarker(process.pid)! },
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1', 'u2'], localMessageIds: [] },
@@ -914,7 +914,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.detectedVersion = 'v2'; harness.discoveredPort = 41234;
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         const rows = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' }];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1'], localMessageIds: [] },
             conversationHistoryIndexes: { one: 0 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -950,7 +950,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.detectedVersion = 'v2'; harness.discoveredPort = 41234;
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         const rows = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' }];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1'], localMessageIds: [] },
             conversationHistoryIndexes: { one: 0 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -986,7 +986,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
     it.each(['unavailable', 'native-mismatch', 'corrupt-journal', 'unfinished-journal'] as const)(
         'keeps reconnect admission fenced and does not spin for %s', async problem => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true });
         session.sessionId = 'acp-session-1';
         let dequeuedRelease: (() => void) | undefined; const acknowledged: string[] = [];
@@ -1051,7 +1051,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('retries a transient entry failure while connected and admits exactly one queued prompt', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true });
         session.sessionId = 'acp-session-1';
         let dequeuedRelease: (() => void) | undefined; const acknowledged: string[] = [];
@@ -1094,7 +1094,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('retries admission when the initial metadata read fails on an already-connected socket', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true });
         session.sessionId = 'acp-session-1';
         let dequeuedRelease: (() => void) | undefined; const acknowledged: string[] = [];
@@ -1127,7 +1127,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('does not wait for an unrelated active turn when reconnect proves a genuine no-op', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined;
         Object.assign(session.client, { on: vi.fn((event: string, handler: () => void) => {
@@ -1154,7 +1154,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         const rows: Array<{ id: string; type: string; text: string }> = [
             { id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' }];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1'], localMessageIds: [] },
             conversationHistoryIndexes: { one: 0 }, capabilities: { conversationHistory: { rewindToMessage: true } } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -1222,7 +1222,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         const rows: Array<{ id: string; type: string; text: string }> = [
             { id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' }];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1'], localMessageIds: [] },
             conversationHistoryIndexes: { one: 0 }, capabilities: { conversationHistory: { forkCurrent: true, forkAtMessage: true } } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -1281,7 +1281,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         const hub = createRewindHubProcess(); const gate = new OpenCodeRuntimeGate();
         const rows = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' },
             { id: 'u2', type: 'user', text: 'two' }, { id: 'a2', type: 'assistant', text: 'answer two' }];
-        const initial = await hub.call('init', { metadata: { path: '/tmp/hapi-opencode-test', host: 'fixture', flavor: 'opencode',
+        const initial = await hub.call('init', { metadata: { path: '/tmp/berry-bot-opencode-test', host: 'fixture', flavor: 'opencode',
             opencodeSessionId: 'acp-session-1', opencodeWorkerId: gate.workerId,
             opencodeWorkerProcess: { workerId: gate.workerId, pid: process.pid, startMarker: getProcessStartMarker(process.pid)! },
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1', 'u2'], localMessageIds: [] },
@@ -1346,7 +1346,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('keeps a verified no-op fenced until a held Stop settles, then admits preserved input with the next one', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined;
         let cancelEntered = false; let cancellationSettled = false; let releaseCancel!: () => void;
@@ -1405,7 +1405,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return Response.json({ data: { id: 'acp-session-1' }, paths: {} });
         });
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined;
         Object.assign(session.client, { on: vi.fn((event: string, handler: () => void) => {
@@ -1444,7 +1444,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return Response.json({ data: { id: 'acp-session-1' }, paths: {} });
         });
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined;
         Object.assign(session.client, { on: vi.fn((event: string, handler: () => void) => {
@@ -1474,7 +1474,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return Response.json({ data: { id: 'acp-session-1' }, paths: {} });
         });
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined;
         Object.assign(session.client, { on: vi.fn((event: string, handler: () => void) => {
@@ -1516,7 +1516,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return Response.json({ data: { id: 'acp-session-1' }, paths: {} });
         });
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined;
         Object.assign(session.client, { on: vi.fn((event: string, handler: () => void) => { if (event === 'connection-start') start = handler; }) });
@@ -1549,7 +1549,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('defers the native identity publication until initial authority is available', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         const found = vi.spyOn(session, 'onSessionFound');
         let connected: (() => void) | undefined; let healthy = false; let reads = 0;
@@ -1569,7 +1569,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('hands an unresolved entry fence across shutdown to a later remote owner', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const first = createSessionStub([], { keepOpen: true }); first.session.sessionId = 'acp-session-1';
         Object.assign(first.session.client, { readRewindMetadata: async () => null });
         const old = opencodeRemoteLauncher({ ...first.session, runtimeGate: gate } as never);
@@ -1589,7 +1589,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
     it('does not let a disposed launcher release a successor fence after a deferred REST read', async () => {
         const gate = new OpenCodeRuntimeGate();
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const first = createSessionStub([], { keepOpen: true }); first.session.sessionId = 'acp-session-1';
         let connected: (() => void) | undefined; let hold = false; let resume!: () => void; let entered = false;
         Object.assign(first.session.client, {
@@ -1629,7 +1629,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return Response.json({ data: { id: 'acp-session-1' }, paths: {} });
         });
         const gate = new OpenCodeRuntimeGate(); const marker = getProcessStartMarker(process.pid)!;
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeSessionId: 'acp-session-1' };
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true }); session.sessionId = 'acp-session-1';
         let start: (() => void) | undefined; let connected: (() => void) | undefined; let reports = 0; let reads = 0;
         Object.assign(session.client, { flush: async () => true,
@@ -1668,7 +1668,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         const rows = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' },
             { id: 'u2', type: 'user', text: 'two' }];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id),
                 userMessageIds: ['u1', 'u2'], localMessageIds: [] }, conversationHistoryIndexes: { one: 0, two: 1 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -1735,7 +1735,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         const marker = getProcessStartMarker(process.pid)!;
         const checkpoint = { sessionId: 'acp-session-1', messageIds: ['u1', 'a1', 'u2', 'a2'],
             userMessageIds: ['u1', 'u2'], localMessageIds: [] };
-        const initial = await hub.call('init', { metadata: { path: '/tmp/hapi-opencode-test', host: 'fixture', flavor: 'opencode',
+        const initial = await hub.call('init', { metadata: { path: '/tmp/berry-bot-opencode-test', host: 'fixture', flavor: 'opencode',
             opencodeSessionId: 'acp-session-1', opencodeWorkerId: gate.workerId,
             opencodeWorkerProcess: { workerId: gate.workerId, pid: process.pid, startMarker: marker },
             opencodeHistoryCheckpoint: checkpoint, conversationHistoryIndexes: { one: 0, two: 1 },
@@ -1844,7 +1844,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             { id: 'u2', type: 'user', text: 'two' }];
         let staged: string | undefined; let resumeFlush!: () => void;
         let holdFlush = true;
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id),
                 userMessageIds: ['u1', 'u2'], localMessageIds: [] }, conversationHistoryIndexes: { one: 0, two: 1 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -1921,7 +1921,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         let observedPrepared = false; let drainHeld = false;
         const gate = new OpenCodeRuntimeGate(); const sessionId = `superseded-committed-${Date.now()}`;
         const checkpoint = { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1', 'u2'], localMessageIds: [] };
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeHistoryCheckpoint: checkpoint,
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeHistoryCheckpoint: checkpoint,
             conversationHistoryIndexes: { one: 0, two: 1 } };
         harness.loadSessionImpl = async () => { loads++; return 'acp-session-1'; };
         const nativeRequest = async (input: string | URL | Request) => {
@@ -1970,7 +1970,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             await vi.waitFor(() => expect(resumeOld).toBeTypeOf('function'));
             const newer = { ...old, operationId: 'newer-committed', workerId: 'other-worker', reservationVersion: 2 };
             harness.clientMetadata!.opencodeRewind = newer;
-            const second = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), hapiSessionId: sessionId,
+            const second = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), berrySessionId: sessionId,
                 workerId: 'other-worker', gate: new OpenCodeRuntimeGate(), baseUrl: 'http://synthetic-native', nativeSessionId: 'acp-session-1', headers: {},
                 request: nativeRequest, report, getAuthoritativeOperation: async () => harness.clientMetadata?.opencodeRewind as OpenCodeRewindOperation,
                 flush: async () => true, isIdle: () => true, sourceCheckpoint: () => checkpoint,
@@ -2018,7 +2018,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         let observedPrepared = false; let drainHeld = false;
         const gate = new OpenCodeRuntimeGate(); const sessionId = `diverged-consumption-${Date.now()}`;
         const checkpoint = { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id), userMessageIds: ['u1', 'u2'], localMessageIds: [] };
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', opencodeHistoryCheckpoint: checkpoint,
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', opencodeHistoryCheckpoint: checkpoint,
             conversationHistoryIndexes: { one: 0, two: 1 } };
         harness.loadSessionImpl = async () => 'acp-session-1';
         const nativeRequest = async (input: string | URL | Request) => {
@@ -2071,7 +2071,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             // The second controller dies between the applied report and its own
             // consumption: its consumeCommitted never resolves, so the journal
             // stays in the 'applied' phase for the launcher's recovery to finish.
-            const second = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), hapiSessionId: sessionId,
+            const second = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), berrySessionId: sessionId,
                 workerId: 'other-worker', gate: new OpenCodeRuntimeGate(), baseUrl: 'http://synthetic-native', nativeSessionId: 'acp-session-1', headers: {},
                 request: nativeRequest, report, getAuthoritativeOperation: async () => harness.clientMetadata?.opencodeRewind as OpenCodeRewindOperation,
                 flush: async () => true, isIdle: () => true, sourceCheckpoint: () => checkpoint,
@@ -2117,7 +2117,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         let dropPreparation = true; let dropRejection = true;
         const checkpoint = { sessionId: 'acp-session-1', messageIds: rows.map(row => row.id),
             userMessageIds: ['u1', 'u2'], localMessageIds: [] };
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: checkpoint, conversationHistoryIndexes: { one: 0, two: 1 }, opencodeRewind: first };
         const nativeRequest = async (input: string | URL | Request) => {
             const url = String(input);
@@ -2144,7 +2144,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
                 ...(value.phase === 'applied' ? { opencodeHistoryCheckpoint: value.checkpoint, conversationHistoryIndexes: value.indexes } : {}) };
             return authoritative;
         };
-        const prior = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), hapiSessionId: sessionId,
+        const prior = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'), berrySessionId: sessionId,
             workerId: gate.workerId, gate, baseUrl: 'http://synthetic-native', nativeSessionId: 'acp-session-1', headers: {},
             request: nativeRequest, report, getAuthoritativeOperation: async () => authoritative,
             flush: async () => true, isIdle: () => true, sourceCheckpoint: () => checkpoint,
@@ -2175,7 +2175,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         let current = [{ id: 'u1', type: 'user', text: 'one' }, { id: 'a1', type: 'assistant', text: 'answer' },
             { id: 'u2', type: 'user', text: 'two' }];
         let staged: string | undefined;
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: current.map(row => row.id),
                 userMessageIds: ['u1', 'u2'], localMessageIds: [] }, conversationHistoryIndexes: { one: 0, two: 1 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -2305,7 +2305,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
                 throw new Error(`Unexpected ACP request: ${method}`);
             }
         };
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['u1', 'a1'],
                 userMessageIds: ['u1'], localMessageIds: [] }, conversationHistoryIndexes: { one: 0 } };
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
@@ -2400,7 +2400,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.detectedVersion = 'v2'; harness.discoveredPort = 41234;
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         harness.clientMetadata = {
-            path: '/tmp/hapi-opencode-test', host: 'fixture',
+            path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             conversationHistoryPoints: { 'local-original': true },
             conversationHistoryIndexes: { 'local-original': 0 },
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['msg_original'], userMessageIds: ['msg_original'],
@@ -2431,9 +2431,9 @@ describe('opencodeRemoteLauncher inline model switch', () => {
     });
 
     it.each(['history-get', 'v2-discovery', 'metadata-flush', 'existing-fork-child'])('keeps ordinary ACP resume usable when optional verification fails (%s)', async (failure) => {
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['msg_original'], userMessageIds: ['msg_original'], localMessageIds: [] } };
-        if (failure === 'existing-fork-child') harness.clientMetadata.forkedFrom = 'parent-hapi-session';
+        if (failure === 'existing-fork-child') harness.clientMetadata.forkedFrom = 'parent-berry-bot-session';
         if (failure === 'v2-discovery') {
             harness.detectedVersion = 'v2';
             harness.discoveredPort = null;
@@ -2454,7 +2454,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
     });
 
     it.each(['history-get', 'v2-discovery'])('retains strict validation for new fork children (%s)', async (failure) => {
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture', forkedFrom: 'parent-hapi-session', opencodeForkPending: true,
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture', forkedFrom: 'parent-berry-bot-session', opencodeForkPending: true,
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['msg_original'], userMessageIds: ['msg_original'], localMessageIds: [] } };
         if (failure === 'v2-discovery') harness.detectedVersion = 'v2';
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('unavailable', { status: 503 }));
@@ -2472,7 +2472,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
     });
 
     it('refuses strict fork-child entry until previous checkpoint writes are durable', async () => {
-        harness.clientMetadata = { forkedFrom: 'parent-hapi-session', opencodeForkPending: true };
+        harness.clientMetadata = { forkedFrom: 'parent-berry-bot-session', opencodeForkPending: true };
         const { session, rpcHandlers } = createSessionStub([]);
         session.sessionId = 'acp-session-1';
         Object.assign(session.client, { flushMetadata: vi.fn(async () => false) });
@@ -2485,7 +2485,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.detectedVersion = 'v2'; harness.discoveredPort = 41234;
         harness.discoveredPassword = 'fixture-password'; harness.servePid = process.pid;
         let ids = ['msg_user'];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ids.slice(), userMessageIds: ['msg_user'], localMessageIds: [] } };
         harness.sessionModelsMetadata = { currentModelId: 'ollama/x', availableModels: [] };
         compactHarness.triggerV2Impl = async () => {
@@ -2907,7 +2907,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         expect(harness.events).toEqual(['prompt:start', 'prompt:end']);
     });
 
-    it('runs the exact 3-stage scenario reported by HAPI Bot: prompt A generating, prompt B already queued, /compact arrives after — final order is A, B, compact', async () => {
+    it('runs the exact 3-stage scenario reported by the upstream review bot: prompt A generating, prompt B already queued, /compact arrives after — final order is A, B, compact', async () => {
         harness.sessionModelsMetadata = { currentModelId: 'ollama/x', availableModels: [] };
         const resolvers: Array<() => void> = [];
         harness.promptImpl = () => new Promise<void>((resolve) => {
@@ -3464,8 +3464,8 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         // localId the hub cannot dedupe against the copied card, appending a
         // duplicate historical summary at the child's tail.
         harness.clientMetadata = {
-            path: '/tmp/hapi-opencode-test', host: 'fixture',
-            forkedFrom: 'parent-hapi-session',
+            path: '/tmp/berry-bot-opencode-test', host: 'fixture',
+            forkedFrom: 'parent-berry-bot-session',
             opencodeForkPending: true,
             conversationHistoryPoints: { 'local-first': true },
             conversationHistoryIndexes: { 'local-first': 0 },
@@ -4162,11 +4162,11 @@ describe('opencodeRemoteLauncher inline model switch', () => {
 
         expect(harness.bridgeOptions).toEqual({
             onChangeTitle: expect.any(Function),
-            skillLookup: { workingDirectory: '/tmp/hapi-opencode-test', flavor: 'opencode' }
+            skillLookup: { workingDirectory: '/tmp/berry-bot-opencode-test', flavor: 'opencode' }
         });
         expect(harness.refreshSessionInfoCalls).toEqual([
-            { sessionId: 'acp-session-1', cwd: '/tmp/hapi-opencode-test' },
-            { sessionId: 'acp-session-1', cwd: '/tmp/hapi-opencode-test' }
+            { sessionId: 'acp-session-1', cwd: '/tmp/berry-bot-opencode-test' },
+            { sessionId: 'acp-session-1', cwd: '/tmp/berry-bot-opencode-test' }
         ]);
 
         expect(harness.setModelArgs).toEqual([
@@ -4612,7 +4612,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             baseUrl: 'http://127.0.0.1:48273',
             // Without the directory the endpoint reports nothing at all, and
             // says so with neither an error nor a 404.
-            directory: '/tmp/hapi-opencode-test',
+            directory: '/tmp/berry-bot-opencode-test',
             sessionId: 'acp-session-1'
         });
         // A stream left open would keep reconnecting to a process that is gone.
@@ -5762,7 +5762,7 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
         let nativeInputId = '';
         let postCount = 0;
         let stageCount = 0;
-        const metadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        const metadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['u1', 'u2'],
                 userMessageIds: ['u1', 'u2'], localMessageIds: [] }, conversationHistoryIndexes: { one: 0, two: 1 } };
         harness.clientMetadata = metadata;
@@ -5805,7 +5805,7 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             expect(postCount).toBe(1);
             expect(nativeInputId).toMatch(/^msg_/);
             if (scenario === 'cancelled-writer') {
-                // Explicit HAPI resolution does not fence a lost native POST.
+                // Explicit Berry Bot resolution does not fence a lost native POST.
                 expect(stub.session.queue.cancelByLocalId('steer')).toBe(true);
                 await (stub.rpcHandlers.get('abort') as () => Promise<void>)();
             }
@@ -8642,7 +8642,7 @@ describe('opencodeRemoteLauncher v2 flavor wiring', () => {
         }
         await launcherPromise;
 
-        expect(backendHarnessCreateArgs()).toMatchObject({ majorVersion: 'v2', cwd: '/tmp/hapi-opencode-test' });
+        expect(backendHarnessCreateArgs()).toMatchObject({ majorVersion: 'v2', cwd: '/tmp/berry-bot-opencode-test' });
         expect(backendCreateArgsIncludePortFlags()).toBe(false);
         expect(harness.v2DiscoveryCalls.length).toBe(1);
         expect(harness.v2DiscoveryCalls[0]?.beforeSnapshot.has(1000)).toBe(true);
@@ -8658,7 +8658,7 @@ describe('opencodeRemoteLauncher v2 flavor wiring', () => {
             { id: 'marker', type: 'compaction', status: 'completed', reason: 'manual', summary: 'retained summary' },
             { id: 'target', type: 'user', text: 'last prompt' }
         ];
-        harness.clientMetadata = { path: '/tmp/hapi-opencode-test', host: 'fixture',
+        harness.clientMetadata = { path: '/tmp/berry-bot-opencode-test', host: 'fixture',
             opencodeSessionId: 'acp-session-1',
             opencodeHistoryCheckpoint: { sessionId: 'acp-session-1', messageIds: ['marker', 'target'],
                 userMessageIds: ['target'], localMessageIds: [] },
@@ -8676,7 +8676,7 @@ describe('opencodeRemoteLauncher v2 flavor wiring', () => {
         });
         const { session, rpcHandlers } = createSessionStub([], { keepOpen: true });
         session.sessionId = 'acp-session-1';
-        Object.assign(session.client, { sessionId: 'acp-hapi-session' });
+        Object.assign(session.client, { sessionId: 'acp-berry-bot-session' });
         const pending = opencodeRemoteLauncher(session as never);
         try {
             await vi.waitFor(() => expect(rpcHandlers.has('fork-conversation')).toBe(true));

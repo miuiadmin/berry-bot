@@ -4,7 +4,7 @@ import {
     splitAgyModelSelection,
     type AgyEffortLevel,
     type AgyModelSummary,
-} from '@hapi/protocol'
+} from '@berry/protocol'
 
 export type AgyModelSelection = { model: string | null; effort: AgyEffortLevel | null }
 

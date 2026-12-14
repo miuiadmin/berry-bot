@@ -1,10 +1,10 @@
 // Builds the per-page <head> markup at prerender time (scripts/prerender.ts).
 // Everything crawlers and link unfurlers need lives here as static HTML.
 import { content, LANG_TAG, LOCALE_PATH, LOCALES, type Locale, type Page } from "./content";
-import { APP_STORE_URL, DOCS, GITHUB_URL, GOOGLE_PLAY_URL, NPM_URL, SITE_URL, SUPPORTED_AGENTS } from "./const";
+import { DOCS, GITHUB_URL, RELEASES_URL, SITE_URL, SUPPORTED_AGENTS } from "./const";
 
 export const HERO_IMAGE = "/images/iphone-chat.webp";
-const OG_IMAGE = `${SITE_URL}/images/og-image.jpg`;
+const OG_IMAGE = `${SITE_URL}/images/mascots.webp`;
 
 function esc(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -14,7 +14,7 @@ const plain = (text: string) => text.replace(/`/g, "");
 
 // Applied before first paint so a stored dark/light choice never flashes.
 const THEME_SCRIPT =
-    "try{var t=localStorage.getItem('hapi-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}";
+    "try{var t=localStorage.getItem('berry-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}";
 
 function jsonLd(locale: Locale): string {
     const t = content[locale];
@@ -23,15 +23,15 @@ function jsonLd(locale: Locale): string {
         {
             "@type": "Organization",
             "@id": `${SITE_URL}/#organization`,
-            name: "HAPI",
+            name: "Berry Bot",
             url: `${SITE_URL}/`,
             logo: `${SITE_URL}/apple-touch-icon-180x180.png`,
-            sameAs: [GITHUB_URL, NPM_URL],
+            sameAs: [GITHUB_URL],
         },
         {
             "@type": "WebSite",
             "@id": `${SITE_URL}/#website`,
-            name: "HAPI",
+            name: "Berry Bot",
             url: `${SITE_URL}/`,
             inLanguage: LANG_TAG[locale],
             publisher: { "@id": `${SITE_URL}/#organization` },
@@ -39,7 +39,7 @@ function jsonLd(locale: Locale): string {
         {
             "@type": "SoftwareApplication",
             "@id": `${SITE_URL}/#software`,
-            name: "HAPI",
+            name: "Berry Bot",
             url,
             description: t.meta.description,
             applicationCategory: "DeveloperApplication",
@@ -47,14 +47,14 @@ function jsonLd(locale: Locale): string {
             license: "https://www.gnu.org/licenses/agpl-3.0.html",
             isAccessibleForFree: true,
             offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-            downloadUrl: NPM_URL,
+            downloadUrl: RELEASES_URL,
             installUrl: `${SITE_URL}${DOCS.quickStart}`,
             softwareHelp: { "@type": "CreativeWork", url: `${SITE_URL}${DOCS.home}` },
             codeRepository: GITHUB_URL,
             image: OG_IMAGE,
             featureList: SUPPORTED_AGENTS.map((agent) => `${agent} remote control`).join(", "),
             publisher: { "@id": `${SITE_URL}/#organization` },
-            sameAs: [GITHUB_URL, APP_STORE_URL, GOOGLE_PLAY_URL],
+            sameAs: [GITHUB_URL],
         },
         {
             "@type": "FAQPage",
@@ -105,18 +105,17 @@ export function renderHead(locale: Locale, page: Page): string {
         `<link rel="alternate" type="text/plain" title="llms.txt" href="${SITE_URL}/llms.txt" />`,
         `<link rel="preload" as="image" href="${HERO_IMAGE}" type="image/webp" fetchpriority="high" />`,
         `<meta property="og:type" content="website" />`,
-        `<meta property="og:site_name" content="HAPI" />`,
+        `<meta property="og:site_name" content="Berry Bot" />`,
         `<meta property="og:url" content="${url}" />`,
         `<meta property="og:title" content="${esc(t.meta.title)}" />`,
         `<meta property="og:description" content="${esc(t.meta.description)}" />`,
         `<meta property="og:locale" content="${t.meta.ogLocale}" />`,
         ...otherLocales,
         `<meta property="og:image" content="${OG_IMAGE}" />`,
-        `<meta property="og:image:width" content="1200" />`,
-        `<meta property="og:image:height" content="630" />`,
+        `<meta property="og:image:width" content="880" />`,
+        `<meta property="og:image:height" content="473" />`,
         `<meta property="og:image:alt" content="${esc(t.cta.mascotsAlt)}" />`,
         `<meta name="twitter:card" content="summary_large_image" />`,
-        `<meta name="twitter:creator" content="@tiann" />`,
         `<meta name="twitter:title" content="${esc(t.meta.title)}" />`,
         `<meta name="twitter:description" content="${esc(t.meta.description)}" />`,
         `<meta name="twitter:image" content="${OG_IMAGE}" />`,

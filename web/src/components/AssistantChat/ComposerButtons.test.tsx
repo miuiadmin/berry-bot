@@ -622,7 +622,7 @@ describe('ComposerButtons attachment entrypoint', () => {
         expect(screen.queryByTestId('composer-attachment-picker')).not.toBeInTheDocument()
     })
 
-    it('uses the HAPI source panel on narrow viewports', () => {
+    it('uses the Berry Bot source panel on narrow viewports', () => {
         stubViewport(true)
         render(composerToolbar())
 
@@ -667,7 +667,7 @@ describe('ComposerButtons attachment entrypoint', () => {
 describe('ComposerButtons terminal To agent FUE', () => {
     afterEach(() => {
         cleanup()
-        window.localStorage.removeItem('hapi.fue.v1.composer-terminal-to-agent')
+        window.localStorage.removeItem('berry.fue.v1.composer-terminal-to-agent')
     })
 
     function renderTerminalToolbar(onTerminal: () => void) {
@@ -728,7 +728,7 @@ describe('ComposerButtons terminal To agent FUE', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
         expect(onTerminal).toHaveBeenCalledOnce()
-        expect(window.localStorage.getItem('hapi.fue.v1.composer-terminal-to-agent')).toBe('1')
+        expect(window.localStorage.getItem('berry.fue.v1.composer-terminal-to-agent')).toBe('1')
         expect(screen.queryByRole('dialog', { name: 'Send terminal to agent' })).not.toBeInTheDocument()
     })
 })

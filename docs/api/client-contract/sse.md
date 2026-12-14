@@ -1,10 +1,10 @@
 ---
-description: "The HAPI hub server-sent events stream (GET /api/events): connection, event types and reconnection."
+description: "The Berry Bot hub server-sent events stream (GET /api/events): connection, event types and reconnection."
 ---
 
 # SSE stream (`GET /api/events`)
 
-**Audience:** Implementers of native HAPI clients (iOS / Android). This page specifies the hub's server-sent-events stream: subscription model, framing, resume protocol, the `SyncEvent` union, and the versioned session-patch algorithm. Companion pages: [auth](./auth.md), [REST](./rest.md), [pagination](./pagination.md), [messages](./messages.md).
+**Audience:** Implementers of native Berry Bot clients (iOS / Android). This page specifies the hub's server-sent-events stream: subscription model, framing, resume protocol, the `SyncEvent` union, and the versioned session-patch algorithm. Companion pages: [auth](./auth.md), [REST](./rest.md), [pagination](./pagination.md), [messages](./messages.md).
 
 Source of truth: `hub/src/web/routes/events.ts`, `hub/src/sse/sseManager.ts`, `hub/src/web/sseCompression.ts`, `shared/src/schemas.ts` (`SyncEventSchema`), reference client `web/src/hooks/useSSE.ts`.
 
@@ -111,6 +111,17 @@ These constants come from the web reference client (`web/src/hooks/useSSE.ts`) a
 
 Any received frame — heartbeat included — counts as activity for the staleness clock. Do not rely on a platform SSE library's built-in auto-reconnect: it will not honor the backoff, the background deferral, or the connect timeout.
 
+### Optional timeline heartbeat
+
+An authorized single-session connection may also receive this JSON in the existing heartbeat (no separate event or SSE id):
+
+```json
+{"type":"heartbeat","namespace":"default","data":{"timestamp":1700000000000,"timeline":{"contract":1,"sessionId":"s","stamp":"132b6ee553b340afab44226328141468"}}}
+```
+
+Only accept a version-1 hint for this session and this authenticated connection. Ignore unknown or malformed hints without losing the clock sample. The stamp is opaque and only supports equality. On the first valid hint or a change, reconcile the active window via cursor catch-up followed by a [tail check](./timeline-query.md). A cursor alone misses an in-place edit. Coalesce overlapping hints; acknowledge only a completed recovery. Failed or cancelled work must be retryable on another heartbeat. A repeated confirmed stamp requires no additional request. This supplements, never replaces, the existing replay/gap rules. It says nothing about rendering or marking content read.
+
+
 ---
 
 ## Dual-subscription model
@@ -158,7 +169,7 @@ Schema: `SyncEventSchema` in `shared/src/schemas.ts` (discriminated on `type`). 
 | `messages-indeterminate` | `sessionId`, `localIds: string[]` | A native dispatch/queue mutation has an unknown outcome. Keep the row uninvoked, show an explicit Retry/Cancel resolution, and do not auto-replay it. Shared-engine Retry/Cancel can remain unavailable until reconciliation proves the outcome. |
 | `messages-requeued` | `sessionId`, `localIds: string[]` | An explicit Retry restored delivery to the normal queue. Clear the indeterminate marker. |
 | `message-cancelled` | `sessionId`, `messageId`, `localId?` | A queued message was cancelled: remove the row (match by `messageId` **or** `localId`). |
-| `heartbeat` | `data?: {timestamp}` | Feed the staleness watchdog. No other action. **Carries no `id`.** |
+| `heartbeat` | `data?: {timestamp, timeline?}` | Feed the staleness watchdog; optionally reconcile the current session as below. **Carries no `id`.** |
 | `connection-changed` | `data?: {status, subscriptionId?, resume?: 'ok'\|'gap'}` | Handshake; see [Handshake and resume](#handshake-and-resume). Store `subscriptionId` for visibility reporting. **Carries no `id`.** |
 
 ---
@@ -217,7 +228,7 @@ A session can keep `active: true` indefinitely on keep-alives alone, with no mes
 `metadata.lifecycleState` is the health signal:
 
 - `running` — live working session (stamped by the CLI at session start)
-- `idle` — the hub has seen nothing but keep-alives for `HAPI_SESSION_IDLE_TIMEOUT_MS` (default 12 h). Reversible and non-destructive: `active` stays `true`, and the next message, queued prompt or background task flips it back to `running` within one hub tick
+- `idle` — the hub has seen nothing but keep-alives for `BERRY_SESSION_IDLE_TIMEOUT_MS` (default 12 h). Reversible and non-destructive: `active` stays `true`, and the next message, queued prompt or background task flips it back to `running` within one hub tick
 - `archived` — session closed
 
 Client rules:

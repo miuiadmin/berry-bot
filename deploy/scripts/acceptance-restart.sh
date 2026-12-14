@@ -2,7 +2,7 @@
 #
 # acceptance-restart.sh — the acceptance run for the session-restart work, as a script instead of a memory.
 #
-# Every round of `restart-guard` was accepted the same way: a one-off python file in `~/hapi-work`, rewritten for
+# Every round of `restart-guard` was accepted the same way: a one-off python file in `~/berry-work`, rewritten for
 # each build, printing numbers nobody could compare with last time's (2026-12-11 audit, C). What has to hold is the
 # same each time, and it is written down here:
 #
@@ -31,7 +31,7 @@
 # Every step prints PASS / FAIL / SKIP, and any FAIL is a non-zero exit — so "green" is a fact about the build, not
 # about who read the screen. Run it twice in a row; a step that only passes once is a step that passes by accident.
 #
-# Usage:     bash deploy/scripts/acceptance-restart.sh --url https://berry.ucyy.cn --token-file /root/.hapi/settings.json#cliApiToken --session d1136dbe
+# Usage:     bash deploy/scripts/acceptance-restart.sh --url https://berry.ucyy.cn --token-file /root/.berry-bot/settings.json#cliApiToken --session d1136dbe
 # Self test: bash deploy/scripts/acceptance-restart.test.sh      (or: this script --self-test)
 #
 set -uo pipefail
@@ -43,10 +43,10 @@ SESSION=""
 RESTART_SESSION=""
 DRY_RUN=0
 CHECK_WEB=1
-URL="${HAPI_ACCEPTANCE_URL:-https://berry.ucyy.cn}"
-TOKEN="${HAPI_ACCEPTANCE_TOKEN:-}"
-TIMEOUT="${HAPI_ACCEPTANCE_TIMEOUT:-20}"
-RESTART_WAIT="${HAPI_ACCEPTANCE_RESTART_WAIT:-60}"
+URL="${BERRY_ACCEPTANCE_URL:-https://berry.ucyy.cn}"
+TOKEN="${BERRY_ACCEPTANCE_TOKEN:-}"
+TIMEOUT="${BERRY_ACCEPTANCE_TIMEOUT:-20}"
+RESTART_WAIT="${BERRY_ACCEPTANCE_RESTART_WAIT:-60}"
 MAX_PLAN_MS=0
 
 passes=0
@@ -61,10 +61,10 @@ usage() {
     cat <<'USAGE'
 usage: acceptance-restart.sh [options]
 
-  --url URL              hub base URL (default $HAPI_ACCEPTANCE_URL, else https://berry.ucyy.cn)
-  --token TOKEN          bearer token for /api (default $HAPI_ACCEPTANCE_TOKEN); without it the /api steps SKIP
+  --url URL              hub base URL (default $BERRY_ACCEPTANCE_URL, else https://berry.ucyy.cn)
+  --token TOKEN          bearer token for /api (default $BERRY_ACCEPTANCE_TOKEN); without it the /api steps SKIP
   --token-file FILE     read that token from a file (trailing newline ignored)
-  --token-file F#KEY     read F as JSON and take KEY out of it: `--token-file /root/.hapi/settings.json#cliApiToken`
+  --token-file F#KEY     read F as JSON and take KEY out of it: `--token-file /root/.berry-bot/settings.json#cliApiToken`
   --token-stdin          read the token from stdin — neither form puts a token in `ps` or in shell history
   --expect-version TAG   /health.version must be exactly TAG
   --session ID           also check one existing session's job meters (read only)
@@ -118,7 +118,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# A token from a file, or from one key of a JSON file. `--token-file /root/.hapi/settings.json` with no `#KEY` used
+# A token from a file, or from one key of a JSON file. `--token-file /root/.berry-bot/settings.json` with no `#KEY` used
 # to pass the whole settings file as a bearer: argv's limit was the first thing to say so, on the hub, in a stack
 # trace about curl. A bearer is a few hundred bytes; a settings file is not.
 token_from_file() { # FILE -> prints the token

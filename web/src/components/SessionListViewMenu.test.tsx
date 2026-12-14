@@ -45,7 +45,7 @@ describe('SessionListViewMenu', () => {
 
 describe('SessionListViewMenu FUE', () => {
     afterEach(() => {
-        window.localStorage.removeItem('hapi.fue.v1.session-list-view-menu')
+        window.localStorage.removeItem('berry.fue.v1.session-list-view-menu')
     })
 
     it('shows a pulsing FUE dot on the trigger until acknowledged', () => {
@@ -67,7 +67,7 @@ describe('SessionListViewMenu FUE', () => {
     it('dismisses and persists acknowledgement on Got it', () => {
         renderMenu()
         fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
-        expect(window.localStorage.getItem('hapi.fue.v1.session-list-view-menu')).toBe('1')
+        expect(window.localStorage.getItem('berry.fue.v1.session-list-view-menu')).toBe('1')
         expect(screen.queryByRole('dialog', { name: 'New: sort & filter' })).not.toBeInTheDocument()
     })
 })

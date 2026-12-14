@@ -1,10 +1,10 @@
 ---
-description: "HAPI hub REST endpoints for native clients, grouped by feature."
+description: "Berry Bot hub REST endpoints for native clients, grouped by feature."
 ---
 
 # REST endpoints
 
-Endpoint tables for native clients, grouped by feature. Request/response shapes reference the Zod schemas in `shared/src/schemas.ts` and `shared/src/apiTypes.ts` (package `@hapi/protocol`) — those schemas, not the prose here, are the field-level source of truth. Route behavior is grounded in `hub/src/web/routes/*.ts`; `web/src/api/client.ts` is the reference consumer.
+Endpoint tables for native clients, grouped by feature. Request/response shapes reference the Zod schemas in `shared/src/schemas.ts` and `shared/src/apiTypes.ts` (package `@berry/protocol`) — those schemas, not the prose here, are the field-level source of truth. Route behavior is grounded in `hub/src/web/routes/*.ts`; `web/src/api/client.ts` is the reference consumer.
 
 These tables describe the hub interface. The [native app guide](../../guide/native-apps.md#sessions-and-everyday-use)
 records current iOS/Android UI support; an API wrapper or wire field alone
@@ -36,7 +36,7 @@ Source: `hub/src/web/server.ts`.
 
 | Method & path | Request | Response |
 |---|---|---|
-| `GET /health` (no auth) | — | `{status: 'ok', protocolVersion: number, version: string \| null, capabilities: {workGraph?, titleSuggestion?, modelRelay?}}` — additive capabilities, ignore unknown keys. `version` is the build the one who installed the hub said it is (`HAPI_BUILD_TAG`, which the swap script writes as a systemd drop-in), and `null` when nothing set it: the authoritative answer to "which build is live", where the page's own `__APP_VERSION__` is the version of the web package |
+| `GET /health` (no auth) | — | `{status: 'ok', protocolVersion: number, version: string \| null, capabilities: {workGraph?, titleSuggestion?, modelRelay?}}` — additive capabilities, ignore unknown keys. `version` is the build the one who installed the hub said it is (`BERRY_BUILD_TAG`, which the swap script writes as a systemd drop-in), and `null` when nothing set it: the authoritative answer to "which build is live", where the page's own `__APP_VERSION__` is the version of the web package |
 
 ### Sessions — list & detail
 
@@ -102,7 +102,7 @@ Two keys, added to **each row**, beside `attachedJob`:
 | Field | Meaning |
 |---|---|
 | `attachedJobState` | `'live'` · `'stale'` · `'none'` — exactly the word `GET /api/sessions/:id/jobs` sends as `primaryState`, for that row's own `attachedJob` (`live` = a running row is reporting, the hub answers `409 attached_job_running` to a delete; `stale` = a `running` row whose heartbeat stopped, a record removable with `clear-stale`; `none` = no running row) |
-| `attachedJobLiveUntil` | Hub-clock epoch ms after which a `live` verdict is no longer true (`attachedJobLiveUntil` in `@hapi/protocol`); `null` for `stale` and `none` |
+| `attachedJobLiveUntil` | Hub-clock epoch ms after which a `live` verdict is no longer true (`attachedJobLiveUntil` in `@berry/protocol`); `null` for `stale` and `none` |
 
 **Rules for clients**
 
@@ -117,7 +117,7 @@ Two keys, added to **each row**, beside `attachedJob`:
   verdict (see below).
 - A row that carries no `attachedJobState` (older hub, offline cache from one,
   or a row patched by SSE after the read) may be answered with
-  `attachedJobPrimaryState` / `isAttachedJobLive` from `@hapi/protocol` — the
+  `attachedJobPrimaryState` / `isAttachedJobLive` from `@berry/protocol` — the
   predicate the hub computed with. That is a second caller of the one
   implementation, never a second implementation.
 - **The verdict never arrives in `attachedJob`, and never at the top level of a
@@ -242,7 +242,7 @@ answers:
   any status branch, so a `304` refreshes the clock exactly as a `200` does. A `304` is an answer
   and not an error: the wrapper returns the bytes the caller already holds (`onNotModified`), and
   nothing in web sends `If-None-Match` yet — the header is what that branch exists for.
-- **iOS** — `SessionListStore.refresh()` (`HapiClient.listSessionsAnswer` →
+- **iOS** — `SessionListStore.refresh()` (`BerryClient.listSessionsAnswer` →
   `HubClock.clockMs(headerValue:)`), header first, the body's `serverTime` only as the fallback for
   a hub older than the header, and a `304` keeps the rows the store holds while still moving the
   clock. That read sets `URLRequest.cachePolicy = .reloadIgnoringLocalCacheData` for exactly this
@@ -285,7 +285,7 @@ Source: `hub/src/web/routes/sessions.ts`; request schemas in `shared/src/apiType
 | `POST /api/sessions/:id/reopen` | `{}` | `{ok: true, sessionId, resumed: boolean, cursorSessionProtocol?}` (`ReopenSessionResponseSchema`); `422 {error, missing[]}` if metadata is incomplete |
 | `POST /api/sessions/:id/abort` | `{}` | `{ok: true}` (active sessions only); 503 `rpc_target_missing` when no CLI socket is in the session, 503 `engine_unresponsive` when the CLI did not acknowledge within 8 s |
 | `POST /api/sessions/:id/force-stop` | `{kill?: boolean}` | `{ok: true, outcome, pausedTasks}` — for a session an abort did not stop or cannot reach; takes an offline session. `outcome`: `'already-idle'` (it was not running) · `'aborted'` (one more Abort did it; the process is still there) · `'killed'` (the Runner ended the process — only with `kill: true`, a Runner-started session, and a Runner of the session's own namespace; the transcript stays, the session is offline until its next message) · `'detached'` (the hub could not end it and only marked the session stopped; the turn is stopped again when the session reports running). `pausedTasks`: how many scheduled tasks were paused because their prompt was still waiting. 409 `opencode_rewind_pending` while an OpenCode rewind is unresolved |
-| `POST /api/sessions/:id/restart` | `{includeBusy?: boolean, permissionMode?: PermissionMode}` (`SessionRestartRequestSchema`) | `{ok, outcome: 'restarted'\|'skipped'\|'failed', reason?, code?, ms?, beforeHostPid?, afterHostPid?}`. The hub ends the session's process and opens it again in a process of the build its machine's runner starts now — the session keeps its id and its transcript. `skipped` is not a failure: `reason`/`code` name the gate that left it alone (`busy_turn`, `agent_request_pending`, `derived_tool_work`, `session_job_running`, `permission_needed`, `not_dsh`, `not_runner_started`, `pty`, `shared_process`, `no_resume_target`, `archived`, `not_running`, `no_machine`, `machine_offline`, `stop_in_flight`, `history_action_in_flight`, …). `ok` is true only for `restarted`. Status: 409 for a gate that waits on the session (or on its machine's build), 404 `session_not_found`, 429 `restart_too_soon` (one session is restarted at most every 30 s), 502 for `outcome: 'failed'` (`code`: `process_not_ended`, `process_end_refused`, `socket_left`, `mark_not_written`, `session_not_resumed`, `restart_in_flight_failed`), 503 `restart_disabled` (`HAPI_SESSION_RESTART=off`) or `machine_offline`, 400 `invalid_permission_mode`. A restart is a 90-second budget per session: clients exempt it from their own timeouts |
+| `POST /api/sessions/:id/restart` | `{includeBusy?: boolean, permissionMode?: PermissionMode}` (`SessionRestartRequestSchema`) | `{ok, outcome: 'restarted'\|'skipped'\|'failed', reason?, code?, ms?, beforeHostPid?, afterHostPid?}`. The hub ends the session's process and opens it again in a process of the build its machine's runner starts now — the session keeps its id and its transcript. `skipped` is not a failure: `reason`/`code` name the gate that left it alone (`busy_turn`, `agent_request_pending`, `derived_tool_work`, `session_job_running`, `permission_needed`, `not_dsh`, `not_runner_started`, `pty`, `shared_process`, `no_resume_target`, `archived`, `not_running`, `no_machine`, `machine_offline`, `stop_in_flight`, `history_action_in_flight`, …). `ok` is true only for `restarted`. Status: 409 for a gate that waits on the session (or on its machine's build), 404 `session_not_found`, 429 `restart_too_soon` (one session is restarted at most every 30 s), 502 for `outcome: 'failed'` (`code`: `process_not_ended`, `process_end_refused`, `socket_left`, `mark_not_written`, `session_not_resumed`, `restart_in_flight_failed`), 503 `restart_disabled` (`BERRY_SESSION_RESTART=off`) or `machine_offline`, 400 `invalid_permission_mode`. A restart is a 90-second budget per session: clients exempt it from their own timeouts |
 | `POST /api/sessions/:id/archive` | `{}` | `{ok: true}` or `{ok: true, alreadyArchived: true}`; 409 for a plain inactive session; unconfirmed Runner cleanup returns 409 `archive-cleanup-unconfirmed` or 503 `archive-cleanup-unavailable` / `archive-cleanup-timeout` |
 | `DELETE /api/sessions/:id` | — | `{ok: true}`. A refusal is 409 with the `code` that says which: `{code: 'session_active', error}` while the session is active (archive first), and `{code: 'attached_job_running', job, error}` while a **live** attached job holds it — a `running` row whose heartbeat stopped does not hold it and is cascaded. `job` may be absent: the same code answers the race where the job stopped between the guard's read and the delete, so read the code, not the row. Neither refusal carries `canClearStale` — the row each names is live by the read that produced it, so the flag could only ever have said `false` (2026-12-11 audit, B); *does this session have a leftover?* is `primaryState` from `GET /api/sessions/:id/jobs`. A 409 from the active race carries `{error}` alone. See [Session jobs](#session-jobs) |
 | `PATCH /api/sessions/:id` | `{name?, titleLocked?}` (at least one; name: 1–255 chars; lock: boolean) | `{ok: true}` (rename) |
@@ -523,7 +523,7 @@ Source: `hub/src/web/routes/sessions.ts` (`UploadFileRequestSchema`, `InitChunke
 | `POST /api/sessions/:id/uploads/:uploadId/abort` | — | `{success, error?, code?}` (idempotent when already aborted/missing) |
 | `POST /api/sessions/:id/upload/delete` | `{path}` | `{success, error?}` |
 
-All upload endpoints require an active session. Small files (`≤ 8 MB` in the web client) use single-request `POST /api/sessions/:id/upload`, while larger files stream sequentially via `/uploads` to avoid whole-file base64 memory amplification and Socket.IO's 48 MB RPC frame limit. Set `HAPI_MAX_UPLOAD_BYTES` on both Hub and CLI runner to configure the chunked upload ceiling (default `536870912` = 512 MiB, clamped to 10 GiB).
+All upload endpoints require an active session. Small files (`≤ 8 MB` in the web client) use single-request `POST /api/sessions/:id/upload`, while larger files stream sequentially via `/uploads` to avoid whole-file base64 memory amplification and Socket.IO's 48 MB RPC frame limit. Set `BERRY_MAX_UPLOAD_BYTES` on both Hub and CLI runner to configure the chunked upload ceiling (default `536870912` = 512 MiB, clamped to 10 GiB).
 
 ### Scratchlist
 

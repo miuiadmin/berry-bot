@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod'
-import type { Metadata } from '@hapi/protocol/types'
+import type { Metadata } from '@berry/protocol/types'
 
 export const SESSION_WAITING_TOOL_NAME = 'session_waiting'
 
@@ -22,7 +22,7 @@ type WaitingMetadataClient = {
 }
 
 export const SESSION_WAITING_TOOL_DESCRIPTION = [
-    'Mark THIS HAPI session as waiting on external work (CI, vendor, peer reply)',
+    'Mark THIS Berry Bot session as waiting on external work (CI, vendor, peer reply)',
     'so the hub does not treat it as a keepalive zombie between polls.',
     'Own-session only. action=set stamps metadata.waiting; action=clear removes it.',
     'Call set when you begin an external wait (e.g. watch CI on tip); call clear when',

@@ -1,5 +1,5 @@
 import { beforeEach, afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -126,12 +126,12 @@ vi.mock('@/agent/sessionFactory', async (importOriginal) => {
         bootstrapSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-rewind-test', metadata: {} }
+            sessionInfo: { id: 'berry-bot-rewind-test', metadata: {} }
         }),
         bootstrapExistingSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-rewind-test', metadata: {} }
+            sessionInfo: { id: 'berry-bot-rewind-test', metadata: {} }
         })
     }
 })
@@ -180,7 +180,7 @@ vi.mock('./conversationHistory', async (importOriginal) => {
 })
 
 // The spawn-derivation contract assertions call the REAL readNativeTurns
-// (module-internal) against /tmp/hapi-rewind-test: point CLAUDE_CONFIG_DIR at
+// (module-internal) against /tmp/berry-bot-rewind-test: point CLAUDE_CONFIG_DIR at
 // a temp root holding an UNPROVEN native-a transcript (both droppable turns
 // still on the active chain) so 'rearm' is deterministic and fixture-backed.
 let configRoot: string | null = null
@@ -205,8 +205,8 @@ function writeNativeATranscript(applied: boolean) {
     writeFileSync(nativeATranscriptPath, entries.join('\n') + '\n')
 }
 beforeAll(() => {
-    configRoot = mkdtempSync(join(tmpdir(), 'hapi-rewind-runner-'))
-    const projectDir = join(configRoot, 'projects', '/tmp/hapi-rewind-test'.replace(/[^a-zA-Z0-9]/g, '-'))
+    configRoot = mkdtempSync(join(tmpdir(), 'berry-bot-rewind-runner-'))
+    const projectDir = join(configRoot, 'projects', '/tmp/berry-bot-rewind-test'.replace(/[^a-zA-Z0-9]/g, '-'))
     mkdirSync(projectDir, { recursive: true })
     nativeATranscriptPath = join(projectDir, 'native-a.jsonl')
     writeNativeATranscript(false)
@@ -224,7 +224,7 @@ vi.mock('@/claude/utils/startHappyServer', async (importOriginal) => {
     return {
         ...actual,
         startHappyServer: async () => ({ url: 'http://127.0.0.1:3999', toolNames: [], stop: async () => {} }),
-        toClaudeAllowedHapiMcpTools: (names: string[]) => names
+        toClaudeAllowedBerryMcpTools: (names: string[]) => names
     }
 })
 
@@ -243,7 +243,7 @@ vi.mock('@/modules/common/hooks/generateHookSettings', async (importOriginal) =>
     const actual = await importOriginal<typeof import('@/modules/common/hooks/generateHookSettings')>()
     return {
         ...actual,
-        generateHookSettingsFile: () => '/tmp/hapi-rewind-test-hook-settings.json',
+        generateHookSettingsFile: () => '/tmp/berry-bot-rewind-test-hook-settings.json',
         cleanupHookSettingsFile: () => {}
     }
 })
@@ -272,8 +272,8 @@ function createRunnerSession(mode: 'local' | 'remote' = 'remote'): Session {
     return new Session({
         api: {} as any,
         client: harness.sessionStub,
-        path: '/tmp/hapi-rewind-test',
-        logPath: '/tmp/hapi-rewind-test.log',
+        path: '/tmp/berry-bot-rewind-test',
+        logPath: '/tmp/berry-bot-rewind-test.log',
         sessionId: null,
         claudeEnvVars: {},
         claudeArgs: ['--resume', 'native-a'],
@@ -284,7 +284,7 @@ function createRunnerSession(mode: 'local' | 'remote' = 'remote'): Session {
         mode,
         startedBy: 'runner',
         startingMode: mode,
-        hookSettingsPath: '/tmp/hapi-rewind-test-hook-settings.json',
+        hookSettingsPath: '/tmp/berry-bot-rewind-test-hook-settings.json',
         permissionMode: 'default'
     })
 }
@@ -357,7 +357,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles a second rewind in the same wrapper lifetime', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -393,7 +393,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBe('keep-boundary-uuid')
 
             sessionInstance.onNativeInputSubmitted?.('uuid-1')
@@ -417,7 +417,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('cancels a pending rewind when the launcher resets the session', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -476,7 +476,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles a pending rewind when a prompt is submitted locally', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'local'
         })
@@ -505,7 +505,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBe('keep-boundary-uuid')
 
             // A prompt entered in the local TUI re-parents onto the kept
@@ -530,7 +530,7 @@ describe('runClaude rewind proof lifetime', () => {
     it.each(['local', 'remote'] as const)('cancels a pending rewind on a native clear hook in %s mode', { timeout: 20_000 }, async (mode) => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: mode
         })
@@ -558,7 +558,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBe('keep-boundary-uuid')
 
             // Local /clear: the TUI ends the native session and the next
@@ -599,7 +599,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('cancels the queued intent write instead of deleting when the metadata flush fails', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -643,7 +643,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('aborts the queued metadata write signal after a flush failure without deleting hub intent', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -689,7 +689,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('rolls back before persisting when the session cannot restart', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -738,7 +738,7 @@ describe('runClaude rewind proof lifetime', () => {
         }))
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -757,7 +757,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBe('keep-boundary-uuid')
             // The intent stays armed until a prompt proves the native branch.
             expect(harness.state.metadata.claudeRewind).toMatchObject({ keepBoundary: 'keep-boundary-uuid' })
@@ -769,7 +769,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('commits the rewind cancellation before the rotated session id', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'local'
         })
@@ -831,7 +831,7 @@ describe('runClaude rewind proof lifetime', () => {
         // of rejecting into the ambiguous state.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -863,7 +863,7 @@ describe('runClaude rewind proof lifetime', () => {
         // write lands would race the cut. Incoming messages must wait.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -913,7 +913,7 @@ describe('runClaude rewind proof lifetime', () => {
         // signal must re-run the proof.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -952,7 +952,7 @@ describe('runClaude rewind proof lifetime', () => {
         // live-session guard instead of forking the discarded conversation.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -986,7 +986,7 @@ describe('runClaude rewind proof lifetime', () => {
         // /clear and blocks history actions until a restart.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1036,7 +1036,7 @@ describe('runClaude rewind proof lifetime', () => {
         }))
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1050,7 +1050,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('arms the rewind after reconnect when flush fails but the intent landed on the hub and the rejected reply was lost', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1124,7 +1124,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('clears the unknown rewind flag without restarting when hub metadata has no matching intent on reconnect', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1180,7 +1180,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('rejects next RewindConversation/ForkConversation if metadata refresh fails and settles on a later attempt', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1242,7 +1242,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('re-arms rearmPendingIntent without remote restart when settling in local mode', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1292,7 +1292,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBe('keep-boundary-uuid')
         } finally {
             harness.flushResult = null
@@ -1304,7 +1304,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles via ForkConversation by arming a hub-committed rewind and rejecting the fork', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1355,7 +1355,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('clears unknownRewindIntent when the session resets before settlement', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1412,7 +1412,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('unblocks ForkConversation and RewindConversation once a local-mode settled rewind is proven (item 1)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1485,7 +1485,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles onReconnect using already-refreshed metadata without a second refreshMetadata call (item 3a)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1545,7 +1545,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles unknownRewindIntent before handing the next user message to Claude (item 3b)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1618,7 +1618,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('keeps user messages deferred on refresh failure, retries with backoff, and delivers in order once settled (finding 1a)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1696,7 +1696,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('keeps messages deferred after retries exhaust, honors cancellation, logs warning, and drains on reconnect (finding 1b)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1775,7 +1775,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('settles immediately onReconnect(true) even when an older settle refresh is still in flight and later fails (finding 2)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1849,7 +1849,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('preserves FIFO message order and defers new messages while settleUnknownRewind awaits armSettledRewind (63hA_G item 1)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -1951,7 +1951,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('defers a new message arriving while settleUnknownRewind awaits armSettledRewind even when deferredMessages was empty (63hA_G item 1b)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2041,7 +2041,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('keeps retrying settle in background with capped backoff while deferredMessages is non-empty (63hA_G item 2a)', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2140,7 +2140,7 @@ describe('runClaude rewind proof lifetime', () => {
             // Case A: deferredMessages becomes empty via cancellation + Case B: settle cancels background timer
             const prevA = snapshotRunner()
             const runPromiseA = runClaude({
-                workingDirectory: '/tmp/hapi-rewind-test',
+                workingDirectory: '/tmp/berry-bot-rewind-test',
                 startedBy: 'runner',
                 startingMode: 'remote'
             })
@@ -2213,7 +2213,7 @@ describe('runClaude rewind proof lifetime', () => {
 
             const prevB = snapshotRunner()
             const runPromiseB = runClaude({
-                workingDirectory: '/tmp/hapi-rewind-test',
+                workingDirectory: '/tmp/berry-bot-rewind-test',
                 startedBy: 'runner',
                 startingMode: 'remote'
             })
@@ -2272,7 +2272,7 @@ describe('runClaude rewind proof lifetime', () => {
         // until the hub marks its cut.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2315,7 +2315,7 @@ describe('runClaude rewind proof lifetime', () => {
                 claudeArgs: sessionInstance.claudeArgs,
                 sessionId: sessionInstance.sessionId,
                 intent: harness.state.metadata.claudeRewind,
-                workingDirectory: '/tmp/hapi-rewind-test'
+                workingDirectory: '/tmp/berry-bot-rewind-test'
             }).boundary).toBeNull()
 
             // Ordinary prompts are not blocked: the proven native branch
@@ -2366,7 +2366,7 @@ describe('runClaude rewind proof lifetime', () => {
         harness.nativeTurns = [{ promptUuid: 'uuid-1', endUuid: 'as-1' }]
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2396,7 +2396,7 @@ describe('runClaude rewind proof lifetime', () => {
         harness.nativeTurns = [{ promptUuid: 'uuid-1', endUuid: 'as-1' }]
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2416,7 +2416,7 @@ describe('runClaude rewind proof lifetime', () => {
         // hub transcript.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2493,7 +2493,7 @@ describe('runClaude rewind proof lifetime', () => {
         // intent kept blocking history actions until another reconnect.
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })
@@ -2541,7 +2541,7 @@ describe('runClaude rewind proof lifetime', () => {
     it('persists the dispatch-time discarded bound with the intent', { timeout: 20_000 }, async () => {
         const prev = snapshotRunner()
         const runPromise = runClaude({
-            workingDirectory: '/tmp/hapi-rewind-test',
+            workingDirectory: '/tmp/berry-bot-rewind-test',
             startedBy: 'runner',
             startingMode: 'remote'
         })

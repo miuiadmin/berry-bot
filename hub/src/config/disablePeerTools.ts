@@ -8,7 +8,7 @@ import {
 /**
  * Hub-persisted opt-out for the peer-session MCP tools (`list_peers` /
  * `inspect_peer` / `ping_peer`). Default is off (tools available). Env
- * `HAPI_DISABLE_PEER_TOOLS` on the CLI process remains a per-runner escape
+ * `BERRY_DISABLE_PEER_TOOLS` on the CLI process remains a per-runner escape
  * hatch and is resolved client-side.
  */
 export function isDisablePeerToolsSettingEnabled(settings: Settings): boolean {

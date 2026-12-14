@@ -29,7 +29,7 @@ def verify(apk, bundle, code, name, sdk):
     jvm = ["-J-Duser.language=en", "-J-Duser.country=US"]
     badging = run(tools / "aapt2", "dump", "badging", apk)
     metadata = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'", badging, re.M)
-    if not metadata or metadata.groups() != ("run.hapi.companion", str(code), name):
+    if not metadata or metadata.groups() != ("com.berry.bot", str(code), name):
         raise ValueError(f"APK package/version mismatch: {metadata.groups() if metadata else 'missing metadata'}")
     apk_verify = run(tools / "apksigner", "verify", "--print-certs", apk)
     apk_digests = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", apk_verify)
@@ -44,7 +44,7 @@ def verify(apk, bundle, code, name, sdk):
     digest = re.search(r"^\s*SHA256:\s*([0-9a-fA-F:]+)\s*$", certificates, re.M)
     if not digest or digest[1].replace(":", "").lower() != apk_digests[0].lower():
         raise ValueError("APK and AAB signing certificates differ")
-    print(f"Verified run.hapi.companion {name} ({code}); APK and AAB signatures match")
+    print(f"Verified com.berry.bot {name} ({code}); APK and AAB signatures match")
 
 
 def main():

@@ -56,7 +56,7 @@ function Hero() {
                     <StoreBadges className="mt-8" size="lg" />
                     <div className="mt-8 max-w-md">
                         <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t.hero.tryLabel}</p>
-                        <Command cmd="npx @twsxtd/hapi hub --relay" copy={t.install.copy} copied={t.install.copied} />
+                        <Command cmd="npx @berry/cli hub --relay" copy={t.install.copy} copied={t.install.copied} />
                         <p className="mt-3 text-sm text-muted">
                             {t.hero.eyebrow}
                         </p>
@@ -81,7 +81,7 @@ function HandoffDemo() {
                 </div>
                 <div className="terminal-body">
                     <p>
-                        <span className="text-[#7ee2a8]">~/focusflow</span> <span className="text-white/50">$</span> hapi codex
+                        <span className="text-[#7ee2a8]">~/focusflow</span> <span className="text-white/50">$</span> berry-bot codex
                     </p>
                     <p className="mt-3 text-white">› {t.hero.terminalLines[0]}</p>
                     <p className="text-white/60">

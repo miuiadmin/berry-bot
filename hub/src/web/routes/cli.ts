@@ -12,7 +12,7 @@ import {
     SetExternalRefsRequestSchema,
     UpsertExternalRefRequestSchema,
     upsertGithubPrIntoExternalRefs
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { getConfiguration } from '../../configuration'
 import { readAutoBridgeTransientModelErrorsEnabled } from '../../config/autoBridgeTransientModelErrors'
 import { readSessionSummaryContractEnabled } from '../../config/sessionSummaryContract'
@@ -306,7 +306,7 @@ app.post('/sessions/:id/prepare-local-resume', async (c) => {
     app.post('/sessions/:id/opencode-rewind', async (c) => {
         const engine = getSyncEngine()
         if (!engine) return c.json({ error: 'Not ready' }, 503)
-        const { OpenCodeRewindReportSchema } = await import('@hapi/protocol/apiTypes')
+        const { OpenCodeRewindReportSchema } = await import('@berry/protocol/apiTypes')
         const parsed = z.object({ report: OpenCodeRewindReportSchema, expectedVersion: z.number().int().nonnegative() }).safeParse(await c.req.json().catch(() => null))
         if (!parsed.success) return c.json({ error: 'Invalid rewind report' }, 400)
         try {

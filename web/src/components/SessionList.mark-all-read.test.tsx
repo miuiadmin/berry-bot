@@ -219,7 +219,7 @@ describe('SessionList mark all as read', () => {
     })
 
     it('uses the requested Chinese label', () => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
+        localStorage.setItem('berry-lang', 'zh-CN')
         seedReads({ unread: 1000 })
         renderSessionList([
             makeSession({ id: 'unread', updatedAt: 2000, metadata: { path: '/work/unread', name: 'Unread' } })

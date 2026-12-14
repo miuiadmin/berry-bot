@@ -93,7 +93,7 @@ import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.catalog.PermissionModes
 import app.berry.protocol.wire.LocalImportFlavor
@@ -123,7 +123,7 @@ fun NewSessionScreen(
     val codexImport by viewModel.codexImport.state.collectAsState()
     val piImport by viewModel.piImport.state.collectAsState()
     // What the history imports of Claude, Cursor, OpenCode and DSH came to is said in the app's toasts (web `addToast`).
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
 
     LaunchedEffect(viewModel) {
         viewModel.spawned.collect(onCreated)
@@ -1459,8 +1459,8 @@ private fun previewState(form: NewSessionForm): NewSessionUiState = NewSessionUi
     machines = listOf(MachineOptionUi("m1", "devbox (linux) · CLI 0.42.0"), MachineOptionUi("m2", "mac-mini (darwin) · CLI 0.42.0")),
     machinesLoading = false,
     runnerSpawnError = null,
-    suggestions = listOf("/data/github/hapi", "/data/github/hub"),
-    recentPaths = listOf("/data/github/hapi", "/home/dev/scratch"),
+    suggestions = listOf("/data/github/berry", "/data/github/hub"),
+    recentPaths = listOf("/data/github/berry", "/home/dev/scratch"),
     directoryStatus = DirectoryStatusUi(NewSessionViewModel.MSG_DIRECTORY_MISSING, isError = false),
     agents = listOf(OptionItem("claude", "Claude"), OptionItem("codex", "Codex"), OptionItem("grok", "Grok Build")),
     agentAvailabilityLoading = false,
@@ -1527,7 +1527,7 @@ private fun NewSessionPreviewCodexWorktree() {
                 state = previewState(
                     NewSessionForm(
                         machineId = "m1",
-                        directory = "/data/github/hapi",
+                        directory = "/data/github/berry",
                         agent = "codex",
                         sessionType = SESSION_TYPE_WORKTREE,
                         worktreeName = "feature-x",

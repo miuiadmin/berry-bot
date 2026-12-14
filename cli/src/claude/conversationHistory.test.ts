@@ -43,7 +43,7 @@ function sidechain(uuid: string): string {
 
 /** Writes a transcript under a temp CLAUDE_CONFIG_DIR; returns the config root. */
 function writeTranscript(lines: string[], sessionId = 'session-a'): string {
-    const root = mkdtempSync(join(tmpdir(), 'hapi-claude-conv-'))
+    const root = mkdtempSync(join(tmpdir(), 'berry-bot-claude-conv-'))
     const projectDir = join(root, 'projects')
     const projectId = CWD.replace(/[^a-zA-Z0-9]/g, '-')
     mkdirSync(join(projectDir, projectId), { recursive: true })
@@ -57,7 +57,7 @@ function writeTranscript(lines: string[], sessionId = 'session-a'): string {
  * exact relocation the transcript scanner already follows (#1950).
  */
 function writeRelocatedTranscript(lines: string[], sessionId = 'session-a'): string {
-    const root = mkdtempSync(join(tmpdir(), 'hapi-claude-conv-relocated-'))
+    const root = mkdtempSync(join(tmpdir(), 'berry-bot-claude-conv-relocated-'))
     const projectDir = join(root, 'projects')
     const worktreeId = join(CWD, '.claude', 'worktrees', 'wt').replace(/[^a-zA-Z0-9]/g, '-')
     mkdirSync(join(projectDir, worktreeId), { recursive: true })
@@ -167,7 +167,7 @@ describe('readNativeTurns', () => {
     })
 
     it('returns no turns for a missing transcript', () => {
-        const root = mkdtempSync(join(tmpdir(), 'hapi-claude-conv-empty-'))
+        const root = mkdtempSync(join(tmpdir(), 'berry-bot-claude-conv-empty-'))
         withConfigDir(root, () => {
             expect(readNativeTurns(CWD, 'absent')).toEqual([])
         })
@@ -527,7 +527,7 @@ describe('deriveSpawnArgs', () => {
                 boundary: 'user-boundary'
             })
 
-            // Reopened HAPI session where --resume was already stripped into sessionId.
+            // Reopened Berry Bot session where --resume was already stripped into sessionId.
             expect(deriveSpawnArgs({
                 claudeArgs: undefined,
                 sessionId: 'sess-1',

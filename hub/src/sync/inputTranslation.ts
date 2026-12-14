@@ -1,3 +1,4 @@
+import { readHubEnv } from '../config/environment'
 import {
     chatCompletionsUrl,
     extractProviderText,
@@ -24,7 +25,7 @@ type TranslationFetch = (input: string | URL | Request, init?: RequestInit) => P
 export type InputTranslationProvider = { translate(text: string): Promise<string> }
 
 /**
- * Dedicated `HAPI_TRANSLATION_PROVIDER_*` settings win; otherwise reuse the
+ * Dedicated `BERRY_TRANSLATION_PROVIDER_*` settings win; otherwise reuse the
  * title provider so a hub with one OpenAI-compatible endpoint needs no extra
  * configuration.
  */
@@ -32,13 +33,13 @@ export function readTranslationProviderConfig(
     env: TitleProviderEnvironment = process.env
 ): OpenAICompatibleTitleProviderConfig | null {
     const dedicated = readTitleProviderConfig({
-        HAPI_TITLE_PROVIDER_BASE_URL: env.HAPI_TRANSLATION_PROVIDER_BASE_URL,
-        HAPI_TITLE_PROVIDER_API_KEY: env.HAPI_TRANSLATION_PROVIDER_API_KEY,
-        HAPI_TITLE_PROVIDER_MODEL: env.HAPI_TRANSLATION_PROVIDER_MODEL
+        BERRY_TITLE_PROVIDER_BASE_URL: readHubEnv('BERRY_TRANSLATION_PROVIDER_BASE_URL', env),
+        BERRY_TITLE_PROVIDER_API_KEY: readHubEnv('BERRY_TRANSLATION_PROVIDER_API_KEY', env),
+        BERRY_TITLE_PROVIDER_MODEL: readHubEnv('BERRY_TRANSLATION_PROVIDER_MODEL', env)
     })
     const config = dedicated ?? readTitleProviderConfig(env)
     if (!config) return null
-    const timeout = Number(env.HAPI_TRANSLATION_PROVIDER_TIMEOUT_MS)
+    const timeout = Number(readHubEnv('BERRY_TRANSLATION_PROVIDER_TIMEOUT_MS', env))
     return {
         ...config,
         timeoutMs: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : INPUT_TRANSLATION_TIMEOUT_MS

@@ -56,7 +56,7 @@ import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTypography
 import app.berry.companion.ui.theme.ThemeColor
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -437,7 +437,7 @@ internal fun ToolCardDisplayModePreview(mode: ToolCardDisplayMode, modifier: Mod
                 Text(
                     text = stringResource(toolCardDisplayPreviewTextRes(mode)),
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     textAlign = TextAlign.End,
                     modifier = Modifier
                         .weight(1.5f)
@@ -503,7 +503,7 @@ private fun PreviewTerminalCard(command: String, withOutput: Boolean) {
     val tokens = MaterialTheme.berryTokens
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.hapi.cardSurface,
+        color = MaterialTheme.berry.cardSurface,
         modifier = Modifier.fillMaxWidth().testTag(if (withOutput) "tool-card-display-preview-detailed" else "tool-card-display-preview-compact"),
     ) {
         Column {
@@ -527,13 +527,13 @@ private fun PreviewTerminalCard(command: String, withOutput: Boolean) {
                 Text(
                     text = PREVIEW_TERMINAL_OUTPUT,
                     style = BerryTypography.code.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = MaterialTheme.hapi.textSecondary,
+                    color = MaterialTheme.berry.textSecondary,
                     maxLines = 2,
                     modifier = Modifier
                         .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.hapi.codeBackground)
+                        .background(MaterialTheme.berry.codeBackground)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag("tool-card-display-preview-output"),
                 )
@@ -548,7 +548,7 @@ private fun PreviewPill(text: String) {
     Text(
         text = text,
         style = BerryTypography.caption,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         modifier = Modifier
             .background(MaterialTheme.berryTokens.subtleBg, CircleShape)

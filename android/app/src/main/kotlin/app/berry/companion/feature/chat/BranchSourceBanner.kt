@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import app.berry.companion.R
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.ConversationBranchMetadata
 
@@ -78,7 +78,7 @@ internal fun BranchSourceBanner(
         Text(
             text = stringResource(R.string.chat_branch_source),
             style = BerryTypography.caption,
-            color = if (openSource != null) MaterialTheme.hapi.link else MaterialTheme.hapi.hint,
+            color = if (openSource != null) MaterialTheme.berry.link else MaterialTheme.berry.hint,
             textDecoration = if (openSource != null) TextDecoration.Underline else null,
             modifier = Modifier
                 .then(
@@ -108,20 +108,20 @@ internal fun BranchSourceBanner(
             Text(
                 text = text,
                 style = BerryTypography.caption,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("$BRANCH_BANNER_TAG-${fact.name.lowercase()}"),
             )
         }
         Text(
             text = stringResource(R.string.chat_branch_files_notice),
             style = BerryTypography.caption,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         if (!source.isStarted) {
             Text(
                 text = stringResource(R.string.chat_branch_uncertain),
                 style = BerryTypography.caption,
-                color = MaterialTheme.hapi.warning,
+                color = MaterialTheme.berry.warning,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }

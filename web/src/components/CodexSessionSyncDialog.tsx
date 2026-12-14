@@ -158,7 +158,7 @@ export function CodexSessionSyncDialog(props: {
     useEffect(() => {
         if (!isOpen || isLoading || hasInitializedSelection) return
 
-        // 中文注释：弹窗打开后等本地 Codex 会话列表加载完成，再尝试默认勾选当前 Hapi 会话关联的 Codex thread，避免异步加载时默认值丢失。
+        // 中文注释：弹窗打开后等本地 Codex 会话列表加载完成，再尝试默认勾选当前 Berry Bot 会话关联的 Codex thread，避免异步加载时默认值丢失。
         const defaultSelected = currentCodexSessionId && sessionIdSet.has(currentCodexSessionId) && !importedSessions[currentCodexSessionId]
             ? [currentCodexSessionId]
             : []

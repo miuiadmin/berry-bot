@@ -83,7 +83,7 @@ internal val SAMPLE_USAGE_SUMMARY: UsageSummaryResponse = UsageSummaryResponse(
 )
 
 internal val SAMPLE_STORAGE_USAGE: SqliteStorageUsageResponse = SqliteStorageUsageResponse(
-    path = "/home/hapi/.hapi/hapi.db",
+    path = "/home/berry/.berry-bot/berry.db",
     databaseBytes = 84_930_560,
     walBytes = 4_194_304,
     shmBytes = 32_768,

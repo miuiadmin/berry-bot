@@ -16,7 +16,7 @@ async function startServer() {
       ? path.resolve(__dirname, "public")
       : path.resolve(__dirname, "..", "dist", "public");
 
-  // Passkey association files for the native apps (RP ID hapi.run).
+  // Passkey association files for the native apps.
   // express.static ignores dot-directories by default.
   app.use(
     "/.well-known",

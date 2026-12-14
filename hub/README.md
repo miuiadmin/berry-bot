@@ -1,6 +1,8 @@
-# hapi-hub
+# berry-hub
 
-Telegram bot + HTTP API + realtime updates for hapi hub.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Keep user subscriptions separate from device ownership. Reopening a conversation must not launch another run. Serialize competing decisions, preserve receipts, and account for every managed session after upgrades.
+
+Telegram bot + HTTP API + realtime updates for the Berry Bot hub.
 
 ## What it does
 
@@ -22,7 +24,7 @@ See `src/configuration.ts` for all options.
 ### Optional (Telegram)
 
 - `TELEGRAM_BOT_TOKEN` - Token from @BotFather.
-- `HAPI_PUBLIC_URL` - Canonical public HTTPS origin for shared Passkeys and Telegram Mini App access. Also used to derive default CORS origins for the web app.
+- `BERRY_PUBLIC_URL` - Canonical public HTTPS origin for shared Passkeys and Telegram Mini App access. Also used to derive default CORS origins for the web app.
 
 ### Optional (Voice)
 
@@ -47,8 +49,8 @@ turn when the session has no manual name or existing summary. Automatic
 failures are silent and never block the agent conversation. The manual
 **Generate** action remains available.
 
-Configure `HAPI_TITLE_PROVIDER_BASE_URL`, `HAPI_TITLE_PROVIDER_API_KEY`, and
-`HAPI_TITLE_PROVIDER_MODEL` on the Hub. The attempt is persisted across restarts;
+Configure `BERRY_TITLE_PROVIDER_BASE_URL`, `BERRY_TITLE_PROVIDER_API_KEY`, and
+`BERRY_TITLE_PROVIDER_MODEL` on the Hub. The attempt is persisted across restarts;
 manual or Agent titles arriving during generation are preserved. No automatic
 request is made without a configured provider.
 
@@ -65,27 +67,27 @@ and the original in `meta.translatedFrom`. Sends for that session are queued
 in order, so a slow translation cannot reorder prompts. If translation fails,
 the original text is sent with `meta.translationFailed: true`. `GET /api/features` reports
 `inputTranslation.available`. The provider comes from
-`HAPI_TRANSLATION_PROVIDER_*`; if those are unset, the hub uses the title
+`BERRY_TRANSLATION_PROVIDER_*`; if those are unset, the hub uses the title
 provider. See the
 [configuration guide](../docs/guide/configuration.md#translating-input-to-english).
 
 ### Optional
 
-- `HAPI_LISTEN_HOST` - HTTP bind address (default: 127.0.0.1).
-- `HAPI_LISTEN_PORT` - HTTP port (default: 3006).
+- `BERRY_LISTEN_HOST` - HTTP bind address (default: 127.0.0.1).
+- `BERRY_LISTEN_PORT` - HTTP port (default: 3006).
 - `CORS_ORIGINS` - Comma-separated origins, or `*`.
-- `HAPI_HOME` - Data directory (default: ~/.hapi).
-- `DB_PATH` - SQLite database path (default: HAPI_HOME/hapi.db).
+- `BERRY_HOME` - Data directory (default: `~/.berry-bot`; reuses `~/.hapi` if only that directory exists). Legacy `HAPI_*` configuration is read when its `BERRY_*` counterpart is unset.
+- `DB_PATH` - SQLite database path (default: `berry.db` in the data directory; reuses an existing `hapi.db` if `berry.db` is absent).
 - `TELEGRAM_NOTIFICATION` - Enable/disable Telegram notifications (default: true).
-- `HAPI_RELAY_API` - Relay API domain (default: relay.hapi.run).
-- `HAPI_RELAY_AUTH` - Explicit relay auth key. By default the hub obtains and persists an individually revocable key from the relay. A persisted key rejected with HTTP 403 is discarded and reissued once; an explicitly configured environment key must be updated manually.
-- `HAPI_RELAY_FORCE_TCP` - Force TCP relay mode (true/1).
+- `BERRY_RELAY_API` - Relay API domain (default: relay.hapi.run).
+- `BERRY_RELAY_AUTH` - Explicit relay auth key. By default the hub obtains and persists an individually revocable key from the relay. A persisted key rejected with HTTP 403 is discarded and reissued once; an explicitly configured environment key must be updated manually.
+- `BERRY_RELAY_FORCE_TCP` - Force TCP relay mode (true/1).
 - `VAPID_SUBJECT` - Contact email/URL for Web Push.
-- `HAPI_ANDROID_PUSH` - `auto` (default: direct FCM when credentials are configured, otherwise relay), `relay`, `fcm`, or `off`.
+- `BERRY_ANDROID_PUSH` - `auto` (default: direct FCM when credentials are configured, otherwise relay), `relay`, `fcm`, or `off`.
 - `FCM_SERVICE_ACCOUNT_PATH` - Service-account JSON for private Firebase builds; the app must use the same project. Invalid configured credentials disable Android push instead of switching projects.
-- `HAPI_IOS_PUSH` - `relay` (default), `apns`, or `off`.
-- `HAPI_PUSH_RELAY_URL` - Shared Android/iOS push relay (default: `https://push.hapi.run`; persisted as `iosPushRelayUrl`). Independent of the `--relay` network tunnel.
-- `HAPI_SESSION_IDLE_TIMEOUT_MS` - Keep-alive-idle window in ms (default: 43200000 / 12 h; `0` disables). See "Session liveness" below.
+- `BERRY_IOS_PUSH` - `relay` (default), `apns`, or `off`.
+- `BERRY_PUSH_RELAY_URL` - Shared Android/iOS push relay (default: `https://push.hapi.run`; persisted as `iosPushRelayUrl`). Independent of the `--relay` network tunnel.
+- `BERRY_SESSION_IDLE_TIMEOUT_MS` - Keep-alive-idle window in ms (default: 43200000 / 12 h; `0` disables). See "Session liveness" below.
 
 Official native apps register their encryption keys automatically; no push
 provider setup is needed on a fresh hub. See the [native companion push
@@ -98,15 +100,21 @@ Binary (single executable):
 ```bash
 export TELEGRAM_BOT_TOKEN="..."
 export CLI_API_TOKEN="shared-secret"
-export HAPI_PUBLIC_URL="https://your-domain.example"
+export BERRY_PUBLIC_URL="https://your-domain.example"
 
-hapi hub
+berry-bot hub
 ```
 
-`hapi server` remains supported as an alias.
+`berry-bot server` remains supported as an alias.
+
+The relay pairing QR and link use `berrybot://bind?hub=…&code=…`. Current clients
+also accept older `hapicompanion://bind` links. For an older client that only
+recognizes the legacy scheme, replace `berrybot:` with `hapicompanion:` in the
+printed link without changing the encoded query. Keep the link private: it
+contains the access token.
 
 For web/native clients + CLI, you can omit TELEGRAM_BOT_TOKEN.
-To enable Telegram, set TELEGRAM_BOT_TOKEN and HAPI_PUBLIC_URL, start the hub, open `/app`
+To enable Telegram, set TELEGRAM_BOT_TOKEN and BERRY_PUBLIC_URL, start the hub, open `/app`
 in the bot chat, and bind the Mini App with `CLI_API_TOKEN:<namespace>` when prompted.
 
 From source:
@@ -125,7 +133,7 @@ for request/response shapes and error semantics, and `src/web/routes/` for all e
 
 - `POST /api/auth` - Get JWT token (Telegram initData, `CLI_API_TOKEN[:namespace]`, or a `passkeySession`).
 - `POST /api/passkey/login/verify` - Unauthenticated native WebAuthn sign-in with an app-issued, short-lived, one-time challenge; returns a JWT plus a 30-day `passkeySession`.
-- `POST /api/passkey/register/options`, `POST /api/passkey/register/verify`, `GET /api/passkeys`, `DELETE /api/passkeys/:id` - Manage passkeys for the caller's namespace (JWT required). Web and App passkeys share RP ID `auth.hapi.run` and are scoped to this Hub/namespace and the current `CLI_API_TOKEN`; rotating the token revokes them. Browser ceremonies use `/api/passkey/browser/{login,register}/start`, `/complete`, and `/exchange`. Set `HAPI_PUBLIC_URL` to the canonical HTTPS Hub origin. See the [client contract](../docs/api/client-contract/auth.md#passkeys-web).
+- `POST /api/passkey/register/options`, `POST /api/passkey/register/verify`, `GET /api/passkeys`, `DELETE /api/passkeys/:id` - Manage passkeys for the caller's namespace (JWT required). Web and App passkeys share RP ID `auth.hapi.run` and are scoped to this Hub/namespace and the current `CLI_API_TOKEN`; rotating the token revokes them. Browser ceremonies use `/api/passkey/browser/{login,register}/start`, `/complete`, and `/exchange`. Set `BERRY_PUBLIC_URL` to the canonical HTTPS Hub origin. See the [client contract](../docs/api/client-contract/auth.md#passkeys-web).
 - `POST /api/bind` - Bind a Telegram account using initData + `CLI_API_TOKEN:<namespace>`.
 
 ### Sessions (`src/web/routes/sessions.ts`)
@@ -139,7 +147,7 @@ for request/response shapes and error semantics, and `src/web/routes/` for all e
 - `POST /api/sessions/:id/reopen` - Reopen a session; follow the returned session ID.
 - `POST /api/sessions/:id/clear` - Start a fresh conversation when supported.
 - `POST /api/sessions/:id/upload` - Upload file (base64, max 50MB).
-- `POST /api/sessions/:id/uploads` - Initialize chunked streaming upload (configurable max via `HAPI_MAX_UPLOAD_BYTES`, default 512 MiB, clamped to 10 GiB).
+- `POST /api/sessions/:id/uploads` - Initialize chunked streaming upload (configurable max via `BERRY_MAX_UPLOAD_BYTES`, default 512 MiB, clamped to 10 GiB).
 - `POST /api/sessions/:id/uploads/:uploadId/chunk?index=<n>` - Stream binary chunk (`application/octet-stream`, 1 B – 8 MB).
 - `POST /api/sessions/:id/uploads/:uploadId/finalize` - Finalize chunked upload and authorize file identity.
 - `POST /api/sessions/:id/uploads/:uploadId/abort` - Abort chunked upload and delete partial file.
@@ -207,7 +215,7 @@ Every change emits `session-tasks-changed` over SSE, and the session list carrie
 
 ### Activity (`src/web/routes/activity.ts`)
 
-- `GET /api/activity` - When agents in the caller's namespace were working (`since`/`until` epoch ms, default last 24 h, max 31 days): each session's turns from the `session_turns` table, plus the permission prompts and questions it waited on. Used by `hapi usage`.
+- `GET /api/activity` - When agents in the caller's namespace were working (`since`/`until` epoch ms, default last 24 h, max 31 days): each session's turns from the `session_turns` table, plus the permission prompts and questions it waited on. Used by `berry-bot usage`.
 
 ### Storage (`src/web/routes/storage.ts`)
 
@@ -223,7 +231,7 @@ Every change emits `session-tasks-changed` over SSE, and the session list carrie
 
 For inactive sessions, including archived sessions, these read-only file and Git operations fall back to
 the matching online Runner when it advertises `workspace-file-access`. The
-Runner reads the current workspace under its configured roots; HAPI does not
+Runner reads the current workspace under its configured roots; Berry Bot does not
 copy or snapshot files during archive.
 
 ### Events (`src/web/routes/events.ts`)
@@ -328,7 +336,7 @@ Two separate signals, deliberately (tiann/hapi#1820):
 - **`active` / `activeAt`** - transport. The CLI socket is connected; `session-alive` refreshes it every ~2 s. `sessionCache.expireInactive` drops `active` after 30 s of silence.
 - **`metadata.lifecycleState`** - agent health. `running` -> `idle` -> `running`, plus `archived`.
 
-Keep-alives prove a socket, not an agent. A session can therefore heartbeat for days with no messages, no thinking and no background tasks - `active: true` forever, which `expireInactive` can never catch. `sessionCache.reconcileKeepaliveIdle` (same 5 s tick) closes that gap: after `HAPI_SESSION_IDLE_TIMEOUT_MS` with no agent progress it moves `lifecycleState` `running` -> `idle`.
+Keep-alives prove a socket, not an agent. A session can therefore heartbeat for days with no messages, no thinking and no background tasks - `active: true` forever, which `expireInactive` can never catch. `sessionCache.reconcileKeepaliveIdle` (same 5 s tick) closes that gap: after `BERRY_SESSION_IDLE_TIMEOUT_MS` with no agent progress it moves `lifecycleState` `running` -> `idle`.
 
 - `active` is left alone on purpose. The CLI really is reachable, and flipping it would let `resumeSession` spawn a second agent against a live process, and unlock dedup-merge / delete on it.
 - Progress means a message in either direction, a queued prompt, or a background task - never a keep-alive. Sessions that are thinking, running background tasks or holding a pending permission request are never marked.
@@ -394,15 +402,15 @@ The hub build output is `hub/dist/index.js`, and the web assets are in `web/dist
 
 ## Networking notes
 
-- Telegram Mini Apps require HTTPS and a public URL. If the hub has no public IP, use Cloudflare Tunnel or Tailscale and set `HAPI_PUBLIC_URL` to the HTTPS endpoint.
-- If the web app is hosted on a different origin, set `CORS_ORIGINS` (or `HAPI_PUBLIC_URL`) to include that static host origin.
+- Telegram Mini Apps require HTTPS and a public URL. If the hub has no public IP, use Cloudflare Tunnel or Tailscale and set `BERRY_PUBLIC_URL` to the HTTPS endpoint.
+- If the web app is hosted on a different origin, set `CORS_ORIGINS` (or `BERRY_PUBLIC_URL`) to include that static host origin.
 
 ## Standalone web hosting
 
 The web UI can be hosted separately from the hub (for example on GitHub Pages or Cloudflare Pages):
 
 1. Build and deploy `web/dist` from the repo root.
-2. Set `CORS_ORIGINS` (or `HAPI_PUBLIC_URL`) to the static host origin.
-3. Open the static site, click the Hub button on the login screen, and enter the hapi hub origin.
+2. Set `CORS_ORIGINS` (or `BERRY_PUBLIC_URL`) to the static host origin.
+3. Open the static site, click the Hub button on the login screen, and enter the Berry Bot hub origin.
 
 Leaving the hub override empty preserves the default same-origin behavior when the hub serves the web assets directly.

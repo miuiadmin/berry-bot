@@ -101,11 +101,11 @@ describe('explicit per-session title lock', () => {
 })
 
 it('persists a lock through a real database close and reopen', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'hapi-title-lock-'))
+    const directory = mkdtempSync(join(tmpdir(), 'berry-title-lock-'))
     try {
         // Separate processes guarantee an actual restart and release SQLite
         // prepared-statement handles before cleanup on Windows.
-        const dbPath = join(directory, 'hapi.db')
+        const dbPath = join(directory, 'berry.db')
         const imports = `import { Store } from './hub/src/store'; import { SessionCache } from './hub/src/sync/sessionCache';`
         const create = Bun.spawnSync([process.execPath, '-e', imports + `
             const store = new Store(process.argv[1]);

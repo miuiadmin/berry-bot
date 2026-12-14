@@ -86,8 +86,8 @@ data class CodexImportUiState(
      * detected and re-sent for merging (web `pendingDuplicateSessionIds`).
      */
     val pendingDuplicateSessionIds: List<String> = emptyList(),
-    /** Berry session ids the import created (web `pendingDuplicateHapiSessionIds`). */
-    val pendingDuplicateHapiSessionIds: List<String> = emptyList(),
+    /** Berry session ids the import created (web `pendingDuplicateBerrySessionIds`). */
+    val pendingDuplicateBerrySessionIds: List<String> = emptyList(),
     /** Duplicate groups behind the confirm dialog (web `duplicateSessionGroups`). */
     val duplicateSessionGroups: List<CodexDuplicateSessionGroup> = emptyList(),
     /** Merge in flight (web `isMergingDuplicateSessions`). */
@@ -377,9 +377,9 @@ class CodexImportController(
                 update { it.copy(open = false, selectedSessionId = keepSelection) }
                 // Duplicate detection — second hop after the import
                 // itself succeeded; scope == the batch just imported.
-                val importedHapiIds = result.berrySessionIds ?: emptyList()
+                val importedBerryIds = result.berrySessionIds ?: emptyList()
                 closeDuplicateMergeDialog()
-                update { it.copy(pendingDuplicateHapiSessionIds = importedHapiIds) }
+                update { it.copy(pendingDuplicateBerrySessionIds = importedBerryIds) }
                 try {
                     val duplicateResult = gateway.getCodexDuplicateSessions(
                         CodexDesktopSyncRequest(sessionIds = sessionIds),
@@ -393,7 +393,7 @@ class CodexImportController(
                         update {
                             it.copy(
                                 pendingDuplicateSessionIds = sessionIds,
-                                pendingDuplicateHapiSessionIds = importedHapiIds,
+                                pendingDuplicateBerrySessionIds = importedBerryIds,
                                 duplicateSessionGroups = duplicateResult.duplicates,
                             )
                         }
@@ -446,7 +446,7 @@ class CodexImportController(
                 }
                 val redirectSessionId = CodexImportMerge.resolveCodexImportRedirectSessionId(
                     merged = result.merged,
-                    importedHapiSessionIds = state.value.pendingDuplicateHapiSessionIds,
+                    importedBerrySessionIds = state.value.pendingDuplicateBerrySessionIds,
                 )
                 closeDuplicateMergeDialog()
                 redirectSessionId?.let(navigateToSession)
@@ -467,7 +467,7 @@ class CodexImportController(
         update {
             it.copy(
                 pendingDuplicateSessionIds = emptyList(),
-                pendingDuplicateHapiSessionIds = emptyList(),
+                pendingDuplicateBerrySessionIds = emptyList(),
                 duplicateSessionGroups = emptyList(),
                 duplicateMergeError = null,
             )

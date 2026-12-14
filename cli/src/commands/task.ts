@@ -1,6 +1,6 @@
 import chalk from 'chalk'
 import { initializeToken } from '@/ui/tokenInit'
-import { HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 import { assertTaskSessionAllowed } from '@/modules/bot/replyVia'
 import {
     addTask,
@@ -22,10 +22,10 @@ import {
 import type { CommandDefinition } from './types'
 
 /**
- * `hapi task` — schedules for a session, run by the hub: `hapi task add
+ * `berry-bot task` — schedules for a session, run by the hub: `berry-bot task add
  * [--every 2h | --at "…"] --text "…"`, `list`, `pause`, `resume`, `delete`.
  * A one-shot (`--at`) is a task that runs once; it is listed, paused and
- * deleted like any other. The session is `HAPI_SESSION_ID` inside a
+ * deleted like any other. The session is `BERRY_SESSION_ID` inside a
  * session, else `--session <id>`.
  */
 
@@ -44,20 +44,20 @@ export type ParsedTaskArgs = {
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi task')} - Schedules for a HAPI session, run by the hub
+${chalk.bold('berry-bot task')} - Schedules for a Berry Bot session, run by the hub
 
 ${chalk.bold('Usage:')}
-  hapi task add --every 2h --text "…" [--start-at <time>] [--max-runs N]     repeating prompt
-  hapi task add --at "…" --text "…"                                            run once at that time (up to a year ahead)
-  hapi task add --queue --every 30m --text "…" --text "…"                      prompts sent one at a time
-  hapi task list
-  hapi task pause <taskId> | resume <taskId> | delete <taskId>
+  berry-bot task add --every 2h --text "…" [--start-at <time>] [--max-runs N]     repeating prompt
+  berry-bot task add --at "…" --text "…"                                            run once at that time (up to a year ahead)
+  berry-bot task add --queue --every 30m --text "…" --text "…"                      prompts sent one at a time
+  berry-bot task list
+  berry-bot task pause <taskId> | resume <taskId> | delete <taskId>
 
 ${chalk.bold('Arguments:')}
   --every <gap>     90m, 2h, 1d, 1h30m (hub: min 1m, max 30d)
   --at <time>       ISO 8601, "in 30m", or a bare date (2026-11-28 = local midnight); not in the past
   --start-at <time> first run of a repeating / queue task (default now)
-  --session <id>    target session (default: HAPI_SESSION_ID). Inside a bot's session it must be this
+  --session <id>    target session (default: BERRY_SESSION_ID). Inside a bot's session it must be this
                     session: a bot schedules only itself; to run something in another session, open or
                     message it with the peer tools (exit 5 otherwise)
   --                everything after it is positional (a text that starts with -)
@@ -69,8 +69,8 @@ ${chalk.bold('Notes:')}
   it by id like any other task. A queue sends the next prompt only after the
   agent took the previous one. Do not poll or sleep instead.
   On a scheduled run that found nothing new, stay quiet.
-  Same hub token/namespace as this CLI. On a remote runner, set HAPI_API_URL and
-  CLI_API_TOKEN (or \`hapi auth login\`).
+  Same hub token/namespace as this CLI. On a remote runner, set BERRY_API_URL and
+  CLI_API_TOKEN (or \`berry-bot auth login\`).
 
 ${chalk.bold('Exit codes:')}
   0 ok · 2 bad arguments or peer tools disabled · 3 auth · 4 no such task / session · 5 refused (by the hub, or not yours to do) · 1 other
@@ -167,17 +167,17 @@ export function parseTaskArgs(args: string[]): ParsedTaskArgs {
         if (positionalText && result.texts.length > 0) {
             throw new BotClientError('bad_args', 'give the text as a positional or with --text, not both')
         }
-        // `hapi task add <text>` without --text.
+        // `berry-bot task add <text>` without --text.
         if (positionalText) result.texts.push(positionalText)
     } else {
         if (ref !== undefined) result.taskId = ref
         if (extra.length > 0) {
-            throw new BotClientError('bad_args', `unexpected arg: ${extra[0]} (hapi task ${result.action ?? '<action>'} takes one task id)`)
+            throw new BotClientError('bad_args', `unexpected arg: ${extra[0]} (berry-bot task ${result.action ?? '<action>'} takes one task id)`)
         }
     }
 
     if (result.action === 'add') {
-        if (result.texts.length === 0) throw new BotClientError('bad_args', 'hapi task add needs the text: --text "…" (or as a positional)')
+        if (result.texts.length === 0) throw new BotClientError('bad_args', 'berry-bot task add needs the text: --text "…" (or as a positional)')
         if (!result.queue && result.texts.length > 1) {
             throw new BotClientError('bad_args', 'several --text need --queue (a repeating or one-shot task takes one text)')
         }
@@ -185,27 +185,27 @@ export function parseTaskArgs(args: string[]): ParsedTaskArgs {
             throw new BotClientError('bad_args', 'a one-shot (--at) takes one --text, not --queue')
         }
         if (result.every === undefined && result.at === undefined) {
-            throw new BotClientError('bad_args', 'hapi task add needs --every (repeating / queue task) or --at (one-shot)')
+            throw new BotClientError('bad_args', 'berry-bot task add needs --every (repeating / queue task) or --at (one-shot)')
         }
     }
     if (result.action !== 'add' && [result.every, result.at, result.startAt, result.maxRuns].some((value) => value !== undefined)) {
-        throw new BotClientError('bad_args', '--every/--at/--start-at/--max-runs are only valid with hapi task add')
+        throw new BotClientError('bad_args', '--every/--at/--start-at/--max-runs are only valid with berry-bot task add')
     }
     if (result.action !== 'add' && result.texts.length > 0) {
-        throw new BotClientError('bad_args', '--text is only valid with hapi task add')
+        throw new BotClientError('bad_args', '--text is only valid with berry-bot task add')
     }
     if (['pause', 'resume', 'delete'].includes(result.action ?? '') && !result.taskId) {
-        throw new BotClientError('bad_args', `hapi task ${result.action} <taskId>`)
+        throw new BotClientError('bad_args', `berry-bot task ${result.action} <taskId>`)
     }
     if (result.action === 'list' && result.taskId !== undefined) {
-        throw new BotClientError('bad_args', 'hapi task list takes no task id')
+        throw new BotClientError('bad_args', 'berry-bot task list takes no task id')
     }
     return result
 }
 
-export const TASK_USAGE = 'hapi task add|list|pause|resume|delete'
+export const TASK_USAGE = 'berry-bot task add|list|pause|resume|delete'
 
-/** `--help` prints the help and exits 0; a bare `hapi task` prints it and fails with the usage line. No hub credential needed. */
+/** `--help` prints the help and exits 0; a bare `berry-bot task` prints it and fails with the usage line. No hub credential needed. */
 export function handleTaskHelpOrUsage(args: string[]): 'handled' | 'run' {
     const parsed = parseTaskArgs(args)
     if (parsed.help) {
@@ -231,7 +231,7 @@ export async function handleTaskCommand(args: string[], deps: BotClientOptions =
     }
     // A bot schedules only itself; outside a bot session --session is free.
     assertTaskSessionAllowed(parsed.sessionId)
-    const sessionId = parsed.sessionId ?? process.env[HAPI_SESSION_ID_ENV]?.trim() ?? ''
+    const sessionId = parsed.sessionId ?? process.env[BERRY_SESSION_ID_ENV]?.trim() ?? ''
     // One JWT exchange for the whole command (list + pause, for instance).
     const request: BotClientOptions & { sessionId: string } = { ...deps, auth: deps.auth ?? createBotAuthSource(deps), sessionId }
     const now = Date.now()
@@ -246,7 +246,7 @@ export async function handleTaskCommand(args: string[], deps: BotClientOptions =
                 maxRuns: parsed.maxRuns
             }, now)
             const task = await addTask({ ...request, spec })
-            console.log(chalk.green(`hapi task: ${formatTaskCreated(task, now)}`))
+            console.log(chalk.green(`berry-bot task: ${formatTaskCreated(task, now)}`))
             return
         }
         case 'list': {
@@ -263,14 +263,14 @@ export async function handleTaskCommand(args: string[], deps: BotClientOptions =
             const tasks = await listTasks(request)
             const taskId = resolveTaskId(tasks, parsed.taskId!)
             const task = await updateTask({ ...request, taskId, paused: parsed.action === 'pause' })
-            console.log(chalk.green(`hapi task: ${formatTaskLine(task, now)}`))
+            console.log(chalk.green(`berry-bot task: ${formatTaskLine(task, now)}`))
             return
         }
         case 'delete': {
             const tasks = await listTasks(request)
             const taskId = resolveTaskId(tasks, parsed.taskId!)
             await deleteTask({ ...request, taskId })
-            console.log(chalk.green(`hapi task: Deleted task ${taskId}`))
+            console.log(chalk.green(`berry-bot task: Deleted task ${taskId}`))
             return
         }
     }
@@ -286,10 +286,10 @@ export const taskCommand: CommandDefinition = {
             await handleTaskCommand(commandArgs)
         } catch (error) {
             if (error instanceof BotClientError) {
-                console.error(chalk.red('hapi task:'), error.message)
+                console.error(chalk.red('berry-bot task:'), error.message)
                 process.exit(exitCodeForBotClientError(error))
             }
-            console.error(chalk.red('hapi task:'), botErrorMessage(error))
+            console.error(chalk.red('berry-bot task:'), botErrorMessage(error))
             if (process.env.DEBUG) {
                 console.error(error)
             }

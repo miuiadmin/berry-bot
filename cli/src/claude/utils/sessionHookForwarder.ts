@@ -212,8 +212,8 @@ function parseArgs(args: string[]): {
     }
 
     if (fromEnv) {
-        port = parsePort(process.env.HAPI_AGY_HOOK_PORT);
-        token = process.env.HAPI_AGY_HOOK_TOKEN?.trim() || null;
+        port = parsePort(process.env.BERRY_AGY_HOOK_PORT);
+        token = process.env.BERRY_AGY_HOOK_TOKEN?.trim() || null;
     }
 
     const event: 'pre-tool-use' | 'pre-invocation' = eventRaw === 'pre-invocation' ? 'pre-invocation' : 'pre-tool-use';

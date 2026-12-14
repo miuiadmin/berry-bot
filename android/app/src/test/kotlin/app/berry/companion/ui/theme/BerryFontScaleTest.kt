@@ -41,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
  * P6c — one Display font scale for the whole app, applied once.
  *
  * The setting used to reach only the chat and markdown tiers
- * (`LocalHapiTypeStyles`), so a 130% reader got larger conversations over
+ * (`LocalBerryTypeStyles`), so a 130% reader got larger conversations over
  * unreadably small settings pages and lists; and the chat's own tokens
  * carried the factor while the density did not, which is the shape that would
  * have double-scaled it the moment the scale went app-wide.
@@ -190,7 +190,7 @@ class BerryFontScaleTest {
         compose.setContent {
             BerryFontScale(AppFontScale.XXL.factor) {
                 BerryTheme(darkTheme = false) {
-                    reading = LocalHapiTypeStyles.current.body
+                    reading = LocalBerryTypeStyles.current.body
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         TerminalText("total 3 files")
                     }
@@ -235,7 +235,7 @@ class BerryFontScaleTest {
     private fun row(title: String) = SessionRowUi(
         summary = SessionSummary(id = title, active = true),
         title = title,
-        projectLabel = "github/hapi",
+        projectLabel = "github/berry",
         worktreeLabel = null,
         flavor = "claude",
         unread = false,

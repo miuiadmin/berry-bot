@@ -20,7 +20,7 @@ function makeServiceAccountFile(
     contents: object,
     baseDir: string = nodeOs.tmpdir()
 ): string {
-    const dir = mkdtempSync(join(baseDir, 'hapi-fcm-sa-'))
+    const dir = mkdtempSync(join(baseDir, 'berry-fcm-sa-'))
     tempDirs.push(dir)
     const path = join(dir, 'service-account.json')
     writeFileSync(path, JSON.stringify(contents))
@@ -66,7 +66,7 @@ describe('resolveFcmConfig', () => {
         // fixture into the operator's real $HOME is the only thing the old
         // test did, and it fails (EACCES) under sandboxed test runs. Override
         // homedir() to a throwaway dir instead.
-        const fakeHome = mkdtempSync(join(nodeOs.tmpdir(), 'hapi-fcm-home-'))
+        const fakeHome = mkdtempSync(join(nodeOs.tmpdir(), 'berry-fcm-home-'))
         tempDirs.push(fakeHome)
         mock.module('node:os', () => ({ ...nodeOs, homedir: () => fakeHome }))
         const path = makeServiceAccountFile(VALID_ACCOUNT, fakeHome)

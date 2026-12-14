@@ -6,7 +6,7 @@ import type { SessionSummary } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider } from '@/lib/toast-context'
 import { SessionList } from './SessionList'
-import type { ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
+import type { ForkPreviewResponse } from '@berry/protocol/forkBoundary'
 
 afterEach(cleanup)
 

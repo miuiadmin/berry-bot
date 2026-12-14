@@ -152,7 +152,7 @@ describe('OpencodePermissionHandler plan mode', () => {
         });
     });
 
-    it('still auto-approves hapi title updates in plan mode', async () => {
+    it('still auto-approves berry-bot title updates in plan mode', async () => {
         const harness = createHarness(() => 'plan');
 
         harness.emitPermissionRequest(buildRequest({

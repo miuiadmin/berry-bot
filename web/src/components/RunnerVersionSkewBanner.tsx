@@ -31,7 +31,7 @@ export function listSkewedMachines(machines: Machine[]): Machine[] {
  * Compact, minimizable skew banner (#1084 dogfood), a block of the status column.
  * Temp-dismiss (1h, sessionStorage) or minimize so sessions stay clickable.
  * Manual Restart asks hub to stop-runner (escape hatch when version handoff
- * is stuck or HAPI_DISABLE_VERSION_HANDOFF=1). Normal upgrades self-restart.
+ * is stuck or BERRY_DISABLE_VERSION_HANDOFF=1). Normal upgrades self-restart.
  */
 export function RunnerVersionSkewBanner() {
     const { api } = useAppContext()
@@ -42,6 +42,7 @@ export function RunnerVersionSkewBanner() {
     const [minimized, setMinimized] = useState(() => isRunnerSkewMinimized())
     const [dismissed, setDismissed] = useState(() => isRunnerSkewTempDismissed())
     const [restartingId, setRestartingId] = useState<string | null>(null)
+    const [upgradingId, setUpgradingId] = useState<string | null>(null)
     const [restartError, setRestartError] = useState<string | null>(null)
 
     useEffect(() => {
@@ -93,6 +94,25 @@ export function RunnerVersionSkewBanner() {
             setRestartError(error instanceof Error ? error.message : t('runner.skew.restartFailed'))
         } finally {
             setRestartingId(null)
+        }
+    }, [api, haptic, t])
+
+    const onUpgrade = useCallback(async (machine: Machine) => {
+        if (!api) {
+            return
+        }
+        haptic.impact('medium')
+        setRestartError(null)
+        setUpgradingId(machine.id)
+        try {
+            const res = await api.upgradeMachineRunner(machine.id)
+            if (res.status === 'error') {
+                setRestartError(res.message)
+            }
+        } catch (error) {
+            setRestartError(error instanceof Error ? error.message : t('settings.machines.upgradeRunnerFailed'))
+        } finally {
+            setUpgradingId(null)
         }
     }, [api, haptic, t])
 
@@ -168,8 +188,10 @@ export function RunnerVersionSkewBanner() {
                     const version = machine.metadata?.happyCliVersion
                     const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)
                     const supervised = machine.metadata?.supervisedRestart === true
+                    const canUpgradeOta = !newerOnDisk && machine.metadata?.capabilities?.includes('upgrade-runner') === true
                     const canRestart = newerOnDisk && supervised
                     const restartBusy = restartingId === machine.id
+                    const upgradeBusy = upgradingId === machine.id
                     const restartTitle = !newerOnDisk
                         ? t('runner.skew.banner.restartNeedsNewerBinary')
                         : !supervised
@@ -195,20 +217,34 @@ export function RunnerVersionSkewBanner() {
                                         </span>
                                     )}
                                 </div>
-                                <button
-                                    type="button"
-                                    data-testid={`runner-version-skew-restart-${machine.id}`}
-                                    disabled={!canRestart || restartBusy}
-                                    title={restartTitle}
-                                    onClick={() => void onRestart(machine)}
-                                    className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
-                                >
-                                    {restartBusy
-                                        ? t('runner.skew.banner.restarting')
-                                        : canRestart
-                                            ? t('runner.skew.banner.restart')
-                                            : t('runner.skew.banner.restartUnavailable')}
-                                </button>
+                                {canUpgradeOta ? (
+                                    <button
+                                        type="button"
+                                        data-testid={`runner-version-skew-upgrade-${machine.id}`}
+                                        disabled={upgradeBusy || restartBusy}
+                                        onClick={() => void onUpgrade(machine)}
+                                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
+                                    >
+                                        {upgradeBusy
+                                            ? t('settings.machines.upgradingRunner')
+                                            : t('settings.machines.upgradeRunner')}
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        data-testid={`runner-version-skew-restart-${machine.id}`}
+                                        disabled={!canRestart || restartBusy}
+                                        title={restartTitle}
+                                        onClick={() => void onRestart(machine)}
+                                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
+                                    >
+                                        {restartBusy
+                                            ? t('runner.skew.banner.restarting')
+                                            : canRestart
+                                                ? t('runner.skew.banner.restart')
+                                                : t('runner.skew.banner.restartUnavailable')}
+                                    </button>
+                                )}
                             </div>
                         </li>
                     )

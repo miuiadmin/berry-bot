@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas'
-import type { OpenCodeRewindReport } from '@hapi/protocol/apiTypes'
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas'
+import type { OpenCodeRewindReport } from '@berry/protocol/apiTypes'
 import { OpenCodeRewind, OpenCodeRuntimeGate } from '../opencode/rewind'
 import { MessageQueue2 } from '../utils/MessageQueue2'
 import { getProcessStartMarker } from '../utils/process'
@@ -162,7 +162,7 @@ import {
     IncomingMessageFilter,
     parseRetryAfterMs,
 } from './apiSession'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { registerSessionConfigRpc } from '@/agent/sessionConfigRpc'
 
 beforeEach(() => {
@@ -241,13 +241,13 @@ function triggerIncomingUserMessage(
 }
 
 describe('ApiSessionClient peer-tools snapshot (#2056)', () => {
-    const originalEnv = process.env.HAPI_DISABLE_PEER_TOOLS
+    const originalEnv = process.env.BERRY_DISABLE_PEER_TOOLS
 
     afterEach(() => {
         if (originalEnv === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS
+            delete process.env.BERRY_DISABLE_PEER_TOOLS
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = originalEnv
+            process.env.BERRY_DISABLE_PEER_TOOLS = originalEnv
         }
         resetPeerToolsForTests()
     })
@@ -286,7 +286,7 @@ describe('ApiSessionClient peer-tools snapshot (#2056)', () => {
 
     it('resolves the snapshot through the machine env at capture time (both directions)', () => {
         socketHarness.sockets.length = 0
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         const faithful = new ApiSessionClient('token', { ...createSession(), peerToolsDisabled: true } as SessionBootstrapInfo)
         expect(faithful.peerToolsDisabled).toBe(true)
         faithful.close()
@@ -295,13 +295,13 @@ describe('ApiSessionClient peer-tools snapshot (#2056)', () => {
         // A non-empty deploy override must beat the hub value in BOTH
         // directions at capture, so the stored snapshot never flips later
         // with the process-wide module value (#2056 round 2).
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1'
         const machineWinsDisable = new ApiSessionClient('token', { ...createSession(), peerToolsDisabled: false } as SessionBootstrapInfo)
         expect(machineWinsDisable.peerToolsDisabled).toBe(true)
         machineWinsDisable.close()
 
         socketHarness.sockets.length = 0
-        process.env.HAPI_DISABLE_PEER_TOOLS = '0'
+        process.env.BERRY_DISABLE_PEER_TOOLS = '0'
         const machineWinsEnable = new ApiSessionClient('token', { ...createSession(), peerToolsDisabled: true } as SessionBootstrapInfo)
         expect(machineWinsEnable.peerToolsDisabled).toBe(false)
         machineWinsEnable.close()
@@ -309,7 +309,7 @@ describe('ApiSessionClient peer-tools snapshot (#2056)', () => {
 
     it('resolves the adopted snapshot through the machine env too (lazy materialization)', async () => {
         socketHarness.sockets.length = 0
-        process.env.HAPI_DISABLE_PEER_TOOLS = '0'
+        process.env.BERRY_DISABLE_PEER_TOOLS = '0'
         const materializeDisabled = vi.fn(async () => ({ ...createSession({ namespace: 'default' }), peerToolsDisabled: true } as SessionBootstrapInfo))
         const adopted = new ApiSessionClient('token', createSession(), { materialize: materializeDisabled })
         adopted.sendUserMessage('hello')
@@ -1043,7 +1043,7 @@ describe('ApiSessionClient incoming user messages', () => {
                 return Response.json({ data:{ id:'native' } })
             })
             const gate = new OpenCodeRuntimeGate()
-            const options = { directory, hapiSessionId:id, workerId:'worker', gate, baseUrl:'http://synthetic-native',
+            const options = { directory, berrySessionId:id, workerId:'worker', gate, baseUrl:'http://synthetic-native',
                 nativeSessionId:'native', headers:{}, request:nativeRequest, report:(report:OpenCodeRewindReport) => client.reportOpenCodeRewind(report),
                 getAuthoritativeOperation: async () => { if (!await client.refreshMetadata()) throw new Error('refresh failed'); return client.getMetadata()?.opencodeRewind },
                 flush:async () => true, isIdle:() => true,
@@ -1259,7 +1259,7 @@ describe('ApiSessionClient incoming user messages', () => {
         } finally { response.resolve({ messages: [] }); client.close() }
     })
 
-    describe('HAPI7-CURSOR-R2 invocation contract', () => {
+    describe('BERRY7-CURSOR-R2 invocation contract', () => {
         const committed = { path: '/tmp', host: 'test', flavor: 'opencode' as const, opencodeRewind: {
             operationId: 'invocation-contract', nativeSessionId: 'native', workerId: 'worker', requestedLocalId: 'removed',
             nativeMessageId: 'native-removed', cutoffSeq: 3, sourceEpoch: 0, sourceMaxSeq: 9,
@@ -1384,7 +1384,7 @@ describe('ApiSessionClient incoming user messages', () => {
             })
     })
 
-    describe('HAPI7-CURSOR-R1 unscanned recovery floor', () => {
+    describe('BERRY7-CURSOR-R1 unscanned recovery floor', () => {
         const metadata = (operationId = 'floor-a', cutoffSeq = 3) => ({
             path: '/tmp', host: 'test', flavor: 'opencode' as const,
             opencodeRewind: {
@@ -1693,7 +1693,7 @@ describe('ApiSessionClient incoming user messages', () => {
         })
         const gate = new OpenCodeRuntimeGate()
         const rewind = new OpenCodeRewind({
-            directory: mkdtempSync(join(tmpdir(), 'api-rewind-delivery-')), hapiSessionId: client.sessionId,
+            directory: mkdtempSync(join(tmpdir(), 'api-rewind-delivery-')), berrySessionId: client.sessionId,
             workerId: 'worker', gate, baseUrl: 'http://synthetic-native', nativeSessionId: 'native', headers: {},
             request: nativeRequest, report: report => client.reportOpenCodeRewind(report),
             getAuthoritativeOperation: async () => { if (!await client.refreshMetadata()) throw new Error('refresh failed'); return client.getMetadata()?.opencodeRewind },
@@ -2149,7 +2149,7 @@ describe('isExternalUserMessage', () => {
     })
 })
 
-describe('IncomingMessageFilter (HAPI Bot R3 finding #1)', () => {
+describe('IncomingMessageFilter (the upstream review bot R3 finding #1)', () => {
     it('accepts a mature scheduled message whose seq is below the latest cursor', () => {
         // schedule seq=10, immediate seq=11 acks first → cursor=11.
         // seq=10 matures: seq-only dedup would drop it; id-based dedup must accept.
@@ -3274,7 +3274,7 @@ describe('ApiSessionClient messages-consumed ACK retry & pendingConsumedAcks flu
 
     it('rebuilds session socket on hub entry switch while preserving incomingFilter, consumedLocalIds, pendingConsumedAcks, pendingMessages, and routing REST backfill to the new entry (OPT-10)', async () => {
         const { HubEntryManager, writeActiveHubEntryFile } = await import('./hubEntryManager')
-        const tmpDir = mkdtempSync(join(tmpdir(), 'hapi-session-failover-'))
+        const tmpDir = mkdtempSync(join(tmpdir(), 'berry-bot-session-failover-'))
         const stateFile = join(tmpDir, 'active-hub-entry.json')
         try {
             socketHarness.sockets.length = 0

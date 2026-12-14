@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import type { TelemetryEvent } from '@hapi/protocol/telemetry'
+import type { TelemetryEvent } from '@berry/protocol/telemetry'
 import { captureEvent, queuedEventsForTest } from './queue'
 import { appendOutbox, readOutbox } from './outbox'
 import { probeCapability } from './negotiate'
@@ -352,14 +352,14 @@ describe('outbox cap', () => {
         expect(stored.droppedOldest).toBe(200 - stored.events.length)
         expect(stored.events.at(-1)?.id).toBe('cap-199')
         expect(stored.events[0]?.id).not.toBe('cap-0')
-        const raw = localStorage.getItem('hapi:telemetry:outbox:v1') ?? ''
+        const raw = localStorage.getItem('berry:telemetry:outbox:v1') ?? ''
         expect(raw.length).toBeLessThanOrEqual(256 * 1024)
     })
 
     it('ignores malformed outbox content', () => {
-        localStorage.setItem('hapi:telemetry:outbox:v1', '{not json')
+        localStorage.setItem('berry:telemetry:outbox:v1', '{not json')
         expect(readOutbox().events).toHaveLength(0)
-        localStorage.setItem('hapi:telemetry:outbox:v1', JSON.stringify({ v: 2, events: [{}] }))
+        localStorage.setItem('berry:telemetry:outbox:v1', JSON.stringify({ v: 2, events: [{}] }))
         expect(readOutbox().events).toHaveLength(0)
     })
 })

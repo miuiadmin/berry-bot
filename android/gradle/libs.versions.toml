@@ -1,4 +1,4 @@
-# Version catalog for hapi-android.
+# Version catalog for berry-android.
 # All versions verified to exist on Google Maven / Maven Central at scaffold time.
 # Keep conservative: bump deliberately, one PR at a time.
 
@@ -43,7 +43,7 @@ fragment = "1.8.5"
 # Per-app locales (B-M5a): AppCompatDelegate.setApplicationLocales back to
 # API 26 (appcompat 1.7.1, 2025-06, on Google Maven).
 appcompat = "1.7.1"
-# Passkeys (native RP ID hapi.run): Credential Manager 1.6.0 (stable,
+# Passkeys (native RP ID auth.hapi.run): Credential Manager 1.6.0 (stable,
 # Google Maven; kotlin-stdlib 2.1.20 metadata, readable by this Kotlin 2.1
 # build). play-services-auth backs passkeys on API < 34.
 credentials = "1.6.0"

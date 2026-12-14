@@ -6,7 +6,7 @@
  *   webhook timeout).
  * - Otherwise adopt so StopSession can find the PID: shared Codex roots are
  *   siblings and must never be killed here; nonshared CLIs after a runner
- *   restart mid-bootstrap often have no HAPI id on argv yet, so ignoring the
+ *   restart mid-bootstrap often have no Berry Bot id on argv yet, so ignoring the
  *   webhook leaves an unreapable detached CLI (#1910 / #1911).
  * - Either way the webhook must prove it comes from the process that owns
  *   the PID right now. Adoption persists the PID's current start marker as

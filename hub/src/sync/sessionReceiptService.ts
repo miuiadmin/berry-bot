@@ -7,7 +7,7 @@ import {
     type RegisterSessionReceiptRequest,
     type SessionReceipt,
     type SessionReceiptOutcome
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Store } from '../store'
 import type { StoredSessionReceipt } from '../store/sessionReceipts'
 

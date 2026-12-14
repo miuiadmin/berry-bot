@@ -6,15 +6,15 @@
 # `shared/src/sessionJobs.fixtures.json` is read by two hand-written
 # implementations of the same predicate: TypeScript `shared/src/sessionJobs.ts`
 # (via `bun test`, `shared/src/sessionJobs.fixtures.test.ts`) and Swift
-# `HapiProtocol.AttachedJob` (via `SessionJobLivenessFixtureTests.swift`). This
+# `BerryProtocol.AttachedJob` (via `SessionJobLivenessFixtureTests.swift`). This
 # script is the Swift half's runnable form: `swift test` cannot run on a Mac
 # whose toolchain is Command Line Tools only (no `swift-testing` module, and
 # `xcodebuild` is blocked on an unaccepted Xcode licence), so the same verifier
-# is compiled with `swiftc` against the real `HapiProtocol` sources and executed.
+# is compiled with `swiftc` against the real `BerryProtocol` sources and executed.
 #
 # It is one compilation, not a module build: the verifier drops its
-# `import HapiProtocol` under `-D HAPI_SESSION_JOBS_HARNESS` (single-module
-# build), so HapiProtocol is compiled as sources *inside* the harness binary.
+# `import BerryProtocol` under `-D BERRY_SESSION_JOBS_HARNESS` (single-module
+# build), so BerryProtocol is compiled as sources *inside* the harness binary.
 # That is why this harness never depended on SwiftPM's artifact layout — and why
 # the two module-linking harnesses beside it now build their modules the same
 # way (`lib/swift-module-build.sh`) instead of hunting through `.build`. Failure
@@ -43,7 +43,7 @@ readonly HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/swift-module-build.sh
 source "$HERE/lib/swift-module-build.sh"
 
-readonly PKG="$HAPI_PACKAGE_DIR"
+readonly PKG="$BERRY_PACKAGE_DIR"
 readonly FIXTURE="$PKG/../../../shared/src/sessionJobs.fixtures.json"
 
 if [ ! -f "$FIXTURE" ]; then
@@ -51,7 +51,7 @@ if [ ! -f "$FIXTURE" ]; then
     exit 1
 fi
 
-BUILD="$(mktemp -d "${TMPDIR:-/tmp}/hapi-session-jobs.XXXXXX")" || {
+BUILD="$(mktemp -d "${TMPDIR:-/tmp}/berry-session-jobs.XXXXXX")" || {
     printf 'FAIL  %s  cannot create a build directory under %s\n' "$LABEL" "${TMPDIR:-/tmp}"
     exit 1
 }
@@ -63,20 +63,20 @@ trap cleanup EXIT
 SOURCES=()
 while IFS= read -r file; do
     SOURCES+=("$file")
-done < <(hapi_swift_sources HapiProtocol)
+done < <(berry_swift_sources BerryProtocol)
 if [ "${#SOURCES[@]}" -eq 0 ]; then
-    printf 'FAIL  %s  no HapiProtocol sources under %s\n' "$LABEL" "$(hapi_target_sources_dir HapiProtocol)"
+    printf 'FAIL  %s  no BerryProtocol sources under %s\n' "$LABEL" "$(berry_target_sources_dir BerryProtocol)"
     exit 1
 fi
 
-# One compilation: HapiProtocol + the shared verifier + this harness. The
-# verifier drops its `import HapiProtocol` under this flag (single-module build).
-hapi_swiftc "the harness" "$BUILD/harness.swiftc.log" \
-    -D HAPI_SESSION_JOBS_HARNESS \
+# One compilation: BerryProtocol + the shared verifier + this harness. The
+# verifier drops its `import BerryProtocol` under this flag (single-module build).
+berry_swiftc "the harness" "$BUILD/harness.swiftc.log" \
+    -D BERRY_SESSION_JOBS_HARNESS \
     -module-name session_jobs_fixture_harness \
     -o "$BUILD/harness" \
     "${SOURCES[@]}" \
-    "$PKG/Tests/HapiProtocolTests/SessionJobLivenessFixture.swift" \
+    "$PKG/Tests/BerryProtocolTests/SessionJobLivenessFixture.swift" \
     "$HERE/session-jobs-fixture-main.swift" || exit 1
 
 "$BUILD/harness"

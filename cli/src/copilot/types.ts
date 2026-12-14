@@ -1,5 +1,5 @@
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
-import type { CopilotAgentMode } from '@hapi/protocol';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
+import type { CopilotAgentMode } from '@berry/protocol';
 
 export type PermissionMode = PermissionModeOf<typeof Flavors.copilot>;
 

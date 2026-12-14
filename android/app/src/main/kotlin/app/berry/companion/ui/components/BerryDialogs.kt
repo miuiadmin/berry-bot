@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 /**
@@ -104,7 +104,7 @@ fun BerryAlertDialog(
     edgeInset: Dp = 20.dp,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     // Pillowy modern dialog geometry (28dp corners, diffuse shadow, generous 20dp breathing room, no dimmed backdrop).
     val dialogCorner = 28.dp
     val dialogShape = RoundedCornerShape(dialogCorner)
@@ -155,7 +155,7 @@ fun BerryAlertDialog(
                     ambientColor = Color.Black.copy(alpha = if (tokens.isDark) 0.35f else 0.08f),
                     spotColor = Color.Black.copy(alpha = if (tokens.isDark) 0.45f else 0.16f),
                 )
-                .testTag("hapi-dialog"),
+                .testTag("berry-dialog"),
             shape = dialogShape,
             color = tokens.dialogBg,
             contentColor = tokens.fg,
@@ -227,7 +227,7 @@ fun BerryAlertDialog(
                             .clip(CircleShape)
                             .clickable(role = Role.Button, onClick = onDismissRequest)
                             .semantics(mergeDescendants = true) { contentDescription = closeLabel }
-                            .testTag("hapi-dialog-close"),
+                            .testTag("berry-dialog-close"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -256,7 +256,7 @@ fun BerryDialogError(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .testTag("hapi-dialog-error")
+            .testTag("berry-dialog-error")
             .background(if (dark) BerryPalette.red900.copy(alpha = 0.2f) else BerryPalette.red50, RoundedCornerShape(14.dp))
             .padding(12.dp),
     ) {
@@ -312,7 +312,7 @@ fun BerryDialogConfirmButton(
  * back dismisses.
  *
  * [tag], when given, names the column of rows (the surface itself is
- * `hapi-dialog`), which is what a test measures.
+ * `berry-dialog`), which is what a test measures.
  */
 @Composable
 fun BerryChoiceDialog(

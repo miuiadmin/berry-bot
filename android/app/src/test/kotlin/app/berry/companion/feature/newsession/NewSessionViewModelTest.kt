@@ -138,7 +138,7 @@ private class FakeGateway : NewSessionGateway {
     var piSessionsThrows: Exception? = null
     var piImportResult: PiImportSessionsResponse = PiImportSessionsResponse(success = true)
     var piReopenResult: ReopenSessionResponse =
-        ReopenSessionResponse(sessionId = "hapi-reopened", resumed = true)
+        ReopenSessionResponse(sessionId = "berry-reopened", resumed = true)
     var availabilityResult = AgentAvailabilityResponse(
         AgentFlavor.CREATABLE.map { AgentAvailabilityEntry(agent = it.id, available = true) },
     )
@@ -438,7 +438,7 @@ class SpawnBodyTest {
             NewSessionLogic.buildSpawnRequest(
                 NewSessionForm(
                     machineId = "m1",
-                    directory = " /data/github/hapi ",
+                    directory = " /data/github/berry ",
                     agent = "claude",
                     model = "opus",
                     effort = "high",
@@ -456,7 +456,7 @@ class SpawnBodyTest {
             setOf("directory", "agent", "model", "effort", "permissionMode", "sessionType"),
             body.keys,
         )
-        assertEquals("/data/github/hapi", body["directory"]!!.jsonPrimitive.content)
+        assertEquals("/data/github/berry", body["directory"]!!.jsonPrimitive.content)
         assertEquals("claude", body["agent"]!!.jsonPrimitive.content)
         assertEquals("opus", body["model"]!!.jsonPrimitive.content)
         assertEquals("high", body["effort"]!!.jsonPrimitive.content)
@@ -1110,7 +1110,7 @@ class NewSessionViewModelTest {
     @Test
     fun `browser show-hidden restores from prefs and persists toggles`() = runTest {
         val gateway = FakeGateway().apply {
-            entries = listOf(dir("hapi"))
+            entries = listOf(dir("berry"))
         }
         val browserPrefs = FakeBrowserPrefs(stored = true)
         val vm = buildViewModel(
@@ -1238,7 +1238,7 @@ class NewSessionViewModelTest {
         val spawnedIds = mutableListOf<String>()
         vmScope.launch { vm.spawned.collect(spawnedIds::add) }
 
-        vm.setDirectory("/data/github/hapi")
+        vm.setDirectory("/data/github/berry")
         advanceUntilIdle()
         assertTrue(vm.uiState.value.canCreate)
 
@@ -1247,9 +1247,9 @@ class NewSessionViewModelTest {
 
         assertEquals(listOf("s-new"), spawnedIds)
         assertEquals("m1", gateway.spawnCalls.single().first)
-        assertEquals("/data/github/hapi", gateway.spawnCalls.single().second.directory)
+        assertEquals("/data/github/berry", gateway.spawnCalls.single().second.directory)
         assertEquals("m1", prefs.stored.lastMachineId)
-        assertEquals(listOf("/data/github/hapi", "/old"), prefs.stored.recentPaths["m1"])
+        assertEquals(listOf("/data/github/berry", "/old"), prefs.stored.recentPaths["m1"])
         assertTrue(prefs.draftCleared)
         assertNull(prefs.draft)
     }
@@ -2538,12 +2538,12 @@ class NewSessionViewModelTest {
                     catalogRevision = 7,
                     availableModels = listOf(
                         DshModelSummary(
-                            modelId = """["hapi-11111111","made-up-model"]""", name = "Made-up",
+                            modelId = """["berry-11111111","made-up-model"]""", name = "Made-up",
                             sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true,
                         ),
                         // Same name, another gateway: the gateway's name is what tells the two rows apart.
                         DshModelSummary(
-                            modelId = """["hapi-22222222","made-up-model"]""", name = "Made-up",
+                            modelId = """["berry-22222222","made-up-model"]""", name = "Made-up",
                             sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = false,
                             unavailableReason = "machine-offline",
                         ),
@@ -2557,7 +2557,7 @@ class NewSessionViewModelTest {
         vm.setAgent("dsh")
         advanceUntilIdle()
         val options = vm.uiState.value.modelOptions.orEmpty()
-        assertEquals(listOf("auto", """["hapi-11111111","made-up-model"]""", """["hapi-22222222","made-up-model"]"""), options.map { it.value })
+        assertEquals(listOf("auto", """["berry-11111111","made-up-model"]""", """["berry-22222222","made-up-model"]"""), options.map { it.value })
         assertEquals(listOf(null, "gw-home", "gw-away"), options.map { it.group })
         assertEquals(listOf(true, true, false), options.map { it.enabled })
         assertEquals(listOf(null, null, "machine-offline"), options.map { it.unavailableReason })
@@ -2880,13 +2880,13 @@ class NewSessionViewModelTest {
         vmScope.launch { vm.spawned.collect(spawnedIds::add) }
 
         vm.setAgent("codex")
-        vm.setDirectory("/data/github/hapi")
+        vm.setDirectory("/data/github/berry")
         advanceUntilIdle()
         assertTrue(vm.uiState.value.canCreate)
 
         vm.openCodexImportDialog()
         advanceUntilIdle()
-        assertEquals(listOf<Pair<String?, String?>>("/data/github/hapi" to "m1"), gateway.codexSessionsCalls)
+        assertEquals(listOf<Pair<String?, String?>>("/data/github/berry" to "m1"), gateway.codexSessionsCalls)
 
         vm.codexImport.toggleSession("thread-1")
         vm.codexImport.confirm() // exactly one checked row → inline select + close
@@ -3118,9 +3118,9 @@ class NewSessionViewModelTest {
         localImportResult = LocalImportResponse(
             success = true,
             machineId = "m1",
-            results = sessions.map { LocalImportResult(sessionId = it.id, berrySessionId = "hapi-${it.id}", action = "created") },
+            results = sessions.map { LocalImportResult(sessionId = it.id, berrySessionId = "berry-${it.id}", action = "created") },
         )
-        piReopenResult = ReopenSessionResponse(sessionId = "hapi-reopened", resumed = true)
+        piReopenResult = ReopenSessionResponse(sessionId = "berry-reopened", resumed = true)
     }
 
     /**
@@ -3211,8 +3211,8 @@ class NewSessionViewModelTest {
         assertEquals(JsonPrimitive("high"), body["effort"])
         assertEquals(JsonPrimitive("plan"), body["permissionMode"])
         assertFalse("modelReasoningEffort" in body, "Claude names no reasoning effort")
-        assertEquals(listOf("hapi-a"), gateway.piReopenCalls)
-        assertEquals(listOf("hapi-reopened"), spawnedIds)
+        assertEquals(listOf("berry-a"), gateway.piReopenCalls)
+        assertEquals(listOf("berry-reopened"), spawnedIds)
         assertEquals("m1", prefs.stored.lastMachineId)
         assertTrue(prefs.draftCleared)
     }
@@ -3250,7 +3250,7 @@ class NewSessionViewModelTest {
         assertEquals(JsonNull, body["model"])
         assertEquals(JsonPrimitive("yolo"), body["permissionMode"], "the hub's stock default, DSH's own")
         assertFalse("modelReasoningEffort" in body, "an unset level is not named")
-        assertEquals(listOf("hapi-reopened"), gateway.piReopenCalls.map { "hapi-reopened" })
+        assertEquals(listOf("berry-reopened"), gateway.piReopenCalls.map { "berry-reopened" })
     }
 
     @Test
@@ -3361,7 +3361,7 @@ class NewSessionViewModelTest {
             localImportResult = LocalImportResponse(
                 success = false,
                 results = listOf(
-                    LocalImportResult(sessionId = "a", berrySessionId = "hapi-a", action = "created"),
+                    LocalImportResult(sessionId = "a", berrySessionId = "berry-a", action = "created"),
                     LocalImportResult(sessionId = "b", berrySessionId = null, error = LocalImportError(code = "session_active", message = "busy")),
                 ),
             )
@@ -3448,13 +3448,13 @@ class NewSessionViewModelTest {
                 results = listOf(
                     PiImportResult(
                         piSessionId = "pi-native-1",
-                        berrySessionId = "hapi-imported-1",
+                        berrySessionId = "berry-imported-1",
                         action = "created",
                         appended = 2,
                     ),
                 ),
             )
-            piReopenResult = ReopenSessionResponse(sessionId = "hapi-imported-1", resumed = true)
+            piReopenResult = ReopenSessionResponse(sessionId = "berry-imported-1", resumed = true)
         }
         val prefs = FakePrefs()
         val vmScope = newVmScope()
@@ -3490,8 +3490,8 @@ class NewSessionViewModelTest {
         assertEquals(listOf("pi-native-1"), request.sessionIds)
         assertEquals("/repo", request.cwd, "session cwd wins over the form directory")
         assertEquals("m1", request.machineId, "listing machine id backfilled from the load")
-        assertEquals(listOf("hapi-imported-1"), gateway.piReopenCalls)
-        assertEquals(listOf("hapi-imported-1"), spawnedIds)
+        assertEquals(listOf("berry-imported-1"), gateway.piReopenCalls)
+        assertEquals(listOf("berry-imported-1"), spawnedIds)
         assertEquals("m1", prefs.stored.lastMachineId)
         assertTrue(prefs.draftCleared)
     }
@@ -3790,7 +3790,7 @@ class NewSessionViewModelTest {
         assertEquals("opus", vm.uiState.value.form.model)
     }
 
-    /** The agent picked last is sticky (web `hapi:newSession:agent`): the hub's default agent is not applied over it. */
+    /** The agent picked last is sticky (web `berry:newSession:agent`): the hub's default agent is not applied over it. */
     @Test
     fun `a sticky agent keeps the hub's default agent away`() = runTest {
         val prefs = FakePrefs(stored = NewSessionPrefsData(lastMachineId = "m1", lastAgent = "codex"))
@@ -4010,7 +4010,7 @@ class NewSessionViewModelTest {
      */
     @Test
     fun `a dsh create the hub refused says why, reads the list again, greys the row out and keeps the pick`() = runTest {
-        val picked = """["hapi-bbbbbbbb","made-up-small"]"""
+        val picked = """["berry-bbbbbbbb","made-up-small"]"""
         val away = DshModelSummary(
             modelId = picked, name = "Made-up Small", sourceId = "src_bbbbbbbb", sourceName = "gw-away", available = true,
         )
@@ -4018,12 +4018,12 @@ class NewSessionViewModelTest {
             dshResults = mutableListOf(
                 DshModelsResponse(
                     success = true, catalogRevision = 5,
-                    availableModels = listOf(DshModelSummary(modelId = """["hapi-aaaaaaaa","made-up-big"]""", name = "Made-up Big", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true), away),
+                    availableModels = listOf(DshModelSummary(modelId = """["berry-aaaaaaaa","made-up-big"]""", name = "Made-up Big", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true), away),
                 ),
                 DshModelsResponse(
                     success = true, catalogRevision = 6,
                     availableModels = listOf(
-                        DshModelSummary(modelId = """["hapi-aaaaaaaa","made-up-big"]""", name = "Made-up Big", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true),
+                        DshModelSummary(modelId = """["berry-aaaaaaaa","made-up-big"]""", name = "Made-up Big", sourceId = "src_aaaaaaaa", sourceName = "gw-home", available = true),
                         away.copy(available = false, unavailableReason = "machine-offline"),
                     ),
                 ),
@@ -4097,7 +4097,7 @@ class NewSessionViewModelTest {
      */
     @Test
     fun `a remembered dsh model the list cannot show is not left as a Default the create contradicts`() = runTest {
-        val remembered = """["hapi-cccccccc","made-up-gone"]"""
+        val remembered = """["berry-cccccccc","made-up-gone"]"""
         val prefs = FakePrefs(
             stored = NewSessionPrefsData(
                 launchSettings = mapOf("m1" to mapOf("dsh" to PreferredLaunchSettings(model = remembered))),
@@ -4141,7 +4141,7 @@ class NewSessionViewModelTest {
      */
     @Test
     fun `a remembered dsh model a revision-less list does not have is not left as a Default the create contradicts`() = runTest {
-        val remembered = """["hapi-cccccccc","made-up-gone"]"""
+        val remembered = """["berry-cccccccc","made-up-gone"]"""
         val prefs = FakePrefs(
             stored = NewSessionPrefsData(
                 launchSettings = mapOf("m1" to mapOf("dsh" to PreferredLaunchSettings(model = remembered))),
@@ -4180,8 +4180,8 @@ class NewSessionViewModelTest {
      */
     @Test
     fun `a dsh model the machine cannot use now keeps the pick, greys the row, and keeps Create from sending it`() = runTest {
-        val picked = """["hapi-bbbbbbbb","made-up-small"]"""
-        val other = """["hapi-aaaaaaaa","made-up-big"]"""
+        val picked = """["berry-bbbbbbbb","made-up-small"]"""
+        val other = """["berry-aaaaaaaa","made-up-big"]"""
         val gateway = FakeGateway().apply {
             dshResults = mutableListOf(
                 DshModelsResponse(

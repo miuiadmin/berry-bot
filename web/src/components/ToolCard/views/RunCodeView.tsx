@@ -1,4 +1,4 @@
-import { isObject, safeStringify } from '@hapi/protocol'
+import { isObject, safeStringify } from '@berry/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
 

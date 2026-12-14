@@ -24,7 +24,7 @@ on:
             - 'ios/**'
             - 'shared/fixtures/**'
             # The session-job liveness conformance pair: the Swift port
-            # (`HapiProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
+            # (`BerryProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
             # answer to the same JSON, so a change to either side alone must re-run
             # the package tests *and* both harnesses below.
             # Every hand-ported wire module lives here, not just the job one: a
@@ -39,7 +39,7 @@ on:
             - 'ios/**'
             - 'shared/fixtures/**'
             # The session-job liveness conformance pair: the Swift port
-            # (`HapiProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
+            # (`BerryProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
             # answer to the same JSON, so a change to either side alone must re-run
             # the package tests *and* both harnesses below.
             # Every hand-ported wire module lives here, not just the job one: a
@@ -69,8 +69,8 @@ jobs:
               run: |
                   xcodebuild -version
                   swift --version
-            - name: Run HapiKit package tests
-              run: swift test --package-path ios/Packages/HapiKit
+            - name: Run BerryKit package tests
+              run: swift test --package-path ios/Packages/BerryKit
             # The three harnesses. They exist because `swift test` is not the only
             # way a machine can be short of a test framework, and because each pins
             # a rule the package tests assert only through a fixture: the fixture
@@ -105,23 +105,23 @@ jobs:
               run: |
                   python3 ios/scripts/localizations.py --check
                   python3 -m unittest discover -s ios/scripts/tests -p 'test_localizations.py'
-            - name: Build Hapi app for iOS Simulator
-              run: xcodebuild build -project ios/Hapi.xcodeproj -scheme Hapi -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+            - name: Build Berry app for iOS Simulator
+              run: xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
             - name: Transcript layout regression tests
               env:
-                  HAPI_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/iphone-transcript.xcresult
+                  BERRY_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/iphone-transcript.xcresult
               run: ios/scripts/test-transcript.sh
             - name: iPad navigation and layout regression tests
               if: ${{ !cancelled() }}
               env:
-                  HAPI_TEST_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2
-                  HAPI_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/ipad-regression.xcresult
+                  BERRY_TEST_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2
+                  BERRY_TEST_RESULT_BUNDLE_PATH: ${{ runner.temp }}/ipad-regression.xcresult
               run: >-
                   ios/scripts/test-transcript.sh
-                  -only-testing:HapiTests/SessionNavigationTests
-                  -only-testing:HapiTests/SessionSplitPresentationTests
-                  -only-testing:HapiTests/TranscriptTypographyTests
-                  -only-testing:HapiTests/TranscriptGeometryTests
+                  -only-testing:BerryTests/SessionNavigationTests
+                  -only-testing:BerryTests/SessionSplitPresentationTests
+                  -only-testing:BerryTests/TranscriptTypographyTests
+                  -only-testing:BerryTests/TranscriptGeometryTests
             - name: Upload regression test results
               if: ${{ always() }}
               uses: actions/upload-artifact@v4
@@ -131,7 +131,7 @@ jobs:
                   if-no-files-found: ignore
                   retention-days: 7
             - name: Verify localization catalog was not rewritten
-              run: git diff --exit-code -- ios/Hapi/Resources/Localizable.xcstrings
+              run: git diff --exit-code -- ios/Berry/Resources/Localizable.xcstrings
 
     mac-catalyst:
         runs-on: xcode-27
@@ -140,8 +140,8 @@ jobs:
             - uses: actions/checkout@v4
             - name: Show toolchain versions
               run: xcodebuild -version
-            - name: Build Hapi app for Mac Catalyst
-              run: xcodebuild build -project ios/Hapi.xcodeproj -scheme Hapi -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
+            - name: Build Berry app for Mac Catalyst
+              run: xcodebuild build -project ios/Berry.xcodeproj -scheme Berry -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO
             # Dynamic Type overrides do not scale Mac-idiom windows, so the
             # typography suite stays on the iOS simulators above.
             # Keep each suite in a separate bounded step so a hang identifies
@@ -149,29 +149,29 @@ jobs:
             - name: Mac navigation regression tests
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-session-navigation.xcresult"
-                  -only-testing:HapiTests/SessionNavigationTests
+                  -only-testing:BerryTests/SessionNavigationTests
             - name: Mac split presentation regression tests
               if: ${{ !cancelled() }}
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-session-split-presentation.xcresult"
-                  -only-testing:HapiTests/SessionSplitPresentationTests
+                  -only-testing:BerryTests/SessionSplitPresentationTests
             - name: Mac transcript geometry regression tests
               if: ${{ !cancelled() }}
               timeout-minutes: 20
               run: >-
-                  xcodebuild test -project ios/Hapi.xcodeproj -scheme Hapi
+                  xcodebuild test -project ios/Berry.xcodeproj -scheme Berry
                   -destination 'platform=macOS,variant=Mac Catalyst'
                   -enableCodeCoverage NO -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
                   -resultBundlePath "$RUNNER_TEMP/mac-transcript-geometry.xcresult"
-                  -only-testing:HapiTests/TranscriptGeometryTests
+                  -only-testing:BerryTests/TranscriptGeometryTests
             - name: Upload regression test results
               if: ${{ always() }}
               uses: actions/upload-artifact@v4
@@ -181,7 +181,7 @@ jobs:
                   if-no-files-found: ignore
                   retention-days: 7
             - name: Verify localization catalog was not rewritten
-              run: git diff --exit-code -- ios/Hapi/Resources/Localizable.xcstrings
+              run: git diff --exit-code -- ios/Berry/Resources/Localizable.xcstrings
 
     # Preserve the existing check name and require every job above it to pass —
     # the package tests (which now own the two session-job harnesses) as well as

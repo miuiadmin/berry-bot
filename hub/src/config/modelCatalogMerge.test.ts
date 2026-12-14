@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ModelCatalog } from '@hapi/protocol/modelCatalog'
+import type { ModelCatalog } from '@berry/protocol/modelCatalog'
 import { canonicalGatewayId, keyHoldersOf, mergeCollectedSetup, readModelCatalog, type MachineReport } from './modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from './settings'
 

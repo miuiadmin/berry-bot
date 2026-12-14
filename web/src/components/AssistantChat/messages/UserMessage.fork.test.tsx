@@ -187,7 +187,7 @@ describe('UserMessage historical fork affordance', () => {
         const userCards = await screen.findAllByText(/Fixture user message \d/)
         expect(userCards).toHaveLength(3)
         for (const text of userCards) {
-            const card = text.closest('[data-hapi-message-role="user"]')
+            const card = text.closest('[data-berry-message-role="user"]')
             expect(card).not.toBeNull()
             expect(card!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(1)
         }
@@ -214,15 +214,15 @@ describe('UserMessage historical fork affordance', () => {
         )
         await screen.findAllByText(/Fixture user message \d/)
         // u-local-2 and u-local-3 carry a point; the first turn does not.
-        const second = screen.getByText('Fixture user message 2').closest('[data-hapi-message-role="user"]')
-        const third = screen.getByText('Fixture user message 3').closest('[data-hapi-message-role="user"]')
-        const first = screen.getByText('Fixture user message 1').closest('[data-hapi-message-role="user"]')
+        const second = screen.getByText('Fixture user message 2').closest('[data-berry-message-role="user"]')
+        const third = screen.getByText('Fixture user message 3').closest('[data-berry-message-role="user"]')
+        const first = screen.getByText('Fixture user message 1').closest('[data-berry-message-role="user"]')
         expect(second!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(1)
         expect(third!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(1)
         expect(first!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(0)
         // No current fork on the latest boundary (the last assistant card)
         // and no rewind anywhere.
-        const boundary = document.getElementById(`hapi-message-${boundaryProbe.id}`)
+        const boundary = document.getElementById(`berry-message-${boundaryProbe.id}`)
         expect(boundaryProbe.id).toMatch(/^agent-text:/)
         expect(boundary!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(0)
         // This harness passes no assistantForkPoints map, so only the user
@@ -260,7 +260,7 @@ describe('UserMessage historical fork affordance', () => {
         )
         await screen.findAllByText(/Fixture user message \d/)
         expect(boundaryProbe.id).toMatch(/^agent-text:/)
-        const anchor = document.getElementById(`hapi-message-${boundaryProbe.id}`)
+        const anchor = document.getElementById(`berry-message-${boundaryProbe.id}`)
         expect(anchor).not.toBeNull()
         expect(anchor!.querySelectorAll('[data-testid="message-fork"]')).toHaveLength(1)
     })
@@ -317,8 +317,8 @@ describe('UserMessage historical fork affordance', () => {
         )
         const user = await screen.findByText('Fixture user message 3')
         const assistant = await screen.findByText('Fixture assistant reply 3')
-        const userCard = user.closest<HTMLElement>('[data-hapi-message-role="user"]')
-        const assistantCard = assistant.closest<HTMLElement>('[data-hapi-message-role="assistant"]')
+        const userCard = user.closest<HTMLElement>('[data-berry-message-role="user"]')
+        const assistantCard = assistant.closest<HTMLElement>('[data-berry-message-role="assistant"]')
         expect(userCard).not.toBeNull()
         expect(assistantCard).not.toBeNull()
         expect(within(userCard!).getByRole('button', { name: 'Branch with options' })).toBeEnabled()

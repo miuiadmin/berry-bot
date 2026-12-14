@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol'
+import { RPC_METHODS } from '@berry/protocol'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 
 const zcodePromptMocks = vi.hoisted(() => ({
@@ -69,7 +69,7 @@ vi.mock('@/agent/sessionConfigRpc', () => ({
 }))
 vi.mock('@/ui/logger', () => ({
     logger: {
-        getLogPath: vi.fn(() => '/tmp/zcode-test/hapi.log'),
+        getLogPath: vi.fn(() => '/tmp/zcode-test/berry-bot.log'),
         debug: vi.fn()
     }
 }))
@@ -111,7 +111,7 @@ describe('runZcode', () => {
             api: {},
             session: harness.session,
             sessionInfo: {
-                id: 'hapi-session-zcode',
+                id: 'berry-bot-session-zcode',
                 metadata: { zcodeSessionId: 'zcode-session-1' }
             }
         })
@@ -119,7 +119,7 @@ describe('runZcode', () => {
 
     it('registers the local handoff RPC for an active ZCode resume', async () => {
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             resumeSessionId: 'zcode-session-1',
             startedBy: 'terminal',
             startingMode: 'remote',
@@ -134,7 +134,7 @@ describe('runZcode', () => {
 
     it('registers the session config RPC with nullable models and ignored efforts', async () => {
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -149,7 +149,7 @@ describe('runZcode', () => {
 
     it('hands the stored zcodeSessionId to the launcher when no explicit resume id is given', async () => {
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -162,7 +162,7 @@ describe('runZcode', () => {
 
     it('seeds the spawn permission mode into the session state', async () => {
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             startedBy: 'terminal',
             startingMode: 'remote',
             permissionMode: 'yolo',
@@ -183,7 +183,7 @@ describe('runZcode', () => {
         const pushSpy = vi.spyOn(MessageQueue2.prototype, 'push').mockImplementation(() => {})
         try {
             await runZcode({
-                existingSessionId: 'hapi-session-zcode',
+                existingSessionId: 'berry-bot-session-zcode',
                 startedBy: 'terminal',
                 workingDirectory: '/tmp/project'
             })
@@ -216,7 +216,7 @@ describe('runZcode', () => {
         const pushSpy = vi.spyOn(MessageQueue2.prototype, 'push').mockImplementation(() => {})
         try {
             await runZcode({
-                existingSessionId: 'hapi-session-zcode',
+                existingSessionId: 'berry-bot-session-zcode',
                 startedBy: 'terminal',
                 workingDirectory: '/tmp/project'
             })
@@ -241,7 +241,7 @@ describe('runZcode', () => {
         // off the hub row within seconds of spawn and breaking later resume.
         // The three-state preference must survive: undefined stays unset.
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project',
             model: 'zhipu\\glm-5.3'
@@ -277,7 +277,7 @@ describe('runZcode', () => {
         // The gate must not swallow real values: a picker "Default" (null
         // preference) is an actual change and still reaches the session.
         await runZcode({
-            existingSessionId: 'hapi-session-zcode',
+            existingSessionId: 'berry-bot-session-zcode',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project',
             model: 'zhipu\\glm-5.3'

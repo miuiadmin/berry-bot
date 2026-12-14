@@ -15,9 +15,9 @@ afterEach(() => {
 
 describe('schema migration v26 to v27', () => {
     it('adds an index used by the session-list future-scheduled lookups', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v26-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v26-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)
@@ -70,9 +70,9 @@ describe('schema migration v26 to v27', () => {
     // version with no session_tasks, and the scheduler and the task routes
     // would fail on the first request.
     it('creates the session task tables and their indexes on the way', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v26-tasks-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v26-tasks-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

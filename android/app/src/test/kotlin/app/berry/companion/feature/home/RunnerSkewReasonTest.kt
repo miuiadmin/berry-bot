@@ -92,7 +92,7 @@ class RunnerSkewReasonTest {
             "Restart only helps after a newer Berry Bot CLI is installed on that host. It does not download packages.",
         ).assertIsDisplayed()
         compose.onNodeWithText(
-            "Restart only works when the runner is supervised (HAPI_RUNNER_SUPERVISED=1 / systemd). Unsupervised stop would leave the host offline.",
+            "Restart only works when the runner is supervised (BERRY_RUNNER_SUPERVISED=1 / systemd). Unsupervised stop would leave the host offline.",
         ).assertIsDisplayed()
 
         // Only the row that can restart offers the word "Restart"; the two others say it is unavailable.

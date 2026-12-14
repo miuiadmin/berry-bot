@@ -12,7 +12,7 @@ import { awaitFileExist } from "@/modules/watcher/awaitFileExist";
 import { getSystemPrompt } from "./utils/systemPrompt";
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 import { PermissionResult } from "./sdk/types";
-import { getHapiBlobsDir } from "@/constants/uploadPaths";
+import { getBerryBlobsDir } from "@/constants/uploadPaths";
 import { getDefaultClaudeCodePath } from "./sdk/utils";
 import { filterCatalogAffectingClaudeArgs } from "./sdk/metadataExtractor";
 import { buildCompactCompletionEvent } from "./utils/compactCompletion";
@@ -50,7 +50,7 @@ export interface ClaudeSteerTarget {
  * agent events the Codex goal pipeline already emits (`thread_goal_updated` /
  * `thread_goal_cleared`, riding the generic agent envelope). `thread_id` is
  * null only when no Claude session id is known yet — the launcher substitutes
- * the hapi session id there.
+ * the berry-bot session id there.
  */
 export type ClaudeGoalAgentEvent =
     | {
@@ -485,10 +485,10 @@ export async function claudeRemote(opts: {
     // Snapshot (env > this session's bootstrap): the prompt must not flip when
     // a later session in this process bootstraps with another preference.
     const peerToolsDisabled = opts.peerToolsDisabled ?? isPeerToolsDisabled();
-    const hapiSystemPrompt = getSystemPrompt(withPeerToolsPreference(peerToolsDisabled));
+    const berrySystemPrompt = getSystemPrompt(withPeerToolsPreference(peerToolsDisabled));
     const sdkOptions: Options = {
         // Propagate the resolved peer-tools switch onto the spawned Claude
-        // process so shells running `hapi ping-peer` resolve it without the
+        // process so shells running `berry-bot ping-peer` resolve it without the
         // wrapper's module memory. Machine-level env overrides stay
         // authoritative inside peerToolsEnvOverlay; claudeEnvVars (applied to
         // this process below) may still win explicitly.
@@ -504,11 +504,11 @@ export async function claudeRemote(opts: {
         effort: bootstrapMode.effort,
         fallbackModel: bootstrapMode.fallbackModel,
         customSystemPrompt: bootstrapMode.customSystemPrompt
-            ? bootstrapMode.customSystemPrompt + '\n\n' + hapiSystemPrompt
+            ? bootstrapMode.customSystemPrompt + '\n\n' + berrySystemPrompt
             : undefined,
         appendSystemPrompt: bootstrapMode.appendSystemPrompt
-            ? bootstrapMode.appendSystemPrompt + '\n\n' + hapiSystemPrompt
-            : hapiSystemPrompt,
+            ? bootstrapMode.appendSystemPrompt + '\n\n' + berrySystemPrompt
+            : berrySystemPrompt,
         allowedTools: bootstrapMode.allowedTools
             ? bootstrapMode.allowedTools.concat(opts.allowedTools)
             : opts.allowedTools,
@@ -517,7 +517,7 @@ export async function claudeRemote(opts: {
         abort: opts.signal,
         pathToClaudeCodeExecutable: getDefaultClaudeCodePath(),
         settingsPath: opts.hookSettingsPath,
-        additionalDirectories: [getHapiBlobsDir()],
+        additionalDirectories: [getBerryBlobsDir()],
         // Steering acks a mid-turn message by its echo.
         replayUserMessages: true,
         // Stream assistant text/thinking deltas ahead of each complete message
@@ -537,11 +537,11 @@ export async function claudeRemote(opts: {
         sdkOptions.effort = first.mode.effort;
         sdkOptions.fallbackModel = first.mode.fallbackModel;
         sdkOptions.customSystemPrompt = first.mode.customSystemPrompt
-            ? first.mode.customSystemPrompt + '\n\n' + hapiSystemPrompt
+            ? first.mode.customSystemPrompt + '\n\n' + berrySystemPrompt
             : undefined;
         sdkOptions.appendSystemPrompt = first.mode.appendSystemPrompt
-            ? first.mode.appendSystemPrompt + '\n\n' + hapiSystemPrompt
-            : hapiSystemPrompt;
+            ? first.mode.appendSystemPrompt + '\n\n' + berrySystemPrompt
+            : berrySystemPrompt;
         sdkOptions.allowedTools = first.mode.allowedTools
             ? first.mode.allowedTools.concat(opts.allowedTools)
             : opts.allowedTools;
@@ -936,7 +936,7 @@ export async function claudeRemote(opts: {
                 turnStreamEventCount += 1;
                 totalStreamEventCount += 1;
             }
-            if (!isHighFreqStreamDelta || process.env.HAPI_LOG_STREAM_DELTAS === '1') {
+            if (!isHighFreqStreamDelta || process.env.BERRY_LOG_STREAM_DELTAS === '1') {
                 logger.debug(
                     `${debugPrefix} stream message #${streamMessageSeq} type=${message.type} ` +
                     `subtype=${messageSubtype ?? 'n/a'}`
@@ -978,7 +978,7 @@ export async function claudeRemote(opts: {
                     if (clearFollowUp?.uuid !== uuid || !clearFollowUp.earlyResult) continue;
                     // With an accounting callback, usage already counted it on arrival.
                     message = opts.onDroppedResult
-                        ? { ...clearFollowUp.earlyResult, hapi_held_result: true }
+                        ? { ...clearFollowUp.earlyResult, berry_held_result: true }
                         : clearFollowUp.earlyResult;
                 }
             }
@@ -1046,8 +1046,8 @@ export async function claudeRemote(opts: {
             if (!isClearResult && !isManualCompactBoundaryMessage(message) && !isCompactEchoMessage(message)) {
                 opts.onMessage(isCompactTurnResult || staleUsageSession ? {
                     ...message,
-                    ...(isCompactTurnResult ? { hapi_compact_turn: true } : {}),
-                    ...(staleUsageSession ? { hapi_skip_usage: true } : {})
+                    ...(isCompactTurnResult ? { berry_compact_turn: true } : {}),
+                    ...(staleUsageSession ? { berry_skip_usage: true } : {})
                 } : message);
             }
 
@@ -1199,7 +1199,7 @@ export async function claudeRemote(opts: {
                     if (clear.nativeAlias) {
                         // An alias result still carrying the previous session id must not rebase usage.
                         const staleUsage = rotatedId && message.type === 'result' && message.session_id !== rotatedId;
-                        opts.onMessage(staleUsage ? { ...message, hapi_skip_usage: true } : message);
+                        opts.onMessage(staleUsage ? { ...message, berry_skip_usage: true } : message);
                     }
                     else if (rotatedId && message.type === 'result' && message.session_id === rotatedId) {
                         // The suppressed /clear result rebases usage for the rotated session.

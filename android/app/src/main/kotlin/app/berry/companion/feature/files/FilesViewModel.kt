@@ -71,7 +71,7 @@ data class BrowseUiState(
     val rows: List<BrowseRow> = emptyList(),
 )
 
-/** The page's two tabs (web `FilesTab`; kept in localStorage `hapi-files-tab`, `changes` first). */
+/** The page's two tabs (web `FilesTab`; kept in localStorage `berry-files-tab`, `changes` first). */
 enum class FilesTab {
     CHANGES,
     DIRECTORIES;
@@ -184,13 +184,13 @@ class FilesViewModel(
     private val sortSource: Flow<DirectorySort> = emptyFlow(),
     /** Persistence hook invoked on user-driven sort changes. */
     private val onSortChanged: suspend (DirectorySort) -> Unit = {},
-    /** Persisted expanded-directory set (web sessionStorage `hapi-dir-expanded-{sessionId}`); applied on start until the user toggles. */
+    /** Persisted expanded-directory set (web sessionStorage `berry-dir-expanded-{sessionId}`); applied on start until the user toggles. */
     private val expandedSource: Flow<Set<String>> = emptyFlow(),
     /** Persistence hook invoked on every user-driven expand/collapse (web writes on each change). */
     private val onExpandedChanged: suspend (Set<String>) -> Unit = {},
     /** Session summaries for the workspace root (absolute-path copies). */
     private val sessions: Flow<List<SessionSummary>> = emptyFlow(),
-    /** Persisted tab (web localStorage `hapi-files-tab`); applied until the user picks one. */
+    /** Persisted tab (web localStorage `berry-files-tab`); applied until the user picks one. */
     private val tabSource: Flow<FilesTab> = emptyFlow(),
     /** Persistence hook invoked on user-driven tab changes. */
     private val onTabChanged: suspend (FilesTab) -> Unit = {},
@@ -515,7 +515,7 @@ class FilesViewModel(
         browseState.update { it.copy(rows = rows) }
     }
 
-    /** Web `rootLabel`: the last name of the session's path (`/Users/me/code/hapi` → `hapi`); the session's id when there is no path. */
+    /** Web `rootLabel`: the last name of the session's path (`/Users/me/code/berry` → `berry`); the session's id when there is no path. */
     internal fun rootLabel(): String {
         val base = workspacePathState.value ?: sessionId
         return base.split('/', '\\').filter { it.isNotEmpty() }.lastOrNull() ?: base

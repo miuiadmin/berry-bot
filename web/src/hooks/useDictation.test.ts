@@ -529,7 +529,7 @@ describe('useDictation', () => {
             }
         }
         vi.stubGlobal('MediaRecorder', MockMediaRecorder)
-        localStorage.setItem('hapi-voice-lang', 'zh-TW')
+        localStorage.setItem('berry-voice-lang', 'zh-TW')
 
         const api = {
             transcribeVoice: vi.fn(async () => ({ text: '轉錄內容' }))

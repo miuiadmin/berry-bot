@@ -12,7 +12,7 @@ export function useAutoBridgeTransientModelErrors(): {
 
     useEffect(() => {
         const onStorage = (event: StorageEvent) => {
-            if (event.key === 'hapi-auto-bridge-transient-model-errors') {
+            if (event.key === 'berry-auto-bridge-transient-model-errors') {
                 setEnabledState(readAutoBridgeTransientModelErrors())
             }
         }

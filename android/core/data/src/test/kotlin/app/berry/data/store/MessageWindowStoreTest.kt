@@ -18,6 +18,8 @@ import app.berry.protocol.wire.MessageContextPage
 import app.berry.protocol.wire.MessageContextResponse
 import app.berry.protocol.wire.MessagesPage
 import app.berry.protocol.wire.MessagesResponse
+import app.berry.protocol.wire.TimelineTailResponse
+import app.berry.protocol.wire.TimelineTailQuery
 import app.berry.protocol.wire.OptionalField
 import app.berry.protocol.wire.QueuedStateResponse
 import app.berry.protocol.wire.SingleMessageResponse
@@ -837,6 +839,68 @@ class MessageWindowStoreTest {
         assertEquals(2, api.requests.size)
         assertEquals(listOf("m-1"), store.state.value.messages.map { it.id })
         assertNull(store.state.value.warning)
+    }
+
+    @Test
+    fun `timeline reentry uses last applied base and drops it after invalid patch recovery`() = runTest {
+        val row = agentRow("a", 1, 1000).copy(rowHash = "a1")
+        val initial = MessageWindowState(
+            sessionId = "s", epoch = 5, newestPosition = MessagePosition(1000, 1),
+            verifiedThrough = MessagePosition(1000, 1), messages = listOf(row.asWindowMessage()),
+        )
+        val legacy = GatedMessagesApi()
+        val full = latestPage(listOf(row), 5)
+        legacy.release(full)
+        val bases = mutableListOf<String?>()
+        val api = object : MessagesApi by legacy {
+            override val supportsTimelineRead = true
+            override suspend fun queryTail(sessionId: String, query: TimelineTailQuery): TimelineTailResponse {
+                bases += query.base
+                val invalid = bases.size == 2
+                return TimelineTailResponse(
+                    contract = 1, sessionId = sessionId, projection = query.projection,
+                    result = if (invalid) "patch" else "replace", base = query.base, next = "next",
+                    page = full.page.copy(rowHashes = listOf(app.berry.protocol.wire.RowHashEntry("a", "a1"))),
+                    messages = if (invalid) listOf(row.copy(rowHash = "wrong")) else full.messages,
+                )
+            }
+        }
+        val store = MessageWindowStore("s", api, backgroundScope, initialState = initial)
+        repeat(3) {
+            store.activate()
+            store.syncTail()
+            assertNull(store.state.value.warning)
+        }
+        assertEquals(listOf(null, "next", null), bases)
+        assertEquals(listOf<MessagesQuery>(MessagesQuery.Latest(PAGE_SIZE)), legacy.requests)
+    }
+
+    @Test
+    fun `invalid same epoch ids responses fetch one fresh latest and never use stale rows`() = runTest {
+        val old = agentRow("a", 1, 1000).copy(rowHash = "old")
+        val changed = old.copy(rowHash = "changed")
+        val fresh = agentRow("b", 2, 2000).copy(rowHash = "fresh")
+        val initial = MessageWindowState(
+            sessionId = "s", epoch = 5, newestPosition = MessagePosition(1000, 1),
+            verifiedThrough = MessagePosition(1000, 1), messages = listOf(old.asWindowMessage()),
+        )
+        for (bad in listOf(emptyList(), listOf(changed, fresh), listOf(changed, changed), listOf(old))) {
+            val api = GatedMessagesApi()
+            val store = MessageWindowStore("s", api, backgroundScope, initialState = initial)
+            val manifest = latestPage(emptyList(), 5).page.copy(
+                rowHashes = listOf(app.berry.protocol.wire.RowHashEntry("a", "changed")),
+            )
+            api.release(MessagesResponse(emptyList(), manifest))
+            api.release(latestPage(bad, 5))
+            api.release(latestPage(listOf(fresh), 5))
+            store.activate()
+            store.syncTail()
+            assertEquals(listOf<MessagesQuery>(
+                MessagesQuery.Manifest(PAGE_SIZE, 5), MessagesQuery.ByIds(PAGE_SIZE, 5, listOf("a")),
+                MessagesQuery.Latest(PAGE_SIZE),
+            ), api.requests)
+            assertEquals(listOf("b"), store.state.value.messages.map { it.id })
+        }
     }
 
     @Test

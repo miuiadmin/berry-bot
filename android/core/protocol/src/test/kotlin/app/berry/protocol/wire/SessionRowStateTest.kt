@@ -31,7 +31,7 @@ class SessionRowStateTest {
                 "startedAt": 1754900000000, "updatedAt": 1755000008000
               },
               "metadata": {
-                "path": "/data/github/hapi",
+                "path": "/data/github/berry",
                 "codexImportedAt": 1754000000000,
                 "lastModelError": {
                   "eventId": "err-1", "kind": "rate_limit", "transient": true, "rawSnippet": "429",

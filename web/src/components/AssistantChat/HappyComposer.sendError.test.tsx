@@ -803,7 +803,7 @@ describe('HappyComposer with a full outbox', () => {
             // Nothing carried was let go of to make room.
             expect(listSends('elsewhere')).toHaveLength(50)
             flushSendOutbox()
-            expect(JSON.parse(localStorage.getItem('hapi:send-outbox:v1') ?? '[]')).toHaveLength(50)
+            expect(JSON.parse(localStorage.getItem('berry:send-outbox:v1') ?? '[]')).toHaveLength(50)
             // Once one of them has gone there is room again, and the send goes through.
             act(() => { forgetSend('elsewhere', 'kept-0') })
             send()

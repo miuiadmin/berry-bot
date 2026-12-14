@@ -1,14 +1,14 @@
 # Berry Bot Android
 
-The Berry Bot fork's Android client (Kotlin + Jetpack Compose): app name
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Opening a notification resumes the same conversation on its original execution device. Recheck approvals handled elsewhere, preserve local drafts and reconcile gaps after wake.
+
+The native Android client (Kotlin + Jetpack Compose): app name
 **Berry Bot**, `applicationId` `com.berry.bot`, visual language
-[Berry Design](docs/BERRY_DESIGN_SPEC.md). It replaces upstream's
-`run.hapi.companion` client in this branch — that app is not built here
-(see [../docs/UPSTREAM.md](../docs/UPSTREAM.md)). Fully independent from the web
+[Berry Design](docs/BERRY_DESIGN_SPEC.md). Fully independent from the web
 app; shares the [client contract](../docs/api/client-contract/index.md) and the
 web-generated golden fixtures (`shared/fixtures/`).
 
-End users: install from the [fork's releases](https://github.com/miuiadmin/berry-bot/releases)
+End users: install from the [Berry Bot releases](https://github.com/miuiadmin/berry-bot/releases)
 (`berry-bot-android-<version>-<versionCode>.apk`), which is also the feed the
 in-app updater reads. This README covers development builds.
 
@@ -36,7 +36,7 @@ pairing and what each platform leaves to the web.
   attachments uploaded on selection. Slash suggestions combine session
   metadata and the slash-command RPC; the `$` skills menu ranks the hub's
   skills as the web does, seeded by the ones used last.
-- **Incoming shares:** Android Share → HAPI accepts single/multiple files,
+- **Incoming shares:** Android Share → Berry Bot accepts single/multiple files,
   captions, text and links. Choose a session on the current or another paired
   hub; stopped sessions require explicit restore before upload. Content is
   added to the existing composer for manual sending. Private, no-backup
@@ -100,26 +100,170 @@ CI (`.github/workflows/android.yml`) runs protocol/data/app unit tests,
 `:app:assembleDebug`, `:app:lintDebug`, and Compose instrumentation on API 29
 and API 36 for PRs touching `android/**` or `shared/fixtures/**`.
 
+### Android unified API: isolated device soak
+
+Use a disposable emulator or a test device with neither `com.berry.bot` nor
+`com.berry.bot.test` installed. From `android/`, with Bun, OpenSSL, adb and the
+repository dependencies available:
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+# Select an adb serial explicitly if more than one device is connected.
+ANDROID_SERIAL=emulator-5584 BERRY_DEVICE_ROUNDS=205 BERRY_DEVICE_INTERVAL_MS=350 \
+  bun scripts/unified-device.mjs
+```
+
+The default is a one-round smoke test. `BERRY_DEVICE_ROUNDS` accepts 1–3600;
+`BERRY_DEVICE_INTERVAL_MS` accepts 0–60000. For an hour-long exercise use 600
+rounds with 6000 ms between rounds. Keep the device connected until cleanup.
+If another tool restarts the default adb server, use a dedicated server and set
+`ADB_SERVER_SOCKET=tcp:localhost:15437` after `adb -P 15437 start-server`;
+check that `adb -P 15437 devices` lists the intended device first.
+
+The test temporarily installs both debug packages and uses a loopback-only
+HTTPS Hub, in-memory SQLite and an ephemeral certificate trusted only by the
+instrumentation client. The model listing substitutes for a runner. Each round
+loses a committed command response, recovers it via GET, replays the same key
+concurrently, rejects a conflicting payload, interrupts a tail read and checks
+the unchanged response. The final stage withdraws the rollout, retrieves the
+last receipt and negotiates again. Database order and side-effect counts are
+checked independently of the client. The two Compose checks cover cold paint
+and initial tail positioning. The script removes its own packages and reverse
+mapping on exit; it never overwrites an existing installation.
+
+`fixtureHandlerP95Ms` includes injected server delays, not radio latency. This
+exercises the Android transport and retry logic, not cellular handover or
+production traffic. The script does not change system trust or network settings.
+
+#### Automated foreground/background and memory soak
+
+From `android/`, after building both APKs, use a **disposable** `bars-test`
+AVD with AndroidWifi, virtual mobile data and `ANDROID_HOME` configured:
+
+```sh
+bash scripts/unified-soak.sh
+```
+
+The launcher uses a separate adb server and read-only emulator, refuses occupied
+ports, and terminates its own instance on exit. Override `BERRY_SOAK_AVD`,
+`BERRY_SOAK_PORT` (even console port) or `BERRY_SOAK_ADB_PORT` if needed.
+The default runs 600 rounds with 6 seconds between rounds and a 50-second
+Activity stop every 100 rounds. Each cycle verifies the production network
+monitor observed the system's active network move from Wi-Fi to cellular and
+back, checks an existing receipt, resumes the Activity and checks the same
+baseline again. Do not enable emulator handoff on a personal device.
+
+`build/reports/unified-soak/run.*/status` records startup, running, pass or
+failure. `samples.jsonl` records elapsed time, completed iterations, route
+changes, lifecycle cycles, process PSS and allocated Java/native heap in KiB.
+Samples are taken after round one, every tenth round and at the end. The next
+request transports each sample. The final summary records peak and end-to-start
+deltas; a positive delta alone is not proof of a leak. The last pass marker
+requires both Compose checks and fixture cleanup. The test stops/resumes an
+instrumented Activity; it is not an OS process-kill test. The default Android
+network changes, but the HTTPS fixture remains on adb reverse, not a public
+carrier link. Only a separate physical test can measure cellular latency.
+
+To inspect a run (including one still in progress):
+
+```sh
+bun scripts/soak-report.mjs build/reports/unified-soak/run.EXAMPLE
+bun test scripts/soak-report.test.mjs
+```
+
+Exit status 0 means validated completion; 1 means failure or invalid evidence;
+2 means starting/running; 3 means no fresh samples within the configured grace
+period. New runs record `config.json` and write `summary.json` after cleanup.
+The verifier checks sample coverage, elapsed time, command and recovery counts,
+route transitions, foreground rediscovery and final cleanup. A stalled report
+is a diagnostic, not proof that its process has stopped. At 12 samples the
+report starts comparing early/late medians after a 20% warmup. An hourly growth
+rate is only shown if those windows are at least ten minutes apart. Check the
+raw samples for transient GC, native caches and route changes before drawing
+conclusions about leaks.
+
+Android negotiates independently on each foreground and effective network or
+endpoint change. Rapid route events coalesce for 250 ms. An offline indication
+or background transition cancels discovery. IO errors and gateway 502–504 are
+retried after 1 and 5 seconds, never replaying user commands. Reconnection can
+restart discovery even when the initial retry budget was exhausted.
+
+#### Abrupt process death after commit
+
+With both debug APKs built, run a short isolated test from `android/`:
+
+```sh
+BERRY_DEVICE_PROCESS_DEATH=1 BERRY_DEVICE_ROUNDS=5 BERRY_DEVICE_CYCLE_EVERY=2 \
+  BERRY_DEVICE_INTERVAL_MS=100 BERRY_DEVICE_BACKGROUND_MS=1000 \
+  bash scripts/unified-soak.sh
+```
+
+This option is destructive **only to the temporary test app process**. A first
+instrumentation run persists a send attempt and terminates its own process after
+the Hub commits, before the client receives the result. Another run verifies a
+different PID, owner isolation and the receipt while new commands are disabled.
+The independent Hub trace must show one command POST followed by a receipt GET
+and a messages GET, with exactly one stored message. `processDeath: passed` is
+reported separately from the ordinary soak counts. This is an abrupt process
+exit without a lifecycle flush, not a reboot or a power-loss test.
+
+New disk outboxes are separated by logical Hub, user ID and namespace. Files
+from versions without an owner tag remain untouched and are not automatically
+assigned to whoever signs in next. An identity without usable claims has only
+an in-memory outbox. An attempted command without a matching successful receipt
+is never automatically re-posted on cold start. Its text remains available for
+manual review unless the authoritative server row already exists.
+
+#### Offline restart and receipt checks
+
+To simulate a failed first read after process death, add
+`BERRY_DEVICE_OFFLINE_RESTART=1` to the process-death invocation above. The
+local fixture returns 503 for the first receipt lookup. The instrumented app
+verifies the scoped disk entry still exists, stops and resumes its Activity,
+and reads the receipt again. A pass requires the ordered trace `POST 200 → GET
+503 → GET 200 → GET messages 200` with a single stored message. The simulated
+503 is an application failure, not proof of a physical radio outage.
+
+While the chat is open, foreground return and SSE reconnection trigger a
+read-only check of uncertain command attempts. Nearby signals are coalesced
+for 300 ms. An unconfirmed command's retry control checks its receipt rather
+than posting again. An ordinary send that never reached the command path keeps
+the legacy retry behavior. A successful check refreshes only a following tail;
+a reader browsing history or a search anchor is not forced to the latest row.
+
+A matching terminal failed receipt (400 or 409) is not a pending command.
+The failed row remains visible, and an explicit retry atomically replaces the
+old local ID before sending; an immutable failed receipt cannot be reused.
+Named pre-dispatch errors (busy, inactive, invalid command or payload too large)
+release the unused marker. Only `409 commands_unavailable` permits an immediate
+legacy fallback, and the new route must be durably recorded first. Timeouts,
+conflicts, missing receipts and human-readable errors do not authorize a replay.
+
+New isolated runs fingerprint both debug APKs before starting the emulator.
+The installer copies the exact bytes to the private fixture directory and the
+report validates both SHA-256 digests against `config.json`. Earlier reports
+without these fields are readable but cannot establish the APK identity.
+
 ### Local chat preview APK
 
 To test changes on a phone without replacing the installed app, build the
-opt-in `candidate` variant from `android/`. It installs as **HAPI Chat Preview**
-(`run.hapi.companion.candidate`) alongside `run.hapi.companion` and uses a local
+opt-in `candidate` variant from `android/`. It installs as **Berry Bot Preview**
+(`com.berry.bot.candidate`) alongside `com.berry.bot` and uses a local
 Android debug signature. It is not an official upgrade or a release benchmark
 for R8. It has separate app storage, no Firebase configuration, and no in-app
 release updater. Open it directly and pair via its in-app QR or manual pairing;
-the normal `hapicompanion://bind` link remains with the regular app.
+the normal `berrybot://bind` link remains with the regular app.
 
 ```sh
-./gradlew -PhapiLocalCandidate=true -PberryVersionName=0.1.0-chat-perf-rc1 \
-  -PhapiTestBuildType=candidate :app:assembleCandidate :app:assembleCandidateAndroidTest
+./gradlew -PberryLocalCandidate=true -PberryVersionName=0.1.0-chat-perf-rc1 \
+  -PberryTestBuildType=candidate :app:assembleCandidate :app:assembleCandidateAndroidTest
 adb install app/build/outputs/apk/candidate/app-candidate.apk
 ```
 
 Smoke-test a cold conversation, three-line send and acknowledgement, and
 scrolling older history before requesting a separately signed release. The
 candidate variant is not registered by default and is incompatible with
-`hapiOfficialBuild=true`.
+`berryOfficialBuild=true`.
 
 ### Protocol conformance fixtures
 
@@ -130,11 +274,11 @@ The test task already passes the fixtures location as a system property:
 ```kotlin
 // core/protocol/build.gradle.kts
 tasks.test {
-    systemProperty("hapi.fixtures.dir", rootDir.parentFile.resolve("shared/fixtures").absolutePath)
+    systemProperty("berry.fixtures.dir", rootDir.parentFile.resolve("shared/fixtures").absolutePath)
 }
 ```
 
-Fixture-driven tests read `System.getProperty("hapi.fixtures.dir")` from the
+Fixture-driven tests read `System.getProperty("berry.fixtures.dir")` from the
 checked-in golden fixture set. CI re-runs this suite whenever `android/**`
 or `shared/fixtures/**` change.
 
@@ -145,7 +289,7 @@ repo root and include generated changes; never hand-edit fixtures. See the
 
 ### Voice personality golden
 
-`:core:protocol`'s `app.hapi.protocol.voice` package ports the web's voice
+`:core:protocol`'s `app.berry.protocol.voice` package ports the web's voice
 prompt composition (`shared/src/voicePersonality.ts`, `voicePromptLayers.ts`,
 `voice.ts` and `web/src/lib/voicePersonalitySession.ts`). `VoicePersonalityGoldenTest`
 holds it to the web's own output, recorded in
@@ -158,7 +302,7 @@ never hand-edit the golden.
 
 ## Pairing
 
-HAPI is self-hosted: the app talks to a hub **you** run. Pairing = giving the
+Berry Bot is self-hosted: the app talks to a hub **you** run. Pairing = giving the
 app a hub URL plus that hub's access token; the app verifies the hub
 (`GET /health`, requiring the supported protocol version exactly), exchanges
 the token for a JWT
@@ -168,10 +312,10 @@ lands on the session UI. Three entry points:
 
 1. **QR scan** — the hub prints two QR codes when started with `--relay`
    (also under web Settings → Companion pairing). The in-app scanner accepts
-   both: the companion deeplink (`hapicompanion://bind?hub=…&code=…`) and the
+   both: the companion deeplink (`berrybot://bind?hub=…&code=…`) and the
    web direct-access URL (`…?hub=…&token=…`).
 2. **Deep link** — scanning the companion QR with the system camera opens the
-   app directly with a confirm screen (`hapicompanion://bind` intent filter).
+   app directly with a confirm screen (`berrybot://bind` intent filter).
 3. **Manual entry** — hub URL + access token, for hubs started without
    `--relay`.
 
@@ -179,12 +323,12 @@ lands on the session UI. Three entry points:
 
 ```sh
 # Start a hub with the built-in HTTPS relay (prints the access token + QR codes).
-hapi hub --relay
+berry-bot hub --relay
 
 # Use the printed https:// URL. For a source-tree `bun run dev` hub, put an
 # HTTPS reverse proxy or tunnel in front of localhost:3006 first.
 adb shell am start -a android.intent.action.VIEW \
-  -d "hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com&code=<accessToken>"  # optional: exercises the deep link
+  -d "berrybot://bind?hub=https%3A%2F%2Fhub.example.com&code=<accessToken>"  # optional: exercises the deep link
 ```
 
 The app rejects plain-`http` hub URLs in manual entry, deep links, QR codes,
@@ -211,7 +355,7 @@ there signs the device out with a "sign in again" notice). App passkeys use
 the fixed RP ID `auth.hapi.run`; the app refuses registration options for any
 other RP ID, and passkeys created through the web authentication page also sign
 in to the app. Registration validates the connected Hub, operation/channel and
-user handle before opening Credential Manager. Set the Hub’s `HAPI_PUBLIC_URL`
+user handle before opening Credential Manager. Set the Hub’s `BERRY_PUBLIC_URL`
 to its canonical HTTPS origin.
 See the [native passkey contract](../docs/api/client-contract/auth.md#passkeys-native).
 
@@ -220,13 +364,13 @@ certificate**:
 
 1. `https://auth.hapi.run/.well-known/assetlinks.json`
    (`web/passkey-site/.well-known/assetlinks.json`) lists package
-   `run.hapi.companion` with the certificate's SHA-256 fingerprint
+   `com.berry.bot` with the certificate's SHA-256 fingerprint
    (colon-separated hex). Otherwise Credential Manager rejects the `auth.hapi.run`
    request before the hub is involved.
 2. The hub accepts the origin `android:apk-key-hash:<hash>`, where `<hash>` is
    the same SHA-256 digest as **base64url without padding**. Official hashes
    live in `OFFICIAL_ANDROID_PASSKEY_ORIGINS` (`hub/src/web/routes/passkey.ts`);
-   other builds need `HAPI_PASSKEY_NATIVE_ORIGINS=android:apk-key-hash:<hash>`
+   other builds need `BERRY_PASSKEY_NATIVE_ORIGINS=android:apk-key-hash:<hash>`
    on the hub.
 
 To compute both values for a keystore (debug: `~/.android/debug.keystore`,
@@ -260,13 +404,13 @@ app. Hubs without a private `FCM_SERVICE_ACCOUNT_PATH` use the official push
 relay automatically; users do not create Firebase projects or configure
 service-account keys. Google Play services and FCM connectivity are needed.
 The push relay also works with hubs accessed through Tailscale or other HTTPS
-setups; it is independent of `hapi hub --relay`.
+setups; it is independent of `berry-bot hub --relay`.
 
 **Private builds:** create a Firebase project for your application ID,
 download `google-services.json` into `android/app/`, and configure the hub's
 `FCM_SERVICE_ACCOUNT_PATH` for that same project. Existing configured hubs
-keep direct delivery under the default `HAPI_ANDROID_PUSH=auto`. Use
-`relay`, `fcm`, or `off` to select explicitly. `HAPI_PUSH_RELAY_URL` overrides
+keep direct delivery under the default `BERRY_ANDROID_PUSH=auto`. Use
+`relay`, `fcm`, or `off` to select explicitly. `BERRY_PUSH_RELAY_URL` overrides
 the shared Android/iOS relay URL. One hub cannot mix private-project builds
 and official-project builds.
 
@@ -305,28 +449,26 @@ The [Android Official Build workflow](../.github/workflows/android-release.yml)
 is manually dispatched on `main`.
 It tests and uploads signed APK/AAB workflow artifacts. It does not publish to
 Google Play itself; the maintainer uploads the AAB to the Play Console.
-Provide the desired `version_name`; `versionCode` is the git commit count of the
-dispatched commit (artifact `hapi-android-<versionCode>`).
+Provide the desired version name and a monotonically increasing `berryVersionCode`.
 
 Repository configuration, set once by the maintainer:
 
 | Setting | Value |
 |---|---|
 | Variable `ANDROID_FIREBASE_PROJECT_ID` | Project used by the deployed relay's FCM service account |
-| Secret `ANDROID_GOOGLE_SERVICES_JSON` | Firebase **client** config for `run.hapi.companion` in that project |
-| Secret `HAPI_UPLOAD_KEYSTORE_BASE64` | Base64-encoded release keystore |
-| Secret `HAPI_UPLOAD_KEYSTORE_PASSWORD` | Keystore password |
-| Secret `HAPI_UPLOAD_KEY_ALIAS` | Optional, defaults to `upload` |
-| Secret `HAPI_UPLOAD_KEY_PASSWORD` | Optional, defaults to store password |
+| Secret `ANDROID_GOOGLE_SERVICES_JSON` | Firebase **client** config for `com.berry.bot` in that project |
+| Secret `BERRY_UPLOAD_KEYSTORE_BASE64` | Base64-encoded release keystore |
+| Secret `BERRY_UPLOAD_KEYSTORE_PASSWORD` | Keystore password |
+| Secret `BERRY_UPLOAD_KEY_ALIAS` | Optional, defaults to `upload` |
+| Secret `BERRY_UPLOAD_KEY_PASSWORD` | Optional, defaults to store password |
 
-`-PhapiOfficialBuild=true -PhapiFirebaseProjectId=<project>` requires a
+`-PberryOfficialBuild=true -PberryFirebaseProjectId=<project>` requires a
 matching Firebase project/package and release signing configuration.
 Missing or mismatched settings fail the build instead of shipping a package
-without working push. `versionCode` is derived automatically from the git
-commit count (`git rev-list --count HEAD`), so official builds need full
+without working push. Official builds require an explicit `-PberryVersionCode=<code>` and full git
 history (the workflow checks out with `fetch-depth: 0`; shallow clones are
-rejected) and must come from `main`. Builds without git fall back to `1`.
-`hapiVersionName` overrides the default `versionName`. The Firebase service-account private key belongs
+rejected). Local builds default to the git commit count, or `1` without git.
+`berryVersionName` overrides the default `versionName`. The Firebase service-account private key belongs
 only on the relay and must never enter Android build artifacts.
 
 Roll out relay support/credentials first, then the hub, then the app. Verify
@@ -344,17 +486,17 @@ of gradle's own property chain):
 
 | gradle property | env | meaning |
 |---|---|---|
-| `hapiUploadKeystore` | `HAPI_UPLOAD_KEYSTORE` | keystore path (`~` ok) |
-| `hapiUploadKeystorePassword` | `HAPI_UPLOAD_KEYSTORE_PASSWORD` | store password |
-| `hapiUploadKeyAlias` | `HAPI_UPLOAD_KEY_ALIAS` | default `upload` |
-| `hapiUploadKeyPassword` | `HAPI_UPLOAD_KEY_PASSWORD` | default: store password |
+| `berryUploadKeystore` | `BERRY_UPLOAD_KEYSTORE` | keystore path (`~` ok) |
+| `berryUploadKeystorePassword` | `BERRY_UPLOAD_KEYSTORE_PASSWORD` | store password |
+| `berryUploadKeyAlias` | `BERRY_UPLOAD_KEY_ALIAS` | default `upload` |
+| `berryUploadKeyPassword` | `BERRY_UPLOAD_KEY_PASSWORD` | default: store password |
 
 This is an **upload key** for Play App Signing (Google holds the actual
 distribution key, so a lost upload key is resettable in Play Console).
 Generate one with:
 
 ```bash
-keytool -genkeypair -v -keystore ~/.hapi/upload.keystore -alias upload \
+keytool -genkeypair -v -keystore ~/.berry-bot/upload.keystore -alias upload \
   -keyalg RSA -keysize 2048 -validity 10950
 ```
 
@@ -520,7 +662,7 @@ content, or a failed clipboard operation, offers UTF-8 file export through
 FileProvider and Android's sharesheet; Binder receives a URI, not the text.
 Exports older than 24 hours are cleaned on the next export.
 
-Reading metrics are the web client's (`ui/theme/HapiTypography.kt`):
+Reading metrics are the web client's (`ui/theme/BerryTypography.kt`):
 body/composer/user text 15sp/28sp (`--app-chat-font-size` / `--app-chat-line-height`)
 with zero tracking, strict CJK line breaking and line boxes kept whole as a
 browser keeps them for a `line-height` (the first line keeps the half-leading
@@ -531,7 +673,7 @@ ligatures); inline code monospace at 0.88em in a rounded box of its own
 baseline and 5.9px below — measured on the web); captions 12sp/16sp; markdown
 headings 16.8/16/15.2/14.7/14.4/14.1sp semibold as the web's
 `markdown-text.tsx`, the second on a 24sp line and the rest on the body's 28sp.
-`HapiTypography.wholeLines(style)` gives any style such whole line boxes.
+`BerryTypography.wholeLines(style)` gives any style such whole line boxes.
 How a line keeps its height when a glyph of it comes from another font —
 Chinese, an arrow, an emoji — is under **Text** below.
 Markdown blocks sit as the web's margins leave them (`Markdown.kt`, the larger
@@ -628,7 +770,7 @@ above it once the text wraps (`extractLeadingDirectives`,
 
 ### Text
 
-`Text` is the app's own (`ui/components/HapiText.kt`), not Material's: a file
+`Text` is the app's own (`ui/components/BerryText.kt`), not Material's: a file
 that imports `androidx.compose.material3.Text` again — a screen or a specimen —
 fails `TextImportsTest`. It has Material's signature and resolves its
 arguments as Material's does. What it adds is the browser's rule for
@@ -672,10 +814,10 @@ For the people adding text:
   date picker and the session list): the wrapper only hid the problem.
 - Where a text's box decides how tall something is, and the web's element is
   one line, the style needs whole line boxes —
-  `HapiTypography.wholeLines(style)`, or `LineHeightStyle(Alignment.Center,
+  `BerryTypography.wholeLines(style)`, or `LineHeightStyle(Alignment.Center,
   Trim.None)` in the style itself (the action menu's heading and the date
   picker's weekdays have them). A style that trims its first and last line
-  (Material's slots don't; `HapiTypography.caption` and its kin do) is as
+  (Material's slots don't; `BerryTypography.caption` and its kin do) is as
   tall as the font's box, in every script alike.
 
 ### Code blocks
@@ -727,7 +869,7 @@ labelled "Terminal output" — the tagged sections built and labelled as the
 web's `CliOutputBlock` does it (`CliOutputContent.kt`: "Command", "Command
 message", "Command args", "Stdout", "Stderr"), a preview over 14 lines or
 1600 characters. The card is a button that opens the whole output in a dialog
-(`HapiAlertDialog` with a body, `content = …`, and no row of buttons). A
+(`BerryAlertDialog` with a body, `content = …`, and no row of buttons). A
 user's command output sits at the end of the row at 92% of it; an assistant's
 takes the row. `TerminalText` is the plain terminal-look panel that tool
 stdout is still shown in.
@@ -763,13 +905,13 @@ stdout is still shown in.
   its summary.
 
 Icons the web client has are drawn in its own outlines:
-`ui/components/HapiIcons.kt` is generated from the web's SVGs by
+`ui/components/BerryIcons.kt` is generated from the web's SVGs by
 `bun run gen:icons` (repo root; the list is `ICONS` in
 `web/scripts/icons/generate.ts`, which reads each source file from the
 working tree) and holds each as a spec and an
 `ImageVector` built by `WebIcon.kt` — a 24-unit box, stroked or filled the
-way the SVG is, colored by the `Icon` that draws it. `HapiIconsParityTest`
-checks every spec against `shared/icons/hapi-icons.json`. It is what the
+way the SVG is, colored by the `Icon` that draws it. `BerryIconsParityTest`
+checks every spec against `shared/icons/berry-icons.json`. It is what the
 transcript draws with — tool cards (the web's glyph per kind of tool, and its
 `ToolStatusIcon`: a ring that turns while a tool runs, an amber lock while it
 waits on the operator, a red crossed circle when it failed, a green circled
@@ -778,7 +920,7 @@ home and session headers, the session list and its sort-and-filter menu, the
 pending panel and the composer. The screens not yet aligned with the web (files,
 the scratchlist, share) still use Material Symbols Rounded vector drawables
 (`res/drawable/ic_sym_*`, Apache-2.0) and the hand-written glyphs of
-`HapiGlyphs.kt`; never emoji or text glyphs. A tool card's glyph is
+`BerryGlyphs.kt`; never emoji or text glyphs. A tool card's glyph is
 `ToolCardPresentation.icon`, chosen in `ToolCardPresentation.kt` the way the
 web's `knownTools.tsx` chooses it. Inline
 actions (plan actions) share `ChatActionButton`: 48dp minimum, 10dp
@@ -905,7 +1047,7 @@ and at its end what can still be done — 32px buttons for a finger that
 overhang the line by 8 above and below, so the bubble gains one line only. A
 spinner (12px) while the message is on its way, the clock (14px) once it waits
 or is parked, the failure's mark in red — the web's own SVGs, generated into
-`HapiIcons.SendSpinner` and `HapiIcons.SendFailed`: the spinner is a ring at
+`BerryIcons.SendSpinner` and `BerryIcons.SendFailed`: the spinner is a ring at
 30% with a quarter of it whole, turning once a second (Tailwind's
 `animate-spin`), and every size in it is 14/16 of the SVG's, as on the web. The
 words give way first when the line is narrow; the buttons keep their room.
@@ -1051,10 +1193,10 @@ the row back as sent or queued, a failure says why.
 What the app has to say of what became of what the user did is said as the
 web says it: a toast over the top of the page (web `lib/toast-context.tsx`,
 `components/ToastContainer.tsx`, `components/ui/Toast.tsx`;
-`ui/components/HapiToast.kt`).
+`ui/components/BerryToast.kt`).
 
 - **The strip**: one for the whole app (web `ToastProvider`, once at the
-  root): `AppToasts` composes the pages under `LocalHapiToasts` and draws
+  root): `AppToasts` composes the pages under `LocalBerryToasts` and draws
   the strip over them, wherever the user is — a toast said in the list is
   still up when a conversation is opened within its six seconds. It is across
   the whole width under the status bar's inset and 16px, centred; each toast
@@ -1105,7 +1247,7 @@ web says it: a toast over the top of the page (web `lib/toast-context.tsx`,
   dialog and the fork / rewind confirms wait for the hub's answer: the button
   says the request is on its way ("Saving…", "Deleting…", "Forking…"), Cancel
   is disabled, and a refusal is said in the red block under what the dialog
-  asked (`HapiDialogError`: `bg-red-50 p-3 text-sm text-red-600`, and in a
+  asked (`BerryDialogError`: `bg-red-50 p-3 text-sm text-red-600`, and in a
   dark theme `bg-red-900` at a fifth with `text-red-400`) — the dialog stays,
   and asks again. It closes only once the hub did it. The request itself runs
   on the view-model's scope (`runOnScope`), so the store's optimistic write is
@@ -1224,7 +1366,7 @@ web says it: a toast over the top of the page (web `lib/toast-context.tsx`,
   flavor fallback.
   - While an answer is on its wire every pill is half opaque
     (`disabled:opacity-50`) and that one shows the web's spinner at its end
-    (`HapiIcons.Spinner`, 16dp, a turn a second).
+    (`BerryIcons.Spinner`, 16dp, a turn a second).
   - An answer the hub did not take is said **inside the card**, never as a
     toast (web `permissionReplyFailed`): 8 under the summary a red block —
     12dp corners, the `badge-error` border, ground and text, 12 of padding
@@ -1390,7 +1532,7 @@ of them themselves.
   search field and button row alike. The first releases of the web styling
   (v29.87–v29.89) left it out, and the home header sat under the notch.
 - **The display cutout** is kept clear once, for every page, by
-  `HapiAppRoot` — the root `MainActivity` composes the pages in. A cutout can
+  `BerryAppRoot` — the root `MainActivity` composes the pages in. A cutout can
   be deeper than the status bar (on the stock emulator image with the corner
   or hole overlay it is twice as deep), and no page's top bar should end up
   under it whichever way that bar is drawn. The root also paints the page
@@ -1415,36 +1557,36 @@ no status bar and no cutout): make an AVD from
 ### Theme
 
 The built-in light, dark and OLED themes are the web client's.
-`ui/theme/HapiTokens.kt` is generated from `web/src/index.css` by
+`ui/theme/BerryTokens.kt` is generated from `web/src/index.css` by
 `bun run gen:tokens` (repo root) and holds the stylesheet's `--app-*` colors
-as a `HapiTokenSet`; read the current theme's in a composable through
-`MaterialTheme.hapiTokens`. Property names follow the custom properties
+as a `BerryTokenSet`; read the current theme's in a composable through
+`MaterialTheme.berryTokens`. Property names follow the custom properties
 (`--app-chat-user-bg` is `chatUserBg`), so a web component's class names
 translate directly. Where a web component names a token, use that token
 rather than a Material role.
 
-`HapiTokenSet.toColorScheme()` maps the tokens onto the Material roles — the
+`BerryTokenSet.toColorScheme()` maps the tokens onto the Material roles — the
 accent is `primary`, `--app-hint` is `onSurfaceVariant`, the container ladder
 walks the card fill and its hover tone — so Material components paint from
-the web's colors as well. `toExtendedColors()` produces `HapiExtendedColors`
-(`MaterialTheme.hapi`). Error roles keep Material's defaults.
+the web's colors as well. `toExtendedColors()` produces `BerryExtendedColors`
+(`MaterialTheme.berry`). Error roles keep Material's defaults.
 
 The color themes (`ThemePresets.kt`) layer over the built-in theme through
-`HapiTokenSet.withPreset`, property for property as the web's
+`BerryTokenSet.withPreset`, property for property as the web's
 `applyColorTheme()`. Material You is opt-in (Settings → Material You
 colors); under it `NeutralChatSurfaces` keeps a conversation's surfaces on a
 fixed gray ladder, so the wallpaper only tints accents.
 
-None of these colors is copied by hand. `shared/tokens/hapi-tokens.json` is
-generated together with `HapiTokens.kt`, `bun run gen:tokens --check` fails
+None of these colors is copied by hand. `shared/tokens/berry-tokens.json` is
+generated together with `BerryTokens.kt`, `bun run gen:tokens --check` fails
 on drift, the web suite `src/hooks/designTokens.test.ts` compares both files
-with a fresh generation, and `HapiTokensParityTest` checks every color the
+with a fresh generation, and `BerryTokensParityTest` checks every color the
 app resolves — each built-in theme, every color theme, the picker's swatches
 — against that JSON.
 
 Where the web names a Tailwind color by utility rather than by a theme token
-(`text-amber-500`, `bg-red-500`), the app uses `HapiPalette`
-(`HapiPalette.amber500`). Those entries — each with the place the web uses
+(`text-amber-500`, `bg-red-500`), the app uses `BerryPalette`
+(`BerryPalette.amber500`). Those entries — each with the place the web uses
 it — are `PALETTE_ENTRIES` in the generator; their values are read from the
 Tailwind the web package installs and converted to sRGB the way Chrome
 paints them, which `designTokens.test.ts` pins to values read back from
@@ -1459,7 +1601,7 @@ native graphics in light/dark/OLED. Ordinary unit-test runs only compose them;
 capture images with:
 
 ```sh
-./gradlew :app:recordRoborazziDebug --tests 'app.hapi.companion.specimens.*'
+./gradlew :app:recordRoborazziDebug --tests 'app.berry.companion.specimens.*'
 # → app/build/outputs/roborazzi/specimens/*.png
 ```
 
@@ -1473,7 +1615,7 @@ The new-session page is the web's form (batch 42; `router.tsx`'s
 `NewSessionPage`, `components/NewSession/*`; `feature/newsession/NewSessionScreen.kt`).
 `NewSessionSpecimenTest` measures it against the web's shots.
 
-- **The frame.** The page header — `ui/components/HapiPageHeader.kt`, which
+- **The frame.** The page header — `ui/components/BerryPageHeader.kt`, which
   the settings pages use too — is a 56dp row with 12dp of padding: a 32dp
   round back button with a 20dp chevron in the hint colour, the title 8dp
   after it, over a hairline. Settings titles are 18/28 semibold, this one
@@ -1495,7 +1637,7 @@ The new-session page is the web's form (batch 42; `router.tsx`'s
   "Loading machines…". The runner's last spawn error is a red line of its
   own under the row. (The CPU / memory line the app had under the select is
   gone: the web has none.)
-- **The directory.** A 38dp field (`p-2`: `HapiTextFieldSize.Roomy`) whose
+- **The directory.** A 38dp field (`p-2`: `BerryTextFieldSize.Roomy`) whose
   focus is a 2dp ring in the link colour round its hairline, with **Browse**
   — the subtle ground inside a hairline, the web's folder icon at 14dp — at
   its end. The recent paths are chips that show a path's last two segments
@@ -1612,7 +1754,7 @@ The new-session page is the web's form (batch 42; `router.tsx`'s
   `bypassPermissions`; Berry's YOLO switch on), and the hub's model of the
   flavor where it has one (a model the machine's catalog does not list is
   dropped there, as a remembered one is). What wins over the hub: the agent
-  picked last (it is remembered, as the web's `hapi:newSession:agent` is),
+  picked last (it is remembered, as the web's `berry:newSession:agent` is),
   what the user chose before the defaults arrived, and what the machine and
   the flavor remember from the last session made there; a restored draft is
   the user's own form and is not seeded. **Create waits until the defaults
@@ -1622,27 +1764,27 @@ The new-session page is the web's form (batch 42; `router.tsx`'s
 
 ## Connection status and home filters
 
-The web client's menus and dialogs live in `ui/components/HapiMenus.kt`,
-`HapiDialogs.kt`, `HapiButtons.kt` and `HapiTextField.kt`. A dialog is the
-web's `components/ui/dialog.tsx` (`HapiAlertDialog`): the screen's width less
+The web client's menus and dialogs live in `ui/components/BerryMenus.kt`,
+`BerryDialogs.kt`, `BerryButtons.kt` and `BerryTextField.kt`. A dialog is the
+web's `components/ui/dialog.tsx` (`BerryAlertDialog`): the screen's width less
 24dp (14dp at either side under the 512dp cap), a centered title, a round
-close button, and buttons at the end of a row (`HapiButton`: filled,
+close button, and buttons at the end of a row (`BerryButton`: filled,
 secondary, outline, destructive).
 
 **P7c: one floating idiom — the centred dialog.** Every surface that is a
 *choice* is a centred dialog now, and its rows are the menu's own
-(`HapiMenuItem` / `HapiMenuHeading` / `HapiMenuSeparator` /
-`HapiMenuDetailItem`), so the wording, the check marks and the colours did not
+(`BerryMenuItem` / `BerryMenuHeading` / `BerryMenuSeparator` /
+`BerryMenuDetailItem`), so the wording, the check marks and the colours did not
 move — only the frame:
 
 - the **sort & filter** view menu and the **hub switch** (home header), the
   share picker's hub switch, the pairing language list, the search-scope
   toggle, the new-session form's selects and the codex workdir filter, the
-  files sort menu and the generic `HapiBareSelect` — all `HapiChoiceDialog`,
-  a `HapiAlertDialog` with no title and no ✕ whose body is the rows;
+  files sort menu and the generic `BerryBareSelect` — all `BerryChoiceDialog`,
+  a `BerryAlertDialog` with no title and no ✕ whose body is the rows;
 - the four **bottom sheets** — the composer's attachment picker, the
   conversation outline, the session config and the scratchlist editor — are
-  centred dialogs too, and `HapiBottomSheet` is gone. A sheet that covers the
+  centred dialogs too, and `BerryBottomSheet` is gone. A sheet that covers the
   bottom half of the phone puts its first row under the thumb and its last
   under the navigation bar, and its 16dp top radius and status-bar-stop scrim
   were the only surfaces in the app with that shape.
@@ -1659,14 +1801,14 @@ Three exceptions stay, and each is a shape a centred dialog cannot be:
   header's ⋮, the composer's send-vs-steer long press — plus the
   `FueCallout` explainers and the composer's status-bar popovers, which point
   at the thing they explain. These stay anchored popups
-  (`HapiActionMenu` / `HapiActionMenuAt`), because the anchor *is* the
+  (`BerryActionMenu` / `BerryActionMenuAt`), because the anchor *is* the
   subject;
 - **Inline autocompletes** — the directory suggestion panel under the
   new-session path field, and the `@`/`/`/`$` composer suggestions, which are
   part of the field you are typing in.
 
-`PopupSpecimenTest`, `HapiMenuPositionTest`, `SessionViewMenuSpecimenTest`,
-`HapiDatePickerTest` and `HapiDateRangePickerSpecimenTest` measure them against
+`PopupSpecimenTest`, `BerryMenuPositionTest`, `SessionViewMenuSpecimenTest`,
+`BerryDatePickerTest` and `BerryDateRangePickerSpecimenTest` measure them against
 the web's screenshots; the dialog conversions pin their own geometry there.
 
 The chat subtitle reserves its height. **Reconnecting · Tap to retry** appears
@@ -1688,12 +1830,12 @@ and carries a small dot of it, as the web's does. It opens the web's view menu
 (`SessionViewMenu`) under the button: **Sort by** last message (default) or
 date created and **Active first** (on by default: connected sessions lead the
 pinned and recent sections, below manual pins), both persisted app-wide in
-`hapi_prefs`; **Show** all / active only / archived only, **Unread only**, and
+`berry_prefs`; **Show** all / active only / archived only, **Unread only**, and
 **Updated date** (checked while a range is set); and, with two or more
 machines, the machines with per-machine session counts. A choice applies at
 once and the menu stays open for the next; **Reset to default** is offered
 only while something differs and puts the filters and the order back.
-**Updated date** opens the web's date range picker (`HapiDateRangePicker` in
+**Updated date** opens the web's date range picker (`BerryDateRangePicker` in
 `ui/components/`): a 288dp calendar floating 8dp under that row, centered on
 the screen, with the menu still under it. Two taps pick a range and close it
 (the first is the start and filters nothing yet, as on web; the range applies
@@ -1764,7 +1906,7 @@ the web's shots, `SessionRowTest`, `SessionBucketsTest`,
 `SessionDirectoryGroupsTest`, `SessionPreviewFoldTest` and `SessionListTimeTest`
 pin the rules.
 
-Pairing and Settings both link to the [privacy policy](https://hapi.run/docs/privacy).
+Pairing and Settings both link to the [privacy policy](https://github.com/miuiadmin/berry-bot/blob/main/docs/privacy.md).
 These controls and notices ship in English, Simplified Chinese, Russian and Japanese.
 
 ### Validation status (2026-09-12)

@@ -1,6 +1,6 @@
 # Claude remote wrapper wire contract
 
-Run `bun run test:parity` from the repository root on Linux. Each scenario launches the CLI from this checkout against a loopback Socket.IO `/cli` hub, REST endpoints, and a fake runner control server. The wrapper launches the scripted Claude executable through `HAPI_CLAUDE_PATH`. The golden captures wire events and acknowledgements, agent invocations and stdin, and the messages decoded by the web client.
+Run `bun run test:parity` from the repository root on Linux. Each scenario launches the CLI from this checkout against a loopback Socket.IO `/cli` hub, REST endpoints, and a fake runner control server. The wrapper launches the scripted Claude executable through `BERRY_CLAUDE_PATH`. The golden captures wire events and acknowledgements, agent invocations and stdin, and the messages decoded by the web client.
 
 ## Add or update a scenario
 
@@ -10,4 +10,4 @@ Run `bun run test:parity` from the repository root on Linux. Each scenario launc
 
 The normalizer validates process IDs, paths, ports, and timestamps before replacing variable values. It preserves event order within each step and channel and compares the first and last volatile heartbeat on each connection.
 
-Set `HAPI_PARITY_WRAPPER_BIN` to an executable to run a second wrapper against the same goldens. Relative paths resolve from the repository root. The executable receives the scenario's CLI arguments and environment. The supplied wrapper must match the CLI version in `cli/package.json` because the fake runner advertises that version during startup.
+Set `BERRY_PARITY_WRAPPER_BIN` to an executable to run a second wrapper against the same goldens. Relative paths resolve from the repository root. The executable receives the scenario's CLI arguments and environment. The supplied wrapper must match the CLI version in `cli/package.json` because the fake runner advertises that version during startup.

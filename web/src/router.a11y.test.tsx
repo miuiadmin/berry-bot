@@ -71,10 +71,6 @@ vi.mock('@/lib/toast-context', () => ({
 vi.mock('@/components/SessionList', () => ({
     SessionList: () => <div data-testid="session-list" />,
 }))
-vi.mock('@/components/NativeAppPromo', () => ({
-    NativeAppPromoButton: () => null,
-    NativeAppPromoSheet: () => null,
-}))
 
 import { SessionsIndexPage, SessionsPage, SESSION_MAIN_ID } from './router'
 

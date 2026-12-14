@@ -413,7 +413,7 @@ private fun Modifier.taskAlpha(enabled: Boolean): Modifier = graphicsLayer { thi
 private val DeleteRed = Color(0xFFEF4444)
 
 // The three glyphs the web draws inline in `components/AssistantChat/SessionTaskList.tsx`; they are not in the
-// generated set (`shared/icons/hapi-icons.json`), so they are specified here as the generator would. The row's ✎ and ✕ are
+// generated set (`shared/icons/berry-icons.json`), so they are specified here as the generator would. The row's ✎ and ✕ are
 // the queued rows' own (`BerryIcons.QueueEdit`, `BerryIcons.QueueCross`: the same paths), and so is its repeat mark.
 
 /** `PauseIcon`. */

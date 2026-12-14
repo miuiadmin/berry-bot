@@ -14,7 +14,7 @@ import {
     type UsageQuerySettings,
     type UsageQuerySettingsResponse,
     type UsageQueryTemplate
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import { z } from 'zod'
 import { resolveUsageCredentials, type ResolvedUsageCredentials } from './credentials'
 import { executeUsageQueryTemplate, type UsageQueryFetch, UsageQueryExecutionError } from './execute'

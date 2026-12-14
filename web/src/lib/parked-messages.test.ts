@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@hapi/protocol'
+import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@berry/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecryptedMessage } from '@/types/api'
 import {

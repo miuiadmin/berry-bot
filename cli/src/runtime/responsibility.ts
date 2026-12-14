@@ -4,7 +4,7 @@
  *
  * That is the case when this process is its own responsible process, as a
  * runner started directly by launchd is, or when its responsible process is the
- * npm launcher (`bin/hapi.cjs`) that launchd started and that started this
+ * npm launcher (`bin/berry-bot.cjs`) that launchd started and that started this
  * process. In both cases the inherited responsible pid goes away when the runner
  * or its launcher exits. A process started from Terminal or over SSH has
  * Terminal or sshd-session as its responsible process, and macOS grants their

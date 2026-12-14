@@ -30,7 +30,7 @@ class AppBadgeNotifierTest {
     fun `count uses one silent channel and Hold or Clear never cancels FCM notifications`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         NotificationChannels.ensureCreated(app)
-        val fcm = Notification.Builder(app, PushPayload.CHANNEL_READY).setSmallIcon(R.drawable.ic_stat_hapi).build()
+        val fcm = Notification.Builder(app, PushPayload.CHANNEL_READY).setSmallIcon(R.drawable.ic_stat_berry).build()
         manager.notify("ready-session", 0x4150, fcm)
         notifier.apply(SessionBadgeUpdate.Count(2), AppLanguage.ENGLISH)
         notifier.apply(SessionBadgeUpdate.Hold, AppLanguage.ENGLISH)
@@ -75,7 +75,7 @@ class AppBadgeNotifierTest {
     fun `Hold removes only the local badge when permission is revoked and retries on grant`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         NotificationChannels.ensureCreated(app)
-        manager.notify("ready-session", 0x4150, Notification.Builder(app, PushPayload.CHANNEL_READY).setSmallIcon(R.drawable.ic_stat_hapi).build())
+        manager.notify("ready-session", 0x4150, Notification.Builder(app, PushPayload.CHANNEL_READY).setSmallIcon(R.drawable.ic_stat_berry).build())
         notifier.apply(SessionBadgeUpdate.Count(5), AppLanguage.ENGLISH)
         assertEquals(5, badge()?.number)
 

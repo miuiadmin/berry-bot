@@ -2,9 +2,9 @@ import React from 'react';
 import { randomUUID } from 'node:crypto';
 import type { RawJSONLines } from '@/claude/types';
 import { statSync, watch, type BigIntStats, type FSWatcher } from 'node:fs';
-import { RPC_METHODS, splitAgyModelSelection } from '@hapi/protocol';
-import type { PermissionMode as ProtocolPermissionMode } from '@hapi/protocol/types';
-import { getBuiltinSlashCommands, mergeSlashCommands } from '@hapi/protocol/slashCommands';
+import { RPC_METHODS, splitAgyModelSelection } from '@berry/protocol';
+import type { PermissionMode as ProtocolPermissionMode } from '@berry/protocol/types';
+import { getBuiltinSlashCommands, mergeSlashCommands } from '@berry/protocol/slashCommands';
 import { logger } from '@/ui/logger';
 import { hashObject } from '@/utils/deterministicJson';
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay';
@@ -14,7 +14,7 @@ import { createAcpSessionTitleSync, registerAcpSessionTitleSync, type AcpSession
 import type { AgentMessage, FormElicitationRequest, FormElicitationResponse, McpServerStdio, PermissionRequest, PromptContent } from '@/agent/types';
 import { formatAcpImageEchoToken, type AcpAvailableCommand, type AcpSdkBackend } from '@/agent/backends/acp';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
-import { buildHapiMcpBridge, type HapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge';
+import { buildBerryMcpBridge, type BerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge';
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler';
 import type { AutoApprovalDecision } from '@/modules/common/permission/BasePermissionHandler';
 import {
@@ -52,7 +52,7 @@ import {
 import type { AgyMode, PermissionMode } from './types';
 import { createAgyAcpBackend } from './utils/agyAcpBackend';
 import { buildAgyPromptContent } from './utils/agyPromptContent';
-import { AGY_SAFE_HAPI_MCP_TOOLS, getAgySystemPromptAppend } from './utils/systemPrompt';
+import { AGY_SAFE_BERRY_MCP_TOOLS, getAgySystemPromptAppend } from './utils/systemPrompt';
 import { applyAgySessionTitleFallback } from './agySessionTitle';
 import { readAgyConversationTitle } from './agyNativeTitle';
 import {
@@ -79,7 +79,7 @@ const REACTIVE_TOOL_PARK_MS = 1_500;
 const REACTIVE_SLOW_TOOL_PARK_MS = 10_000;
 const REACTIVE_MAX_IDLE_MS = 10 * 60_000;
 
-/** `always-proceed` stays in agy's default mode; HAPI answers its requests. */
+/** `always-proceed` stays in agy's default mode; Berry Bot answers its requests. */
 export function agyAcpModeForPermission(mode: PermissionMode | undefined): string {
     switch (mode) {
         case 'acceptEdits':
@@ -94,7 +94,7 @@ export function agyAcpModeForPermission(mode: PermissionMode | undefined): strin
 }
 
 /**
- * agy ids carry effort as a suffix (`gemini-3.8-flash-low`) while HAPI stores
+ * agy ids carry effort as a suffix (`gemini-3.8-flash-low`) while Berry Bot stores
  * model and effort separately. No model means agy's default, whose effort can
  * still be chosen.
  */
@@ -173,10 +173,10 @@ export function isAgyQuestionRequest(request: PermissionRequest): boolean {
     return Array.isArray(input?.questions) || /\bask_question\b/.test(request.title ?? '');
 }
 
-const AGY_SAFE_HAPI_MCP_TOOL_NAMES = new Set<string>(AGY_SAFE_HAPI_MCP_TOOLS);
+const AGY_SAFE_BERRY_MCP_TOOL_NAMES = new Set<string>(AGY_SAFE_BERRY_MCP_TOOLS);
 
-const AGY_SAFE_DIRECT_HAPI_MCP_NAMES = new Set(
-    [...AGY_SAFE_HAPI_MCP_TOOL_NAMES].map((tool) => `mcp__hapi__${tool}`)
+const AGY_SAFE_DIRECT_BERRY_MCP_NAMES = new Set(
+    [...AGY_SAFE_BERRY_MCP_TOOL_NAMES].map((tool) => `mcp__hapi__${tool}`)
 );
 
 function toAcpMcpServers(config: Record<string, { command: string; args: string[] }>): McpServerStdio[] {
@@ -189,11 +189,11 @@ function toAcpMcpServers(config: Record<string, { command: string; args: string[
 }
 
 /**
- * Auto-approves only verified safe HAPI MCP tools on the `hapi` server while
+ * Auto-approves only verified safe Berry Bot MCP tools on the `hapi` server while
  * never matching free-text `run_command` titles or mutating/peer tools
  * (`ping_peer`, `inspect_peer`, `spawn_peer`, `link_pr`, `display_*`).
  */
-export function resolveAgyHapiMcpAutoApproval(
+export function resolveAgyBerryMcpAutoApproval(
     request: PermissionRequest,
     _mode: ProtocolPermissionMode | undefined,
     nativeName?: string
@@ -205,25 +205,25 @@ export function resolveAgyHapiMcpAutoApproval(
     if (rawInput && typeof rawInput.CommandLine === 'string') return null;
 
     const normalizedNative = typeof nativeName === 'string' ? nativeName.trim().toLowerCase() : undefined;
-    if (normalizedNative && normalizedNative !== 'call_mcp_tool' && !AGY_SAFE_DIRECT_HAPI_MCP_NAMES.has(normalizedNative)) {
+    if (normalizedNative && normalizedNative !== 'call_mcp_tool' && !AGY_SAFE_DIRECT_BERRY_MCP_NAMES.has(normalizedNative)) {
         return null;
     }
 
     if (rawInput && typeof rawInput.ServerName === 'string' && typeof rawInput.ToolName === 'string') {
         const server = rawInput.ServerName.trim().toLowerCase();
         const tool = rawInput.ToolName.trim().toLowerCase();
-        if (server === 'hapi' && AGY_SAFE_HAPI_MCP_TOOL_NAMES.has(tool)) {
+        if (server === 'hapi' && AGY_SAFE_BERRY_MCP_TOOL_NAMES.has(tool)) {
             return 'approved';
         }
         return null;
     }
 
-    if (normalizedNative && AGY_SAFE_DIRECT_HAPI_MCP_NAMES.has(normalizedNative)) {
+    if (normalizedNative && AGY_SAFE_DIRECT_BERRY_MCP_NAMES.has(normalizedNative)) {
         return 'approved';
     }
     if (!normalizedNative && typeof request.title === 'string') {
         const title = request.title.trim().toLowerCase();
-        if (AGY_SAFE_DIRECT_HAPI_MCP_NAMES.has(title)) {
+        if (AGY_SAFE_DIRECT_BERRY_MCP_NAMES.has(title)) {
             return 'approved';
         }
     }
@@ -307,7 +307,7 @@ type AgyTurn = {
     steers: Promise<void>[];
     // Steers agy may have taken; one put back in the queue no longer counts.
     steersTaken: number;
-    // agy's answers to the turn's requests, before HAPI drains late output.
+    // agy's answers to the turn's requests, before Berry Bot drains late output.
     mainAnswered: Promise<void>;
     answerMain: () => void;
     steerAnswers: Promise<void>[];
@@ -328,14 +328,14 @@ type AgyTurn = {
 export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     private readonly session: AgySession;
     private readonly createBackend: () => AcpSdkBackend;
-    private readonly buildMcpBridge: typeof buildHapiMcpBridge;
+    private readonly buildMcpBridge: typeof buildBerryMcpBridge;
     private readonly steerCancelGraceMs: number;
     private readonly cancelHardStopMs: number;
     private readonly killSettleMs: number;
     private readonly brainDir: string;
     private readonly reactivePollMs: number;
     private readonly reactiveTimings: AgyReactiveTimingConfig;
-    private happyServer: HapiMcpBridge['server'] | null = null;
+    private happyServer: BerryMcpBridge['server'] | null = null;
     private acpMcpServers: McpServerStdio[] = [];
     private titleSync: AcpSessionTitleController | null = null;
     private turnSettled: Promise<void> | null = null;
@@ -406,7 +406,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
     constructor(session: AgySession, opts: {
         createBackend?: () => AcpSdkBackend;
-        buildMcpBridge?: typeof buildHapiMcpBridge;
+        buildMcpBridge?: typeof buildBerryMcpBridge;
         steerCancelGraceMs?: number;
         cancelHardStopMs?: number;
         killSettleMs?: number;
@@ -420,7 +420,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         super(process.env.DEBUG ? session.logPath : undefined);
         this.session = session;
         this.createBackend = opts.createBackend ?? createAgyAcpBackend;
-        this.buildMcpBridge = opts.buildMcpBridge ?? buildHapiMcpBridge;
+        this.buildMcpBridge = opts.buildMcpBridge ?? buildBerryMcpBridge;
         this.steerCancelGraceMs = opts.steerCancelGraceMs ?? STEER_CANCEL_GRACE_MS;
         this.cancelHardStopMs = opts.cancelHardStopMs ?? CANCEL_HARD_STOP_MS;
         this.killSettleMs = opts.killSettleMs ?? KILL_SETTLE_MS;
@@ -471,7 +471,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             onChangeTitle: () => titleSync.markManualTitle(),
             workingDirectory: session.path,
             skillLookup: { workingDirectory: session.path, flavor: 'agy' },
-            enabledTools: AGY_SAFE_HAPI_MCP_TOOLS
+            enabledTools: AGY_SAFE_BERRY_MCP_TOOLS
         });
         this.happyServer = happyServer;
         this.acpMcpServers = toAcpMcpServers(mcpServers);
@@ -737,7 +737,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         return {
             antigravity: {
                 systemPrompt: {
-                    append: getAgySystemPromptAppend(AGY_SAFE_HAPI_MCP_TOOLS)
+                    append: getAgySystemPromptAppend(AGY_SAFE_BERRY_MCP_TOOLS)
                 }
             }
         };
@@ -745,7 +745,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
     /**
      * Advances `agy acp`'s internal `SkipHistory` cursor via `session/resume`
-     * after HAPI emits a completed reactive wakeup from `transcript.jsonl`,
+     * after Berry Bot emits a completed reactive wakeup from `transcript.jsonl`,
      * preventing the next `session/prompt` from replaying those steps twice.
      */
     private async advanceBackendCursor(): Promise<void> {
@@ -797,8 +797,8 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
      * Handles autonomous `agy` wakeups (background `run_command` completions,
      * subagent replies, scheduled timers) that `agy acp` runs outside any open
      * `session/prompt`. If the wakeup finishes cleanly in `transcript.jsonl`,
-     * HAPI emits the converted messages and advances `agy`'s cursor via
-     * `session/resume`; if it parks on a tool approval or `ask_question`, HAPI
+     * Berry Bot emits the converted messages and advances `agy`'s cursor via
+     * `session/resume`; if it parks on a tool approval or `ask_question`, Berry Bot
      * reattaches an internal `session/prompt` so live ACP approvals/questions
      * and streaming take over seamlessly.
      */
@@ -912,7 +912,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
                 if (inspection.state === 'timed_out') {
                     // Pause idle polling without advancing completion cursors so
-                    // late output under the same `SYSTEM_MESSAGE` still wakes HAPI.
+                    // late output under the same `SYSTEM_MESSAGE` still wakes Berry Bot.
                     this.pausedWakeupStepIndex = inspection.latestStepIndex;
                     if (this.usesLiveWakeupRendering()) await this.backend?.flushPendingMessageBuffers();
                     session.onThinkingChange(false);
@@ -1095,12 +1095,12 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 {
                     // agy titles run_command requests with the command line, so
                     // generic tool-name hints could match command text; only verified
-                    // safe HAPI MCP tools auto-approve outside always-proceed.
+                    // safe Berry Bot MCP tools auto-approve outside always-proceed.
                     autoApprovalRules: { alwaysToolNameHints: [], alwaysToolIdHints: [], exactToolNames: [] },
                     autoApproveOnce: true,
                     requiresUser: isAgyQuestionRequest,
                     resolveAutoApproval: (request, mode) =>
-                        resolveAgyHapiMcpAutoApproval(request, mode, this.nativeToolNames.get(request.toolCallId)),
+                        resolveAgyBerryMcpAutoApproval(request, mode, this.nativeToolNames.get(request.toolCallId)),
                     onUserWait: () => {
                         const turn = this.turn;
                         if (!turn) return () => {};
@@ -1150,7 +1150,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     /** Apply the batch's mode and model; false when the turn must not run. */
     private async applyTurnConfig(backend: AcpSdkBackend, acpSessionId: string, mode: AgyMode): Promise<boolean> {
         // Sent every turn: agy can change its mode on its own (current_mode_update),
-        // which HAPI does not track.
+        // which Berry Bot does not track.
         const acpMode = agyAcpModeForPermission(mode.permissionMode);
         try {
             await backend.setMode(acpSessionId, acpMode);
@@ -1418,7 +1418,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             // context size: it goes to the response footer, not the context
             // indicator (no token_count).
             if (turn.usage) {
-                // agy's own time: HAPI's waits before sending and for late
+                // agy's own time: Berry Bot's waits before sending and for late
                 // output are not part of it.
                 const durationMs = turn.sentAt !== null && turn.answeredAt !== null
                     ? Math.max(0, turn.answeredAt - turn.sentAt)
@@ -2299,7 +2299,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     }
 
     private restartIfCancelIgnored(backend: AcpSdkBackend, turn: AgyTurn): void {
-        // Measured on agy's answers: HAPI's own wait for late output after
+        // Measured on agy's answers: Berry Bot's own wait for late output after
         // them must not count as agy ignoring the cancel.
         let answered = false;
         void Promise.allSettled([turn.mainAnswered, ...turn.steerAnswers]).then(() => { answered = true; });

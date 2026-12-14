@@ -105,12 +105,12 @@ export function githubPrIdentityKey(repo: string, number: number, hostOrUrl: str
 export function loadProjectRegistry(): ProjectRegistry {
     return {
         projects: {
-            hapi: {
-                name: 'HAPI Platform',
+            berry: {
+                name: 'Berry Bot',
                 description: 'Local-first AI agent platform',
                 targets: [
                     { id: 'upstream', repo: 'tiann/hapi', host: DEFAULT_HOST, control: 'theirs', primary: true },
-                    { id: 'fork', repo: 'heavygee/hapi', host: DEFAULT_HOST, control: 'ours', primary: false }
+                    { id: 'fork', repo: 'miuiadmin/berry-bot', host: DEFAULT_HOST, control: 'ours', primary: false }
                 ]
             }
         },

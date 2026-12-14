@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import chalk from 'chalk'
-import { SESSION_NAME_MAX_LENGTH } from '@hapi/protocol'
-import { CREATABLE_AGENT_FLAVORS, type AgentFlavor, type PermissionMode } from '@hapi/protocol/modes'
-import { PermissionModeSchema } from '@hapi/protocol/schemas'
+import { SESSION_NAME_MAX_LENGTH } from '@berry/protocol'
+import { CREATABLE_AGENT_FLAVORS, type AgentFlavor, type PermissionMode } from '@berry/protocol/modes'
+import { PermissionModeSchema } from '@berry/protocol/schemas'
 import { initializeToken } from '@/ui/tokenInit'
 import {
     SpawnPeerError,
@@ -38,18 +38,18 @@ type ParsedSpawnPeerArgs = {
     receipt?: PeerReplyVia
     /** `--item <n>`: attach the new session to this ledger item as its worker (needs a bot). */
     item?: string | number
-    /** `--bot <id>`: the bot acting, when HAPI_BOT_ID is not set. */
+    /** `--bot <id>`: the bot acting, when BERRY_BOT_ID is not set. */
     bot?: string
 }
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi spawn-peer')} - Spawn a HAPI session and deliver a required first message
+${chalk.bold('berry-bot spawn-peer')} - Spawn a Berry Bot session and deliver a required first message
 
 ${chalk.bold('Usage:')}
-  hapi spawn-peer --dir PATH --name TITLE --message-file -
-  hapi spawn-peer --dir PATH --name TITLE --message-file <path>
-  hapi spawn-peer --dir PATH --name TITLE <message-text>
+  berry-bot spawn-peer --dir PATH --name TITLE --message-file -
+  berry-bot spawn-peer --dir PATH --name TITLE --message-file <path>
+  berry-bot spawn-peer --dir PATH --name TITLE <message-text>
 
 ${chalk.bold('Notes:')}
   Machine spawn (POST /api/machines/:id/spawn) creates an empty composer.
@@ -57,9 +57,9 @@ ${chalk.bold('Notes:')}
   This command spawns, optionally renames, delivers via the ping-peer path,
   then exits non-zero if the new session still has no user message.
   Same hub token/namespace as this CLI. Prefer MCP spawn_peer in-session.
-  When HAPI_SESSION_ID is set, the remit is auto-stamped with a durable
+  When BERRY_SESSION_ID is set, the remit is auto-stamped with a durable
   Parent [title](/sessions/<uuid>) chip (rename-proof identity).
-  Inside a bot's home chat (HAPI_BOT_ID) the worker contract is appended to the
+  Inside a bot's home chat (BERRY_BOT_ID) the worker contract is appended to the
   remit (report results; stop before irreversible actions) and --receipt
   defaults to hub.
   ${PEER_RECEIPT_FLAG_HELP}
@@ -75,19 +75,19 @@ ${chalk.bold('Options:')}
   --session-type TYPE     simple | worktree (default: simple; worktree creates a new tree from PATH,
                           which must be a git repository)
   --permission-mode MODE  Optional; omit = hub/stock default (yolo). Pass to tighten or when named; not cloned from parent
-  --wait SECONDS          Active/verify timeout (default 60, or HAPI_WAIT_ACTIVE_SECS)
-  --receipt hub|caller    Where the worker's reply is awaited (see below); default hub with --bot / HAPI_BOT_ID
+  --wait SECONDS          Active/verify timeout (default 60, or BERRY_WAIT_ACTIVE_SECS)
+  --receipt hub|caller    Where the worker's reply is awaited (see below); default hub with --bot / BERRY_BOT_ID
   --item N                Bot only: attach the new session to ledger item N as its worker
-  --bot ID                The bot acting, when HAPI_BOT_ID is not set (worker contract, --item, hub receipt default)
+  --bot ID                The bot acting, when BERRY_BOT_ID is not set (worker contract, --item, hub receipt default)
 
   Cross-machine: --dir must exist on the TARGET host. Local existence is not required when
   --machine resolves to a different runner than this CLI's settings.machineId.
 
 ${chalk.bold('Env:')}
-  HAPI_API_URL / CLI_API_TOKEN (or ~/.hapi/settings.json via \`hapi auth login\`)
-  HAPI_WAIT_ACTIVE_SECS (default 60; overridable with --wait)
-  HAPI_SESSION_ID / HAPI_SESSION_NAME / HAPI_AGENT_SESSION_ID (Parent stamp when set)
-  HAPI_BOT_ID / HAPI_BOT_NAME (bot home chat: worker contract, --item, hub receipt default)
+  BERRY_API_URL / CLI_API_TOKEN (or ~/.berry-bot/settings.json via \`berry-bot auth login\`)
+  BERRY_WAIT_ACTIVE_SECS (default 60; overridable with --wait)
+  BERRY_SESSION_ID / BERRY_SESSION_NAME / BERRY_AGENT_SESSION_ID (Parent stamp when set)
+  BERRY_BOT_ID / BERRY_BOT_NAME (bot home chat: worker contract, --item, hub receipt default)
 `)
 }
 
@@ -283,8 +283,8 @@ export function parseSpawnPeerArgs(args: string[]): ParsedSpawnPeerArgs {
         throw new SpawnPeerError('bad_args', `unexpected arg: ${arg}`)
     }
 
-    if (result.item !== undefined && !result.bot && !(process.env.HAPI_BOT_ID ?? '').trim()) {
-        throw new SpawnPeerError('bad_args', '--item needs a bot: run inside a bot home chat (HAPI_BOT_ID) or pass --bot <id>')
+    if (result.item !== undefined && !result.bot && !(process.env.BERRY_BOT_ID ?? '').trim()) {
+        throw new SpawnPeerError('bad_args', '--item needs a bot: run inside a bot home chat (BERRY_BOT_ID) or pass --bot <id>')
     }
 
     if (result.waitActiveSecs !== undefined && (!Number.isFinite(result.waitActiveSecs) || result.waitActiveSecs <= 0)) {
@@ -337,13 +337,13 @@ async function readMessage(parsed: ParsedSpawnPeerArgs): Promise<string> {
 }
 
 function envWaitActiveSecs(): number | undefined {
-    const raw = process.env.HAPI_WAIT_ACTIVE_SECS
+    const raw = process.env.BERRY_WAIT_ACTIVE_SECS
     if (!raw) {
         return undefined
     }
     const value = Number(raw)
     if (!Number.isFinite(value) || value <= 0) {
-        throw new SpawnPeerError('bad_args', 'HAPI_WAIT_ACTIVE_SECS must be a positive number')
+        throw new SpawnPeerError('bad_args', 'BERRY_WAIT_ACTIVE_SECS must be a positive number')
     }
     return value
 }
@@ -357,7 +357,7 @@ export async function handleSpawnPeerCommand(args: string[]): Promise<void> {
 
     if (!parsed.directory) {
         showHelp()
-        throw new SpawnPeerError('bad_args', 'missing --dir; usage: hapi spawn-peer --dir PATH --name TITLE --message-file -')
+        throw new SpawnPeerError('bad_args', 'missing --dir; usage: berry-bot spawn-peer --dir PATH --name TITLE --message-file -')
     }
     const name = parsed.name?.trim() ?? ''
     if (!name || name.length > SESSION_NAME_MAX_LENGTH) {
@@ -396,9 +396,9 @@ export async function handleSpawnPeerCommand(args: string[]): Promise<void> {
         machine: parsed.machine,
         waitActiveSecs: parsed.waitActiveSecs ?? envWaitActiveSecs(),
         // Explicit --bot names the bot even without the env marker; otherwise
-        // spawnPeer resolves the contract from HAPI_BOT_ID itself.
+        // spawnPeer resolves the contract from BERRY_BOT_ID itself.
         ...(parsed.bot ? { workerContract: { botId: botId!, botName: botNameFromEnv() } } : {}),
-        onProgress: (line) => console.log(`hapi spawn-peer: ${line}`)
+        onProgress: (line) => console.log(`berry-bot spawn-peer: ${line}`)
     })
 
     // One JWT for the attach and the receipt registration.
@@ -408,8 +408,8 @@ export async function handleSpawnPeerCommand(args: string[]): Promise<void> {
         itemNote = await attachWorkerToItem(botId, parsed.item, result.sessionId, auth)
     }
     // `--bot X` is the bot acting, so the receipt default follows it like the env marker does.
-    const replyNote = await settleReceipt({ explicit: parsed.receipt, task: result, command: 'hapi spawn-peer', botId: botId ?? undefined, auth })
-    console.log(chalk.green(`hapi spawn-peer: OK ${result.sessionId}  name="${result.name}"${itemNote}${replyNote}`))
+    const replyNote = await settleReceipt({ explicit: parsed.receipt, task: result, command: 'berry-bot spawn-peer', botId: botId ?? undefined, auth })
+    console.log(chalk.green(`berry-bot spawn-peer: OK ${result.sessionId}  name="${result.name}"${itemNote}${replyNote}`))
 }
 
 /** `--item`: the new session becomes the item's worker. A failed attach never undoes the spawn. */
@@ -426,7 +426,7 @@ async function attachWorkerToItem(botId: string, item: string | number, workerSe
         return `  attached to item #${attached.number} [${attached.status}] ${attached.title}`
     } catch (error) {
         const message = botErrorMessage(error)
-        console.error(chalk.yellow(`hapi spawn-peer: could not attach to item ${item} (${message}); attach it with: hapi item set ${item} --worker ${workerSessionId}`))
+        console.error(chalk.yellow(`berry-bot spawn-peer: could not attach to item ${item} (${message}); attach it with: berry-bot item set ${item} --worker ${workerSessionId}`))
         return ''
     }
 }
@@ -439,15 +439,15 @@ export const spawnPeerCommand: CommandDefinition = {
             await handleSpawnPeerCommand(commandArgs)
         } catch (error) {
             if (error instanceof SpawnPeerError) {
-                console.error(chalk.red('hapi spawn-peer:'), error.message)
+                console.error(chalk.red('berry-bot spawn-peer:'), error.message)
                 process.exit(exitCodeForSpawnPeerError(error))
             }
             if (error instanceof BotClientError) {
-                console.error(chalk.red('hapi spawn-peer:'), error.message)
+                console.error(chalk.red('berry-bot spawn-peer:'), error.message)
                 process.exit(1)
             }
             console.error(
-                chalk.red('hapi spawn-peer:'),
+                chalk.red('berry-bot spawn-peer:'),
                 error instanceof Error ? error.message : 'Unknown error'
             )
             if (process.env.DEBUG) {

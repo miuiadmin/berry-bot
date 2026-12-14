@@ -232,7 +232,7 @@ describe('StatusStack', () => {
         }
     })
 
-    it('is the only owner of the top safe area, and hands the routes nothing to add twice', () => {
+    it('is the only owner of the top safe area, and hands the routes the inset to take themselves', () => {
         render(
             <I18nProvider>
                 <StatusStack slots={allSlots()}>
@@ -244,17 +244,17 @@ describe('StatusStack', () => {
         const stack = screen.getByTestId('status-stack')
         // The inset is taken once, here, by whatever the column has above the page.
         expect(stack.className).toContain('pt-[env(safe-area-inset-top)]')
-        // …and the routes below are told there is nothing left to reserve.
+        // …and the routes below take the inset themselves, because no in-flow band is left to own it.
         const frame = stack.parentElement as HTMLElement
-        expect(frame.style.getPropertyValue('--route-safe-area-top')).toBe('0px')
+        expect(frame.style.getPropertyValue('--route-safe-area-top')).toBe('env(safe-area-inset-top)')
         // The page is outside the column, so it can never be underneath a strip.
         expect(within(frame).getByTestId('page')).toBeInTheDocument()
         expect(stack.contains(screen.getByTestId('page'))).toBe(false)
     })
 
-    it('keeps the column, and the inset it owns, even with nothing to say', () => {
-        // An empty column is still the band the route headers used to reserve for themselves: taking the element away
-        // would put the status bar back over whichever header renders next.
+    it('renders no column at all when there is nothing to say', () => {
+        // A `fixed` box that measures nothing is an invisible lid over the top of every route: it would swallow the
+        // clicks meant for the page underneath it.
         render(
             <I18nProvider>
                 <StatusStack slots={{}}>
@@ -263,9 +263,32 @@ describe('StatusStack', () => {
             </I18nProvider>,
         )
 
+        expect(screen.queryByTestId('status-stack')).toBeNull()
+        expect(screen.getByTestId('page')).toBeInTheDocument()
+    })
+
+    it('floats over the page instead of reserving a band above it', () => {
+        // The column is always an overlay: a strip appearing never pushes the page down, and the page keeps its full
+        // height. Everything the audit fixed about *blocks* still holds — the column is the only thing that leaves the
+        // flow, and the routes take the inset themselves because no in-flow band is left to own it.
+        render(
+            <I18nProvider>
+                <StatusStack slots={{ syncing: <SyncingBanner isSyncing /> }}>
+                    <div data-testid="page">page</div>
+                </StatusStack>
+            </I18nProvider>,
+        )
+
         const stack = screen.getByTestId('status-stack')
-        expect(stackChildren()).toEqual([])
-        expect(stack.className).toContain('pt-[env(safe-area-inset-top)]')
+        const frame = stack.parentElement as HTMLElement
+        expect(stack.className).toMatch(/\bfixed\b/)
+        expect(stack.className).not.toMatch(/\bshrink-0\b/)
+        expect(frame.style.getPropertyValue('--route-safe-area-top')).toBe('env(safe-area-inset-top)')
+        for (const child of stackChildren()) {
+            expect(child.className).not.toMatch(/\bfixed\b/)
+            expect(child.className).not.toMatch(/\babsolute\b/)
+            expect(child.className).not.toMatch(/\bsticky\b/)
+        }
     })
 
     it('cannot show two cards of the same source at once', () => {
@@ -286,73 +309,6 @@ describe('StatusStack', () => {
         // …and the same holds for a source switched on twice by mistake: the slot map has one entry per source, so the
         // second card is not rendered beside the first, it replaces it.
         expect(stackChildren()).toHaveLength(EXPECTED_TESTIDS.length - 1)
-    })
-})
-
-describe('StatusStack in float mode', () => {
-    afterEach(() => {
-        cleanup()
-    })
-
-    it('floats over the page instead of reserving a band above it', () => {
-        // The other half of the placement choice: the reader who would rather have the page stay put accepts a strip
-        // over the first few lines. Everything the audit fixed about *blocks* still holds — the column is the only
-        // thing that leaves the flow.
-        render(
-            <I18nProvider>
-                <StatusStack mode="float" slots={{ syncing: <SyncingBanner isSyncing /> }}>
-                    <div data-testid="page">page</div>
-                </StatusStack>
-            </I18nProvider>,
-        )
-
-        const stack = screen.getByTestId('status-stack')
-        const frame = stack.parentElement as HTMLElement
-
-        // Out of flow, so nothing below it moves when a strip appears…
-        expect(stack.className).toMatch(/\bfixed\b/)
-        expect(stack.className).not.toMatch(/\bshrink-0\b/)
-        expect(frame.dataset.statusStackMode).toBe('float')
-        // …and with no in-flow band left, the routes take the inset themselves so the notch cannot eat a header.
-        expect(frame.style.getPropertyValue('--route-safe-area-top')).toBe('env(safe-area-inset-top)')
-
-        // The blocks themselves are still blocks: a floating column must not become a pile of floating layers.
-        for (const child of stackChildren()) {
-            expect(child.className).not.toMatch(/\bfixed\b/)
-            expect(child.className).not.toMatch(/\babsolute\b/)
-            expect(child.className).not.toMatch(/\bsticky\b/)
-        }
-    })
-
-    it('renders no column at all when there is nothing to say', () => {
-        // A `fixed` box that measures nothing is an invisible lid over the top of every route: it would swallow the
-        // clicks meant for the page underneath it. Inline keeps its empty band (the route headers reserve it); float
-        // has nothing to keep.
-        render(
-            <I18nProvider>
-                <StatusStack mode="float" slots={{}}>
-                    <div data-testid="page">page</div>
-                </StatusStack>
-            </I18nProvider>,
-        )
-
-        expect(screen.queryByTestId('status-stack')).toBeNull()
-        expect(screen.getByTestId('page')).toBeInTheDocument()
-    })
-
-    it('defaults to inline, so a caller that says nothing keeps the audited layout', () => {
-        render(
-            <I18nProvider>
-                <StatusStack slots={{ syncing: <SyncingBanner isSyncing /> }}>
-                    <div data-testid="page">page</div>
-                </StatusStack>
-            </I18nProvider>,
-        )
-
-        const stack = screen.getByTestId('status-stack')
-        expect(stack.className).toContain('shrink-0')
-        expect(stack.className).not.toMatch(/\bfixed\b/)
-        expect((stack.parentElement as HTMLElement).style.getPropertyValue('--route-safe-area-top')).toBe('0px')
     })
 })
 

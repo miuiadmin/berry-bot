@@ -26,6 +26,9 @@ object RunnerSkew {
      */
     const val CAPABILITY_DSH_HISTORICAL_FORK = "dsh-historical-fork-v1"
 
+    /** `MACHINE_CAPABILITIES.UpgradeRunner` (`shared/src/runnerCapabilities.ts`). */
+    const val CAPABILITY_UPGRADE_RUNNER = "upgrade-runner"
+
     /**
      * Capabilities required on every connected runner. Kept as a `val` list
      * (not a set) so missing-capability reporting stays deterministic.

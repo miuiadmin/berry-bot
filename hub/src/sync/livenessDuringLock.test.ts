@@ -35,7 +35,7 @@ type Told = { type: string; sessionId?: string; machineId?: string; data?: Recor
  * heartbeats and when another process takes the database.
  */
 function hub() {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-liveness-lock-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-liveness-lock-'))
     const path = join(dir, 'hub.db')
     const store = new Store(path)
     const other = new Database(path, { create: true, readwrite: true, strict: true })

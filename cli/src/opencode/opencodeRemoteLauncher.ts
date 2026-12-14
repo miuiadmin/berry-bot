@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 import { createAcpSessionTitleSync, registerAcpSessionTitleSync } from '@/agent/acpSessionTitle';
 import { logger } from '@/ui/logger';
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge';
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge';
 import type { AcpSdkBackend } from '@/agent/backends/acp';
 import type { AcpStderrError } from '@/agent/backends/acp/AcpStdioTransport';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
@@ -16,7 +16,7 @@ import type { OpencodeSession } from './session';
 import type { OpencodeMode, PermissionMode } from './types';
 import type { CollectedQueueItem, QueueReservation } from '@/utils/MessageQueue2';
 import { admitOpencodeV2Steer, cancelOpencodeV2Steer, opencodeV2InputId, readOpencodeV2Input, steerOpencodeV2Inbox, type OpencodeSteerCancelHandler, type OpencodeSteerCancelResult } from './utils/opencodeV2Steer';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { captureOpencodeRoundSnapshot, fetchOpencodeRoundSummary, type OpencodeRoundSnapshot } from './utils/opencodeRoundSummary';
 import {
     allocateFreePort,
@@ -58,7 +58,7 @@ import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/p
 import { resolveThoughtLevelEffort } from './thoughtLevelEffort';
 import { OpencodeConversationHistory } from './conversationHistory';
 import { OpenCodeRewind, OpenCodeRewindSupersededError, OpenCodeRuntimeBlockedError, OpenCodeRuntimeGate, readOpenCodeRewindIntent, sameOperation } from './rewind';
-import { OpenCodeRewindSchema } from '@hapi/protocol/schemas';
+import { OpenCodeRewindSchema } from '@berry/protocol/schemas';
 import { configuration } from '@/configuration';
 import { join } from 'node:path';
 import { getProcessStartMarker } from '@/utils/process';
@@ -434,7 +434,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         this.setSteeringActive(false);
 
         const titleSync = createAcpSessionTitleSync(session.client);
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(session.client, {
             onChangeTitle: () => titleSync.markManualTitle(),
             skillLookup: { workingDirectory: session.path, flavor: 'opencode' }
         });
@@ -458,7 +458,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // v1: pre-select a loopback port for the ACP subprocess's internal
         // HTTP API and pass it explicitly via --port/--hostname. opencode
         // does not announce the bound port anywhere (stdout/stderr/ACP
-        // responses) when launched with --port 0, so HAPI must choose it up
+        // responses) when launched with --port 0, so Berry Bot must choose it up
         // front to be able to reach that HTTP API later (e.g. for /compact —
         // see opencodeCompactBridge.ts).
         const hostname = '127.0.0.1';
@@ -742,7 +742,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         let lastRewindSnapshot: Awaited<ReturnType<typeof session.client.readRewindMetadata>> = null;
         if (historyDiverged) {
             // Drop stale locators and hide history affordances: the native
-            // session no longer corresponds to the persisted HAPI transcript.
+            // session no longer corresponds to the persisted Berry Bot transcript.
             // The CLI refuses forks too (defense in depth alongside the hub's
             // conversationHistoryDiverged gate).
             void this.conversationHistory.disableFork().catch(() => {});
@@ -766,7 +766,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         } else {
             if (isV2 && this.v2RestInfo && typeof session.client.reportOpenCodeRewind === 'function') {
                 this.rewind = new OpenCodeRewind({ directory: join(configuration.happyHomeDir, 'opencode-rewind'),
-                    hapiSessionId: session.client.sessionId, workerId: this.workerId, gate: this.runtimeGate,
+                    berrySessionId: session.client.sessionId, workerId: this.workerId, gate: this.runtimeGate,
                     nativeSessionId: acpSessionId, baseUrl: this.v2RestInfo.baseUrl,
                     headers: { authorization: 'Basic ' + Buffer.from(`opencode:${this.v2RestInfo.password}`).toString('base64') },
                     nativeProcess: this.nativeProcess,
@@ -1609,7 +1609,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     // Native automatic compaction can append both a user-role
                     // compaction marker and a synthetic continuation. Re-read the
                     // native count before each prompt instead of assuming that the
-                    // previous HAPI batch added exactly one user message. A failed
+                    // previous Berry Bot batch added exactly one user message. A failed
                     // read must omit this point, never reuse a stale position. A
                     // second snapshot below verifies the completed native history.
                     const nativeUserCount = await this.conversationHistory.getNativeUserMessageCount(waitSignal);
@@ -2119,7 +2119,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
     ): Promise<{ steered: boolean; error?: string }> {
         const rest = this.v2RestInfo!;
         const opts = { ...rest, sessionId, text: taken.item.message, inputId: opencodeV2InputId({
-            hapiSessionId: session.client.sessionId, sessionId, localId, text: taken.item.message
+            berrySessionId: session.client.sessionId, sessionId, localId, text: taken.item.message
         }) };
         let accepted = false;
         let admissionKnown = false;
@@ -2204,7 +2204,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                         return restored === 'restored' ? true : 'indeterminate';
                     }
                     // Teardown or a previously unknown delivery never becomes
-                    // an implicit retry. The durable HAPI row remains unknown.
+                    // an implicit retry. The durable Berry Bot row remains unknown.
                     unknown(); remove();
                     return 'indeterminate';
                 })().catch((error): OpencodeSteerCancelResult => {
@@ -2320,7 +2320,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
 
     // Queue resolution and transport counters cannot prove a native writer
     // is fenced. Unknown v2 admissions and detached ACP writers retain their
-    // own evidence even after an explicit HAPI row cancellation.
+    // own evidence even after an explicit Berry Bot row cancellation.
     private hasUnresolvedNativeInput(): boolean {
         return this.v2Steers.size > 0 || this.nativeInputWriters.size > 0
             || this.pendingSteerOperations.size > 0;

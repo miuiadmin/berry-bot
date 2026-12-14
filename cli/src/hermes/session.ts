@@ -2,10 +2,10 @@ import { ApiClient, ApiSessionClient } from '@/lib'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { AgentSessionBase } from '@/agent/sessionBase'
 import type { SessionModelReasoningEffort } from '@/api/types'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import type { HermesMode } from './types'
 
-/** Remote-only HAPI session wrapper for the Hermes ACP server. */
+/** Remote-only Berry Bot session wrapper for the Hermes ACP server. */
 export class HermesSession extends AgentSessionBase<HermesMode> {
     readonly startedBy: 'runner' | 'terminal'
 
@@ -38,7 +38,7 @@ export class HermesSession extends AgentSessionBase<HermesMode> {
             sessionIdLabel: 'Hermes ACP',
             // Hermes persists gateway sessions in its daemon state.db and
             // restores them through `session/resume`. Keep the native id
-            // separate from the HAPI row id.
+            // separate from the Berry Bot row id.
             applySessionIdToMetadata: (metadata, sessionId) => ({
                 ...metadata,
                 hermesSessionId: sessionId

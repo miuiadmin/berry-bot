@@ -232,7 +232,7 @@ describe('session row hover archive progress', () => {
     })
 
     it('keeps the spinner when the archived row moves out of the Active section', async () => {
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'true')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'true')
         try {
             let finishArchive: () => void = () => {}
             const archiveSession = vi.fn(() => new Promise<void>((resolve) => { finishArchive = resolve }))
@@ -264,7 +264,7 @@ describe('session row hover archive progress', () => {
             await waitFor(() => expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull())
             expect(toasts.map(toast => toast.title)).toEqual(['Session archived'])
         } finally {
-            localStorage.removeItem('hapi-pin-in-progress-sessions')
+            localStorage.removeItem('berry-pin-in-progress-sessions')
         }
     })
 })

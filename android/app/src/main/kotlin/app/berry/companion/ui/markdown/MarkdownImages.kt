@@ -52,7 +52,7 @@ import app.berry.companion.R
 import app.berry.companion.feature.chat.ChatMedia
 import app.berry.companion.ui.components.ZoomableImage
 import app.berry.companion.ui.components.ZoomableImageContent
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.markdown.HrefDecision
 import app.berry.protocol.markdown.HrefPolicy
@@ -112,7 +112,7 @@ internal fun resolveMarkdownImageSrc(destination: String): MarkdownImageSrc? {
 // ── Inline spec (placeholder key + load target) ──────────────────────────────
 
 /** Placeholder key prefix for markdown inline images inside one [androidx.compose.ui.text.Text]. */
-internal const val INLINE_IMAGE_ID_PREFIX = "hapi-md-img"
+internal const val INLINE_IMAGE_ID_PREFIX = "berry-md-img"
 
 /** Alternate text appended with the placeholder when the image has no alt. */
 internal const val INLINE_IMAGE_ALT_FALLBACK = "[image]"
@@ -602,13 +602,13 @@ private sealed interface WorkspaceImageState {
 /** The static rounded theme box a picture occupies before anything of it has arrived (no spinner/shimmer). */
 @Composable
 private fun WorkspaceImageBoxPlaceholder(modifier: Modifier) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val shape = RoundedCornerShape(MarkdownImageRadius)
     Box(
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(MarkdownImageRadius))
-            .background(MaterialTheme.hapi.codeBackground),
+            .background(MaterialTheme.berry.codeBackground),
     )
 }
 
@@ -620,7 +620,7 @@ private fun WorkspaceImageBoxPlaceholder(modifier: Modifier) {
 @Composable
 private fun WorkspaceImageLinkFallback(spec: MarkdownInlineImageSpec, modifier: Modifier) {
     val handler = LocalMarkdownLinkHandler.current
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val label = spec.alt.ifBlank { markdownImageFileName(url = spec.url, alt = spec.alt) }
     val decision = HrefPolicy.classify(spec.url)
     val clickable = decision is HrefDecision.Allowed || decision is HrefDecision.ConfirmFirst
@@ -657,7 +657,7 @@ private fun MarkdownImageBox(
     aspects: MarkdownImageAspects?,
     modifier: Modifier,
 ) {
-    val colors = MaterialTheme.hapi
+    val colors = MaterialTheme.berry
     val tokens = MaterialTheme.berryTokens
     val gallery = LocalMarkdownImageGallery.current
     val reducedMotion = rememberReducedMotion()

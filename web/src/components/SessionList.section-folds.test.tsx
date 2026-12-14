@@ -83,8 +83,8 @@ describe('SessionList section folds', () => {
         localStorage.clear()
         // Any pin bucket shows: the running row below is in progress. (`restored-v1` stops the one-time reset of a
         // mode that was set before this device first ran the restored default.)
-        localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
-        localStorage.setItem('hapi-pin-in-progress-restored-v1', '1')
+        localStorage.setItem('berry-pin-in-progress-sessions', 'all')
+        localStorage.setItem('berry-pin-in-progress-restored-v1', '1')
     })
 
     it('keeps the pinned section folded across a reload, per account', () => {
@@ -95,7 +95,7 @@ describe('SessionList section folds', () => {
         fireEvent.click(screen.getByTitle('Pinned sessions'))
         expect(screen.getByTitle('Pinned sessions')).toHaveAttribute('aria-expanded', 'false')
         // Saved the moment it was folded, under the account's own key.
-        expect(localStorage.getItem('hapi.closed-sections.v1:account-a')).toBe(JSON.stringify(['pinned']))
+        expect(localStorage.getItem('berry.closed-sections.v1:account-a')).toBe(JSON.stringify(['pinned']))
         first.unmount()
 
         const second = renderSessionList([pinned], scope('account-a'))
@@ -114,7 +114,7 @@ describe('SessionList section folds', () => {
 
         fireEvent.click(screen.getByTitle('In progress'))
         expect(screen.getByTitle('In progress')).toHaveAttribute('aria-expanded', 'false')
-        expect(localStorage.getItem('hapi.closed-sections.v1:account-a')).toBe(JSON.stringify(['running']))
+        expect(localStorage.getItem('berry.closed-sections.v1:account-a')).toBe(JSON.stringify(['running']))
         first.unmount()
 
         renderSessionList([running], scope('account-a'))
@@ -126,17 +126,17 @@ describe('SessionList section folds', () => {
         renderSessionList([pinned, running], scope('account-a'))
         fireEvent.click(screen.getByTitle('Pinned sessions'))
         expect(screen.getByTitle('In progress')).toHaveAttribute('aria-expanded', 'true')
-        expect(JSON.parse(localStorage.getItem('hapi.closed-sections.v1:account-a')!)).toEqual(['pinned'])
+        expect(JSON.parse(localStorage.getItem('berry.closed-sections.v1:account-a')!)).toEqual(['pinned'])
         fireEvent.click(screen.getByTitle('In progress'))
-        expect(JSON.parse(localStorage.getItem('hapi.closed-sections.v1:account-a')!).sort()).toEqual(['pinned', 'running'])
+        expect(JSON.parse(localStorage.getItem('berry.closed-sections.v1:account-a')!).sort()).toEqual(['pinned', 'running'])
         fireEvent.click(screen.getByTitle('Pinned sessions'))
-        expect(JSON.parse(localStorage.getItem('hapi.closed-sections.v1:account-a')!).sort()).toEqual(['running'])
+        expect(JSON.parse(localStorage.getItem('berry.closed-sections.v1:account-a')!).sort()).toEqual(['running'])
     })
 
     it('leaves the remembered fold alone when a search is holding the sections open', () => {
         renderSessionList([pinned], scope('account-a'))
         fireEvent.click(screen.getByTitle('Pinned sessions'))
-        expect(JSON.parse(localStorage.getItem('hapi.closed-sections.v1:account-a')!)).toEqual(['pinned'])
+        expect(JSON.parse(localStorage.getItem('berry.closed-sections.v1:account-a')!)).toEqual(['pinned'])
         cleanup()
         // A text filter forces every section open; a click there must not silently unfold the remembered choice.
         renderSessionList([pinned], scope('account-a'))
@@ -144,7 +144,7 @@ describe('SessionList section folds', () => {
         fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pinned' } })
         expect(screen.getByTitle('Pinned sessions')).toHaveAttribute('aria-expanded', 'true')
         fireEvent.click(screen.getByTitle('Pinned sessions'))
-        expect(JSON.parse(localStorage.getItem('hapi.closed-sections.v1:account-a')!)).toEqual(['pinned'])
+        expect(JSON.parse(localStorage.getItem('berry.closed-sections.v1:account-a')!)).toEqual(['pinned'])
     })
 
     it('does not remember a fold it never made: a scope-less client keeps working in memory', () => {
@@ -152,7 +152,7 @@ describe('SessionList section folds', () => {
         renderSessionList([pinned], api)
         fireEvent.click(screen.getByTitle('Pinned sessions'))
         expect(screen.getByTitle('Pinned sessions')).toHaveAttribute('aria-expanded', 'false')
-        expect(localStorage.getItem('hapi.closed-sections.v1:null')).toBeNull()
+        expect(localStorage.getItem('berry.closed-sections.v1:null')).toBeNull()
     })
 
     it('folds the Bots group like other sections and persists it across remounts', async () => {
@@ -184,7 +184,7 @@ describe('SessionList section folds', () => {
 
         fireEvent.click(header)
         expect(header).toHaveAttribute('aria-expanded', 'false')
-        expect(localStorage.getItem('hapi.closed-sections.v1:account-a')).toBe(JSON.stringify(['bots']))
+        expect(localStorage.getItem('berry.closed-sections.v1:account-a')).toBe(JSON.stringify(['bots']))
         first.unmount()
 
         renderSessionList([pinned], botApi)

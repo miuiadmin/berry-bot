@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@hapi/protocol'
+import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import type { SpawnResponse } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
+import { randomId } from '@/lib/randomId'
 
 type SpawnInput = {
     machineId: string
@@ -19,6 +20,7 @@ type SpawnInput = {
     collaborationMode?: CodexCollaborationMode
     copilotAgentMode?: CopilotAgentMode
     startingMode?: 'remote' | 'pty'
+    requestId?: string
 }
 
 export function useSpawnSession(api: ApiClient | null): {
@@ -33,6 +35,7 @@ export function useSpawnSession(api: ApiClient | null): {
             if (!api) {
                 throw new Error('API unavailable')
             }
+            const requestId = input.requestId ?? randomId()
             return await api.spawnSession(
                 input.machineId,
                 input.directory,
@@ -47,7 +50,8 @@ export function useSpawnSession(api: ApiClient | null): {
                 input.serviceTier,
                 input.collaborationMode,
                 input.copilotAgentMode,
-                input.startingMode
+                input.startingMode,
+                requestId
             )
         },
         onSuccess: () => {

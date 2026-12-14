@@ -13,7 +13,7 @@ import {
     resolveVoiceWsBaseUrl,
     shouldDropUplinkAudioFrame,
 } from './voiceTransport'
-import { resolveQwenRealtimeVoice } from '@hapi/protocol/voicePickerCatalog'
+import { resolveQwenRealtimeVoice } from '@berry/protocol/voicePickerCatalog'
 import {
     buildResolvedVoiceSystemPrompt,
     encodeVoiceSystemPromptForProxy,

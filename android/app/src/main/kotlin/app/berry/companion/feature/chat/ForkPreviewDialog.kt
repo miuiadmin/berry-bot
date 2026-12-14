@@ -39,7 +39,7 @@ import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryDialogError
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.ForkPreviewView
 
@@ -64,7 +64,7 @@ fun ForkPreviewDialog(
     dshHistorical: Boolean = false,
 ) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val rewind = view.kind == "rewind"
     val destructiveText = if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
     val destructiveBorder = if (tokens.isDark) Color(0xFFB91C1C) else BerryPalette.red400

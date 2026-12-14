@@ -286,7 +286,7 @@
     <string name="settings_auto_title_per_turn_desc">Off by default. When enabled, supported agents rewrite the session title at the end of every user turn instead of renaming sparingly, keeping titles current as the focus shifts. Titles you rename manually are locked and stay put; turning this setting on again clears all locks. Applies to new/resumed sessions.</string>
     <string name="settings_section_peer_tools">Peer session tools</string>
     <string name="settings_disable_peer_tools">Disable peer session tools</string>
-    <string name="settings_disable_peer_tools_desc">Off by default. When enabled, agents in new sessions no longer see the list_peers / inspect_peer / ping_peer tools and the prompt steer is removed, preventing cross-session context pollution. Terminal hapi ping-peer keeps working. The per-runner HAPI_DISABLE_PEER_TOOLS environment variable overrides this value.</string>
+    <string name="settings_disable_peer_tools_desc">Off by default. When enabled, agents in new sessions no longer see the list_peers / inspect_peer / ping_peer tools and the prompt steer is removed, preventing cross-session context pollution. Terminal berry-bot ping-peer keeps working. The per-runner BERRY_DISABLE_PEER_TOOLS environment variable overrides this value.</string>
     <string name="settings_hub_save_failed">Couldn\'t save: %1$s</string>
 
     <string name="settings_section_insights">Insights</string>
@@ -437,7 +437,7 @@
     <string name="settings_models_machines_synced">all machines synced</string>
     <string name="settings_models_machines_waiting">waiting on %1$s</string>
     <string name="settings_models_broken_migration_title">The model list is broken</string>
-    <string name="settings_models_broken_migration_body">The hub could not clear the keys an older version of hapi kept in the list, though it tried twice. Until it is repaired by hand, it is not read, not changed and not used; the hub\'s log says which step failed.</string>
+    <string name="settings_models_broken_migration_body">The hub could not clear the keys an older version of Berry Bot kept in the list, though it tried twice. Until it is repaired by hand, it is not read, not changed and not used; the hub\'s log says which step failed.</string>
     <!-- Web `settings.models.broken.unreadable-not-set-aside`: the list is the wrong shape and the
          hub could not even move it aside. A hub value without its own pair falls back to the
          generic `settings_models_broken_unreadable_*` below, as before. -->
@@ -509,7 +509,7 @@
     <string name="settings_models_agent_status_legacy">Keeps its own setup</string>
     <string name="settings_models_agent_status_unconfigured">Not set up on this machine</string>
     <string name="settings_models_agent_status_unsupported">Not available on this machine</string>
-    <string name="settings_models_agent_status_old_runner">hapi needs an update</string>
+    <string name="settings_models_agent_status_old_runner">Berry Bot needs an update</string>
     <string name="settings_models_agent_status_not_collected">Not read yet</string>
     <string name="settings_models_collect_all">Read all machines again</string>
     <string name="settings_models_collecting_all">Reading…</string>
@@ -856,7 +856,7 @@
     <string name="bots_create_advanced">Advanced</string>
     <string name="bots_create_home_dir">Home folder</string>
     <string name="bots_create_home_dir_hint">Default: %1$s. A leading ~ is resolved on the machine.</string>
-    <string name="bots_create_home_dir_pending">Type a name to see the default folder (~/.hapi/bots/&lt;name&gt;).</string>
+    <string name="bots_create_home_dir_pending">Type a name to see the default folder (~/.berry-bot/bots/&lt;name&gt;).</string>
     <string name="bots_create_home_dir_no_slug">This name has no letters or digits to name a folder; enter a home folder above.</string>
     <string name="bots_create_submit">Create bot</string>
     <string name="bots_create_creating">Creating…</string>
@@ -1271,6 +1271,8 @@
     <string name="send_blocked_outbox_full_kept">Too many messages of this tab are still unsent. Retry or remove some of them first; this one is still in the composer.</string>
     <string name="chat_outbox_history_load_failed">Messages could not be loaded</string>
     <!-- What a failed row kept for an edit of a stopped send says while the hub has not answered for the original (web `queuedMessages.editAwaitingCancel`). -->
+    <string name="send_receipt_unknown">Delivery unconfirmed</string>
+    <string name="send_receipt_check">Check receipt</string>
     <string name="send_awaiting_cancel">Not sent — waiting to hear whether the original was cancelled before it can be sent again</string>
     <string name="send_action_dismiss_failed">Remove this message</string>
     <!-- What is said of a send the user stopped while it was still on its wire, and of an edit of one (web `queuedMessages.cancel*`, `queuedMessages.edit*`). -->
@@ -1872,7 +1874,7 @@
     <string name="settings_dictation_provider">Transcription provider</string>
     <string name="settings_dictation_language">Language</string>
     <string name="settings_dictation_language_auto">Auto-detect</string>
-    <!-- Cursor reopen gate + migration banner (tiann/hapi#1084, #873; slice C) -->
+    <!-- Cursor reopen gate + migration banner (upstream #1084, #873; slice C) -->
     <string name="sessions_reopen_cursor_missing">Cursor chat data is no longer available on the recorded machine.</string>
     <string name="sessions_reopen_cursor_checking">Checking whether Cursor chat data is still available on the recorded machine.</string>
     <string name="sessions_reopen_cursor_unverified">Could not verify Cursor chat data (runner may be outdated). Reopen is still available — upgrade the CLI on that machine if reopen fails.</string>
@@ -2363,7 +2365,7 @@
     <!-- The hub's switches on the General page (batch 53; web `settings.general.githubPrAwareness*`, `.inputTranslation*`, `.peerTools*`, `.developerMode*`, `.sessionSummary.description`, `.sessionTitles.description`). -->
     <string name="settings_github_pr_awareness">GitHub PR awareness</string>
     <string name="settings_github_pr_awareness_desc">Show PR chips and let sessions attach to GitHub pull requests. Off by default.</string>
-    <string name="settings_github_pr_awareness_env_pinned">Pinned by HAPI_GITHUB_PR_AWARENESS</string>
+    <string name="settings_github_pr_awareness_env_pinned">Pinned by BERRY_GITHUB_PR_AWARENESS</string>
     <string name="settings_section_input_translation">Input translation</string>
     <string name="settings_translate_input_by_default">Translate my messages to English by default</string>
     <string name="settings_translate_input_by_default_desc">Applies to every session you have not set yourself. Switch a single session with the EN chip above the composer or the ⋮ menu.</string>
@@ -2374,13 +2376,13 @@
     <string name="settings_developer_mode_description">Opt-in diagnostics for performance analysis and troubleshooting. Nothing is collected while it stays off.</string>
     <string name="settings_telemetry">Share diagnostic telemetry</string>
     <string name="settings_telemetry_desc">Off by default. When enabled, this device and the hub record performance timings (API latency, P95/P99), errors and session navigation metadata, and upload them to your hub for analysis. Message content and titles are never collected; credentials are stripped before upload. Levels: 1 metadata / 2 detailed / 3 debug (auto-off after 24h).</string>
-    <string name="settings_telemetry_env_pinned">The level is pinned by the HAPI_TELEMETRY_LEVEL environment variable on the hub.</string>
+    <string name="settings_telemetry_env_pinned">The level is pinned by the BERRY_TELEMETRY_LEVEL environment variable on the hub.</string>
     <string name="settings_summaries_description">Choose whether supported agents emit status summaries and whether they appear in chat.</string>
     <string name="settings_titles_description">Control how agent sessions get their titles.</string>
 
     <!-- The agents block of the General page: the hub's spawn defaults (batch 54; web `settings.general.agents.*`, `settings.general.peerSpawn.*`). -->
     <string name="settings_section_agents">Agents</string>
-    <string name="settings_agents_description">Hub-wide defaults for New Session create and peer spawn (MCP spawn_peer / hapi spawn-peer).</string>
+    <string name="settings_agents_description">Hub-wide defaults for New Session create and peer spawn (MCP spawn_peer / berry-bot spawn-peer).</string>
     <string name="settings_spawn_agent">Default agent</string>
     <string name="settings_spawn_permission_mode">Default permission mode</string>
     <string name="settings_spawn_model">Default model</string>
@@ -2390,7 +2392,7 @@
     <string name="model_catalog_reason_unreachable">This machine can\'t connect</string>
     <string name="model_catalog_reason_unavailable">This machine can\'t use it</string>
     <string name="model_catalog_reason_machine_offline">That machine is offline</string>
-    <string name="model_catalog_reason_machine_old_runner">That machine\'s hapi needs an update</string>
+    <string name="model_catalog_reason_machine_old_runner">That machine\'s Berry Bot needs an update</string>
     <string name="model_catalog_reason_started_before_catalog">This session was started before the model list existed. Reopen it once to switch to a model of another gateway.</string>
     <string name="model_catalog_reason_started_locally">This session was resumed from a terminal. Reopen it once to switch to a model of another gateway.</string>
     <string name="model_catalog_reason_model_missing">The gateway did not list this model last time</string>
@@ -2433,4 +2435,7 @@
     <string name="sessions_archive_all_failed">%1$d of %2$d sessions not archived.</string>
     <string name="sessions_delete_waiting_for_archive">Waiting for archive to finish…</string>
     <string name="sessions_delete_waiting_for_archive_description">Archiving is still in progress. Wait for it to finish, then confirm deletion.</string>
+    <string name="machines_upgrade_runner">Upgrade runner</string>
+    <string name="machines_upgrading_runner">Upgrading…</string>
+    <string name="machines_upgrade_runner_failed">Failed to upgrade runner</string>
 </resources>

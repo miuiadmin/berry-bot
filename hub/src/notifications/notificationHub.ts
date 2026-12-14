@@ -1,5 +1,5 @@
 import type { Session, SyncEngine, SyncEvent } from '../sync/syncEngine'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type {
     ModelErrorNotification,
     NotificationChannel,

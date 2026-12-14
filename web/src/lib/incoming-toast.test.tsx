@@ -8,7 +8,7 @@ const STUCK = '"check the deploy" is waiting in Release: the session could not b
 const WITHOUT_PREVIEW = 'A scheduled message is waiting in Release: the session could not be resumed. The hub keeps retrying.'
 
 function translator(locale: string) {
-    localStorage.setItem('hapi-lang', locale)
+    localStorage.setItem('berry-lang', locale)
     return renderHook(() => useTranslation(), { wrapper: I18nProvider }).result.current.t
 }
 

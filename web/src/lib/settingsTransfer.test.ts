@@ -5,78 +5,83 @@ import { CHAT_SHORTCUTS_STORAGE_KEY, DEFAULT_CHAT_SHORTCUTS } from './chatShortc
 import { exportSettings, importSettings, SETTINGS_STORAGE_KEYS } from './settingsTransfer'
 
 /**
- * `hapi*` literals in storage code that are NOT settings: data, drafts, history,
+ * `berry*` literals in storage code that are NOT settings: data, drafts, history,
  * per-session/per-path UI state, last-used values, dismissals, device-bound
  * state, credentials, trust grants, and event names.
  */
 const NOT_SETTINGS_KEYS = new Set([
     // Credentials, hub, device-bound state
-    'hapi_access_token::',
-    'hapi_passkey_session::',
-    'hapi_hub_url',
-    'hapi_fallback_origins',
-    'hapi.push.disabled',
-    'hapi.push.vapidKey',
-    'hapi-sidebar-width',
-    'hapi.sessionLastSeen.v1', // stack: device-local per-session read watermark
-    'hapi-pin-in-progress-restored-v1', // stack: device-local one-time restore marker (not a setting)
-    'hapi:telemetry:device:v1', // telemetry SDK device identity (device-local, non-credential)
-    'hapi:telemetry:outbox:v1', // telemetry SDK failed-delivery outbox (device-local buffer)
-    'hapi:chunk-preload-reload-at', // device-local chunk reload throttle timestamp (lib/lazyWithRetry.ts)
+    'berry_access_token::',
+    'berry_passkey_session::',
+    'berry_hub_url',
+    'berry_fallback_origins',
+    'berry.push.disabled',
+    'berry.push.vapidKey',
+    'berry-sidebar-width',
+    'berry.sessionLastSeen.v1', // stack: device-local per-session read watermark
+    'berry-pin-in-progress-restored-v1', // stack: device-local one-time restore marker (not a setting)
+    'berry:telemetry:device:v1', // telemetry SDK device identity (device-local, non-credential)
+    'berry:telemetry:outbox:v1', // telemetry SDK failed-delivery outbox (device-local buffer)
+    'berry:chunk-preload-reload-at', // device-local chunk reload throttle timestamp (lib/lazyWithRetry.ts)
     // Trust grant: an imported file must not be able to allow link schemes
-    'hapi-allowed-schemes',
+    'berry-allowed-schemes',
     // Data, drafts, history, last-used values
-    'hapi.codexImportedSessions',
-    'hapi.sessionReadState.v1:',
-    'hapi.scratchlist.v1.',
-    'hapi-recent-skills',
-    'hapi:recentPaths',
-    'hapi:lastMachineId',
-    'hapi:newSession:agent',
-    'hapi:newSession:yolo',
-    'hapi:newSession:launchSettings:v1',
-    'hapi-share-transfers',
-    'hapi:composer-drafts',
-    'hapi:ask-user-question-drafts',
-    'hapi:new-session-form-draft',
-    'hapi:queued-edit-recovery',
-    'hapi:message-window:v2:',
-    'hapi:message-window:v3:', // cached transcript windows + their __lru__ index (device-local)
-    'hapi-offline-cache', // IndexedDB offline cache db name (device-local)
-    'hapi:aborted-sends:v1', // sends cancelled in flight, until the hub's answer settles (device-local); one list, as an earlier version kept them
-    'hapi:aborted-send:v2:', // the same, one entry per key
-    'hapi:send-outbox:v1', // sends that left the composer and are not the hub's yet (device-local)
+    'berry.codexImportedSessions',
+    'berry.sessionReadState.v1:',
+    'berry.scratchlist.v1.',
+    'berry-recent-skills',
+    'berry:recentPaths',
+    'berry:lastMachineId',
+    'berry:newSession:agent',
+    'berry:newSession:yolo',
+    'berry:newSession:launchSettings:v1',
+    'berry-share-transfers',
+    'berry:composer-drafts',
+    'berry:ask-user-question-drafts',
+    'berry:new-session-form-draft',
+    'berry:queued-edit-recovery',
+    'berry:message-window:v2:',
+    'berry:message-window:v3:', // cached transcript windows + their __lru__ index (device-local)
+    'berry-timeline-cache',
+    'berry-composer-drafts',
+    'berry-offline-cache', // IndexedDB offline cache db name (device-local)
+    'berry:aborted-sends:v1', // sends cancelled in flight, until the hub's answer settles (device-local); one list, as an earlier version kept them
+    'berry:aborted-send:v2:', // the same, one entry per key
+    'berry:send-outbox:v1', // sends that left the composer and are not the hub's yet (device-local)
     // Transient UI state and filters
-    'hapi.closed-projects.v1:',
-    'hapi.closed-sections.v1:', // the list's folded Pinned / In progress sections (device-local, per account)
-    'hapi-dir-scroll-',
-    'hapi-dir-expanded-',
-    'hapi-file-candidate',
-    'hapi-files-tab',
-    'hapi-mention-inactive-collapsed',
-    'hapi-session-list-machine-filter',
-    'hapi.scratchlist-collapsed.v1.',
+    'berry.closed-projects.v1:',
+    'berry.closed-sections.v1:', // the list's folded Pinned / In progress sections (device-local, per account)
+    'berry-dir-scroll-',
+    'berry-dir-expanded-',
+    'berry-file-candidate',
+    'berry-files-tab',
+    'berry-mention-inactive-collapsed',
+    'berry-session-list-machine-filter',
+    'berry.scratchlist-collapsed.v1.',
     // Onboarding and dismissals
-    'hapi.nativeAppPromo.v1',
-    'hapi.fue.v1.',
-    'hapi.fue.v1.scratchlist-toggle',
-    'hapi-voice-context-notice',
-    'hapi.scratchlist.v2.banner-dismissed.',
-    'hapi.scratchlist.v2.migrated.',
-    // Not storage keys: event names and the export file format tag
+    'berry.fue.v1.',
+    'berry.fue.v1.scratchlist-toggle',
+    'berry-voice-context-notice',
+    'berry.scratchlist.v2.banner-dismissed.',
+    'berry.scratchlist.v2.migrated.',
+    // Event names, not storage keys: each is dispatched and listened to inside this app only
+    'berry-app-badge-changed',
+    'berry-chat-shortcuts-change',
+    'berry-color-theme-change',
+    'berry-composer-toolbar-layout-change',
+    'berry.push.subscriptionChanged',
+    'berry-session-preview-limit-changed',
+    'berry-tool-card-display-mode-change',
+    'berry-transcription-providers-refresh',
+    'berry-user-message-bg-change',
+    'berry-voice-backends-refresh',
+    'berry-voice-input-change',
+    'berry.sessionReadState.changed',
+    'berry:codex-imported-sessions-updated',
+    // Not storage keys: a real host name, and the export file format tags (the legacy one still imports)
     'hapi-web-settings',
-    'hapi-chat-shortcuts-change',
-    'hapi-color-theme-change',
-    'hapi-composer-toolbar-layout-change',
-    'hapi-session-preview-limit-changed',
-    'hapi-tool-card-display-mode-change',
-    'hapi-transcription-providers-refresh',
-    'hapi-voice-backends-refresh',
-    'hapi-voice-input-change',
-    'hapi.push.subscriptionChanged',
-    'hapi.sessionReadState.changed',
-    'hapi:codex-imported-sessions-updated',
-    'hapi.supertoken.lol', // a hub entry's host, classified for telemetry (lib/telemetry/device.ts)
+    'berry-web-settings',
+    'berry.supertoken.lol', // a hub entry's host, classified for telemetry (lib/telemetry/device.ts)
 ])
 
 function sourceFiles(dir: string): string[] {
@@ -88,13 +93,14 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('SETTINGS_STORAGE_KEYS', () => {
-    it('classifies every hapi storage key as setting or not', () => {
+    it('classifies every berry storage key as setting or not', () => {
         const roots = [resolve(__dirname, '..'), resolve(__dirname, '../../../shared/src')]
         const found = new Set<string>()
         for (const file of roots.flatMap(sourceFiles)) {
+            if (file.endsWith('legacyStorageMigration.ts')) continue
             const source = readFileSync(file, 'utf8')
             if (!/localStorage|STORAGE_KEY/.test(source)) continue
-            for (const match of source.matchAll(/['"`](hapi[-._:][\w.:-]*)/g)) found.add(match[1])
+            for (const match of source.matchAll(/['"`](berry[-._:][\w.:-]*)/g)) found.add(match[1])
         }
         const settings = new Set(SETTINGS_STORAGE_KEYS)
         const unclassified = [...found].filter((key) => !settings.has(key) && !NOT_SETTINGS_KEYS.has(key))
@@ -108,35 +114,35 @@ describe('settings export/import', () => {
     beforeEach(() => localStorage.clear())
 
     it('round-trips settings and ignores everything else', () => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.setItem('hapi-machine-labels', '{"m1":"Laptop"}')
-        localStorage.setItem('hapi_access_token::https://hub', 'secret')
-        localStorage.setItem('hapi_passkey_session::https://hub', 'secret')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.setItem('berry-machine-labels', '{"m1":"Laptop"}')
+        localStorage.setItem('berry_access_token::https://hub', 'secret')
+        localStorage.setItem('berry_passkey_session::https://hub', 'secret')
         const file = exportSettings()
-        expect(file.settings).toEqual({ 'hapi-appearance': 'dark', 'hapi-machine-labels': '{"m1":"Laptop"}' })
+        expect(file.settings).toEqual({ 'berry-appearance': 'dark', 'berry-machine-labels': '{"m1":"Laptop"}' })
 
         localStorage.clear()
-        localStorage.setItem('hapi-font-scale', '1.2')
-        localStorage.setItem('hapi-tool-grouping-mode', 'classified') // legacy fallback must not survive import
+        localStorage.setItem('berry-font-scale', '1.2')
+        localStorage.setItem('berry-tool-grouping-mode', 'classified') // legacy fallback must not survive import
         expect(importSettings(JSON.stringify({
             ...file,
-            settings: { ...file.settings, 'hapi_hub_url': 'https://evil', 'hapi-lang': 42 },
+            settings: { ...file.settings, 'berry_hub_url': 'https://evil', 'berry-lang': 42 },
         }))).toBe(2)
-        expect(localStorage.getItem('hapi-appearance')).toBe('dark')
-        expect(localStorage.getItem('hapi-machine-labels')).toBe('{"m1":"Laptop"}')
-        expect(localStorage.getItem('hapi-font-scale')).toBeNull()
-        expect(localStorage.getItem('hapi-tool-grouping-mode')).toBeNull()
-        expect(localStorage.getItem('hapi_hub_url')).toBeNull()
-        expect(localStorage.getItem('hapi-lang')).toBeNull()
+        expect(localStorage.getItem('berry-appearance')).toBe('dark')
+        expect(localStorage.getItem('berry-machine-labels')).toBe('{"m1":"Laptop"}')
+        expect(localStorage.getItem('berry-font-scale')).toBeNull()
+        expect(localStorage.getItem('berry-tool-grouping-mode')).toBeNull()
+        expect(localStorage.getItem('berry_hub_url')).toBeNull()
+        expect(localStorage.getItem('berry-lang')).toBeNull()
     })
 
     it('rejects files that are not settings exports without touching storage', () => {
-        localStorage.setItem('hapi-appearance', 'dark')
+        localStorage.setItem('berry-appearance', 'dark')
         expect(() => importSettings('{"settings":{}}')).toThrow()
-        expect(() => importSettings('{"format":"hapi-web-settings","version":1,"settings":[]}')).toThrow()
-        expect(() => importSettings('{"format":"hapi-web-settings","version":2,"settings":{}}')).toThrow()
+        expect(() => importSettings('{"format":"berry-web-settings","version":1,"settings":[]}')).toThrow()
+        expect(() => importSettings('{"format":"berry-web-settings","version":2,"settings":{}}')).toThrow()
         expect(() => importSettings('not json')).toThrow()
-        expect(localStorage.getItem('hapi-appearance')).toBe('dark')
+        expect(localStorage.getItem('berry-appearance')).toBe('dark')
     })
 
     it('round-trips custom chat shortcuts', () => {

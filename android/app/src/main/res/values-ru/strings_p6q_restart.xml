@@ -34,7 +34,7 @@
     <string name="restart_all_failed_invalid_permission_mode">У этого flavor сессии нет такого режима разрешений</string>
 
     <string name="restart_error_namespace_forbidden">Перезапуск всех сессий доступен только владельцу hub.</string>
-    <string name="restart_error_restart_disabled">Перезапуск сессий на этом hub выключен (HAPI_SESSION_RESTART=off).</string>
+    <string name="restart_error_restart_disabled">Перезапуск сессий на этом hub выключен (BERRY_SESSION_RESTART=off).</string>
     <string name="restart_error_run_in_progress">Здесь уже идёт прогон перезапуска; откройте его через минуту.</string>
     <string name="restart_error_run_not_found">Этого прогона больше нет: hub его не хранит или был перезапущен.</string>
     <string name="restart_error_run_not_running">Прогон уже завершился, останавливать нечего.</string>

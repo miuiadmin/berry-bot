@@ -41,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 class NewSessionModelSelectEnabledTest {
     @get:Rule val compose = createComposeRule()
 
-    private val remembered = """["hapi-cccccccc","made-up-gone"]"""
+    private val remembered = """["berry-cccccccc","made-up-gone"]"""
 
     private fun show(agent: String, model: String, options: List<OptionItem>, modelsError: String?): MutableList<String> {
         val picked = mutableListOf<String>()

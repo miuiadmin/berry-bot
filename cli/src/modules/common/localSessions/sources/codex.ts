@@ -1,6 +1,6 @@
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
-import { codexToTranscript, codexToTranscriptSummary } from '@hapi/protocol/localTranscript'
-import type { CodexLocalSessionSummary, CodexLocalSessionWithMessages } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
+import { codexToTranscript, codexToTranscriptSummary } from '@berry/protocol/localTranscript'
+import type { CodexLocalSessionSummary, CodexLocalSessionWithMessages } from '@berry/protocol/localTranscript'
 import { listLocalCodexSessionSummaries, listLocalCodexSessionsWithMessagesByIds } from '../../codexSessions'
 import type { CliLocalSessionSource, LocalSessionSourceListItem } from '../types'
 

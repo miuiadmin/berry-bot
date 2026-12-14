@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MODEL_CALL_REASON_CODES } from '@hapi/protocol/modelCatalog'
+import { MODEL_CALL_REASON_CODES } from '@berry/protocol/modelCatalog'
 import { MODEL_UNAVAILABLE_WORDS } from '@/lib/modelCatalogLabels'
 import { en, ja, ru, zhCN } from '@/lib/locales'
 import { formatTaskInterval, formatTaskIntervalCount, intervalToMs } from '@/lib/sessionTasks'

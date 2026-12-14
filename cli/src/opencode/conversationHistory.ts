@@ -4,8 +4,8 @@ import {
     markUnsupported,
     toConversationHistoryCapabilities,
     type ConversationHistoryCapabilityStates
-} from '@hapi/protocol/conversationHistory';
-import type { ForkConversationRpcResult } from '@hapi/protocol/apiTypes';
+} from '@berry/protocol/conversationHistory';
+import type { ForkConversationRpcResult } from '@berry/protocol/apiTypes';
 import type { FetchLike } from './utils/opencodeCompactBridge';
 
 type BunFetchInit = RequestInit & { timeout?: false };
@@ -77,7 +77,7 @@ export class OpencodeConversationHistory {
         await this.publishCapabilities?.()
     }
 
-    /** Permanently hides fork affordances (e.g. after native/HAPI divergence). */
+    /** Permanently hides fork affordances (e.g. after native/Berry Bot divergence). */
     async disableFork(): Promise<void> {
         this.disabled = true;
         this.rewindReady = false;
@@ -159,7 +159,7 @@ export class OpencodeConversationHistory {
 
     private async markDiverged(): Promise<never> {
         await this.invalidateHistory();
-        throw new Error('OpenCode history diverged from the HAPI transcript');
+        throw new Error('OpenCode history diverged from the Berry Bot transcript');
     }
 
     async reconcileHistory(signal?: AbortSignal, options: { allowUnobservedAppend?: boolean } = {}): Promise<number> {

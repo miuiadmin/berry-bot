@@ -490,7 +490,7 @@ describe('OpenAI realtime dictation', () => {
     // Fully mocked WebRTC transport: no request leaves the test environment
     // and nothing asserts real OpenAI upstream behavior.
     it('flushes an OpenAI realtime take through the adapter on stopAndSend', async () => {
-        localStorage.removeItem('hapi-voice-lang')
+        localStorage.removeItem('berry-voice-lang')
         const stopTrack = vi.fn()
         Object.defineProperty(navigator, 'mediaDevices', {
             configurable: true,

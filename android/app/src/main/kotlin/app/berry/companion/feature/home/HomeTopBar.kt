@@ -86,7 +86,7 @@ import app.berry.companion.ui.components.BerryMenuSeparator
 import app.berry.companion.ui.components.shape
 import app.berry.companion.ui.components.spec
 import app.berry.companion.ui.components.webIcon
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -255,7 +255,7 @@ internal fun HomeTopBar(
                                 onOpenFilters()
                             },
                             size = 36.dp,
-                            tint = if (hasActiveFilters) link else MaterialTheme.hapi.hint,
+                            tint = if (hasActiveFilters) link else MaterialTheme.berry.hint,
                             dot = hasActiveFilters,
                             fue = menuFueUnseen && !hasActiveFilters,
                             fuePulsing = menuFue == FueStatus.UNSEEN,
@@ -387,7 +387,7 @@ internal fun HomeTopBar(
                         Text(
                             "(${machine.second})",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                 }
@@ -409,7 +409,7 @@ private fun HeaderGlyph(
     size: Dp,
     glyph: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.hapi.hint,
+    tint: Color = MaterialTheme.berry.hint,
     dot: Boolean = false,
     /** The first-sighting badge (web `FueDot`); it yields the corner to [dot]. */
     fue: Boolean = false,
@@ -434,7 +434,7 @@ private fun HeaderGlyph(
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
                     // After the padding: the tagged box is the dot itself, 6px.
-                    .testTag("hapi-header-dot")
+                    .testTag("berry-header-dot")
                     .size(6.dp)
                     .background(MaterialTheme.berryTokens.link, CircleShape),
             )
@@ -636,7 +636,7 @@ private fun SearchScopeLeadingButton(
                 Icon(
                     if (contentMode) BerryIcons.ScopeContent else BerryIcons.ScopeMetadata,
                     contentDescription = null,
-                    tint = if (contentMode) tokens.link else MaterialTheme.hapi.hint,
+                    tint = if (contentMode) tokens.link else MaterialTheme.berry.hint,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -695,13 +695,13 @@ private fun SearchMatchModeButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (excluding) tokens.link else MaterialTheme.hapi.hint,
+                color = if (excluding) tokens.link else MaterialTheme.berry.hint,
                 maxLines = 1,
             )
             Icon(
                 BerryIcons.ChevronDown,
                 contentDescription = null,
-                tint = if (excluding) tokens.link else MaterialTheme.hapi.hint,
+                tint = if (excluding) tokens.link else MaterialTheme.berry.hint,
                 modifier = Modifier.size(14.dp).rotate(if (open) 180f else 0f),
             )
         }

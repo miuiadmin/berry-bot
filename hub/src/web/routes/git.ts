@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { isWildcardSearch, matchesSearchQuery, toSearchGlob } from '@hapi/protocol'
+import { isWildcardSearch, matchesSearchQuery, toSearchGlob } from '@berry/protocol'
 import { z } from 'zod'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
 import type { SyncEngine } from '../../sync/syncEngine'

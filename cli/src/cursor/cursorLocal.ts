@@ -4,7 +4,7 @@ import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 
 /**
- * Filter out 'resume' subcommand which is managed internally by hapi.
+ * Filter out 'resume' subcommand which is managed internally by berry-bot.
  * Cursor CLI format: `agent resume` or `agent resume <chatId>`
  */
 export function filterResumeSubcommand(args: string[]): string[] {
@@ -13,11 +13,11 @@ export function filterResumeSubcommand(args: string[]): string[] {
     }
 
     if (args.length > 1 && !args[1].startsWith('-')) {
-        logger.debug(`[CursorLocal] Filtered 'resume ${args[1]}' - session managed by hapi`);
+        logger.debug(`[CursorLocal] Filtered 'resume ${args[1]}' - session managed by berry-bot`);
         return args.slice(2);
     }
 
-    logger.debug(`[CursorLocal] Filtered 'resume' - session managed by hapi`);
+    logger.debug(`[CursorLocal] Filtered 'resume' - session managed by berry-bot`);
     return args.slice(1);
 }
 
@@ -90,7 +90,7 @@ export async function cursorLocal(opts: {
         args,
         cwd: opts.path,
         // Pin the session's peer-tools preference so a Cursor agent shelling
-        // `hapi ping-peer` resolves it in the fresh child process (#2056).
+        // `berry-bot ping-peer` resolves it in the fresh child process (#2056).
         env: withPeerToolsPreference(opts.peerToolsDisabled ?? isPeerToolsDisabled()),
         signal: opts.abort,
         logLabel: 'CursorLocal',

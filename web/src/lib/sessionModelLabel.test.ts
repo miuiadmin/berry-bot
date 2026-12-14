@@ -24,7 +24,7 @@ describe('getSessionModelLabel', () => {
     // Claude session sits on a catalog value (`src_…:model`) until its process
     // claims it. The header and the share page show the model, not the encoding.
     it('shows the model of a dsh value, whichever route it is mounted under', () => {
-        expect(getSessionModelLabel({ model: '["hapi-0a1b2c3d","made-up-model"]' })?.value).toBe('made-up-model')
+        expect(getSessionModelLabel({ model: '["berry-0a1b2c3d","made-up-model"]' })?.value).toBe('made-up-model')
         expect(getSessionModelLabel({ model: '["deepseek-official","made-up-model"]' })?.value).toBe('made-up-model')
     })
 

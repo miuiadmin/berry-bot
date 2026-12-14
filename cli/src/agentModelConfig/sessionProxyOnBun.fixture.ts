@@ -13,7 +13,7 @@ import { SessionModelProxy } from './sessionProxy'
  * is told of anything.
  *
  *  1. A client gives up on its answer. Is the proxy's request stopped by
- *     itself? Bun 1.3.14 on macOS (where hapi's runners run) does not tell a
+ *     itself? Bun 1.3.14 on macOS (where berry-bot's runners run) does not tell a
  *     `node:http` server that its client gave up once the request's body has
  *     been read; other builds of Bun do. Either way, `abortInFlight()` — what
  *     the wrapper calls when the hub says the turn is aborted — must then

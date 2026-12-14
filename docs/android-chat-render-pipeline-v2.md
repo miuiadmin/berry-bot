@@ -18,7 +18,7 @@
 
 ## 2. 源码复核：事实与假设分开
 
-下文 Android 文件路径省略 `android/app/src/main/kotlin/app/hapi/companion/` 前缀，行号对应基线。
+下文 Android 文件路径省略 `android/app/src/main/kotlin/app/berry/companion/` 前缀，行号对应基线。
 
 | 现象 | 已确认的代码行为 | 尚未测量或证实 |
 |---|---|---|
@@ -26,19 +26,19 @@
 | 骨架看不见 | `feature/chat/ChatScreen.kt:1582–1600` 受 `isInitialLoading` 和 waiting 分支控制；`ChatViewModel.kt:10337–10393` 把「可见块空」与同步状态合并成首载状态。`ChatTranscript.kt:913–935` 首次定位时允许整列已经 measure、却跳过 `drawContent()` | 该绘制闸门在用户设备上实际关了几帧。预取并非每次命中；有正文时不画骨架本来就是正确行为 |
 | 首次富文本变化 | `ui/markdown/Markdown.kt:225–250, 314–325` 缓存未就绪时已有 `Text(text)`，不是「完全不画」；`preserveSoftBreaks=true` 的用户正文路径反而在组合期同步准备文档 | 解析、文本布局或图片等是否造成该版本的长帧；纯文本回退之后换成富文有几何变化，不能宣称等高 |
 | 三行气泡空白 | `feature/chat/blocks/UserTextBlockView.kt:214–240, 336–341, 403–444, 474–497` 有正文提取、样式、不同布局分支。`SendBubble` 用 `minWidth = text.width` 量状态行；仅凭源码不能断言宽差为负。`948–972` 的彩色 stops 均为不透明，也没有透明调色证据 | 真正缺字发生在哪个阶段：正文选择、文本排版/字体、绘制/裁剪、配色、还是本地消息交接 |
-| 布局有高度、字形偏了 | `Markdown.kt:1199–1224` 调用项目的 `ui/components/HapiText.kt`，不是直接调用 Material `Text`。`HapiText.kt:376–400, 479–506` 根据 `TextLayoutResult` 改报告高度并偏移 `BasicText` 子节点，有 clip 或测量代际不一致时值得单独验证 | `LineBoxesModifier` 是否真的导致现场空白。常态已送与等待分支也不能直接归咎于 `SendBubble`：`ChatTranscript.kt:1033–1038, 1135–1155` 未传 `sendLine` |
+| 布局有高度、字形偏了 | `Markdown.kt:1199–1224` 调用项目的 `ui/components/BerryText.kt`，不是直接调用 Material `Text`。`BerryText.kt:376–400, 479–506` 根据 `TextLayoutResult` 改报告高度并偏移 `BasicText` 子节点，有 clip 或测量代际不一致时值得单独验证 | `LineBoxesModifier` 是否真的导致现场空白。常态已送与等待分支也不能直接归咎于 `SendBubble`：`ChatTranscript.kt:1033–1038, 1135–1155` 未传 `sendLine` |
 | 顶部提示闪 | `ChatScreen.kt:1582–1585, 1672–1674, 2933–2960` 分别在历史等待与带正文尾同步时即时画 pill，没有显示时序控制。手动加载旧消息另有控件 | 用户所见对应哪个 tag；用埋点区分 `chat-syncing-tail-pill` 和 `chat-outbox-history-loading` |
 
-iOS 只借鉴可证实的做法：`ios/Packages/HapiKit/Sources/HapiUI/Chat/AnchoredTranscriptList.swift:451–505` 按稳定 ID 局部更新，提交时捕获阅读锚点，宽度和字体等度量变化才失效测量。Android 应复用这些语义，而非照搬 UIKit 数据结构或换列表框架。
+iOS 只借鉴可证实的做法：`ios/Packages/BerryKit/Sources/BerryUI/Chat/AnchoredTranscriptList.swift:451–505` 按稳定 ID 局部更新，提交时捕获阅读锚点，宽度和字体等度量变化才失效测量。Android 应复用这些语义，而非照搬 UIKit 数据结构或换列表框架。
 
 ## 3. 空白发件：P0 专项，先找到断在哪一段
 
-把「气泡高度正确」视为诊断线索，而不是偏移已证实。用同一条三行**合成**正文复现，测试逐个切换 `Plain BasicText → 带 HapiText 的纯文本 → PromptMarkdown`，再与等待、回执、失败三种状态交叉；单变量开关仅用于诊断，不成为永久设置。
+把「气泡高度正确」视为诊断线索，而不是偏移已证实。用同一条三行**合成**正文复现，测试逐个切换 `Plain BasicText → 带 BerryText 的纯文本 → PromptMarkdown`，再与等待、回执、失败三种状态交叉；单变量开关仅用于诊断，不成为永久设置。
 
 | 观察 | 优先查什么 |
 |---|---|
 | 入队有非空正文，`UserTextPresentation` 为空 | 乐观发件/服务端 echo、翻译原文/发送文本选择、`extractLeadingDirectives`、预览截断、附件/系统行分流；单独识别纯命令或纯附件的合法状态 |
-| 正文存在，但 `onTextLayout` 无结果、输入不匹配或排版为零 | 行 identity、组合重用、正文选择、`HapiText` 的 layout-result holder 是否匹配本次文本/约束。A/B 绕开自定义 line-box；保留真实字体回退和尺寸 |
+| 正文存在，但 `onTextLayout` 无结果、输入不匹配或排版为零 | 行 identity、组合重用、正文选择、`BerryText` 的 layout-result holder 是否匹配本次文本/约束。A/B 绕开自定义 line-box；保留真实字体回退和尺寸 |
 | 文字有行数和几何，但子位置、父裁剪或颜色异常 | 记录正文和气泡同坐标系的边界、line-box `placement.top`、可见裁剪、有效前景/背景对比度。正常、失败、RTL 和字体增大分别测；不要把 `alpha == 1` 当像素证据 |
 | 语义与范围正常、屏幕仍缺字 | 截图检查每一行的墨迹；区分背景与正文，临时只去掉单层 clip、颜色装饰或自定义文字修正；如果多行/全窗都没画，核对首屏闸门与实际 viewport |
 | 只在 hub 回执切换那一帧消失 | 对齐同一个 `localId` 的等待、服务端接收、实际调用、失败观察；检查 `ThreadWaitingHandoff` / `messagesVersion`。不要用延长动画掩盖更早的正文丢失 |
@@ -87,7 +87,7 @@ Header / Composer / Session Status ─ 各订阅自己所需的状态，不触�
 
 - 定义显式首屏状态：`Opening → AwaitingAnchor → Showing`，以及 `EmptyConfirmed`、`ColdError`。loading、已确认无消息、网络失败不可互用。已有真实内容则 `Showing`，再同步不回退；详情返回慢不阻塞正常消息。进行正确内容已到但定位未完成时，刷新前保留上一份**已可信且仍属于当前窗口**的画面；冷首屏则保留静态壳。替换当前 `drawWithContent` 隐式黑洞，不直接把闸门删掉导致先闪历史顶部。定位经有限次数和时间校验；到期正常入口回到已验证的初始尾窗，搜索入口保留定位提示/重试，不把不正确的窗口当成目标。
 - 阅读模式只让一个 coordinator 拥有：`FollowTail / ReadHistory / LocateTarget`。更新前取稳定行 ID 和像素偏移；头部插页、窗口裁切、媒体加载、翻译、旋转和键盘变化按锚点补偿一次；滑动时用户优先，只有显式跳回最新才按规则恢复跟尾。已读水位仍以有效会话、已对齐内容和匹配 revision 的可见提交判定，不能把 skeleton、测量回调或错误位置当已看见。Markdown 渐进增强允许真实行高变化，不冻结高度；尽量推迟正在阅读行的不必要重排，测试体验与选择保持。
-- 先保留 `HapiMotion` 320ms iOS 风格位置动效和系统减少动态效果，点击后立即进入轻量 shell；只延后与当前壳无关的面板/装饰，Composer 基础输入照常。不得把所有重任务简单推至下一帧集中执行。若 trace 显示导航期间双页重绘占大头，再用 Compose 的 layer 位移或拆轻量离场层做单变量实验，分别验证返回、分屏、手势、IME 和 reduced motion；不先换导航库或加全屏截图层。
+- 先保留 `BerryMotion` 320ms iOS 风格位置动效和系统减少动态效果，点击后立即进入轻量 shell；只延后与当前壳无关的面板/装饰，Composer 基础输入照常。不得把所有重任务简单推至下一帧集中执行。若 trace 显示导航期间双页重绘占大头，再用 Compose 的 layer 位移或拆轻量离场层做单变量实验，分别验证返回、分屏、手势、IME 和 reduced motion；不先换导航库或加全屏截图层。
 - **取消被动刷新用的顶部悬浮 pill。** 有内容的快速同步无反馈；确实慢的被动补齐合并到固定头部次级状态，初始建议 300ms 延迟/约 500ms 最短可见、短淡化，试用后调；恢复成功静默消退，不追加成功 toast。主动旧页加载在原地；失败用稳定位置的重试；冷载只有一个静态骨架，waiting 不顶替它。状态提示不改 transcript 可用尺寸、不盖正文、不重复向 TalkBack 朗读；真的数据到达即显示，不等提示动画或最短展示时间。
 
 ## 5. 验收：两套门槛，正确性硬门禁，性能用真机对照
@@ -106,7 +106,7 @@ Header / Composer / Session Status ─ 各订阅自己所需的状态，不触�
 
 ## 6. 分阶段实施与止损线
 
-1. **P0：抓空白帧与修可见性。** 新增逐阶段 trace 和三行消息对照；修复被抓到的正文丢失点（若落到排版，优先隔离并修 `HapiText` 这一层），补乐观正文回显不变量。独立提交移除同步闪窗、统一壳/骨架状态；关闭提示不等于解决空白文字。
+1. **P0：抓空白帧与修可见性。** 新增逐阶段 trace 和三行消息对照；修复被抓到的正文丢失点（若落到排版，优先隔离并修 `BerryText` 这一层），补乐观正文回显不变量。独立提交移除同步闪窗、统一壳/骨架状态；关闭提示不等于解决空白文字。
 2. **P1：解除首屏依赖。** 去掉发布前的全窗口 Markdown 预热；首屏可读文本/缓存直接交付，首屏定位变明示；新旧链路 A/B 确认画面、搜索、已读、历史/滚动。回退开关仅用于此链路灰度，不为发送再造另一套协议或数据库。
 3. **P2：拆高频更新，推进原生消息区。** 提取共享 projector、按需 RenderPlan 和 viewport 契约，同时做 View 与调优 Compose 对照。先跑通三行发送、流式尾部、工具组变高、历史锚点和搜索，测通过之后迁移剩下的渲染类型；旧实现留在宿主边界作回滚，不让两套历史逻辑长期分叉。
 4. **P3：完成选型，优化剩余切片。** 达到首帧、长尾、内存、无障碍与交互验收后切默认宿主，再评估 Baseline Profile、昂贵行布局、图形提交与更深的文本处理。不引入全局骨架测量或为跑分改显示语义。
@@ -126,14 +126,14 @@ Header / Composer / Session Status ─ 各订阅自己所需的状态，不触�
 在 `android/` 构建现有非 debuggable、未混淆的 `profile` 变体，安装在专用测试设备。以下命令中的 `$SERIAL` 选择明确的测试目标；建议先跑 1 对冒烟，性能采集再增加重复次数。
 
 ```bash
-./gradlew -PhapiTestBuildType=profile :app:assembleProfile :app:assembleProfileAndroidTest
+./gradlew -PberryTestBuildType=profile :app:assembleProfile :app:assembleProfileAndroidTest
 adb -s "$SERIAL" install -r -t app/build/outputs/apk/profile/app-profile.apk
 adb -s "$SERIAL" install -r -t app/build/outputs/apk/androidTest/profile/app-profile-androidTest.apk
 adb -s "$SERIAL" shell am instrument -w \
-  -e class 'app.hapi.companion.feature.chat.PairedTranscriptBenchmarkTest#profilePlainTextPairs' \
-  -e hapiPairedTranscriptBenchmark true -e hapiPairedTranscriptPairs 6 \
-  run.hapi.companion.test/androidx.test.runner.AndroidJUnitRunner
-adb -s "$SERIAL" pull /sdcard/Android/data/run.hapi.companion/files/paired-transcript-profile/frames.jsonl ./frames.jsonl
+  -e class 'app.berry.companion.feature.chat.PairedTranscriptBenchmarkTest#profilePlainTextPairs' \
+  -e berryPairedTranscriptBenchmark true -e berryPairedTranscriptPairs 6 \
+  com.berry.bot.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$SERIAL" pull /sdcard/Android/data/com.berry.bot/files/paired-transcript-profile/frames.jsonl ./frames.jsonl
 python3 scripts/paired-transcript-summary.py ./frames.jsonl
 ```
 
@@ -205,7 +205,7 @@ Profile API 35 首轮真实组件对照 4/4 通过：两个宿主均验证工具
 
 ### 第六轮：混合消息双宿主配对
 
-`PairedHybridTranscriptBenchmarkTest#profileHybridStockPairs`（`-e hapiPairedHybridStockBenchmark true -e hapiPairedHybridStockPairs 6`）回放预构建的混合窗口、三行乐观发件、同 ID ACK、工具组实点展开与含图附件行更新。两端复用同一生产卡片及状态控件，均由相同 Compose 测试规则驱动，共用 row-root draw checkpoint。窗口帧由平台 FrameMetrics 采集；像素校验在计时端点之外，附件计时端点是新版行绘制，不等于图片实际呈现。要在设备上复算，将 `frames-hybrid-stock.jsonl` 从同一目录取出，使用 `android/scripts/paired-hybrid-stock-summary.py`。
+`PairedHybridTranscriptBenchmarkTest#profileHybridStockPairs`（`-e berryPairedHybridStockBenchmark true -e berryPairedHybridStockPairs 6`）回放预构建的混合窗口、三行乐观发件、同 ID ACK、工具组实点展开与含图附件行更新。两端复用同一生产卡片及状态控件，均由相同 Compose 测试规则驱动，共用 row-root draw checkpoint。窗口帧由平台 FrameMetrics 采集；像素校验在计时端点之外，附件计时端点是新版行绘制，不等于图片实际呈现。要在设备上复算，将 `frames-hybrid-stock.jsonl` 从同一目录取出，使用 `android/scripts/paired-hybrid-stock-summary.py`。
 
 首对故意要求整张工具卡可见，抓到 Native 槽内部展开时无 adapter payload、`stackFromEnd` 仍按卡片底部定位，卡头上移 266 px。修复在闲置阅读状态下保留当前锚点，触摸和 fling 不被接管；四项真实卡片交互用例加入展开前后卡头位置断言。
 
@@ -221,15 +221,15 @@ API 35 模拟器 60 Hz / 840×1050 px 六对，按对交替宿主，无丢报告
 
 ### 第八轮：真机三行正文诊断（默认关闭）
 
-会话视口提供本地 `HapiPromptDraw` 诊断，仅在直接发送的气泡（含已回执或失败的行）记几何。重开会话开始一段新的采集，最多记 128 条非重复记录，内存最多关联 32 个匿名行号。行号可在同一会话内关联待发和回执；输出不含正文、链接、会话 ID、消息 ID、截图或账号，不上报服务器。直接走原生排版的正文记录行数与行盒范围，Markdown 只记录路径和尺寸，不伪装成逐行 glyph 计数。关闭时不安装额外的测量、定位或绘制回调。
+会话视口提供本地 `BerryPromptDraw` 诊断，仅在直接发送的气泡（含已回执或失败的行）记几何。重开会话开始一段新的采集，最多记 128 条非重复记录，内存最多关联 32 个匿名行号。行号可在同一会话内关联待发和回执；输出不含正文、链接、会话 ID、消息 ID、截图或账号，不上报服务器。直接走原生排版的正文记录行数与行盒范围，Markdown 只记录路径和尺寸，不伪装成逐行 glyph 计数。关闭时不安装额外的测量、定位或绘制回调。
 
 ```sh
 # 使用目标调试设备；设好后重新进入聊天（旧屏仍复用原开关）。
 SERIAL=YOUR_ADB_SERIAL
-adb -s "$SERIAL" shell setprop log.tag.HapiPromptDraw DEBUG
-adb -s "$SERIAL" logcat -T 1 -v threadtime -s HapiPromptDraw:D
+adb -s "$SERIAL" shell setprop log.tag.BerryPromptDraw DEBUG
+adb -s "$SERIAL" logcat -T 1 -v threadtime -s BerryPromptDraw:D
 # 复测结束后在另一个终端关闭，在设备上退出并重开聊天使开关生效。
-adb -s "$SERIAL" shell setprop log.tag.HapiPromptDraw INFO
+adb -s "$SERIAL" shell setprop log.tag.BerryPromptDraw INFO
 ```
 
 出现空白时同时看 `bubble`、`bodyOffsetPx`（正文相对气泡的位移）、`clippedBodyPx`（相对正文的视口可见范围）、`lines`、`lineBoxesPx` 和 `overflow`。若气泡画了但正文路径一直未记录，先查条件分支；若行盒超出正文可见区域，先查定位及裁切；若几何正常，回执只能证明应用绘制回调，不能证明屏幕合成后有像素。用专门的不敏感三行测试文本与设备截图再核对，勿公开私聊正文。冷首屏继续看会话打开诊断里的数据就绪与首次内容 draw 两个独立阶段。
@@ -242,9 +242,9 @@ adb -s "$SERIAL" shell setprop log.tag.HapiPromptDraw INFO
 
 生产流式回复：已写完的段落对象可复用；只对上一个实时尾部加新 token 走 Markdown 分块器。文本非追加、流式模式跳变、不确定的换行边界或新的文档级引用定义保守走整段，保留原解析结果。差分验证包括 CRLF、代码围栏、display math、普通内联方括号和跨段引用；另 700 个合成文档的 41,098 个逐字符前缀与原规则完全一致。批次数据 `chat-perf-rc1/`。
 
-试装构建新增 opt-in `candidate`，详见 [Android 构建](../android/README.md#local-chat-preview-apk)。包名 `run.hapi.companion.candidate` 与正式 `run.hapi.companion` 分离，独立存储、不截正常绑定链接、无生产发布签名/正式升级入口。手动在候选 App 内配对，不把预览包当成正式升级，也不使用此包判定推送、Passkey 或发布签名。正常 Debug / Profile / Release 在不开选项时保持原身份。
+试装构建新增 opt-in `candidate`，详见 [Android 构建](https://github.com/miuiadmin/berry-bot/blob/main/android/README.md#local-chat-preview-apk)。包名 `com.berry.bot.candidate` 与正式 `com.berry.bot` 分离，独立存储、不截正常绑定链接、无生产发布签名/正式升级入口。手动在候选 App 内配对，不把预览包当成正式升级，也不使用此包判定推送、Passkey 或发布签名。正常 Debug / Profile / Release 在不开选项时保持原身份。
 
-RC1 本地验收：`HAPI-Chat-Preview-0.1.0-chat-perf-rc1.apk`，包名 `run.hapi.companion.candidate`，SHA-256 `6bf9aa6e3e806a31905dbd26b5fea6e357360a669ee829a42f92d1dc61a608f1`。`apksigner verify` 通过，API 35 模拟器已和正常 ID 的构建同时安装并启动，正式绑定 URI 仍由正常 ID 处理。最终回归应用 JVM 4,849 项、协议 JVM 977 项、候选设备 43 项及 Lint 通过。没有物理设备、正式签名或正式发布的结果。
+RC1 本地验收：预览 APK（`0.1.0-chat-perf-rc1`），SHA-256 `6bf9aa6e3e806a31905dbd26b5fea6e357360a669ee829a42f92d1dc61a608f1`。`apksigner verify` 通过，API 35 模拟器已和正常 ID 的构建同时安装并启动，正式绑定 URI 仍由正常 ID 处理。最终回归应用 JVM 4,849 项、协议 JVM 977 项、候选设备 43 项及 Lint 通过。没有物理设备、正式签名或正式发布的结果。
 
 ### 第十轮：减少长回复流式分配
 
@@ -264,7 +264,7 @@ RC1 本地验收：`HAPI-Chat-Preview-0.1.0-chat-perf-rc1.apk`，包名 `run.hap
 
 ### 第十二轮：同仪器 APK 对照真实 RC1 和当前正式列表
 
-新增 `LiveTranscriptFrameProfileTest#profileColdWindowAndLiveProse`，参数 `-e hapiLiveTranscriptProfile true -e hapiProfileArm rc1|current`。同一份测试 APK 装到同一包名的两套候选二进制，基线是已经交付的 RC1 文件、当前为工作树重建；每对交替顺序，双方各先预热一次。使用真实窗口与 Choreographer，不挂 Compose 测试时钟；每臂重建屏幕和空 Markdown 缓存。生产 `ChatTranscript` 先接收 40 条文本组成的窗口，再每 50ms 回放 32 次真实多段流式更新。不跑网络、hub 或整应用 launcher 启动。末次应用绘制回执为采样截止，平台 FrameMetrics 按 vsync 对齐，之后排空不计入范围。回执是末端已进入应用 draw，不是 Markdown 完成、逐行像素或屏幕呈现。
+新增 `LiveTranscriptFrameProfileTest#profileColdWindowAndLiveProse`，参数 `-e berryLiveTranscriptProfile true -e berryProfileArm rc1|current`。同一份测试 APK 装到同一包名的两套候选二进制，基线是已经交付的 RC1 文件、当前为工作树重建；每对交替顺序，双方各先预热一次。使用真实窗口与 Choreographer，不挂 Compose 测试时钟；每臂重建屏幕和空 Markdown 缓存。生产 `ChatTranscript` 先接收 40 条文本组成的窗口，再每 50ms 回放 32 次真实多段流式更新。不跑网络、hub 或整应用 launcher 启动。末次应用绘制回执为采样截止，平台 FrameMetrics 按 vsync 对齐，之后排空不计入范围。回执是末端已进入应用 draw，不是 Markdown 完成、逐行像素或屏幕呈现。
 
 API 35 ARM64 模拟器 / 60Hz / 1080×2400 视口六对：
 
@@ -323,9 +323,9 @@ Profile 构建、45 项模拟器用例、980 项协议和 Lint 通过。应用�
 
 ### 第十七轮：定位富文流式额外窗口帧的触发条件
 
-源码复查发现旧双宿主富文基准更新同一尾行时，Compose 额外 `requestScrollToItem(0)` 而原生仅更新正文。修正默认不请求滚动，reverse-layout 已贴底的行靠稳定键保持锚点；插入结构仍请求滚动。保留 `-e hapiForceComposePayloadScroll true` 作阳性对照。API 35 同设备每组六对：旧强制滚动和自然锚定，Compose/原生均为 **378/192** 帧、192/192 个版本，证明强制滚动不是这组额外帧的原因。纯文自然锚定 198/192 帧，完整版本与首窗、历史校验通过。
+源码复查发现旧双宿主富文基准更新同一尾行时，Compose 额外 `requestScrollToItem(0)` 而原生仅更新正文。修正默认不请求滚动，reverse-layout 已贴底的行靠稳定键保持锚点；插入结构仍请求滚动。保留 `-e berryForceComposePayloadScroll true` 作阳性对照。API 35 同设备每组六对：旧强制滚动和自然锚定，Compose/原生均为 **378/192** 帧、192/192 个版本，证明强制滚动不是这组额外帧的原因。纯文自然锚定 198/192 帧，完整版本与首窗、历史校验通过。
 
-第二个机制实验只把同一可见文字 `Second line` 的链接语义同时从两边的合成尾段拿掉（`-e hapiDisableRichTailLink true`，默认仍保留），富样本其它粗体、斜体、行内代码和历史负载不改。用同一新编译仪器包重复有链接/无链接各六对：
+第二个机制实验只把同一可见文字 `Second line` 的链接语义同时从两边的合成尾段拿掉（`-e berryDisableRichTailLink true`，默认仍保留），富样本其它粗体、斜体、行内代码和历史负载不改。用同一新编译仪器包重复有链接/无链接各六对：
 
 | 合成富文尾段 | Compose 窗口帧 | Compose 无新版本回执帧 | 原生窗口帧 | Compose / 原生 Window p95 |
 |---|---:|---:|---:|---:|
@@ -340,7 +340,7 @@ Profile 构建、45 项模拟器用例、980 项协议和 Lint 通过。应用�
 - `MarkdownInlineListener` 只携带值型路由（文件行、会话、站内路由、已分类 URL）与当前处理器容器，不抓整个 `InlineContext` 或旧解析树。重解析得到相同目标时监听器与注解比较相等，点击时使用最新处理器，作用域切换或目的地变化不会错复用。未删除任何互动链接；阻断、不安全目标和 URL 路由照旧由 `HrefPolicy` 判定。
 - 真实 Android 测试从新旧两份文字的实际 `TextLayoutResult` 取链接字符坐标进行触摸，核对两次点击分别使用当时正常/新版处理器。同组涵盖普通 Markdown、图库、三行像素与冷首窗，22 项设备通过；全量 4,869 项应用 JVM、980 项协议、Lint 和 Profile 打包通过。
 
-新增 `LiveTranscriptFrameProfileTest` 参数 `-e hapiLiveTranscriptLink true`，给生产列表的 32 次尾部增量加入同段落互动链接。汇总拒绝把有链接和无链接负载混为一组。该模式与上一轮合成裸 `BasicText` 宿主不同，统计分开，发布状态和 RC1 不变。
+新增 `LiveTranscriptFrameProfileTest` 参数 `-e berryLiveTranscriptLink true`，给生产列表的 32 次尾部增量加入同段落互动链接。汇总拒绝把有链接和无链接负载混为一组。该模式与上一轮合成裸 `BasicText` 宿主不同，统计分开，发布状态和 RC1 不变。
 
 正式 Compose 列表带链接流式六对，API 35 ARM64 60Hz：前版/新版 Window 帧 567/570、p95 19.29/19.38 ms，192/192 版本、零丢报告；draw 阶段 p95 2.31/2.09 ms。首内容回执独立中位 71.09/72.45 ms，逐对差中位 −0.62 ms。不能归因为稳定帧数或首窗收益；也说明稳定监听器身份和去掉本地几何订阅，单独不足以消除互动链接的成本。原始 `link-inline19-api35/`，当前继续 Compose，链接不降级。
 
@@ -356,7 +356,7 @@ Profile 构建、45 项模拟器用例、980 项协议和 Lint 通过。应用�
 
 ### 第二十轮：RC2 独立试装与真实升级演练
 
-- 交付 `HAPI-Chat-Preview-0.1.0-chat-perf-rc2.apk`，包名 `run.hapi.companion.candidate`，versionCode 3316（RC1 3315），SHA-256 `06938f702d32e41bec4b1d62ac167f43d312d732f6e8c2d29a06876f128ac790`。签名证书与真实 RC1 和测试包一致，均验签通过。收据 `chat-perf-rc2/`，源码与既有 RC1 不覆盖。
+- 交付 预览 APK（`0.1.0-chat-perf-rc2`），versionCode 3316（RC1 3315），SHA-256 `06938f702d32e41bec4b1d62ac167f43d312d732f6e8c2d29a06876f128ac790`。签名证书与真实 RC1 和测试包一致，均验签通过。收据 `chat-perf-rc2/`，源码与既有 RC1 不覆盖。
 - API 35 模拟器同时安装正常 ID 的 Profile 对照和原始 RC1，再 `install -r` 到 RC2。候选的安装身份与首装时间保留；正常 ID 的包路径和版本未变，标准 `hapicompanion://bind` 仍由正常 ID 处理。新包 46 项设备测试通过，含三行像素、冷首窗、Markdown 真实触摸、工作区图片、历史和原型回归。源代码上一轮 JVM 全量 4,871/980 和 Lint 通过，RC2 只变候选构建参数。
 - 试装清单分别跑冷开/回访，人工确认待发与 ACK 三行实际像素、流式中历史锚点、链接与附件。物理设备未连接，本轮没有原始偶发问题的真机复现或正式签名/打包/分发。先保留 Compose 正式路径、按等价功能和真机完整旅程再审视混合方案，不依据某个合成帧数换宿主。自动轮次到达上限，不把真机剩余任务标成已完成。
 
@@ -410,7 +410,7 @@ Profile 构建、45 项模拟器用例、980 项协议和 Lint 通过。应用�
 
 ### RC3 试装与 RC2 真窗口对照
 
-RC3 独立 APK `HAPI-Chat-Preview-0.1.0-chat-perf-rc3.apk`，versionCode 3317，SHA-256 `f5c90e4adb78634d4d2daff0b2ddd17053624b2fd5bf35c598f51b24e527171d`。真实 RC2 (3316) 与 RC3 签名匹配；在同一模拟器直接升级保留候选 app ID、初次安装时间和系统安装身份。普通 ID 的安装路径和配对深链不变。RC3 设备 47 项均通过，最近源码 4,875 应用/983 协议、Lint 通过；搜索数据层最近全量 674 项通过。候选包和真机清单已交付，未正式发布。
+RC3 独立 APK 预览 APK（`0.1.0-chat-perf-rc3`），versionCode 3317，SHA-256 `f5c90e4adb78634d4d2daff0b2ddd17053624b2fd5bf35c598f51b24e527171d`。真实 RC2 (3316) 与 RC3 签名匹配；在同一模拟器直接升级保留候选 app ID、初次安装时间和系统安装身份。普通 ID 的安装路径和配对深链不变。RC3 设备 47 项均通过，最近源码 4,875 应用/983 协议、Lint 通过；搜索数据层最近全量 674 项通过。候选包和真机清单已交付，未正式发布。
 
 同一 API 35 ARM64 模拟器、真实窗口时钟、40 行、同一测试 APK 跑 RC2/RC3 六对带互动链接的尾流（每 50ms 一次更新）。两者为不同 versionCode，配对前对一次性模拟器的候选包做清装，不碰普通 ID。脚本先验三个 APK 包名与版本策略，清装模式还需要模拟器 serial 与 `ro.kernel.qemu=1`，不作用于手机。原始 JSON 和摘要 `chat-perf-rc3/paired-rc2/`。
 
@@ -458,9 +458,9 @@ RC3 独立 APK `HAPI-Chat-Preview-0.1.0-chat-perf-rc3.apk`，versionCode 3317，
 
 ### RC4 独立试装与流式代码窗口对照
 
-RC4 `HAPI-Chat-Preview-0.1.0-chat-perf-rc4.apk`，versionCode 3318、SHA-256 `cb715d9ac49c2d124333eb0d4f4a5ca64dda8fb3f183b9bf170880f3f086dcb2`，同签名从真实 RC3（3317）升级后保留安装身份，正式包路径和普通绑定深链不改变。候选设备 47 项通过；包含此前验证过的 4,882 项应用、983 项协议的生产代码。RC4 源码未改默认宿主，未部署/发版。
+RC4 预览 APK（`0.1.0-chat-perf-rc4`），versionCode 3318、SHA-256 `cb715d9ac49c2d124333eb0d4f4a5ca64dda8fb3f183b9bf170880f3f086dcb2`，同签名从真实 RC3（3317）升级后保留安装身份，正式包路径和普通绑定深链不改变。候选设备 47 项通过；包含此前验证过的 4,882 项应用、983 项协议的生产代码。RC4 源码未改默认宿主，未部署/发版。
 
-新离线 fixture 启用 `hapiLiveTranscriptCode`：40 行冷窗与持续更新的开放 Kotlin 围栏，不用虚拟 Compose 时钟；同一个候选测试 APK、同设备、六组交替，清装只作用于临时模拟器的预览包。RC3/RC4 首内容应用绘制回执 **81.26/83.57 ms**、逐对差中位 **−0.45 ms**，3/6 对更快；冷窗窗口帧 p95 **83.62/100.22 ms**（各 12 帧）；流式 p95 **27.40/26.98 ms**、总帧 **564/565**，版本均 **192/192**，零丢报告。该 fixture 是普通 Markdown 代码围栏，并非 25,000 行折叠工具预览。只证明局部路径少做工作，整屏首窗或流式没有稳定优势。原始数据 `chat-perf-rc4/paired-code/`。
+新离线 fixture 启用 `berryLiveTranscriptCode`：40 行冷窗与持续更新的开放 Kotlin 围栏，不用虚拟 Compose 时钟；同一个候选测试 APK、同设备、六组交替，清装只作用于临时模拟器的预览包。RC3/RC4 首内容应用绘制回执 **81.26/83.57 ms**、逐对差中位 **−0.45 ms**，3/6 对更快；冷窗窗口帧 p95 **83.62/100.22 ms**（各 12 帧）；流式 p95 **27.40/26.98 ms**、总帧 **564/565**，版本均 **192/192**，零丢报告。该 fixture 是普通 Markdown 代码围栏，并非 25,000 行折叠工具预览。只证明局部路径少做工作，整屏首窗或流式没有稳定优势。原始数据 `chat-perf-rc4/paired-code/`。
 
 保持优化后的 Compose 默认，原生混合版本的重复帧修复有对照证据，但外部网络冷进、真机原始三行空白及整体功能/性能等价仍未有物理设备证据。RC4 和真机清单已交付；目标保留未完成，不从模拟器数据推断发布就绪。
 
@@ -544,7 +544,7 @@ RC5（versionCode 3319，SHA-256 `3da0d20674ac63f5a1247e66162edbebe0fca8d698d3e4
 
 ### 分页优化的 Android 运行时配对验证
 
-新增可选 `AsciiTextPagingAndroidTest#profilePagingOnAndroid`，用 `-e hapiProfileTextPaging true` 启用，输出 `text-paging-pairs.csv`。在同一个 API 35 ARM64 模拟器内预热两臂，20,000 行样本随机因素固定、交替顺序 9 对，每臂每对取同一页 40 次。与旧 Unicode 分段实现先核对输出文本、长度与截止位置；只计分页函数含输出字符串，不含网络、磁盘、Compose、字形或 FrameMetrics。基准和差分合计 2 个仪器测试通过。
+新增可选 `AsciiTextPagingAndroidTest#profilePagingOnAndroid`，用 `-e berryProfileTextPaging true` 启用，输出 `text-paging-pairs.csv`。在同一个 API 35 ARM64 模拟器内预热两臂，20,000 行样本随机因素固定、交替顺序 9 对，每臂每对取同一页 40 次。与旧 Unicode 分段实现先核对输出文本、长度与截止位置；只计分页函数含输出字符串，不含网络、磁盘、Compose、字形或 FrameMetrics。基准和差分合计 2 个仪器测试通过。
 
 | 样本 | 旧中位 µs/页 | 新中位 µs/页 | 新实现更快 |
 |---|---:|---:|---:|
@@ -600,13 +600,13 @@ JVM 测试核对超长 Unicode UTF‑8 字节和第三次检查时取消并清�
 
 ### 搜索高亮匹配的 Android 同机配对
 
-新增 opt-in `TranscriptSearchRangesProfileTest#profileSearchRanges`，使用 `-e hapiProfileTranscriptSearch true`。同一 API 35 ARM64 模拟器、预热后九对交替、每臂每对三次，只有匹配列表的内存计算，没有 Compose、布局、绘制或磁盘。匹配结果逐项一致。普通 80 行/2 排除区的样本留下 70 个区间：中位 **61.08→44.62 µs**，6/9 对更快。密集 25,000 次匹配/2,500 排除区样本留下 20,000 个区间：中位 **170.064→0.763 ms**，9/9 对更快。压力样本不代表日常整屏速度，且单次扫描结果只是绘制前数据，不是像素验证。原始 CSV、摘要、设备状态和 Profile APK 哈希在 `android-search-pairs49/`。
+新增 opt-in `TranscriptSearchRangesProfileTest#profileSearchRanges`，使用 `-e berryProfileTranscriptSearch true`。同一 API 35 ARM64 模拟器、预热后九对交替、每臂每对三次，只有匹配列表的内存计算，没有 Compose、布局、绘制或磁盘。匹配结果逐项一致。普通 80 行/2 排除区的样本留下 70 个区间：中位 **61.08→44.62 µs**，6/9 对更快。密集 25,000 次匹配/2,500 排除区样本留下 20,000 个区间：中位 **170.064→0.763 ms**，9/9 对更快。压力样本不代表日常整屏速度，且单次扫描结果只是绘制前数据，不是像素验证。原始 CSV、摘要、设备状态和 Profile APK 哈希在 `android-search-pairs49/`。
 
 本轮当前 Profile 额外 57 项 API 35 模拟器回归全过（含发件字形、历史定位、工具分段导出、富文和原生对照交互），与上面的 1 项 opt-in 计时分开执行。仍无物理手机原问题复现记录，保留 Compose 为正式宿主，RC6 哈希未变，不标记总目标完成。
 
 ### 正式发版管线预检（演练，不发布）
 
-修复了两处会直接破坏首版发布的问题：`android-release.yml` 的 checkout 没有 `fetch-depth: 0`，正式版本号会退回 1；`hapiVersionCode`/`hapiVersionName` 是 CI 实际传入的属性，但 build 脚本只读 berry 变体，版本会静默回落到占位值。现在 Gradle 读取 `hapi*` 或 `berry*`，两者同时给出且不一致时构建失败，官方构建必须显式版本号并校验 1..2.1e9；移除了 `android/gradle.properties` 里与 CI 版本冲突的默认 `berryVersionName`。
+修复了两处会直接破坏首版发布的问题：`android-release.yml` 的 checkout 没有 `fetch-depth: 0`，正式版本号会退回 1；旧版 CI 实际传入的版本属性与 build 脚本读取的 `berryVersionCode`/`berryVersionName` 不一致，版本会静默回落到占位值。当时 Gradle 兼容旧版和 `berry*` 属性，两者同时给出且不一致时构建失败，官方构建必须显式版本号并校验 1..2.1e9；移除了 `android/gradle.properties` 里与 CI 版本冲突的默认 `berryVersionName`。
 
 新增 `scripts/verify-android-release.py`：核对 APK 包名、versionCode/Name、签名证书，AAB 的 jarsigner/keytool 签名，并比较两者证书一致；在 workflow 中上传 artifact 之前运行，失败即停止发布。本地用临时自签密钥演练了完整 R8 release：`assembleRelease`+`bundleRelease` 通过 lintVital 与 R8，APK/AAB 均带版本 `0.0.0-local-rehearsal (1800000000)` 且签名一致（哈希已归档）；错误版本号、未签名 AAB、以及冲突的版本名都被拒绝，候选构建命令与默认构建不受影响。未使用正式密钥、未上传、未推送。收据 `android-release-preflight50/`。
 
@@ -616,7 +616,7 @@ JVM 测试核对超长 Unicode UTF‑8 字节和第三次检查时取消并清�
 
 按 `android-release.yml` 相同任务组合在本地跑通：**4,898 项应用 JVM、674 项数据层、983 项协议测试、lintDebug、assembleRelease+bundleRelease**（演练密钥、R8 全开），随后在模拟器上以官方工作流使用的 debug 仪器包跑 **57 项设备回归全部通过**（三行发件像素、搜索、分页、媒体、原生对照、详情导出），`hapicompanion://bind` 仍解析到正式包。签名 APK/AAB（versionCode 1800000005）经 `verify-android-release.py` 校验通过，哈希入 `release-full-suite51/`。未用正式密钥、未上传、未推送。
 
-过程中发现并修复第三个发布阻断：**release 类型的连测会在设备上崩溃**。测试 APK 按原名引用 `androidx.tracing.Trace` 和 `kotlin.LazyKt`，而 R8 在主 APK 中改名/删除这些 facade 类，`AndroidJUnitRunner` 启动即 `NoClassDefFoundError`。保留 tracing 的条件规则无效（androidTest 输入集不参与主 APK 混淆判断），且 `kotlin.*` 面太广不适合逐一 keep。因此构建时显式拒绝 `-PhapiTestBuildType=release`（提示用 debug 或 profile），与官方工作流用 debug 仪器包一致；profile 路径与默认构建不受影响。第一次尝试把守卫放在 `testBuildType` 赋值之后，条件从未成立，已改为配置期直接读属性并实测拒绝生效。
+过程中发现并修复第三个发布阻断：**release 类型的连测会在设备上崩溃**。测试 APK 按原名引用 `androidx.tracing.Trace` 和 `kotlin.LazyKt`，而 R8 在主 APK 中改名/删除这些 facade 类，`AndroidJUnitRunner` 启动即 `NoClassDefFoundError`。保留 tracing 的条件规则无效（androidTest 输入集不参与主 APK 混淆判断），且 `kotlin.*` 面太广不适合逐一 keep。因此构建时显式拒绝 `-PberryTestBuildType=release`（提示用 debug 或 profile），与官方工作流用 debug 仪器包一致；profile 路径与默认构建不受影响。第一次尝试把守卫放在 `testBuildType` 赋值之后，条件从未成立，已改为配置期直接读属性并实测拒绝生效。
 
 发版剩余：①物理手机用 RC6 验证三行问题；②合入三处发布管线修复并从 main 触发正式构建；③产物上传内部测试轨道。仍未提交、推送或发布。
 
@@ -624,7 +624,7 @@ JVM 测试核对超长 Unicode UTF‑8 字节和第三次检查时取消并清�
 
 `ChatTranscript` 的布局收集器对每个流式修订保存当前 `rowIDs` 实例并直接比较；窗口真正替换时仍按成员关系判定新行，首次布局仍报进度，相同内容替换仍不报（旧 `report.ids == previousIDs` 语义）。这消除了每个流式修订一次的整套复制和全量差集，正确性边界与旧规则一致。2 项定向测试覆盖首次、同实例、相同内容替换、增删行和高度增长；13 项聊天/定位定向、27 项 API 35 模拟器回归、Profile 构建和 Lint 通过。收据 `layout-progress53/`。
 
-发布守卫复验（`release-preflight52/`）：`-PhapiTestBuildType=release` 在配置期即拒绝并给出指引；profile APK/仪器构建与候选试装配置同时通过，互不影响。
+发布守卫复验（`release-preflight52/`）：`-PberryTestBuildType=release` 在配置期即拒绝并给出指引；profile APK/仪器构建与候选试装配置同时通过，互不影响。
 
 ### 发布就绪总览（第 54 号收据）
 

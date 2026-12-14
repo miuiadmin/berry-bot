@@ -28,7 +28,7 @@ import coil.request.Options
 import java.util.Base64
 import okio.Buffer
 
-private const val WORKSPACE_IMAGE_SCHEME = "hapi-file-preview"
+private const val WORKSPACE_IMAGE_SCHEME = "berry-file-preview"
 private const val WORKSPACE_IMAGE_HOST = "workspace"
 
 @Composable

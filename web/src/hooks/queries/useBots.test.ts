@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it, vi } from 'vitest'
-import type { BotItem, BotSummary } from '@hapi/protocol'
+import type { BotItem, BotSummary } from '@berry/protocol'
 import { ApiError } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 import {
@@ -22,7 +22,7 @@ function bot(id: string, overrides: Partial<BotSummary> = {}): BotSummary {
         name: id,
         purpose: '',
         machineId: 'm1',
-        homeDir: `~/.hapi/bots/${id}`,
+        homeDir: `~/.berry-bot/bots/${id}`,
         agent: 'claude',
         model: null,
         permissionMode: 'default',

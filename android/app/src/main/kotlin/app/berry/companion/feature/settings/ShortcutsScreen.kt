@@ -29,7 +29,7 @@ import app.berry.companion.ui.components.BerryButtonSize
 import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -145,14 +145,14 @@ internal fun SettingsShortcutsContent(
                             Text(
                                 text = stringResource(descriptionRes),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                             )
                         }
                         if (binding != null && ChatShortcuts.isComposerOnly(binding)) {
                             Text(
                                 text = stringResource(R.string.settings_shortcuts_composer_only),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                             )
                         }
                     }

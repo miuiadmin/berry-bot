@@ -14,7 +14,7 @@ import { z } from 'zod'
  * time it runs, and resumes the session first if it is not running.
  */
 
-/** localId prefix of the messages a task inserts (`hapi-task:<taskId>:<n>`). */
+/** localId prefix of the messages a task inserts (`berry-task:<taskId>:<n>`). */
 export const SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = 'hapi-task:'
 
 export const SESSION_TASK_MIN_INTERVAL_MS = 60 * 1000

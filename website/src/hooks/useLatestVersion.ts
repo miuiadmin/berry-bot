@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-const GITHUB_REPO = "tiann/hapi";
-const CACHE_KEY = "hapi-latest-version";
+const GITHUB_REPO = "miuiadmin/berry-bot";
+const CACHE_KEY = "berry-latest-version";
 const CACHE_TTL = 1000 * 60 * 60; // 1 hour
 
 interface CachedVersion {

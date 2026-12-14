@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
-import type { BotItem } from '@hapi/protocol'
-import { BOT_ITEM_DETAIL_MAX_LENGTH, BOT_ITEM_TITLE_MAX_LENGTH } from '@hapi/protocol'
+import type { BotItem } from '@berry/protocol'
+import { BOT_ITEM_DETAIL_MAX_LENGTH, BOT_ITEM_TITLE_MAX_LENGTH } from '@berry/protocol'
 import { apiErrorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { validateBotItemDetail, validateBotItemTitle, type BotItemDraftError } from '@/lib/bots'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PERMISSION_MODES, type PermissionMode } from '@hapi/protocol'
+import { PERMISSION_MODES, type PermissionMode } from '@berry/protocol'
 import { isYoloStylePermissionMode } from '@/lib/permissionModes'
 
 describe('isYoloStylePermissionMode', () => {

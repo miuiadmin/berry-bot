@@ -17,7 +17,7 @@ import app.berry.companion.ui.components.BerryAlertDialog
 import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 
 @Composable
@@ -38,7 +38,7 @@ fun SessionOpenTraceDialog(
                     Text(
                         text = stringResource(R.string.chat_open_trace_none),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 } else {
                     val firstLabel = trace.firstRowMs?.let(::formatOpenTraceMs) ?: "—"
@@ -57,13 +57,13 @@ fun SessionOpenTraceDialog(
                     Text(
                         text = "$prefix$summary",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                     trace.firstContentDrawMs?.let { elapsed ->
                         Text(
                             text = stringResource(R.string.chat_open_trace_first_draw, formatOpenTraceMs(elapsed)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                     if (trace.legs.isNotEmpty()) {
@@ -71,27 +71,27 @@ fun SessionOpenTraceDialog(
                             Text(
                                 text = stringResource(R.string.chat_open_trace_col_request),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 modifier = Modifier.weight(1.4f),
                             )
                             Text(
                                 text = stringResource(R.string.chat_open_trace_col_start),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = stringResource(R.string.chat_open_trace_col_total),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = stringResource(R.string.chat_open_trace_col_rows),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.weight(0.7f),
                             )
@@ -145,7 +145,7 @@ fun SessionOpenTraceDialog(
                     Text(
                         text = stringResource(R.string.chat_open_trace_note),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                     )
                 }
             }

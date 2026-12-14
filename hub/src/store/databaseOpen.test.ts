@@ -174,7 +174,7 @@ async function untilHeldByAnother(dbPath: string): Promise<void> {
 describe('the hub starting on a database that is being written by another process', () => {
     const dirs: string[] = []
     const scratch = (): string => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-store-open-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-store-open-'))
         dirs.push(dir)
         return dir
     }
@@ -253,7 +253,7 @@ describe('the hub starting on a database that is being written by another proces
 describe('the wait before anything of the hub is started', () => {
     const dirs: string[] = []
     const scratch = (): string => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-store-wait-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-store-wait-'))
         dirs.push(dir)
         return join(dir, 'hub.db')
     }

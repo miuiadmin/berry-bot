@@ -42,7 +42,7 @@ import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.companion.ui.components.BerryAlertDialog
 import app.berry.companion.ui.components.BerryDialogConfirmButton
 import app.berry.companion.ui.components.BerryDialogDismissButton
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import kotlinx.coroutines.launch
 
 /**
@@ -546,7 +546,7 @@ internal fun SettingsGeneralContent(
                 },
                 onClick = if (unreachable) onRetryHubInfo else null,
                 trailing = if (unreachable) {
-                    { Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.hapi.hint, modifier = Modifier.size(16.dp)) }
+                    { Icon(imageVector = BerryIcons.Chevron, contentDescription = null, tint = MaterialTheme.berry.hint, modifier = Modifier.size(16.dp)) }
                 } else {
                     null
                 },
@@ -572,7 +572,7 @@ internal fun SettingsGeneralContent(
                         Icon(
                             imageVector = BerryIcons.Chevron,
                             contentDescription = null,
-                            tint = MaterialTheme.hapi.hint,
+                            tint = MaterialTheme.berry.hint,
                             modifier = Modifier.size(16.dp),
                         )
                     },
@@ -646,7 +646,7 @@ private fun FallbackUrlsDialog(
                 Text(
                     text = stringResource(R.string.settings_hub_fallback_urls_dialog_hint),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 OutlinedTextField(

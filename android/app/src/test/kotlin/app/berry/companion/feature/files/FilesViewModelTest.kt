@@ -263,9 +263,9 @@ class FilesViewModelTest {
         advanceUntilIdle()
         assertEquals("s1", (viewModel.browse.value.rows[0] as BrowseRow.Dir).name)
 
-        sessions.value = listOf(SessionSummary(id = "s1", active = true, metadata = SessionSummaryMetadata(path = "/Users/me/code/hapi")))
+        sessions.value = listOf(SessionSummary(id = "s1", active = true, metadata = SessionSummaryMetadata(path = "/Users/me/code/berry")))
         advanceUntilIdle()
-        assertEquals("hapi", (viewModel.browse.value.rows[0] as BrowseRow.Dir).name)
+        assertEquals("berry", (viewModel.browse.value.rows[0] as BrowseRow.Dir).name)
     }
 
     /** Web: a folder that is open and has nothing in it says so, at the children's indent. */
@@ -422,7 +422,7 @@ class FilesViewModelTest {
         assertEquals(false, viewModel.search.value.pathSearch)
     }
 
-    /** Web `hapi-files-tab`: the tab that was last open opens again, a pick is kept, and the first pick ends the stored one's say. */
+    /** Web `berry-files-tab`: the tab that was last open opens again, a pick is kept, and the first pick ends the stored one's say. */
     @Test
     fun `the tab is remembered and follows the stored one until it is picked`() = runTest {
         val stored = MutableStateFlow(FilesTab.DIRECTORIES)

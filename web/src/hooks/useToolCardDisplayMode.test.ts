@@ -23,32 +23,32 @@ describe('useToolCardDisplayMode', () => {
 
     it('defaults to grouped and ignores invalid unified values', () => {
         expect(getInitialToolCardDisplayMode()).toBe(DEFAULT_TOOL_CARD_DISPLAY_MODE)
-        window.localStorage.setItem('hapi-tool-card-display-mode', 'invalid')
+        window.localStorage.setItem('berry-tool-card-display-mode', 'invalid')
         expect(getInitialToolCardDisplayMode()).toBe(DEFAULT_TOOL_CARD_DISPLAY_MODE)
     })
 
     it('maps legacy classified preferences into compact and detailed modes', () => {
-        window.localStorage.setItem('hapi-tool-grouping-mode', 'classified')
+        window.localStorage.setItem('berry-tool-grouping-mode', 'classified')
         expect(getInitialToolCardDisplayMode()).toBe('compact')
 
-        window.localStorage.setItem('hapi-terminal-tool-display-mode', 'detailed')
+        window.localStorage.setItem('berry-terminal-tool-display-mode', 'detailed')
         expect(getInitialToolCardDisplayMode()).toBe('detailed')
     })
 
     it('preserves a legacy detailed preference when no grouping preference exists', () => {
-        window.localStorage.setItem('hapi-terminal-tool-display-mode', 'detailed')
+        window.localStorage.setItem('berry-terminal-tool-display-mode', 'detailed')
         expect(getInitialToolCardDisplayMode()).toBe('detailed')
     })
 
     it('keeps an explicitly stored legacy grouped preference grouped', () => {
-        window.localStorage.setItem('hapi-tool-grouping-mode', 'grouped')
-        window.localStorage.setItem('hapi-terminal-tool-display-mode', 'detailed')
+        window.localStorage.setItem('berry-tool-grouping-mode', 'grouped')
+        window.localStorage.setItem('berry-terminal-tool-display-mode', 'detailed')
         expect(getInitialToolCardDisplayMode()).toBe('grouped')
     })
 
     it('prefers a valid unified value over legacy settings', () => {
-        window.localStorage.setItem('hapi-tool-card-display-mode', 'compact')
-        window.localStorage.setItem('hapi-tool-grouping-mode', 'grouped')
+        window.localStorage.setItem('berry-tool-card-display-mode', 'compact')
+        window.localStorage.setItem('berry-tool-grouping-mode', 'grouped')
         expect(getInitialToolCardDisplayMode()).toBe('compact')
     })
 
@@ -68,8 +68,8 @@ describe('useToolCardDisplayMode', () => {
     })
 
     it('syncs consumers and removes obsolete storage when the mode changes', () => {
-        window.localStorage.setItem('hapi-tool-grouping-mode', 'classified')
-        window.localStorage.setItem('hapi-terminal-tool-display-mode', 'compact')
+        window.localStorage.setItem('berry-tool-grouping-mode', 'classified')
+        window.localStorage.setItem('berry-terminal-tool-display-mode', 'compact')
         const first = renderHook(() => useToolCardDisplayMode())
         const second = renderHook(() => useToolCardDisplayMode())
 
@@ -77,15 +77,15 @@ describe('useToolCardDisplayMode', () => {
 
         expect(first.result.current.toolCardDisplayMode).toBe('detailed')
         expect(second.result.current.toolCardDisplayMode).toBe('detailed')
-        expect(window.localStorage.getItem('hapi-tool-card-display-mode')).toBe('detailed')
-        expect(window.localStorage.getItem('hapi-tool-grouping-mode')).toBeNull()
-        expect(window.localStorage.getItem('hapi-terminal-tool-display-mode')).toBeNull()
+        expect(window.localStorage.getItem('berry-tool-card-display-mode')).toBe('detailed')
+        expect(window.localStorage.getItem('berry-tool-grouping-mode')).toBeNull()
+        expect(window.localStorage.getItem('berry-terminal-tool-display-mode')).toBeNull()
 
         act(() => second.result.current.setToolCardDisplayMode('grouped'))
 
         expect(first.result.current.toolCardDisplayMode).toBe('grouped')
         expect(second.result.current.toolCardDisplayMode).toBe('grouped')
-        expect(window.localStorage.getItem('hapi-tool-card-display-mode')).toBeNull()
+        expect(window.localStorage.getItem('berry-tool-card-display-mode')).toBeNull()
     })
 
     it('keeps the selected mode when localStorage rejects a write', () => {

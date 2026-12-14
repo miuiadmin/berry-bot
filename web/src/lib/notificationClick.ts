@@ -1,5 +1,17 @@
-export const NOTIFICATION_CLICK_MESSAGE_TYPE = 'HAPI_NOTIFICATION_CLICK'
-export const NOTIFICATION_CLICK_ACK_TYPE = 'HAPI_NOTIFICATION_CLICK_HANDLED'
+export const NOTIFICATION_CLICK_MESSAGE_TYPE = 'BERRY_NOTIFICATION_CLICK'
+export const NOTIFICATION_CLICK_ACK_TYPE = 'BERRY_NOTIFICATION_CLICK_HANDLED'
+/** A service worker from an older build still speaks the previous names; a click it forwards is still a click. */
+const LEGACY_NOTIFICATION_CLICK_MESSAGE_TYPE = 'HAPI_NOTIFICATION_CLICK'
+const LEGACY_NOTIFICATION_CLICK_ACK_TYPE = 'HAPI_NOTIFICATION_CLICK_HANDLED'
+
+const MESSAGE_TYPES: ReadonlySet<unknown> = new Set([
+    NOTIFICATION_CLICK_MESSAGE_TYPE,
+    LEGACY_NOTIFICATION_CLICK_MESSAGE_TYPE,
+])
+const ACK_TYPES: ReadonlySet<unknown> = new Set([
+    NOTIFICATION_CLICK_ACK_TYPE,
+    LEGACY_NOTIFICATION_CLICK_ACK_TYPE,
+])
 
 export type NotificationClickMessage = {
     type: typeof NOTIFICATION_CLICK_MESSAGE_TYPE
@@ -21,7 +33,7 @@ export function getNotificationClickHref(message: unknown, origin: string): stri
     }
 
     const candidate = message as { type?: unknown; url?: unknown }
-    if (candidate.type !== NOTIFICATION_CLICK_MESSAGE_TYPE || typeof candidate.url !== 'string') {
+    if (!MESSAGE_TYPES.has(candidate.type) || typeof candidate.url !== 'string') {
         return null
     }
 
@@ -89,7 +101,7 @@ async function deliverNotificationClickMessage(
 
         channel.port1.onmessage = (event) => {
             const data = event.data as { type?: unknown } | null
-            if (data?.type === NOTIFICATION_CLICK_ACK_TYPE) {
+            if (ACK_TYPES.has(data?.type)) {
                 finish(true)
             }
         }

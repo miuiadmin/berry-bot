@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Flavors } from '@hapi/protocol/modes'
+import { Flavors } from '@berry/protocol/modes'
 import { parseRemoteAgentCommandOptions } from './agentCommandOptions'
 
 describe('parseRemoteAgentCommandOptions', () => {
@@ -13,27 +13,27 @@ describe('parseRemoteAgentCommandOptions', () => {
             .toBe('yolo')
     })
 
-    it('parses --hapi-session-id into reservedSessionId (fresh prealloc / adopt)', () => {
+    it('parses --berry-session-id into reservedSessionId (fresh prealloc / adopt)', () => {
         // #1911 M3: must NOT alias to existingSessionId — that collapses adopt→reopen.
         // Intentional reopen uses --existing-session-id (buildCliArgs already splits).
-        expect(parseRemoteAgentCommandOptions(['--hapi-session-id', 'hub-id-1'], Flavors.agy.permissionModes).reservedSessionId)
+        expect(parseRemoteAgentCommandOptions(['--berry-session-id', 'hub-id-1'], Flavors.agy.permissionModes).reservedSessionId)
             .toBe('hub-id-1')
-        expect(parseRemoteAgentCommandOptions(['--hapi-session-id', 'hub-id-1'], Flavors.agy.permissionModes).existingSessionId)
+        expect(parseRemoteAgentCommandOptions(['--berry-session-id', 'hub-id-1'], Flavors.agy.permissionModes).existingSessionId)
             .toBeUndefined()
     })
 
     it('parses common remote agent flags', () => {
         expect(parseRemoteAgentCommandOptions([
             '--started-by', 'runner',
-            '--hapi-starting-mode', 'remote',
-            '--existing-session-id', 'hapi-session-1',
+            '--berry-starting-mode', 'remote',
+            '--existing-session-id', 'berry-bot-session-1',
             '--permission-mode', 'yolo',
             '--resume', 'session-1',
             '--model', 'model-a'
         ], Flavors.gemini.permissionModes)).toEqual({
             startedBy: 'runner',
             startingMode: 'remote',
-            existingSessionId: 'hapi-session-1',
+            existingSessionId: 'berry-bot-session-1',
             permissionMode: 'yolo',
             resumeSessionId: 'session-1',
             model: 'model-a'
@@ -42,8 +42,8 @@ describe('parseRemoteAgentCommandOptions', () => {
 
     it('parses --existing-session-id and rejects a missing value', () => {
         expect(parseRemoteAgentCommandOptions([
-            '--existing-session-id', 'preallocated-hapi-id'
-        ], Flavors.opencode.permissionModes).existingSessionId).toBe('preallocated-hapi-id')
+            '--existing-session-id', 'preallocated-berry-bot-id'
+        ], Flavors.opencode.permissionModes).existingSessionId).toBe('preallocated-berry-bot-id')
         expect(() => parseRemoteAgentCommandOptions([
             '--existing-session-id'
         ], Flavors.opencode.permissionModes)).toThrow('Missing --existing-session-id value')
@@ -76,9 +76,9 @@ describe('parseRemoteAgentCommandOptions', () => {
 
     it('rejects invalid constrained values', () => {
         expect(() => parseRemoteAgentCommandOptions([
-            '--hapi-starting-mode',
+            '--berry-starting-mode',
             'sideways'
-        ], Flavors.gemini.permissionModes)).toThrow('Invalid --hapi-starting-mode')
+        ], Flavors.gemini.permissionModes)).toThrow('Invalid --berry-starting-mode')
 
         expect(() => parseRemoteAgentCommandOptions([
             '--permission-mode',
@@ -191,37 +191,37 @@ describe('parseRemoteAgentCommandOptions — pi flavor', () => {
         expect(result.startedBy).toBe('terminal')
     })
 
-    it('parses --hapi-starting-mode remote', () => {
+    it('parses --berry-starting-mode remote', () => {
         const result = parseRemoteAgentCommandOptions(
-            ['--hapi-starting-mode', 'remote'],
+            ['--berry-starting-mode', 'remote'],
             ALLOWED
         )
         expect(result.startingMode).toBe('remote')
     })
 
-    it('parses --hapi-starting-mode local', () => {
+    it('parses --berry-starting-mode local', () => {
         const result = parseRemoteAgentCommandOptions(
-            ['--hapi-starting-mode', 'local'],
+            ['--berry-starting-mode', 'local'],
             ALLOWED
         )
         expect(result.startingMode).toBe('local')
     })
 
-    it('rejects invalid --hapi-starting-mode', () => {
+    it('rejects invalid --berry-starting-mode', () => {
         expect(() => parseRemoteAgentCommandOptions(
-            ['--hapi-starting-mode', 'invalid'],
+            ['--berry-starting-mode', 'invalid'],
             ALLOWED
-        )).toThrow('Invalid --hapi-starting-mode')
+        )).toThrow('Invalid --berry-starting-mode')
     })
 
     it('handles a full pi invocation end-to-end', () => {
         const result = parseRemoteAgentCommandOptions(
             [
                 '--started-by', 'runner',
-                '--hapi-starting-mode', 'remote',
+                '--berry-starting-mode', 'remote',
                 '--model', 'claude-sonnet-4-5',
                 '--session-id', 'pi-sess-full',
-                '--existing-session-id', 'hapi-session-pi-full',
+                '--existing-session-id', 'berry-bot-session-pi-full',
             ],
             ALLOWED
         )
@@ -230,7 +230,7 @@ describe('parseRemoteAgentCommandOptions — pi flavor', () => {
             startingMode: 'remote',
             model: 'claude-sonnet-4-5',
             resumeSessionId: 'pi-sess-full',
-            existingSessionId: 'hapi-session-pi-full',
+            existingSessionId: 'berry-bot-session-pi-full',
         })
     })
 })

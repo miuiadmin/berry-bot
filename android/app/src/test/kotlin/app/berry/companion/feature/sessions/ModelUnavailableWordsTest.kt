@@ -37,7 +37,7 @@ class ModelUnavailableWordsTest {
 
     @Test
     fun `a greyed row carries the same sentence for the same code`() {
-        assertEquals("That machine's hapi needs an update", modelUnavailableReason(context, "machine-old-runner"))
+        assertEquals("That machine's Berry Bot needs an update", modelUnavailableReason(context, "machine-old-runner"))
         assertEquals("Wrong key", modelUnavailableReason(context, "http-401"))
         assertEquals("This machine can't connect", modelUnavailableReason(context, "network"))
         assertEquals("This machine can't use it", modelUnavailableReason(context, "not-mounted"))

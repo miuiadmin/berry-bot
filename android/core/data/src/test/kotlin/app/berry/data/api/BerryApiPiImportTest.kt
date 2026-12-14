@@ -61,7 +61,7 @@ class BerryApiPiImportTest {
                   "id":"pi-1","title":"Refactor","lastUserMessage":"continue",
                   "cwd":" /repo ","file":"/pi/pi-1.jsonl","modifiedAt":1700000000000,
                   "model":"pi-model","thinkingLevel":"high","leafEntryId":"leaf-9",
-                  "messageCount":12,"berrySessionId":"hapi-1","importState":"diverged"
+                  "messageCount":12,"berrySessionId":"berry-1","importState":"diverged"
                 }],"machineId":"m-echo"}
                 """.trimIndent(),
             ),
@@ -87,7 +87,7 @@ class BerryApiPiImportTest {
         assertEquals("high", listed.thinkingLevel)
         assertEquals("leaf-9", listed.leafEntryId)
         assertEquals(12L, listed.messageCount)
-        assertEquals("hapi-1", listed.berrySessionId)
+        assertEquals("berry-1", listed.berrySessionId)
         assertEquals("diverged", listed.importState)
     }
 
@@ -123,8 +123,8 @@ class BerryApiPiImportTest {
             ok(
                 """
                 {"success":true,"results":[
-                  {"piSessionId":"pi-1","berrySessionId":"hapi-1","action":"created","appended":5},
-                  {"piSessionId":"pi-2","berrySessionId":"hapi-2","action":"unchanged"},
+                  {"piSessionId":"pi-1","berrySessionId":"berry-1","action":"created","appended":5},
+                  {"piSessionId":"pi-2","berrySessionId":"berry-2","action":"unchanged"},
                   {"piSessionId":"pi-3","berrySessionId":null,
                    "error":{"code":"session_active","message":"busy"}}
                 ],"machineId":"m1"}
@@ -157,12 +157,12 @@ class BerryApiPiImportTest {
         assertEquals("m1", response.machineId)
         val results = response.results
         assertEquals(3, results.size)
-        assertEquals("hapi-1", results[0].berrySessionId)
+        assertEquals("berry-1", results[0].berrySessionId)
         assertEquals("created", results[0].action)
         assertEquals(5L, results[0].appended)
         assertNull(results[0].error)
         assertEquals("unchanged", results[1].action)
-        assertEquals("hapi-2", results[1].berrySessionId)
+        assertEquals("berry-2", results[1].berrySessionId)
         assertNull(results[2].berrySessionId)
         assertEquals("pi-3", results[2].piSessionId)
         assertEquals("session_active", results[2].error?.code)

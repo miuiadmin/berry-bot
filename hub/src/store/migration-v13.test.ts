@@ -15,7 +15,7 @@ describe('Store V12/V13→V14 schema reconciliation', () => {
     })
 
     it('scratchlist V12 DB migrates to V14 and preserves existing messages', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v14-test-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v14-test-'))
         const dbPath = join(dir, 'test.db')
         let store: Store | undefined
         try {
@@ -47,7 +47,7 @@ describe('Store V12/V13→V14 schema reconciliation', () => {
         ['V12', 12],
         ['V13', 13]
     ] as const)('repairs divergent %s DB missing session_scratchlist', (_label, version) => {
-        const dir = mkdtempSync(join(tmpdir(), `hapi-migration-v${version}-repair-test-`))
+        const dir = mkdtempSync(join(tmpdir(), `berry-migration-v${version}-repair-test-`))
         const dbPath = join(dir, 'test.db')
         let store: Store | undefined
         try {

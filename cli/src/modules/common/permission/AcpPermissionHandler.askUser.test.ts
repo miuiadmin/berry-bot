@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 
 type RegisteredHandler = (params: unknown) => Promise<void>
 
@@ -303,7 +303,7 @@ describe('AcpPermissionHandler session-scoped grants', () => {
 
     it('maps approved_for_session to allow_once when sessionScopedPermissionGrants is set', async () => {
         // Berry persists allow_always answers STICKILY in tool-policy.json —
-        // they outlive the session. A HAPI "allow for session" pick must
+        // they outlive the session. A Berry Bot "allow for session" pick must
         // therefore map to allow_once for berry backends.
         const harness = createHarness()
         const handler = new AcpPermissionHandler(

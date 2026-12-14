@@ -233,7 +233,7 @@ class ResponseFootersTest {
         val clicked = footer("clicked beta")
         assertTrue(clicked.requiresExport)
         val latest = footer("live gamma")
-        val path = java.io.File.createTempFile("hapi-test", ".txt")
+        val path = java.io.File.createTempFile("berry-test", ".txt")
         try {
             app.berry.companion.ui.components.writeUtf8TextExport(path, clicked.copyChunks())
             assertEquals("$prefix\n\nclicked beta", path.readText())

@@ -258,7 +258,7 @@ export type UserTextBlock = {
 export type AgentTextBlock = {
     kind: 'agent-text'
     id: string
-    /** Raw HAPI message ids represented by a coalesced streaming block. */
+    /** Raw Berry Bot message ids represented by a coalesced streaming block. */
     sourceMessageIds?: string[]
     localId: string | null
     createdAt: number
@@ -274,9 +274,9 @@ export type AgentTextBlock = {
 export type AgentReasoningBlock = {
     kind: 'agent-reasoning'
     id: string
-    /** Raw HAPI message ids represented by a coalesced streaming block. */
+    /** Raw Berry Bot message ids represented by a coalesced streaming block. */
     sourceMessageIds?: string[]
-    /** Raw HAPI message ids carrying `truncatedContent` for on-demand full expansion. */
+    /** Raw Berry Bot message ids carrying `truncatedContent` for on-demand full expansion. */
     truncatedMessageIds?: string[]
     localId: string | null
     createdAt: number
@@ -345,7 +345,7 @@ export type AgentEventBlock = {
 export type ToolCallBlock = {
     kind: 'tool-call'
     id: string
-    /** Raw HAPI message ids carrying `truncatedContent` for on-demand full expansion. */
+    /** Raw Berry Bot message ids carrying `truncatedContent` for on-demand full expansion. */
     truncatedMessageIds?: string[]
     localId: string | null
     createdAt: number

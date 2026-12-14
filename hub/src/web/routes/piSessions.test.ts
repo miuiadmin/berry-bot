@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { Hono } from 'hono'
-import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import { Store } from '../../store'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
@@ -226,14 +226,14 @@ describe('Pi session import', () => {
         expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(2)
     })
 
-    it('preserves a custom HAPI session name during later Pi reconciliation', () => {
+    it('preserves a custom Berry Bot session name during later Pi reconciliation', () => {
         const { store, engine } = setup()
         const source = transcript('native-renamed', [userMessage('native-renamed', 'entry-1', null, 'one', 1_000)])
         const first = importPiSession({ store, engine, namespace: 'default', machine: machine('machine-1'), transcript: source })
         const stored = store.sessions.getSession(first.hapiSessionId!)!
         store.sessions.updateSessionMetadata(
             stored.id,
-            { ...(stored.metadata as Record<string, unknown>), name: 'My custom HAPI title' },
+            { ...(stored.metadata as Record<string, unknown>), name: 'My custom Berry Bot title' },
             stored.metadataVersion,
             'default'
         )
@@ -245,7 +245,7 @@ describe('Pi session import', () => {
         const result = importPiSession({ store, engine, namespace: 'default', machine: machine('machine-1'), transcript: extended })
 
         expect(result.error).toBeUndefined()
-        expect((store.sessions.getSession(stored.id)?.metadata as { name?: string }).name).toBe('My custom HAPI title')
+        expect((store.sessions.getSession(stored.id)?.metadata as { name?: string }).name).toBe('My custom Berry Bot title')
     })
 
     it('keeps a mid-transcript incremental import idempotent and rebuilds missing user locators', () => {
@@ -316,7 +316,7 @@ describe('Pi session import', () => {
         expect((store.sessions.getSession(first.hapiSessionId!)?.metadata as { piImportState?: { state?: string } }).piImportState?.state).toBe('diverged')
     })
 
-    it('does not interleave new imported entries into an active HAPI session', () => {
+    it('does not interleave new imported entries into an active Berry Bot session', () => {
         const { store, engine } = setup()
         const first = importPiSession({
             store,

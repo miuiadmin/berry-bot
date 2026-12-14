@@ -19,7 +19,7 @@ const codeOf = (error: unknown): string => String((error as { code?: unknown } |
 describe('in the store, an error about a lock is given back as it is', () => {
     const made: Array<{ store: Store; other: Database; dir: string }> = []
     const make = (): { store: Store; other: Database; dir: string } => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-store-lock-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-store-lock-'))
         const path = join(dir, 'hub.db')
         const store = new Store(path)
         const other = new Database(path, { create: true, readwrite: true, strict: true })
@@ -37,15 +37,15 @@ describe('in the store, an error about a lock is given back as it is', () => {
     })
     let previousHome: string | undefined
     beforeAll(async () => {
-        previousHome = process.env.HAPI_HOME
-        process.env.HAPI_HOME = mkdtempSync(join(tmpdir(), 'hapi-store-lock-home-'))
+        previousHome = process.env.BERRY_HOME
+        process.env.BERRY_HOME = mkdtempSync(join(tmpdir(), 'berry-store-lock-home-'))
         _resetConfigurationForTests()
         await createConfiguration()
     })
     afterAll(() => {
         _resetConfigurationForTests()
-        if (previousHome === undefined) delete process.env.HAPI_HOME
-        else process.env.HAPI_HOME = previousHome
+        if (previousHome === undefined) delete process.env.BERRY_HOME
+        else process.env.BERRY_HOME = previousHome
     })
 
     it('by what otherwise answers a plain result — a machine\'s metadata, a session\'s metadata — and by what otherwise answers a plain no', async () => {

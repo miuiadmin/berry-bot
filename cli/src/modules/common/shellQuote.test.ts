@@ -4,8 +4,8 @@ import { shellJoin, windowsCommandQuote } from './shellQuote';
 
 describe('Windows hook command quoting', () => {
     it('quotes executable paths with spaces for cmd /c', () => {
-        expect(shellJoin(['C:\\Program Files\\HAPI\\hapi.exe', 'hook-forwarder'], 'win32'))
-            .toBe('"C:\\Program Files\\HAPI\\hapi.exe" hook-forwarder');
+        expect(shellJoin(['C:\\Program Files\\Berry Bot\\berry-bot.exe', 'hook-forwarder'], 'win32'))
+            .toBe('"C:\\Program Files\\Berry Bot\\berry-bot.exe" hook-forwarder');
     });
 
     it('preserves trailing backslashes and embedded quotes', () => {
@@ -14,8 +14,8 @@ describe('Windows hook command quoting', () => {
     });
 
     it('fails closed for cmd expansions that cannot be safely quoted', () => {
-        expect(() => windowsCommandQuote('C:\\Users\\%USERNAME%\\hapi.exe')).toThrow();
-        expect(() => windowsCommandQuote('C:\\Users\\name!\\hapi.exe')).toThrow();
+        expect(() => windowsCommandQuote('C:\\Users\\%USERNAME%\\berry-bot.exe')).toThrow();
+        expect(() => windowsCommandQuote('C:\\Users\\name!\\berry-bot.exe')).toThrow();
     });
 
     it.runIf(process.platform === 'win32')('round-trips argv through the documented cmd /c hook shell', () => {

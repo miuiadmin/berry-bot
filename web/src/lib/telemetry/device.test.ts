@@ -3,7 +3,7 @@ import { getOrCreateDeviceId, resolveDeviceKind, resolveLiveBaseUrl, resolveOrig
 import { DEVICE_STORAGE_KEY } from './state'
 
 /**
- * Device identity: kind priority (berry marker > telegram > pwa > browser),
+ * Device identity: kind priority (telegram > pwa > browser),
  * origin classification (local / cf-orange / direct), live baseUrl
  * re-resolution and the persisted device id.
  */
@@ -12,11 +12,6 @@ const originalMatchMedia = window.matchMedia
 
 afterEach(() => {
     window.matchMedia = originalMatchMedia
-    try {
-        delete (window as unknown as { __HAPI_WEB_SHELL__?: boolean }).__HAPI_WEB_SHELL__
-    } catch {
-        // ignore
-    }
     window.location.hash = ''
     window.history.replaceState(null, '', '/')
     localStorage.clear()
@@ -24,23 +19,8 @@ afterEach(() => {
 })
 
 describe('resolveDeviceKind priority', () => {
-    it('berry: the android-web shell marker wins over everything', () => {
-        window.matchMedia = (() => ({
-            matches: true, // standalone too — berry still wins
-            media: '',
-            onchange: null,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-            addListener: () => {},
-            removeListener: () => {},
-            dispatchEvent: () => false,
-        })) as typeof window.matchMedia
-        window.location.hash = '#tgWebAppData=x'
-        ;(window as unknown as { __HAPI_WEB_SHELL__?: boolean }).__HAPI_WEB_SHELL__ = true
-        expect(resolveDeviceKind()).toBe('berry')
-    })
-
     it('telegram: Mini App launch params beat pwa signals', () => {
+        window.matchMedia = vi.fn(() => ({ matches: true } as MediaQueryList))
         window.location.hash = '#tgWebAppVersion=8&tgWebAppData=x'
         expect(resolveDeviceKind()).toBe('telegram')
     })
@@ -98,12 +78,12 @@ describe('resolveOriginKind', () => {
 })
 
 describe('resolveLiveBaseUrl', () => {
-    it('prefers ?hub=, then localStorage hapi_hub_url, then the fallback', () => {
-        localStorage.setItem('hapi_hub_url', 'https://stored.example')
+    it('prefers ?hub=, then localStorage berry_hub_url, then the fallback', () => {
+        localStorage.setItem('berry_hub_url', 'https://stored.example')
         expect(resolveLiveBaseUrl('https://fallback.example')).toBe('https://stored.example')
         window.history.replaceState(null, '', '/?hub=https%3A%2F%2Fquery.example%2F')
         expect(resolveLiveBaseUrl('https://fallback.example')).toBe('https://query.example')
-        localStorage.removeItem('hapi_hub_url')
+        localStorage.removeItem('berry_hub_url')
         window.history.replaceState(null, '', '/')
         expect(resolveLiveBaseUrl('https://fallback.example')).toBe('https://fallback.example')
         expect(resolveLiveBaseUrl('')).toBe(window.location.origin)

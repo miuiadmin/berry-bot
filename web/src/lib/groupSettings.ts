@@ -6,7 +6,7 @@ import { getPathDisplayName } from '@/utils/path'
  * Groups are derived on the client from session metadata (machine + working
  * directory); the hub has no group entity to store preferences against. So
  * pin/rename state lives in localStorage next to the other per-browser
- * session-list state (`hapi.sessionLastSeen.v1`), keyed by the same group key
+ * session-list state (`berry.sessionLastSeen.v1`), keyed by the same group key
  * the list uses for collapse state (`${machineId}::${directory}`).
  */
 export type GroupSettingsEntry = {
@@ -16,7 +16,7 @@ export type GroupSettingsEntry = {
 
 export type GroupSettings = Record<string, GroupSettingsEntry>
 
-export const GROUP_SETTINGS_STORAGE_KEY = 'hapi.groupSettings.v1'
+export const GROUP_SETTINGS_STORAGE_KEY = 'berry.groupSettings.v1'
 
 export function loadGroupSettings(): GroupSettings {
     let raw: string | null = null

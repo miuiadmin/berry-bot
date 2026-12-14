@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
+import { API_VERSION, API_VERSION_HEADER } from '@berry/protocol'
 import { createConfiguration } from '../configuration'
 import { Store } from '../store'
 import type { EmbeddedWebAsset } from './embeddedAssets'
@@ -13,13 +14,13 @@ import { StaticCompressionCache, negotiateStaticEncodings } from './staticCompre
 
 const JWT_SECRET = new Uint8Array(randomBytes(32))
 
-const HTML_BODY = `<!doctype html><html><head><title>HAPI</title></head><body><div id="root">${'<span>hapi-shell</span>'.repeat(160)}</div></body></html>`
+const HTML_BODY = `<!doctype html><html><head><title>Berry Bot</title></head><body><div id="root">${'<span>berry-shell</span>'.repeat(160)}</div></body></html>`
 const JS_BODY = `// main bundle\nexport const payload = ${JSON.stringify('abcdef0123456789'.repeat(200))};\nconsole.log(payload.length);\n`
 const CSS_BODY = `/* styles */\n${'.app-shell { color: #111; background: #fff; padding: 12px; }\n'.repeat(80)}`
 const SW_BODY = `// service worker\nself.addEventListener('fetch', () => {});\n${'// cache-entry\n'.repeat(180)}`
 const MANIFEST_BODY = JSON.stringify({
-    name: 'HAPI',
-    short_name: 'HAPI',
+    name: 'Berry Bot',
+    short_name: 'Berry Bot',
     description: 'remote agent interface '.repeat(120),
     display: 'standalone'
 })
@@ -34,7 +35,7 @@ function newStore(): Store {
 }
 
 let homeDir = ''
-let previousHapiHome: string | undefined
+let previousBerryHome: string | undefined
 let distDir = ''
 let embeddedAssetMap = new Map<string, EmbeddedWebAsset>()
 
@@ -46,12 +47,12 @@ function writeFixture(relPath: string, content: string | Uint8Array): string {
 }
 
 beforeAll(async () => {
-    previousHapiHome = process.env.HAPI_HOME
-    homeDir = mkdtempSync(join(tmpdir(), 'hapi-web-server-home-'))
-    process.env.HAPI_HOME = homeDir
+    previousBerryHome = process.env.BERRY_HOME
+    homeDir = mkdtempSync(join(tmpdir(), 'berry-web-server-home-'))
+    process.env.BERRY_HOME = homeDir
     await createConfiguration()
 
-    distDir = mkdtempSync(join(tmpdir(), 'hapi-web-server-dist-'))
+    distDir = mkdtempSync(join(tmpdir(), 'berry-web-server-dist-'))
     const indexPath = writeFixture('/index.html', HTML_BODY)
     const jsPath = writeFixture('/assets/index-test.js', JS_BODY)
     const cssPath = writeFixture('/assets/index-test.css', CSS_BODY)
@@ -78,10 +79,10 @@ afterEach(() => {
 })
 
 afterAll(() => {
-    if (previousHapiHome === undefined) {
-        delete process.env.HAPI_HOME
+    if (previousBerryHome === undefined) {
+        delete process.env.BERRY_HOME
     } else {
-        process.env.HAPI_HOME = previousHapiHome
+        process.env.BERRY_HOME = previousBerryHome
     }
     // homeDir is deliberately left in place. createConfiguration() is a
     // process-wide singleton and bun runs every test file in one process, so
@@ -174,7 +175,7 @@ describe.each(['embeddedAssetMap', 'distDir'] as const)('web static asset servin
     })
 
     it('prefers pre-compressed .br and .gz sidecars when present alongside immutable /assets/* (OPT-24b)', async () => {
-        const sidecarDir = mkdtempSync(join(tmpdir(), 'hapi-web-sidecar-'))
+        const sidecarDir = mkdtempSync(join(tmpdir(), 'berry-web-sidecar-'))
         try {
             const indexPath = join(sidecarDir, 'index.html')
             const assetsDir = join(sidecarDir, 'assets')
@@ -385,5 +386,173 @@ describe('StaticCompressionCache & Accept-Encoding negotiation (OPT-24b)', () =>
         cache.set('huge', new Uint8Array(70))
         expect(cache.get('huge')).toBeNull()
         expect(cache.bytes).toBe(80)
+    })
+})
+
+describe('/health timeline staged rollout', () => {
+    const build = () => createWebApp({
+        getSyncEngine: () => null,
+        getSseManager: () => null,
+        getVisibilityTracker: () => null,
+        jwtSecret: JWT_SECRET,
+        store: newStore(),
+        vapidPublicKey: 'test-vapid-public-key',
+        embeddedAssetMap: null
+    })
+
+    const flags = ['TIMELINE_READ', 'TIMELINE_RANGE', 'CHANGE_CHECK', 'PREVIEW_BATCH', 'COMMAND_LEDGER', 'SESSION_COMMANDS', 'PREVIEW_PLANNER', 'AGENT_DIRECTORY']
+        .flatMap(key => [`BERRY_${key}`, `HAPI_${key}`])
+    let saved: Record<string, string | undefined> = {}
+    beforeAll(() => {
+        saved = {}
+        for (const name of flags) {
+            saved[name] = process.env[name]
+            delete process.env[name]
+        }
+    })
+    afterAll(() => {
+        for (const name of Object.keys(saved)) {
+            if (saved[name] === undefined) delete process.env[name]
+            else process.env[name] = saved[name]
+        }
+    })
+
+    it('omits the timelineRead capability key entirely while the rollout flag is off', async () => {
+        const body = await (await build().request('/health')).json() as { capabilities: Record<string, unknown> }
+        // The neighbours the hub already names are untouched.
+        expect(body.capabilities.workGraph).toBe(true)
+        expect(body.capabilities.modelRelay).toBe(false)
+        // The rollout key is absent, not false/0: a closed surface advertises nothing.
+        expect('timelineRead' in body.capabilities).toBe(false)
+        expect(body.capabilities.timelineRead).toBeUndefined()
+        for (const key of ['timelineRange', 'changeCheck', 'previewBatch', 'sessionCommands', 'agentDirectory']) {
+            expect(key in body.capabilities).toBe(false)
+        }
+    })
+
+    it('adds numeric versions alongside the existing health fields', async () => {
+        const app = build()
+        const health = async () => (await app.request('/health')).json() as Promise<{ capabilities: Record<string, unknown> }>
+        const baseline = (await health()).capabilities
+        expect(typeof baseline.titleSuggestion).toBe('boolean')
+        try {
+            process.env.BERRY_TIMELINE_RANGE = '1'
+            process.env.BERRY_CHANGE_CHECK = '1'
+            process.env.BERRY_PREVIEW_BATCH = '1'
+            process.env.BERRY_SESSION_COMMANDS = '1'
+            process.env.BERRY_AGENT_DIRECTORY = '1'
+            const independent = { ...baseline, timelineRange: 1, previewBatch: 1, sessionCommands: 1, agentDirectory: 1 }
+            expect((await health()).capabilities).toEqual(independent)
+            process.env.BERRY_TIMELINE_READ = '1'
+            expect((await health()).capabilities).toEqual({ ...independent, timelineRead: 1, changeCheck: 1 })
+        } finally {
+            for (const name of flags) delete process.env[name]
+        }
+    })
+
+    it('answers capabilities.timelineRead with the contract version when BERRY_TIMELINE_READ=1, keeping the existing header', async () => {
+        process.env.BERRY_TIMELINE_READ = '1'
+        try {
+            const response = await build().request('/health', { headers: { origin: 'https://ui.example' } })
+            expect(response.headers.get('access-control-expose-headers')).toContain(API_VERSION_HEADER)
+            expect(response.headers.get(API_VERSION_HEADER)).toBe(String(API_VERSION))
+            const body = await response.json() as { capabilities: Record<string, unknown> }
+            expect(body.capabilities.timelineRead).toBe(1)
+            expect(body.capabilities.workGraph).toBe(true)
+        } finally {
+            delete process.env.BERRY_TIMELINE_READ
+        }
+    })
+
+    it("keeps the key absent unless the flag is exactly '1'", async () => {
+        process.env.BERRY_TIMELINE_READ = 'true'
+        try {
+            const body = await (await build().request('/health')).json() as { capabilities: Record<string, unknown> }
+            expect('timelineRead' in body.capabilities).toBe(false)
+        } finally {
+            delete process.env.BERRY_TIMELINE_READ
+        }
+    })
+
+    it('opens on the legacy HAPI_TIMELINE_READ spelling too', async () => {
+        process.env.HAPI_TIMELINE_READ = '1'
+        try {
+            const body = await (await build().request('/health')).json() as { capabilities: Record<string, unknown> }
+            expect(body.capabilities.timelineRead).toBe(1)
+        } finally {
+            delete process.env.HAPI_TIMELINE_READ
+        }
+    })
+})
+
+describe('write-gate probe exemptions for read-only POSTs', () => {
+    /**
+     * The gate's write probe (`BEGIN IMMEDIATE`/`COMMIT`) runs before routing
+     * and auth unless exempt (`timelinePolicy.ts`). Count it by wrapping the gate's
+     * `canWrite` on the very object `createWebApp` captured.
+     */
+    function buildTrackedApp(): { app: ReturnType<typeof createWebApp>; probes: () => number } {
+        const store = newStore()
+        const gate = store.writeGate
+        const original = gate.canWrite.bind(gate)
+        let count = 0
+        gate.canWrite = () => {
+            count += 1
+            return original()
+        }
+        const app = createWebApp({
+            getSyncEngine: () => null,
+            getSseManager: () => null,
+            getVisibilityTracker: () => null,
+            jwtSecret: JWT_SECRET,
+            store,
+            vapidPublicKey: 'test-vapid-public-key',
+            embeddedAssetMap: null
+        })
+        return { app, probes: () => count }
+    }
+
+    it('does not probe the database for POST /api/sessions/:id/timeline/query', async () => {
+        const { app, probes } = buildTrackedApp()
+        // No token: the auth middleware answers 401 before any route — the
+        // probe (which runs ahead of both) is what this asserts about.
+        const response = await app.request('/api/sessions/sess-1/timeline/query', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ contract: 1, intent: { kind: 'tail', limit: 20 }, projection: 'messages.v1' })
+        })
+        expect([401, 404, 503]).toContain(response.status)
+        expect(probes()).toBe(0)
+    })
+
+    for (const path of ['/api/sync/check', '/api/sessions/previews']) {
+        it(`exempts only POST ${path} and still requires auth`, async () => {
+            const { app, probes } = buildTrackedApp()
+            expect((await app.request(path, { method: 'POST', body: '{}' })).status).toBe(401)
+            expect(probes()).toBe(0)
+            for (const method of ['PUT', 'PATCH', 'DELETE']) {
+                await app.request(path, { method })
+            }
+            for (const suffix of ['/', 'x', '/extra']) {
+                await app.request(path + suffix, { method: 'POST' })
+            }
+            expect(probes()).toBe(6)
+        })
+    }
+
+    it('still probes other POST /api routes and near-miss shapes of the exempted one', async () => {
+        const { app, probes } = buildTrackedApp()
+        await app.request('/api/sessions', { method: 'POST', body: '{}' })
+        await app.request('/api/sessions/sess-1/messages', { method: 'POST', body: '{}' })
+        await app.request('/api/sessions/sess-1/timeline/query/extra', { method: 'POST', body: '{}' })
+        await app.request('/api/sessions/sess-1/timeline/queryx', { method: 'POST', body: '{}' })
+        expect(probes()).toBe(4)
+    })
+
+    it('never probed GET /api requests and still does not', async () => {
+        const { app, probes } = buildTrackedApp()
+        await app.request('/api/bootstrap')
+        await app.request('/health')
+        expect(probes()).toBe(0)
     })
 })

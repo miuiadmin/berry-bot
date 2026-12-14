@@ -9,7 +9,7 @@ import {
     readSubagentParentToolUseId
 } from '@/claude/utils/transcriptEntry'
 import { getClaudeProjectsDir } from '@/claude/utils/path'
-import type { ClaudeLocalSessionSummary, ClaudeLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { ClaudeLocalSessionSummary, ClaudeLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 
 /**
  * Local Claude Code transcript reader for history import.

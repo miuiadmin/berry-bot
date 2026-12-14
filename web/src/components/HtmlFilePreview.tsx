@@ -8,8 +8,8 @@ const PREVIEW_SANDBOX = 'allow-scripts'
 
 /**
  * Opens the preview in a new tab. The tab itself is an inert about:blank
- * shell (same origin as HAPI, but it runs no code); the page still renders in
- * a sandboxed iframe there, so it never gets HAPI's origin.
+ * shell (same origin as Berry Bot, but it runs no code); the page still renders in
+ * a sandboxed iframe there, so it never gets Berry Bot's origin.
  */
 export function openHtmlPreviewWindow(srcDoc: string, title: string): void {
     const win = window.open('', '_blank')
@@ -30,7 +30,7 @@ export function openHtmlPreviewWindow(srcDoc: string, title: string): void {
 /**
  * Renders a workspace HTML file in a sandboxed iframe. Scripts run, but
  * without `allow-same-origin` the page gets an opaque origin: it cannot read
- * HAPI's storage, cookies or parent window, open popups, or navigate the top page.
+ * Berry Bot's storage, cookies or parent window, open popups, or navigate the top page.
  */
 export function HtmlFilePreview(props: { sessionId: string; filePath: string; html: string }) {
     const { api } = useAppContext()

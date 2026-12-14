@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import type { SyncEvent } from '@hapi/protocol/types'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import type { EventPublisher } from './eventPublisher'
@@ -7,9 +7,9 @@ import { SessionCache } from './sessionCache'
 import { SyncEngine } from './syncEngine'
 
 /**
- * A conversation keeps one reachable HAPI id: merges leave a durable redirect
+ * A conversation keeps one reachable Berry Bot id: merges leave a durable redirect
  * from the merged-away id, and a resume by native Claude id (current or
- * rotated-away) finds the owning HAPI session.
+ * rotated-away) finds the owning Berry Bot session.
  */
 
 function createPublisher(): EventPublisher {

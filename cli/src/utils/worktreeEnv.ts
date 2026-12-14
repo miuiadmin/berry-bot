@@ -11,11 +11,11 @@ export function readWorktreeEnv(): WorktreeInfo | null {
 }
 
 function readWorktreeFromEnv(): WorktreeInfo | null {
-    const basePath = process.env.HAPI_WORKTREE_BASE_PATH?.trim();
-    const branch = process.env.HAPI_WORKTREE_BRANCH?.trim();
-    const name = process.env.HAPI_WORKTREE_NAME?.trim();
-    const worktreePath = process.env.HAPI_WORKTREE_PATH?.trim();
-    const createdAtRaw = process.env.HAPI_WORKTREE_CREATED_AT?.trim();
+    const basePath = process.env.BERRY_WORKTREE_BASE_PATH?.trim();
+    const branch = process.env.BERRY_WORKTREE_BRANCH?.trim();
+    const name = process.env.BERRY_WORKTREE_NAME?.trim();
+    const worktreePath = process.env.BERRY_WORKTREE_PATH?.trim();
+    const createdAtRaw = process.env.BERRY_WORKTREE_CREATED_AT?.trim();
 
     if (!basePath || !branch || !name || !worktreePath || !createdAtRaw) {
         return null;

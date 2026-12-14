@@ -1,10 +1,10 @@
 ---
-description: "How CLIs, runners, the web app, native apps and Telegram sign in to a HAPI hub: the access token, QR sign-in, passkeys, JWT lifetimes and token rotation."
+description: "How CLIs, runners, the web app, native apps and Telegram sign in to a Berry Bot hub: the access token, QR sign-in, passkeys, JWT lifetimes and token rotation."
 ---
 
 # Authentication
 
-Everything that signs in to a HAPI hub — CLIs, runners, the web app, the
+Everything that signs in to a Berry Bot hub — CLIs, runners, the web app, the
 native apps and Telegram — ultimately depends on one secret: the hub's
 **access token** (`CLI_API_TOKEN`). This page explains each sign-in path, how
 sessions are kept alive, and what rotating the token revokes.
@@ -18,14 +18,14 @@ sessions are kept alive, and what rotating the token revokes.
 
 ## Access token
 
-On first start, `hapi hub` generates a random 256-bit token, prints it, and
-saves it as `cliApiToken` in `~/.hapi/settings.json`. To use your own token,
+On first start, `berry-bot hub` generates a random 256-bit token, prints it, and
+saves it as `cliApiToken` in `~/.berry-bot/settings.json`. To use your own token,
 set `CLI_API_TOKEN` in the hub's environment; it takes precedence over the
 file. The hub warns at startup if that token looks weak.
 
 ```bash
 # Show the token on the hub machine
-grep cliApiToken ~/.hapi/settings.json
+grep cliApiToken ~/.berry-bot/settings.json
 ```
 
 Treat the token like a password. Anyone who has it can control every session
@@ -48,31 +48,31 @@ The CLI and runner authenticate to the hub's `/cli` Socket.IO namespace and
 suffix). The CLI looks for it in this order:
 
 1. `CLI_API_TOKEN` environment variable
-2. `cliApiToken` in `~/.hapi/settings.json`
+2. `cliApiToken` in `~/.berry-bot/settings.json`
 3. An interactive prompt on first run, which saves the answer to
    `settings.json`. Non-interactive runs fail instead.
 
 ```bash
-hapi auth login    # Prompt for the token and save it
-hapi auth status   # Show hub URL, whether a token is set, and its source
-hapi auth logout   # Remove the saved token and this machine's ID
+berry-bot auth login    # Prompt for the token and save it
+berry-bot auth status   # Show hub URL, whether a token is set, and its source
+berry-bot auth logout   # Remove the saved token and this machine's ID
 ```
 
-`hapi auth logout` does not unset a `CLI_API_TOKEN` environment variable.
+`berry-bot auth logout` does not unset a `CLI_API_TOKEN` environment variable.
 
 On the hub machine itself, the CLI and hub share `settings.json`, so a local
-`hapi` works without extra setup. For a remote hub, also set `HAPI_API_URL`
+`berry-bot` works without extra setup. For a remote hub, also set `BERRY_API_URL`
 (or `apiUrl` in settings). Access proxies such as Cloudflare Access can be
-satisfied with `HAPI_EXTRA_HEADERS_JSON`. See
+satisfied with `BERRY_EXTRA_HEADERS_JSON`. See
 [Configuration](./configuration.md#cli).
 
 ## Web app
 
 1. Open the hub URL (for example `http://localhost:3006`), or the address
-   printed by `hapi hub --relay`.
+   printed by `berry-bot hub`.
 2. Enter the access token, with `:<namespace>` if you use namespaces.
 
-With `--relay`, the terminal also prints a link and QR code of the form
+The terminal also prints a link and QR code of the form
 `https://app.hapi.run/?hub=<hub-url>&token=<access-token>`. Opening it signs
 in without typing. The web app keeps the access token in the browser's local
 storage for that hub so it can renew its session.
@@ -89,16 +89,16 @@ for the steps in the web app.
 
 Requirements:
 
-- **`HAPI_PUBLIC_URL` must be the hub's canonical HTTPS origin**, such as
-  `https://hapi.example.com`: HTTPS, no path, query or credentials. Without
-  it, passkey requests fail with “Configure HAPI_PUBLIC_URL as the canonical
+- **`BERRY_PUBLIC_URL` must be the hub's canonical HTTPS origin**, such as
+  `https://hub.example.com`: HTTPS, no path, query or credentials. Without
+  it, passkey requests fail with “Configure BERRY_PUBLIC_URL as the canonical
   HTTPS Hub origin to use passkeys”. Clients must reach the hub through that
   same origin.
 - The web app must be served over HTTPS and allowed to open a popup.
 - A separately hosted web app needs its exact origin in the hub's
   `CORS_ORIGINS`; `*` is not enough to receive the sign-in callback.
 
-How it works: all HAPI passkeys use the shared relying party
+How it works: all Berry Bot passkeys use the shared relying party
 `auth.hapi.run`. Registration and browser sign-in open a small static page on
 that domain, which runs the WebAuthn ceremony and posts the result straight
 back to your hub. It never receives your access token, and it stores nothing:
@@ -115,7 +115,7 @@ Removal takes effect immediately on every device that signed in with it.
 ## Native apps
 
 Pair the iOS or Android app by scanning the hub's QR code, opening a
-`hapicompanion://bind?hub=<url>&code=<access-token>` link, or typing the hub
+`berrybot://bind?hub=<url>&code=<access-token>` link (legacy `hapicompanion://bind` links are also accepted), or typing the hub
 URL and access token. Use an HTTPS hub URL; Android rejects HTTP. See
 [Native apps → Pair with your hub](./native-apps.md#pair-with-your-hub).
 
@@ -134,14 +134,14 @@ passkey**:
 
 The official apps are trusted by the hub out of the box. If you build and sign
 the Android app yourself, add its signing-certificate origin to
-`HAPI_PASSKEY_NATIVE_ORIGINS` on the hub
+`BERRY_PASSKEY_NATIVE_ORIGINS` on the hub
 (`android:apk-key-hash:<base64url SHA-256>`, comma-separated). Self-built iOS
 apps need their own associated domain, which requires changing the shared
 relying party; that is not supported by configuration alone.
 
 ## Telegram
 
-When `TELEGRAM_BOT_TOKEN` is set, the hub's bot can open HAPI as a Telegram
+When `TELEGRAM_BOT_TOKEN` is set, the hub's bot can open Berry Bot as a Telegram
 Mini App. The first time, the Mini App asks for the access token
 (`token:<namespace>` if you use namespaces) and binds your Telegram account to
 that namespace. Later sign-ins use only Telegram's signed launch data. A
@@ -163,7 +163,7 @@ After a passkey sign-in, the client stores a 30-day **passkey session**
 instead of the access token. It cannot be used as an API token; the hub only
 exchanges it for a JWT after checking that the passkey still exists and is
 still valid. JWTs are signed with a hub-local key in
-`~/.hapi/jwt-secret.json`.
+`~/.berry-bot/jwt-secret.json`.
 
 The precise client contract, including 401 handling, is in the
 [Auth & pairing contract](../api/client-contract/auth.md).
@@ -176,8 +176,8 @@ Rotate the token when it may have leaked or someone should lose access:
    or, if you do not set it there, edit `cliApiToken` in the hub's
    `settings.json`. The environment variable wins over the file.
 2. Restart the hub.
-3. On every machine, run `hapi auth login` (or update `CLI_API_TOKEN`) and
-   restart the runner with `hapi runner start`.
+3. On every machine, run `berry-bot auth login` (or update `CLI_API_TOKEN`) and
+   restart the runner with `berry-bot runner start`.
 4. Sign in again on each web browser and native device with the new token,
    and add passkeys again.
 
@@ -192,6 +192,6 @@ What rotation revokes:
 | Telegram bindings | **Not revoked.** Bound Telegram accounts keep signing in. |
 
 To invalidate issued JWTs immediately, also stop the hub, delete
-`~/.hapi/jwt-secret.json`, and start it again; a new signing key is
+`~/.berry-bot/jwt-secret.json`, and start it again; a new signing key is
 generated. To remove a single device without rotating, delete the passkey it
 used.

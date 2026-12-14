@@ -13,10 +13,10 @@ import { bootstrapSession } from '@/agent/sessionFactory';
 import { SESSION_KEEP_ALIVE_INTERVAL_MS } from '@/api/keepAlive';
 import { formatMessageWithAttachments } from '@/utils/attachmentFormatter';
 import { getInvokedCwd } from '@/utils/invokedCwd';
-import { PermissionModeSchema } from '@hapi/protocol/schemas';
-import { isPermissionModeAllowedForFlavor } from '@hapi/protocol';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
-import type { SessionEndReason } from '@hapi/protocol';
+import { PermissionModeSchema } from '@berry/protocol/schemas';
+import { isPermissionModeAllowedForFlavor } from '@berry/protocol';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
+import type { SessionEndReason } from '@berry/protocol';
 function emitReadyIfIdle(props: {
     queueSize: () => number;
     shouldExit: boolean;
@@ -83,7 +83,7 @@ export async function runAgentSession(opts: {
         happyServer.url,
         '--tools',
         happyServer.toolNames.join(','),
-        '--hapi-session-id',
+        '--berry-session-id',
         session.sessionId,
     ]);
     const mcpServers = [

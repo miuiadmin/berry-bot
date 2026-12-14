@@ -1036,10 +1036,10 @@ describe('SessionRowSummary display preference wiring', () => {
     // settings dead. These tests pin the toggle → DOM contract so a silent
     // unwiring fails the gate.
     function setViewPrefs(prefs: { compactRows?: boolean, showPresenceBadge?: boolean }) {
-        localStorage.setItem('hapi-session-list-compact-rows', String(prefs.compactRows ?? false))
-        localStorage.setItem('hapi-session-list-show-presence-badge', String(prefs.showPresenceBadge ?? true))
-        localStorage.setItem('hapi-session-list-status', 'all')
-        localStorage.setItem('hapi-session-list-unread-only', 'false')
+        localStorage.setItem('berry-session-list-compact-rows', String(prefs.compactRows ?? false))
+        localStorage.setItem('berry-session-list-show-presence-badge', String(prefs.showPresenceBadge ?? true))
+        localStorage.setItem('berry-session-list-status', 'all')
+        localStorage.setItem('berry-session-list-unread-only', 'false')
     }
 
     it('renders the presence badge only when showPresenceBadge is on', () => {

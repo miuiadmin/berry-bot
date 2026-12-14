@@ -13,7 +13,7 @@ import {
     type CodexMessage,
     type CodexSessionEvent
 } from './utils/codexEventConverter';
-import { buildHapiMcpBridge } from './utils/buildHapiMcpBridge';
+import { buildBerryMcpBridge } from './utils/buildBerryMcpBridge';
 import { parseCodexCliOverrides, stripCodexCliOverrides } from './utils/codexCliOverrides';
 import { buildCodexPermissionModeCliArgs } from './utils/permissionModeConfig';
 import { BaseLocalLauncher } from '@/modules/common/launcher/BaseLocalLauncher';
@@ -90,13 +90,13 @@ export async function codexLocalLauncher(session: CodexSession): Promise<'switch
     const cwdOverride = parseCodexCliOverrides(session.codexArgs).cwd;
     const effectiveCodexCwd = cwdOverride ? resolve(session.path, cwdOverride) : session.path;
 
-    // Start hapi hub for MCP bridge (same as remote mode). Pass effective cwd so
-    // spawn_peer "." resolves under Codex --cd, not the HAPI process cwd.
-    const { server: happyServer, mcpServers } = await buildHapiMcpBridge(session.client, {
+    // Start berry-bot hub for MCP bridge (same as remote mode). Pass effective cwd so
+    // spawn_peer "." resolves under Codex --cd, not the Berry Bot process cwd.
+    const { server: happyServer, mcpServers } = await buildBerryMcpBridge(session.client, {
         workingDirectory: effectiveCodexCwd,
         skillLookup: { workingDirectory: effectiveCodexCwd, flavor: 'codex' },
     });
-    logger.debug(`[codex-local]: Started hapi MCP bridge server at ${happyServer.url}`);
+    logger.debug(`[codex-local]: Started berry-bot MCP bridge server at ${happyServer.url}`);
 
     const reportTranscriptSyncFailure = (transcriptPath: string, error: unknown): void => {
         const detail = error instanceof Error ? error.message : String(error);
@@ -312,7 +312,7 @@ export async function codexLocalLauncher(session: CodexSession): Promise<'switch
         const replayExistingHistory = session.shouldReplayTranscriptHistory();
         const createdScanner = await createCodexSessionScanner({
             transcriptPath,
-            // 中文注释：导入模式下允许 scanner 首次回放 transcript 全量内容，补齐 Codex 客户端里已有但 Hapi 还未看到的消息。
+            // 中文注释：导入模式下允许 scanner 首次回放 transcript 全量内容，补齐 Codex 客户端里已有但 Berry Bot 还未看到的消息。
             replayExistingHistory,
             onReplayComplete: () => {
                 finalizeTranscriptConversion(true);
@@ -519,6 +519,6 @@ export async function codexLocalLauncher(session: CodexSession): Promise<'switch
         if (!hookReady) {
             logger.debug('[codex-local]: SessionStart hook did not provide transcript path before shutdown');
         }
-        logger.debug('[codex-local]: Stopped hapi MCP bridge server');
+        logger.debug('[codex-local]: Stopped berry-bot MCP bridge server');
     }
 }

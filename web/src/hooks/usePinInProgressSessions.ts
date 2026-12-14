@@ -24,7 +24,7 @@ export const PIN_IN_PROGRESS_MODES: readonly PinInProgressMode[] = ['off', 'jobs
 /** New default when the preference has never been set. */
 export const DEFAULT_PIN_IN_PROGRESS_MODE: PinInProgressMode = 'off'
 
-export const PIN_IN_PROGRESS_STORAGE_KEY = 'hapi-pin-in-progress-sessions'
+export const PIN_IN_PROGRESS_STORAGE_KEY = 'berry-pin-in-progress-sessions'
 
 /**
  * One-time restore marker.
@@ -36,7 +36,7 @@ export const PIN_IN_PROGRESS_STORAGE_KEY = 'hapi-pin-in-progress-sessions'
  * is set and the stored value is honoured as written, including a deliberate
  * `jobs` / `all` picked in Settings afterwards.
  */
-export const PIN_IN_PROGRESS_RESTORE_MARKER_KEY = 'hapi-pin-in-progress-restored-v1'
+export const PIN_IN_PROGRESS_RESTORE_MARKER_KEY = 'berry-pin-in-progress-restored-v1'
 
 function isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof document !== 'undefined'

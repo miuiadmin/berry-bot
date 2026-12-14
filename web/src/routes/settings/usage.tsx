@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AgentQuotaAccount, AgentQuotaBucket, UpdateHubSettingsRequest, UsageSummaryBucket } from '@hapi/protocol/apiTypes'
+import type { AgentQuotaAccount, AgentQuotaBucket, UpdateHubSettingsRequest, UsageSummaryBucket } from '@berry/protocol/apiTypes'
 import { SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 import { useAppContext } from '@/lib/app-context'
 import { queryKeys } from '@/lib/query-keys'

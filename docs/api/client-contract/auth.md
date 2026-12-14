@@ -1,5 +1,5 @@
 ---
-description: "How a native client obtains and refreshes credentials for a HAPI hub, including pairing, JWTs and passkeys."
+description: "How a native client obtains and refreshes credentials for a Berry Bot hub, including pairing, JWTs and passkeys."
 ---
 
 # Auth & pairing
@@ -22,14 +22,14 @@ The hub's base token (`CLI_API_TOKEN`) is auto-generated on first run (32 random
 
 Source of truth: `hub/src/startHub.ts`, `web/src/components/settings/CompanionPairing.tsx`.
 
-The hub terminal (when started with `--relay`) prints two QR codes; the web app's Settings → Companion pairing screen renders the second one as well:
+The hub terminal (at startup) prints two QR codes; the web app's Settings → Companion pairing screen renders the second one as well:
 
 | QR | Format | Params |
 |----|--------|--------|
 | Web direct-access | `https://app.hapi.run/?hub=<url>&token=<accessToken>` | `hub`, `token` |
-| Companion deeplink | `hapicompanion://bind?hub=<url>&code=<accessToken>` | `hub`, `code` |
+| Companion deeplink | `berrybot://bind?hub=<url>&code=<accessToken>` | `hub`, `code` |
 
-Native clients register the `hapicompanion://` scheme and parse `bind` links: `hub` is the hub base URL, `code` is the access token. Note the param-name mismatch: the web QR carries the same value under `token=`, the companion deeplink under `code=`. A robust scanner may accept both forms; the deeplink form is the canonical one for natives. Always provide a manual fallback (type hub URL + access token) for `--relay`-less local hubs.
+Berry Bot clients register `berrybot://` and also accept legacy `hapicompanion://` links. When targeting a legacy client that only understands the old scheme, replace `berrybot://` with `hapicompanion://` without changing the encoded query. Both parse `bind` links: `hub` is the hub base URL, `code` is the access token. Note the param-name mismatch: the web QR carries the same value under `token=`, the companion deeplink under `code=`. A robust scanner may accept both forms; the deeplink form is the canonical one for natives. Always provide a manual fallback (type hub URL + access token) for local hubs.
 
 Both repository apps accept both QR forms in their in-app scanners. Android
 requires HTTPS for the hub and web-QR URL, and disables cleartext traffic in
@@ -40,7 +40,7 @@ the pairing examples. See [Native apps → Pairing](../../guide/native-apps.md#p
 Both apps normalize hub identities to `scheme://host[:port]`, lowercasing
 scheme/host and removing default ports, paths, queries and fragments. Reverse
 proxies must expose the hub at that origin, not solely under a path prefix.
-Sources: iOS `HapiClient/Auth/HubRegistry.swift` (`HubURLNormalization`),
+Sources: iOS `BerryClient/Auth/HubRegistry.swift` (`HubURLNormalization`),
 Android `core/data/.../auth/HubUrls.kt` and `core/protocol/.../pairing/PairingLinks.kt`.
 
 ## Access-token grammar
@@ -101,8 +101,8 @@ Source of truth: `hub/src/web/middleware/auth.ts`.
 
 ## Silent re-auth (401 handling)
 
-Native implementations: iOS `HapiClient/Auth/AuthManager.swift` and
-`HapiClient/APIClient.swift`; Android `core/data/.../auth/TokenAuthenticator.kt`.
+Native implementations: iOS `BerryClient/Auth/AuthManager.swift` and
+`BerryClient/APIClient.swift`; Android `core/data/.../auth/TokenAuthenticator.kt`.
 Web reference: `web/src/api/client.ts` (`request()`),
 `web/src/hooks/useAuth.ts` (`refreshAuth`).
 
@@ -129,7 +129,7 @@ from either client can sign in to the other, for the **same Hub and namespace**.
 The public key and credential-to-namespace mapping stay in that Hub's database;
 the official authentication site is static, not an account server.
 
-Set `HAPI_PUBLIC_URL` to the Hub's canonical **HTTPS origin** (no path, query,
+Set `BERRY_PUBLIC_URL` to the Hub's canonical **HTTPS origin** (no path, query,
 credentials, or fragment). The configured origin, never an untrusted proxy Host
 header, identifies the Hub. The client must connect through that same origin.
 The web app must also use HTTPS and allow the authentication popup. Separately
@@ -284,10 +284,11 @@ minutes; that same position already compromises the shared RP.
   `/.well-known/apple-app-site-association` lists `XJB862F92W.run.hapi.app`.
   Expected client-data origin: `https://auth.hapi.run`.
 - Android uses Credential Manager. The RP's static `/.well-known/assetlinks.json`
-  grants `delegate_permission/common.get_login_creds` to `run.hapi.companion`
-  with the official signing-certificate fingerprint. Expected origin:
+  grants `delegate_permission/common.get_login_creds` to the upstream `run.hapi.companion`
+  with its signing-certificate fingerprint. Berry Bot (`com.berry.bot`) needs its own
+  entry matching its signing certificate before using native passkeys. Expected origin:
   `android:apk-key-hash:<base64url SHA-256 certificate digest>`.
-- `HAPI_PASSKEY_NATIVE_ORIGINS` adds explicitly trusted Android signing-certificate
+- `BERRY_PASSKEY_NATIVE_ORIGINS` adds explicitly trusted Android signing-certificate
   origins for debug builds. Arbitrary HTTPS origins and per-Hub RP overrides
   are not accepted. Forks change the shared constant, static site and app
   associations together.

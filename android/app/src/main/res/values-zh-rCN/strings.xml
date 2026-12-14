@@ -292,7 +292,7 @@
     <string name="settings_auto_title_per_turn_desc">默认关闭。开启后受支持的智能体会改为在每轮对话结束时重写会话标题（而非仅任务变化时才改名），标题随焦点变化保持最新。手动改名的会话会被锁定保护、标题不再被覆盖；重新打开此开关会清除全部锁定。对新开/恢复的会话生效。</string>
     <string name="settings_section_peer_tools">Peer 会话工具</string>
     <string name="settings_disable_peer_tools">禁用 peer 会话工具</string>
-    <string name="settings_disable_peer_tools_desc">默认关闭。开启后新会话中的智能体将看不到 list_peers / inspect_peer / ping_peer 三个工具，提示词指引同步移除，防止跨会话上下文污染。终端 hapi ping-peer 不受影响。可用每台机器的 HAPI_DISABLE_PEER_TOOLS 环境变量覆盖此值。</string>
+    <string name="settings_disable_peer_tools_desc">默认关闭。开启后新会话中的智能体将看不到 list_peers / inspect_peer / ping_peer 三个工具，提示词指引同步移除，防止跨会话上下文污染。终端 berry-bot ping-peer 不受影响。可用每台机器的 BERRY_DISABLE_PEER_TOOLS 环境变量覆盖此值。</string>
     <string name="settings_hub_save_failed">无法保存：%1$s</string>
 
     <string name="settings_section_insights">洞察</string>
@@ -443,7 +443,7 @@
     <string name="settings_models_machines_synced">全部机器已同步</string>
     <string name="settings_models_machines_waiting">等待 %1$s</string>
     <string name="settings_models_broken_migration_title">模型清单坏了</string>
-    <string name="settings_models_broken_migration_body">hub 没能把旧版 hapi 存在清单里的钥匙抹掉（试了两次）。修好之前，这份清单不读、不改、不用；hub 的日志里写着是哪一步失败的。</string>
+    <string name="settings_models_broken_migration_body">hub 没能把旧版 Berry Bot 存在清单里的钥匙抹掉（试了两次）。修好之前，这份清单不读、不改、不用；hub 的日志里写着是哪一步失败的。</string>
     <!-- Web `settings.models.broken.unreadable-not-set-aside`：清单形状不对，且 hub 连挪开另存都没做成。没有专属文案的 broken 值仍回退到下面的通用 `settings_models_broken_unreadable_*`。 -->
     <string name="settings_models_broken_not_set_aside_title">模型清单读不出来，也没能挪开另存</string>
     <string name="settings_models_broken_not_set_aside_body">hub 设置里存的清单不是这一版认的形状，hub 想把它挪开另存，却写不进去（磁盘满了，或者不可写）。什么都没动：清单还原样留在那里。腾出空间，或者让磁盘可写，然后重启 hub；之后页面会请你确认，清单再重建。</string>
@@ -511,7 +511,7 @@
     <string name="settings_models_agent_status_legacy">保留机器上原有的配置</string>
     <string name="settings_models_agent_status_unconfigured">这台机器上还没配置</string>
     <string name="settings_models_agent_status_unsupported">这台机器上用不了</string>
-    <string name="settings_models_agent_status_old_runner">hapi 要升级</string>
+    <string name="settings_models_agent_status_old_runner">Berry Bot 要升级</string>
     <string name="settings_models_agent_status_not_collected">还没读取</string>
     <string name="settings_models_collect_all">重新读取所有机器</string>
     <string name="settings_models_collecting_all">读取中…</string>
@@ -855,7 +855,7 @@
     <string name="bots_create_advanced">高级选项</string>
     <string name="bots_create_home_dir">主目录</string>
     <string name="bots_create_home_dir_hint">默认：%1$s。开头的 ~ 会在目标机器上展开。</string>
-    <string name="bots_create_home_dir_pending">输入名称后可预览默认目录（~/.hapi/bots/&lt;name&gt;）。</string>
+    <string name="bots_create_home_dir_pending">输入名称后可预览默认目录（~/.berry-bot/bots/&lt;name&gt;）。</string>
     <string name="bots_create_home_dir_no_slug">这个名字里没有字母或数字，无法自动生成目录名；请在上方填写主目录。</string>
     <string name="bots_create_submit">创建机器人</string>
     <string name="bots_create_creating">正在创建…</string>
@@ -1262,6 +1262,8 @@
     <string name="send_blocked_outbox_full_kept">这个标签页里没发出去的消息太多了，先重试或删掉几条再发；这一条还留在输入框里。</string>
     <string name="chat_outbox_history_load_failed">消息没能加载出来</string>
     <!-- What a failed row kept for an edit of a stopped send says while the hub has not answered for the original (web `queuedMessages.editAwaitingCancel`). -->
+    <string name="send_receipt_unknown">发送结果待确认</string>
+    <string name="send_receipt_check">查询回执</string>
     <string name="send_awaiting_cancel">没发出去，等确认原来那条已取消后才能再发</string>
     <string name="send_action_dismiss_failed">删掉这条消息</string>
     <!-- What is said of a send the user stopped while it was still on its wire, and of an edit of one (web `queuedMessages.cancel*`, `queuedMessages.edit*`). -->
@@ -1853,7 +1855,7 @@
     <string name="settings_dictation_provider">转录提供商</string>
     <string name="settings_dictation_language">语言</string>
     <string name="settings_dictation_language_auto">自动检测</string>
-    <!-- Cursor reopen gate + migration banner (tiann/hapi#1084, #873; slice C) -->
+    <!-- Cursor reopen gate + migration banner (upstream #1084, #873; slice C) -->
     <string name="sessions_reopen_cursor_missing">记录设备上的 Cursor 聊天数据已不可用。</string>
     <string name="sessions_reopen_cursor_checking">正在检查记录设备上的 Cursor 聊天数据是否仍然可用。</string>
     <string name="sessions_reopen_cursor_unverified">无法验证 Cursor 聊天数据（运行器可能过旧）。仍可尝试重新打开——若失败，请在该机器上升级 CLI。</string>
@@ -2344,7 +2346,7 @@
     <!-- The hub's switches on the General page (batch 53; web `settings.general.githubPrAwareness*`, `.inputTranslation*`, `.peerTools*`, `.developerMode*`, `.sessionSummary.description`, `.sessionTitles.description`). -->
     <string name="settings_github_pr_awareness">GitHub PR 感知</string>
     <string name="settings_github_pr_awareness_desc">显示 PR 标签，并允许会话关联到 GitHub 拉取请求。默认关闭。</string>
-    <string name="settings_github_pr_awareness_env_pinned">由 HAPI_GITHUB_PR_AWARENESS 固定</string>
+    <string name="settings_github_pr_awareness_env_pinned">由 BERRY_GITHUB_PR_AWARENESS 固定</string>
     <string name="settings_section_input_translation">输入翻译</string>
     <string name="settings_translate_input_by_default">默认将我的消息翻译为英文</string>
     <string name="settings_translate_input_by_default_desc">对所有未单独设置的会话生效。可通过输入框上方的 EN 按钮或 ⋮ 菜单为单个会话切换。</string>
@@ -2355,13 +2357,13 @@
     <string name="settings_developer_mode_description">用于性能分析与排障的自愿共享诊断；不开启则零采集、零上传。</string>
     <string name="settings_telemetry">共享诊断遥测</string>
     <string name="settings_telemetry_desc">默认关闭。开启后本设备与 hub 会记录性能计时（接口耗时、P95/P99）、异常与会话浏览元数据，并上传到你的 hub 供分析。绝不采集消息正文与标题；凭据在上传前已剥离。等级：1 元数据 / 2 详细 / 3 调试（24 小时后自动关闭）。</string>
-    <string name="settings_telemetry_env_pinned">等级被 hub 上的 HAPI_TELEMETRY_LEVEL 环境变量钉死。</string>
+    <string name="settings_telemetry_env_pinned">等级被 hub 上的 BERRY_TELEMETRY_LEVEL 环境变量钉死。</string>
     <string name="settings_summaries_description">选择是否让受支持的智能体输出状态摘要，以及是否在聊天中显示。</string>
     <string name="settings_titles_description">控制智能体会话的标题更新方式。</string>
 
     <!-- The agents block of the General page: the hub's spawn defaults (batch 54; web `settings.general.agents.*`, `settings.general.peerSpawn.*`). -->
     <string name="settings_section_agents">智能体</string>
-    <string name="settings_agents_description">新建会话与对等 spawn（MCP spawn_peer / hapi spawn-peer）共用的中心级默认值。</string>
+    <string name="settings_agents_description">新建会话与对等 spawn（MCP spawn_peer / berry-bot spawn-peer）共用的中心级默认值。</string>
     <string name="settings_spawn_agent">默认智能体</string>
     <string name="settings_spawn_permission_mode">默认权限模式</string>
     <string name="settings_spawn_model">默认模型</string>
@@ -2371,7 +2373,7 @@
     <string name="model_catalog_reason_unreachable">这台机器连不上</string>
     <string name="model_catalog_reason_unavailable">这台机器用不了</string>
     <string name="model_catalog_reason_machine_offline">那台机器不在线</string>
-    <string name="model_catalog_reason_machine_old_runner">那台机器的 hapi 要升级</string>
+    <string name="model_catalog_reason_machine_old_runner">那台机器的 Berry Bot 要升级</string>
     <string name="model_catalog_reason_started_before_catalog">这个会话是升级前开的，重开一次之后才能切到其他网关的模型</string>
     <string name="model_catalog_reason_started_locally">这个会话是在终端里续开的，重开一次之后才能切到其他网关的模型</string>
     <string name="model_catalog_reason_model_missing">网关最近没有列出这个模型</string>
@@ -2414,4 +2416,7 @@
     <string name="sessions_archive_all_failed">%1$d/%2$d 个会话未归档。</string>
     <string name="sessions_delete_waiting_for_archive">等待归档完成…</string>
     <string name="sessions_delete_waiting_for_archive_description">归档尚未完成，暂时无法删除。请等待归档完成后再确认删除。</string>
+    <string name="machines_upgrade_runner">OTA 升级运行器</string>
+    <string name="machines_upgrading_runner">正在升级…</string>
+    <string name="machines_upgrade_runner_failed">升级运行器失败</string>
 </resources>

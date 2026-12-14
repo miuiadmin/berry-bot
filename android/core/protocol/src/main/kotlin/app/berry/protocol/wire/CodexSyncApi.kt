@@ -1,6 +1,8 @@
 package app.berry.protocol.wire
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 /**
  * One local Codex session as listed by `GET /api/codex/sessions`
@@ -86,6 +88,8 @@ data class CodexDesktopScriptResponse(
     val syncedCount: Int? = null,
     val sessionIds: List<String>? = null,
     /** Created Berry session ids, parallel to [sessionIds] when present. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionIds")
     val berrySessionIds: List<String>? = null,
 )
 
@@ -134,6 +138,8 @@ data class CodexDesktopStatusResponse(
 @Serializable
 data class CodexDuplicateSessionGroup(
     val codexSessionId: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionIds")
     val berrySessionIds: List<String> = emptyList(),
     val canonicalSessionId: String? = null,
     val removedSessionIds: List<String>? = null,

@@ -1,4 +1,4 @@
-import { SESSION_LIFECYCLE_ARCHIVED } from '@hapi/protocol'
+import { SESSION_LIFECYCLE_ARCHIVED } from '@berry/protocol'
 import type { Session, SessionSummary } from '@/types/api'
 
 /**

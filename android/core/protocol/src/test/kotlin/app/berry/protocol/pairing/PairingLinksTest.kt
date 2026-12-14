@@ -9,7 +9,7 @@ class PairingLinksTest {
     @Test
     fun `parse accepts the companion deeplink form`() {
         // The pre-rename scheme is still answered: links already printed keep working.
-        val link = PairingLinks.parse("hapicompanion://bind?hub=https://hub.example.com:8443&code=abc123")
+        val link = PairingLinks.parse("berrybot://bind?hub=https://hub.example.com:8443&code=abc123")
 
         assertEquals(BindLink(hubUrl = "https://hub.example.com:8443", accessToken = "abc123"), link)
     }
@@ -19,10 +19,10 @@ class PairingLinksTest {
         // Exactly what the hub prints as the first QR (startHub.ts):
         // `${webUrl}/?${new URLSearchParams({hub, token})}`.
         val link = PairingLinks.parse(
-            "https://app.berry.run/?hub=https%3A%2F%2Fdemo.hapi.run&token=tok_9f8%3Adefault"
+            "https://app.berry.run/?hub=https%3A%2F%2Fdemo.example.com&token=tok_9f8%3Adefault"
         )
 
-        assertEquals("https://demo.hapi.run", link?.hubUrl)
+        assertEquals("https://demo.example.com", link?.hubUrl)
         assertEquals("tok_9f8:default", link?.accessToken)
     }
 
@@ -70,7 +70,7 @@ class PairingLinksTest {
 
     @Test
     fun `web form rejects non-https schemes and malformed input`() {
-        assertNull(PairingLinks.parseWebUrl("hapicompanion://bind?hub=https%3A%2F%2Fh.example.com&code=x"))
+        assertNull(PairingLinks.parseWebUrl("berrybot://bind?hub=https%3A%2F%2Fh.example.com&code=x"))
         assertNull(PairingLinks.parseWebUrl("ftp://app.berry.run/?hub=https%3A%2F%2Fh.example.com&token=x"))
         assertNull(PairingLinks.parseWebUrl(""))
         assertNull(PairingLinks.parseWebUrl("not a uri at all"))
@@ -100,7 +100,7 @@ class PairingLinksTest {
     @Test
     fun `a pasted link tolerates surrounding whitespace`() {
         // A paste from a chat message or a shell prompt arrives with newlines.
-        val link = PairingLinks.parse("  hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com&code=tok%3Ateam\n")
+        val link = PairingLinks.parse("  berrybot://bind?hub=https%3A%2F%2Fhub.example.com&code=tok%3Ateam\n")
 
         assertEquals("https://hub.example.com", link?.hubUrl)
         assertEquals("tok:team", link?.accessToken)
@@ -108,19 +108,19 @@ class PairingLinksTest {
 
     @Test
     fun `a pasted link must carry both halves`() {
-        assertNull(PairingLinks.parse("hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com"))
-        assertNull(PairingLinks.parse("hapicompanion://bind?code=tok"))
-        assertNull(PairingLinks.parse("hapicompanion://bind"))
+        assertNull(PairingLinks.parse("berrybot://bind?hub=https%3A%2F%2Fhub.example.com"))
+        assertNull(PairingLinks.parse("berrybot://bind?code=tok"))
+        assertNull(PairingLinks.parse("berrybot://bind"))
         assertNull(PairingLinks.parse("https://app.berry.run/?hub=https%3A%2F%2Fhub.example.com"))
     }
 
     @Test
     fun `junk that merely looks like a link stays junk`() {
-        assertNull(PairingLinks.parse("hapicompanion://bind?hub=not-a-url&code=tok"))
-        assertNull(PairingLinks.parse("hapicompanion://bind?hub=http%3A%2F%2Fhub.example.com&code=tok"))
-        assertNull(PairingLinks.parse("hapicompanion://other?hub=https%3A%2F%2Fhub.example.com&code=tok"))
-        assertNull(PairingLinks.parse("hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com&code="))
-        assertNull(PairingLinks.parse("hapicompanion://bind?hub=https%3A%2F%2Fhub.example.com&code=%zz"))
+        assertNull(PairingLinks.parse("berrybot://bind?hub=not-a-url&code=tok"))
+        assertNull(PairingLinks.parse("berrybot://bind?hub=http%3A%2F%2Fhub.example.com&code=tok"))
+        assertNull(PairingLinks.parse("berrybot://other?hub=https%3A%2F%2Fhub.example.com&code=tok"))
+        assertNull(PairingLinks.parse("berrybot://bind?hub=https%3A%2F%2Fhub.example.com&code="))
+        assertNull(PairingLinks.parse("berrybot://bind?hub=https%3A%2F%2Fhub.example.com&code=%zz"))
         assertNull(PairingLinks.parse("\u0000\u0001"))
     }
 }

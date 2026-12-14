@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SessionLaunchPlanSchema, type ModelLaunchPlan } from '@hapi/protocol/modelCatalog'
+import { SessionLaunchPlanSchema, type ModelLaunchPlan } from '@berry/protocol/modelCatalog'
 import { LaunchNotResolvableError, isLaunchPlan, resolveModelLaunch, type ClaudeKeyOnThisMachine } from './launchResolution'
 
-/** The hub's entry, as the runner hands it over (`HAPI_HUB_ENTRY`). */
+/** The hub's entry, as the runner hands it over (`BERRY_HUB_ENTRY`). */
 const HUB = 'https://hub.example.com'
 /** A session token the hub put into a plan (16+ characters, as the schema asks). */
 const TOKEN = 'sess-token-0123456789abcdef0123'
@@ -23,11 +23,11 @@ const remoteClaudePlan: ModelLaunchPlan = {
 
 /** What the hub says about a dsh route to a gateway elsewhere. */
 const remoteDshRoute: NonNullable<ModelLaunchPlan['dsh']>['routes'][number] = {
-    route: 'hapi-bbbbbbbb',
+    route: 'berry-bbbbbbbb',
     displayName: 'Gateway B',
     sourceId: 'src_bbbbbbbb',
     baseUrl: 'https://gw-b.example.com/v1',
-    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
     api: 'openai-responses',
     provider: { timeoutMs: 60000 },
     models: [{ id: 'gpt-x' }, { id: 'listed-only' }],
@@ -91,8 +91,8 @@ describe('resolveModelLaunch: Claude Code', () => {
         const withSlash = await resolveModelLaunch(remoteClaudePlan, { hubEntry: `${HUB}/` })
         expect(withSlash.claude?.env.ANTHROPIC_BASE_URL).toBe(`${HUB}/cli/model-call/claude/src_aaaaaaaa`)
 
-        const prefixed = await resolveModelLaunch(remoteClaudePlan, { hubEntry: 'https://example.com/hapi//' })
-        expect(prefixed.claude?.env.ANTHROPIC_BASE_URL).toBe('https://example.com/hapi/cli/model-call/claude/src_aaaaaaaa')
+        const prefixed = await resolveModelLaunch(remoteClaudePlan, { hubEntry: 'https://example.com/berry-bot//' })
+        expect(prefixed.claude?.env.ANTHROPIC_BASE_URL).toBe('https://example.com/berry-bot/cli/model-call/claude/src_aaaaaaaa')
     })
 
     it('fills a gateway this machine holds the key for in from the machine, and marks nothing as framed', async () => {
@@ -178,10 +178,10 @@ describe('resolveModelLaunch: dsh', () => {
             catalogRevision: 7,
             dsh: {
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Gateway B',
                     baseUrl: `${HUB}/cli/model-call/dsh/src_bbbbbbbb`,
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     apiKey: TOKEN,
                     api: 'openai-responses',
                     provider: { timeoutMs: 60000 },
@@ -225,7 +225,7 @@ describe('resolveModelLaunch: dsh', () => {
         // One route that cannot be started is enough to refuse the plan: a session must not start with half of it.
         const mixed: ModelLaunchPlan = {
             catalogRevision: 7,
-            dsh: { routes: [remoteDshRoute, { ...remoteDshRoute, route: 'hapi-cccccccc', displayName: 'Gateway C', sourceId: 'src_cccccccc', keyHere: true }] },
+            dsh: { routes: [remoteDshRoute, { ...remoteDshRoute, route: 'berry-cccccccc', displayName: 'Gateway C', sourceId: 'src_cccccccc', keyHere: true }] },
             relay: { token: TOKEN, sources: ['src_bbbbbbbb', 'src_cccccccc'] },
         }
         await expect(resolveModelLaunch(mixed, { hubEntry: HUB })).rejects.toThrow(/Gateway C/)
@@ -304,7 +304,7 @@ describe('resolveModelLaunch: dsh', () => {
         const resolved = await resolveModelLaunch(plan, { hubEntry: HUB })
         // As the machine has it: the name of where the key lives is in it, and nothing was added to it — no token, no entry.
         expect(resolved.dsh?.ownRoutes).toEqual(plan.dsh?.ownRoutes)
-        expect(resolved.dsh?.routes.map((route) => route.route)).toEqual(['hapi-bbbbbbbb'])
+        expect(resolved.dsh?.routes.map((route) => route.route)).toEqual(['berry-bbbbbbbb'])
         expect(JSON.stringify(resolved.dsh?.ownRoutes)).not.toContain(TOKEN)
         expect(SessionLaunchPlanSchema.parse(resolved)).toEqual(resolved)
         // Alone, with no route of the catalog and nothing pointed: still a dsh part, for that row alone.
@@ -329,10 +329,10 @@ describe('resolveModelLaunch: plans of either shape', () => {
         },
         dsh: {
             routes: [{
-                route: 'hapi-bbbbbbbb',
+                route: 'berry-bbbbbbbb',
                 displayName: 'Gateway B',
                 baseUrl: 'https://gw-b.example.com',
-                apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                 apiKey: 'sk-dsh-of-the-previous-build',
                 models: [{ id: 'm1' }],
             }],

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BotSummary } from '@hapi/protocol'
+import type { BotSummary } from '@berry/protocol'
 import { I18nProvider } from '@/lib/i18n-context'
 import { BotLedgerBar } from './BotLedgerBar'
 
@@ -10,7 +10,7 @@ function bot(needsYou: number): BotSummary {
         name: 'Release manager',
         purpose: '',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',

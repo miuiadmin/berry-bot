@@ -25,7 +25,7 @@ describe('directory RPC handlers', () => {
             await rm(outsideDir, { recursive: true, force: true })
         }
 
-        rootDir = await createTempDir('hapi-dir-handler')
+        rootDir = await createTempDir('berry-bot-dir-handler')
         await mkdir(join(rootDir, 'src'), { recursive: true })
         await writeFile(join(rootDir, 'src', 'index.ts'), 'console.log("ok")')
         await writeFile(join(rootDir, 'README.md'), '# test')
@@ -99,7 +99,7 @@ describe('directory RPC handlers', () => {
     })
 
     it('does not expose metadata for a symlinked directory outside the workspace', async () => {
-        outsideDir = await createTempDir('hapi-dir-handler-outside')
+        outsideDir = await createTempDir('berry-bot-dir-handler-outside')
         await writeFile(join(outsideDir, 'secret.txt'), 'secret')
         try {
             await symlink(outsideDir, join(rootDir, 'linked'), 'junction')

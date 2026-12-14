@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import { archiveLocalCodexSession, listLocalCodexSessionSummaries, listLocalCodexSessionsWithMessagesByIds } from './codexSessions'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -96,7 +96,7 @@ describe('listLocalCodexSessionSummaries', () => {
                 payload: {
                     id: 'fork-session-id',
                     cwd: '/tmp/project',
-                    originator: 'hapi-codex-client',
+                    originator: 'berry-bot-codex-client',
                     cli_version: '0.142.3',
                     source: 'vscode',
                     forked_from_id: 'original-session-id'

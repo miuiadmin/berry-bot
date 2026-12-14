@@ -159,7 +159,7 @@ object RemoteDirectoryPath {
 
 /**
  * The machine the browse page opens on (web `WorkspaceBrowser`'s machine effect): the one it was handed, then the one
- * the new-session form used last (web reads `hapi:lastMachineId` from localStorage, the app its
+ * the new-session form used last (web reads `berry:lastMachineId` from localStorage, the app its
  * [app.berry.companion.feature.newsession.NewSessionPrefs.lastMachineId]), then the first machine that can be browsed
  * at all — one that reports no workspace root has nothing to list, so it is not a place to open on while another
  * machine is — and the first machine of any kind only when none can be browsed.

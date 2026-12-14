@@ -230,7 +230,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     }, [])
 
     return (
-        <div data-hapi-share-exclude="true" className="aui-reasoning-group my-3 overflow-hidden rounded-2xl bg-[var(--app-reasoning-bg)]">
+        <div data-berry-share-exclude="true" className="aui-reasoning-group my-3 overflow-hidden rounded-2xl bg-[var(--app-reasoning-bg)]">
             <button
                 type="button"
                 onClick={handleToggle}
@@ -257,7 +257,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
             >
                 <div
                     ref={scrollRef}
-                    data-hapi-nested-scroll="true"
+                    data-berry-nested-scroll="true"
                     tabIndex={isOpen ? 0 : -1}
                     onScroll={handleScroll}
                     onPointerDown={claimNestedPointerScroll}
@@ -275,7 +275,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
                         <div
                             role="status"
                             aria-live="polite"
-                            data-hapi-loading-full-content="true"
+                            data-berry-loading-full-content="true"
                             className="mb-2 flex items-center gap-1.5 text-xs text-[var(--app-hint)]"
                         >
                             <ShimmerDot />

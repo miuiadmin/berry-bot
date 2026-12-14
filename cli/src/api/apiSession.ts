@@ -13,9 +13,9 @@ import { AsyncLock } from '@/utils/lock'
 import type { RawJSONLines } from '@/claude/types'
 import { configuration } from '@/configuration'
 import { sessionSocketReconnectOptions } from './socketReconnect'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from "@hapi/protocol"
-import type { SessionEndReason } from '@hapi/protocol'
-import type { ClientToServerEvents, ServerToClientEvents, StreamKind, TerminalOutputPayload, Update } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from "@berry/protocol"
+import type { SessionEndReason } from '@berry/protocol'
+import type { ClientToServerEvents, ServerToClientEvents, StreamKind, TerminalOutputPayload, Update } from '@berry/protocol'
 import {
     AgentTerminalInputPayloadSchema,
     AgentTerminalRefreshPayloadSchema,
@@ -25,7 +25,7 @@ import {
     TerminalOpenPayloadSchema,
     TerminalResizePayloadSchema,
     TerminalWritePayloadSchema
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type {
     AgentState,
     MessageContent,
@@ -78,7 +78,7 @@ const AGENT_TERMINAL_MAX_PENDING_BYTES = 512 * 1024
  * Why id-first: scheduled messages keep the seq assigned at insertion time, so
  * a row scheduled for T+1h (seq=10) can be released after a later immediate
  * message (seq=11) has already advanced the cursor.  A pure seq <= cursor
- * filter would silently drop the mature emit.  See HAPI Bot R3 finding #1.
+ * filter would silently drop the mature emit.  See the upstream review bot R3 finding #1.
  */
 export class IncomingMessageFilter {
     private readonly seenIds = new Set<string>()
@@ -342,7 +342,7 @@ export class ApiSessionClient extends EventEmitter {
     /**
      * Peer-tools kill switch captured from THIS session's create/fetch
      * response and resolved through the machine-level deploy override at
-     * capture time (a non-empty HAPI_DISABLE_PEER_TOOLS beats the hub value in
+     * capture time (a non-empty BERRY_DISABLE_PEER_TOOLS beats the hub value in
      * both directions; undefined when an older hub does not send it, or until
      * a lazy pending session materializes). Authoritative for tool
      * registration, prompts and wrapped-agent child env derived from this
@@ -353,7 +353,7 @@ export class ApiSessionClient extends EventEmitter {
     /**
      * Present only when the hub marks this session as a bot's home chat
      * (bootstrap snapshot). Gates the bot tools (`bot_item` / `bot_task`),
-     * `HAPI_BOT_ID` in the wrapped agent's environment, and the hub-side
+     * `BERRY_BOT_ID` in the wrapped agent's environment, and the hub-side
      * reply-receipt default for peers this session opens. Undefined for
      * workers and ordinary sessions, or until a lazy pending session
      * materializes.
@@ -497,7 +497,7 @@ export class ApiSessionClient extends EventEmitter {
             this.hubEntryManager = options.hubEntryManager
             this.ownsHubEntryManager = false
         } else {
-            const ring = buildHubEntryRotation(configuration.apiUrl, process.env.HAPI_API_FALLBACK_URLS)
+            const ring = buildHubEntryRotation(configuration.apiUrl, process.env.BERRY_API_FALLBACK_URLS)
             const hasFallbacks = ring.length > 1
             const shared = getSharedHubEntryManager()
             const sharedInitial = ring.length > 0 && shared.getPrimaryBaseUrl() === ring[0]
@@ -511,9 +511,9 @@ export class ApiSessionClient extends EventEmitter {
             const enablePrimaryProbe = hasFallbacks && !watchStateFile && !process.env[HUB_ENTRY_ENV_VAR]
             this.hubEntryManager = new HubEntryManager({
                 primaryUrl: configuration.apiUrl,
-                fallbackUrlsEnv: process.env.HAPI_API_FALLBACK_URLS,
+                fallbackUrlsEnv: process.env.BERRY_API_FALLBACK_URLS,
                 initialActiveUrl,
-                failoverAfter: resolveFailoverThreshold(process.env.HAPI_API_FAILOVER_AFTER),
+                failoverAfter: resolveFailoverThreshold(process.env.BERRY_API_FAILOVER_AFTER),
                 enablePrimaryProbe,
                 stateFilePath,
                 persistState: false,
@@ -1528,14 +1528,14 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     /** Refresh Hub-owned metadata before an explicit tool action or after reconnect. */
-    async reportOpenCodeRewind(report: import('@hapi/protocol/apiTypes').OpenCodeRewindReport): Promise<import('@hapi/protocol/schemas').OpenCodeRewindOperation> {
+    async reportOpenCodeRewind(report: import('@berry/protocol/apiTypes').OpenCodeRewindReport): Promise<import('@berry/protocol/schemas').OpenCodeRewindOperation> {
         const before = await this.readRewindMetadata()
         if (!before) throw new Error('Cannot reconcile Hub rewind reservation')
         const response = await this.hubEntryManager.executeRestWithFailover((baseUrl) =>
             axios.post(`${baseUrl}/cli/sessions/${encodeURIComponent(this.sessionId)}/opencode-rewind`,
                 { report, expectedVersion: before.version }, { headers: buildHubRequestHeaders({ Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }), timeout: 15_000 })
         )
-        const { OpenCodeRewindSchema } = await import('@hapi/protocol/schemas')
+        const { OpenCodeRewindSchema } = await import('@berry/protocol/schemas')
         const operation = OpenCodeRewindSchema.parse(response.data?.operation)
         if (!await this.readRewindMetadata()) throw new Error('Cannot confirm authoritative rewind state')
         return operation
@@ -2220,7 +2220,7 @@ export class ApiSessionClient extends EventEmitter {
             effort?: string | null
             serviceTier?: string | null
             collaborationMode?: SessionCollaborationMode
-            copilotAgentMode?: import('@hapi/protocol').CopilotAgentMode
+            copilotAgentMode?: import('@berry/protocol').CopilotAgentMode
         }
     ): void {
         this.latestKeepAlive = { thinking, mode, ...(runtime ?? {}) }

@@ -31,14 +31,14 @@ class ChatStatusChromePolicyTest {
         val working = idle.copy(thinking = true)
         val waiting = working.copy(pendingRequestsCount = 1)
         assertEquals(ChatTitleStatus.ONLINE, chatTitleStatus(idle))
-        assertEquals(ChatTitleStatus.WORKING, chatTitleStatus(working))
+        // Thinking does not reach the title light: the agent's own glow rides the reply it is writing.
+        assertEquals(ChatTitleStatus.ONLINE, chatTitleStatus(working))
         assertEquals(ChatTitleStatus.WAITING, chatTitleStatus(waiting))
         assertEquals(ChatTitleStatus.STOPPED, chatTitleStatus(working.copy(active = false)))
         assertEquals(ChatTitleStatus.UNKNOWN, chatTitleStatus(idle.copy(active = false), known = false))
         assertEquals(ChatTitleStatus.RESTORING, chatTitleStatus(idle.copy(active = false), restoring = true))
         assertEquals(ChatTitleStatus.OFFLINE, chatTitleStatus(working, offline = true, recovering = true))
         assertEquals(ChatTitleStatus.RECONNECTING, chatTitleStatus(working, recovering = true))
-        assertEquals(listOf(ChatTitleStatus.WORKING), ChatTitleStatus.entries.filter { it.breathes })
     }
 
     @Test fun onlyTheMostUsefulConnectionCauseGetsACard() {

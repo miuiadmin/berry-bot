@@ -189,14 +189,14 @@ describe('SessionChat model picker fed by the hub model catalog', () => {
     })
 
     it('shows dsh models in the fallback notice as their model ids, not as the stored pair', async () => {
-        renderChat(tokenOf('default'), '["hapi-0a1b2c3d","made-up-model"]', {
+        renderChat(tokenOf('default'), '["berry-0a1b2c3d","made-up-model"]', {
             flavor: 'dsh',
-            modelFallback: { from: '["hapi-0a1b2c3d","made-up-model"]', fromSourceId: 'src_work001', to: '', toSourceId: null, at: 1000, reasonCode: 'machine-offline' },
+            modelFallback: { from: '["berry-0a1b2c3d","made-up-model"]', fromSourceId: 'src_work001', to: '', toSourceId: null, at: 1000, reasonCode: 'machine-offline' },
         })
 
         const notice = await screen.findByTestId('model-fallback-notice')
         expect(notice).toHaveTextContent('made-up-model')
-        expect(notice).not.toHaveTextContent('hapi-0a1b2c3d')
+        expect(notice).not.toHaveTextContent('berry-0a1b2c3d')
     })
 
     it('says nothing when the session is on the model it was planned on', async () => {

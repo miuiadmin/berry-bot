@@ -6,6 +6,7 @@ import type { Machine } from '@/types/api'
 import SettingsMachinesPage from '@/routes/settings/machines'
 
 const renameMachineMock = vi.fn()
+const upgradeMachineRunnerMock = vi.fn()
 const machinesMock = vi.fn()
 const navigateMock = vi.fn()
 // What the app context hands the page beyond renaming; only the model-config tests fill it in.
@@ -13,7 +14,11 @@ const extraContext = { token: undefined as string | undefined, getAgentModelConf
 
 vi.mock('@/lib/app-context', () => ({
     useAppContext: () => ({
-        api: { renameMachine: renameMachineMock, ...(extraContext.getAgentModelConfig ? { getAgentModelConfig: extraContext.getAgentModelConfig } : {}) },
+        api: {
+            renameMachine: renameMachineMock,
+            upgradeMachineRunner: upgradeMachineRunnerMock,
+            ...(extraContext.getAgentModelConfig ? { getAgentModelConfig: extraContext.getAgentModelConfig } : {}),
+        },
         token: extraContext.token,
     }),
 }))
@@ -262,5 +267,35 @@ describe('SettingsMachinesPage', () => {
 
         expect(extraContext.getAgentModelConfig).not.toHaveBeenCalled()
         expect(screen.queryByRole('button', { name: /Model config/ })).toBeNull()
+    })
+
+    it('offers OTA upgrade only when the owner views an upgrade-capable machine', async () => {
+        upgradeMachineRunnerMock.mockReset()
+        upgradeMachineRunnerMock.mockResolvedValue({
+            status: 'upgraded',
+            currentVersion: '0.1.7',
+            targetVersion: '0.1.8',
+            message: 'Runner upgraded to 0.1.8; handing over cleanly',
+            handoffTriggered: true,
+        })
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        machinesMock.mockReturnValue([
+            makeMachine({
+                id: 'machine-ota',
+                metadata: {
+                    host: 'workstation.local',
+                    platform: 'darwin',
+                    happyCliVersion: '0.1.7',
+                    capabilities: ['upgrade-runner'],
+                } as Machine['metadata'],
+            }),
+        ])
+        renderPage()
+
+        const button = screen.getByRole('button', { name: 'Upgrade runner: workstation.local' })
+        fireEvent.click(button)
+
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
+        expect(await screen.findByText('Runner upgraded to 0.1.8; handing over cleanly')).toBeTruthy()
     })
 })

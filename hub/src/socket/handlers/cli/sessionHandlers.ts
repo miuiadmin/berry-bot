@@ -1,10 +1,10 @@
-import type { ClientToServerEvents, SSEStreamKind } from '@hapi/protocol'
-import { MessageStreamDeltaPayloadSchema, MessageStreamEndPayloadSchema } from '@hapi/protocol'
+import type { ClientToServerEvents, SSEStreamKind } from '@berry/protocol'
+import { MessageStreamDeltaPayloadSchema, MessageStreamEndPayloadSchema } from '@berry/protocol'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
-import type { CopilotAgentMode } from '@hapi/protocol'
-import type { AgentState, BackgroundTask, CodexCollaborationMode, Metadata, PermissionMode } from '@hapi/protocol/types'
-import { getToolCallId, isRedundantGoalStatusEventContent } from '@hapi/protocol/messages'
+import type { CopilotAgentMode } from '@berry/protocol'
+import type { AgentState, BackgroundTask, CodexCollaborationMode, Metadata, PermissionMode } from '@berry/protocol/types'
+import { getToolCallId, isRedundantGoalStatusEventContent } from '@berry/protocol/messages'
 import type { Store, StoredSession } from '../../../store'
 import type { SyncEvent } from '../../../sync/syncEngine'
 import { extractTodoWriteTodosFromMessageContent } from '../../../sync/todos'
@@ -12,7 +12,7 @@ import { extractTeamStateFromMessageContent, applyTeamStateDelta } from '../../.
 import { extractBackgroundTasks } from '../../../sync/backgroundTasks'
 import { shouldRecordSessionActivity } from '../../../sync/sessionActivity'
 import type { CliSocketWithData } from '../../socketTypes'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type { AccessErrorReason, AccessResult } from './types'
 import { getConfiguration } from '../../../configuration'
 import { stripExternalRefsWhenAwarenessDisabled, externalRefsInMetadataValid } from '../../../sync/externalRefsPolicy'
@@ -348,7 +348,7 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         const teamDelta = extractTeamStateFromMessageContent(content)
         if (teamDelta) {
             const existingSession = store.sessions.getSession(sid)
-            const existingTeamState = existingSession?.teamState as import('@hapi/protocol/types').TeamState | null | undefined
+            const existingTeamState = existingSession?.teamState as import('@berry/protocol/types').TeamState | null | undefined
             const newTeamState = applyTeamStateDelta(existingTeamState ?? null, teamDelta)
             const updated = store.sessions.setSessionTeamState(sid, newTeamState, derivedAt, session.namespace)
             if (updated) {

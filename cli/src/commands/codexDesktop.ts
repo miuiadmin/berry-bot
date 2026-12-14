@@ -14,15 +14,15 @@ const codex = `${app}/Contents/Resources/codex-cli/bin/codex`
 const label = 'com.hapi.chatgpt-desktop'
 const flag = 'CODEX_APP_SERVER_USE_LOCAL_DAEMON'
 // launchd clears both values at logout. Track ownership per login so removal
-// does not undo a flag the user had already set before HAPI.
-const ownerFlag = 'HAPI_CODEX_DESKTOP_DAEMON_FLAG_OWNER'
+// does not undo a flag the user had already set before Berry Bot.
+const ownerFlag = 'BERRY_CODEX_DESKTOP_DAEMON_FLAG_OWNER'
 const launchctl = '/bin/launchctl'
-const HELP = `Sync ChatGPT's Codex sessions with HAPI (experimental, macOS).
-  hapi codex-desktop setup [--restart]   Install a per-user login agent and configure this login
-  hapi codex-desktop remove [--restart]  Remove the setup without stopping the daemon
+const HELP = `Sync ChatGPT's Codex sessions with Berry Bot (experimental, macOS).
+  berry-bot codex-desktop setup [--restart]   Install a per-user login agent and configure this login
+  berry-bot codex-desktop remove [--restart]  Remove the setup without stopping the daemon
 
 Uses /Applications/ChatGPT.app, the default ~/.codex directory, and saved
-HAPI settings. Loaded desktop conversations appear automatically in HAPI.
+Berry Bot settings. Loaded desktop conversations appear automatically in Berry Bot.
 Without --restart, reopen ChatGPT yourself. Run without sudo.`
 
 // Used at login and for synchronous setup. Check the GUI launch environment, not
@@ -31,7 +31,7 @@ const prepareDaemon = `set -eu
 check_env() {
     current=$(/bin/launchctl getenv "$1")
     if [ -n "$current" ] && [ "$current" != "$2" ]; then
-        printf '%s conflicts with HAPI desktop setup in the GUI launch environment.\\n' "$1" >&2
+        printf '%s conflicts with Berry Bot desktop setup in the GUI launch environment.\\n' "$1" >&2
         exit 1
     fi
 }
@@ -59,11 +59,11 @@ fi
 # group before restarting the job as the sync worker. Removing the running
 # sync worker must never kill a daemon started at login.
 if [ "$started" -eq 1 ]; then exit 75; fi
-# Use the selected HAPI profile, never ambient credentials from the GUI login.
-unset CLI_API_TOKEN HAPI_API_URL HAPI_EXTRA_HEADERS_JSON
-export CODEX_HOME="$2" HAPI_HOME="$3"
+# Use the selected Berry Bot profile, never ambient credentials from the GUI login.
+unset CLI_API_TOKEN BERRY_API_URL BERRY_EXTRA_HEADERS_JSON
+export CODEX_HOME="$2" BERRY_HOME="$3"
 shift 3
-# Compiled HAPI binaries can fail before JS starts at launchd's low soft limit.
+# Compiled Berry Bot binaries can fail before JS starts at launchd's low soft limit.
 ulimit -Sn 65536 2>/dev/null || true
 exec "$@"`
 
@@ -91,8 +91,8 @@ function daemonArgs(codexHome: string): string[] {
     return ['-c', prepareDaemon, label, codex, codexHome]
 }
 
-const managedMarker = '<!-- Managed by hapi codex-desktop -->'
-type SyncLaunch = HappyCliCommand & { hapiHome: string }
+const managedMarker = '<!-- Managed by berry-bot codex-desktop -->'
+type SyncLaunch = HappyCliCommand & { berryHome: string }
 
 function desktopPlist(codexHome: string, sync: SyncLaunch): string {
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -103,7 +103,7 @@ ${managedMarker}
     <key>Label</key>${xmlString(label)}
     <key>ProgramArguments</key>
     <array>
-        ${['/bin/sh', ...daemonArgs(codexHome), sync.hapiHome, sync.command, ...sync.args].map(xmlString).join('\n        ')}
+        ${['/bin/sh', ...daemonArgs(codexHome), sync.berryHome, sync.command, ...sync.args].map(xmlString).join('\n        ')}
     </array>
     <key>LimitLoadToSessionType</key><string>Aqua</string>
     <key>RunAtLoad</key><true/>
@@ -167,10 +167,10 @@ export async function configureDesktop(action: 'setup' | 'remove', restart: bool
         if (errorCode(error) === 113) return false // launchctl: could not find service
         throw error
     })
-    if (loaded && !installed) throw new Error(`A LaunchAgent named ${label} is already loaded without the HAPI configuration`)
+    if (loaded && !installed) throw new Error(`A LaunchAgent named ${label} is already loaded without the Berry Bot configuration`)
 
     if (action === 'remove') {
-        if (!installed) return 'No HAPI desktop setup is installed.'
+        if (!installed) return 'No Berry Bot desktop setup is installed.'
         if (loaded) await run(launchctl, ['bootout', target])
         if (await runInGui(launchctl, ['getenv', ownerFlag]) === '1') {
             const current = await runInGui(launchctl, ['getenv', flag])
@@ -183,7 +183,7 @@ export async function configureDesktop(action: 'setup' | 'remove', restart: bool
 
     if (!sync) throw new Error('The desktop sync command was not configured')
     const plist = desktopPlist(codexHome, sync)
-    if (installed && installed !== plist) throw new Error('Desktop sync is already installed for another HAPI profile or executable. Run hapi codex-desktop remove first.')
+    if (installed && installed !== plist) throw new Error('Desktop sync is already installed for another Berry Bot profile or executable. Run berry-bot codex-desktop remove first.')
     // Fail before installing anything if the bundled CLI, daemon or existing GUI
     // environment is incompatible. The login agent can then repeat this preparation.
     await runInGui('/bin/sh', [...daemonArgs(codexHome), 'start-only'])
@@ -202,28 +202,28 @@ export async function configureDesktop(action: 'setup' | 'remove', restart: bool
     // RunAtLoad is asynchronous; before opening ChatGPT we need the flag now.
     const current = await runInGui(launchctl, ['getenv', flag])
     if (!current) await runInGui(launchctl, ['setenv', flag, '1', ownerFlag, '1'])
-    else if (current !== '1') throw new Error(`${flag} conflicts with HAPI desktop setup in the GUI launch environment.`)
+    else if (current !== '1') throw new Error(`${flag} conflicts with Berry Bot desktop setup in the GUI launch environment.`)
 
     if (restart) await restartChatGPT(runInGui, 'Setup is installed')
-    return `HAPI desktop sync installed. ${restart ? 'ChatGPT was opened.' : 'Quit and reopen ChatGPT when ready.'}\n`
-        + 'Open a Codex conversation in ChatGPT; it will appear automatically in HAPI.'
+    return `Berry Bot desktop sync installed. ${restart ? 'ChatGPT was opened.' : 'Quit and reopen ChatGPT when ready.'}\n`
+        + 'Open a Codex conversation in ChatGPT; it will appear automatically in Berry Bot.'
 }
 
 function settingsIdentity(settings: Awaited<ReturnType<typeof readSettings>>) {
     return {
         token: settings.cliApiToken ?? '',
         hub: settings.apiUrl || settings.serverUrl || 'http://localhost:3006',
-        headers: JSON.stringify(Object.entries(normalizeExtraHeaders(settings.extraHeaders ?? {}, 'saved HAPI settings', () => {})).sort())
+        headers: JSON.stringify(Object.entries(normalizeExtraHeaders(settings.extraHeaders ?? {}, 'saved Berry Bot settings', () => {})).sort())
     }
 }
 
 async function requireSavedProfile() {
     const identity = settingsIdentity(await readSettings())
-    if (!identity.token) throw new Error('Save your HAPI Hub credentials first with hapi auth login; desktop sync must work outside this terminal.')
+    if (!identity.token) throw new Error('Save your Berry Bot Hub credentials first with berry-bot auth login; desktop sync must work outside this terminal.')
     if (process.env.CLI_API_TOKEN && process.env.CLI_API_TOKEN !== identity.token
-        || process.env.HAPI_API_URL && process.env.HAPI_API_URL !== identity.hub
-        || process.env.HAPI_EXTRA_HEADERS_JSON !== undefined && JSON.stringify(Object.entries(configuration.extraHeaders).sort()) !== identity.headers) {
-        throw new Error('Desktop sync uses saved HAPI settings. Save your Hub connection or remove the terminal-only HAPI overrides before setup.')
+        || process.env.BERRY_API_URL && process.env.BERRY_API_URL !== identity.hub
+        || process.env.BERRY_EXTRA_HEADERS_JSON !== undefined && JSON.stringify(Object.entries(configuration.extraHeaders).sort()) !== identity.headers) {
+        throw new Error('Desktop sync uses saved Berry Bot settings. Save your Hub connection or remove the terminal-only Berry Bot overrides before setup.')
     }
     return identity
 }
@@ -244,7 +244,7 @@ async function runDesktopSync(home: string): Promise<void> {
         await syncCodexDesktop(process.env.CODEX_HOME || join(home, '.codex'), abort.signal, async () => {
             const current = settingsIdentity(await readSettings())
             if (current.token !== initial.token || current.hub !== initial.hub || current.headers !== initial.headers) {
-                throw new Error('Saved HAPI connection changed; restarting desktop sync')
+                throw new Error('Saved Berry Bot connection changed; restarting desktop sync')
             }
         })
     } catch (error) {
@@ -265,7 +265,7 @@ export const codexDesktopCommand: CommandDefinition = {
             if (action !== 'setup' && action !== 'remove' && action !== '_sync' || rest.length || option !== undefined && (option !== '--restart' || action === '_sync')) {
                 throw new Error(HELP)
             }
-            if (process.platform !== 'darwin' || process.getuid?.() === 0) throw new Error('Run hapi codex-desktop on macOS as your logged-in user, without sudo.')
+            if (process.platform !== 'darwin' || process.getuid?.() === 0) throw new Error('Run berry-bot codex-desktop on macOS as your logged-in user, without sudo.')
             const user = userInfo()
             if (action === '_sync') return await runDesktopSync(user.homedir)
             let sync: SyncLaunch | undefined
@@ -275,7 +275,7 @@ export const codexDesktopCommand: CommandDefinition = {
                 })
                 await requireSavedProfile()
                 const { getHappyCliCommand } = await import('@/utils/spawnHappyCLI')
-                sync = { ...getHappyCliCommand(['codex-desktop', '_sync']), hapiHome: resolve(configuration.happyHomeDir) }
+                sync = { ...getHappyCliCommand(['codex-desktop', '_sync']), berryHome: resolve(configuration.happyHomeDir) }
             }
             console.log(await configureDesktop(action, option === '--restart', user, runCommand, sync))
         } catch (error) {

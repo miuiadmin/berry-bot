@@ -214,7 +214,7 @@ private fun homeChatBot(
     id = id,
     name = name,
     machineId = "m1",
-    homeDir = "~/.hapi/bots/release-manager",
+    homeDir = "~/.berry-bot/bots/release-manager",
     agent = "claude",
     homeChatSessionId = homeChatSessionId,
     state = state,
@@ -752,13 +752,13 @@ class SessionListViewModelTest {
                 "s1",
                 updatedAt = 900,
                 path = "/data/worktrees/231",
-                worktree = WorktreeMetadata(basePath = "/data/github/hapi", branch = "fix/insets", name = "231"),
+                worktree = WorktreeMetadata(basePath = "/data/github/berry", branch = "fix/insets", name = "231"),
             ),
             summary(
                 "s2",
                 updatedAt = 800,
                 path = "/data/worktrees/nameless",
-                worktree = WorktreeMetadata(basePath = "/data/github/hapi", branch = "main", name = ""),
+                worktree = WorktreeMetadata(basePath = "/data/github/berry", branch = "main", name = ""),
             ),
             summary("s3", updatedAt = 700, path = "/srv", name = "Named", summaryText = "Ship it"),
         )
@@ -769,9 +769,9 @@ class SessionListViewModelTest {
         // Worktree rows: the project from the base path; the worktree its own
         // name, or the tail of its path when the name is blank (web
         // `getWorktreeSessionLabel`). One machine → no machine suffix.
-        assertEquals("github/hapi", byId.getValue("s1").projectLabel)
+        assertEquals("github/berry", byId.getValue("s1").projectLabel)
         assertEquals("231", byId.getValue("s1").worktreeLabel)
-        assertEquals("github/hapi", byId.getValue("s2").projectLabel)
+        assertEquals("github/berry", byId.getValue("s2").projectLabel)
         assertEquals("nameless", byId.getValue("s2").worktreeLabel)
         // Single-segment paths render as-is; outside a worktree there is none to name.
         assertEquals("srv", byId.getValue("s3").projectLabel)

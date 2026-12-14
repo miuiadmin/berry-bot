@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PR_CHIP_DISPLAY as SHARED_PR_CHIP, EMPTY_READ_STATE as SHARED_EMPTY_READ_STATE } from '@hapi/protocol'
-import { MESSAGES_PAGE_MAX as SHARED_MESSAGES_PAGE_MAX } from '@hapi/protocol/apiTypes'
+import { DEFAULT_PR_CHIP_DISPLAY as SHARED_PR_CHIP, EMPTY_READ_STATE as SHARED_EMPTY_READ_STATE } from '@berry/protocol'
+import { MESSAGES_PAGE_MAX as SHARED_MESSAGES_PAGE_MAX } from '@berry/protocol/apiTypes'
 import {
     CURRENT_MACHINE_CAPABILITIES,
     isMachineCapabilitySkewed as sharedIsMachineCapabilitySkewed,
-} from '@hapi/protocol/runnerCapabilities'
+} from '@berry/protocol/runnerCapabilities'
 import {
     TELEMETRY_KINDS,
     TELEMETRY_MAX_EVENTS_PER_BATCH as SHARED_MAX_EVENTS,
@@ -13,7 +13,7 @@ import {
     normalizeApiPath as sharedNormalizeApiPath,
     sanitizeTelemetryText as sharedSanitizeTelemetryText,
     telemetryFingerprint as sharedTelemetryFingerprint,
-} from '@hapi/protocol/telemetry'
+} from '@berry/protocol/telemetry'
 import {
     DEFAULT_PR_CHIP_DISPLAY,
     EMPTY_READ_STATE,
@@ -33,7 +33,7 @@ import {
     telemetryFingerprint,
 } from './telemetry/protocol'
 
-describe('protocolLite parity with @hapi/protocol', () => {
+describe('protocolLite parity with @berry/protocol', () => {
     it('matches shared protocol constants', () => {
         expect(MESSAGES_PAGE_MAX).toBe(SHARED_MESSAGES_PAGE_MAX)
         expect(EMPTY_READ_STATE).toEqual(SHARED_EMPTY_READ_STATE)
@@ -42,7 +42,7 @@ describe('protocolLite parity with @hapi/protocol', () => {
         expect(isMachineCapabilitySkewed([])).toBe(sharedIsMachineCapabilitySkewed([]))
     })
 
-    it('matches @hapi/protocol/telemetry constants, helpers, and kind registry', () => {
+    it('matches @berry/protocol/telemetry constants, helpers, and kind registry', () => {
         expect(TELEMETRY_MAX_EVENTS_PER_BATCH).toBe(SHARED_MAX_EVENTS)
         expect(TELEMETRY_SELF_HEADER).toBe(SHARED_SELF_HEADER)
         expect(TELEMETRY_TRACE_HEADER).toBe(SHARED_TRACE_HEADER)

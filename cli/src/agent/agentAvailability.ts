@@ -5,7 +5,7 @@ import {
     type AgentAvailabilityEntry,
     type AgentAvailabilityResponse,
     type AgentFlavor,
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { getDefaultClaudeCodePath } from '@/claude/sdk/utils'
 import { resolveCodexCommand } from '@/codex/utils/codexExecutable'
 import { resolveDshAcpCommand } from '@/dsh/utils/dshBackend'
@@ -29,8 +29,8 @@ function resolveLaunchSpec(agent: AgentFlavor, env: LaunchEnvironment, context: 
         // Remote Codex sessions launch app-server through this explicit
         // override. Validate the same command the session will actually use,
         // rather than falling back to an unrelated PATH/Desktop install.
-        if (context === 'runner' && env.HAPI_CODEX_APP_SERVER_BIN) {
-            return { command: env.HAPI_CODEX_APP_SERVER_BIN.trim(), args: [] }
+        if (context === 'runner' && env.BERRY_CODEX_APP_SERVER_BIN) {
+            return { command: env.BERRY_CODEX_APP_SERVER_BIN.trim(), args: [] }
         }
         return resolveCodexCommand(env)
     }
@@ -53,14 +53,14 @@ function resolveLaunchSpec(agent: AgentFlavor, env: LaunchEnvironment, context: 
         // agent reached through the ZCODE_BIN env overlay applied by the zcode
         // backend at spawn time. The bare-command probe below therefore checks
         // exactly the argv the session will launch with; the ZCODE_BIN env
-        // itself is bridge-internal, not a HAPI launch argument.
+        // itself is bridge-internal, not a Berry Bot launch argument.
         return { command: getAgentLaunchCommand('zcode', env), args: [] }
     }
     return { command: getAgentLaunchCommand(agent, env), args: [] }
 }
 
 function hasValidDshConfiguration(env: LaunchEnvironment): boolean {
-    const config = env.HAPI_DSH_ACP_CONFIG?.trim()
+    const config = env.BERRY_DSH_ACP_CONFIG?.trim()
     if (!config) return true
     if (!isAbsolute(config)) return false
     try {
@@ -120,7 +120,7 @@ export function getAgentAvailability(
     return {
         agent,
         available: false,
-        reason: context === 'runner' && agent === 'codex' && Boolean(env.HAPI_CODEX_APP_SERVER_BIN)
+        reason: context === 'runner' && agent === 'codex' && Boolean(env.BERRY_CODEX_APP_SERVER_BIN)
             ? 'invalid_configuration'
             : 'not_found',
     }

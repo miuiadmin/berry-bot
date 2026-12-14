@@ -1,5 +1,5 @@
 ---
-description: "Attach long-running processes such as batch imports or overnight scripts to a HAPI session so the session list shows their progress after the agent goes idle."
+description: "Attach long-running processes such as batch imports or overnight scripts to a Berry Bot session so the session list shows their progress after the agent goes idle."
 ---
 
 # Session-attached jobs
@@ -12,7 +12,7 @@ Upstream: [tiann/hapi#1404](https://github.com/tiann/hapi/issues/1404).
 
 ## Relation to A2A (not work advertisements)
 
-HAPI's Agent-to-Agent control plane ([discussion #1332](https://github.com/tiann/hapi/discussions/1332)) is a **different** object family. Do not merge them.
+Berry Bot's Agent-to-Agent control plane ([discussion #1332](https://github.com/tiann/hapi/discussions/1332)) is a **different** object family. Do not merge them.
 
 | | Session-attached jobs (#1404) | A2A `work_ad` (Layer 1) |
 |--|------------------------------|-------------------------|
@@ -21,7 +21,7 @@ HAPI's Agent-to-Agent control plane ([discussion #1332](https://github.com/tiann
 | Question answered | "Is a long process still running on this session, and how far?" | "What is this session claiming about turn/project work for peers/overseer?" |
 | Progress | Heartbeats + honest counts / indeterminate | Status vocabulary (`in_progress`, `done`, `failed`, `stale`, …) |
 | Silence | UI amber after ~15m without heartbeat; status stays `running` until explicit exit | `expires_at` → `stale` / `unknown` — silence is **not** failure |
-| Self-report | Optional counts/detail; `hapi job run` exit code is machine fact | Optional `AGENT_NOTIFY_SUMMARY` elevation (stays optional forever) |
+| Self-report | Optional counts/detail; `berry-bot job run` exit code is machine fact | Optional `AGENT_NOTIFY_SUMMARY` elevation (stays optional forever) |
 
 Jobs enrich **Layer 0** session summaries (same layer as cite / inspect / ping). They are **not** Google A2A Tasks, and they are **not** a substitute for handoffs or work ads. Do not write job heartbeats into the A2A ledger. A privileged reader may *observe* `attachedJob` later; workers still must not poll the ledger as a work queue.
 
@@ -45,23 +45,23 @@ Attached jobs bind to the **hub session row the operator sees** — the UUID in 
 
 | Surface | Session id source | Must match operator chat row |
 |---------|-------------------|------------------------------|
-| Shell `hapi job …` | First positional arg; docs use `"$HAPI_SESSION_ID"` | Yes |
-| MCP `session_job` | Owning hapi CLI `client.sessionId` (stdio bridge is not a second id) | Yes |
-| `HAPI_SESSION_ID` env | Exported by `exportHapiSessionEnv` when the session CLI bootstraps | Yes — **this chat**, not an internal worker row |
+| Shell `berry-bot job …` | First positional arg; docs use `"$BERRY_SESSION_ID"` | Yes |
+| MCP `session_job` | Owning berry-bot CLI `client.sessionId` (stdio bridge is not a second id) | Yes |
+| `BERRY_SESSION_ID` env | Exported by `exportBerrySessionEnv` when the session CLI bootstraps | Yes — **this chat**, not an internal worker row |
 
-**Intended:** one hub row per operator chat. Runner resume/spawn passes `existingSessionId` so bootstrap, MCP bridge, and `HAPI_SESSION_ID` all equal the row the web UI opened.
+**Intended:** one hub row per operator chat. Runner resume/spawn passes `existingSessionId` so bootstrap, MCP bridge, and `BERRY_SESSION_ID` all equal the row the web UI opened.
 
-**Known bug (remote Cursor runner):** shell `HAPI_SESSION_ID` can point at a runner worker row while the operator watches a different hub chat row. Jobs on the worker id update a session the operator is not viewing; MCP `session_job` on the chat row still works because the bridge is wired to the chat `client.sessionId`. Until fixed, pass the **chat URL uuid** explicitly to `hapi job` instead of trusting `$HAPI_SESSION_ID`. Hub merge/clear redirects (`jobsTransferredToSessionId`, `supersededBySessionId`) apply only when metadata links rows — not for unrelated live duplicates.
+**Known bug (remote Cursor runner):** shell `BERRY_SESSION_ID` can point at a runner worker row while the operator watches a different hub chat row. Jobs on the worker id update a session the operator is not viewing; MCP `session_job` on the chat row still works because the bridge is wired to the chat `client.sessionId`. Until fixed, pass the **chat URL uuid** explicitly to `berry-bot job` instead of trusting `$BERRY_SESSION_ID`. Hub merge/clear redirects (`jobsTransferredToSessionId`, `supersededBySessionId`) apply only when metadata links rows — not for unrelated live duplicates.
 
 ## Agent contract (specification)
 
-Treat this like `ping_peer` / `inspect_peer`: it is first-class HAPI tooling, not a docs footnote.
+Treat this like `ping_peer` / `inspect_peer`: it is first-class Berry Bot tooling, not a docs footnote.
 
 ### CLI supervisor (required for process-shaped work)
 
-`hapi job run` registers the job, heartbeats on a timer while the child runs, then marks `completed`/`failed` from the **exit code**. An idle agent **cannot** heartbeat. Heartbeats do **not** advance `--done` / `--total` — those flags on `job run` are **initial meter state only**.
+`berry-bot job run` registers the job, heartbeats on a timer while the child runs, then marks `completed`/`failed` from the **exit code**. An idle agent **cannot** heartbeat. Heartbeats do **not** advance `--done` / `--total` — those flags on `job run` are **initial meter state only**.
 
-Prefer `"$HAPI_SESSION_ID"` only when it matches the operator chat URL uuid. Remote Cursor runner: pass `/sessions/<id>` explicitly (see "Which session id").
+Prefer `"$BERRY_SESSION_ID"` only when it matches the operator chat URL uuid. Remote Cursor runner: pass `/sessions/<id>` explicitly (see "Which session id").
 
 #### Progress mode
 
@@ -78,7 +78,7 @@ Relative deadlines accept positive integer durations with `s`, `m`, `h`, or `d` 
 For a direct `sleep N` (or GNU `sleep N M`), omit both `--progress` and `--until` to infer the countdown:
 
 ```bash
-hapi job run "$HAPI_SESSION_ID" wait --label 'Wait five minutes' \
+berry-bot job run "$BERRY_SESSION_ID" wait --label 'Wait five minutes' \
   --wake-on-terminal -- sleep 300
 ```
 
@@ -96,7 +96,7 @@ bar.
 #### Alive-only / indeterminate (`--progress unknown`)
 
 ```bash
-hapi job run "$HAPI_SESSION_ID" beets \
+berry-bot job run "$BERRY_SESSION_ID" beets \
   --label 'beets import' \
   --progress unknown \
   --detail 'phase: …' \
@@ -112,30 +112,30 @@ List shows `running · elapsed` plus a **subtle indeterminate** progress bar: a 
 ```bash
 # WRONG — looks like a progress bar; stays frozen at the launch stamp (often 0/N)
 # under live heartbeats while the child actually works.
-hapi job run "$HAPI_SESSION_ID" beets \
+berry-bot job run "$BERRY_SESSION_ID" beets \
   --label 'beets import' --progress fraction --done 0 --total 1787 -- \
   ./beets-import.sh
 ```
 
 **Required** for a moving fraction bar — pick one:
 
-1. **Portable (upstream):** `hapi job run --progress unknown` while the child runs, plus a continuous updater (`hapi job update` / MCP `session_job` `update`, or your own JSONL→update feeder) from the first progress event through exit. Or `--progress fraction` **only if** that updater keeps `--done`/`--remaining` moving.
+1. **Portable (upstream):** `berry-bot job run --progress unknown` while the child runs, plus a continuous updater (`berry-bot job update` / MCP `session_job` `update`, or your own JSONL→update feeder) from the first progress event through exit. Or `--progress fraction` **only if** that updater keeps `--done`/`--remaining` moving.
 2. **Known deadline:** `--progress until --until <ISO>` (heartbeats re-stamp `remaining`; optional `--started-at <epoch-ms>` = window start on mid-window re-attach).
-3. **Optional estate helper** (not part of upstream HAPI): some operators ship `hapi-job-run-metered` locally to refuse fraction meters without a feeder. Do not assume it exists on PATH for every HAPI install.
+3. **Optional estate helper** (not part of Berry Bot itself): some operators ship `berry-bot-job-run-metered` locally to refuse fraction meters without a feeder. Do not assume it exists on PATH for every Berry Bot install.
 
 ```bash
 # Portable fraction (updater required from t=0):
-hapi job run "$HAPI_SESSION_ID" beets --label 'beets import' --progress unknown -- ./beets-import.sh &
-# …and from t=0, something continuously: hapi job update … --done N --total 1787
+berry-bot job run "$BERRY_SESSION_ID" beets --label 'beets import' --progress unknown -- ./beets-import.sh &
+# …and from t=0, something continuously: berry-bot job update … --done N --total 1787
 
 # Countdown window with an explicit deadline:
-hapi job run "$HAPI_SESSION_ID" dogfood-1424-48h \
+berry-bot job run "$BERRY_SESSION_ID" dogfood-1424-48h \
   --label 'dogfood #1424 48h' --progress until --until 2026-11-09T21:20:14Z \
   --wake-on-terminal -- sleep 999999
 
 # Mid-window re-attach — keep the original 48h denominator:
 WINDOW_START_MS=$(( $(date -u -d '2026-11-07T21:20:14Z' +%s) * 1000 ))
-hapi job run "$HAPI_SESSION_ID" dogfood-1424-48h \
+berry-bot job run "$BERRY_SESSION_ID" dogfood-1424-48h \
   --label 'dogfood #1424 48h' --progress until --until 2026-11-09T21:20:14Z \
   --started-at "$WINDOW_START_MS" --wake-on-terminal -- sleep 999999
 ```
@@ -149,9 +149,9 @@ Non-JSONL children need an adapter (line regex → `job update`, dual writer, or
 Do **not**:
 
 - MCP `session_job` `set` or one-shot CLI `set` + background the real work (no heartbeat).
-- `hapi job run --done 0 --total N -- cmd` with **no** continuous count writer (**frozen 0/N under a live heartbeat** — the common agent footgun).
-- `hapi job run --progress unknown -- sleep 150747` (or any numeric `sleep N`) — that is a known-duration countdown; CLI refuses it under `unknown`. Use `--progress until --until …` (supports relative durations like `+5m` or `300s`, and running `hapi job run <session> <key> -- sleep N` automatically infers countdown progress).
-- Wrap `hapi-restart-hub` / `hapi-use-worktree` / `hapi-use-driver` / `hapi-watch-activate-driver` inside `hapi job run`. The hub is down exactly when the terminal `completed`/`failed` PATCH must land → `ECONNREFUSED` → zombie `running` meter (CLI refuses these argv tokens). Run remat/work under the job; run the hub restart **after** the job exits (same shape as soup remat `#205`).
+- `berry-bot job run --done 0 --total N -- cmd` with **no** continuous count writer (**frozen 0/N under a live heartbeat** — the common agent footgun).
+- `berry-bot job run --progress unknown -- sleep 150747` (or any numeric `sleep N`) — that is a known-duration countdown; CLI refuses it under `unknown`. Use `--progress until --until …` (supports relative durations like `+5m` or `300s`, and running `berry-bot job run <session> <key> -- sleep N` automatically infers countdown progress).
+- Wrap `berry-bot-restart-hub` / `berry-bot-use-worktree` / `berry-bot-use-driver` / `berry-bot-watch-activate-driver` inside `berry-bot job run`. The hub is down exactly when the terminal `completed`/`failed` PATCH must land → `ECONNREFUSED` → zombie `running` meter (CLI refuses these argv tokens). Run remat/work under the job; run the hub restart **after** the job exits (same shape as soup remat `#205`).
 - Claim done / invite archive while a zombie `running` meter remains.
 
 If the hub is briefly unreachable for other reasons after the child exits, `job run` keeps retrying the terminal PATCH for up to ~10 minutes (connection / 502–504). If it still cannot mark the meter, the supervisor exits **1** even when the child exited 0 — do not treat that as a silent success.
@@ -160,7 +160,7 @@ If the hub is briefly unreachable for other reasons after the child exits, `job 
 
 Agents must inventory their own jobs — do not wait for the operator to notice a sticky `running` meter before archive (delete returns 409 while a live job is reporting; a `running` row whose heartbeat stopped is cascaded).
 
-1. Call `session_job` `action=list` (or `hapi job list <session>`) on **start/resume** and again **before claiming done / inviting archive**.
+1. Call `session_job` `action=list` (or `berry-bot job list <session>`) on **start/resume** and again **before claiming done / inviting archive**.
 2. If a job is `running` but the process is dead (or you cannot prove it is alive): `clear` or `update` with `status: failed`. Prefer `clear` when progress is meaningless. **Never ask the operator to clean meters.**
 3. Leave live jobs with fresh heartbeats alone; mention them if still running when you summarize.
 
@@ -170,7 +170,7 @@ Hub does **not** auto-clear silent jobs (quiet legitimate long runners must not 
 
 Tool name: `session_job` (Claude: `mcp__hapi__session_job`; Codex: `functions.hapi__session_job`; OpenCode/ACP: `hapi_session_job`).
 
-**`action=set` is refused** over MCP. Start the meter with Shell + `hapi job run` (above). Then you may:
+**`action=set` is refused** over MCP. Start the meter with Shell + `berry-bot job run` (above). Then you may:
 
 ```json
 { "action": "update", "jobKey": "beets", "done": 1638, "total": 1787 }
@@ -187,32 +187,32 @@ Mint one UUID per wrapper run and fence every PATCH so a key-reuse cannot steal 
 ```bash
 RUN_ID="$(uuidgen)"   # or python -c 'import uuid; print(uuid.uuid4())'
 
-hapi job set "$HAPI_SESSION_ID" beets \
+berry-bot job set "$BERRY_SESSION_ID" beets \
   --label 'beets import' \
   --progress fraction \
   --run-id "$RUN_ID" \
   --remaining 150 --done 1637 --total 1787 --unit units \
   --detail 'album: Some Artist - Some Album'
 
-hapi job update "$HAPI_SESSION_ID" beets \
+berry-bot job update "$BERRY_SESSION_ID" beets \
   --expected-run-id "$RUN_ID" \
   --remaining 149 --done 1638 --detail '…'
 
-hapi job update "$HAPI_SESSION_ID" beets \
+berry-bot job update "$BERRY_SESSION_ID" beets \
   --expected-run-id "$RUN_ID" \
   --status completed
 # or
-hapi job clear "$HAPI_SESSION_ID" beets --expected-run-id "$RUN_ID"
+berry-bot job clear "$BERRY_SESSION_ID" beets --expected-run-id "$RUN_ID"
 ```
 
-Same auth as `hapi ping-peer` (`HAPI_API_URL` / `CLI_API_TOKEN` or `hapi auth login`).
+Same auth as `berry-bot ping-peer` (`BERRY_API_URL` / `CLI_API_TOKEN` or `berry-bot auth login`).
 
 ## Wake owning session on terminal (opt-in, #1489)
 
 By default jobs are **meter-only**: terminal `completed`/`failed` does not resume the agent. For DJ / beets-style batches where the idle owner must verify and start the next chunk, opt in:
 
 ```bash
-hapi job run "$HAPI_SESSION_ID" beets \
+berry-bot job run "$BERRY_SESSION_ID" beets \
   --label 'beets import' \
   --progress fraction \
   --wake-on-terminal \
@@ -258,9 +258,9 @@ Elapsed is honest wall clock from hub `startedAt`. Dogfood gotcha (music drain /
 
 | Call | `startedAt` behavior |
 |------|----------------------|
-| `PATCH` / `hapi job update` | **Rejected** if you send `startedAt` (`unrecognized_keys`). Progress/heartbeat only. |
-| `PUT` / `hapi job set` without `--started-at` | Keeps the existing clock when the job already exists; first create stamps now. |
-| `PUT` / `hapi job set --started-at <epoch-ms>` | Sets/corrects the clock (explicit body field). |
+| `PATCH` / `berry-bot job update` | **Rejected** if you send `startedAt` (`unrecognized_keys`). Progress/heartbeat only. |
+| `PUT` / `berry-bot job set` without `--started-at` | Keeps the existing clock when the job already exists; first create stamps now. |
+| `PUT` / `berry-bot job set --started-at <epoch-ms>` | Sets/corrects the clock (explicit body field). |
 | `DELETE` then `PUT` with `startedAt` | Always works — including older hubs that ignored PUT corrections. |
 
 **Prefer `update` for heartbeats** so you never wipe the clock. Only correct historical start when a late attach stamped attach-time instead of process start:
@@ -269,8 +269,8 @@ Elapsed is honest wall clock from hub `startedAt`. Dogfood gotcha (music drain /
 # epoch ms for when the drain actually started (example)
 START_MS=1785304595000
 
-hapi job clear "$HAPI_SESSION_ID" beets
-hapi job set "$HAPI_SESSION_ID" beets \
+berry-bot job clear "$BERRY_SESSION_ID" beets
+berry-bot job set "$BERRY_SESSION_ID" beets \
   --label 'beets import' \
   --progress fraction \
   --started-at "$START_MS" \
@@ -279,25 +279,25 @@ hapi job set "$HAPI_SESSION_ID" beets \
   --detail 'ALL_DONE'
 
 # or, on hubs that honor explicit PUT startedAt without delete:
-hapi job set "$HAPI_SESSION_ID" beets \
+berry-bot job set "$BERRY_SESSION_ID" beets \
   --label 'beets import' \
   --progress fraction \
   --started-at "$START_MS" \
   --remaining 12 --done 1775 --total 1787 --unit units
 ```
 
-Then keep using `hapi job update` for counts/detail/status.
+Then keep using `berry-bot job update` for counts/detail/status.
 
 ## Heartbeat recipe
 
-Wrap the long process so something calls `hapi job update` on a timer (or on each unit completed). Minimum viable indeterminate job:
+Wrap the long process so something calls `berry-bot job update` on a timer (or on each unit completed). Minimum viable indeterminate job:
 
 ```bash
 RUN_ID="$(uuidgen)"
-hapi job set "$HAPI_SESSION_ID" rsync-backup \
+berry-bot job set "$BERRY_SESSION_ID" rsync-backup \
   --run-id "$RUN_ID" --label 'rsync backup' --progress unknown --detail 'phase: copy'
 # in a loop / cron / companion script:
-hapi job update "$HAPI_SESSION_ID" rsync-backup \
+berry-bot job update "$BERRY_SESSION_ID" rsync-backup \
   --expected-run-id "$RUN_ID" --detail "phase: copy · $(date -u +%H:%M)Z"
 ```
 
@@ -306,15 +306,15 @@ When the process exits, mark completed/failed or clear. A stuck green/amber chip
 ## CLI / API reference
 
 ```bash
-hapi job set <session> <job-key> --label <text> --progress unknown|fraction|until […] [--force]
-hapi job update <session> <job-key> [--expected-run-id UUID] [progress flags] [--force]   # no startedAt
-hapi job clear <session> <job-key> [--expected-run-id UUID] [--force]
-hapi job list <session>
-hapi job run <session> <job-key> --label <text> --progress unknown|fraction|until […] -- <cmd>…
-hapi job --help
+berry-bot job set <session> <job-key> --label <text> --progress unknown|fraction|until […] [--force]
+berry-bot job update <session> <job-key> [--expected-run-id UUID] [progress flags] [--force]   # no startedAt
+berry-bot job clear <session> <job-key> [--expected-run-id UUID] [--force]
+berry-bot job list <session>
+berry-bot job run <session> <job-key> --label <text> --progress unknown|fraction|until […] -- <cmd>…
+berry-bot job --help
 ```
 
-`hapi job clear` on a **live** meter (heartbeat inside 15 min) is refused by the hub — `409`
+`berry-bot job clear` on a **live** meter (heartbeat inside 15 min) is refused by the hub — `409`
 `attached_job_running` — and the CLI reports it as `attached_job_live` with **exit 7**, the hub's
 own sentence and what to do (stop the job, or erase the record anyway). `--force` is the only
 thing that adds `?confirm=live`: it drops the record while the process keeps running, unwatched,
@@ -322,8 +322,8 @@ and the job's terminal state / wake are lost with the row. `--expected-run-id` i
 fence against a key reused by a newer run (exit 6). Other exit codes: `2` bad arguments, `3` auth,
 `4` no such job or session, `5` ambiguous session prefix, `1` other.
 
-The same guard covers the **status write**, not just the erase: `hapi job update --status
-completed|failed` (and `hapi job set --status …`) over a live meter is refused with the same `409
+The same guard covers the **status write**, not just the erase: `berry-bot job update --status
+completed|failed` (and `berry-bot job set --status …`) over a live meter is refused with the same `409
 attached_job_running` / `attached_job_live` / exit 7, because a terminal status written by someone
 who is not the run would fire `wake_on_terminal` into work that is still running and be written
 over by the next heartbeat. What still passes: progress and heartbeat patches (no `--status`), a
@@ -332,7 +332,7 @@ names its generation (`expectedRunId` on `PATCH`, its own `runId` on `PUT`). `--
 / `set` writes it anyway (the supervisor keeps writing the same row and wins with its next
 heartbeat).
 
-Requires HAPI 0.34.5 or newer on both the hub and the CLI. Run `hapi --version` to check, and upgrade if `hapi job` is not recognized.
+Requires Berry Bot 0.34.5 or newer on both the hub and the CLI. Run `berry-bot --version` to check, and upgrade if `berry-bot job` is not recognized.
 
 | Method | Path | Notes |
 |--------|------|-------|
@@ -345,13 +345,13 @@ Requires HAPI 0.34.5 or newer on both the hub and the CLI. Run `hapi --version` 
 ### Live or stale
 
 `status: 'running'` is a *stored* fact, not proof that anything is still reporting. The supervisor
-(`hapi job run`, a cron companion, an operator script) heartbeats with `PATCH`; when the process
+(`berry-bot job run`, a cron companion, an operator script) heartbeats with `PATCH`; when the process
 dies, sleeps or its container restarts, the row keeps saying `running` for ever. So the hub asks two
 questions, and so must a client:
 
 | Question | Answer |
 |----------|--------|
-| Is this session busy? | `primaryState === 'live'` (or `isAttachedJobLive(job, now)` from `@hapi/protocol`) — a `running` row whose heartbeat is inside `ATTACHED_JOB_STALE_MS` (15 min) |
+| Is this session busy? | `primaryState === 'live'` (or `isAttachedJobLive(job, now)` from `@berry/protocol`) — a `running` row whose heartbeat is inside `ATTACHED_JOB_STALE_MS` (15 min) |
 | Is there a record to clear? | `primaryState === 'stale'` — a `running` row whose heartbeat stopped. Remove it with `POST …/clear-stale`, naming the exact `startedAt`/`heartbeatAt`/`runId` you were shown |
 
 `GET /api/sessions/:id/jobs` answers `{jobs, primary, primaryState, serverTime}`:
@@ -388,7 +388,7 @@ way). The row keeps the progress it was stored with and says nothing about now u
 that carries a clock (`serverTime`, or the header on a list read).
 
 The rule is written once, in the `noSample` section of `shared/src/sessionJobs.fixtures.json`, and
-every port reads it: `attachedJobClaim` (`@hapi/protocol`), iOS `SessionSummary.jobClaim(now:)`,
+every port reads it: `attachedJobClaim` (`@berry/protocol`), iOS `SessionSummary.jobClaim(now:)`,
 Android `SessionSummary.jobClaim(nowMs:)`. A surface that renders an *age* ("5 minutes ago") keeps
 the device-clock fallback — a duration off by the skew is a lesser evil than a blank, and nothing
 acts on it; the claim does not.
@@ -441,7 +441,7 @@ Same rules as above, one level up:
   projection it arrived with, so drop it when that projection is replaced.
 - A row that carries no verdict (a hub older than the switch, an offline cache from one, a row whose
   job was just replaced by an SSE patch) is answered by `attachedJobPrimaryState` /
-  `isAttachedJobLive` from `@hapi/protocol` — the predicate the hub itself used. A second *caller*,
+  `isAttachedJobLive` from `@berry/protocol` — the predicate the hub itself used. A second *caller*,
   never a second opinion.
 
 `GET /api/sessions/content-search` is the one list-shaped answer that does **not** take the switch:
@@ -482,5 +482,5 @@ Unset preference defaults to **Long-running jobs** — that is the product stand
 
 - [Supported Agents](./agents.md) — flavors and resume
 - [How it Works](./how-it-works.md) — CLI ↔ hub ↔ web
-- CLI: `hapi job --help`, `cli/README.md`
+- CLI: `berry-bot job --help`, `cli/README.md`
 - A2A control plane: [discussion #1332](https://github.com/tiann/hapi/discussions/1332) (Layer 1 work ads / handoffs — separate from this feature)

@@ -44,7 +44,7 @@ function Preview() {
             }
         }))
     return <div className="flex h-dvh flex-col bg-[var(--app-bg)] text-[var(--app-fg)]">
-        <header className="border-b border-[var(--app-border)] p-4 font-semibold">HAPI · Optional questions preview</header>
+        <header className="border-b border-[var(--app-border)] p-4 font-semibold">Berry Bot · Optional questions preview</header>
         <main className="mx-auto w-full max-w-content min-h-0 flex-1 overflow-y-auto p-4">
             <p className="rounded-xl bg-[var(--app-subtle-bg)] p-3">Please prepare the project. You can keep working while I choose the details.</p>
             <p className="mt-6">I have started the work. Your outstanding questions are available above the message box, even after a long conversation.</p>

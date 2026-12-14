@@ -25,7 +25,7 @@ function digest(domain: string, value: unknown): string {
 
 const history = () => rows(user('same user'), answer('first assistant'), ready, user('same user'), answer('second assistant'))
 
-describe('HAPI historical DSH proof projection', () => {
+describe('Berry Bot historical DSH proof projection', () => {
     it('uses exact invoked user localId and copies only the before-prefix', () => {
         const messages = history()
         expect(projectDshForkProof(messages, 'local-3')).toEqual({
@@ -116,7 +116,8 @@ describe('HAPI historical DSH proof projection', () => {
         ]) {
             expect(() => projectDshForkProof([...messages.slice(0, 3), { ...messages[3]!, content: changed }, messages[4]!], 'local-3')).toThrow()
         }
-        for (const changed of [answer('live', { live: true }), answer('head\n…[hapi: truncated 2 chars]…\ntail'),
+        for (const changed of [answer('live', { live: true }), answer('head\n…[berry: truncated 2 chars]…\ntail'),
+            answer('head\n…[hapi: truncated 2 chars]…\ntail'),
             call('unfinished'), result('orphan'), agent({ type: 'generated-image' }), agent({ type: 'error' }),
             { role: 'agent', content: { type: 'event', data: { type: 'message', message: 'retrying' } } }]) {
             expect(() => projectDshForkProof([...messages.slice(0, 4), { ...messages[4]!, content: changed }], 'local-3')).toThrow()

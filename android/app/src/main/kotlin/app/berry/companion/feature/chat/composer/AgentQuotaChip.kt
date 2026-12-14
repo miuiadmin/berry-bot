@@ -57,7 +57,7 @@ import app.berry.companion.feature.chat.composer.StatusColors.Amber500
 import app.berry.companion.feature.chat.composer.StatusColors.Red500
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.wire.AgentQuotaBucket
 import app.berry.protocol.wire.MachineAgentQuotasResponse
@@ -210,7 +210,7 @@ internal fun AgentQuotaChip(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val color = quotaTextColor(quotaTone(minRemainingPercent), MaterialTheme.hapi.hint)
+    val color = quotaTextColor(quotaTone(minRemainingPercent), MaterialTheme.berry.hint)
     val title = stringResource(R.string.quota_title)
     Box(modifier) {
         Text(
@@ -338,7 +338,7 @@ internal fun AgentQuotaPopoverBody(
 @Composable
 private fun AgentQuotaBucketView(bucket: AgentQuotaBucket, now: Long, locale: Locale, zone: ZoneId, is24Hour: Boolean) {
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val tone = quotaTone(bucket.remainingPercent)
     val used = bucket.usedPercent.roundToInt()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

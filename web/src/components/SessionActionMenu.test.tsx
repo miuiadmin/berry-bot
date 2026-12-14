@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '@/lib/i18n-context'
 import { followSessionTail, getSessionLastSeenAt, observeSessionReadStates } from '@/lib/sessionLastSeen'
 import { SessionActionMenu } from '@/components/SessionActionMenu'
-import { SESSION_REFERENCE_STEER_SUFFIX } from '@hapi/protocol/sessionCitation'
+import { SESSION_REFERENCE_STEER_SUFFIX } from '@berry/protocol/sessionCitation'
 
 const platformState = vi.hoisted(() => ({ isTelegram: false }))
 

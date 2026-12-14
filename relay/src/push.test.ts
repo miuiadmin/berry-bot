@@ -138,7 +138,7 @@ describe('POST /v1/push forwarding', () => {
         expect(JSON.parse(sent.payload)).toEqual({
             aps: {
                 'mutable-content': 1,
-                alert: { title: 'HAPI', body: 'New activity' },
+                alert: { title: 'Berry Bot', body: 'New activity' },
                 sound: 'default'
             },
             hapi: { v: 1, e: ENVELOPE }

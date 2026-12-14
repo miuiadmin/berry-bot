@@ -426,7 +426,7 @@ class WideWorkspaceNavigationTest {
         }
 
     private fun repoRoot(): File {
-        val fixtures = File(checkNotNull(System.getProperty("hapi.fixtures.dir")))
+        val fixtures = File(checkNotNull(System.getProperty("berry.fixtures.dir")))
         return fixtures.parentFile.parentFile
     }
 

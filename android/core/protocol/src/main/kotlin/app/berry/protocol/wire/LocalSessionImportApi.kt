@@ -1,6 +1,8 @@
 package app.berry.protocol.wire
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -41,7 +43,9 @@ data class LocalSessionItem(
     val modifiedAt: Long = 0L,
     val model: String? = null,
     val messageCount: Long? = null,
-    /** Set once this local session was already imported into HAPI. */
+    /** Set once this local session was already imported into Berry Bot. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionId")
     val berrySessionId: String? = null,
     /** `'importing' | 'complete' | 'failed' | 'diverged'` — raw enum-string. */
     val importState: String? = null,
@@ -114,6 +118,8 @@ data class LocalImportResult(
     val opencodeSessionId: String? = null,
     val dshSessionId: String? = null,
     val piSessionId: String? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("hapiSessionId")
     val berrySessionId: String? = null,
     /** `'created' | 'updated' | 'unchanged'` — raw enum-string. */
     val action: String? = null,

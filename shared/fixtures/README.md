@@ -1,10 +1,10 @@
 # Golden protocol fixtures
 
-Machine-generated conformance fixtures for the HAPI client protocol. The
+Machine-generated conformance fixtures for the Berry Bot client protocol. The
 **web implementation is the source of truth**: every `expected*` value in
 every file is produced by running the real web implementation over
 hand-authored wire inputs, then applying the normative projection each suite
-documents below. Native clients (iOS `HapiProtocol`, Android
+documents below. Native clients (iOS `BerryProtocol`, Android
 `:core:protocol`) port the same logic and must reproduce the expectations
 from the inputs exactly.
 
@@ -40,9 +40,9 @@ shared/fixtures/
   `../../shared/fixtures`. Decode the inputs, run the ported implementation,
   project, and compare against the stored expectations.
 - **Android** (`android/`, `:core:protocol` JVM tests): pass the directory via
-  Gradle — `tasks.withType<Test> { systemProperty("hapi.fixtures.dir",
+  Gradle — `tasks.withType<Test> { systemProperty("berry.fixtures.dir",
   rootDir.resolve("../shared/fixtures")) }` — and read it with
-  `System.getProperty("hapi.fixtures.dir")` in the test.
+  `System.getProperty("berry.fixtures.dir")` in the test.
 - Iterate **all** files in a suite directory (fail on zero files) so newly
   added fixtures are picked up without native-side changes.
 
@@ -132,7 +132,7 @@ that carry it.
 - `state`: `'pending' | 'running' | 'completed' | 'error'`
 - `input`: verbatim wire value (may be `null` when only the result was seen)
 - `result`: verbatim wire value, present once a result/progress landed —
-  including hub truncation markers (`…[hapi: truncated N chars]…`) byte-for-byte
+  including hub truncation markers (`…[berry: truncated N chars]…`) byte-for-byte
 - `permission?`: `{ status, mode?, decision?, allowedTools?, answers?, reason? }`
   — `status`: `'pending' | 'approved' | 'denied' | 'canceled'`
 

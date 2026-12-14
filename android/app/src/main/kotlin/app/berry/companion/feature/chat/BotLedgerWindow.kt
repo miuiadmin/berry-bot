@@ -111,7 +111,7 @@ internal fun BotLedgerWindow(
                 }
             }
             WindowCompat.getInsetsController(window, window.decorView).apply {
-                // Dark icons on light surfaces, including when the HAPI theme is pinned
+                // Dark icons on light surfaces, including when the Berry Bot theme is pinned
                 // differently from the Android theme. For dark/OLED use light icons.
                 isAppearanceLightStatusBars = !tokens.isDark
                 isAppearanceLightNavigationBars = !tokens.isDark

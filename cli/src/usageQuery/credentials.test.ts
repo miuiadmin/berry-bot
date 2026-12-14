@@ -60,7 +60,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('reads Claude env entries and Codex config files without returning them to callers', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-usage-credentials-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-usage-credentials-'))
         try {
             const claudeDir = join(root, 'claude')
             const codexDir = join(root, 'codex')
@@ -96,7 +96,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('uses OpenAI credentials only for the OpenAI Codex provider', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-codex-openai-credentials-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-codex-openai-credentials-'))
         try {
             await writeFile(join(root, 'config.toml'), 'model_provider = "openai"\n')
             await writeFile(join(root, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'config-openai-secret' }))
@@ -116,7 +116,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('treats an OpenAI-named custom provider as case-sensitive', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-codex-openai-named-custom-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-codex-openai-named-custom-'))
         try {
             await writeFile(join(root, 'config.toml'), [
                 'model_provider = "OpenAI"',
@@ -142,7 +142,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('reads the active Kimi provider from config.toml and environment overrides', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-credentials-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-credentials-'))
         try {
             await mkdir(root, { recursive: true })
             await writeFile(join(root, 'config.toml'), [
@@ -179,7 +179,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('resolves a provider-qualified Kimi default without a model alias table', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-qualified-default-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-qualified-default-'))
         try {
             await writeFile(join(root, 'config.toml'), [
                 'default_model = "kimi-code/k3"',
@@ -202,7 +202,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('prefers the current Kimi Code home over the legacy home', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-home-precedence-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-home-precedence-'))
         try {
             const currentHome = join(root, '.kimi-code')
             const legacyHome = join(root, '.kimi')
@@ -233,7 +233,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('falls back to legacy Kimi credentials when the current config is incomplete', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-incomplete-current-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-incomplete-current-'))
         try {
             const currentHome = join(root, '.kimi-code')
             const legacyHome = join(root, '.kimi')
@@ -288,7 +288,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('does not fall through an explicit Kimi home to the default current home', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-explicit-home-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-explicit-home-'))
         try {
             const explicitHome = join(root, 'explicit')
             const defaultHome = join(root, '.kimi-code')
@@ -321,7 +321,7 @@ describe('usage query credential resolution', () => {
     })
 
     it('does not infer an inactive Kimi provider without an active model selection', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-kimi-inactive-provider-'))
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-kimi-inactive-provider-'))
         try {
             const providerConfig = [
                 '[providers.inactive]',

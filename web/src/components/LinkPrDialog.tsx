@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/lib/use-translation'
-import { buildGithubPrExternalRef, parseGithubPrInput } from '@hapi/protocol'
+import { buildGithubPrExternalRef, parseGithubPrInput } from '@berry/protocol'
 import type { ExternalRef } from '@/types/api'
 
 type LinkPrDialogProps = {

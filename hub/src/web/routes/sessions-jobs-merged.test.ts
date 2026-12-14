@@ -5,7 +5,7 @@ import { RpcRegistry } from '../../socket/rpcRegistry'
 import type { SessionCache } from '../../sync/sessionCache'
 import { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
-import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
+import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
 import { createSessionsRoutes } from './sessions'
 
 /**

@@ -48,4 +48,12 @@ for (const [path, html] of outputs) {
     console.log(`prerendered ${path} (${(html.length / 1024).toFixed(1)} KiB)`);
 }
 
+if (process.env.BERRY_SITE_URL) {
+    const origin = new URL(process.env.BERRY_SITE_URL).origin;
+    const template = await readFile(resolve(root, "sitemap.xml.in"), "utf8");
+    await writeFile(resolve(outDir, "sitemap.xml"), template.replaceAll("{{ORIGIN}}", origin));
+    const robots = resolve(outDir, "robots.txt");
+    await writeFile(robots, `${await readFile(robots, "utf8")}Sitemap: ${origin}/sitemap.xml\nSitemap: ${origin}/docs/sitemap.xml\n`);
+}
+
 await rm(ssrDir, { recursive: true, force: true });

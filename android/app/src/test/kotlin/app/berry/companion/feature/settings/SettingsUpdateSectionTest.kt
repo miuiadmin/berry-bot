@@ -171,7 +171,7 @@ class SettingsUpdateSectionTest {
     @Test
     fun `a verified download offers install`() {
         var installs = 0
-        val apk = File.createTempFile("hapi-update", ".apk").apply { deleteOnExit() }
+        val apk = File.createTempFile("berry-update", ".apk").apply { deleteOnExit() }
         show(
             panel(
                 UpdateState(
@@ -194,7 +194,7 @@ class SettingsUpdateSectionTest {
     @Test
     fun `an install blocked by unknown sources explains it and opens the switch`() {
         var opened = 0
-        val apk = File.createTempFile("hapi-update", ".apk").apply { deleteOnExit() }
+        val apk = File.createTempFile("berry-update", ".apk").apply { deleteOnExit() }
         show(
             panel(
                 UpdateState(
@@ -219,7 +219,7 @@ class SettingsUpdateSectionTest {
 
     @Test
     fun `a device with no installer says that instead`() {
-        val apk = File.createTempFile("hapi-update", ".apk").apply { deleteOnExit() }
+        val apk = File.createTempFile("berry-update", ".apk").apply { deleteOnExit() }
         show(
             panel(
                 UpdateState(

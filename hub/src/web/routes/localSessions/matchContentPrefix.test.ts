@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import type { StoredMessage } from '../../../store'
 import { truncateOversizedMessageContent } from '../../../store/contentCodec'
 import { matchContentPrefix, type ImportCandidate } from './matchContentPrefix'
@@ -37,7 +37,7 @@ function codexTranscript(contents: unknown[]): LocalTranscript {
 function storedMessage(localId: string, content: unknown): StoredMessage {
     return {
         id: `stored-${localId}`,
-        sessionId: 'hapi-1',
+        sessionId: 'berry-1',
         content,
         createdAt: 1,
         seq: 1,
@@ -49,7 +49,7 @@ function storedMessage(localId: string, content: unknown): StoredMessage {
 
 function candidate(overrides: Partial<ImportCandidate> = {}): ImportCandidate {
     return {
-        sessionId: 'hapi-1',
+        sessionId: 'berry-1',
         active: false,
         updatedAt: 1,
         metadata: { codexSessionId: NATIVE_ID, flavor: 'codex' },
@@ -67,7 +67,7 @@ function harness(candidates: ImportCandidate[], storedBySession: Record<string, 
 
 describe('contentPrefix match', () => {
     it('blocks the sync when any related candidate is active, delta or not', () => {
-        const { candidates, getAllMessages } = harness([candidate({ active: true })], { 'hapi-1': [] })
+        const { candidates, getAllMessages } = harness([candidate({ active: true })], { 'berry-1': [] })
         const result = matchContentPrefix({
             candidates,
             transcript: codexTranscript([userContent('hello')]),
@@ -79,8 +79,8 @@ describe('contentPrefix match', () => {
 
     it('excludes archived and deleted candidates', () => {
         const { candidates, getAllMessages } = harness(
-            [candidate({ sessionId: 'hapi-a', metadata: { codexSessionId: NATIVE_ID, lifecycleState: 'archived' } })],
-            { 'hapi-a': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
+            [candidate({ sessionId: 'berry-a', metadata: { codexSessionId: NATIVE_ID, lifecycleState: 'archived' } })],
+            { 'berry-a': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
         )
         const result = matchContentPrefix({
             candidates,
@@ -94,12 +94,12 @@ describe('contentPrefix match', () => {
     it('picks the candidate with the longest matching prefix', () => {
         const { candidates, getAllMessages } = harness(
             [
-                candidate({ sessionId: 'hapi-short', updatedAt: 9 }),
-                candidate({ sessionId: 'hapi-long' })
+                candidate({ sessionId: 'berry-short', updatedAt: 9 }),
+                candidate({ sessionId: 'berry-long' })
             ],
             {
-                'hapi-short': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))],
-                'hapi-long': [
+                'berry-short': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))],
+                'berry-long': [
                     storedMessage('codex-desktop:thread-1:0', userContent('hello')),
                     storedMessage('codex-desktop:thread-1:1', agentContent('x', 'running'))
                 ]
@@ -112,13 +112,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-long', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-long', deltaStartIndex: 2 })
     })
 
     it('matches through the alias key (fork provenance)', () => {
         const { candidates, getAllMessages } = harness(
             [candidate({ metadata: { codexSourceSessionId: NATIVE_ID } })],
-            { 'hapi-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
+            { 'berry-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
         )
         const result = matchContentPrefix({
             candidates,
@@ -126,13 +126,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 1 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 1 })
     })
 
     it('ignores engine-only (unpersisted) candidates as targets', () => {
         const { candidates, getAllMessages } = harness(
-            [candidate({ sessionId: 'hapi-engine', persisted: false })],
-            { 'hapi-engine': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
+            [candidate({ sessionId: 'berry-engine', persisted: false })],
+            { 'berry-engine': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))] }
         )
         const result = matchContentPrefix({
             candidates,
@@ -144,17 +144,17 @@ describe('contentPrefix match', () => {
     })
 
     it('respects the machine filter: same machine or unset only', () => {
-        const mismatch = harness([candidate({ sessionId: 'hapi-1', metadata: { codexSessionId: NATIVE_ID, machineId: 'other' } })], {
-            'hapi-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
+        const mismatch = harness([candidate({ sessionId: 'berry-1', metadata: { codexSessionId: NATIVE_ID, machineId: 'other' } })], {
+            'berry-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
         })
-        const unset = harness([candidate({ sessionId: 'hapi-1', metadata: { codexSessionId: NATIVE_ID } })], {
-            'hapi-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
+        const unset = harness([candidate({ sessionId: 'berry-1', metadata: { codexSessionId: NATIVE_ID } })], {
+            'berry-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
         })
-        const same = harness([candidate({ sessionId: 'hapi-1', metadata: { codexSessionId: NATIVE_ID, machineId: 'm-1' } })], {
-            'hapi-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
+        const same = harness([candidate({ sessionId: 'berry-1', metadata: { codexSessionId: NATIVE_ID, machineId: 'm-1' } })], {
+            'berry-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
         })
         const transcript = codexTranscript([userContent('hello')])
-        for (const [setup, expected] of [[mismatch, null], [unset, 'hapi-1'], [same, 'hapi-1']] as const) {
+        for (const [setup, expected] of [[mismatch, null], [unset, 'berry-1'], [same, 'berry-1']] as const) {
             const result = matchContentPrefix({
                 candidates: setup.candidates,
                 transcript,
@@ -170,7 +170,7 @@ describe('contentPrefix match', () => {
     it('absorbs a trailing stored duplicate the transcript collapsed and maps the delta past it', () => {
         const duplicate = agentContent('x', 'running')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('hello')),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', duplicate)
@@ -185,12 +185,12 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('compares agent payloads while ignoring generated ids', () => {
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('hello')),
                 storedMessage('codex-desktop:thread-1:1', agentContent('old-id', 'running'))
             ]
@@ -202,12 +202,12 @@ describe('contentPrefix match', () => {
             compareKey: codexCompareKey,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('appends an identical tail turn instead of folding it away', () => {
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
+            'berry-1': [storedMessage('codex-desktop:thread-1:0', userContent('hello'))]
         })
         // Two identical same-source turns are real turns: the appended
         // duplicate must not be folded into the stored prefix.
@@ -217,13 +217,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 1 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 1 })
     })
 
     it('absorbs a stored duplicate the transcript collapsed before a later turn', () => {
         const duplicate = userContent('hello')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', duplicate),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', agentContent('x', 'running'))
@@ -238,13 +238,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('absorbs a mid-history stored duplicate run collapsed by the transcript', () => {
         const duplicate = agentContent('x', 'running')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', duplicate),
@@ -257,13 +257,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 3 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 3 })
     })
 
     it('absorbs a mid-history transcript duplicate run the stored session collapsed', () => {
         const duplicate = agentContent('x', 'running')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', userContent('B'))
@@ -275,13 +275,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 4 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 4 })
     })
 
     it('reports nothing new when the transcript only collapsed a trailing stored run', () => {
         const duplicate = agentContent('x', 'running')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', duplicate)
@@ -293,12 +293,12 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('rejects stored turns separated by transcript content they never had', () => {
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', userContent('B'))
             ]
@@ -324,7 +324,7 @@ describe('contentPrefix match', () => {
 
     it('rejects a stored session holding turns the transcript does not have', () => {
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', userContent('X')),
                 storedMessage('codex-desktop:thread-1:2', userContent('B'))
@@ -342,7 +342,7 @@ describe('contentPrefix match', () => {
     it('rejects a diverged turn even when the run before it is duplicated', () => {
         const duplicate = userContent('hello')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', duplicate),
                 storedMessage('codex-desktop:thread-1:1', duplicate),
                 storedMessage('codex-desktop:thread-1:2', agentContent('x', 'running'))
@@ -359,7 +359,7 @@ describe('contentPrefix match', () => {
 
     it('appends plain growth after the stored prefix', () => {
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('A')),
                 storedMessage('codex-desktop:thread-1:1', userContent('B'))
             ]
@@ -370,17 +370,17 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('prefers the most recently updated candidate when two explain the same prefix', () => {
         const stored = [storedMessage('codex-desktop:thread-1:0', userContent('A'))]
         const { candidates, getAllMessages } = harness(
             [
-                candidate({ sessionId: 'hapi-older', updatedAt: 1 }),
-                candidate({ sessionId: 'hapi-newer', updatedAt: 5 })
+                candidate({ sessionId: 'berry-older', updatedAt: 1 }),
+                candidate({ sessionId: 'berry-newer', updatedAt: 5 })
             ],
-            { 'hapi-older': stored, 'hapi-newer': stored }
+            { 'berry-older': stored, 'berry-newer': stored }
         )
         const result = matchContentPrefix({
             candidates,
@@ -388,13 +388,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-newer', deltaStartIndex: 1 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-newer', deltaStartIndex: 1 })
     })
 
     it('appends the missing duplicates when a pre-dedupe stored run shows up expanded', () => {
         const duplicate = agentContent('x', 'running')
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', userContent('hello')),
                 storedMessage('codex-desktop:thread-1:1', duplicate)
             ]
@@ -408,13 +408,13 @@ describe('contentPrefix match', () => {
             nativeIdKeys: KEYS,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 
     it('matches an oversized agent message against its truncated stored row', () => {
         const huge = 'x'.repeat(70 * 1024)
         const { candidates, getAllMessages } = harness([candidate()], {
-            'hapi-1': [
+            'berry-1': [
                 storedMessage('codex-desktop:thread-1:0', truncateOversizedMessageContent(agentContent('x', huge)) as unknown),
                 storedMessage('codex-desktop:thread-1:1', userContent('next'))
             ]
@@ -429,6 +429,6 @@ describe('contentPrefix match', () => {
             compareKey: codexCompareKey,
             getAllMessages
         })
-        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'hapi-1', deltaStartIndex: 2 })
+        expect(result).toMatchObject({ status: 'ok', targetSessionId: 'berry-1', deltaStartIndex: 2 })
     })
 })

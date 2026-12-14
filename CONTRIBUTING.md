@@ -1,6 +1,6 @@
-# Contributing to HAPI
+# Contributing to Berry Bot
 
-Thank you for your interest in contributing to HAPI! We welcome bug fixes, feature suggestions, and thoughtful contributions from the community.
+Thank you for your interest in contributing to Berry Bot! We welcome bug fixes, feature suggestions, and thoughtful contributions from the community.
 
 ## Code of Conduct
 
@@ -14,6 +14,8 @@ Thank you for your interest in contributing to HAPI! We welcome bug fixes, featu
 If you used AI tools to generate code ("Vibe Coding"), please disclose the model in your PR description. Code is judged on merit — focused scope, tests, and the other expectations below apply equally regardless of how the code was authored.
 
 ## Pull Request Guidelines
+
+For changes to session ownership, delivery, approvals, or upgrades, cite the applicable [architecture principles](docs/ARCHITECTURE_CONSTITUTION.md) (C1–C6). Identify the authoritative writer, recovery owner, and stop condition. Report which clients were tested and how you counted actual executions. A simulated second replica is not a [desktop](docs/ARCHITECTURE_RFC_003.md) release test.
 
 ### No Mega PRs
 
@@ -45,7 +47,7 @@ Bug reports are always welcome! When reporting a bug, please include:
 
 ## Feature Requests
 
-Have an idea to improve HAPI? Open an issue with:
+Have an idea to improve Berry Bot? Open an issue with:
 
 - A clear description of the feature
 - The problem it solves

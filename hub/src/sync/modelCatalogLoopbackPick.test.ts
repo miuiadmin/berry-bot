@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@hapi/protocol/modelCatalog'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import { readModelCatalog } from '../config/modelCatalog'
 import { ModelRelayService } from '../relay/modelRelay'
@@ -41,7 +41,7 @@ const dirs: string[] = []
 
 /** The hub's engine with two machines whose runners answer at once; what is sent to them is kept. */
 function make(addresses: { home: string; work: string } = { home: LOOP, work: LOOP }, settings: Record<string, unknown> = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-catalog-loopback-pick-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-catalog-loopback-pick-'))
     dirs.push(dir)
     __resetSettingsReadCacheForTests()
     // The hub's settings file as a hub that ran before leaves it, before anything reads it.

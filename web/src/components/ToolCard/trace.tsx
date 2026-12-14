@@ -3,12 +3,12 @@
  * Placed between Input and Result sections.
  */
 import { useState } from 'react'
-import { isObject, safeStringify } from '@hapi/protocol'
+import { isObject, safeStringify } from '@berry/protocol'
 import type { ChatBlock, ToolCallBlock } from '@/chat/types'
 import type { SessionMetadataSummary } from '@/types/api'
 import { getToolFullViewComponent } from '@/components/ToolCard/views/_all'
 import { getToolResultViewComponent } from '@/components/ToolCard/views/_results'
-import { formatTaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
+import { TaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { formatDuration, getEventPresentation } from '@/chat/presentation'
@@ -300,7 +300,7 @@ function TraceChildRow({ child, metadata, expanded, onToggle, mode }: TraceChild
         return null
     }
 
-    const label = formatTaskChildLabel(child, metadata, t)
+    const label = <TaskChildLabel child={child} metadata={metadata} t={t} />
     const FullInputView = getToolFullViewComponent(child.tool.name)
     const ResultView = getToolResultViewComponent(child.tool.name, child)
 

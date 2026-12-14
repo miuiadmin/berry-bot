@@ -1,27 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import {
-    BOT_HAPI_CLI_ALLOWED_TOOLS,
-    BOT_HAPI_PEER_TOOL_NAMES,
+    BOT_BERRY_CLI_ALLOWED_TOOLS,
+    BOT_BERRY_PEER_TOOL_NAMES,
     botPeerMcpAllowedTools,
     withBotCliAllowedTools
 } from './allowedTools'
 
 describe('bot allowed tools', () => {
-    it('is exactly the harmless hapi shell families — no job, no git, no ping-peer / spawn-peer', () => {
-        expect([...BOT_HAPI_CLI_ALLOWED_TOOLS]).toEqual([
-            'Bash(hapi --help)',
-            'Bash(hapi -v)',
-            'Bash(hapi --version)',
-            'Bash(hapi item:*)',
-            'Bash(hapi task:*)',
-            'Bash(hapi inspect-peer:*)',
-            'Bash(hapi peer-answer:*)'
+    it('is exactly the harmless berry-bot shell families — no job, no git, no ping-peer / spawn-peer', () => {
+        expect([...BOT_BERRY_CLI_ALLOWED_TOOLS]).toEqual([
+            'Bash(berry-bot --help)',
+            'Bash(berry-bot -v)',
+            'Bash(berry-bot --version)',
+            'Bash(berry-bot item:*)',
+            'Bash(berry-bot task:*)',
+            'Bash(berry-bot inspect-peer:*)',
+            'Bash(berry-bot peer-answer:*)'
         ])
         // Each of these can read a file, run a command, or deliver into another session.
-        for (const banned of ['hapi job', 'git ', 'hapi ping-peer', 'hapi spawn-peer', 'hapi runner', 'hapi mcp']) {
-            expect(BOT_HAPI_CLI_ALLOWED_TOOLS.some((rule) => rule.startsWith(`Bash(${banned}`))).toBe(false)
+        for (const banned of ['berry-bot job', 'git ', 'berry-bot ping-peer', 'berry-bot spawn-peer', 'berry-bot runner', 'berry-bot mcp']) {
+            expect(BOT_BERRY_CLI_ALLOWED_TOOLS.some((rule) => rule.startsWith(`Bash(${banned}`))).toBe(false)
         }
-        expect([...BOT_HAPI_PEER_TOOL_NAMES]).toEqual(['spawn_peer', 'ping_peer', 'inspect_peer'])
+        expect([...BOT_BERRY_PEER_TOOL_NAMES]).toEqual(['spawn_peer', 'ping_peer', 'inspect_peer'])
     })
 
     it('names the peer MCP tools only when the session registered them', () => {
@@ -38,24 +38,24 @@ describe('bot allowed tools', () => {
             'mcp__hapi__spawn_peer',
             'mcp__hapi__ping_peer',
             'mcp__hapi__inspect_peer',
-            ...BOT_HAPI_CLI_ALLOWED_TOOLS
+            ...BOT_BERRY_CLI_ALLOWED_TOOLS
         ])
         expect(withBotCliAllowedTools(base, false, { registeredToolNames: registered })).toEqual(base)
     })
 
     it('advertises no stale peer tool when the session has peer tools off', () => {
         const result = withBotCliAllowedTools(['mcp__hapi__session_job'], true, { registeredToolNames: ['session_job'] })
-        expect(result).toEqual(['mcp__hapi__session_job', ...BOT_HAPI_CLI_ALLOWED_TOOLS])
+        expect(result).toEqual(['mcp__hapi__session_job', ...BOT_BERRY_CLI_ALLOWED_TOOLS])
         expect(result.filter((rule) => rule.startsWith('mcp__hapi__'))).toEqual(['mcp__hapi__session_job'])
     })
 
     it('returns a new array, de-duplicates and tolerates an empty base', () => {
-        const base = ['Bash(hapi item:*)']
+        const base = ['Bash(berry-bot item:*)']
         const result = withBotCliAllowedTools(base, true)
-        expect(result.filter((rule) => rule === 'Bash(hapi item:*)')).toHaveLength(1)
-        expect(result).toHaveLength(BOT_HAPI_PEER_TOOL_NAMES.length + BOT_HAPI_CLI_ALLOWED_TOOLS.length)
-        expect(base).toEqual(['Bash(hapi item:*)'])
+        expect(result.filter((rule) => rule === 'Bash(berry-bot item:*)')).toHaveLength(1)
+        expect(result).toHaveLength(BOT_BERRY_PEER_TOOL_NAMES.length + BOT_BERRY_CLI_ALLOWED_TOOLS.length)
+        expect(base).toEqual(['Bash(berry-bot item:*)'])
         expect(withBotCliAllowedTools([], false)).toEqual([])
-        expect(withBotCliAllowedTools([], true)).toHaveLength(BOT_HAPI_PEER_TOOL_NAMES.length + BOT_HAPI_CLI_ALLOWED_TOOLS.length)
+        expect(withBotCliAllowedTools([], true)).toHaveLength(BOT_BERRY_PEER_TOOL_NAMES.length + BOT_BERRY_CLI_ALLOWED_TOOLS.length)
     })
 })

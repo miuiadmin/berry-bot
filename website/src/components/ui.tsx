@@ -113,7 +113,7 @@ export function Command({ cmd, copy, copied }: { cmd: string; copy: string; copi
     );
 }
 
-/** HAPI robot mark with `< >` handoff ports (assets/brand/svg/hapi-mark.svg). */
+/** Berry Bot robot mark with `< >` handoff ports (assets/brand/svg/berry-mark.svg). */
 export function Mark({ className, title }: { className?: string; title?: string }) {
     return (
         <svg viewBox="30 76 452 352" className={className} role={title ? "img" : undefined} aria-hidden={title ? undefined : true}>

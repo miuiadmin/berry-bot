@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hashObject } from '@/utils/deterministicJson';
 import { getProcessStartMarker } from '@/utils/process';
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas';
-import type { OpenCodeRewindReport } from '@hapi/protocol/apiTypes';
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas';
+import type { OpenCodeRewindReport } from '@berry/protocol/apiTypes';
 
 type Checkpoint = NonNullable<OpenCodeRewindReport['checkpoint']>;
 type Row = Record<string, unknown> & { id: string; type: string };
@@ -18,10 +18,10 @@ type Intent = {
     lastError?: string;
 };
 
-export function readOpenCodeRewindIntent(directory: string, hapiSessionId: string): Intent | undefined {
-    if (!existsSync(join(directory, hashObject(hapiSessionId), 'intent.json'))) return;
+export function readOpenCodeRewindIntent(directory: string, berrySessionId: string): Intent | undefined {
+    if (!existsSync(join(directory, hashObject(berrySessionId), 'intent.json'))) return;
     // A malformed journal is a blocking error, never an absent operation.
-    const intent = JSON.parse(readFileSync(join(directory, hashObject(hapiSessionId), 'intent.json'), 'utf8')) as Intent;
+    const intent = JSON.parse(readFileSync(join(directory, hashObject(berrySessionId), 'intent.json'), 'utf8')) as Intent;
     if (!intent.operation || !Array.isArray(intent.source) || !Array.isArray(intent.prefix)
         || !['prepared', 'stage-issued', 'staged', 'commit-issued', 'applied', 'unknown', 'finalized'].includes(intent.phase)
         || typeof intent.pendingRequest !== 'boolean' || typeof intent.ownerWorkerId !== 'string' || !intent.ownerWorkerId
@@ -180,7 +180,7 @@ export class OpenCodeRuntimeGate {
 }
 
 type Options = {
-    directory: string; hapiSessionId: string; workerId: string; gate: OpenCodeRuntimeGate;
+    directory: string; berrySessionId: string; workerId: string; gate: OpenCodeRuntimeGate;
     baseUrl: string; nativeSessionId: string; headers: Record<string, string>;
     request?: (url: string, init?: RequestInit) => Promise<Response>;
     report: (report: OpenCodeRewindReport) => Promise<OpenCodeRewindOperation>;
@@ -229,12 +229,12 @@ export class OpenCodeRewind {
     private readonly path: string;
     private readonly directory: string;
     constructor(private readonly options: Options) {
-        this.directory = join(options.directory, hashObject(options.hapiSessionId));
+        this.directory = join(options.directory, hashObject(options.berrySessionId));
         mkdirSync(this.directory, { recursive: true, mode: 0o700 });
         this.path = join(this.directory, 'intent.json');
     }
     readIntent(): Intent | undefined {
-        return readOpenCodeRewindIntent(this.options.directory, this.options.hapiSessionId);
+        return readOpenCodeRewindIntent(this.options.directory, this.options.berrySessionId);
     }
     private save(intent: Intent): void {
         protectedWrite(this.path, intent);
@@ -505,7 +505,7 @@ export class OpenCodeRewind {
             const sameWorker = operation.workerId === this.options.workerId && operation.workerPid === process.pid
                 && getProcessStartMarker(process.pid) === operation.workerStartMarker;
             if (!sameWorker && !this.options.previousWorkerCannotRun?.({ pid: operation.workerPid, startMarker: operation.workerStartMarker })) {
-                throw new Error('Previous HAPI worker generation may still dispatch');
+                throw new Error('Previous Berry Bot worker generation may still dispatch');
             }
             const rejected = operation.phase === 'reserved' ? await this.options.report({ operation, phase: 'rejected' }) : operation;
             const current = await this.options.getAuthoritativeOperation();
@@ -518,7 +518,7 @@ export class OpenCodeRewind {
             throw new Error('Durable rewind reservation has no matching local intent');
         }
         if (intent.ownerWorkerId !== this.options.workerId && (!intent.ownerProcess || !this.options.previousWorkerCannotRun?.(intent.ownerProcess))) {
-            return { success: false as const, outcome: 'unknown' as const, error: 'Previous HAPI worker generation may still dispatch' };
+            return { success: false as const, outcome: 'unknown' as const, error: 'Previous Berry Bot worker generation may still dispatch' };
         }
         if (intent.phase === 'finalized' && operation.phase === 'committed') {
             // The rewind was already applied and finalized locally; re-running

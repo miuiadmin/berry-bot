@@ -1,4 +1,4 @@
-// Run from web/: bun e2e/timeline-hub.mjs (requires the hapi-hub workspace installed).
+// Run from web/: bun e2e/timeline-hub.mjs (requires the berry-hub workspace installed).
 // The HTTP bridge is test-only. SQLite, MessageService, the Web ApiClient and
 // timeline store are production code. No auth/session from a running Hub.
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import {
     ingestIncomingMessages, setMessageViewMode, syncTailMessages, windowNeedsReconcile
 } from '../src/lib/message-window-store'
 
-const hub = resolve(process.env.HAPI_TEST_HUB_SRC ?? `${import.meta.dir}/../../hub/src`)
+const hub = resolve((process.env.BERRY_TEST_HUB_SRC ?? process.env.HAPI_TEST_HUB_SRC) ?? `${import.meta.dir}/../../hub/src`)
 const { Store } = await import(`${hub}/store/index.ts`)
 const { MessageService } = await import(`${hub}/sync/messageService.ts`)
 const db = new Store(':memory:')

@@ -4,10 +4,10 @@ import type { BerryMode } from './types'
 
 const GLM = 'newapi/glm-5.3'
 const GLM_FLASH = 'newapi/glm-5.3-flash'
-const HAPI_ROW_ID = 'hapi-berry-row-1'
+const BERRY_ROW_ID = 'berry-bot-berry-row-1'
 // Pinned by the resolveBerryDataDir mock below — the launcher test only
 // asserts that every spawn carries the SAME isolated data dir lever.
-const EXPECTED_DATA_DIR = '/mock-home/.hapi/berry-data/hapi-berry-row-1'
+const EXPECTED_DATA_DIR = '/mock-home/.berry-bot/berry-data/berry-bot-berry-row-1'
 
 const harness = vi.hoisted(() => ({
     backend: null as Record<string, ReturnType<typeof vi.fn>> | null,
@@ -61,7 +61,7 @@ const harness = vi.hoisted(() => ({
     askUserOutcome: null as unknown,
     askUserHandlerIndex: [] as number[],
     permissionHandlers: [] as unknown[],
-    // Recorded by the seedBerryHapiMcpBridge mock: [dataDir, server] pairs.
+    // Recorded by the seedBerryBotMcpBridge mock: [dataDir, server] pairs.
     seedCalls: [] as Array<[string, { command: string; args: string[] }]>,
     // Cross-mock ordering: 'seed' must precede the first 'spawn' (berry
     // reads enabled.yaml at process start).
@@ -165,14 +165,14 @@ vi.mock('./utils/berryPromptContent', async (importOriginal) => {
 })
 
 vi.mock('./utils/berryMcpSeed', () => ({
-    seedBerryHapiMcpBridge: vi.fn((dataDir: string, server: { command: string; args: string[] }) => {
+    seedBerryBotMcpBridge: vi.fn((dataDir: string, server: { command: string; args: string[] }) => {
         harness.seedCalls.push([dataDir, server])
         harness.spawnOrder.push('seed')
     })
 }))
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
         mcpServers: {}
     }))
@@ -223,10 +223,10 @@ function createQueue() {
 function createSessionFromQueue(queue: MessageQueue2<BerryMode>, sessionId: string | null = null) {
     const session = {
         path: '/tmp/berry-test',
-        logPath: '/tmp/berry-test/hapi.log',
+        logPath: '/tmp/berry-test/berry-bot.log',
         client: {
             rpcHandlerManager: { registerHandler: vi.fn() },
-            sessionId: HAPI_ROW_ID,
+            sessionId: BERRY_ROW_ID,
             getMetadata: vi.fn(() => ({})),
             updateMetadata: vi.fn(),
             sendClaudeSessionMessage: vi.fn()
@@ -400,7 +400,7 @@ describe('BerryRemoteLauncher', () => {
 
     it('never pushes a permission mode onto the agent (no set_mode axis) and scopes grants to the session', async () => {
         // Berry implements neither session/set_mode nor any other runtime
-        // mode RPC: the HAPI permission bridge is the only live enforcement.
+        // mode RPC: the Berry Bot permission bridge is the only live enforcement.
         // The launcher must not try to switch a sandbox axis, and the bridge
         // must treat "allow for session" as allow_once (berry persists
         // allow_always answers stickily in tool-policy.json).
@@ -422,7 +422,7 @@ describe('BerryRemoteLauncher', () => {
         expect(typeof harness.permissionHandlerArgs[0][2]).toBe('function')
     })
 
-    it('still sends read-only turns — the HAPI permission bridge decides', async () => {
+    it('still sends read-only turns — the Berry Bot permission bridge decides', async () => {
         // The old read-only skip-turn branch bricked sessions whenever the
         // (phantom) sandbox switch failed; with bridge-only enforcement,
         // read-only turns are sent and the classifier denies writes.
@@ -511,7 +511,7 @@ describe('BerryRemoteLauncher', () => {
         expect(harness.promptContentInputs).toEqual([{
             text: 'look at this',
             images,
-            sessionId: HAPI_ROW_ID
+            sessionId: BERRY_ROW_ID
         }])
         expect(harness.prompts).toEqual([[
             { type: 'text', text: 'look at this' },
@@ -528,7 +528,7 @@ describe('BerryRemoteLauncher', () => {
         expect(harness.promptContentInputs).toEqual([{
             text: 'first',
             images: undefined,
-            sessionId: HAPI_ROW_ID
+            sessionId: BERRY_ROW_ID
         }])
         expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
     })
@@ -776,26 +776,26 @@ describe('BerryRemoteLauncher', () => {
         expect(session.sendSessionEvent).toHaveBeenCalledWith({ type: 'message', message: 'Session aborted' })
     })
 
-    it('seeds the hapi MCP bridge into the isolated dataDir before the first spawn', async () => {
+    it('seeds the berry-bot MCP bridge into the isolated dataDir before the first spawn', async () => {
         // Berry reads enabled.yaml only at process start: the bridge URL
         // must be on disk BEFORE spawnBackend() runs, in the per-row
         // dataDir, carrying the absolute bridge command and the --tools
         // whitelist that includes ask_user_question.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         const stop = vi.fn()
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce({
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
                 hapi: {
-                    command: '/usr/local/bin/hapi',
+                    command: '/usr/local/bin/berry-bot',
                     args: [
                         'mcp',
                         '--url',
                         'http://127.0.0.1:9/mcp',
                         '--tools',
                         'ask_user_question,skill_lookup',
-                        '--hapi-session-id',
-                        'hapi-berry-row-1'
+                        '--berry-session-id',
+                        'berry-bot-berry-row-1'
                     ],
                     tools: {}
                 }
@@ -806,7 +806,7 @@ describe('BerryRemoteLauncher', () => {
 
         await launcher.launch()
 
-        expect(buildHapiMcpBridge).toHaveBeenCalledWith(session.client, {
+        expect(buildBerryMcpBridge).toHaveBeenCalledWith(session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: '/tmp/berry-test', flavor: 'berry' },
             askUserTool: { escalate: expect.any(Function) }
@@ -815,7 +815,7 @@ describe('BerryRemoteLauncher', () => {
         expect(harness.seedCalls).toHaveLength(1)
         const [dataDir, server] = harness.seedCalls[0]
         expect(dataDir).toBe(EXPECTED_DATA_DIR)
-        expect(server.command).toBe('/usr/local/bin/hapi')
+        expect(server.command).toBe('/usr/local/bin/berry-bot')
         const toolsIndex = server.args.indexOf('--tools')
         expect(toolsIndex).toBeGreaterThan(-1)
         expect(server.args[toolsIndex + 1]).toContain('ask_user_question')
@@ -827,15 +827,15 @@ describe('BerryRemoteLauncher', () => {
         // Even with a non-empty bridge config seeded, the ACP mounts must
         // stay empty: berry's ACP face rejects non-empty mcpServers with
         // -32602 (the enabled.yaml plugin row is the only MCP carrier).
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         const bridge = {
             server: { url: 'http://127.0.0.1:9/mcp', stop: vi.fn() },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/hapi', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce(bridge)
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce(bridge)
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce(bridge)
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce(bridge)
         const session = createSession(undefined, 'berry-existing-1')
         await new BerryRemoteLauncher(session as never).launch()
 
@@ -859,9 +859,9 @@ describe('BerryRemoteLauncher', () => {
         // CURRENT permission handler so every client renders the
         // interactive AskUserQuestion card. The captured askUserTool
         // callback is what the MCP server invokes.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let escalate: ((input: unknown) => Promise<unknown>) | undefined
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(
             async (_client: unknown, options?: { askUserTool?: { escalate: (input: unknown) => Promise<unknown> } }) => {
                 escalate = options?.askUserTool?.escalate
                 return {
@@ -904,9 +904,9 @@ describe('BerryRemoteLauncher', () => {
         // swaps the permission handler, and a later ask_user_question must
         // reach the replacement (bound to the fresh transport), never the
         // corpse.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let escalate: ((input: unknown) => Promise<unknown>) | undefined
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(
             async (_client: unknown, options?: { askUserTool?: { escalate: (input: unknown) => Promise<unknown> } }) => {
                 escalate = options?.askUserTool?.escalate
                 return {

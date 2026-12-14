@@ -22,9 +22,9 @@ afterEach(() => {
 })
 
 function tempDatabasePath(tag: string): string {
-    const dir = mkdtempSync(join(tmpdir(), `hapi-migration-${tag}-`))
+    const dir = mkdtempSync(join(tmpdir(), `berry-migration-${tag}-`))
     tempDirs.push(dir)
-    return join(dir, 'hapi.db')
+    return join(dir, 'berry.db')
 }
 
 /** The phase-1 and phase-2 objects by name; `undefined` when a table is missing. */

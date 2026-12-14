@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { DSH_BASE_DUMP as BASE_DUMP, fakeDsh, type FakeDshEntry as Entry } from '../test/fakeDsh'
-import type { DshModelConfig } from '@hapi/protocol/agentModelConfig'
+import type { DshModelConfig } from '@berry/protocol/agentModelConfig'
 import { resolveDshAcpCommand } from '@/dsh/utils/dshBackend'
 import {
     applyDshModelConfig,
@@ -37,27 +37,27 @@ describe('resolveDshLaunch', () => {
     })
 
     it('follows the same argument resolution as the session launch', () => {
-        const fromJson = resolveDshLaunch({ HAPI_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' })
+        const fromJson = resolveDshLaunch({ BERRY_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' })
         expect(fromJson).toEqual({ command: 'dsh', args: ['--profile', 'ptc'], supported: true, profile: 'ptc' })
-        expect(fromJson.args).toEqual(resolveDshAcpCommand({ HAPI_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' } as NodeJS.ProcessEnv).args)
+        expect(fromJson.args).toEqual(resolveDshAcpCommand({ BERRY_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' } as NodeJS.ProcessEnv).args)
 
-        const fromConfig = resolveDshLaunch({ HAPI_DSH_ACP_CONFIG: '/etc/extra.yml' })
+        const fromConfig = resolveDshLaunch({ BERRY_DSH_ACP_CONFIG: '/etc/extra.yml' })
         expect(fromConfig.supported).toBe(true)
         expect(fromConfig.args).toEqual(['--profile', 'acp', '--patch', '/etc/extra.yml'])
     })
 
     it('leaves a custom server alone and says why', () => {
-        const wrapper = resolveDshLaunch({ HAPI_DSH_ACP_COMMAND: '/opt/other-acp' })
+        const wrapper = resolveDshLaunch({ BERRY_DSH_ACP_COMMAND: '/opt/other-acp' })
         expect(wrapper.supported).toBe(false)
         expect(wrapper.reason).toContain('custom DSH server')
 
-        const legacy = resolveDshLaunch({ HAPI_DSH_ACP_COMMAND: '/opt/other-acp', HAPI_DSH_ACP_CONFIG: '/etc/x.yml' })
+        const legacy = resolveDshLaunch({ BERRY_DSH_ACP_COMMAND: '/opt/other-acp', BERRY_DSH_ACP_CONFIG: '/etc/x.yml' })
         expect(legacy.supported).toBe(false)
         expect(legacy.reason).toContain('--config')
 
-        const broken = resolveDshLaunch({ HAPI_DSH_ACP_ARGS_JSON: '{"not":"an array"}' })
+        const broken = resolveDshLaunch({ BERRY_DSH_ACP_ARGS_JSON: '{"not":"an array"}' })
         expect(broken.supported).toBe(false)
-        expect(broken.reason).toContain('HAPI_DSH_ACP_ARGS_JSON')
+        expect(broken.reason).toContain('BERRY_DSH_ACP_ARGS_JSON')
     })
 
     it('names the two patch files that can change the model plugins', () => {
@@ -142,7 +142,7 @@ describe('applyDshModelConfig', () => {
     const dirs: string[] = []
 
     function sandbox(options?: { env?: NodeJS.ProcessEnv }) {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-overlay-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-overlay-'))
         dirs.push(dir)
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
         mkdirSync(join(dir, 'agent-model-config'), { recursive: true })
@@ -184,7 +184,7 @@ describe('applyDshModelConfig', () => {
     })
 
     it('starts no dsh for a custom server and for a hub that sets nothing', async () => {
-        const { overlayPath, env } = sandbox({ env: { HAPI_DSH_ACP_COMMAND: '/opt/other-acp' } })
+        const { overlayPath, env } = sandbox({ env: { BERRY_DSH_ACP_COMMAND: '/opt/other-acp' } })
         const dsh = fakeDsh()
         const unsupported = await applyDshModelConfig({ config: HUB_CONFIG, env, runDsh: dsh, overlayPath, dryRun: false })
         expect(unsupported.result.state).toBe('unsupported')
@@ -290,7 +290,7 @@ describe('checkDshDrift', () => {
     const dirs: string[] = []
 
     function applied() {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-drift-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-drift-'))
         dirs.push(dir)
         const env = { DSH_HOME: join(dir, 'dsh-home') } as NodeJS.ProcessEnv
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
@@ -365,11 +365,11 @@ describe('checkDshDrift', () => {
         const { env, overlayPath } = applied()
         const { state } = await applyDshModelConfig({ config: HUB_CONFIG, env, runDsh: fakeDsh(), overlayPath, dryRun: false })
 
-        const other = await checkDshDrift({ state: state!, env: { ...env, HAPI_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' }, runDsh: never }, null)
+        const other = await checkDshDrift({ state: state!, env: { ...env, BERRY_DSH_ACP_ARGS_JSON: '["--profile","ptc"]' }, runDsh: never }, null)
         expect(other.report).toMatchObject({ state: 'drifted', driftedKeys: ['launch'] })
         expect(other.cache).toBeNull()
 
-        const custom = await checkDshDrift({ state: state!, env: { ...env, HAPI_DSH_ACP_COMMAND: '/opt/other-acp' }, runDsh: never }, null)
+        const custom = await checkDshDrift({ state: state!, env: { ...env, BERRY_DSH_ACP_COMMAND: '/opt/other-acp' }, runDsh: never }, null)
         expect(custom.report.state).toBe('drifted')
         expect(custom.report.note).toContain('custom server')
     })
@@ -392,7 +392,7 @@ describe('inspectDshModelConfig', () => {
     })
 
     it('tells the machine\'s own values apart from what is in effect', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-inspect-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-inspect-'))
         dirs.push(dir)
         const env = { DSH_HOME: join(dir, 'dsh-home') } as NodeJS.ProcessEnv
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
@@ -416,14 +416,14 @@ describe('inspectDshModelConfig', () => {
     })
 
     it('says why when dsh cannot be asked', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-inspect-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-inspect-'))
         dirs.push(dir)
         const inspected = await inspectDshModelConfig({ env: {}, runDsh: fakeDsh({ fail: 'dsh: command not found' }), overlayPath: join(dir, 'dsh-overlay.yml') })
         expect(inspected.supported).toBe(true)
         expect(inspected.error).toContain('command not found')
         expect(inspected.models).toEqual([])
 
-        const custom = await inspectDshModelConfig({ env: { HAPI_DSH_ACP_COMMAND: '/opt/other-acp' }, runDsh: vi.fn(), overlayPath: join(dir, 'dsh-overlay.yml') })
+        const custom = await inspectDshModelConfig({ env: { BERRY_DSH_ACP_COMMAND: '/opt/other-acp' }, runDsh: vi.fn(), overlayPath: join(dir, 'dsh-overlay.yml') })
         expect(custom.supported).toBe(false)
         expect(custom.note).toContain('custom DSH server')
     })
@@ -436,9 +436,9 @@ describe('withDshManagedModelConfigEnv', () => {
     })
 
     it('is the same environment until an overlay exists, then appends --patch to the launch arguments', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-env-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-env-'))
         dirs.push(dir)
-        const env = { DSH_HOME: join(dir, 'dsh-home'), DEEPSEEK_API_KEY: 'sk-stays-untouched', HAPI_DSH_ACP_ARGS_JSON: '["--profile","acp"]' } as NodeJS.ProcessEnv
+        const env = { DSH_HOME: join(dir, 'dsh-home'), DEEPSEEK_API_KEY: 'sk-stays-untouched', BERRY_DSH_ACP_ARGS_JSON: '["--profile","acp"]' } as NodeJS.ProcessEnv
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
         mkdirSync(join(dir, 'agent-model-config'), { recursive: true })
 
@@ -448,19 +448,19 @@ describe('withDshManagedModelConfigEnv', () => {
         const scoped = withDshManagedModelConfigEnv(env, overlayPath)
         expect(scoped).not.toBe(env)
         expect(scoped.DEEPSEEK_API_KEY).toBe('sk-stays-untouched')
-        expect(JSON.parse(scoped.HAPI_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
+        expect(JSON.parse(scoped.BERRY_DSH_ACP_ARGS_JSON!)).toEqual(['--profile', 'acp', '--patch', overlayPath])
         // What a session would start:
         const launch = resolveDshLaunch(scoped)
         expect(launch.args).toEqual(['--profile', 'acp', '--patch', overlayPath])
         // The runner's own environment is unchanged.
-        expect(env.HAPI_DSH_ACP_ARGS_JSON).toBe('["--profile","acp"]')
+        expect(env.BERRY_DSH_ACP_ARGS_JSON).toBe('["--profile","acp"]')
 
         rmSync(overlayPath)
         expect(withDshManagedModelConfigEnv(env, overlayPath)).toBe(env)
     })
 
     it('adds nothing for a custom server', () => {
-        const env = { HAPI_DSH_ACP_COMMAND: '/opt/other-acp' } as NodeJS.ProcessEnv
+        const env = { BERRY_DSH_ACP_COMMAND: '/opt/other-acp' } as NodeJS.ProcessEnv
         expect(withDshManagedModelConfigEnv(env, __filename)).toBe(env)
     })
 })
@@ -472,7 +472,7 @@ describe('applyDshModelConfig with an overlay dsh cannot read any more', () => {
     })
 
     it('replaces the broken overlay instead of failing on it', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-broken-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-broken-'))
         dirs.push(dir)
         const env = { DSH_HOME: join(dir, 'dsh-home') } as NodeJS.ProcessEnv
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
@@ -511,7 +511,7 @@ describe('applyDshModelConfig where dsh cannot be started', () => {
     })
 
     it('says dsh is missing rather than failing, and writes nothing', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-missing-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-missing-'))
         dirs.push(dir)
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
         mkdirSync(join(dir, 'agent-model-config'), { recursive: true })
@@ -527,7 +527,7 @@ describe('applyDshModelConfig where dsh cannot be started', () => {
     })
 
     it('still fails when dsh starts and then exits with an error', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-crash-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-crash-'))
         dirs.push(dir)
         const overlayPath = managedDshOverlayPath(join(dir, 'agent-model-config'))
         mkdirSync(join(dir, 'agent-model-config'), { recursive: true })

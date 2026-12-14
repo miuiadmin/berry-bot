@@ -9,18 +9,18 @@ const entry = path.resolve(import.meta.dirname, 'index.ts')
 // chmod does not restrict writes on Windows or for root.
 const canMakeReadOnly = process.platform !== 'win32' && process.getuid?.() !== 0
 
-describe.skipIf(!canMakeReadOnly)('CLI entry point with an unwritable HAPI_HOME', () => {
+describe.skipIf(!canMakeReadOnly)('CLI entry point with an unwritable BERRY_HOME', () => {
     let root: string
     let env: NodeJS.ProcessEnv
 
     beforeEach(() => {
-        root = mkdtempSync(path.join(tmpdir(), 'hapi-entry-'))
+        root = mkdtempSync(path.join(tmpdir(), 'berry-bot-entry-'))
         const readOnly = path.join(root, 'read-only')
         mkdirSync(readOnly)
         chmodSync(readOnly, 0o555)
-        env = { ...process.env, HAPI_HOME: path.join(readOnly, 'home') }
-        delete env.HAPI_DISCLAIM_RESPONSIBILITY
-        delete env.HAPI_LAUNCHER_PID
+        env = { ...process.env, BERRY_HOME: path.join(readOnly, 'home') }
+        delete env.BERRY_DISCLAIM_RESPONSIBILITY
+        delete env.BERRY_LAUNCHER_PID
     })
 
     afterEach(() => {
@@ -32,7 +32,7 @@ describe.skipIf(!canMakeReadOnly)('CLI entry point with an unwritable HAPI_HOME'
         rmSync(root, { recursive: true, force: true })
     })
 
-    it.each(['--version', '--help'])('prints %s without creating HAPI_HOME', (flag) => {
+    it.each(['--version', '--help'])('prints %s without creating BERRY_HOME', (flag) => {
         const result = spawnSync('bun', [entry, flag], { env, encoding: 'utf8', timeout: 30_000 })
 
         expect(result.error).toBeUndefined()

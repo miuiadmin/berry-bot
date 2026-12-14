@@ -8,7 +8,7 @@ import { hashObject } from '@/utils/deterministicJson';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentMessage, PermissionRequest, PromptContent } from '@/agent/types';
 import { AcpSdkBackend } from '@/agent/backends/acp';
-import { RPC_METHODS } from '@hapi/protocol';
+import { RPC_METHODS } from '@berry/protocol';
 import { AgySession } from './session';
 import type { AgyMode } from './types';
 import { AgyAcpRemoteLauncher } from './agyAcpRemoteLauncher';
@@ -32,14 +32,14 @@ const wakeupMcpBridgeHarness = vi.hoisted(() => ({
     stop: vi.fn(),
     mcpServers: {
         hapi: {
-            command: 'hapi',
+            command: 'berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:0/mcp']
         }
     }
 }));
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: {
             url: 'http://127.0.0.1:0/mcp',
             stop: wakeupMcpBridgeHarness.stop
@@ -179,7 +179,7 @@ function makeHarness(permissionMode: AgyMode['permissionMode'] = 'always-proceed
     const queue = new MessageQueue2<AgyMode>((mode) => hashObject(mode));
     const handlers = new Map<string, (payload?: unknown) => Promise<unknown>>();
     const client = {
-        sessionId: 'hapi-session',
+        sessionId: 'berry-bot-session',
         rpcHandlerManager: {
             handlers,
             registerHandler: vi.fn((method: string, handler: (payload?: unknown) => Promise<unknown>) => {
@@ -4081,7 +4081,7 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
         await runPromise;
     });
 
-    it('passes wired HAPI MCP servers to resumeSession during advanceBackendCursor', async () => {
+    it('passes wired Berry Bot MCP servers to resumeSession during advanceBackendCursor', async () => {
         const backend = new WakeupTestBackend();
         const { session, queue, client } = makeHarness('always-proceed');
 
@@ -4139,7 +4139,7 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
             sessionId: backend.sessionIdToCreate,
             mcpServers: [{
                 name: 'hapi',
-                command: 'hapi',
+                command: 'berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:0/mcp'],
                 env: []
             }]

@@ -1,6 +1,8 @@
-# hapi-web
+# Berry Bot Web (`berry-web`)
 
-React Mini App / PWA for monitoring and controlling hapi sessions.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Keep message reconciliation and command receipts independent of React and browser lifecycle. Closing a tab releases its subscription, not the remote run. Test competing approvals with two independently stored replicas.
+
+React Mini App / PWA for monitoring and controlling Berry Bot sessions.
 
 ## What it does
 
@@ -115,7 +117,7 @@ The Hub persists and enforces the lock across clients, restarts, and resume.
 A bot is a long-lived session (its home chat) that works on the owner's behalf; the wire contract is `shared/src/bots.ts`.
 
 - Sidebar "Bots" block (`BotsSection`): one row per bot with its state and the number of things waiting on the owner, plus "New bot" (with no bot yet the block is just that entry). Hidden while the list is loading, on a hub without bot routes, and while the list is searched or filtered; a failed load says so with a retry. A failed bot without a home chat has an inline two-click "Archive".
-- "New bot" (`CreateBotDialog`): name, purpose, machine (online ones; a chosen machine that drops offline stays chosen and is flagged), agent (only `BOT_AGENT_FLAVORS`, intersected with the machine's availability; with one agent it is a fixed line, not a dropdown), an optional permission mode (left on "Hub default" and not sent unless the owner picks one; a choice does not survive a change of agent), and under Advanced the home folder (default `~/.hapi/bots/<slug>`, previewed live with the contract's `botHomeSlug`). The agent check reports runner upgrade needed / failed with retry / no usable agent. The request is validated with the contract schema; the hub's error is shown verbatim.
+- "New bot" (`CreateBotDialog`): name, purpose, machine (online ones; a chosen machine that drops offline stays chosen and is flagged), agent (only `BOT_AGENT_FLAVORS`, intersected with the machine's availability; with one agent it is a fixed line, not a dropdown), an optional permission mode (left on "Hub default" and not sent unless the owner picks one; a choice does not survive a change of agent), and under Advanced the home folder (default `~/.berry-bot/bots/<slug>`, previewed live with the contract's `botHomeSlug`). The agent check reports runner upgrade needed / failed with retry / no usable agent. The request is validated with the contract schema; the hub's error is shown verbatim.
 - Ledger (`BotLedgerSheet`): offered only on a bot's home chat (the session whose id is some bot's `homeChatSessionId`). Full screen on phones (entered through `BotLedgerBar` under the header), a non-modal sheet on the right from `sm:` up (entered through the header icon); on desktop the chat column is padded by the sheet's width so nothing sits under it. Tabs: Needs you (pending requests in the bot's or its workers' sessions, then the bot's questions — answered by tapping an option or writing a comment, one comment in flight per item), In progress, Done. Items and questions carry mark done / cancel (two clicks, final on the hub) and snooze (an hour, or tomorrow 9:00); items open to their background, worker link and event log; closed items are read-only. Failed decisions are shown on the tab, not in the card the optimistic edit may have removed. Drafts (comments, the new-item form) survive tab switches and are cleared when the sheet closes. The header offers pause / resume and archive (with a confirmation); workers are listed collapsed under the tabs. Opening puts focus on the title, closing hands it back to the entry; a `bot_not_found` closes the sheet with a notice.
 - Data: `useBots` (`src/hooks/queries/useBots.ts`) on react-query; `bots-changed` refetches the bot list and `bot-items-changed` the bot's lists, coalesced over 150ms across both SSE connections. A 404 with code `bot_not_found` means the bot is gone; a 404 without it means the hub has no bot routes.
 
@@ -232,7 +234,7 @@ bun run dev:web
 
 If testing in Telegram, set:
 
-- `HAPI_PUBLIC_URL` to the public HTTPS URL of the dev server.
+- `BERRY_PUBLIC_URL` to the public HTTPS URL of the dev server.
 - `CORS_ORIGINS` to include the dev server origin.
 
 ## Tests
@@ -266,7 +268,7 @@ The built assets land in `web/dist` and are served by hapi-hub. The single execu
 
 ## Standalone hosting
 
-You can host `web/dist` on a static host (GitHub Pages, Cloudflare Pages) and point it at any hapi hub:
+You can host `web/dist` on a static host (GitHub Pages, Cloudflare Pages) and point it at any Berry Bot hub:
 
 1. Build the web app. If your static host uses a subpath, set the Vite base:
 
@@ -275,8 +277,8 @@ bun run build:web -- --base /<repo>/
 ```
 
 2. Deploy `web/dist` to your static host.
-3. Set hub CORS to allow the static origin (`HAPI_PUBLIC_URL` or `CORS_ORIGINS`).
-4. Open the static site, click the top-right Hub button on the login screen, and enter the hapi hub origin.
+3. Set hub CORS to allow the static origin (`BERRY_PUBLIC_URL` or `CORS_ORIGINS`).
+4. Open the static site, click the top-right Hub button on the login screen, and enter the Berry Bot hub origin.
 
 Clear the hub override in the same dialog to return to same-origin behavior.
 
@@ -285,7 +287,7 @@ Clear the hub override in the same dialog to return to same-origin behavior.
 Web and native apps use RP ID `auth.hapi.run`. Web registration/sign-in opens
 a popup on the isolated static authentication origin; the Hub performs all
 verification. The opener keeps the PKCE verifier and exchanges only a short-lived
-authorization code. Configure `HAPI_PUBLIC_URL` as the canonical HTTPS Hub origin.
+authorization code. Configure `BERRY_PUBLIC_URL` as the canonical HTTPS Hub origin.
 Separately hosted web apps need an explicit Hub `CORS_ORIGINS` entry for their
 callback origin. Wildcards do not authorize authentication callbacks. Popups
 and the opener relationship must be allowed; do not set COOP headers that sever

@@ -1,7 +1,7 @@
 import { logger } from "@/ui/logger";
 
 /**
- * Queue-owned provenance for items HAPI enqueued itself, rather than a
+ * Queue-owned provenance for items Berry Bot enqueued itself, rather than a
  * user-authored turn. Tagged so each internal producer stays distinguishable:
  * `control` is a plain control message (e.g. the Cursor Auto-review toggle
  * slash); `model-error-bridge` carries the event it is recovering.
@@ -19,7 +19,7 @@ export interface QueueItem<T> {
     /** Stable FIFO key used when an async reservation is restored later. */
     enqueueOrder?: number;
     /**
-     * Set when HAPI enqueued this item itself, not a user-authored turn.
+     * Set when Berry Bot enqueued this item itself, not a user-authored turn.
      * Queue-owned provenance — never inferred from caller localId.
      */
     internal?: QueueItemInternal;
@@ -367,7 +367,7 @@ export class MessageQueue2<T> {
     /**
      * True when a user/API turn is already waiting (queued or reserved).
      * Only items with no `internal` provenance count: every internal kind —
-     * the bridge itself and HAPI-enqueued control slashes alike — is ours,
+     * the bridge itself and Berry Bot-enqueued control slashes alike — is ours,
      * not a newer user instruction that should supersede a bridge.
      */
     hasPendingNonBridgeTurn(): boolean {

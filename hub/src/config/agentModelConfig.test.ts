@@ -13,7 +13,7 @@ describe('hub config agentModelConfig', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-agent-model-config-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-agent-model-config-'))
         dirs.push(dir)
         return dir
     }

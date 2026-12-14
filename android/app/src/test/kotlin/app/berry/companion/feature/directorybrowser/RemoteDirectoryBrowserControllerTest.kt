@@ -36,21 +36,21 @@ class RemoteDirectoryBrowserControllerTest {
     /** What the page says of a machine and of a root, as the web works it out. */
     @Test
     fun `a machine is named and its roots summed up as the web does`() {
-        val mac = machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/hapi", "/data/github/notes"))
+        val mac = machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/berry", "/data/github/notes"))
         val laptop = machine("laptop", host = "ref-laptop", roots = listOf("/Users/dev/proj"))
         val box = machine("01234567-abcd", host = "", roots = emptyList())
         assertEquals("Ref Mac", RemoteDirectoryPath.machineTitle(mac))
         assertEquals("ref-laptop", RemoteDirectoryPath.machineTitle(laptop))
         assertEquals("01234567", RemoteDirectoryPath.machineTitle(box))
-        assertEquals("/data/github/hapi (+1)", RemoteDirectoryPath.machineRootsSummary(mac))
+        assertEquals("/data/github/berry (+1)", RemoteDirectoryPath.machineRootsSummary(mac))
         assertEquals("/Users/dev/proj", RemoteDirectoryPath.machineRootsSummary(laptop))
         assertEquals("", RemoteDirectoryPath.machineRootsSummary(box))
-        assertEquals("hapi", RemoteDirectoryPath.rootLabel("/data/github/hapi"))
+        assertEquals("berry", RemoteDirectoryPath.rootLabel("/data/github/berry"))
         assertEquals("/", RemoteDirectoryPath.rootLabel("/"))
         assertEquals("C:", RemoteDirectoryPath.rootLabel("C:/"))
-        assertEquals(listOf("/data/github/hapi", "/data/github/notes"), RemoteDirectoryPath.workspaceRoots(mac))
+        assertEquals(listOf("/data/github/berry", "/data/github/notes"), RemoteDirectoryPath.workspaceRoots(mac))
         assertEquals(emptyList(), RemoteDirectoryPath.workspaceRoots(box))
-        assertTrue(RemoteDirectoryPath.sameFolder("/data/github/hapi/", "/data/github/hapi"))
+        assertTrue(RemoteDirectoryPath.sameFolder("/data/github/berry/", "/data/github/berry"))
     }
 
     /** The page opens on the form's machine and lists that machine's first root (web `initialMachineId` and the auto-load). */
@@ -80,8 +80,8 @@ class RemoteDirectoryBrowserControllerTest {
         controller.open(MACHINES)
         advanceUntilIdle()
         assertEquals("mac", controller.state.value.machineId)
-        assertEquals("/data/github/hapi", controller.state.value.path)
-        assertEquals(listOf("/data/github/hapi", "/data/github/notes"), controller.state.value.roots)
+        assertEquals("/data/github/berry", controller.state.value.path)
+        assertEquals(listOf("/data/github/berry", "/data/github/notes"), controller.state.value.roots)
 
         controller.navigate("/workspace-other")
         advanceUntilIdle()
@@ -89,16 +89,16 @@ class RemoteDirectoryBrowserControllerTest {
 
         controller.navigateEntry("web")
         advanceUntilIdle()
-        assertEquals("/data/github/hapi/web", controller.state.value.path)
-        assertEquals(listOf("hapi", "web"), controller.state.value.breadcrumbs.map { it.label })
+        assertEquals("/data/github/berry/web", controller.state.value.path)
+        assertEquals(listOf("berry", "web"), controller.state.value.breadcrumbs.map { it.label })
         assertFalse(controller.state.value.atRoot)
         assertTrue(controller.state.value.canGoUp)
         assertEquals(listOf("repo", "src"), controller.state.value.entries.map { it.name }, "folders only, by name")
 
         controller.navigateUp()
         advanceUntilIdle()
-        assertEquals("/data/github/hapi", controller.state.value.path)
-        assertEquals("/data/github/hapi", calls.last().second)
+        assertEquals("/data/github/berry", controller.state.value.path)
+        assertEquals("/data/github/berry", calls.last().second)
 
         controller.selectRoot("/data/github/notes")
         advanceUntilIdle()
@@ -141,44 +141,44 @@ class RemoteDirectoryBrowserControllerTest {
         advanceUntilIdle()
         answer(0, listOf(MachineDirectoryEntry("web", "directory")))
         advanceUntilIdle()
-        assertEquals("/data/github/hapi", controller.state.value.path)
+        assertEquals("/data/github/berry", controller.state.value.path)
 
         controller.navigateEntry("web")
         advanceUntilIdle()
         assertTrue(controller.state.value.loading)
-        assertEquals("/data/github/hapi", controller.state.value.path, "still the folder that is on screen")
-        assertEquals(listOf("hapi"), controller.state.value.breadcrumbs.map { it.label })
+        assertEquals("/data/github/berry", controller.state.value.path, "still the folder that is on screen")
+        assertEquals(listOf("berry"), controller.state.value.breadcrumbs.map { it.label })
         assertEquals(listOf("web"), controller.state.value.entries.map { it.name }, "and still its listing")
 
         answer(1, emptyList(), error = "Not a directory")
         advanceUntilIdle()
         assertFalse(controller.state.value.loading)
         assertEquals("Not a directory", controller.state.value.error)
-        assertEquals("/data/github/hapi", controller.state.value.path)
+        assertEquals("/data/github/berry", controller.state.value.path)
         assertEquals(listOf("web"), controller.state.value.entries.map { it.name })
 
         // Two requests, the second replacing the first: only the one waited for counts.
         controller.navigateEntry("web")
         advanceUntilIdle()
         assertEquals(3, asked.size, "the request that will be left is on its way")
-        controller.navigate("/data/github/hapi")
+        controller.navigate("/data/github/berry")
         advanceUntilIdle()
-        assertEquals(listOf("/data/github/hapi", "/data/github/hapi/web", "/data/github/hapi/web", "/data/github/hapi"), asked.map { it.first })
+        assertEquals(listOf("/data/github/berry", "/data/github/berry/web", "/data/github/berry/web", "/data/github/berry"), asked.map { it.first })
         answer(2, listOf(MachineDirectoryEntry("src", "directory")))
         advanceUntilIdle()
         assertTrue(controller.state.value.loading, "the answer to the request that was left ends nothing")
         answer(3, listOf(MachineDirectoryEntry("web", "directory")))
         advanceUntilIdle()
         assertFalse(controller.state.value.loading)
-        assertEquals("/data/github/hapi", controller.state.value.path)
+        assertEquals("/data/github/berry", controller.state.value.path)
         assertNull(controller.state.value.error)
 
         controller.navigateEntry("web")
         advanceUntilIdle()
         answer(4, listOf(MachineDirectoryEntry("src", "directory")))
         advanceUntilIdle()
-        assertEquals("/data/github/hapi/web", controller.state.value.path)
-        assertEquals(listOf("hapi", "web"), controller.state.value.breadcrumbs.map { it.label })
+        assertEquals("/data/github/berry/web", controller.state.value.path)
+        assertEquals(listOf("berry", "web"), controller.state.value.breadcrumbs.map { it.label })
         assertEquals(listOf("src"), controller.state.value.entries.map { it.name })
         controller.close()
     }
@@ -218,14 +218,14 @@ class RemoteDirectoryBrowserControllerTest {
         advanceUntilIdle()
         controller.navigateEntry("web")
         advanceUntilIdle()
-        assertEquals("/data/github/hapi/web", controller.state.value.path)
+        assertEquals("/data/github/berry/web", controller.state.value.path)
 
         // The machine's roots change, the open folder still among them: nothing moves.
         controller.setMachines(MACHINES.map { if (it.id == "mac") it.withRoots(listOf("/data/github", "/data/github/notes")) else it })
         advanceUntilIdle()
         assertEquals(listOf("/data/github", "/data/github/notes"), controller.state.value.roots)
         assertEquals("/data/github", controller.state.value.selectedRoot)
-        assertEquals("/data/github/hapi/web", controller.state.value.path)
+        assertEquals("/data/github/berry/web", controller.state.value.path)
         assertEquals(2, calls.size)
 
         // The roots no longer hold the open folder: the first of them is listed.
@@ -295,7 +295,7 @@ class RemoteDirectoryBrowserControllerTest {
                 MachineListDirectoryResponse(
                     success = true,
                     entries = when (path) {
-                        "/data/github/hapi/web" -> listOf(MachineDirectoryEntry("src", "directory"), MachineDirectoryEntry("README.md", "file"), MachineDirectoryEntry("repo", "directory"))
+                        "/data/github/berry/web" -> listOf(MachineDirectoryEntry("src", "directory"), MachineDirectoryEntry("README.md", "file"), MachineDirectoryEntry("repo", "directory"))
                         else -> listOf(MachineDirectoryEntry("web", "directory"))
                     },
                 )
@@ -321,7 +321,7 @@ class RemoteDirectoryBrowserControllerTest {
 
     /** The web reference's machines (`webref/browse-shoot.cjs`). */
     private val MACHINES = listOf(
-        machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/hapi", "/data/github/notes")),
+        machine("mac", host = "ref-local", name = "Ref Mac", roots = listOf("/data/github/berry", "/data/github/notes")),
         machine("laptop", host = "ref-laptop", name = "Ref Laptop", roots = listOf("/Users/dev/proj")),
         machine("box", host = "ref-box", name = "Ref Box", roots = emptyList()),
     )

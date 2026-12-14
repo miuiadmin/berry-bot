@@ -17,10 +17,10 @@ import kotlinx.serialization.json.booleanOrNull
 
 fun isAskUserQuestionToolName(toolName: String): Boolean =
     toolName == "AskUserQuestion" || toolName == "ask_user_question" || toolName == "CursorAskQuestion"
-        // DSH surfaces hapi MCP bridge tools under mcp__<server>__<name>; the
+        // DSH surfaces berry MCP bridge tools under mcp__<server>__<name>; the
         // transcript card renders the questions read-only while the pending
         // AskUserQuestion permission card carries the interactive footer.
-        || toolName == "mcp__hapi__ask_user_question"
+        || toolName == "mcp__berry__ask_user_question" || toolName == "mcp__hapi__ask_user_question"
 
 fun isRequestUserInputToolName(toolName: String): Boolean =
     toolName == "request_user_input"
@@ -33,7 +33,7 @@ fun isRequestUserInputToolName(toolName: String): Boolean =
  * the number `1` (a JSON string `"1"` or any other number is not it).
  */
 fun isDshNativeQuestion(input: JsonElement?): Boolean =
-    input.objOrNull?.get("berryDshQuestionVersion").intOrNull == 1
+    input.objOrNull?.let { it["berryDshQuestionVersion"] ?: it["hapiDshQuestionVersion"] }.intOrNull == 1
 
 /**
  * Web `isAsyncRequestUserInput`: a `request_user_input` the agent does not

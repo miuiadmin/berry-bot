@@ -37,7 +37,7 @@ function persistWindow(count: number, epoch: number): string {
         invokedAt: (index + 1) * 10,
         rowHash: `h${index + 1}`
     })) as DecryptedMessage[]
-    sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+    sessionStorage.setItem(`berry:message-window:v3:${id}`, JSON.stringify({
         messages,
         hasMore: true,
         oldestPositionAt: 10,

@@ -3,17 +3,17 @@
 -- FrameTimeline Prediction Error / SurfaceFlinger Scheduling classifications in
 -- an emulator are not a reliable app-jank score. Report app deadlines separately.
 WITH phases AS (
-    SELECT id, name, ts, dur FROM slice WHERE name GLOB 'HapiScroll:*'
+    SELECT id, name, ts, dur FROM slice WHERE name GLOB 'BerryScroll:*'
 ), gestures AS (
     SELECT p.name AS phase, g.id, g.ts, g.dur
     FROM phases p JOIN slice g
-      ON g.name = 'HapiGesture' AND g.ts >= p.ts AND g.ts + g.dur <= p.ts + p.dur
+      ON g.name = 'BerryGesture' AND g.ts >= p.ts AND g.ts + g.dur <= p.ts + p.dur
 ), frames AS (
     SELECT g.phase, g.id AS gesture, a.ts + a.dur AS presented,
            a.jank_type, a.on_time_finish
     FROM gestures g JOIN actual_frame_timeline_slice a
       ON a.ts + a.dur BETWEEN g.ts AND g.ts + g.dur
-    WHERE a.layer_name GLOB '*com.berry.hapi*'
+    WHERE a.layer_name GLOB '*com.berry.bot*'
       AND a.dur > 0 AND a.present_type != 'Dropped Frame'
 ), intervals AS (
     SELECT *, (presented - LAG(presented) OVER (PARTITION BY gesture ORDER BY presented)) / 1e6 AS gap_ms
@@ -32,6 +32,6 @@ FROM intervals GROUP BY phase ORDER BY phase;
 
 -- Must have all requested phases: a too-small ring buffer silently loses setup
 -- and early scrolls even though the trace is otherwise parseable.
-SELECT name FROM slice WHERE name GLOB 'HapiScroll:*' ORDER BY ts;
+SELECT name FROM slice WHERE name GLOB 'BerryScroll:*' ORDER BY ts;
 
 SELECT name, value, description FROM stats WHERE severity != 'info' AND value != 0;

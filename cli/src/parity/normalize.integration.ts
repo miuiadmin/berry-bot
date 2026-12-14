@@ -71,7 +71,7 @@ describe('transcript normalization', () => {
     })
 
     it('maps the compiled runtime and its tools to the source layout', () => {
-        const runtimeDir = '/tmp/parity/hapi/runtime/0.36.5'
+        const runtimeDir = '/tmp/parity/berry-bot/runtime/0.36.5'
         const layout = (dir: string, tools = dir) => [row('update-metadata', {
             happyLibDir: dir, happyToolsDir: tools + '/tools/unpacked'
         })]

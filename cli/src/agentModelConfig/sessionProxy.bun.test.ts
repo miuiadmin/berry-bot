@@ -23,7 +23,7 @@ async function runOnBun(): Promise<Record<string, unknown>> {
 }
 
 /**
- * The session proxy as it runs for real: on Bun, where hapi's runners run
+ * The session proxy as it runs for real: on Bun, where berry-bot's runners run
  * (its other tests run on Node). A cancelled turn has to stop the request the
  * proxy is making for it, and the wrapper says so itself (`turnAbort`): on
  * Bun 1.3.14 for macOS a `node:http` server is not told that its client gave

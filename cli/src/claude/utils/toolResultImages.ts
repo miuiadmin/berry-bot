@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 import { createHash } from 'node:crypto';
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 import type { RawJSONLines } from '../types';
 import type { InlineMediaSource } from '@/modules/common/inlineMediaSource';
 import { decodeGeneratedImageBase64, detectImageMimeType, registerGeneratedImage } from '@/modules/common/generatedImages';

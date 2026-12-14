@@ -4,8 +4,8 @@ import {
     getPermissionModeLabel,
     getPermissionModeTone,
     isPermissionModeAllowedForFlavor
-} from '@hapi/protocol'
-import type { PermissionModeTone } from '@hapi/protocol'
+} from '@berry/protocol'
+import type { PermissionModeTone } from '@berry/protocol'
 import * as Popover from '@radix-ui/react-popover'
 import { useMemo, useState } from 'react'
 import type { AgentState, CodexCollaborationMode, PermissionMode } from '@/types/api'
@@ -28,25 +28,6 @@ import {
     type PendingRequestEntry
 } from '@/lib/pendingRequests'
 
-// Vibing messages for thinking state
-const VIBING_MESSAGES = [
-    "Accomplishing", "Actioning", "Actualizing", "Baking", "Booping", "Brewing",
-    "Calculating", "Cerebrating", "Channelling", "Churning", "Clauding", "Coalescing",
-    "Cogitating", "Computing", "Combobulating", "Concocting", "Conjuring", "Considering",
-    "Contemplating", "Cooking", "Crafting", "Creating", "Crunching", "Deciphering",
-    "Deliberating", "Determining", "Discombobulating", "Divining", "Doing", "Effecting",
-    "Elucidating", "Enchanting", "Envisioning", "Finagling", "Flibbertigibbeting",
-    "Forging", "Forming", "Frolicking", "Generating", "Germinating", "Hatching",
-    "Herding", "Honking", "Ideating", "Imagining", "Incubating", "Inferring",
-    "Manifesting", "Marinating", "Meandering", "Moseying", "Mulling", "Mustering",
-    "Musing", "Noodling", "Percolating", "Perusing", "Philosophising", "Pontificating",
-    "Pondering", "Processing", "Puttering", "Puzzling", "Reticulating", "Ruminating",
-    "Scheming", "Schlepping", "Shimmying", "Simmering", "Smooshing", "Spelunking",
-    "Spinning", "Stewing", "Sussing", "Synthesizing", "Thinking", "Tinkering",
-    "Transmuting", "Unfurling", "Unravelling", "Vibing", "Wandering", "Whirring",
-    "Wibbling", "Wizarding", "Working", "Wrangling"
-]
-
 const PERMISSION_TONE_CLASSES: Record<PermissionModeTone, string> = {
     neutral: 'text-[var(--app-hint)]',
     info: 'text-blue-500',
@@ -56,88 +37,6 @@ const PERMISSION_TONE_CLASSES: Record<PermissionModeTone, string> = {
 
 const CONTEXT_WARNING_THRESHOLD_PERCENT = 70
 const CONTEXT_DANGER_THRESHOLD_PERCENT = 90
-
-function getConnectionStatus(
-    active: boolean,
-    resuming: boolean,
-    thinking: boolean,
-    pendingRequests: readonly PendingRequestEntry[],
-    voiceStatus: ConversationStatus | undefined,
-    backgroundTaskCount: number,
-    t: (key: string) => string
-): { text: string; color: string; dotColor: string; isPulsing: boolean; hasPendingRequests: boolean } {
-    // Voice connecting takes priority
-    if (voiceStatus === 'connecting') {
-        return {
-            text: t('voice.connecting'),
-            color: 'text-[#007AFF]',
-            dotColor: 'bg-[#007AFF]',
-            isPulsing: true,
-            hasPendingRequests: false
-        }
-    }
-
-    // A restore in flight is the session coming back, not a dead one.
-    if (resuming) {
-        return {
-            text: t('misc.resuming'),
-            color: 'text-[#34C759]',
-            dotColor: 'bg-[#34C759]',
-            isPulsing: true,
-            hasPendingRequests: false
-        }
-    }
-
-    if (!active) {
-        return {
-            text: t('misc.offline'),
-            color: 'text-[#999]',
-            dotColor: 'bg-[#999]',
-            isPulsing: false,
-            hasPendingRequests: false
-        }
-    }
-
-    const pendingText = getPendingRequestStatusText(pendingRequests, t)
-    if (pendingText) {
-        return {
-            text: pendingText,
-            color: 'text-[var(--app-badge-warning-text)]',
-            dotColor: 'bg-[var(--app-badge-warning-text)]',
-            isPulsing: true,
-            hasPendingRequests: true
-        }
-    }
-
-    if (thinking) {
-        const vibingMessage = VIBING_MESSAGES[Math.floor(Math.random() * VIBING_MESSAGES.length)].toLowerCase() + '…'
-        return {
-            text: vibingMessage,
-            color: 'text-[#007AFF]',
-            dotColor: 'bg-[#007AFF]',
-            isPulsing: true,
-            hasPendingRequests: false
-        }
-    }
-
-    if (backgroundTaskCount > 0) {
-        return {
-            text: `${backgroundTaskCount} background task${backgroundTaskCount > 1 ? 's' : ''} running`,
-            color: 'text-[#007AFF]',
-            dotColor: 'bg-[#007AFF]',
-            isPulsing: true,
-            hasPendingRequests: false
-        }
-    }
-
-    return {
-        text: t('misc.online'),
-        color: 'text-[#34C759]',
-        dotColor: 'bg-[#34C759]',
-        isPulsing: false,
-        hasPendingRequests: false
-    }
-}
 
 export function getContextWarning(contextSize: number, maxContextSize: number): { color: string } {
     const percentageUsed = (contextSize / maxContextSize) * 100
@@ -290,7 +189,7 @@ export function StatusBar(props: {
     serviceTier?: string | null
     permissionMode?: PermissionMode
     collaborationMode?: CodexCollaborationMode
-    copilotAgentMode?: import('@hapi/protocol').CopilotAgentMode
+    copilotAgentMode?: import('@berry/protocol').CopilotAgentMode
     agentFlavor?: string | null
     voiceStatus?: ConversationStatus
     onPendingRequestClick?: (requestId: string) => void
@@ -302,10 +201,15 @@ export function StatusBar(props: {
         () => getPendingRequestEntries(props.agentState?.requests),
         [props.agentState?.requests]
     )
-    const connectionStatus = useMemo(
-        () => getConnectionStatus(props.active, props.resuming ?? false, props.thinking, pendingRequests, props.voiceStatus, props.backgroundTaskCount ?? 0, t),
-        [props.active, props.resuming, props.thinking, pendingRequests, props.voiceStatus, props.backgroundTaskCount, t]
-    )
+    const pendingStatusText = getPendingRequestStatusText(pendingRequests, t)
+    /** What is left of the old status light here is words only: the lights moved to the header and to the reply. */
+    const activityText = props.voiceStatus === 'connecting'
+        ? t('voice.connecting')
+        : (props.backgroundTaskCount ?? 0) > 0
+            ? `${props.backgroundTaskCount} background task${(props.backgroundTaskCount ?? 0) > 1 ? 's' : ''} running`
+            : props.resuming
+                ? t('misc.resuming')
+                : null
 
     const contextHeuristicModel = props.contextModel ?? props.model
     const contextWarning = useMemo(
@@ -390,21 +294,21 @@ export function StatusBar(props: {
     return (
         <div className="flex min-w-0 items-baseline justify-between gap-2 px-2 pb-1">
             <div className="flex min-w-0 items-baseline gap-2">
-                {connectionStatus.hasPendingRequests && props.onPendingRequestClick ? (
+                {pendingRequests.length > 0 && props.onPendingRequestClick && pendingStatusText ? (
                     pendingRequests.length === 1 ? (
                         <button
                             type="button"
                             className="relative top-px flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-transparent p-0 text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--app-link)] sm:top-0.5"
-                            aria-label={connectionStatus.text}
-                            title={connectionStatus.text}
+                            aria-label={pendingStatusText}
+                            title={pendingStatusText}
                             onClick={() => props.onPendingRequestClick?.(pendingRequests[0]!.id)}
                         >
                             <span
                                 aria-hidden="true"
-                                className={`h-2 w-2 rounded-full ${connectionStatus.dotColor} ${connectionStatus.isPulsing ? 'animate-pulse' : ''}`}
+                                className="h-2 w-2 animate-pulse rounded-full bg-[var(--app-badge-warning-text)]"
                             />
-                            <span className={`whitespace-nowrap text-xs ${connectionStatus.color}`}>
-                                {connectionStatus.text}
+                            <span className="whitespace-nowrap text-xs text-[var(--app-badge-warning-text)]">
+                                {pendingStatusText}
                             </span>
                         </button>
                     ) : (
@@ -413,15 +317,15 @@ export function StatusBar(props: {
                                 <button
                                     type="button"
                                     className="relative top-px flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm bg-transparent p-0 text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--app-link)] sm:top-0.5"
-                                    aria-label={connectionStatus.text}
-                                    title={connectionStatus.text}
+                                    aria-label={pendingStatusText}
+                                    title={pendingStatusText}
                                 >
                                     <span
                                         aria-hidden="true"
-                                        className={`h-2 w-2 rounded-full ${connectionStatus.dotColor} ${connectionStatus.isPulsing ? 'animate-pulse' : ''}`}
+                                        className="h-2 w-2 animate-pulse rounded-full bg-[var(--app-badge-warning-text)]"
                                     />
-                                    <span className={`whitespace-nowrap text-xs ${connectionStatus.color}`}>
-                                        {connectionStatus.text}
+                                    <span className="whitespace-nowrap text-xs text-[var(--app-badge-warning-text)]">
+                                        {pendingStatusText}
                                     </span>
                                 </button>
                             </Popover.Trigger>
@@ -480,16 +384,14 @@ export function StatusBar(props: {
                             </Popover.Portal>
                         </Popover.Root>
                     )
-                ) : (
-                    <div className="relative top-px sm:top-0.5 flex shrink-0 items-center gap-1.5">
-                        <span
-                            className={`h-2 w-2 rounded-full ${connectionStatus.dotColor} ${connectionStatus.isPulsing ? 'animate-pulse' : ''}`}
-                        />
-                        <span className={`whitespace-nowrap text-xs ${connectionStatus.color}`}>
-                            {connectionStatus.text}
-                        </span>
-                    </div>
-                )}
+                ) : activityText ? (
+                    <span
+                        data-testid="composer-activity"
+                        className="relative top-px flex shrink-0 items-center whitespace-nowrap text-xs text-[var(--app-hint)] sm:top-0.5"
+                    >
+                        {activityText}
+                    </span>
+                ) : null}
                 {contextUsageLabel ? (
                     <Popover.Root>
                         <Popover.Trigger asChild>

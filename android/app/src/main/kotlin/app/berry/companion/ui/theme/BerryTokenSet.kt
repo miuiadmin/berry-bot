@@ -338,13 +338,13 @@ data class BerryTokenSet(
 }
 
 /** The current theme's tokens; provided by [BerryTheme]. */
-val LocalHapiTokens = staticCompositionLocalOf { BerryTokensLight }
+val LocalBerryTokens = staticCompositionLocalOf { BerryTokensLight }
 
 /** `MaterialTheme.berryTokens.chatUserBg` etc. -- provided by [BerryTheme]. */
 val MaterialTheme.berryTokens: BerryTokenSet
     @Composable
     @ReadOnlyComposable
-    get() = LocalHapiTokens.current
+    get() = LocalBerryTokens.current
 
 /**
  * Per-channel sRGB mix in 8-bit steps, ties rounding up like the web client's

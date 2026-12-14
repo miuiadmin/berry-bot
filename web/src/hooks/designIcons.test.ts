@@ -6,15 +6,15 @@ import { ICONS, buildIconModel, iconPaths, kotlinName, readIcon, renderIconsJson
 // `designTokens.test.ts` guards the theme: the files on disk must equal a
 // fresh generation from the web client's own JSX. A failure means the web's
 // icons changed — run `bun run gen:icons` from the repo root and commit the
-// diff. That is what keeps the Android `HapiIcons.kt` and
-// `shared/icons/hapi-icons.json` in step with this client.
+// diff. That is what keeps the Android `BerryIcons.kt` and
+// `shared/icons/berry-icons.json` in step with this client.
 
 describe('icons generated from the web client', () => {
-    it('shared/icons/hapi-icons.json matches a fresh generation', () => {
+    it('shared/icons/berry-icons.json matches a fresh generation', () => {
         expect(readFileSync(iconPaths().json, 'utf8')).toBe(renderIconsJson(buildIconModel()))
     })
 
-    it('the Android HapiIcons.kt matches a fresh generation', () => {
+    it('the Android BerryIcons.kt matches a fresh generation', () => {
         expect(readFileSync(iconPaths().kotlin, 'utf8')).toBe(renderKotlin(buildIconModel()))
     })
 

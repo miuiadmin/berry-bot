@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* HAPI website — same family as the product UI: calm neutrals, system fonts,
-   rounded cards, hairline borders, warmth from HAPI Coral. No web fonts. */
+/* Berry Bot website — same family as the product UI: calm neutrals, system fonts,
+   rounded cards, hairline borders, warmth from Berry Bot Coral. No web fonts. */
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial,
@@ -24,7 +24,7 @@
 }
 
 :root {
-  --bg: #fff8f6; /* HAPI Warm White, nudged toward peach */
+  --bg: #fff8f6; /* Berry Bot Warm White, nudged toward peach */
   --subtle: #fdf0ec;
   --surface: #ffffff;
   --fg: #2a1f21; /* warm ink */
@@ -182,6 +182,7 @@
     flex-shrink: 0;
   }
   .brand-word {
+    white-space: nowrap;
     font-weight: 800;
     font-size: 1.15rem;
     letter-spacing: 0.06em;
@@ -954,7 +955,7 @@
       font-size: 0.74rem;
     }
   }
-  /* App Store / Google Play badges: black like the official ones, in both themes. */
+  /* Native build badges: black, in both themes. */
   .store-badge {
     display: inline-flex;
     align-items: center;

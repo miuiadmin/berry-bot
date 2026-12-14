@@ -4,7 +4,6 @@
     <string name="chat_chrome_status_stopped">Сессия остановлена</string>
     <string name="chat_chrome_network_offline">Нет подключения к сети</string>
     <string name="chat_chrome_status_waiting">Ожидается ваше действие</string>
-    <string name="chat_chrome_status_working">Выполняется работа</string>
     <string name="chat_chrome_server_unreachable">Не удалось подключиться к серверу</string>
     <string name="chat_chrome_session_unreachable">Не удалось подключиться к этому диалогу</string>
     <string name="chat_chrome_signin_refresh_failed">Не удалось обновить вход</string>

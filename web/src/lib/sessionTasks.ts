@@ -11,7 +11,7 @@ import {
     type SessionTaskErrorCode,
     type SessionTaskRun,
     type UpdateSessionTaskRequest
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { formatFutureRelativeTime, formatScheduledTime } from '@/lib/scheduledTime'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string

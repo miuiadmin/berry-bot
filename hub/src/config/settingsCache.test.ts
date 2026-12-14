@@ -182,7 +182,7 @@ describe('createSettingsReadCache', () => {
 
 describe('settings read cache (real files)', () => {
     it('updateSettings write-through is visible to cached readers immediately', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-src-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-src-'))
         directories.push(dataDir)
         const settingsFile = getSettingsFile(dataDir)
 

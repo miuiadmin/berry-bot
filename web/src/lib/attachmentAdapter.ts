@@ -4,7 +4,7 @@ import {
     LEGACY_SINGLE_UPLOAD_MAX_BYTES,
     MAX_CONFIGURABLE_UPLOAD_BYTES,
     UPLOAD_CHUNK_MAX_BYTES
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import { ApiError, ApiTimeoutError, type ApiClient } from '@/api/client'
 import type { AttachmentMetadata } from '@/types/api'
 import { isImageMimeType } from '@/lib/fileAttachments'

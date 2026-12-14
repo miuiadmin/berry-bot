@@ -47,7 +47,7 @@ const outlineItems: ConversationOutlineItem[] = [
 describe('nested scroll event ownership', () => {
     it('recognizes events from a nested scroll viewport and its descendants', () => {
         const nested = document.createElement('div')
-        nested.dataset.hapiNestedScroll = 'true'
+        nested.dataset.berryNestedScroll = 'true'
         const child = document.createElement('span')
         child.textContent = 'reasoning'
         nested.append(child)
@@ -183,8 +183,13 @@ describe('ThreadMessagesById', () => {
         view.rerender(<Harness messages={[previous, taken, reply]} />)
         await waitFor(() => expect(list.lastElementChild).toHaveTextContent('Real reply'))
         expect(screen.getByTestId('runtime-state')).toHaveAttribute('data-optimistic', 'false')
+        // The agent's blue breathing light rides the reply it is writing, in that message's own actions row — and only
+        // there: the session's connection light lives above the title, not in the conversation.
+        await waitFor(() => expect(screen.getByTestId('thinking-indicator')).toBeInTheDocument())
+        expect(screen.getAllByTestId('thinking-indicator')).toHaveLength(1)
+        expect(screen.getByTestId('thinking-indicator').closest('[data-testid="loaded-tail"]')).not.toBeNull()
         expect(list.children).toHaveLength(3)
-        expect(list.lastElementChild).toHaveAttribute('data-hapi-message-role', 'assistant')
+        expect(list.lastElementChild).toHaveAttribute('data-berry-message-role', 'assistant')
     })
 })
 
@@ -505,8 +510,8 @@ describe('scroll anchor helpers', () => {
         // A Pi assistant card renders with its stream id in the DOM id, while
         // the store protects rows by canonical message id.
         const group = document.createElement('div')
-        group.id = 'hapi-message-agent-text:stream-abc:0'
-        group.setAttribute('data-hapi-source-message-ids', 'raw-msg-1 raw-msg-2')
+        group.id = 'berry-message-agent-text:stream-abc:0'
+        group.setAttribute('data-berry-source-message-ids', 'raw-msg-1 raw-msg-2')
         document.body.append(group)
 
         expect(anchorMessageIdFromAnchor({ id: group.id, topOffset: 0 })).toBe('raw-msg-1')
@@ -515,7 +520,7 @@ describe('scroll anchor helpers', () => {
     })
 
     it('falls back to the DOM id for kinds that embed a raw message id', () => {
-        expect(anchorMessageIdFromAnchor({ id: 'hapi-message-user-text:raw-msg-9', topOffset: 0 }))
+        expect(anchorMessageIdFromAnchor({ id: 'berry-message-user-text:raw-msg-9', topOffset: 0 }))
             .toBe('raw-msg-9')
     })
 
@@ -578,7 +583,7 @@ describe('outline target loading', () => {
         })
 
         const findTarget = vi.fn((anchorId: string) => {
-            if (anchorId !== 'hapi-message-user-text:target') {
+            if (anchorId !== 'berry-message-user-text:target') {
                 return null
             }
             return loadCount >= 2 ? document.createElement('div') : null
@@ -593,7 +598,7 @@ describe('outline target loading', () => {
 
         expect(target).toBeInstanceOf(HTMLElement)
         expect(loadOlderPreservingScroll).toHaveBeenCalledTimes(2)
-        expect(findTarget).toHaveBeenCalledWith('hapi-message-user-text:target')
+        expect(findTarget).toHaveBeenCalledWith('berry-message-user-text:target')
     })
 
     it('stops when history is exhausted before the target is loaded', async () => {
@@ -613,14 +618,14 @@ describe('outline target loading', () => {
 
 describe('share turn snapshots', () => {
     it('restores the preceding user prompt when a long rendered turn only contains assistant DOM', () => {
-        const assistant = { html: '<div data-hapi-message-role="assistant">answer</div>', text: 'answer', role: 'assistant' as const }
+        const assistant = { html: '<div data-berry-message-role="assistant">answer</div>', text: 'answer', role: 'assistant' as const }
         const user = { html: '', text: 'original long-conversation prompt', role: 'user' as const }
 
         expect(prependMissingUserSnapshot([assistant], user)).toEqual([user, assistant])
     })
 
     it('does not duplicate a user prompt already captured from the DOM', () => {
-        const user = { html: '<div data-hapi-message-role="user">prompt</div>', text: 'prompt' }
+        const user = { html: '<div data-berry-message-role="user">prompt</div>', text: 'prompt' }
         const fallback = { html: '', text: 'prompt', role: 'user' as const }
 
         expect(prependMissingUserSnapshot([user], fallback)).toEqual([user])
@@ -637,7 +642,7 @@ describe('residual scroll momentum after an older-page load', () => {
         expect(element.style.overflow).toBe('hidden')
         await frames()
         expect(element.style.overflow).toBe('auto')
-        expect(element.dataset.hapiMomentumKill).toBeUndefined()
+        expect(element.dataset.berryMomentumKill).toBeUndefined()
     })
 
     it('a second call while the kill frame is pending keeps a single restore', async () => {

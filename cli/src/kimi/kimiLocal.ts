@@ -35,7 +35,7 @@ export async function kimiLocal(opts: {
         args,
         cwd: opts.path,
         // Pin the session's peer-tools preference so a Kimi agent shelling
-        // `hapi ping-peer` resolves it in the fresh child process (#2056).
+        // `berry-bot ping-peer` resolves it in the fresh child process (#2056).
         env: withPeerToolsPreference(opts.peerToolsDisabled ?? isPeerToolsDisabled()),
         signal: opts.abort,
         shell: process.platform === 'win32',

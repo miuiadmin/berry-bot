@@ -205,6 +205,7 @@ data class SpawnSessionRequest(
     val copilotAgentMode: String? = null,
     /** `'remote' | 'pty'` (agy accepts only `remote`). */
     val startingMode: String? = null,
+    val requestId: String? = null,
 )
 
 /**
@@ -283,4 +284,12 @@ data class VisibilityRequest(
     val subscriptionId: String,
     /** `'visible' | 'hidden'`. */
     val visibility: String,
+)
+
+/** `POST /api/machines/:id/upgrade-runner`. */
+@Serializable
+data class UpgradeRunnerRequest(
+    val version: String? = null,
+    val force: Boolean? = null,
+    val check: Boolean? = null,
 )

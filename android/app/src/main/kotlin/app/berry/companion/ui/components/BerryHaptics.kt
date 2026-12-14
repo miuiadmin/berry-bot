@@ -91,7 +91,7 @@ class BerryHaptics internal constructor(
 }
 
 @Composable
-fun rememberHapiHaptics(): BerryHaptics {
+fun rememberBerryHaptics(): BerryHaptics {
     val view = LocalView.current
     return remember(view) { BerryHaptics(view) }
 }

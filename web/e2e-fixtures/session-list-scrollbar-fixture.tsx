@@ -14,7 +14,7 @@ const sessions: SessionSummary[] = Array.from({ length: twoProjects ? 16 : 40 },
     activeAt: 1_700_000_000_000 - index,
     updatedAt: 1_700_000_000_000 - index,
     metadata: {
-        path: twoProjects ? (index < 9 ? '/work/project-a' : '/work/project-b') : '/work/hapi',
+        path: twoProjects ? (index < 9 ? '/work/project-a' : '/work/project-b') : '/work/berry',
         name: `Fixture session ${index + 1}`,
         machineId: 'fixture-machine',
         agentSessionId: `thread-${index}`

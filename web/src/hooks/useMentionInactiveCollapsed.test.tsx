@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useMentionInactiveCollapsed } from './useMentionInactiveCollapsed'
 
-const key = 'hapi-mention-inactive-collapsed'
+const key = 'berry-mention-inactive-collapsed'
 
 describe('useMentionInactiveCollapsed', () => {
     beforeEach(() => localStorage.clear())

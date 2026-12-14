@@ -23,7 +23,7 @@ describe('useMessages search-target initialization', () => {
             seq: 1,
             invokedAt: 1_000,
         } as unknown as DecryptedMessage
-        localStorage.setItem(`hapi:message-window:v3:${sessionId}`, JSON.stringify({
+        localStorage.setItem(`berry:message-window:v3:${sessionId}`, JSON.stringify({
             messages: [cachedMessage],
             hasMore: true,
             oldestPositionAt: 1_000,
@@ -64,7 +64,7 @@ describe('useMessages cachedTailFirstFrame composition', () => {
             seq: 2,
             invokedAt: 2_000,
         } as unknown as DecryptedMessage
-        localStorage.setItem(`hapi:message-window:v3:${tailSessionId}`, JSON.stringify({
+        localStorage.setItem(`berry:message-window:v3:${tailSessionId}`, JSON.stringify({
             messages: [cachedMessage],
             hasMore: false,
             oldestPositionAt: 2_000,
@@ -173,7 +173,7 @@ describe('useMessages load status', () => {
             seq: 2,
             invokedAt: 2_000,
         } as unknown as DecryptedMessage
-        localStorage.setItem(`hapi:message-window:v3:${cachedId}`, JSON.stringify({
+        localStorage.setItem(`berry:message-window:v3:${cachedId}`, JSON.stringify({
             messages: [cachedMessage],
             hasMore: true,
             oldestPositionAt: 2_000,
@@ -213,7 +213,7 @@ describe('useMessages load status', () => {
             expect(result.current.isCatchingUpFromCache).toBe(false)
         } finally {
             clearMessageWindow(cachedId)
-            localStorage.removeItem(`hapi:message-window:v3:${cachedId}`)
+            localStorage.removeItem(`berry:message-window:v3:${cachedId}`)
         }
     })
 })

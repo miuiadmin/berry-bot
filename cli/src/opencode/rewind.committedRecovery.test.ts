@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeRewind, OpenCodeRuntimeGate } from './rewind';
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas';
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas';
 import { getProcessStartMarker } from '@/utils/process';
 
 const rows = [
@@ -25,7 +25,7 @@ async function fixtureWithIntent(directory: string, mintFinalizedJournal: boolea
     const gate = new OpenCodeRuntimeGate();
     const consumeCommitted = vi.fn(async () => {});
     const rewind = new OpenCodeRewind({
-        directory, hapiSessionId: 'hapi', workerId: 'worker', gate,
+        directory, berrySessionId: 'berry-bot', workerId: 'worker', gate,
         baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
         request: vi.fn(async () => Response.json({ data: {} })),
         report: vi.fn(async (value: { operation: OpenCodeRewindOperation; phase: string }) => value.operation),
@@ -45,7 +45,7 @@ async function fixtureWithIntent(directory: string, mintFinalizedJournal: boolea
         let staged: string | undefined;
         let authoritative: OpenCodeRewindOperation = { ...operation, phase: 'reserved' as const };
         const seed = new OpenCodeRewind({
-            directory, hapiSessionId: 'hapi', workerId: 'worker', gate: new OpenCodeRuntimeGate(),
+            directory, berrySessionId: 'berry-bot', workerId: 'worker', gate: new OpenCodeRuntimeGate(),
             baseUrl: 'http://native', nativeSessionId: 'native', headers: {},
             request: vi.fn(async (path: string, init?: RequestInit) => {
                 if (path.endsWith('/revert/stage')) { staged = JSON.parse(init!.body as string).messageID; return Response.json({}); }

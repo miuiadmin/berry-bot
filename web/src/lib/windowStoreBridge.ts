@@ -9,7 +9,7 @@ export type StreamDeltaOutcome = 'applied' | 'ignored' | 'gap'
 
 export const INITIAL_PAGE_SIZE = 20
 
-const WINDOW_STORAGE_PREFIX = 'hapi:message-window:v3:'
+const WINDOW_STORAGE_PREFIX = 'berry:message-window:v3:'
 
 export type MessageWindowInventoryWindow = {
     messageCount: number
@@ -40,6 +40,7 @@ export type MessageWindowBridge = {
     markMessagesIndeterminate: (sessionId: string, localIds: string[]) => void
     markMessagesRequeued: (sessionId: string, localIds: string[]) => void
     noteSessionTap: (sessionId: string) => void
+    observeTimelineStamp: (api: ApiClient, sessionId: string, stamp: unknown, current: () => boolean) => Promise<void>
     recoverWindowAfterGapResume: (api: ApiClient, sessionId: string) => Promise<void>
     removeOptimisticMessage: (sessionId: string, messageId: string) => void
     rewindMessageWindow: (sessionId: string, truncateFromLocalId: string) => void
@@ -163,6 +164,11 @@ export function markMessagesRequeued(sessionId: string, localIds: string[]): voi
 
 export function noteSessionTap(sessionId: string): void {
     bridge?.noteSessionTap(sessionId)
+}
+
+export function observeTimelineStamp(api: ApiClient, sessionId: string, stamp: unknown, current: () => boolean): void {
+    // Neither a lazy schema load nor a failed recovery should break the live stream.
+    void bridge?.observeTimelineStamp(api, sessionId, stamp, current).catch(() => {})
 }
 
 export function recoverWindowAfterGapResume(api: ApiClient, sessionId: string): Promise<void> {

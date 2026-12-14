@@ -30,7 +30,7 @@ import app.berry.companion.ui.components.BerryClipboardGlyph
 import app.berry.companion.ui.components.BerryDocGlyph
 import app.berry.companion.ui.components.BerryImageGlyph
 import app.berry.companion.ui.theme.BerryTheme
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.companion.ui.components.BerryChoiceDialog
 
@@ -59,7 +59,7 @@ fun AttachmentPickerSheet(
         Text(
             text = stringResource(R.string.chat_picker_title),
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
         PickerRow(icon = BerryImageGlyph, label = stringResource(R.string.chat_picker_photos), onClick = { onDismiss(); onPickPhotos() })
@@ -109,7 +109,7 @@ private fun PickerRow(icon: ImageVector, label: String, onClick: () -> Unit, det
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.hapi.hint,
+                    color = MaterialTheme.berry.hint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

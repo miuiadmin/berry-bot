@@ -1,5 +1,5 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
-import type { ModelCallAuditRow, ModelCallReasonCode, ModelCatalogMachineStatus, ModelCatalogSourceView } from '@hapi/protocol/modelCatalog'
+import type { ModelCallAuditRow, ModelCallReasonCode, ModelCatalogMachineStatus, ModelCatalogSourceView } from '@berry/protocol/modelCatalog'
 import { formatDuration } from '@/chat/presentation'
 import type { ApiClient } from '@/api/client'
 import { useModelCatalogCalls } from '@/hooks/queries/useModelCatalog'

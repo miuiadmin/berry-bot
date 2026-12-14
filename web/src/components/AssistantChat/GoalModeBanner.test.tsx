@@ -91,7 +91,7 @@ describe('useGoalModeTransitionBanner', () => {
 })
 
 describe('GoalModeBanner', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it('renders the transition title with the objective and a dismiss control', () => {
         render(<I18nProvider>

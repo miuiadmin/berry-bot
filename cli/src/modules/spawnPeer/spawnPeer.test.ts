@@ -128,12 +128,12 @@ describe('spawnPeer', () => {
     let nowMs: number
 
     beforeEach(() => {
-        vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', '')
+        vi.stubEnv('BERRY_DISABLE_PEER_TOOLS', '')
         nowMs = 1_000_000
-        // Unit tests must not inherit the wrapping HAPI session identity.
-        delete process.env.HAPI_SESSION_ID
-        delete process.env.HAPI_SESSION_NAME
-        delete process.env.HAPI_AGENT_SESSION_ID
+        // Unit tests must not inherit the wrapping Berry Bot session identity.
+        delete process.env.BERRY_SESSION_ID
+        delete process.env.BERRY_SESSION_NAME
+        delete process.env.BERRY_AGENT_SESSION_ID
     })
 
     afterEach(() => {
@@ -141,7 +141,7 @@ describe('spawnPeer', () => {
     })
 
     it('refuses disabled peer tools before authenticating or spawning a child', async () => {
-        vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', '1')
+        vi.stubEnv('BERRY_DISABLE_PEER_TOOLS', '1')
         const http = createHttpMock({})
         await expect(spawnPeer({
             directory: '/srv/project',
@@ -168,8 +168,8 @@ describe('spawnPeer', () => {
     it('rejects a blank remit even when a Parent stamp would otherwise fill it', async () => {
         // Regression: ensureParentStamp used to turn '' into "## Parent\n..." so the
         // post-stamp emptiness check passed and idle sessions could be created.
-        process.env.HAPI_SESSION_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
-        process.env.HAPI_SESSION_NAME = 'Parent'
+        process.env.BERRY_SESSION_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+        process.env.BERRY_SESSION_NAME = 'Parent'
         await expect(spawnPeer({
             directory: '/tmp/project',
             message: '   ',
@@ -615,7 +615,7 @@ it('resolves relative directory against cwd (MCP session working directory)', as
         })
 
         const result = await spawnPeer({
-            directory: '/home/u/coding/hapi/worktrees/spawn-peer-remit',
+            directory: '/home/u/coding/berry-bot/worktrees/spawn-peer-remit',
             message: 'do the work',
             name: 'Peer #1509: spawn-peer remit',
             agent: 'cursor',
@@ -632,7 +632,7 @@ it('resolves relative directory against cwd (MCP session working directory)', as
             flavor: 'cursor'
         })
         expect(spawnedBody).toMatchObject({
-            directory: '/home/u/coding/hapi/worktrees/spawn-peer-remit',
+            directory: '/home/u/coding/berry-bot/worktrees/spawn-peer-remit',
             agent: 'cursor',
             permissionMode: 'yolo',
             sessionType: 'simple'
@@ -761,7 +761,7 @@ it('resolves relative directory against cwd (MCP session working directory)', as
     it('preserves a Windows absolute directory for cross-host spawn (no Linux resolve)', async () => {
         const REMOTE_ID = 'win-runner-1'
         const LOCAL_ID = 'linux-local'
-        const winDir = 'C:\\Users\\ops\\coding\\hapi'
+        const winDir = 'C:\\Users\\ops\\coding\\berry-bot'
         let spawnedBody: Record<string, unknown> | undefined
         const http = createHttpMock({
             post: (url, body) => {

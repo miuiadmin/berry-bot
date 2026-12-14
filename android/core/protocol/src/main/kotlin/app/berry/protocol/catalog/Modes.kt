@@ -86,7 +86,7 @@ object PermissionModes {
 
     /**
      * `BERRY_PERMISSION_MODES` — Berry has NO agent-side mode RPC (no
-     * `session/set_mode`); the HAPI permission bridge is the only
+     * `session/set_mode`); the Berry Bot permission bridge is the only
      * enforcement, deciding every `session/request_permission` by the live
      * mode. All four modes are offered because the bridge — not the agent —
      * realizes read-only.
@@ -106,7 +106,7 @@ object PermissionModes {
     val OPENCODE = listOf(PermissionMode.Default, PermissionMode.Plan, PermissionMode.Yolo)
 
     /**
-     * `ZCODE_PERMISSION_MODES` — ZCode maps HAPI modes onto the bridge's
+     * `ZCODE_PERMISSION_MODES` — ZCode maps Berry Bot modes onto the bridge's
      * ZCODE_ACP_MODE axis (set at spawn, re-asserted via backend.setMode at
      * runtime/respawn/foreign-change): default→build, read-only→plan,
      * safe-yolo→guarded, yolo→yolo.

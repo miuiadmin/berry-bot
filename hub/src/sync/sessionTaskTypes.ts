@@ -1,4 +1,4 @@
-import type { SessionTask, SessionTaskDeleteResponse } from '@hapi/protocol'
+import type { SessionTask, SessionTaskDeleteResponse } from '@berry/protocol'
 
 /**
  * What the engine's session-task methods answer. The routes map these to

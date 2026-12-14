@@ -43,7 +43,7 @@ import app.berry.companion.R
 import app.berry.companion.ui.components.BerrySwitch
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.data.api.ApiError
 import app.berry.protocol.catalog.AgentFlavor
@@ -280,7 +280,7 @@ private fun QuotaAccountCard(account: AgentQuotaAccount, machineLabel: String?) 
                     Text(
                         text = accountLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
@@ -303,7 +303,7 @@ private fun QuotaAccountCard(account: AgentQuotaAccount, machineLabel: String?) 
             "error" -> stringResource(R.string.quota_error)
             else -> null
         }
-        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hapi.hint) }
+        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.berry.hint) }
     }
 }
 
@@ -354,7 +354,7 @@ private fun QuotaBucketRow(bucket: AgentQuotaBucket) {
                     bucket.usedPercent.roundToInt(),
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
         SettingsMeter(
@@ -373,7 +373,7 @@ private fun QuotaBucketRow(bucket: AgentQuotaBucket) {
             Text(
                 text = stringResource(R.string.quota_resets, date),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.5.sp),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
         }
     }

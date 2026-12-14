@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { getLiveReasoningStreamId, getTextLiveStreamId } from '@hapi/protocol/messages'
+import { getLiveReasoningStreamId, getTextLiveStreamId } from '@berry/protocol/messages'
 import { stripLargeInlineImagePreview } from '../sync/attachmentPreviews'
 import type { SyncEvent } from '../sync/syncEngine'
 import type { VisibilityState } from '../visibility/visibilityTracker'

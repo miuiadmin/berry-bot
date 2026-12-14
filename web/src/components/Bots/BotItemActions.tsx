@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BotItem } from '@hapi/protocol'
+import type { BotItem } from '@berry/protocol'
 import { isBotItemSnoozed, snoozeOneHourFrom, tomorrowNineAm } from '@/lib/bots'
 import { useTranslation } from '@/lib/use-translation'
 import { useBotLedger } from './BotLedgerContext'

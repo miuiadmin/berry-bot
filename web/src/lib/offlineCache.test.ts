@@ -45,7 +45,7 @@ describe('offlineCache (R3-10)', () => {
         fakeIdb.restore()
     })
 
-    it('creates hapi-offline-cache v1 with meta and windows stores and by_scope_lru index', async () => {
+    it('creates berry-offline-cache v1 with meta and windows stores and by_scope_lru index', async () => {
         const scope = buildOfflineCacheScope('https://hub-a.test', 'default')
         await writeOfflineMeta(scope, 'sessions', [{ id: 's1' }])
 

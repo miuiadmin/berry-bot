@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-const STORAGE_KEY = 'hapi-mention-inactive-collapsed'
+const STORAGE_KEY = 'berry-mention-inactive-collapsed'
 const listeners = new Set<(value: boolean) => void>()
 
 function readPreference(): boolean {

@@ -13,7 +13,7 @@ import { buildWatchdogScript } from './watchdog';
 //
 // - legacy (pre per-instance-scoping) heartbeats are killed by the default
 //   home's transition script only when pgrep yields EXACTLY ONE candidate
-//   — several candidates (a runner from another HAPI_HOME, a lock-less
+//   — several candidates (a runner from another BERRY_HOME, a lock-less
 //   source-checkout launch) cannot be attributed to the pid-less
 //   heartbeat, so the script logs and skips instead of guessing;
 // - pid-claim heartbeats are killed exactly and only when the recorded pid
@@ -153,7 +153,7 @@ async function expectSpared(pid: number, expectedLog?: string | RegExp): Promise
 }
 
 beforeAll(() => {
-    workDir = mkdtempSync(join(tmpdir(), 'hapi-watchdog-script-'));
+    workDir = mkdtempSync(join(tmpdir(), 'berry-bot-watchdog-script-'));
     shimDir = join(workDir, 'shim');
     mkdirSync(shimDir, { recursive: true });
     const logDir = join(workDir, 'logs');
@@ -209,7 +209,7 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
     it('does not guess among multiple pgrep candidates for a legacy heartbeat', async () => {
         // The regression this locks: the legacy fallback used to kill the
         // first pgrep line unconditionally. On a machine that also runs a
-        // second pattern-matching process — a runner from another HAPI_HOME,
+        // second pattern-matching process — a runner from another BERRY_HOME,
         // a lock-less source-checkout launch, a duplicate from an old
         // version without the per-home lock — that pick can land on the
         // healthy instance and kill it, while a pid-less heartbeat carries
@@ -234,7 +234,7 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
 
     it('recognizes compiled and source-checkout launches in the pgrep pattern', async () => {
         // A runner launched from a source checkout (`bun …/index.ts runner
-        // start`) is invisible to a bare `hapi runner start` pattern, which
+        // start`) is invisible to a bare `berry-bot runner start` pattern, which
         // silently disarmed the watchdog for it (no pgrep match reads as a
         // clean stop, and a recorded pid never passes the
         // pattern-membership check). The generated script's pattern must be
@@ -245,8 +245,8 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
         expect(patternLine).toBeDefined();
         const pattern = patternLine![1];
 
-        const compiled = spawnLaunchDecoy('/usr/local/bin/hapi runner start --workspace-root /w');
-        const checkout = spawnLaunchDecoy('bun /Users/x/repo/hapi/cli/src/index.ts runner start');
+        const compiled = spawnLaunchDecoy('/usr/local/bin/berry-bot runner start --workspace-root /w');
+        const checkout = spawnLaunchDecoy('bun /Users/x/repo/berry-bot/cli/src/index.ts runner start');
         const unrelated = spawnLaunchDecoy('unrelated runner start');
 
         const hits = execFileSync(REAL_PGREP, ['-f', pattern], { encoding: 'utf8' })

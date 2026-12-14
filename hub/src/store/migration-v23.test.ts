@@ -17,9 +17,9 @@ afterEach(() => {
 
 describe('schema migrations through v37', () => {
     it('adds events and event_links tables to a V22 database', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v23-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v23-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)
@@ -52,9 +52,9 @@ describe('schema migrations through v37', () => {
     })
 
     it('creates and backfills the message content search index after the v26 schema', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v26-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v26-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         const initial = new Store(dbPath)
         const session = initial.sessions.getOrCreateSession('migration-search', { path: '/tmp/migration-search' }, null, 'default')
@@ -85,9 +85,9 @@ describe('schema migrations through v37', () => {
     })
 
     it('adds the indexed message lookup to an existing v27 search schema', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v27-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v27-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         const initial = new Store(dbPath)
         const session = initial.sessions.getOrCreateSession('migration-lookup', { path: '/tmp/migration-lookup' }, null, 'default')
@@ -121,9 +121,9 @@ describe('schema migrations through v37', () => {
     })
 
     it('backfills indexed short-query grams for an existing v28 search schema', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v28-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v28-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         const initial = new Store(dbPath)
         const session = initial.sessions.getOrCreateSession('migration-short-query', { path: '/tmp/migration-short-query' }, null, 'default')
@@ -184,9 +184,9 @@ describe('schema migrations through v37', () => {
     })
 
     it('rebuilds a v29 content index with the larger cap and truncation metadata', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v29-content-search-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v29-content-search-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         const initial = new Store(dbPath)
         const session = initial.sessions.getOrCreateSession(

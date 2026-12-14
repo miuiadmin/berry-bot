@@ -1,5 +1,5 @@
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import { DiffView } from '@/components/DiffView'
 
 type Edit = { old_string: string; new_string: string }

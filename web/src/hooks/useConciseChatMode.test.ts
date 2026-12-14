@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useConciseChatMode } from './useConciseChatMode'
 
-const STORAGE_KEY = 'hapi-concise-chat-mode'
+const STORAGE_KEY = 'berry-concise-chat-mode'
 
 describe('useConciseChatMode', () => {
     beforeEach(() => {

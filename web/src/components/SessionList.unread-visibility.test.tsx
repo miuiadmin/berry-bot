@@ -106,7 +106,7 @@ describe('SessionList unread visibility', () => {
     })
 
     it.each([false, true])('restores an explicit fold after reload, isolated by account (unread lens: %s)', unread => {
-        localStorage.setItem('hapi-session-list-unread-only', String(unread))
+        localStorage.setItem('berry-session-list-unread-only', String(unread))
         const sessions = [makeSession({ id: 'busy', active: true, updatedAt: 42, metadata: { path: '/work/busy', name: 'Busy row' } })]
         const api = (ns: string) => ({ getReadStateScope: () => ns } as ApiClient)
         const first = renderSessionList(sessions, undefined, api('a'))
@@ -132,7 +132,7 @@ describe('SessionList unread visibility', () => {
 describe('SessionList unread visibility setting off', () => {
     beforeEach(() => {
         localStorage.clear()
-        localStorage.setItem('hapi-keep-unread-sessions-visible', 'false')
+        localStorage.setItem('berry-keep-unread-sessions-visible', 'false')
     })
 
     it('folds a collapsed project completely, with no unread peek', () => {

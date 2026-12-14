@@ -18,7 +18,7 @@ const names: Record<string, string> = { src_aaaaaaaa: 'Home gateway', src_bbbbbb
  * on the machine's own default model, and the record says so by leaving `to` empty.
  */
 const BACK_TO_THE_MACHINE_DEFAULT = {
-    from: '["hapi-bbbbbbbb","b-second"]', fromSourceId: 'src_bbbbbbbb',
+    from: '["berry-bbbbbbbb","b-second"]', fromSourceId: 'src_bbbbbbbb',
     to: '', toSourceId: 'src_aaaaaaaa',
     at: 1_700_000_000_000, reasonCode: 'machine-offline',
 }
@@ -30,7 +30,7 @@ describe('ModelFallbackNotice', () => {
         // The planned model is said as a model, and the reason in the page's words.
         expect(notice).toHaveTextContent('b-second')
         expect(notice).toHaveTextContent('That machine is offline')
-        expect(notice).not.toHaveTextContent('hapi-bbbbbbbb')
+        expect(notice).not.toHaveTextContent('berry-bbbbbbbb')
         // What it runs on is said in words, not left blank ("running on  on Home gateway" says nothing).
         expect(notice).toHaveTextContent(`This is running on ${en['modelCatalog.fallback.machineDefault']};`)
         expect(notice.textContent).not.toMatch(/running on\s+on\b/i)

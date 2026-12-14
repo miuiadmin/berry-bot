@@ -62,7 +62,7 @@ import app.berry.companion.ui.components.rememberSpinnerTurns
 import app.berry.companion.ui.markdown.CodeBlock
 import app.berry.companion.ui.markdown.Markdown
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.ChatToolCall
 import app.berry.protocol.chat.ChecklistStatus
@@ -175,7 +175,7 @@ internal fun ToolCallBody(
             TextButton(
                 onClick = { sourceExpanded = !sourceExpanded },
                 contentPadding = PaddingValues(start = 0.dp, end = 12.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.hapi.textSecondary),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.berry.textSecondary),
             ) {
                 Icon(
                     imageVector = if (sourceExpanded) BerryIcons.ChevronDown else BerryIcons.ToolDetails,
@@ -494,7 +494,7 @@ private fun InlineDiff(rows: List<DiffLine>) {
         Column(modifier = Modifier.fillMaxWidth().testTag("tool-diff")) {
             if (shown.isEmpty()) {
                 val emptyLabel = stringResource(R.string.chat_empty_snippet)
-                Text(emptyLabel, style = BerryTypography.code, color = MaterialTheme.hapi.hint)
+                Text(emptyLabel, style = BerryTypography.code, color = MaterialTheme.berry.hint)
             }
             shown.forEach { line -> DiffRow(line) }
         }
@@ -544,7 +544,7 @@ private fun DiffRow(line: DiffLine) {
     val ink = when (line.kind) {
         DiffLineKind.Added -> tokens.diffAddedText
         DiffLineKind.Removed -> tokens.diffRemovedText
-        DiffLineKind.Same -> MaterialTheme.hapi.hint
+        DiffLineKind.Same -> MaterialTheme.berry.hint
     }
     val sign = when (line.kind) {
         DiffLineKind.Added -> "+"
@@ -589,7 +589,7 @@ private fun QuestionsReadOnly(input: JsonElement?) {
         GenericJsonInput(input)
         return
     }
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         questions.forEach { entry ->
             val question = entry as? JsonObject
@@ -1017,7 +1017,7 @@ private fun AgentStatusCards(cards: List<AgentStatusCard>) {
                     Text(
                         text = card.state,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(start = 8.dp).testTag("tool-agent-card-state"),
                     )
                 }
@@ -1030,7 +1030,7 @@ private fun AgentStatusCards(cards: List<AgentStatusCard>) {
                             Text(
                                 text = page,
                                 style = BerryTypography.rowSubtitle,
-                                color = MaterialTheme.hapi.textSecondary,
+                                color = MaterialTheme.berry.textSecondary,
                                 modifier = Modifier.testTag("tool-agent-card-text"),
                             )
                         }
@@ -1038,7 +1038,7 @@ private fun AgentStatusCards(cards: List<AgentStatusCard>) {
                         Text(
                             text = text,
                             style = BerryTypography.rowSubtitle,
-                            color = MaterialTheme.hapi.textSecondary,
+                            color = MaterialTheme.berry.textSecondary,
                             modifier = Modifier.testTag("tool-agent-card-text"),
                         )
                     }
@@ -1104,7 +1104,7 @@ private fun AgentFieldChip(label: String, value: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = BerryTypography.monoFamily, lineHeight = 20.sp),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 4.dp).widthIn(max = 180.dp),
@@ -1167,7 +1167,7 @@ private fun ToolResultBody(tool: ChatToolCall, basePath: String?) {
                 if (tool.state == "running" || tool.state == "pending") R.string.chat_result_waiting else R.string.chat_result_none,
             ),
             style = BerryTypography.rowSubtitle,
-            color = MaterialTheme.hapi.textSecondary,
+            color = MaterialTheme.berry.textSecondary,
             modifier = Modifier.padding(top = 4.dp),
         )
         return
@@ -1183,7 +1183,7 @@ private fun ToolResultBody(tool: ChatToolCall, basePath: String?) {
         Text(
             text = agentSummary,
             style = BerryTypography.rowSubtitle,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(top = 4.dp).testTag("tool-agent-result"),
         )
         // P6t D: the one line says how many; the cards say which — every agent
@@ -1276,7 +1276,7 @@ private fun ResultStatusPill(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = BerryTypography.monoFamily, lineHeight = 20.sp),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             maxLines = 1,
         )
     }
@@ -1294,7 +1294,7 @@ private fun ReadResultContent(read: ResultRendering.Read, basePath: String?) {
             Text(
                 text = basenamePath(displayPath(path, basePath)),
                 style = BerryTypography.caption.copy(fontFamily = BerryTypography.monoFamily),
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
                 modifier = Modifier.testTag("tool-read-path"),
             )
         }
@@ -1518,7 +1518,7 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         style = BerryTypography.caption.copy(fontWeight = FontWeight.Medium),
-        color = MaterialTheme.hapi.textSecondary,
+        color = MaterialTheme.berry.textSecondary,
         modifier = Modifier.padding(top = 4.dp),
     )
 }
@@ -1693,7 +1693,7 @@ private fun ToolChip(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(fontFamily = BerryTypography.monoFamily, lineHeight = 20.sp),
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
@@ -1722,8 +1722,8 @@ private fun ToneBadge(text: String, tone: Color, modifier: Modifier = Modifier) 
 private fun ChecklistLine(state: ChecklistState, text: String, modifier: Modifier = Modifier) {
     val tone = when (state) {
         ChecklistState.DONE -> BerryPalette.emerald600
-        ChecklistState.IN_PROGRESS -> MaterialTheme.hapi.link
-        ChecklistState.PENDING -> MaterialTheme.hapi.hint
+        ChecklistState.IN_PROGRESS -> MaterialTheme.berry.link
+        ChecklistState.PENDING -> MaterialTheme.berry.hint
     }
     val style = MaterialTheme.typography.bodyMedium.copy(
         color = tone,
@@ -1767,7 +1767,7 @@ private fun DetailsBlock(key: Any, summary: String, tag: String, content: @Compo
             open = next
         },
         contentPadding = PaddingValues(start = 0.dp, end = 12.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.hapi.textSecondary),
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.berry.textSecondary),
         modifier = Modifier.testTag(tag),
     ) {
         Icon(
@@ -1823,7 +1823,7 @@ private fun WorkflowView(model: ToolViewModel.Workflow, running: Boolean, showDe
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         modifier = Modifier.padding(top = 2.dp).testTag("tool-workflow-description"),
                     )
                 }
@@ -1843,7 +1843,7 @@ private fun WorkflowView(model: ToolViewModel.Workflow, running: Boolean, showDe
                             Text(
                                 text = detail,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.hapi.hint,
+                                color = MaterialTheme.berry.hint,
                                 modifier = Modifier.padding(start = 20.dp),
                             )
                         }
@@ -1856,7 +1856,7 @@ private fun WorkflowView(model: ToolViewModel.Workflow, running: Boolean, showDe
         // Only the inline card folds the outcome in; the dialog's Result section has it.
         if (outcome != null && !showDetail) WorkflowOutcomeView(outcome)
         if (plan?.truncated == true) {
-            Text(text = "(script truncated)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint)
+            Text(text = "(script truncated)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint)
         }
         // The inspector alone has the script, behind its fold (web `ScriptSection`).
         if (showScript && model.script != null) {
@@ -2003,7 +2003,7 @@ private fun ApplicationBadge(application: String, detail: String?) {
     if (tone != null) {
         ToneBadge(text, tone, Modifier.testTag("tool-plugin-application"))
     } else {
-        val quiet = if (application == "cancelled") MaterialTheme.hapi.hint else MaterialTheme.berryTokens.fg
+        val quiet = if (application == "cancelled") MaterialTheme.berry.hint else MaterialTheme.berryTokens.fg
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, lineHeight = 16.sp),
@@ -2029,7 +2029,7 @@ private fun NextStepLine(nextStep: String) {
         Text(
             text = "Next step".uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.5.sp),
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
         Text(text = nextStep, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
     }
@@ -2096,7 +2096,7 @@ private fun goalTokens(goal: GoalSnapshot): String? {
 @Composable
 private fun GoalSummary(result: GoalResult, dialog: Boolean, rawResult: JsonElement? = null) {
     if (result is GoalResult.Empty) {
-        Text(text = stringResource(R.string.tool_goal_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hapi.hint)
+        Text(text = stringResource(R.string.tool_goal_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.berry.hint)
         return
     }
     val goal = (result as GoalResult.Goal).goal
@@ -2122,7 +2122,7 @@ private fun GoalSummary(result: GoalResult, dialog: Boolean, rawResult: JsonElem
             Text(
                 text = if (tone != null) goalStatusWord(goal.status) else goal.status,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, lineHeight = 16.sp),
-                color = tone ?: MaterialTheme.hapi.hint,
+                color = tone ?: MaterialTheme.berry.hint,
                 modifier = Modifier
                     .widthIn(max = 130.dp)
                     .let { base ->
@@ -2139,11 +2139,11 @@ private fun GoalSummary(result: GoalResult, dialog: Boolean, rawResult: JsonElem
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            tokens?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint) }
+            tokens?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint) }
             if (goal.tokenBudget is GoalTokenBudget.Unlimited) {
-                Text(stringResource(R.string.tool_goal_unlimited), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint)
+                Text(stringResource(R.string.tool_goal_unlimited), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint)
             }
-            duration?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint) }
+            duration?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint) }
         }
         if (percentage != null) {
             // `h-1.5 overflow-hidden rounded-full bg-[var(--app-subtle-bg)]`, the link colour as far as used.
@@ -2163,7 +2163,7 @@ private fun GoalSummary(result: GoalResult, dialog: Boolean, rawResult: JsonElem
                     Modifier
                         .fillMaxWidth((percentage / 100).toFloat().coerceIn(0f, 1f))
                         .height(6.dp)
-                        .background(MaterialTheme.hapi.link, CircleShape),
+                        .background(MaterialTheme.berry.link, CircleShape),
                 )
             }
         }
@@ -2195,7 +2195,7 @@ private fun GoalSummary(result: GoalResult, dialog: Boolean, rawResult: JsonElem
 private fun GoalMetadataRow(label: String, value: String?) {
     if (value == null) return
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.hapi.hint)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.berry.hint)
         Text(value, style = MaterialTheme.typography.labelMedium)
     }
 }
@@ -2216,7 +2216,7 @@ private fun GoalView(model: ToolViewModel.Goal, dialog: Boolean, rawResult: Json
             Text(
                 text = stringResource(if (isStatus) R.string.tool_goal_requested_status else R.string.tool_goal_requested),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.hapi.hint,
+                color = MaterialTheme.berry.hint,
             )
             Text(text = text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
         }

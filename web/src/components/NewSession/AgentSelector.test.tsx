@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { CREATABLE_AGENT_FLAVORS } from '@hapi/protocol'
-import type { AgentAvailabilityEntry } from '@hapi/protocol'
+import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
+import type { AgentAvailabilityEntry } from '@berry/protocol'
 
 vi.mock('@/lib/use-translation', () => ({
     useTranslation: () => ({ t: (key: string) => key }),

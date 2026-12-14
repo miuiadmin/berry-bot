@@ -75,7 +75,7 @@ import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.components.rememberReducedMotion
 import app.berry.companion.ui.theme.BerryPalette
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.data.api.ApiError
 import app.berry.protocol.catalog.AgentFlavor
@@ -318,7 +318,7 @@ fun CreateBotDialog(
                     BotAgentAvailabilityUi.Loading -> {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             FieldLabel(stringResource(R.string.bots_create_agent))
-                            Text(stringResource(R.string.bots_create_agent_loading), fontSize = 12.sp, color = MaterialTheme.hapi.hint)
+                            Text(stringResource(R.string.bots_create_agent_loading), fontSize = 12.sp, color = MaterialTheme.berry.hint)
                         }
                     }
                     BotAgentAvailabilityUi.UpgradeRequired -> {
@@ -380,7 +380,7 @@ fun CreateBotDialog(
                                 Text(
                                     stringResource(R.string.bots_create_agent_fixed, botFlavorLabel(aState.agents.first().agent)),
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.hapi.hint,
+                                    color = MaterialTheme.berry.hint,
                                 )
                             } else {
                                 PickerSurface(
@@ -409,7 +409,7 @@ fun CreateBotDialog(
                         Text(
                             text = stringResource(R.string.bots_create_permission_desc),
                             fontSize = 12.sp,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                 }
@@ -471,7 +471,7 @@ fun CreateBotDialog(
                                 else -> stringResource(R.string.bots_create_home_dir_pending)
                             },
                             fontSize = 12.sp,
-                            color = MaterialTheme.hapi.hint,
+                            color = MaterialTheme.berry.hint,
                         )
                     }
                 }
@@ -619,7 +619,7 @@ private fun FieldLabel(text: String) {
         text = text,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
     )
 }
 
@@ -635,7 +635,7 @@ private fun FieldLabelWithCount(
     val countColor = if (overLimit) {
         if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
     } else {
-        MaterialTheme.hapi.hint
+        MaterialTheme.berry.hint
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -646,7 +646,7 @@ private fun FieldLabelWithCount(
             text = label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.weight(1f),
         )
         Text(
@@ -711,7 +711,7 @@ internal fun MultilineBotTextField(
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.TopStart) {
                     if (value.isEmpty()) {
-                        Text(text = placeholder, style = textStyle, color = MaterialTheme.hapi.hint)
+                        Text(text = placeholder, style = textStyle, color = MaterialTheme.berry.hint)
                     }
                     inner()
                 }
@@ -755,7 +755,7 @@ private fun PickerSurface(
             Icon(
                 imageVector = BerryIcons.ChevronDown,
                 contentDescription = null,
-                tint = MaterialTheme.hapi.hint,
+                tint = MaterialTheme.berry.hint,
                 modifier = Modifier.size(16.dp),
             )
         }

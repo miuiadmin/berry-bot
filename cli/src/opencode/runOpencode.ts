@@ -31,7 +31,7 @@ export async function runOpencode(opts: {
     modelReasoningEffort?: string | null;
     resumeSessionId?: string;
     existingSessionId?: string;
-    /** Fresh machine-spawn stub (`--hapi-session-id`); adopt via bootstrapSession. */
+    /** Fresh machine-spawn stub (`--berry-session-id`); adopt via bootstrapSession. */
     reservedSessionId?: string;
     workingDirectory?: string;
 } = {}): Promise<void> {
@@ -379,7 +379,7 @@ export async function runOpencode(opts: {
                         }
                         session.sendAgentMessage({
                             type: 'message',
-                            message: '/compact is not yet supported in HAPI OpenCode sessions.',
+                            message: '/compact is not yet supported in Berry Bot OpenCode sessions.',
                             id: randomUUID()
                         });
                         sessionWrapperRef.current?.onThinkingChange(false);

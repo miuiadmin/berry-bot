@@ -14,10 +14,10 @@ describe('ACP silent liveness watchdog (R3-15)', () => {
     it('resolves silent watchdog threshold from env with 10-minute default and explicit disable support', () => {
         expect(DEFAULT_ACP_SILENT_WATCHDOG_MS).toBe(10 * 60_000);
         expect(resolveAcpSilentWatchdogMs({})).toBe(600_000);
-        expect(resolveAcpSilentWatchdogMs({ HAPI_ACP_SILENT_WATCHDOG_MS: '45000' })).toBe(45_000);
-        expect(resolveAcpSilentWatchdogMs({ HAPI_ACP_SILENT_WATCHDOG_MS: '0' })).toBe(0);
-        expect(resolveAcpSilentWatchdogMs({ HAPI_ACP_SILENT_WATCHDOG_MS: 'off' })).toBe(0);
-        expect(resolveAcpSilentWatchdogMs({ HAPI_ACP_SILENT_WATCHDOG_MS: 'invalid' })).toBe(600_000);
+        expect(resolveAcpSilentWatchdogMs({ BERRY_ACP_SILENT_WATCHDOG_MS: '45000' })).toBe(45_000);
+        expect(resolveAcpSilentWatchdogMs({ BERRY_ACP_SILENT_WATCHDOG_MS: '0' })).toBe(0);
+        expect(resolveAcpSilentWatchdogMs({ BERRY_ACP_SILENT_WATCHDOG_MS: 'off' })).toBe(0);
+        expect(resolveAcpSilentWatchdogMs({ BERRY_ACP_SILENT_WATCHDOG_MS: 'invalid' })).toBe(600_000);
     });
 
     it('never kills a healthy long-thinking prompt when liveness probe stays alive', async () => {

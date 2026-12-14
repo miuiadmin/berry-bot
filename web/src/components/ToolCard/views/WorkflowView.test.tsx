@@ -47,7 +47,7 @@ function renderWorkflow(block: ToolCallBlock) {
 }
 
 describe('WorkflowView in ToolCard', () => {
-    beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
+    beforeEach(() => localStorage.setItem('berry-lang', 'en'))
 
     it('renders the dedicated phase checklist while the workflow runs silently', () => {
         const { view } = renderWorkflow(workflowBlock())

@@ -19,12 +19,12 @@
     <string name="settings_models_chip_reason_unreachable">can\'t connect</string>
     <string name="settings_models_chip_reason_no_key">no key</string>
     <string name="settings_models_chip_reason_machine_offline">machine offline</string>
-    <string name="settings_models_chip_reason_machine_old_runner">hapi needs an update</string>
+    <string name="settings_models_chip_reason_machine_old_runner">Berry Bot needs an update</string>
     <string name="settings_models_chip_reason_unavailable">can\'t use</string>
     <string name="settings_models_chip_not_checked">not checked yet</string>
     <string name="settings_models_chip_unsupported">can\'t use</string>
     <string name="settings_models_chip_own_setup">keeps its own setup</string>
-    <string name="settings_models_chip_old_runner">hapi needs an update</string>
+    <string name="settings_models_chip_old_runner">Berry Bot needs an update</string>
     <string name="settings_models_chip_offline">offline</string>
 
     <string name="settings_models_fold_collapse">Collapse this gateway</string>

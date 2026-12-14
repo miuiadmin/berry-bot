@@ -3,7 +3,7 @@
 // `swift test` cannot run in this repo: Command Line Tools ships no
 // `swift-testing` module, so the SPM test targets do not build here
 // (`xcodebuild` is blocked on an unaccepted Xcode licence). This harness
-// compiles the *real* `SessionListStore` above the real `HapiClient` module and
+// compiles the *real* `SessionListStore` above the real `BerryClient` module and
 // drives it through `refresh()` — only the HTTP transport is scripted, so no
 // hub, no network, no disk snapshot, and the `URLCache` is genuinely absent.
 //
@@ -27,8 +27,8 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-import HapiClient
-import HapiProtocol
+import BerryClient
+import BerryProtocol
 
 // MARK: - Scripted transport
 
@@ -285,7 +285,7 @@ enum HubClockHeaderHarness {
         // ── 5. A cold start: no sample, therefore no claim — and the first answer
         // that carries a clock puts the verdict back, aged on it (`HubClock.hubNowMs`).
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("hapi-hub-clock-header-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("berry-hub-clock-header-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let liveUntil = hubNow + 900_000
         let heartbeatAt = hubNow - 60_000

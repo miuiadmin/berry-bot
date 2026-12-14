@@ -13,7 +13,7 @@ function Contents() {
     const attachments = useAuiState((s) => s.composer.attachments)
     return <ComposerPrimitive.Root>
         <div style={{ display: 'flex', gap: 16, marginBlock: 20 }}>
-            {attachments.map((attachment, index) => <div key={attachment.id} data-hapi-composer-attachment-id={attachment.id} data-name={attachment.name}>
+            {attachments.map((attachment, index) => <div key={attachment.id} data-berry-composer-attachment-id={attachment.id} data-name={attachment.name}>
                 <ComposerPrimitive.AttachmentByIndex index={index} components={{ Attachment: AttachmentItem }} />
             </div>)}
         </div>
@@ -38,7 +38,7 @@ function Fixture() {
     return <AssistantRuntimeProvider runtime={runtime}>
         <main style={{ padding: 32, fontFamily: 'system-ui' }}>
             <h1>Issue #2118: attachment removal</h1>
-            <p>Real HAPI attachment UI, adapter and composer runtime. Synthetic images; controlled HTTP responses.</p>
+            <p>Real Berry Bot attachment UI, adapter and composer runtime. Synthetic images; controlled HTTP responses.</p>
             <label>Add image <input type="file" accept="image/*" onChange={(event) => {
                 const file = event.target.files?.[0]
                 if (file) void runtime.thread.composer.addAttachment(file)

@@ -746,7 +746,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('excludes pre-HAPI Codex transcript usage from imported sessions', () => {
+    it('excludes pre-Berry Bot Codex transcript usage from imported sessions', () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'resumed-codex-usage-test',
@@ -910,8 +910,8 @@ describe('usage service', () => {
     })
 
     it('reindexes historical Antigravity messages when upgrading a pre-parser_version usage_scan_state', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-agy-upgrade-'))
-        const dbPath = join(dir, 'hapi.db')
+        const dir = mkdtempSync(join(tmpdir(), 'berry-agy-upgrade-'))
+        const dbPath = join(dir, 'berry.db')
         try {
             const initialStore = new Store(dbPath)
             const session = initialStore.sessions.getOrCreateSession(

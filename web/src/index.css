@@ -348,8 +348,8 @@ html:has(.chat-scroll-y) #root {
  * gesture from latching to it and dumping its deltas on the rows the moment
  * they render. A gesture that began on the skeleton and is still running when
  * the rows land keeps the viewport parked the same way until it is over. */
-.chat-scroll-y[data-hapi-awaiting-tail="true"],
-.chat-scroll-y[data-hapi-gesture-parked="1"] {
+.chat-scroll-y[data-berry-awaiting-tail="true"],
+.chat-scroll-y[data-berry-gesture-parked="1"] {
     overflow: hidden;
 }
 
@@ -682,17 +682,17 @@ html:has(.chat-scroll-y) #root {
 
 /* Keep the message selected from a session-content search result identifiable
  * until the in-chat search navigation is dismissed or another match is chosen. */
-.hapi-message-search-target {
+.berry-message-search-target {
     background-color: var(--app-chat-user-chip-bg);
     border-radius: 0.35rem;
 }
 
-.hapi-message-pending-target {
+.berry-message-pending-target {
     border-radius: 0.5rem;
-    animation: hapi-pending-target-highlight 1.8s ease-out both;
+    animation: berry-pending-target-highlight 1.8s ease-out both;
 }
 
-@keyframes hapi-pending-target-highlight {
+@keyframes berry-pending-target-highlight {
     0% {
         background-color: rgba(255, 149, 0, 0.18);
         box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.55);
@@ -703,7 +703,7 @@ html:has(.chat-scroll-y) #root {
     }
 }
 
-mark.hapi-message-search-target {
+mark.berry-message-search-target {
     color: var(--app-search-match-fg);
     background-color: var(--app-search-match-bg);
     border-radius: 0.2em;
@@ -1012,20 +1012,20 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
 /* Composer attachment controls stay discoverable on touch, but stay quiet
    until the attachment is targeted on mouse-driven layouts. */
 @media (hover: hover) and (pointer: fine) {
-  .hapi-composer-attachment-control {
+  .berry-composer-attachment-control {
     opacity: 0;
     pointer-events: none;
     transition: opacity 150ms ease;
   }
 
-  [data-hapi-composer-attachment-id]:hover .hapi-composer-attachment-control,
-  [data-hapi-composer-attachment-id]:focus-within .hapi-composer-attachment-control,
-  [data-hapi-composer-attachment-dragging] .hapi-composer-attachment-control {
+  [data-berry-composer-attachment-id]:hover .berry-composer-attachment-control,
+  [data-berry-composer-attachment-id]:focus-within .berry-composer-attachment-control,
+  [data-berry-composer-attachment-dragging] .berry-composer-attachment-control {
     opacity: 1;
     pointer-events: auto;
   }
 
-  .hapi-composer-attachment-control.hapi-composer-attachment-file-control {
+  .berry-composer-attachment-control.berry-composer-attachment-file-control {
     opacity: 1;
     pointer-events: auto;
     transition: none;

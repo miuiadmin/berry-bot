@@ -1,5 +1,5 @@
 import React from 'react'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import { logger } from '@/ui/logger'
 import { convertAgentMessage } from '@/agent/messageConverter'
 import type { AgentMessage, PromptContent } from '@/agent/types'
@@ -11,9 +11,9 @@ import {
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { createBerryBackend, resolveBerryDataDir } from './utils/berryBackend'
-import { seedBerryHapiMcpBridge } from './utils/berryMcpSeed'
+import { seedBerryBotMcpBridge } from './utils/berryMcpSeed'
 import { buildBerryPromptContent } from './utils/berryPromptContent'
 import type { BerrySession } from './session'
 
@@ -28,9 +28,9 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
     private currentBackendModel: string | null = null
     private displayPermissionMode: PermissionMode | undefined
     /** Isolated berry dataDir (sessions.db + sticky tool-policy.json) keyed
-     * by the HAPI row id — stable across respawns and runner restarts. */
+     * by the Berry Bot row id — stable across respawns and runner restarts. */
     private readonly dataDir: string
-    /** HAPI MCP bridge HTTP server; seeded into the berry plugin face once
+    /** Berry Bot MCP bridge HTTP server; seeded into the berry plugin face once
      * per launch (the URL is stable across backend respawns). */
     private happyServer: { stop: () => void } | null = null
 
@@ -61,7 +61,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
      * Mirror a mid-session permission-mode switch into the terminal log.
      *
      * Berry has no session/set_mode (and no other runtime mode RPC): the
-     * HAPI permission bridge is the ONLY live enforcement — it consults the
+     * Berry Bot permission bridge is the ONLY live enforcement — it consults the
      * session's current mode through the getter handed to
      * AcpPermissionHandler on every request_permission (read-only denies
      * writes via the classifier, yolo auto-approves), so a switch takes
@@ -110,7 +110,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
         // MUST land before spawnBackend(): berry reads enabled.yaml only at
         // process start. The escalate closure reads the CURRENT handler
         // (respawn swaps it; mid-respawn it is briefly null → canceled).
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(this.session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(this.session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: this.session.path, flavor: 'berry' },
             askUserTool: {
@@ -124,7 +124,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
             }
         })
         this.happyServer = happyServer
-        seedBerryHapiMcpBridge(this.dataDir, mcpServers.hapi)
+        seedBerryBotMcpBridge(this.dataDir, mcpServers.hapi)
 
         // `let`: a mid-loop respawn replaces both the backend instance and the
         // ACP session id it talks to.
@@ -158,14 +158,14 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
         // Auto-approval consults the LIVE session mode through the getter:
         // a mid-turn switch to yolo starts auto-approving request_permission
         // immediately. Berry has no agent-side mode axis to push (no
-        // session/set_mode, no sandbox preset RPC) — the HAPI permission
+        // session/set_mode, no sandbox preset RPC) — the Berry Bot permission
         // bridge is the only enforcement layer.
         this.permissionHandler = new AcpPermissionHandler(
             this.session.client,
             backend,
             () => this.session.getPermissionMode() as PermissionMode | undefined,
             // Berry persists allow_always answers STICKILY in tool-policy.json
-            // (surviving even process restarts). A HAPI "allow for session"
+            // (surviving even process restarts). A Berry Bot "allow for session"
             // pick means exactly one session, so it must map to allow_once
             // there; other flavors keep the shared default.
             { sessionScopedPermissionGrants: true }
@@ -192,7 +192,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
                 break
             }
 
-            // Display-only: read-only turns are still SENT — the HAPI
+            // Display-only: read-only turns are still SENT — the Berry Bot
             // permission bridge classifies and denies write requests; there
             // is no agent-side sandbox switch that could fail and skip the
             // turn.
@@ -312,7 +312,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
         return backend.newSession({
             cwd: this.session.path,
             // Protocol boundary (regression pin): berry's ACP face rejects
-            // non-empty mcpServers with -32602 — the hapi bridge rides the
+            // non-empty mcpServers with -32602 — the berry-bot bridge rides the
             // plugin face (enabled.yaml) instead, see runMainLoop.
             mcpServers: []
         })

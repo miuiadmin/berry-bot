@@ -21,7 +21,7 @@ export function SiteFooter() {
                 [DOCS.quickStart, t.footer.quickStart],
                 [DOCS.agents, t.footer.agents],
                 [DOCS.nativeApps, t.footer.nativeApps],
-                [DOCS.whyHapi, t.footer.whyHapi],
+                [DOCS.whyBerry, t.footer.whyBerry],
                 ["/llms.txt", t.footer.llms],
             ],
         },
@@ -40,9 +40,9 @@ export function SiteFooter() {
         <footer className="site-footer">
             <div className="wrap grid grid-cols-2 gap-10 py-14 md:grid-cols-[1.4fr_repeat(3,1fr)]">
                 <div className="col-span-2 max-w-xs md:col-span-1">
-                    <a href={home} className="brand" aria-label="HAPI">
+                    <a href={home} className="brand" aria-label="Berry Bot">
                         <Mark className="h-7 w-auto text-coral" />
-                        <span className="brand-word">HAPI</span>
+                        <span className="brand-word">Berry Bot</span>
                     </a>
                     <p className="mt-4 text-sm leading-relaxed text-muted">{t.footer.tagline}</p>
                 </div>
@@ -63,7 +63,7 @@ export function SiteFooter() {
             </div>
             <div className="wrap">
                 <p className="border-t border-line py-6 text-xs text-muted">
-                    © {__BUILD_YEAR__} HAPI · {t.footer.license}
+                    © {__BUILD_YEAR__} Berry Bot · {t.footer.license}
                 </p>
             </div>
         </footer>

@@ -1,8 +1,8 @@
 import type { ApiSessionClient } from '@/api/apiSession'
 import type { AgentBackend, PermissionRequest, PermissionResponse } from '@/agent/types'
-import type { PermissionMode } from '@hapi/protocol/types'
-import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@hapi/protocol/rpcMethods'
-import { isObject } from '@hapi/protocol'
+import type { PermissionMode } from '@berry/protocol/types'
+import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE } from '@berry/protocol/rpcMethods'
+import { isObject } from '@berry/protocol'
 import { randomUUID } from 'node:crypto'
 import { deriveToolInput, deriveToolName } from '@/agent/utils'
 import { logger } from '@/ui/logger'
@@ -39,7 +39,7 @@ export type UserAnswer = {
 }
 
 /** Upstream also accepts a nested answers shape (request_user_input); flatten
- *  it into the Record<string, string[]> form HAPI's ask-user pipeline uses. */
+ *  it into the Record<string, string[]> form Berry Bot's ask-user pipeline uses. */
 function normalizeUserAnswers(
     answers: PermissionResponseMessage['answers']
 ): Record<string, string[]> | undefined {
@@ -51,7 +51,7 @@ function normalizeUserAnswers(
     return out
 }
 
-/** Outcome of a synthetic ask-user escalation surfaced to the HAPI client. */
+/** Outcome of a synthetic ask-user escalation surfaced to the Berry Bot client. */
 export type AcpAskUserOutcome =
     | { status: 'answered'; answers: AskUserAnswer[] }
     | { status: 'denied'; reason?: string }
@@ -246,7 +246,7 @@ function referencesSensitivePath(candidates: readonly string[]): boolean {
 /**
  * Bridge-side sensitive-path valve: hermes deliberately re-asks edits to
  * .git, .ssh, .env-prefixed and id_rsa-class files even under its
- * auto-approve policies, so the HAPI
+ * auto-approve policies, so the Berry Bot
  * bridge must not steamroll that with a yolo/safe-yolo auto-answer — an
  * edit-shaped card (kind edit or a write-classified derived name)
  * referencing a sensitive path is always surfaced to the user.
@@ -281,7 +281,7 @@ function buildPendingStateOptions(request: PermissionRequest): Record<string, un
  *
  * Berry persists allow_always answers STICKILY in tool-policy.json
  * inside its dataDir — they survive the session and even process
- * restarts, so a HAPI "allow for session" pick must not become one.
+ * restarts, so a Berry Bot "allow for session" pick must not become one.
  * Flavors without sticky grant storage (or that treat allow_always as
  * session-scoped) keep the default preference.
  */
@@ -306,7 +306,7 @@ function mapDecisionToOutcome(
     return optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' }
 }
 
-/** Shared HAPI permission bridge for ACP agents with one-shot choices. */
+/** Shared Berry Bot permission bridge for ACP agents with one-shot choices. */
 export class AcpPermissionHandler extends BasePermissionHandler<PermissionResponseMessage, void> {
     /** Synthetic ask-user escalations (MCP ask_user_question bridge). Keyed by
      * the same request id registered in the agent-state pending map; resolved
@@ -325,7 +325,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
         private readonly getPermissionMode: () => PermissionMode | undefined,
         private readonly options: {
             // Agents that title requests with free text (agy: the command
-            // line) turn off the HAPI tool-name hints, which could match it.
+            // line) turn off the Berry Bot tool-name hints, which could match it.
             autoApprovalRules?: AutoApprovalRuleSet
             // A long-lived agent process outlives mode switches, so automatic
             // approvals must not leave standing grants behind.
@@ -419,7 +419,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
         // A clarify card or a zcode ask popup rides the existing
         // ask_user_question pipeline: the pending entry is registered under
         // that exact tool name with the choices as the question's options,
-        // so every HAPI client renders the interactive AskUserQuestion card
+        // so every Berry Bot client renders the interactive AskUserQuestion card
         // and answers through approvePermission({answers}) — the same path
         // the MCP ask-user escalation takes.
         this.addPendingRequest(
@@ -468,15 +468,15 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
     }
 
     /**
-     * Surface an `ask_user_question` payload to the HAPI user and await the
+     * Surface an `ask_user_question` payload to the Berry Bot user and await the
      * answer batch.
      *
      * DSH's automation-only ACP profile deliberately omits its native
-     * ask-user tool (there is no UI to answer it over raw ACP); the hapi MCP
+     * ask-user tool (there is no UI to answer it over raw ACP); the berry-bot MCP
      * bridge provides the tool instead and routes the question through this
      * escalation. The pending request is registered in the agent state under
      * the exact tool name `ask_user_question` with the questions as
-     * arguments, which every HAPI client (web/iOS/Android) already renders
+     * arguments, which every Berry Bot client (web/iOS/Android) already renders
      * as the interactive AskUserQuestion card and answers through
      * approvePermission({answers}) — the same path Claude Code's native
      * AskUserQuestion takes. No backend request exists for these ids: the

@@ -1,4 +1,4 @@
-import type { TelemetryLevel } from '@hapi/protocol/telemetry'
+import type { TelemetryLevel } from '@berry/protocol/telemetry'
 import { TELEMETRY_SELF_HEADER } from './protocol'
 import { resolveLiveBaseUrl } from './device'
 import {

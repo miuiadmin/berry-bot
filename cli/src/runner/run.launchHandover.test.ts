@@ -4,9 +4,9 @@ import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HAPI_HUB_ENTRY_ENV, HAPI_MODEL_LAUNCH_ENV, HAPI_MODEL_LAUNCH_VIA_STDIN_ENV } from '@/agentModelConfig/sessionLaunch'
+import { BERRY_HUB_ENTRY_ENV, BERRY_MODEL_LAUNCH_ENV, BERRY_MODEL_LAUNCH_VIA_STDIN_ENV } from '@/agentModelConfig/sessionLaunch'
 import { handLaunchPlanToWrapper, hubEntriesForSession, launchPlanStdio } from '@/agentModelConfig/launchHandover'
-import { HAPI_HUB_ENTRIES_ENV } from '@/agentModelConfig/launchResolution'
+import { BERRY_HUB_ENTRIES_ENV } from '@/agentModelConfig/launchResolution'
 import type { startRunnerControlServer } from './controlServer'
 
 // How the runner starts a session's wrapper, exercised through the real runner closure.
@@ -172,7 +172,7 @@ describe('the runner hands a session its launch plan on standard input', () => {
     let captured: Error
 
     beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-launch-handover-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-launch-handover-'))
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -184,10 +184,10 @@ describe('the runner hands a session its launch plan on standard input', () => {
             mocks.exitCodes.push(code ?? 0)
             throw captured
         }) as never)
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
-        vi.stubEnv('HAPI_RUNNER_HEARTBEAT_INTERVAL', '3600000')
-        vi.stubEnv('HAPI_DISABLE_VERSION_HANDOFF', '1')
-        vi.stubEnv('HAPI_API_FALLBACK_URLS', '')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HEARTBEAT_INTERVAL', '3600000')
+        vi.stubEnv('BERRY_DISABLE_VERSION_HANDOFF', '1')
+        vi.stubEnv('BERRY_API_FALLBACK_URLS', '')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         runnerPromise = startRunner()
         await vi.waitFor(() => expect(handlers.spawnSession).toBeTypeOf('function'))
@@ -264,9 +264,9 @@ describe('the runner hands a session its launch plan on standard input', () => {
         expect(child.stdin.ended).toBe(true)
         // The environment the child is started with: the hub's entry (no secret), the mark that says the
         // plan is on standard input, and no plan.
-        expect(HAPI_MODEL_LAUNCH_ENV in options.env).toBe(false)
-        expect(options.env[HAPI_HUB_ENTRY_ENV]).toBe(HUB_ENTRY)
-        expect(options.env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]).toBe('1')
+        expect(BERRY_MODEL_LAUNCH_ENV in options.env).toBe(false)
+        expect(options.env[BERRY_HUB_ENTRY_ENV]).toBe(HUB_ENTRY)
+        expect(options.env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]).toBe('1')
         const environment = JSON.stringify(options.env)
         expect(environment).not.toContain(TOKEN)
         expect(environment).not.toContain('"relay"')
@@ -283,14 +283,14 @@ describe('the runner hands a session its launch plan on standard input', () => {
 
         const options = mocks.spawnHappyCLI.mock.calls.at(-1)![1] as SpawnOptions
         expect(options.stdio).toEqual(['ignore', 'pipe', 'pipe'])
-        expect(HAPI_MODEL_LAUNCH_ENV in options.env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in options.env).toBe(false)
         // Nothing on standard input means no mark saying there is.
-        expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in options.env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in options.env).toBe(false)
         expect(child.stdin.ended).toBe(false)
         // The hub's entry is named all the same: a session started without a plan may be switched to a gateway of
         // another machine later, and the plan the hub then sends is built on this. With the primary entry alone there is no table.
-        expect(options.env[HAPI_HUB_ENTRY_ENV]).toBe(configuration.apiUrl)
-        expect(HAPI_HUB_ENTRIES_ENV in options.env).toBe(false)
+        expect(options.env[BERRY_HUB_ENTRY_ENV]).toBe(configuration.apiUrl)
+        expect(BERRY_HUB_ENTRIES_ENV in options.env).toBe(false)
 
         // No entry given — a session the runner's control server starts: the runner's own is named all the
         // same, the one its entry manager is on (OPT-10), so that it starts on the entry that works; and with
@@ -300,9 +300,9 @@ describe('the runner hands a session its launch plan on standard input', () => {
         const bareSpawn = handlers.spawnSession({ directory: home, agent: 'claude', existingSessionId: 'sess-bare' })
         await confirmSpawn(bareSpawn, 'sess-bare', 7102)
         const bareOptions = mocks.spawnHappyCLI.mock.calls.at(-1)![1] as SpawnOptions
-        expect(bareOptions.env[HAPI_HUB_ENTRY_ENV]).toBe(configuration.apiUrl)
-        expect(HAPI_HUB_ENTRIES_ENV in bareOptions.env).toBe(false)
-        expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in bareOptions.env).toBe(false)
+        expect(bareOptions.env[BERRY_HUB_ENTRY_ENV]).toBe(configuration.apiUrl)
+        expect(BERRY_HUB_ENTRIES_ENV in bareOptions.env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in bareOptions.env).toBe(false)
         expect(bareOptions.stdio).toEqual(['ignore', 'pipe', 'pipe'])
     })
 
@@ -325,7 +325,7 @@ describe('the runner hands a session its launch plan on standard input', () => {
         expect(warning).toMatch(/EPIPE/)
         expect(warning).not.toContain(TOKEN)
         // The plan is in no environment either way.
-        expect(HAPI_MODEL_LAUNCH_ENV in (mocks.spawnHappyCLI.mock.calls.at(-1)![1] as SpawnOptions).env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in (mocks.spawnHappyCLI.mock.calls.at(-1)![1] as SpawnOptions).env).toBe(false)
     })
 
     describe('and the hub has fallback entries', () => {
@@ -333,36 +333,36 @@ describe('the runner hands a session its launch plan on standard input', () => {
         const FALLBACKS = 'https://a.example.com, https://b.example.com/'
 
         afterEach(() => {
-            vi.stubEnv('HAPI_API_FALLBACK_URLS', '')
+            vi.stubEnv('BERRY_API_FALLBACK_URLS', '')
         })
 
-        it('the whole table goes along in HAPI_HUB_ENTRIES: the entry the session is on first, then the rest of the runner\'s ring', async () => {
-            vi.stubEnv('HAPI_API_FALLBACK_URLS', FALLBACKS)
+        it('the whole table goes along in BERRY_HUB_ENTRIES: the entry the session is on first, then the rest of the runner\'s ring', async () => {
+            vi.stubEnv('BERRY_API_FALLBACK_URLS', FALLBACKS)
             const onPrimary = await spawnWithPlan({ sessionId: 'sess-on-primary', hubEntry: primary, pid: 7110 })
-            expect(JSON.parse(onPrimary.options.env[HAPI_HUB_ENTRIES_ENV]!)).toEqual([primary, 'https://a.example.com', 'https://b.example.com'])
+            expect(JSON.parse(onPrimary.options.env[BERRY_HUB_ENTRIES_ENV]!)).toEqual([primary, 'https://a.example.com', 'https://b.example.com'])
             // It holds addresses only: no plan, no token.
-            expect(onPrimary.options.env[HAPI_HUB_ENTRIES_ENV]).not.toContain(TOKEN)
-            expect(onPrimary.options.env[HAPI_HUB_ENTRIES_ENV]).not.toContain('"relay"')
+            expect(onPrimary.options.env[BERRY_HUB_ENTRIES_ENV]).not.toContain(TOKEN)
+            expect(onPrimary.options.env[BERRY_HUB_ENTRIES_ENV]).not.toContain('"relay"')
 
             // The runner rotated to a fallback: a session started then is built on that entry, which goes first.
             const onFallback = await spawnWithPlan({ sessionId: 'sess-on-fallback', hubEntry: 'https://a.example.com', pid: 7111 })
-            expect(JSON.parse(onFallback.options.env[HAPI_HUB_ENTRIES_ENV]!)).toEqual(['https://a.example.com', primary, 'https://b.example.com'])
+            expect(JSON.parse(onFallback.options.env[BERRY_HUB_ENTRIES_ENV]!)).toEqual(['https://a.example.com', primary, 'https://b.example.com'])
         })
 
         it('a session started without a plan gets the table and the entry too: it may be switched to a gateway of another machine later', async () => {
-            vi.stubEnv('HAPI_API_FALLBACK_URLS', FALLBACKS)
+            vi.stubEnv('BERRY_API_FALLBACK_URLS', FALLBACKS)
             // The runner is on a fallback, and this session gets no plan now.
             const plain = await spawnWithPlan({ sessionId: 'sess-no-plan-on-fallback', hubEntry: 'https://a.example.com', pid: 7113, launch: undefined })
-            expect(JSON.parse(plain.options.env[HAPI_HUB_ENTRIES_ENV]!)).toEqual(['https://a.example.com', primary, 'https://b.example.com'])
-            expect(plain.options.env[HAPI_HUB_ENTRY_ENV]).toBe('https://a.example.com')
+            expect(JSON.parse(plain.options.env[BERRY_HUB_ENTRIES_ENV]!)).toEqual(['https://a.example.com', primary, 'https://b.example.com'])
+            expect(plain.options.env[BERRY_HUB_ENTRY_ENV]).toBe('https://a.example.com')
             // No plan: nothing on standard input, no mark.
             expect((plain.options.stdio as string[])[0]).toBe('ignore')
-            expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in plain.options.env).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in plain.options.env).toBe(false)
         })
 
         it('with the primary entry alone the variable is not set: nothing changes for such a session', async () => {
             const { options } = await spawnWithPlan({ sessionId: 'sess-one-entry', hubEntry: primary, pid: 7112 })
-            expect(HAPI_HUB_ENTRIES_ENV in options.env).toBe(false)
+            expect(BERRY_HUB_ENTRIES_ENV in options.env).toBe(false)
         })
 
         it('the table is put together from the entry the session is on and the runner\'s ring', () => {
@@ -442,7 +442,7 @@ describeWhereTheOsShowsIt('a real wrapper process started the way the runner sta
     const children: ChildProcess[] = []
     const dirs: string[] = []
     /** Reads its standard input to its end into a file, then stays alive: what a wrapper does with the plan first. */
-    const READER = "const fs=require('node:fs');const chunks=[];process.stdin.on('data',c=>chunks.push(c));process.stdin.on('end',()=>fs.writeFileSync(process.env.HAPI_LAUNCH_PROBE_OUT,Buffer.concat(chunks)));setInterval(()=>{},1000)"
+    const READER = "const fs=require('node:fs');const chunks=[];process.stdin.on('data',c=>chunks.push(c));process.stdin.on('end',()=>fs.writeFileSync(process.env.BERRY_LAUNCH_PROBE_OUT,Buffer.concat(chunks)));setInterval(()=>{},1000)"
     const STAYS_ALIVE = "setInterval(()=>{},1000)"
 
     async function stop(child: ChildProcess): Promise<void> {
@@ -458,20 +458,20 @@ describeWhereTheOsShowsIt('a real wrapper process started the way the runner sta
     })
 
     it('gets the plan on its standard input, and what the OS kept of its environment holds no plan and no token', async (ctx) => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-launch-real-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-launch-real-'))
         dirs.push(dir)
-        const env = { PATH: '/usr/bin:/bin', HAPI_LAUNCH_PROBE: '1', HAPI_LAUNCH_PROBE_OUT: join(dir, 'plan.txt') }
+        const env = { PATH: '/usr/bin:/bin', BERRY_LAUNCH_PROBE: '1', BERRY_LAUNCH_PROBE_OUT: join(dir, 'plan.txt') }
 
         // Control, the old way: a process started with the plan in its environment does show it.
-        const old = spawn(process.execPath, ['-e', STAYS_ALIVE], { stdio: 'ignore', env: { ...env, [HAPI_MODEL_LAUNCH_ENV]: JSON.stringify(PLAN) } })
+        const old = spawn(process.execPath, ['-e', STAYS_ALIVE], { stdio: 'ignore', env: { ...env, [BERRY_MODEL_LAUNCH_ENV]: JSON.stringify(PLAN) } })
         children.push(old)
-        const keptOld = await processEnvironmentOf(old.pid!, 'HAPI_LAUNCH_PROBE=')
+        const keptOld = await processEnvironmentOf(old.pid!, 'BERRY_LAUNCH_PROBE=')
         if (keptOld === null) {
             await stop(old)
             ctx.skip()
             return
         }
-        expect(keptOld).toContain(`${HAPI_MODEL_LAUNCH_ENV}=`)
+        expect(keptOld).toContain(`${BERRY_MODEL_LAUNCH_ENV}=`)
         expect(keptOld).toContain('"relay"')
         await stop(old)
 
@@ -484,9 +484,9 @@ describeWhereTheOsShowsIt('a real wrapper process started the way the runner sta
         }, { timeout: 10_000, interval: 20 })
 
         // The process is alive and past its reading: this is its initial environment, not a transient one.
-        const kept = await processEnvironmentOf(child.pid!, 'HAPI_LAUNCH_PROBE=')
+        const kept = await processEnvironmentOf(child.pid!, 'BERRY_LAUNCH_PROBE=')
         expect(kept).not.toBeNull()
-        expect(kept).not!.toContain(`${HAPI_MODEL_LAUNCH_ENV}=`)
+        expect(kept).not!.toContain(`${BERRY_MODEL_LAUNCH_ENV}=`)
         expect(kept).not.toContain('"relay"')
         expect(kept).not.toContain(TOKEN)
     })

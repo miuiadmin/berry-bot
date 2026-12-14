@@ -1,3 +1,4 @@
+import { readHubEnv } from '../config/environment'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
@@ -35,7 +36,7 @@ import {
     type ModelCallReasonCode,
     type ModelCallRefusedWithoutToken,
     type ModelCatalog,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { dshProtocolOf, keyHoldersOf } from '../config/modelCatalog'
 import { parseAccessToken } from '../utils/accessToken'
 import { constantTimeEquals } from '../utils/crypto'
@@ -261,7 +262,7 @@ function safeZstdDecompress(bytes: Uint8Array, maxBytes: number): Uint8Array | n
 }
 
 function parsePositiveMsEnv(name: string): number | undefined {
-    const raw = process.env[name]
+    const raw = readHubEnv(name)
     if (!raw) return undefined
     const parsed = Number(raw)
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined
@@ -278,7 +279,7 @@ export interface ModelRelayDeps {
     isMachineOnline?: (machineId: string) => boolean
     /**
      * Where an alert is sent (the hub's notification channel): when many calls fail at once, or a
-     * machine is online without its relay socket. Nothing is sent without it; `HAPI_MODEL_RELAY_ALERTS`
+     * machine is online without its relay socket. Nothing is sent without it; `BERRY_MODEL_RELAY_ALERTS`
      * = off turns it off even then.
      */
     notify?: (message: string) => void | Promise<void>
@@ -410,10 +411,10 @@ export class ModelRelayService {
         this.pingMs = deps.pingMs ?? MODEL_RELAY_PING_MS
         this.pongTimeoutMs = deps.pongTimeoutMs ?? MODEL_RELAY_PONG_TIMEOUT_MS
         this.enforceAppPong = deps.pongTimeoutMs !== undefined
-        this.ackTimeoutMs = deps.ackTimeoutMs ?? parsePositiveMsEnv('HAPI_MODEL_RELAY_ACK_TIMEOUT_MS') ?? MODEL_RELAY_ACK_TIMEOUT_MS
+        this.ackTimeoutMs = deps.ackTimeoutMs ?? parsePositiveMsEnv('BERRY_MODEL_RELAY_ACK_TIMEOUT_MS') ?? MODEL_RELAY_ACK_TIMEOUT_MS
         this.enforceAckTimeout = deps.ackRequired ?? deps.ackTimeoutMs !== undefined
         this.ttfbTimeoutMs = deps.ttfbTimeoutMs ?? MODEL_RELAY_TTFB_TIMEOUT_MS
-        this.dataIdleTimeoutMs = deps.dataIdleTimeoutMs ?? parsePositiveMsEnv('HAPI_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS') ?? MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
+        this.dataIdleTimeoutMs = deps.dataIdleTimeoutMs ?? parsePositiveMsEnv('BERRY_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS') ?? MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
         this.streamHighWaterMarkBytes = deps.streamHighWaterMarkBytes ?? DEFAULT_STREAM_HIGH_WATER_MARK_BYTES
         this.maxWsBufferedBytes = deps.maxWsBufferedBytes ?? DEFAULT_MAX_WS_BUFFERED_BYTES
         this.explicitBodyBatchChunks = deps.bodyBatchChunks !== undefined
@@ -479,7 +480,7 @@ export class ModelRelayService {
     /**
      * Whether anyone but the log should hear of the relay: many calls failing at once, or a machine
      * online with no relay socket. Sent through the channel the hub was given, each thing once in
-     * half an hour, and not at all with `HAPI_MODEL_RELAY_ALERTS` off.
+     * half an hour, and not at all with `BERRY_MODEL_RELAY_ALERTS` off.
      */
     checkAlerts(): void {
         const now = this.now()
@@ -507,7 +508,7 @@ export class ModelRelayService {
             this.saidAt.set(key, now)
             this.log(`alert: ${message}`)
         }
-        const flag = process.env.HAPI_MODEL_RELAY_ALERTS
+        const flag = readHubEnv('BERRY_MODEL_RELAY_ALERTS')
         if (!this.notify || (flag !== undefined && ALERTS_OFF.includes(flag.trim().toLowerCase()))) return
         // Sent on its own count: off for a while and then on again, an alert still out there is sent.
         const sent = this.sentAt.get(key)

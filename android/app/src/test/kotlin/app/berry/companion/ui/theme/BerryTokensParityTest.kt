@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The Android theme against the web client's own tokens.
- * `shared/tokens/hapi-tokens.json` is generated from the web's theme sources
+ * `shared/tokens/berry-tokens.json` is generated from the web's theme sources
  * (`bun run gen:tokens`): the built-in themes from `web/src/index.css`, the
  * color themes from the web's `applyColorTheme()`. This suite goes red when a
  * color the app paints with is not the web's -- a hand edit to the generated
@@ -28,8 +28,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class BerryTokensParityTest {
 
     private val document: JsonObject by lazy {
-        val path = System.getProperty("hapi.tokens.file")
-            ?: error("hapi.tokens.file is not set (see the unitTests block in app/build.gradle.kts)")
+        val path = System.getProperty("berry.tokens.file")
+            ?: error("berry.tokens.file is not set (see the unitTests block in app/build.gradle.kts)")
         Json.parseToJsonElement(File(path).readText()).jsonObject
     }
 

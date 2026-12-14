@@ -10,7 +10,7 @@ import {
     type NotifySummary,
     type WorkGraphEvent,
     type WorkGraphEventCreate
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Store, StoredMessage } from '../store'
 import { WorkGraphValidationError } from '../store'
 import type { InsertWorkGraphEventResult } from '../store/workGraph'

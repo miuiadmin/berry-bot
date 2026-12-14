@@ -67,6 +67,251 @@ describe('ApiClient gap-recovery reconcile', () => {
         resetReconcilePageForTests()
     })
 
+    describe('negotiated timeline tail', () => {
+        const a = row('a', 'a', 'aaaaaaaaaaaa')
+        const b = row('b', 'b', 'bbbbbbbbbbbb')
+        const manifest = [{ id: 'a', hash: 'aaaaaaaaaaaa' }]
+        const known = new Map([['a', 'aaaaaaaaaaaa']])
+        const bootstrap = { clientCapabilities: { timelineRead: 1 } }
+        const replace = {
+            contract: 1, sessionId: 's', projection: 'messages.v1', result: 'replace', next: 'one',
+            ...body([a], { rowHashes: manifest })
+        }
+        const unchanged = { ...replace, result: 'unchanged', base: 'one', next: 'two', messages: [] }
+        const query = '/api/sessions/s/timeline/query'
+        const whole = '/api/sessions/s/messages?limit=200&withRowHashes=1'
+        const request = (index: number) => JSON.parse(fetchMock.mock.calls[index][1].body)
+        const reconcile = (api: ApiClient, rows = known, seenEpoch = 3, id = 's') => {
+            markReconcilePage(id, { epoch: 3, rows, seenEpoch })
+            return api.getMessages(id, { limit: 200 })
+        }
+        async function enabled(api = new ApiClient('token')) {
+            fetchMock.mockResolvedValueOnce(json(bootstrap))
+            await api.getBootstrap()
+            return api
+        }
+        async function seeded(api = new ApiClient('token')) {
+            await enabled(api)
+            fetchMock.mockResolvedValueOnce(json(replace))
+            expect(await reconcile(api, new Map())).toEqual(body([a]))
+            return api
+        }
+
+        it('negotiates without changing bootstrap, skips manifest, and translates all four results', async () => {
+            const api = await seeded()
+            api.prefetchReconcileManifest('s', 3)
+            expect(urls()).toEqual(['/api/bootstrap?jobStates=true', query])
+            expect(fetchMock.mock.calls[1][1].method).toBe('POST')
+            expect(request(1)).toEqual({ contract: 1, intent: { kind: 'tail', limit: 200 }, projection: 'messages.v1' })
+            const patch = { ...unchanged, result: 'patch', base: 'two', next: 'three', ...body([b], {
+                rowHashes: [...manifest, { id: 'b', hash: 'bbbbbbbbbbbb' }]
+            }) }
+            fetchMock.mockResolvedValueOnce(json({ ...unchanged, stamp: 'a'.repeat(32) }))
+                .mockResolvedValueOnce(json(patch))
+                .mockResolvedValueOnce(json({ ...replace, result: 'reset', base: 'three', next: 'four',
+                    page: { ...replace.page, epoch: 4, reset: true } }))
+                .mockResolvedValueOnce(json({ ...unchanged, base: 'four', page: { ...replace.page, epoch: 4 } }))
+            expect(await reconcile(api)).toEqual(body([], { rowHashes: manifest }))
+            expect(await reconcile(api)).toEqual({ page: patch.page, messages: [b] })
+            expect(await reconcile(api)).toEqual(body([a], { epoch: 4, reset: true }))
+            await reconcile(api)
+            expect([2, 3, 4, 5].map(i => request(i).base)).toEqual(['one', 'two', 'three', 'four'])
+        })
+
+        it.each([
+            ['stamp', { ...unchanged, stamp: 'A'.repeat(32) }],
+            ['contract', { ...unchanged, contract: 2 }],
+            ['session', { ...unchanged, sessionId: 'other' }],
+            ['projection', { ...unchanged, projection: 'messages.preview.v1' }],
+            ['limit', { ...unchanged, page: { ...replace.page, limit: 20 } }],
+            ['base', { ...unchanged, base: 'other' }],
+            ['next', { ...unchanged, next: '' }],
+            ['uncovered', { ...unchanged, page: page({ rowHashes: [{ id: 'b', hash: 'bbbbbbbbbbbb' }] }) }],
+            ['bad patch', { ...unchanged, result: 'patch', messages: [{ ...a, rowHash: 'bad' }] }],
+            ['partial replace', { ...unchanged, result: 'replace' }],
+            ['partial reset', { ...unchanged, result: 'reset', page: { ...replace.page, reset: true } }]
+        ])('takes exactly one fresh GET for invalid %s and forgets the base', async (_, invalid) => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(json(body([]))).mockResolvedValueOnce(json(invalid))
+                .mockResolvedValueOnce(json(body([b]))).mockResolvedValueOnce(json(replace))
+            api.prefetchMessages('s', { limit: 200 })
+            expect(await reconcile(api)).toEqual(body([b]))
+            await reconcile(api)
+            expect(urls().slice(2)).toEqual([whole, query, whole, query])
+            expect(request(5)).not.toHaveProperty('base')
+        })
+
+        const pair = [...manifest, { id: 'b', hash: 'bbbbbbbbbbbb' }]
+        const newer = [{ id: 'a', hash: 'ffffffffffff' }, pair[1]!]
+        it.each([
+            ['unchanged', 3, [...pair].reverse()],
+            ['unchanged', 3, manifest],
+            ['unchanged', 3, newer],
+            ['unchanged', 4, pair],
+            ['patch', 4, pair],
+            ['patch', 3, newer],
+            ['patch', 3, [...pair, { id: 'c', hash: 'cccccccccccc' }]]
+        ] as const)('rejects %s inconsistent with prior even if locally covered: epoch %i %j', async (result, epoch, rows) => {
+            const api = await enabled()
+            fetchMock.mockResolvedValueOnce(json({ ...replace, ...body([a, b], { rowHashes: pair }) }))
+                .mockResolvedValueOnce(json({ ...unchanged, result, page: page({ epoch, rowHashes: [...rows] }) }))
+                .mockResolvedValueOnce(json(body([b])))
+            await reconcile(api)
+            const local = new Map(rows.map(({ id, hash }) => [id, hash]))
+            expect(await reconcile(api, local)).toEqual(body([b]))
+            expect(urls().slice(1)).toEqual([query, query, whole])
+        })
+
+        it('advances the ordered baseline after a validated patch independently of the returned page', async () => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(json({ ...unchanged, result: 'patch', ...body([b], { rowHashes: pair }) }))
+                .mockResolvedValueOnce(json({ ...unchanged, base: 'two', next: 'three', page: page({ rowHashes: pair }) }))
+            const patched = await reconcile(api)
+            patched.page.rowHashes?.reverse()
+            const local = new Map(pair.map(({ id, hash }) => [id, hash]))
+            expect(await reconcile(api, local)).toEqual(body([], { rowHashes: pair }))
+            expect(urls().slice(1)).toEqual([query, query, query])
+        })
+
+        it('checks the current window rather than assuming cached rows, and rejects old epochs', async () => {
+            const api = await seeded()
+            for (const [rows, epoch] of [[new Map<string, string>(), 3], [known, 4]] as const) {
+                fetchMock.mockResolvedValueOnce(json(epoch === 3 ? unchanged : replace))
+                    .mockResolvedValueOnce(json(body([b], { epoch })))
+                expect(await reconcile(api, rows, epoch)).toEqual(body([b], { epoch }))
+            }
+            expect(urls().slice(2)).toEqual([query, whole, query, whole])
+        })
+
+        it('does not share tokens across sessions or after expiry', async () => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(json({ ...replace, sessionId: 'x/y' })).mockResolvedValueOnce(json(replace))
+            await reconcile(api, known, 3, 'x/y')
+            expect(urls()[2]).toBe('/api/sessions/x%2Fy/timeline/query')
+            expect(request(2)).not.toHaveProperty('base')
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000)
+            try {
+                await reconcile(api)
+                expect(request(3)).not.toHaveProperty('base')
+            } finally { clock.mockRestore() }
+        })
+
+        it('binds negotiation to client, credential and transport; revokes on omitted capability', async () => {
+            let token = 'token'
+            let origin = 'https://one.test'
+            const api = await seeded(new ApiClient(token, { getToken: () => token, getTransportOrigin: () => origin }))
+            const legacy = async (client: ApiClient) => {
+                fetchMock.mockResolvedValueOnce(json(body([])))
+                await reconcile(client)
+                expect(urls().at(-1)).toContain(whole)
+            }
+            await legacy(new ApiClient(token))
+            token = 'other'
+            await legacy(api)
+            await enabled(api)
+            origin = 'https://two.test'
+            await legacy(api)
+            await enabled(api)
+            fetchMock.mockResolvedValueOnce(json({}))
+            await api.getBootstrap()
+            await legacy(api)
+            await legacy(await enabled(new ApiClient('')))
+        })
+
+        it('prevents an older query from overwriting a newer base', async () => {
+            const api = await seeded()
+            let finish!: (response: Response) => void
+            fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+                .mockResolvedValueOnce(json(unchanged))
+                .mockResolvedValueOnce(json({ ...unchanged, base: 'two', next: 'three' }))
+            const old = reconcile(api)
+            await reconcile(api)
+            finish(json({ ...unchanged, next: 'stale' }))
+            await expect(old).rejects.toThrow('superseded')
+            await reconcile(api)
+            expect(request(4).base).toBe('two')
+        })
+
+        it('ignores a late bootstrap that predates a newer missing capability', async () => {
+            const api = new ApiClient('token')
+            let finish!: (response: Response) => void
+            fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+                .mockResolvedValueOnce(json({})).mockResolvedValueOnce(json(body([])))
+            const old = api.getBootstrap()
+            await api.getBootstrap()
+            finish(json(bootstrap))
+            await old
+            await reconcile(api)
+            expect(urls().slice(2)).toEqual([whole])
+        })
+
+        it('does not replay a timeline base on a 401 credential rotation', async () => {
+            const api = await seeded(new ApiClient('token', { onUnauthorized: async () => 'rotated' }))
+            fetchMock.mockResolvedValueOnce(new Response('{}', { status: 401 }))
+            await expect(reconcile(api)).rejects.toThrow('scope changed')
+            expect(urls().slice(2)).toEqual([query])
+            fetchMock.mockResolvedValueOnce(json(body([])))
+            await reconcile(api)
+            expect(urls().at(-1)).toBe(whole)
+        })
+
+        it('expires a pending read-only POST after OS sleep without issuing a second request', async () => {
+            const api = await seeded()
+            const visibility = vi.spyOn(document, 'visibilityState', 'get')
+            const time = vi.spyOn(Date, 'now')
+            try {
+                const start = Date.now()
+                fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+                    init.signal.addEventListener('abort', () => reject(init.signal.reason))
+                }))
+                const pending = reconcile(api)
+                visibility.mockReturnValue('hidden')
+                document.dispatchEvent(new Event('visibilitychange'))
+                time.mockReturnValue(start + 600_000)
+                visibility.mockReturnValue('visible')
+                document.dispatchEvent(new Event('visibilitychange'))
+                await expect(pending).rejects.toMatchObject({ timedOut: true })
+                expect(urls().slice(2)).toEqual([query])
+            } finally {
+                time.mockRestore()
+                visibility.mockRestore()
+            }
+        })
+
+        it('does not retry a failed fallback after a non-JSON reply', async () => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(new Response('not JSON')).mockRejectedValueOnce(new Error('failed GET'))
+            await expect(reconcile(api)).rejects.toThrow('failed GET')
+            expect(urls().slice(2)).toEqual([query, whole])
+        })
+
+        it('does not treat a human error message as capability withdrawal', async () => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'timeline_unavailable' }), { status: 409 }))
+                .mockResolvedValueOnce(json(unchanged))
+            await expect(reconcile(api)).rejects.toMatchObject({ status: 409 })
+            await reconcile(api)
+            expect(urls().slice(2)).toEqual([query, query])
+        })
+
+        it('only disables the feature for explicit timeline_unavailable', async () => {
+            const api = await seeded()
+            fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'timeline_unavailable' }), { status: 409 }))
+                .mockResolvedValueOnce(json(body([b]))).mockResolvedValueOnce(json(body([])))
+            expect(await reconcile(api)).toEqual(body([b]))
+            await reconcile(api)
+            expect(urls().slice(2)).toEqual([query, whole, whole])
+        })
+
+        it.each([401, 403, 404, 409, 500, 0])('does not downgrade HTTP/transport failure %i', async status => {
+            const api = await seeded()
+            if (status) fetchMock.mockResolvedValueOnce(new Response('{}', { status }))
+            else fetchMock.mockRejectedValueOnce(new TypeError('network'))
+            await expect(reconcile(api)).rejects.toThrow()
+            expect(urls().slice(2)).toEqual([query])
+        })
+    })
+
     it('a full latest page is a plain request unless the window store marked it', async () => {
         fetchMock.mockResolvedValueOnce(json(body([row('a', 'a', 'aaaaaaaaaaaa')])))
         const api = new ApiClient('test-token')
@@ -135,6 +380,29 @@ describe('ApiClient gap-recovery reconcile', () => {
         expect(urls()).toHaveLength(2)
     })
 
+    it.each([
+        ['missing', [row('a', 'a', 'aaaaaaaaaaaa')]],
+        ['extra', [row('a', 'a', 'aaaaaaaaaaaa'), row('b', 'b', 'bbbbbbbbbbbb'), row('c', 'c', 'cccccccccccc')]],
+        ['unexpected id', [row('a', 'a', 'aaaaaaaaaaaa'), row('c', 'c', 'cccccccccccc')]],
+        ['duplicate', [row('a', 'a', 'aaaaaaaaaaaa'), row('a', 'a', 'aaaaaaaaaaaa')]],
+        ['missing hash', [row('a', 'a', 'aaaaaaaaaaaa'), row('b', 'b')]],
+        ['wrong hash', [row('a', 'a', 'aaaaaaaaaaaa'), row('b', 'b', 'cccccccccccc')]]
+    ] as const)('bypasses prefetch for a single fresh page on same-epoch %s rows', async (_, rows) => {
+        const api = new ApiClient('test-token')
+        const whole = body([row('fresh', 'fresh')])
+        const list = [{ id: 'a', hash: 'aaaaaaaaaaaa' }, { id: 'b', hash: 'bbbbbbbbbbbb' }, { id: 'c', hash: 'cccccccccccc' }]
+        fetchMock.mockResolvedValueOnce(json(body([])))
+            .mockResolvedValueOnce(json(body([], { rowHashes: list })))
+            .mockResolvedValueOnce(json(body([...rows])))
+            .mockResolvedValueOnce(json(whole))
+        api.prefetchMessages('session-1', { limit: 200 })
+        markReconcilePage('session-1', { epoch: 3, rows: window([['c', 'cccccccccccc']]) })
+        expect(await api.getMessages('session-1', { limit: 200 })).toEqual(whole)
+        expect(urls()).toHaveLength(4)
+        expect(urls()[2]).toContain('ids=a,b')
+        expect(urls()[3]).toBe('/api/sessions/session-1/messages?limit=200&withRowHashes=1')
+    })
+
     it('returns the page itself when the epoch moves on between the manifest and the rows', async () => {
         const whole = [row('a', 'a', 'aaaaaaaaaaaa')]
         fetchMock
@@ -189,7 +457,7 @@ describe('ApiClient gap-recovery reconcile', () => {
         const listed = Array.from({ length: RECONCILE_MAX_IDS }, (_, i) => `row-${i}`)
         fetchMock
             .mockResolvedValueOnce(json(body([], { rowHashes: listed.map((id, i) => ({ id, hash: `${i}` })) })))
-            .mockImplementation(() => Promise.resolve(json(body([]))))
+            .mockResolvedValueOnce(json(body(listed.map((id, i) => row(id, id, `${i}`)))))
         markReconcilePage('session-1', { epoch: 3, rows: window([]) })
         await api.getMessages('session-1', { limit: 200 })
         const ids = queryOf(urls()[1]).getAll('ids')

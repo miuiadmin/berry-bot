@@ -66,8 +66,8 @@ function findAttachmentDropTarget(clientX: number, clientY: number): AttachmentD
     if (typeof document.elementsFromPoint !== 'function') return null
 
     for (const element of document.elementsFromPoint(clientX, clientY)) {
-        const target = element.closest<HTMLElement>('[data-hapi-composer-attachment-id]')
-        const id = target?.dataset.hapiComposerAttachmentId
+        const target = element.closest<HTMLElement>('[data-berry-composer-attachment-id]')
+        const id = target?.dataset.berryComposerAttachmentId
         if (id && target) {
             const rect = target.getBoundingClientRect()
             const position = clientX >= rect.left + rect.width / 2 ? 'after' : 'before'
@@ -137,8 +137,8 @@ function SortableComposerAttachment(props: SortableComposerAttachmentProps) {
 
     return (
         <div
-            data-hapi-composer-attachment-id={attachment.id}
-            data-hapi-composer-attachment-dragging={isDragging || undefined}
+            data-berry-composer-attachment-id={attachment.id}
+            data-berry-composer-attachment-dragging={isDragging || undefined}
             className={isDragging ? 'opacity-60' : undefined}
         >
             <AttachmentDragHandleContext.Provider value={attachmentItemContext}>

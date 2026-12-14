@@ -1,10 +1,10 @@
 ---
-description: "Install the HAPI CLI (Homebrew, npm, npx, binary or source), start the hub, choose a remote access option, and connect the web or native apps."
+description: "Install the Berry Bot CLI (npm, npx, binary or source), start the hub, choose a remote access option, and connect the web or native apps."
 ---
 
 # Installation
 
-Install the HAPI CLI and set up the hub. To install the paid phone apps and
+Install the Berry Bot CLI and set up the hub. To install the native phone apps and
 pair them, see [Native apps (iOS / Android)](./native-apps.md); for the free
 browser client, see [PWA](./pwa.md).
 
@@ -18,7 +18,7 @@ the command and install steps for each agent.
 
 ## Architecture
 
-HAPI uses these runtime roles:
+Berry Bot uses these runtime roles:
 
 | Component | Role | Required |
 |-----------|------|----------|
@@ -33,35 +33,29 @@ The CLI and Runner connect to the hub over Socket.IO; clients send actions
 through REST and receive live updates through SSE. The Runner spawns CLI
 sessions when requested through the hub. See the [architecture overview](./how-it-works.md#architecture-overview).
 
-- **CLI**: Choose an agent with `hapi`, or start one directly with `hapi <agent>`. The CLI wraps your AI agent and syncs with the hub. Scripts must specify the agent explicitly.
-- **Hub**: Run `hapi hub`. Stores sessions, handles permissions, enables remote access.
-- **Runner**: Run `hapi runner start`. Lets you spawn sessions from native or web clients without keeping a terminal open.
+- **CLI**: Choose an agent with `berry-bot`, or start one directly with `berry-bot <agent>`. The CLI wraps your AI agent and syncs with the hub. Scripts must specify the agent explicitly.
+- **Hub**: Run `berry-bot hub`. Stores sessions, handles permissions, enables remote access.
+- **Runner**: Run `berry-bot runner start`. Lets you spawn sessions from native or web clients without keeping a terminal open.
 - **Client**: Pair a native app with the HTTPS hub origin and access token, or log in through the web app.
 
 ### Typical workflows
 
-**Local only**: `hapi hub` → `hapi` → work in terminal
+**Local only**: `berry-bot hub` → `berry-bot` → work in terminal
 
-**Remote access**: `hapi hub --relay` → `hapi runner start` → pair a native app or open the web app
+**Remote access**: `berry-bot hub` → `berry-bot runner start` → pair a native app or open the web app
 
 ## Install the CLI
 
 ```bash
-npm install -g @twsxtd/hapi --registry=https://registry.npmjs.org
+npm install -g @berry/cli --registry=https://registry.npmjs.org
 ```
 
 > Recommendation: use the official npm registry for global install. Some mirrors may not sync platform packages in time.
 
-Or with Homebrew:
-
-```bash
-brew install tiann/tap/hapi
-```
-
 ### Upgrades that still run an older version
 
-The `@twsxtd/hapi` package is a launcher. Its platform binary (for example,
-`@twsxtd/hapi-darwin-arm64`) is an optional dependency pinned to the same version.
+The `@berry/cli` package is a launcher. Its platform binary (for example,
+`@berry/cli-darwin-arm64`) is an optional dependency pinned to the same version.
 If a mirror has the new launcher but not the matching platform package, the
 package manager can finish upgrading the launcher while skipping the binary.
 A previous binary may remain installed. Older launchers can silently run it;
@@ -70,16 +64,16 @@ launchers with version validation instead report a version mismatch.
 Retry against the official registry using your existing package manager. For Bun:
 
 ```bash
-bun remove -g @twsxtd/hapi && bun add -g @twsxtd/hapi@latest --registry=https://registry.npmjs.org
-hapi --version
+bun remove -g @berry/cli && bun add -g @berry/cli@latest --registry=https://registry.npmjs.org
+berry-bot --version
 ```
 
 Removing the launcher first clears its dependency resolution; `--force` alone
 can leave a previously skipped platform package out of Bun's lockfile. This does
-not remove your HAPI settings or sessions. To stay on a specific release, replace
+not remove your Berry Bot settings or sessions. To stay on a specific release, replace
 `latest` with that version. For npm, use
-`npm install -g @twsxtd/hapi@latest --registry=https://registry.npmjs.org`.
-If the command still reports an old version, check for another HAPI installation
+`npm install -g @berry/cli@latest --registry=https://registry.npmjs.org`.
+If the command still reports an old version, check for another Berry Bot installation
 earlier on `PATH`. Restart an already-running hub or runner after upgrading;
 installing a new binary does not replace running processes.
 
@@ -89,19 +83,19 @@ installing a new binary does not replace running processes.
 <summary>npx (no install)</summary>
 
 ```bash
-npx @twsxtd/hapi
+npx @berry/cli
 ```
 </details>
 
 <details>
 <summary>Prebuilt binary</summary>
 
-Download the latest release from [GitHub Releases](https://github.com/tiann/hapi/releases).
+Download the latest release from [GitHub Releases](https://github.com/miuiadmin/berry-bot/releases).
 
 ```bash
-xattr -d com.apple.quarantine ./hapi
-chmod +x ./hapi
-sudo mv ./hapi /usr/local/bin/
+xattr -d com.apple.quarantine ./berry-bot
+chmod +x ./berry-bot
+sudo mv ./berry-bot /usr/local/bin/
 ```
 </details>
 
@@ -111,12 +105,12 @@ sudo mv ./hapi /usr/local/bin/
 Requires Bun 1.4.4.
 
 ```bash
-git clone https://github.com/tiann/hapi.git
-cd hapi
+git clone https://github.com/miuiadmin/berry-bot.git
+cd berry-bot
 bun install
 bun build:single-exe
 
-./cli/dist-exe/<target>/hapi
+./cli/dist-exe/<target>/berry-bot
 ```
 
 `<target>` is the Bun build target (e.g., `bun-linux-x64`, `bun-darwin-arm64`); it defaults to the host platform and architecture.
@@ -132,12 +126,12 @@ The hub can be deployed on:
 ### Default: Public Relay (recommended)
 
 ```bash
-hapi hub --relay
+berry-bot hub
 ```
 
 The terminal displays a URL and QR code. Scan to access from anywhere.
 
-`hapi server` remains supported as an alias.
+`berry-bot server` remains supported as an alias.
 
 - **End-to-end encrypted** with WireGuard + TLS
 - No configuration needed
@@ -148,29 +142,29 @@ For relay key management, TCP fallback, and self-hosted tunnel alternatives, see
 ### Local Only
 
 ```bash
-hapi hub
+berry-bot hub
 # or
-hapi hub --no-relay
+berry-bot hub --no-relay
 ```
 
 The hub listens on `http://localhost:3006` by default. Use `--host` and
 `--port` to change the bind address and port:
 
 ```bash
-hapi hub --host 0.0.0.0 --port 8080
+berry-bot hub --host 0.0.0.0 --port 8080
 ```
 
-They set `HAPI_LISTEN_HOST` / `HAPI_LISTEN_PORT`. Like those variables, they
+They set `BERRY_LISTEN_HOST` / `BERRY_LISTEN_PORT`. Like those variables, they
 are saved to `settings.json` when `listenHost` / `listenPort` is not set
 there yet, so later runs keep them; edit `settings.json` to change a saved
 value. Binding to `0.0.0.0` exposes the hub to your network; restrict access
 with a firewall.
 
-On first run, HAPI:
+On first run, Berry Bot:
 
-1. Creates `~/.hapi/`
+1. Creates `~/.berry-bot/`
 2. Generates a secure access token
-3. Prints the token and saves it to `~/.hapi/settings.json`
+3. Prints the token and saves it to `~/.berry-bot/settings.json`
 
 Open the web app and sign in with that token. After the first sign-in you can
 add a passkey so you no longer need the token in the browser or app; see
@@ -180,9 +174,9 @@ add a passkey so you no longer need the token in the browser or app; see
 <summary>Config files</summary>
 
 ```
-~/.hapi/
+~/.berry-bot/
 ├── settings.json      # Main configuration
-├── hapi.db           # SQLite database (hub)
+├── berry.db           # SQLite database (hub)
 ├── runner.state.json  # Runner process state
 └── logs/             # Log files
 ```
@@ -197,12 +191,12 @@ first time. The most common settings:
 | Variable | `settings.json` | Default | Purpose |
 |----------|-----------------|---------|---------|
 | `CLI_API_TOKEN` | `cliApiToken` | Auto-generated | Access token |
-| `HAPI_API_URL` | `apiUrl` | `http://localhost:3006` | Hub URL used by the CLI and runner |
-| `HAPI_LISTEN_HOST` | `listenHost` | `127.0.0.1` | Hub bind address |
-| `HAPI_LISTEN_PORT` | `listenPort` | `3006` | Hub port |
-| `HAPI_PUBLIC_URL` | `publicUrl` | – | Public HTTPS origin; required for passkeys and Telegram |
+| `BERRY_API_URL` | `apiUrl` | `http://localhost:3006` | Hub URL used by the CLI and runner |
+| `BERRY_LISTEN_HOST` | `listenHost` | `127.0.0.1` | Hub bind address |
+| `BERRY_LISTEN_PORT` | `listenPort` | `3006` | Hub port |
+| `BERRY_PUBLIC_URL` | `publicUrl` | – | Public HTTPS origin; required for passkeys and Telegram |
 | `CORS_ORIGINS` | `corsOrigins` | From `publicUrl` | Allowed web origins |
-| `HAPI_HOME` | – | `~/.hapi` | Data directory |
+| `BERRY_HOME` | – | `~/.berry-bot` | Data directory |
 
 See the [Configuration reference](./configuration.md) for every variable,
 including notifications, voice, generated titles, upload limits and agent
@@ -213,7 +207,7 @@ paths.
 
 ```json
 {
-  "$schema": "https://hapi.run/docs/schemas/settings.schema.json",
+  "$schema": "https://raw.githubusercontent.com/miuiadmin/berry-bot/main/docs/public/schemas/settings.schema.json",
   "listenHost": "0.0.0.0",
   "listenPort": 3006,
   "publicUrl": "https://your-domain.com",
@@ -223,40 +217,40 @@ paths.
 }
 ```
 
-`extraHeaders` (`HAPI_EXTRA_HEADERS_JSON`) is never saved from the
+`extraHeaders` (`BERRY_EXTRA_HEADERS_JSON`) is never saved from the
 environment, so access credentials are not persisted unexpectedly.
 
-JSON Schema: [settings.schema.json](https://hapi.run/docs/schemas/settings.schema.json)
+JSON Schema: [settings.schema.json](https://raw.githubusercontent.com/miuiadmin/berry-bot/main/docs/public/schemas/settings.schema.json)
 </details>
 
 ## CLI setup
 
-If the hub is not on localhost, set these before running `hapi`:
+If the hub is not on localhost, set these before running `berry-bot`:
 
 ```bash
-export HAPI_API_URL="http://your-hub:3006"
+export BERRY_API_URL="http://your-hub:3006"
 export CLI_API_TOKEN="your-token-here"
-export HAPI_EXTRA_HEADERS_JSON='{"Cookie":"CF_Authorization=..."}'
+export BERRY_EXTRA_HEADERS_JSON='{"Cookie":"CF_Authorization=..."}'
 ```
 
 Or use interactive login:
 
 ```bash
-hapi auth login
+berry-bot auth login
 ```
 
 Authentication commands:
 
 ```bash
-hapi auth status
-hapi auth login
-hapi auth logout
+berry-bot auth status
+berry-bot auth login
+berry-bot auth logout
 ```
 
 See [Authentication](./authentication.md) for all sign-in methods and the
 [CLI reference](./cli-reference.md) for every command.
 
-Each machine gets a unique ID stored in `~/.hapi/settings.json`. This allows:
+Each machine gets a unique ID stored in `~/.berry-bot/settings.json`. This allows:
 
 - Multiple machines to connect to one hub
 - Remote session spawning on specific machines
@@ -264,11 +258,11 @@ Each machine gets a unique ID stored in `~/.hapi/settings.json`. This allows:
 
 ### Diagnostics
 
-Run `hapi doctor` for a full diagnostics report: configuration, runner status, logs, and relevant environment info.
+Run `berry-bot doctor` for a full diagnostics report: configuration, runner status, logs, and relevant environment info.
 
 ```bash
-hapi doctor          # Diagnostics report
-hapi doctor clean    # Kill runaway hapi processes
+berry-bot doctor          # Diagnostics report
+berry-bot doctor clean    # Kill runaway berry-bot processes
 ```
 
 ## Runner setup
@@ -276,10 +270,10 @@ hapi doctor clean    # Kill runaway hapi processes
 Run a background service for remote session spawning:
 
 ```bash
-hapi runner start
-hapi runner status
-hapi runner logs
-hapi runner stop
+berry-bot runner start
+berry-bot runner status
+berry-bot runner logs
+berry-bot runner stop
 ```
 
 With the runner running:
@@ -290,14 +284,14 @@ With the runner running:
 
 #### Split hub + remote runner (peer discovery)
 
-When the hub runs on one host and the runner on another, agents inside runner-spawned sessions should discover peers via MCP **`list_peers`** (same hub credentials as the session CLI). Prefer that over shelling `hapi ping-peer --list`.
+When the hub runs on one host and the runner on another, agents inside runner-spawned sessions should discover peers via MCP **`list_peers`** (same hub credentials as the session CLI). Prefer that over shelling `berry-bot ping-peer --list`.
 
 ```
-[Hub host]  hapi hub          ← sessions DB + /api/sessions
+[Hub host]  berry-bot hub          ← sessions DB + /api/sessions
      ▲
-     │ HAPI_API_URL + CLI_API_TOKEN
+     │ BERRY_API_URL + CLI_API_TOKEN
      │
-[Runner host]  hapi runner start  → spawns session CLIs
+[Runner host]  berry-bot runner start  → spawns session CLIs
                      │
                      ▼
               agent session  → MCP list_peers / inspect_peer / ping_peer / spawn_peer
@@ -306,33 +300,33 @@ When the hub runs on one host and the runner on another, agents inside runner-sp
 On the runner host, configure the **same** hub URL and token the hub uses:
 
 ```bash
-export HAPI_API_URL="http://your-hub:3006"   # or Tailscale / public URL
+export BERRY_API_URL="http://your-hub:3006"   # or Tailscale / public URL
 export CLI_API_TOKEN="your-token-here"
-# or: hapi auth login   # saves the token; still set HAPI_API_URL for a remote hub
-hapi runner start
+# or: berry-bot auth login   # saves the token; still set BERRY_API_URL for a remote hub
+berry-bot runner start
 ```
 
-Session CLI may export an **explicit** non-default `HAPI_API_URL` (from env or settings) into child env so shell helpers hit the same remote hub. It does **not** mirror `CLI_API_TOKEN` into wrapped agents (settings/prompt-backed secrets stay out of agent env; a fresh `hapi` re-reads `~/.hapi/settings.json`, and systemd/env tokens already inherit). Prefer MCP `list_peers` inside a session. Web terminal PTYs still strip hub secrets. If `--list` fails with an auth/URL error, the message points at `hapi auth login` and the configured hub URL.
+Session CLI may export an **explicit** non-default `BERRY_API_URL` (from env or settings) into child env so shell helpers hit the same remote hub. It does **not** mirror `CLI_API_TOKEN` into wrapped agents (settings/prompt-backed secrets stay out of agent env; a fresh `berry-bot` re-reads `~/.berry-bot/settings.json`, and systemd/env tokens already inherit). Prefer MCP `list_peers` inside a session. Web terminal PTYs still strip hub secrets. If `--list` fails with an auth/URL error, the message points at `berry-bot auth login` and the configured hub URL.
 
 ##### Disabling peer tools
 
 Hub owners can hide the peer tools hub-wide from the web UI: **Settings → General → Peer session tools → Disable peer session tools**. The preference is persisted on the hub, rides the session-creation / session-fetch responses, and applies to **new sessions on every runner** (running sessions keep their tool set until they end). No hub or runner restart is needed.
 
-For a per-runner hard override, set `HAPI_DISABLE_PEER_TOOLS=1` (also `true`/`yes`) in the runner environment (systemd unit, launchd plist, or runner guard script) to stop wrapped agents from browsing, messaging, or spawning other HAPI sessions — for example when one agent digging through the session list and pinging peers pollutes other sessions' contexts. Resolution order: any non-empty env value decides for that runner (`0` / `false` / `off` / `no` → tools available; any other value, including typos, → disabled, so a kill switch fails safe); when the env is unset or empty, the hub toggle decides; default is tools available. Env wins over the hub value, so a pinned runner can always keep or kill the tools regardless of the web setting.
+For a per-runner hard override, set `BERRY_DISABLE_PEER_TOOLS=1` (also `true`/`yes`) in the runner environment (systemd unit, launchd plist, or runner guard script) to stop wrapped agents from browsing, messaging, or spawning other Berry Bot sessions — for example when one agent digging through the session list and pinging peers pollutes other sessions' contexts. Resolution order: any non-empty env value decides for that runner (`0` / `false` / `off` / `no` → tools available; any other value, including typos, → disabled, so a kill switch fails safe); when the env is unset or empty, the hub toggle decides; default is tools available. Env wins over the hub value, so a pinned runner can always keep or kill the tools regardless of the web setting.
 
-In every disabled case the switch is not advertised-then-refused: the `list_peers` / `inspect_peer` / `ping_peer` / `spawn_peer` MCP tools are not registered on the session MCP server and not passed to `--allowedTools` / `--tools`, the peer steer block is dropped from agent system prompts (a pasted `/sessions/<id>` citation only reminds the agent it is a hub path, not a local file), and the peer core refuses with an explicit `disabled` error as defense in depth — so `hapi ping-peer` / `hapi inspect-peer` / `hapi spawn-peer` from inside a wrapped agent shell fails loudly too. The hub toggle never reaches an operator's interactive terminal (it only applies to bootstrapped agent sessions), so terminal `hapi ping-peer` keeps working there unless the env is exported globally.
+In every disabled case the switch is not advertised-then-refused: the `list_peers` / `inspect_peer` / `ping_peer` / `spawn_peer` MCP tools are not registered on the session MCP server and not passed to `--allowedTools` / `--tools`, the peer steer block is dropped from agent system prompts (a pasted `/sessions/<id>` citation only reminds the agent it is a hub path, not a local file), and the peer core refuses with an explicit `disabled` error as defense in depth — so `berry-bot ping-peer` / `berry-bot inspect-peer` / `berry-bot spawn-peer` from inside a wrapped agent shell fails loudly too. The hub toggle never reaches an operator's interactive terminal (it only applies to bootstrapped agent sessions), so terminal `berry-bot ping-peer` keeps working there unless the env is exported globally.
 
 Additional runner commands:
 
 ```bash
-hapi runner list                      # List active sessions
-hapi runner stop-session <sessionId>  # Stop a single session managed by the runner
+berry-bot runner list                      # List active sessions
+berry-bot runner stop-session <sessionId>  # Stop a single session managed by the runner
 ```
 
 Use `--workspace-root <path>` to restrict which directories the runner can browse and spawn sessions in. Repeat the flag to allow multiple directories; supports `~` expansion:
 
 ```bash
-hapi runner start --workspace-root ~/projects --workspace-root ~/work
+berry-bot runner start --workspace-root ~/projects --workspace-root ~/work
 ```
 
 Without `--workspace-root`, directory browsing and spawning both accept paths
@@ -340,11 +334,11 @@ anywhere the runner's OS account can access. The iOS directory picker starts
 at the home directory and can navigate above it. Configuring roots restricts
 both browsing and spawning to those roots, including symlink targets.
 
-For running the hub and runner as persistent background services (pm2, launchd, systemd), see [Deployment](./deployment.md). Supervised installs should set `HAPI_RUNNER_SUPERVISED=1` on the runner process (systemd `Environment=` / pm2 `--env`) so the web **Restart** control can safely stop-runner knowing the supervisor will cold-start it.
+For running the hub and runner as persistent background services (pm2, launchd, systemd), see [Deployment](./deployment.md). Supervised installs should set `BERRY_RUNNER_SUPERVISED=1` on the runner process (systemd `Environment=` / pm2 `--env`) so the web **Restart** control can safely stop-runner knowing the supervisor will cold-start it.
 
 ### Multi-machine hubs
 
-You can run **one hub** and **runners on many machines** (each machine installs its own CLI). When you upgrade the hub, upgrade the HAPI CLI on every machine that parents sessions. After the CLI binary on disk changes, that machine’s runner normally **self-restarts** via version handoff (unless `HAPI_DISABLE_VERSION_HANDOFF=1`). Until a runner reports the capabilities the hub requires, the web UI shows a **Runner out of date** banner (minimizable / snoozeable) with the host name and upgrade steps. The banner’s per-host **Restart** is only an escape hatch when handoff is stuck or disabled — the hub never downloads or installs packages on remotes.
+You can run **one hub** and **runners on many machines** (each machine installs its own CLI). When you upgrade the hub, upgrade the Berry Bot CLI on every machine that parents sessions. After the CLI binary on disk changes, that machine’s runner normally **self-restarts** via version handoff (unless `BERRY_DISABLE_VERSION_HANDOFF=1`). Until a runner reports the capabilities the hub requires, the web UI shows a **Runner out of date** banner (minimizable / snoozeable) with the host name and upgrade steps. The banner’s per-host **Restart** is only an escape hatch when handoff is stuck or disabled — the hub never downloads or installs packages on remotes.
 
 ## Security notes
 

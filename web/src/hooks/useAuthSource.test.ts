@@ -3,8 +3,8 @@ import { act, renderHook } from '@testing-library/react'
 import { useAuthSource } from './useAuthSource'
 
 const BASE = 'https://hub.example.com'
-const TOKEN_KEY = `hapi_access_token::${BASE}`
-const PASSKEY_KEY = `hapi_passkey_session::${BASE}`
+const TOKEN_KEY = `berry_access_token::${BASE}`
+const PASSKEY_KEY = `berry_passkey_session::${BASE}`
 
 describe('useAuthSource passkey sessions', () => {
     beforeEach(() => localStorage.clear())
@@ -43,11 +43,11 @@ describe('useAuthSource passkey sessions', () => {
             expect(result.current.authSource).toEqual({ type: 'accessToken', token: 'fixture-original' })
             act(() => result.current.clearAuth())
             const other = 'https://other.example.com'
-            localStorage.setItem(`hapi_passkey_session::${other}`, 'other-session')
+            localStorage.setItem(`berry_passkey_session::${other}`, 'other-session')
             Object.defineProperty(window, 'Telegram', { value: { WebApp: { initData: 'late-original-launch' } }, configurable: true })
             rerender({ hub: other })
             expect(result.current.authSource).toEqual({ type: 'passkey', session: 'other-session' })
-            expect(localStorage.getItem(`hapi_access_token::${other}`)).toBeNull()
+            expect(localStorage.getItem(`berry_access_token::${other}`)).toBeNull()
         } finally {
             unmount()
             window.history.replaceState(null, '', originalUrl)

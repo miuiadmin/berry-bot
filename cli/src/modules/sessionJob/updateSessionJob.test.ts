@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
-import type { AttachedJobPatch, AttachedJobUpsert } from '@hapi/protocol'
+import type { AttachedJobPatch, AttachedJobUpsert } from '@berry/protocol'
 import {
     SessionJobError,
     exitCodeForSessionJobError,
@@ -167,7 +167,7 @@ describe('what the live write refusal tells the operator', () => {
     })
 
     it('says the command it will take, so the operator can copy it', () => {
-        expect(formatSessionJobLiveWriteHint('beets', 'set')).toContain('hapi job set')
-        expect(formatSessionJobLiveWriteHint('beets', 'update')).toContain('hapi job update')
+        expect(formatSessionJobLiveWriteHint('beets', 'set')).toContain('berry-bot job set')
+        expect(formatSessionJobLiveWriteHint('beets', 'update')).toContain('berry-bot job update')
     })
 })

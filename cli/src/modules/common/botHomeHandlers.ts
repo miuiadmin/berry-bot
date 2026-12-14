@@ -8,8 +8,8 @@ import {
     botHomeAgentsMd,
     type PrepareBotHomeRequest,
     type PrepareBotHomeResponse,
-} from '@hapi/protocol'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { getErrorMessage, rpcError, type RpcErrorResponse } from './rpcResponses'
 
@@ -17,7 +17,7 @@ import { getErrorMessage, rpcError, type RpcErrorResponse } from './rpcResponses
  * Machine-level `prepare-bot-home` (hub → runner): create a bot's home folder
  * on this machine and seed its rules files. Same path authority as browsing and
  * spawning (`MachinePathPolicy`): with `--workspace-root` limits the home must
- * fall inside them. The machine's default homes for bots (`~/.hapi/bots`)
+ * fall inside them. The machine's default homes for bots (`~/.berry-bot/bots`)
  * are part of what the policy allows, so the default the hub offers works on
  * such a machine too, here and for the home chat that runs in the folder.
  *

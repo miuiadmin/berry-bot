@@ -2,11 +2,11 @@ import { ApiClient, ApiSessionClient } from '@/lib'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { AgentSessionBase } from '@/agent/sessionBase'
 import type { SessionModelReasoningEffort } from '@/api/types'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 
 import type { DshMode } from './types'
 
-/** Remote-only HAPI session wrapper for the DSH ACP server. */
+/** Remote-only Berry Bot session wrapper for the DSH ACP server. */
 export class DshSession extends AgentSessionBase<DshMode> {
     readonly startedBy: 'runner' | 'terminal'
 

@@ -80,7 +80,7 @@ export async function startCodexGateway(options: {
             incoming = incoming.then(async () => {
                 await ready;
                 try {
-                    if (message.method?.startsWith('hapi/')) {
+                    if (message.method?.startsWith('berry-bot/')) {
                         send(downstream, { id: message.id, result: await options.hooks.control(message.method, message.params) });
                         return;
                     }

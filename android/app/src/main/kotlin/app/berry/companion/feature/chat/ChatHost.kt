@@ -49,7 +49,7 @@ import app.berry.companion.ui.components.BerryMotion
 import app.berry.companion.ui.components.rememberReducedMotion
 import app.berry.companion.R
 import app.berry.companion.ui.components.FullTextAction
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.feature.sessions.ChatOpenTarget
 import app.berry.data.api.ModelCatalogApi
 import app.berry.companion.feature.sessions.FuePrefs
@@ -63,12 +63,12 @@ import app.berry.companion.feature.settings.VoiceInputMode
 import app.berry.companion.feature.share.ShareSeedConsumer
 import app.berry.companion.ui.markdown.LocalMarkdownLinkHandler
 import app.berry.companion.ui.markdown.LocalMarkdownRenderCache
-import app.berry.companion.ui.theme.LocalHapiTypeStyles
+import app.berry.companion.ui.theme.LocalBerryTypeStyles
 import app.berry.companion.ui.theme.ReadingColumn
 import app.berry.companion.feature.sessions.SessionExportSupport
 import app.berry.companion.ui.theme.BerryTypography
 import app.berry.companion.ui.theme.NeutralChatSurfaces
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.*
 import kotlinx.coroutines.delay
@@ -144,7 +144,7 @@ internal fun ChatHost(
     val context = LocalContext.current
     // Said into the app's toasts (web `ToastProvider`: the strip is the app's, drawn once over
     // every page — `AppToasts`), so what is said here is up wherever the user goes next, for its time.
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     val failures = LocalSessionActionFailures.current
 
     val missingLocation = location as? LocateTarget.Missing
@@ -239,12 +239,16 @@ internal fun ChatHost(
             permissionOverrides = state.permissionOverrides,
             resolvePermission = viewModel::resolvePermission,
             retryFailedMessage = viewModel::retryFailedMessage,
+            pendingReceipts = viewModel.pendingReceipts,
             ensureFullMessage = viewModel::ensureFullMessageForBlock,
             isBlockTextPendingFull = viewModel::blockTextPendingFull,
         )
     }
     val openFile: (String, Int?) -> Unit = { path, line -> pauseReading(); onOpenFile(path, line) }
+    val features by viewModel.hubFeatures.collectAsState()
+    val catalog = remember(features?.toolSemantics) { app.berry.protocol.chat.ToolCatalog.decode(features?.toolSemantics) }
     CompositionLocalProvider(
+        LocalToolCatalog provides catalog,
         LocalChatInspection provides actions,
         LocalChatInteractions provides interactions,
         LocalChatMedia provides media,
@@ -351,7 +355,7 @@ private fun InspectionScaffold(
 private fun InspectionNotice(stale: Boolean, incomplete: Boolean = false) {
     if (stale || incomplete) Text(
         stringResource(if (stale) R.string.chat_snapshot_notice else R.string.chat_group_history_notice),
-        style = LocalHapiTypeStyles.current.caption, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = LocalBerryTypeStyles.current.caption, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(vertical = 8.dp).testTag("inspection-notice"),
     )
 }
@@ -393,14 +397,12 @@ internal fun ToolGroupBrowser(
                     val categories = groupCategorySummary(group.summary, resources)
                     if (categories.isNotEmpty()) item("categories", contentType = "categories") {
                         Text(
-                            categories, style = BerryTypography.rowSubtitle, color = MaterialTheme.hapi.textSecondary,
+                            categories, style = BerryTypography.rowSubtitle, color = MaterialTheme.berry.textSecondary,
                             modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
                         )
                     }
                     itemsIndexed(group.tools, key = { _, block -> block.id }, contentType = { _, _ -> "tool-summary" }) { index, block ->
-                        val presentation = remember(block.tool.name, block.tool.input, block.tool.description, basePath, resources) {
-                            toolSummaryPresentation(block.tool, basePath, resources)
-                        }
+                        val presentation = rememberToolSummary(block.tool, basePath, resources)
                         // One continuous card: rounded only at the list ends, inset hairlines between calls.
                         val first = index == 0
                         val last = index == group.tools.lastIndex
@@ -409,10 +411,10 @@ internal fun ToolGroupBrowser(
                             bottomStart = if (last) 12.dp else 0.dp, bottomEnd = if (last) 12.dp else 0.dp,
                         )
                         Column(
-                            Modifier.clip(shape).background(MaterialTheme.hapi.cardSurface)
+                            Modifier.clip(shape).background(MaterialTheme.berry.cardSurface)
                                 .testTag("inspection-tool-${block.id}"),
                         ) {
-                            if (!first) HorizontalDivider(color = MaterialTheme.hapi.divider, modifier = Modifier.padding(start = 38.dp))
+                            if (!first) HorizontalDivider(color = MaterialTheme.berry.divider, modifier = Modifier.padding(start = 38.dp))
                             ToolSummaryRow(presentation, block.tool.state) { select(block.id) }
                         }
                     }
@@ -446,7 +448,7 @@ internal fun MessageReader(text: String, stale: Boolean, back: () -> Unit, close
         ReadingColumn(Modifier.padding(padding).fillMaxSize().verticalScroll(scroll)) {
             Column(Modifier.padding(vertical = 16.dp)) {
                 InspectionNotice(stale)
-                SelectionContainer { Text(page.text, style = LocalHapiTypeStyles.current.body, modifier = Modifier.testTag("reader-text")) }
+                SelectionContainer { Text(page.text, style = LocalBerryTypeStyles.current.body, modifier = Modifier.testTag("reader-text")) }
             }
         }
     }
@@ -463,9 +465,7 @@ private fun ToolReader(
     val name = toolPresentationName(tool.name)
     val interactions = LocalChatInteractions.current
     val resources = LocalContext.current.resources
-    val presentation = remember(tool.name, tool.input, tool.description, basePath, resources) {
-        toolSummaryPresentation(tool, basePath, resources)
-    }
+    val presentation = rememberToolSummary(tool, basePath, resources)
     // Web `trace.tsx` `getTraceChildren`: a subagent's own calls, listed under one
     // summary line. The page for the process lists them in full already.
     val traceChildren = remember(block, process) { if (process) null else toolTraceChildren(block) }
@@ -488,7 +488,7 @@ private fun ToolReader(
                             OutlinedButton(
                                 onClick = { openFile(path, null) },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.hapi.divider),
+                                border = BorderStroke(1.dp, MaterialTheme.berry.divider),
                             ) {
                                 Icon(BerryIcons.File, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text(stringResource(R.string.chat_view_current_file), modifier = Modifier.padding(start = 6.dp))
@@ -520,7 +520,7 @@ private fun ToolReader(
  */
 @Composable
 private fun LoadingFullTextNotice() {
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -557,7 +557,7 @@ private fun ToolTraceSection(
     var open by rememberSaveable(block.id) {
         mutableStateOf(block.tool.name == "CodexAgent" || block.tool.state != ToolState.COMPLETED)
     }
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val resources = LocalContext.current.resources
     val foldState = stringResource(if (open) R.string.chat_reasoning_state_expanded else R.string.chat_reasoning_state_collapsed)
     Column(Modifier.fillMaxWidth().testTag("tool-trace"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -596,10 +596,8 @@ private fun ToolTraceSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 children.forEach { child ->
-                    val label = remember(child.tool.name, child.tool.input, child.tool.description, basePath, resources) {
-                        val presentation = toolSummaryPresentation(child.tool, basePath, resources)
-                        taskChildLabel(presentation.title, presentation.subtitle)
-                    }
+                    val presentation = rememberToolSummary(child.tool, basePath, resources)
+                    val label = taskChildLabel(presentation.title, presentation.subtitle)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -631,7 +629,7 @@ private fun ToolTraceSection(
 @Composable
 private fun ToolInspectorHeader(presentation: ToolCardPresentation, rawName: String, tool: ChatToolCall, path: String?) {
     val state = tool.state
-    val secondary = MaterialTheme.hapi.textSecondary
+    val secondary = MaterialTheme.berry.textSecondary
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Icon(
@@ -686,7 +684,7 @@ private fun ToolInspectorTiming(tool: ChatToolCall) {
     }
     val timing = toolTimingRows(tool, now)
     if (timing.isEmpty) return
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val startedLabel = stringResource(R.string.tool_started_at)
     val completedLabel = stringResource(R.string.tool_completed_at)
     val durationLabel = stringResource(R.string.tool_duration)

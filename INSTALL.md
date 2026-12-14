@@ -1,95 +1,48 @@
-# Install — stripped hapi build
+# Install Berry Bot
 
-This is a build of [**hapi**](https://github.com/tiann/hapi) (KernelSU author's
-decentralized remote-control tool for Claude Code / Codex / Cursor) with the
-embedded **`tunwg` / WireGuard tunnel component removed**.
+Use the [Berry Bot releases](https://github.com/miuiadmin/berry-bot/releases) for a self-hosted Hub, its embedded Web/PWA, a Runner, or the native Android client. The workbench executable is `berry-bot`; `berry` is a separate agent. The prebuilt distribution does not include the optional public-relay tunnel.
 
-It behaves identically to upstream hapi for the **self-hosted hub + runner** setup
-(connect a machine to your own hub). The only thing removed is the optional
-`hapi hub --relay` public-relay feature, which embeds a WireGuard userspace tunnel
-(`tunwg`) — that embedded binary is what makes network scanners flag the word
-"wireguard", which some corporate infosec policies prohibit. Self-hosted setups
-don't use the relay, so removing it costs nothing.
+## Existing installations
 
-> Each published binary is scanner-clean: `grep -aci wireguard hapi-*` → `0`.
+The new executable and release assets use the `berry-bot` prefix. Install a release containing these assets before switching a service; the installer is for new Runners, not an in-place migration of a supervised service. Keep the previous binary, configuration, signing identity and a database backup for rollback.
 
----
+- `BERRY_HOME` takes precedence over the previous home setting. The default is `~/.berry-bot`; when only the previous data directory exists, it is reused. If both exist, explicitly select the intended data directory before starting either process. Do not copy a live SQLite database or start two Hubs on the same data.
+- Set `DB_PATH` to pin a database. New deployments use `berry.db`; the previous filename is reused when it is the only database in that directory.
+- Update service executables, environment files and supervisor paths together. For an existing systemd installation, specify the actual `--service`, `--bin` and `--data-dir` to `deploy/scripts/swap-hub.sh` and review its `--dry-run` output before changing anything. New installs use `berry-hub` as the unit name. Do not install a second guard over an existing one.
+- The new pairing URI is `berrybot://bind`. Existing credentials, storage keys, signed application identities, and API v1 wire values remain separate from the display brand. Use manual pairing on a previous client that does not handle the new URI.
 
 ## One-click install (macOS / Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/miuiadmin/hapi/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/miuiadmin/berry-bot/main/install.sh | bash
 ```
 
 The installer will:
 1. Download the latest stripped binary for your platform.
 2. macOS: ad-hoc codesign + clear quarantine + make executable.
-3. Install to `/usr/local/bin/hapi` (or `~/.local/bin`).
-4. **Prompt you** for your hapi hub URL and CLI API token (token input is hidden —
+3. Install to `/usr/local/bin/berry-bot` (or `~/.local/bin`).
+4. **Prompt you** for your Berry Bot Hub URL and CLI API token (token input is hidden —
    no secrets are baked into this repo or the binary).
-5. Write the env to your shell rc + `~/.hapi-happy-guard/env.sh`.
+5. Write the env to your shell rc + `~/.berry-bot-guard/env.sh`.
 6. Start the runner and (on macOS) install a launchd guard that keeps it alive and
    re-registers it if the hub restarts.
 
 You need your **hub URL** and **CLI API token** ready — get them from whoever runs
-your hapi hub (the token is shown once when the hub is deployed).
+your Berry Bot Hub (the token is shown once when the hub is deployed).
 
 ### Non-interactive (pre-seed)
 
 ```bash
-HAPI_API_URL=https://hapi.supertoken.lol CLI_API_TOKEN=xxxx \
-  curl -fsSL https://raw.githubusercontent.com/miuiadmin/hapi/main/install.sh | bash
+export BERRY_API_URL=https://hub.example.com CLI_API_TOKEN=xxxx
+curl -fsSL https://raw.githubusercontent.com/miuiadmin/berry-bot/main/install.sh | bash
 ```
 
 ---
 
-## Company network / infosec whitelist
+## Build and verification
 
-For the install and the runner to work from a restricted corporate network, allow:
-
-| Host | Why |
-|---|---|
-| `github.com` | repo + release metadata |
-| `raw.githubusercontent.com` | `install.sh` download |
-| `objects.githubusercontent.com` | release binary download |
-| **your hub host** (e.g. `hapi.supertoken.lol`) | the hapi hub the runner connects to |
-
-The runner maintains a single persistent HTTPS connection to your hub.
-
----
-
-## What's removed, what's kept
-
-| | status |
-|---|---|
-| Self-hosted hub (`hapi hub`) | ✅ unchanged |
-| Runner + sessions + web UI | ✅ unchanged |
-| Direct-connect (`hapi` / `auth`) | ✅ unchanged |
-| `hapi hub --relay` (public relay via WireGuard) | ❌ neutered (the `tunwg` binary is replaced with a placeholder) |
-
-The strip patch is [`patches/strip-tunwg.patch`](patches/strip-tunwg.patch) — it
-replaces the build-time download of the `tunwg` binary with a tiny neutral
-placeholder, so the single-file executable still resolves its file-asset imports
-but contains no WireGuard code or trademark.
-
-## Rebuild
-
-All releases — the rolling `latest` and pinned stack tags — build from the
-fork's default branch `stack`: upstream main merged with this fork's
-customizations. Builds run on every push to `stack` and daily via
-`.github/workflows/build.yml`; `sync-upstream.yml` merges `tiann/hapi` main
-into `stack` daily so the line stays current. Each release also ships a
-signed Android APK (Firebase-free: all session features, no FCM push).
-
-Manual local build:
-```bash
-git apply patches/strip-tunwg.patch
-bun install
-bun run build:single-exe          # current platform
-# or: bun run build:single-exe:all   # all platforms
-```
+See [the release guide](docs/RELEASE.md) and [versioning](docs/VERSIONING.md). The native APK is distributed independently of the embedded Web assets. Verify each downloaded artifact against `checksums.sha256` before use. The CLI reports its application and API versions via `berry-bot --version`.
 
 ## License
 
-hapi is **AGPL-3.0**. This fork's only modification (the strip patch) is disclosed
-above and in `patches/`. Upstream credit and full license: [tiann/hapi](https://github.com/tiann/hapi).
+Berry Bot is distributed under [AGPL-3.0](LICENSE) and derives from [tiann/hapi](https://github.com/tiann/hapi). See [upstream attribution](docs/UPSTREAM.md).

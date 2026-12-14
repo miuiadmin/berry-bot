@@ -34,7 +34,7 @@ import app.berry.companion.ui.components.BerryToastHostState
 import app.berry.companion.ui.components.BerryToastOverflowSource
 import app.berry.companion.ui.components.BerryToastPriority
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.protocol.wire.SessionSummary
 import kotlinx.coroutines.flow.Flow
 
@@ -61,7 +61,7 @@ internal fun AppToasts(
             onOpenSessions = { onOpenSessions(hubGraph) },
         )
     }
-    CompositionLocalProvider(LocalHapiToasts provides toasts, LocalSessionActionFailures provides failures) {
+    CompositionLocalProvider(LocalBerryToasts provides toasts, LocalSessionActionFailures provides failures) {
         Box(Modifier.fillMaxSize()) {
             content()
             BerryToastHost(toasts, Modifier.align(Alignment.TopCenter))

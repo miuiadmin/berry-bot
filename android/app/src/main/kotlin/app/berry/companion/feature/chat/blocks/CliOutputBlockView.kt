@@ -39,7 +39,7 @@ import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.markdown.CodeBlock
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTypography
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.protocol.chat.CliOutputBlock
 
@@ -130,7 +130,7 @@ fun CliOutputBlockView(block: CliOutputBlock, modifier: Modifier = Modifier) {
                 Icon(
                     imageVector = BerryIcons.ToolDetails,
                     contentDescription = null,
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                     modifier = Modifier.testTag("cli-output-chevron").size(16.dp),
                 )
             }

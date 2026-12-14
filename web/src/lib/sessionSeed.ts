@@ -1,4 +1,4 @@
-import { isKnownFlavor } from '@hapi/protocol'
+import { isKnownFlavor } from '@berry/protocol'
 import type { Metadata, Session, SessionSummary } from '@/types/api'
 
 /**

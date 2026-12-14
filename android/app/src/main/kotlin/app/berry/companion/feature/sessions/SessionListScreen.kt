@@ -161,7 +161,7 @@ import app.berry.companion.ui.components.BerryButtonVariant
 import app.berry.companion.ui.components.BerryIcons
 import app.berry.companion.ui.components.BerryToastAction
 import app.berry.companion.ui.components.BerryToastWords
-import app.berry.companion.ui.components.LocalHapiToasts
+import app.berry.companion.ui.components.LocalBerryToasts
 import app.berry.companion.ui.components.BerryMenuAnchor
 import app.berry.companion.ui.components.shape
 import app.berry.companion.ui.components.spec
@@ -170,9 +170,9 @@ import app.berry.companion.feature.settings.DisplaySettings
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.companion.ui.theme.BerryTokenSet
-import app.berry.companion.ui.theme.LocalHapiExtendedColors
-import app.berry.companion.ui.theme.LocalHapiTokens
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.LocalBerryExtendedColors
+import app.berry.companion.ui.theme.LocalBerryTokens
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.data.store.BotListState
 import app.berry.protocol.wire.AttachedJob
@@ -358,7 +358,7 @@ fun SessionListScreen(
     val restartState by restartFlow.collectAsState()
     // Said into the app's toasts, as the web's are (web `addToast`); what the web reports to its
     // failure dialog — an archive or a reopen that failed — goes to the app's one queue of those.
-    val toasts = LocalHapiToasts.current
+    val toasts = LocalBerryToasts.current
     val failures = LocalSessionActionFailures.current
     val clipboard = LocalClipboardManager.current
     /** The row whose action menu is open, and the point it was long-pressed at (window pixels). */
@@ -803,7 +803,7 @@ fun SessionListScreen(
                     // Web's Copy-reference: hub-path prose + steer suffix, never a share link.
                     val text = SessionReference.buildSessionReferenceText(row.title, row.id)
                     context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("HAPI", text))
+                        .setPrimaryClip(ClipData.newPlainText("Berry Bot", text))
                     Toast.makeText(context, R.string.sessions_reference_copied, Toast.LENGTH_SHORT).show()
                     close()
                 },
@@ -2310,7 +2310,7 @@ private fun HeaderIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(14.dp),
         )
     }
@@ -2343,7 +2343,7 @@ private fun CopyPathButton(tag: String, onClick: () -> Unit) {
         Icon(
             imageVector = if (copied) BerryIcons.Check else BerryIcons.Copy,
             contentDescription = stringResource(R.string.sessions_group_copy_path),
-            tint = if (copied) MaterialTheme.berryTokens.badgeSuccessText else MaterialTheme.hapi.hint,
+            tint = if (copied) MaterialTheme.berryTokens.badgeSuccessText else MaterialTheme.berry.hint,
             modifier = Modifier.size(14.dp),
         )
     }
@@ -2387,7 +2387,7 @@ private fun SectionHeader(
     val state = stringResource(
         if (collapsed && !forcedOpen) R.string.sessions_group_expand else R.string.sessions_group_collapse,
     )
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val shut = collapsed && !forcedOpen
     Row(
         modifier = Modifier
@@ -2446,7 +2446,7 @@ internal fun CountLabel(count: Int) {
             fontWeight = FontWeight.Normal,
             fontFeatureSettings = "tnum",
         ),
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         modifier = Modifier,
     )
@@ -2458,7 +2458,7 @@ internal fun Chevron(collapsed: Boolean) {
     Icon(
         imageVector = BerryIcons.ChevronDown,
         contentDescription = stringResource(if (collapsed) R.string.sessions_group_expand else R.string.sessions_group_collapse),
-        tint = MaterialTheme.hapi.hint,
+        tint = MaterialTheme.berry.hint,
         modifier = Modifier.size(14.dp).rotate(if (collapsed) -90f else 0f),
     )
 }
@@ -2555,7 +2555,7 @@ private fun SectionHeader(text: String) {
         text = text,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
     )
 }
@@ -2709,7 +2709,7 @@ internal fun PendingRequestsTooltip(waiting: PendingToolTooltip, kind: RequestKi
                 if (kind == RequestKind.Permission) R.string.sessions_pending_approve else R.string.sessions_pending_reply,
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(top = 2.dp).testTag("session-pending-body"),
         )
         for (tool in waiting.tools) {
@@ -3033,7 +3033,7 @@ private fun SessionRow(
     // (`index.css`), so everything under it — the meta line, the time, the
     // quiet marks — brightens with it.
     val tokens = MaterialTheme.berryTokens
-    val extended = MaterialTheme.hapi
+    val extended = MaterialTheme.berry
     val selectedHint = sessionRowSelectedHint(tokens)
     // Single unified full-card highlight layer (no Material3 radial ripple split):
     // press engages crisply (60ms) and release/return fades softly (260ms), respecting reduced motion.
@@ -3063,8 +3063,8 @@ private fun SessionRow(
     )
     val rowBackground = if (reducedMotion) targetBackground else animatedBackground
     CompositionLocalProvider(
-        LocalHapiTokens provides if (selected) tokens.copy(hint = selectedHint) else tokens,
-        LocalHapiExtendedColors provides if (selected) extended.copy(hint = selectedHint) else extended,
+        LocalBerryTokens provides if (selected) tokens.copy(hint = selectedHint) else tokens,
+        LocalBerryExtendedColors provides if (selected) extended.copy(hint = selectedHint) else extended,
     ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -3461,7 +3461,7 @@ private fun SessionRowHeaderLine(
 ) {
     val summary = row.summary
     val tokens = MaterialTheme.berryTokens
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     val marks = sessionRowMarks(row, detailedStatus, inRunningSection)
     val titleLook = sessionTitleLook(summary.active, marks.emphasizeUnread)
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3744,7 +3744,7 @@ private fun MetaLine(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.hapi.hint,
+        color = MaterialTheme.berry.hint,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.testTag("session-meta"),
@@ -4018,7 +4018,7 @@ private fun FoldButtons(collapseCount: Int, expandCount: Int, onMore: () -> Unit
 
 @Composable
 private fun RowScope.FoldButton(onClick: () -> Unit, icon: ImageVector, text: String, tag: String) {
-    val hint = MaterialTheme.hapi.hint
+    val hint = MaterialTheme.berry.hint
     // `rounded-md border border-dashed px-2 py-1 text-xs`: the border takes
     // a pixel of the box on the web, so 24px of content make a 26px button.
     Row(
@@ -4156,7 +4156,7 @@ internal fun ContentSearchNotice(text: String, tag: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 32.dp),
         )
     }
@@ -4182,7 +4182,7 @@ internal fun ScratchlistNotice(text: String, tag: String, onRetry: (() -> Unit)?
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             textAlign = TextAlign.Center,
         )
         if (onRetry != null) {
@@ -4218,13 +4218,13 @@ internal fun ContentSearchIncompleteBanner(hasResults: Boolean) {
         Icon(
             imageVector = BerryIcons.Info,
             contentDescription = null,
-            tint = MaterialTheme.hapi.hint,
+            tint = MaterialTheme.berry.hint,
             modifier = Modifier.size(14.dp).align(Alignment.Top).padding(top = 1.dp),
         )
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
         )
     }
 }
@@ -4266,7 +4266,7 @@ internal fun ContentSearchEmptyState(contentSearch: ContentSearchState, scrollab
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.hapi.hint,
+            color = MaterialTheme.berry.hint,
             modifier = Modifier.testTag("session-content-search-empty"),
         )
     }
@@ -4365,7 +4365,7 @@ private fun EmptyState(
             Icon(
                 imageVector = SessionsEmptyGlyph,
                 contentDescription = null,
-                tint = MaterialTheme.hapi.hint,
+                tint = MaterialTheme.berry.hint,
                 modifier = Modifier
                     .size(44.dp)
                     .alpha(0.6f)
@@ -4453,7 +4453,7 @@ internal fun previewRow(
         updatedAt = updatedAt,
         pinned = pinned,
         metadata = SessionSummaryMetadata(
-            path = "/data/github/hapi",
+            path = "/data/github/berry",
             flavor = "claude",
             summary = SummaryText("Porting the session list to Compose"),
         ),
@@ -4467,7 +4467,7 @@ internal fun previewRow(
         },
     ),
     title = title,
-    projectLabel = "github/hapi",
+    projectLabel = "github/berry",
     worktreeLabel = null,
     flavor = "claude",
     unread = unread,
@@ -4495,8 +4495,8 @@ private fun SessionRowsPreview() {
                     SessionSectionUi(
                         kind = SessionSectionKind.DIRECTORY,
                         rows = listOf(previewRow("s5", "Grouped open row"), previewRow("s6", "Another grouped row")),
-                        title = "github/hapi",
-                        key = "m1::/data/github/hapi",
+                        title = "github/berry",
+                        key = "m1::/data/github/berry",
                     ),
                 ),
                 nowMs = now,

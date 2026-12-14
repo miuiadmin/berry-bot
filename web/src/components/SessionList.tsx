@@ -2794,7 +2794,7 @@ export function SessionList(props: {
     }, [groups, allDirectoryGroups, effectivePinInProgressMode])
     // Save explicit folds only, never temporary search expansion or inferred liveness.
     const identity = api?.getReadStateScope?.()
-    const foldKey = identity ? `hapi.closed-projects.v1:${identity}` : null
+    const foldKey = identity ? `berry.closed-projects.v1:${identity}` : null
     const [foldRevision, setFoldRevision] = useState(0)
     const savedFolds = useMemo(() => readClosedProjects(foldKey), [foldKey, foldRevision])
     const [collapseOverrides, setCollapseOverrides] = useState<Map<string, boolean>>(
@@ -2804,7 +2804,7 @@ export function SessionList(props: {
         () => new Map()
     )
     // The sections fold like the groups do, and for the same reason: a refresh must not unfold what was folded.
-    const sectionsKey = identity ? `hapi.closed-sections.v1:${identity}` : null
+    const sectionsKey = identity ? `berry.closed-sections.v1:${identity}` : null
     const [sectionFoldRevision, setSectionFoldRevision] = useState(0)
     const savedSectionFolds = useMemo(() => readClosedProjects(sectionsKey), [sectionsKey, sectionFoldRevision])
     // A section opened on the way to a row (the click that reveals a running session) is not an opinion to keep.

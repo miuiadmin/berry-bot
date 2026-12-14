@@ -12,7 +12,7 @@ import {
 } from '@/modules/common/remote/RemoteLauncherBase';
 import type { CursorSession } from './session';
 import type { EnhancedMode } from './loop';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 // TODO(cursor-acp): remove legacy stream-json resume path after migration window.
@@ -285,7 +285,7 @@ class CursorRemoteLauncher extends RemoteLauncherBase {
             const child = spawn(getAgentLaunchCommand('cursor'), args, {
                 cwd,
                 // Pin the session's peer-tools preference so a legacy Cursor
-                // agent shelling `hapi ping-peer` resolves it in the fresh
+                // agent shelling `berry-bot ping-peer` resolves it in the fresh
                 // child process (#2056).
                 env: withPeerToolsPreference(this.session.client.peerToolsDisabled ?? isPeerToolsDisabled()),
                 stdio: ['ignore', 'pipe', 'pipe'],

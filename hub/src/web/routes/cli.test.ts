@@ -26,15 +26,15 @@ function authHeaders() {
 }
 
 let homeDir = ''
-let previousHapiHome: string | undefined
+let previousBerryHome: string | undefined
 
 // Actions runners under a full hub suite occasionally exceed bun's default 5s
 // hook budget during createConfiguration (seen as an unnamed
 // beforeEach/afterEach timeout). Give setup headroom — tiann/hapi#2514.
 beforeAll(async () => {
-    previousHapiHome = process.env.HAPI_HOME
-    homeDir = mkdtempSync(join(tmpdir(), 'hapi-cli-test-'))
-    process.env.HAPI_HOME = homeDir
+    previousBerryHome = process.env.BERRY_HOME
+    homeDir = mkdtempSync(join(tmpdir(), 'berry-cli-test-'))
+    process.env.BERRY_HOME = homeDir
     resetConfigurationForTests()
     const config = await createConfiguration()
     config._setCliApiToken('test-token', 'env', false)
@@ -42,8 +42,8 @@ beforeAll(async () => {
 }, 30_000)
 
 afterAll(() => {
-    if (previousHapiHome === undefined) delete process.env.HAPI_HOME
-    else process.env.HAPI_HOME = previousHapiHome
+    if (previousBerryHome === undefined) delete process.env.BERRY_HOME
+    else process.env.BERRY_HOME = previousBerryHome
     if (homeDir) {
         resetConfigurationForTests(homeDir)
         rmSync(homeDir, { recursive: true, force: true })
@@ -158,7 +158,7 @@ describe('cli resume routes', () => {
         })
     })
 
-    it('looks up the HAPI session that owns a Claude session id', async () => {
+    it('looks up the Berry Bot session that owns a Claude session id', async () => {
         const calls: unknown[] = []
         const app = createApp({
             resolveLocalResumeTargetByAgentSessionId: (agentSessionId: string, namespace: string, opts?: { machineId?: string }) => {
@@ -402,16 +402,16 @@ describe('cli lazy session creation', () => {
                     externalRefs: [
                         {
                             kind: 'github_pr',
-                            repo: 'tiann/hapi',
+                            repo: 'miuiadmin/berry-bot',
                             number: 1,
-                            url: 'https://github.com/tiann/hapi/pull/1',
+                            url: 'https://github.com/miuiadmin/berry-bot/pull/1',
                             role: 'primary'
                         },
                         {
                             kind: 'github_pr',
-                            repo: 'tiann/hapi',
+                            repo: 'miuiadmin/berry-bot',
                             number: 2,
-                            url: 'https://github.com/tiann/hapi/pull/2',
+                            url: 'https://github.com/miuiadmin/berry-bot/pull/2',
                             role: 'primary'
                         }
                     ]

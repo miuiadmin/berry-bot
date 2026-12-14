@@ -16,7 +16,7 @@ afterEach(async () => {
 
 describe('disablePeerTools setting', () => {
     it('defaults to off when settings.json is missing or unset', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-dpt-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-dpt-'))
         directories.push(dataDir)
         expect(await readDisablePeerToolsEnabled(dataDir)).toBe(false)
 
@@ -25,7 +25,7 @@ describe('disablePeerTools setting', () => {
     })
 
     it('persists true across reads', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-dpt-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-dpt-'))
         directories.push(dataDir)
         expect(await writeDisablePeerToolsEnabled(dataDir, true)).toBe(true)
         expect(await readDisablePeerToolsEnabled(dataDir)).toBe(true)
@@ -40,7 +40,7 @@ describe('disablePeerTools setting', () => {
     })
 
     it('serializes concurrent writers without clobbering unrelated fields', async () => {
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-dpt-race-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-dpt-race-'))
         directories.push(dataDir)
         const settingsFile = getSettingsFile(dataDir)
         await writeSettings(settingsFile, {

@@ -4,8 +4,8 @@ import {
     SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX,
     type CreateSessionTaskRequest,
     type SessionTask
-} from '@hapi/protocol'
-import type { SyncEvent } from '@hapi/protocol/types'
+} from '@berry/protocol'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store, type CancelQueuedMessageOptions, type CancelQueuedMessageResult } from '../store'
 import { SESSION_TASK_RUN_CANCEL_UNCONFIRMED } from '../store/sessionTasks'
 import type { StoredMessage } from '../store/types'

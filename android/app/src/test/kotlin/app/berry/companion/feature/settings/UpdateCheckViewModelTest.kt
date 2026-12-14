@@ -36,7 +36,7 @@ class UpdateCheckViewModelTest {
     }
 
     private fun apkFile(bytes: Int = 4096): File =
-        File.createTempFile("hapi-update-", ".apk").also {
+        File.createTempFile("berry-update-", ".apk").also {
             it.writeBytes(ByteArray(bytes) { index -> index.toByte() })
             created += it
         }

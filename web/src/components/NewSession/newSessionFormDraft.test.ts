@@ -9,7 +9,7 @@ import {
 
 describe('newSessionFormDraft', () => {
     it('drops Safe Yolo from a saved Codex draft without dropping other settings', () => {
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({
             agent: 'codex', model: 'custom-model', nativePermissionMode: 'safe-yolo', yoloMode: true
         }))
         expect(loadNewSessionFormDraft()).toMatchObject({ model: 'custom-model', nativePermissionMode: 'default' })
@@ -19,9 +19,9 @@ describe('newSessionFormDraft', () => {
     })
 
     it('restores an Antigravity draft from the YOLO-toggle era with a mode agy accepts', () => {
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({ agent: 'agy', model: 'auto', yoloMode: false }))
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({ agent: 'agy', model: 'auto', yoloMode: false }))
         expect(loadNewSessionFormDraft()).toMatchObject({ nativePermissionMode: 'request-review' })
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({ agent: 'agy', model: 'auto', yoloMode: true }))
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({ agent: 'agy', model: 'auto', yoloMode: true }))
         expect(loadNewSessionFormDraft()).toMatchObject({ nativePermissionMode: 'always-proceed' })
     })
 
@@ -152,7 +152,7 @@ describe('newSessionFormDraft', () => {
         // copilot moved to the native permission select before the YOLO
         // toggle era; its restore-time bridge target already settled on
         // 'default' and stays there (see yoloToggleMigrationMode in shared/src/flavors.ts).
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({
             agent: 'copilot',
             model: 'auto',
             cursorSelectedBase: 'auto',
@@ -173,7 +173,7 @@ describe('newSessionFormDraft', () => {
     })
 
     it('does not bridge a legacy yoloMode for opencode', () => {
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({
             agent: 'opencode',
             model: 'auto',
             cursorSelectedBase: 'auto',
@@ -194,7 +194,7 @@ describe('newSessionFormDraft', () => {
     })
 
     it('bridges a legacy yoloMode to yolo when restoring codex drafts (pin: codex stays in the allow-list)', () => {
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({
             agent: 'codex',
             model: 'auto',
             cursorSelectedBase: 'auto',
@@ -215,7 +215,7 @@ describe('newSessionFormDraft', () => {
     })
 
     it('maps legacy yoloMode to bypassPermissions when restoring claude drafts', () => {
-        sessionStorage.setItem('hapi:new-session-form-draft', JSON.stringify({
+        sessionStorage.setItem('berry:new-session-form-draft', JSON.stringify({
             agent: 'claude',
             model: 'auto',
             cursorSelectedBase: 'auto',

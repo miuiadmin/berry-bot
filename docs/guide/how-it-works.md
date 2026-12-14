@@ -1,10 +1,10 @@
 ---
-description: "HAPI architecture: the CLI wraps coding agents, a self-hosted hub syncs sessions, and web and native clients control them over REST, SSE and an encrypted relay."
+description: "Berry Bot architecture: the CLI wraps coding agents, a self-hosted hub syncs sessions, and web and native clients control them over REST, SSE and an encrypted relay."
 ---
 
 # How it Works
 
-HAPI connects coding agents, a self-hosted hub, and web/native clients for remote control.
+Berry Bot connects coding agents, a self-hosted hub, and web/native clients for remote control.
 
 ## Architecture Overview
 
@@ -23,26 +23,26 @@ HTTPS hub origin for native pairing; see [Deployment](./deployment.md).
 
 ## Components
 
-### HAPI CLI
+### Berry Bot CLI
 
 The CLI is a wrapper around AI coding agents. It supports multiple agent flavors out of the box — see [Supported agents](./agents.md) for the full list. It:
 
 - Starts and manages coding sessions
-- Registers sessions with the HAPI hub
+- Registers sessions with the Berry Bot hub
 - Relays messages and permission requests
 - Provides MCP (Model Context Protocol) tools
 
 **Key Commands:**
 ```bash
-hapi              # Choose an agent interactively and start a session
-hapi <agent>      # Start a supported agent directly (required in scripts)
-hapi runner start # Run background service for remote session spawning
-hapi ping-peer --list  # Active peers with machine and cwd (prefer MCP list_peers in-session)
+berry-bot              # Choose an agent interactively and start a session
+berry-bot <agent>      # Start a supported agent directly (required in scripts)
+berry-bot runner start # Run background service for remote session spawning
+berry-bot ping-peer --list  # Active peers with machine and cwd (prefer MCP list_peers in-session)
 ```
 
-MCP peer tools let an agent find, read, message, and spawn other sessions on the same hub and namespace: `list_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Runners can hide them with `HAPI_DISABLE_PEER_TOOLS=1`. See [Peer sessions](./peer-sessions.md).
+MCP peer tools let an agent find, read, message, and spawn other sessions on the same hub and namespace: `list_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Runners can hide them with `BERRY_DISABLE_PEER_TOOLS=1`. See [Peer sessions](./peer-sessions.md).
 
-### HAPI Hub
+### Berry Bot Hub
 
 The hub is the central service that connects everything:
 
@@ -83,7 +83,7 @@ capabilities, platform differences and install/pairing instructions.
 ### Starting a Session
 
 ```
-1. User runs `hapi` and chooses an agent
+1. User runs `berry-bot` and chooses an agent
          │
          ▼
 2. CLI starts the selected agent
@@ -159,7 +159,6 @@ Real-time bidirectional communication for:
 ### External Access: Tunnel
 
 For remote access outside your local network:
-- **Built-in relay** (`hapi hub --relay`, recommended) - Managed tunwg tunnel (WireGuard + TLS), no third-party account required
 - **Your own tunnel or reverse proxy** - Cloudflare Tunnel, ngrok, or an HTTPS reverse proxy in front of the hub
 - **Tailscale** - Mesh VPN for private networks
 
@@ -167,7 +166,7 @@ See [Installation → Hub setup](./installation.md#hub-setup) for details.
 
 ## Seamless Handoff
 
-HAPI's defining feature is the ability to seamlessly hand off control between local terminal and remote devices without losing session state.
+Berry Bot's defining feature is the ability to seamlessly hand off control between local terminal and remote devices without losing session state.
 
 ### Local Mode
 
@@ -202,7 +201,7 @@ Switch to remote mode when you need to step away:
 
 **Local → Remote:**
 - Open the session on your phone/web and send a message
-- HAPI keeps the conversation going on the same working machine
+- Berry Bot keeps the conversation going on the same working machine
 
 **Remote → Local:**
 - Continue typing in the terminal

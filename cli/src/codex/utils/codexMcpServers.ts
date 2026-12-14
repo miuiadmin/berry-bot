@@ -1,9 +1,9 @@
 /**
- * Helpers for carrying user-configured Codex MCP servers into HAPI sessions.
+ * Helpers for carrying user-configured Codex MCP servers into Berry Bot sessions.
  *
  * The app-server reports the effective Codex configuration, so keep external
  * entries opaque here. This preserves newer Codex MCP fields without making
- * HAPI duplicate Codex's transport schema.
+ * Berry Bot duplicate Codex's transport schema.
  */
 
 export interface CodexMcpServerConfig {
@@ -12,7 +12,7 @@ export interface CodexMcpServerConfig {
 
 export type CodexMcpServersConfig = Record<string, CodexMcpServerConfig>;
 
-export const HAPI_MCP_SERVER_NAME = 'hapi';
+export const BERRY_MCP_SERVER_NAME = 'hapi';
 
 export function extractCodexMcpServers(config: unknown): CodexMcpServersConfig {
     if (!isRecord(config) || !isRecord(config.mcp_servers)) {
@@ -21,7 +21,7 @@ export function extractCodexMcpServers(config: unknown): CodexMcpServersConfig {
 
     const servers: CodexMcpServersConfig = {};
     for (const [name, value] of Object.entries(config.mcp_servers)) {
-        if (name === HAPI_MCP_SERVER_NAME) {
+        if (name === BERRY_MCP_SERVER_NAME) {
             continue;
         }
         if (!isMcpServerConfig(value)) {
@@ -34,13 +34,13 @@ export function extractCodexMcpServers(config: unknown): CodexMcpServersConfig {
 
 export function mergeCodexMcpServers(
     userMcpServers: CodexMcpServersConfig,
-    hapiMcpServers: CodexMcpServersConfig
+    berryMcpServers: CodexMcpServersConfig
 ): CodexMcpServersConfig {
     const merged = { ...userMcpServers };
-    delete merged[HAPI_MCP_SERVER_NAME];
+    delete merged[BERRY_MCP_SERVER_NAME];
     return {
         ...merged,
-        ...hapiMcpServers
+        ...berryMcpServers
     };
 }
 

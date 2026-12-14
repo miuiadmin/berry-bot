@@ -102,8 +102,8 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
     return (
         <MessagePrimitive.Root
             id={elementId}
-            data-hapi-message-role="assistant"
-            data-hapi-source-message-ids={sourceMessageIds?.join(' ') || undefined}
+            data-berry-message-role="assistant"
+            data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
             className={`happy-message ${rootClass} scroll-mt-4`}
         >
             {isCliOutput

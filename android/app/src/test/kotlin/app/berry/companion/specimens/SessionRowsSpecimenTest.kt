@@ -142,7 +142,7 @@ class SessionRowsSpecimenTest {
             "speedcat/fx-event-compact-summary" to "claude",
             "notes/fx-agy-tool-action-run-command" to "codex",
             "speedcat/fx-agy-message" to "claude",
-            "hapi/fx-codex-shared-plan-available" to "codex",
+            "berry/fx-codex-shared-plan-available" to "codex",
             "notes/fx-codex-review-verdict" to "codex",
         ).mapIndexed { index, (name, flavor) ->
             val path = "/Users/me/code/$name"

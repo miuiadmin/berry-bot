@@ -1,5 +1,5 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
-import { PASSKEY_COMPLETE_PATH, PASSKEY_ORIGIN } from '@hapi/protocol/passkey'
+import { PASSKEY_COMPLETE_PATH, PASSKEY_ORIGIN } from '@berry/protocol/passkey'
 import { parseCeremonyRequest } from './request'
 
 const title = document.querySelector<HTMLHeadingElement>('h1')!
@@ -16,7 +16,7 @@ async function setup() {
     }
     const request = await parseCeremonyRequest(fragment)
     hubLabel.textContent = request.hub
-    title.textContent = request.operation === 'register' ? 'Add a HAPI passkey' : 'Sign in to HAPI'
+    title.textContent = request.operation === 'register' ? 'Add a Berry Bot passkey' : 'Sign in to Berry Bot'
     status.textContent = 'Continue only if this is the Hub you intended to use.'
     proceed.disabled = false
     cancel.disabled = false

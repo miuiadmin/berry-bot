@@ -3,9 +3,9 @@ import { mergeSessionMetadataForSessionMerge } from './sessionCache'
 
 const prRef = {
     kind: 'github_pr' as const,
-    repo: 'tiann/hapi',
+    repo: 'miuiadmin/berry-bot',
     number: 1160,
-    url: 'https://github.com/tiann/hapi/pull/1160',
+    url: 'https://github.com/miuiadmin/berry-bot/pull/1160',
     role: 'primary' as const
 }
 

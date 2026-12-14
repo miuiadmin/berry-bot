@@ -20,8 +20,8 @@
  * other adds or settles.
  */
 /** How an earlier version kept the entries: one list. Read once by a newer page, then let go. */
-const LEGACY_KEY = 'hapi:aborted-sends:v1'
-const ENTRY_KEY_PREFIX = 'hapi:aborted-send:v2:'
+const LEGACY_KEY = 'berry:aborted-sends:v1'
+const ENTRY_KEY_PREFIX = 'berry:aborted-send:v2:'
 export const ABORTED_SEND_MAX_AGE_MS = 10 * 60_000
 
 /**

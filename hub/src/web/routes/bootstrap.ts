@@ -1,9 +1,11 @@
-import { compareSessionSummaries, toSlimSessionSummary, DEFAULT_PR_CHIP_DISPLAY } from '@hapi/protocol'
+import { enrolled } from '../apiRollout'
+import { compareSessionSummaries, toSlimSessionSummary, DEFAULT_PR_CHIP_DISPLAY } from '@berry/protocol'
 import { Hono } from 'hono'
 import { getConfiguration } from '../../configuration'
 import { getProviderEnvironment } from '../../config/providerCredentials'
-import { listConfiguredVoiceBackends, resolveHubVoiceBackend } from '@hapi/protocol/voice'
+import { listConfiguredVoiceBackends, resolveHubVoiceBackend } from '@berry/protocol/voice'
 import { loadPrChipDisplayProfile } from '../../config/prChipDisplay'
+import { toolSemanticsFeature } from '../toolSemantics'
 import { readTelemetryLevelState } from '../../config/telemetryLevel'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
@@ -14,6 +16,7 @@ import {
     wantsJobStates
 } from '../listJobState'
 import { jsonWithWeakEtag } from '../weakEtag'
+import { timelineCapabilities } from '../timelinePolicy'
 import { requireSyncEngine } from './guards'
 
 /**
@@ -141,11 +144,14 @@ export function createBootstrapRoutes(getSyncEngine: () => SyncEngine | null): H
             backends: listConfiguredVoiceBackends(voiceEnv)
         }
 
+        const clientCapabilities = enrolled(c) ? timelineCapabilities() : {}
         const payload = {
             sessions,
             machines,
-            features,
+            features: { ...features, ...(enrolled(c) ? toolSemanticsFeature() : {}) },
             voiceBackend,
+            // Keep this inside the ETag source so a 304 cannot conceal rollout changes.
+            ...(Object.keys(clientCapabilities).length ? { clientCapabilities } : {}),
             // The clock the seeded rows' `attachedJobLiveUntil` is measured on,
             // sent only to callers that asked for verdicts. Without it the first
             // paint has no hub clock to age a `live` row with.

@@ -2,10 +2,10 @@
 // (`?jobStates=true` → `attachedJobState` / `attachedJobLiveUntil`).
 //
 // `swift test` cannot run in this repo: Command Line Tools ships no
-// `swift-testing` module, so the SPM test target (`HapiProtocolTests`) does not
+// `swift-testing` module, so the SPM test target (`BerryProtocolTests`) does not
 // build here (`xcodebuild` is blocked on an unaccepted Xcode licence). This
 // harness therefore compiles the *real* `SessionListModel.swift` above the real
-// `HapiClient` module and drives it through the store's real rebuild paths —
+// `BerryClient` module and drives it through the store's real rebuild paths —
 // only the HTTP transport is scripted (`ScriptedPerformer`), so no hub, no
 // network, no disk snapshot.
 //
@@ -31,13 +31,13 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-import HapiClient
-import HapiProtocol
+import BerryClient
+import BerryProtocol
 
 // MARK: - Scripted transport
 
 /// Answers every request from a FIFO of stubbed responses, recording what was
-/// asked (the same shape `HapiClientTests` uses, reduced to what this harness
+/// asked (the same shape `BerryClientTests` uses, reduced to what this harness
 /// needs).
 actor ScriptedPerformer: HTTPPerforming {
     private var requests: [URLRequest] = []
@@ -120,7 +120,7 @@ private let fullSessionJSON = """
     {"id":"s1","namespace":"default","seq":1,"createdAt":1,"active":false,\
     "thinking":false,"thinkingAt":0,"activeAt":10,"updatedAt":10,\
     "metadataVersion":1,"agentStateVersion":1,"todosUpdatedAt":0,\
-    "metadata":{"path":"/workspace/hapi","host":"test-host","flavor":"claude"}}
+    "metadata":{"path":"/workspace/berry","host":"test-host","flavor":"claude"}}
     """
 
 // MARK: - Fakes for the non-session collaborators
@@ -262,7 +262,7 @@ enum SessionListJobStatesHarness {
         }
 
         // ── 1. A full `Session` event rebuilds the row; both keys must survive.
-        guard let full = try? HapiJSON.decoder.decode(Session.self, from: Data(fullSessionJSON.utf8)) else {
+        guard let full = try? BerryJSON.decoder.decode(Session.self, from: Data(fullSessionJSON.utf8)) else {
             return failures + ["the full-session fixture did not decode"]
         }
         store.applySessionEvent(.sessionUpdated(namespace: nil, sessionId: "s1", data: .session(full)))
@@ -283,7 +283,7 @@ enum SessionListJobStatesHarness {
         // (`thinking` rather than `activeAt`: an `activeAt`-only patch is the
         // CLI keep-alive churn and the store deliberately keeps the previous
         // row, which would prove nothing about the patch path.)
-        guard let patch = try? HapiJSON.decoder.decode(SessionPatch.self, from: Data(#"{"thinking":true}"#.utf8)) else {
+        guard let patch = try? BerryJSON.decoder.decode(SessionPatch.self, from: Data(#"{"thinking":true}"#.utf8)) else {
             return failures + ["the patch fixture did not decode"]
         }
         store.applySessionEvent(.sessionUpdated(namespace: nil, sessionId: "s1", data: .patch(patch)))
@@ -300,7 +300,7 @@ enum SessionListJobStatesHarness {
         // ── …and a patch that *replaces* the projection drops the verdict with
         // it: the row falls back to the shared predicate until a read answers
         // again (keeping it would say "not busy" about a job that just started).
-        guard let jobPatch = try? HapiJSON.decoder.decode(
+        guard let jobPatch = try? BerryJSON.decoder.decode(
             SessionPatch.self,
             from: Data(#"{"attachedJob":{"version":8,"value":null}}"#.utf8)
         ) else {
@@ -319,7 +319,7 @@ enum SessionListJobStatesHarness {
 
         // ── 5. A row that carries no verdict (an older hub) answers from the
         // shared predicate — a second caller, never a second opinion.
-        guard var legacy = try? HapiJSON.decoder.decode(
+        guard var legacy = try? BerryJSON.decoder.decode(
             SessionSummary.self,
             from: Data(rowJSON(state: nil, until: nil).utf8)
         ) else {
@@ -338,7 +338,7 @@ enum SessionListJobStatesHarness {
         if legacy.jobState(nowMs: liveUntil) != .none {
             failures.append("an unknown verdict did not degrade to none")
         }
-        if let decoded = try? HapiJSON.decoder.decode(
+        if let decoded = try? BerryJSON.decoder.decode(
             SessionSummary.self,
             from: Data(rowJSON(state: "quiescing", until: nil).utf8)
         ), decoded.attachedJobState != AttachedJobPrimaryState.none {
@@ -349,7 +349,7 @@ enum SessionListJobStatesHarness {
         // restores rows without the sample that aged them, so the restore path has
         // no clock but the device's — and a claim made on that is worse than none
         // (`HubClock.hubNowMs()`).
-        guard var restored = try? HapiJSON.decoder.decode(
+        guard var restored = try? BerryJSON.decoder.decode(
             SessionSummary.self,
             from: Data(rowJSON().utf8)
         ) else {

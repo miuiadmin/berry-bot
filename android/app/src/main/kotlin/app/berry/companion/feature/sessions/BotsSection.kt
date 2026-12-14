@@ -58,7 +58,7 @@ import app.berry.companion.ui.components.Text
 import app.berry.companion.ui.components.rememberReducedMotion
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTokenSet
-import app.berry.companion.ui.theme.hapi
+import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
 import app.berry.data.store.BotListState
 import app.berry.protocol.wire.BotDisplayStatus
@@ -319,7 +319,7 @@ private fun BotRow(
     val tokens = MaterialTheme.berryTokens
     val iconSize = if (compact) 16.dp else 24.dp
     val statusColor = when (display.tone) {
-        BotStatusTone.NORMAL -> MaterialTheme.hapi.hint
+        BotStatusTone.NORMAL -> MaterialTheme.berry.hint
         BotStatusTone.WARNING -> tokens.badgeWarningText
         BotStatusTone.DANGER -> if (tokens.isDark) BerryPalette.red400 else BerryPalette.red600
     }
@@ -399,7 +399,7 @@ private fun BotRow(
                     Text(
                         text = reason,
                         fontSize = 11.sp,
-                        color = MaterialTheme.hapi.hint,
+                        color = MaterialTheme.berry.hint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("bot-row-error-${bot.id}"),
@@ -446,7 +446,7 @@ private fun BotRow(
                 Text(
                     text = label,
                     fontSize = 11.sp,
-                    color = if (armedFailedArchive) Color.White else MaterialTheme.hapi.hint,
+                    color = if (armedFailedArchive) Color.White else MaterialTheme.berry.hint,
                 )
             }
         } else if (homeSessionId != null && bot.state != "creating") {
@@ -459,7 +459,7 @@ private fun BotRow(
                 Icon(
                     imageVector = BerryIcons.Archive,
                     contentDescription = stringResource(R.string.bots_ledger_archive),
-                    tint = MaterialTheme.hapi.hint,
+                    tint = MaterialTheme.berry.hint,
                     modifier = Modifier.size(16.dp),
                 )
             }

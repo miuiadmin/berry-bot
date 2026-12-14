@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import type { AgentStateRequest } from '@hapi/protocol'
-import { buildBotItemCommentMessageLocalId, buildBotKickoffMessageLocalId, buildBotRequestNoticeMessageLocalId } from '@hapi/protocol'
+import type { AgentStateRequest } from '@berry/protocol'
+import { buildBotItemCommentMessageLocalId, buildBotKickoffMessageLocalId, buildBotRequestNoticeMessageLocalId } from '@berry/protocol'
 import { Store } from '../store'
 import { BOT_CREATION_STALE_MS, BOT_HOME_CHAT_GONE_MESSAGE, BotError, BotService, type BotEvent, type BotSessionView } from './botService'
 
@@ -197,17 +197,17 @@ describe('BotService.create', () => {
         expect(h.homeChatIds).toEqual([[home, home]])
         expect(h.spawned[0].sessionId).toBe(home)
 
-        expect(h.prepared).toEqual([{ machineId: 'mac', path: '~/.hapi/bots/release-captain', name: 'Release Captain' }])
+        expect(h.prepared).toEqual([{ machineId: 'mac', path: '~/.berry-bot/bots/release-captain', name: 'Release Captain' }])
         // The name travels with the launch: the session is named before anything runs under it.
         expect(h.spawned[0]).toEqual({
-            sessionId: home, name: 'Release Captain', machineId: 'mac', homeDir: '/resolved/home/me/.hapi/bots/release-captain', agent: 'claude',
+            sessionId: home, name: 'Release Captain', machineId: 'mac', homeDir: '/resolved/home/me/.berry-bot/bots/release-captain', agent: 'claude',
             model: undefined, permissionMode: 'bypassPermissions', namespace: 'default'
         })
         expect(bot).toMatchObject({
             name: 'Release Captain', purpose: 'Keep CI green.', machineId: 'mac', agent: 'claude', permissionMode: 'bypassPermissions',
             homeChatSessionId: home, state: 'active', machineOnline: true, homeChatActive: true
         })
-        expect(bot.homeDir).toBe('/resolved/home/me/.hapi/bots/release-captain')
+        expect(bot.homeDir).toBe('/resolved/home/me/.berry-bot/bots/release-captain')
         await settle()
         expect(h.delivered).toEqual([])
         expect(h.queued).toHaveLength(1)
@@ -893,7 +893,7 @@ describe('BotService ledger', () => {
         const text = h.delivered[0].text
         expect(text).not.toContain('back to "working"')
         // The title is quoted as data: a quote or bracket in it cannot reshape the header.
-        expect(text).toContain('[hapi item #1 "A \\"quoted] title"] Your owner commented.')
+        expect(text).toContain('[berry item #1 "A \\"quoted] title"] Your owner commented.')
     })
 
     it("delivers the owner's answer even to a paused bot: the owner started it", async () => {
@@ -984,7 +984,7 @@ describe('BotService views', () => {
         expect(h.delivered[0]).toMatchObject({ sessionId: home })
         expect(h.delivered[0].text).toContain('Refactor worker')
         expect(h.delivered[0].text).toContain('git push --force')
-        expect(h.delivered[0].text).toContain('hapi peer-answer')
+        expect(h.delivered[0].text).toContain('berry-bot peer-answer')
         expect(h.delivered[2].text).toContain('Nightly worker')
 
         // A paused bot is not disturbed; the request still shows under "needs you".

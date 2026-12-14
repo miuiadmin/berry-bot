@@ -6,8 +6,8 @@ import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { getProcessStartMarker } from '@/utils/process';
 import { OpencodeSession } from './session';
 import { OpenCodeRewind, OpenCodeRuntimeGate } from './rewind';
-import type { OpenCodeRewindReport } from '@hapi/protocol/apiTypes';
-import type { OpenCodeRewindOperation } from '@hapi/protocol/schemas';
+import type { OpenCodeRewindReport } from '@berry/protocol/apiTypes';
+import type { OpenCodeRewindOperation } from '@berry/protocol/schemas';
 
 // Windows FlushFileBuffers requires GENERIC_WRITE, which a read-only directory
 // handle does not carry, so fsyncSync on a directory fd fails there. The guard
@@ -81,7 +81,7 @@ function fixture() {
         return authoritative;
     });
     const consumeCommitted = vi.fn(async () => {});
-    const options = { directory, hapiSessionId: 'hapi', workerId: 'worker', gate,
+    const options = { directory, berrySessionId: 'berry-bot', workerId: 'worker', gate,
         baseUrl: 'http://native', nativeSessionId: 'native', headers: {}, request,
         report, getAuthoritativeOperation: async () => authoritative, flush: async () => true, isIdle: () => true,
         sourceCheckpoint: () => ({ sessionId: 'native', messageIds: rows.map(r => r.id), userMessageIds: ['u1', 'u2'], localMessageIds: [] }),
@@ -300,7 +300,7 @@ describe('OpenCode same-native-ID durable rewind', () => {
         const replacement = f.restart({ gate: replacementGate });
         try {
             expect(first.readIntent()).toBeUndefined();
-            await expect(replacement.recover(operation)).rejects.toThrow('Previous HAPI worker');
+            await expect(replacement.recover(operation)).rejects.toThrow('Previous Berry Bot worker');
             expect(replacementGate.isBlocked()).toBe(true);
             expect(f.report).not.toHaveBeenCalled();
         } finally { resume(); await running; }

@@ -44,7 +44,7 @@ interface SessionListOrderStore {
         get() = flowOf(null)
 
     /**
-     * Web `hapi-session-list-machine-filter` twin: the machine id (or
+     * Web `berry-session-list-machine-filter` twin: the machine id (or
      * [UNKNOWN_MACHINE_ID]) the operator last narrowed the list to, null for
      * All. App-wide like the web's localStorage key — the machine ids differ
      * per hub, but the one view choice follows the operator. A pick no
@@ -197,7 +197,7 @@ class SessionListOrderPrefs(private val dataStore: DataStore<Preferences>) : Ses
 
         /**
          * Deliberately outside the settings backup: the web does not export
-         * `hapi-session-list-machine-filter` either (a backup would carry one
+         * `berry-session-list-machine-filter` either (a backup would carry one
          * hub's machine ids to another hub, where they name nothing).
          */
         val MACHINE_FILTER_KEY: Preferences.Key<String> = stringPreferencesKey("session_list_machine_filter")

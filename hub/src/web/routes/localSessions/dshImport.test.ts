@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
-import { dshToTranscript } from '@hapi/protocol/localTranscript'
-import type { DshLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
+import { dshToTranscript } from '@berry/protocol/localTranscript'
+import type { DshLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import type { Machine, SyncEngine } from '../../../sync/syncEngine'
 import type { WebAppEnv } from '../../middleware/auth'
 import { Store } from '../../../store'
@@ -250,7 +250,7 @@ describe('DSH through the generic import route', () => {
         expect(calls.map((call) => call.payload.sessionIds![0])).toEqual(['a', 'b', 'c'])
     })
 
-    it('lists sessions with their extras flattened and marks the ones already in HAPI', async () => {
+    it('lists sessions with their extras flattened and marks the ones already in Berry Bot', async () => {
         const { app, store } = harness([dshTranscript('dsh-native-1')])
         stores.push(store)
         await importSessions(app, ['dsh-native-1'])

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
-import type { SyncEvent } from '@hapi/protocol/types'
+import type { SyncEvent } from '@berry/protocol/types'
 import { SyncEngine } from './syncEngine'
 
 const NAMESPACE = 'default'
