@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants, zstdCompressSync } from 'node:zlib'
-import { ListLocalSessionsRpcResponseSchema, dshToTranscript, dshToTranscriptSummary } from '@hapi/protocol/localTranscript'
-import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
+import { ListLocalSessionsRpcResponseSchema, dshToTranscript, dshToTranscriptSummary } from '@berry/protocol/localTranscript'
+import type { DshLocalSessionSummary, DshLocalSessionWithMessages } from '@berry/protocol/apiTypes'
 import {
     MAX_TRANSCRIPT_COMPRESSED_BYTES,
     type DshFoldedMessage,

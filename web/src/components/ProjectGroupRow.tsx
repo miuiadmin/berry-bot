@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { MutationObserver, useMutation, useQueryClient } from '@tanstack/react-query'
-import { isLiveLifecycleState } from '@hapi/protocol'
+import { isLiveLifecycleState } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import type { SessionSummary } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'

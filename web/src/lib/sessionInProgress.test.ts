@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionSummary } from '@hapi/protocol'
+import type { SessionSummary } from '@berry/protocol'
 import {
     hasAgentForegroundWork,
     hasInProgressJobSession,

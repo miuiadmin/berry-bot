@@ -3,7 +3,7 @@ import { spawnWithTerminalGuard } from '@/utils/spawnWithTerminalGuard';
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 
-import type { CopilotAgentMode } from '@hapi/protocol';
+import type { CopilotAgentMode } from '@berry/protocol';
 import { assertSafeWindowsShellArg } from '@/grok/utils/windowsShellArgs';
 
 export function buildCopilotLocalArgs(opts: {
@@ -42,7 +42,7 @@ export async function copilotLocal(opts: {
         args,
         cwd: opts.path,
         // Pin the session's peer-tools preference so a Copilot agent shelling
-        // `hapi ping-peer` resolves it in the fresh child process (#2056).
+        // `berry-bot ping-peer` resolves it in the fresh child process (#2056).
         env: withPeerToolsPreference(opts.peerToolsDisabled ?? isPeerToolsDisabled()),
         signal: opts.abort,
         shell: process.platform === 'win32',

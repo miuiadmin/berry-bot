@@ -1,4 +1,4 @@
-import { INCLUSIVE_INPUT_TOKEN_USAGE_MARKER } from '@hapi/protocol/usage';
+import { INCLUSIVE_INPUT_TOKEN_USAGE_MARKER } from '@berry/protocol/usage';
 import { fileURLToPath } from 'node:url';
 import { recordCodexRateLimitsUpdate } from '@/agent/agentQuotas';
 import { logger } from '@/ui/logger';

@@ -13,13 +13,13 @@ vi.mock('@/agent/agentLaunchCommand', () => ({
 }));
 
 describe('cursorLocal peer-tools child env (#2056)', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS;
 
     afterEach(() => {
         if (original === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS;
+            delete process.env.BERRY_DISABLE_PEER_TOOLS;
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = original;
+            process.env.BERRY_DISABLE_PEER_TOOLS = original;
         }
         resetPeerToolsForTests();
         vi.mocked(spawnWithTerminalGuard).mockClear();
@@ -41,26 +41,26 @@ describe('cursorLocal peer-tools child env (#2056)', () => {
     }
 
     it('pins the disabled session snapshot into the child env', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
         await launchWith(true);
-        expect((await spawnedEnv()).HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        expect((await spawnedEnv()).BERRY_DISABLE_PEER_TOOLS).toBe('1');
     });
 
     it('pins an explicit enabled snapshot so later global flips cannot rewrite the child', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
         await launchWith(false);
-        expect((await spawnedEnv()).HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        expect((await spawnedEnv()).BERRY_DISABLE_PEER_TOOLS).toBe('0');
     });
 
     it('keeps a machine-level deploy override authoritative over the snapshot', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1';
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1';
         await launchWith(false);
-        expect((await spawnedEnv()).HAPI_DISABLE_PEER_TOOLS).toBe('1');
+        expect((await spawnedEnv()).BERRY_DISABLE_PEER_TOOLS).toBe('1');
     });
 
     it('falls back to the module state when no snapshot was captured', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
         await launchWith();
-        expect((await spawnedEnv()).HAPI_DISABLE_PEER_TOOLS).toBe('0');
+        expect((await spawnedEnv()).BERRY_DISABLE_PEER_TOOLS).toBe('0');
     });
 });

@@ -1,6 +1,6 @@
 // Mode data retained for protocol/config helpers. Codex execution is shared/runtime.ts.
 import type { ReasoningEffort } from './appServerTypes';
-import type { CodexCollaborationMode, PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { CodexCollaborationMode, PermissionModeOf, Flavors } from '@berry/protocol/types';
 
 export type PermissionMode = PermissionModeOf<typeof Flavors.codex>;
 

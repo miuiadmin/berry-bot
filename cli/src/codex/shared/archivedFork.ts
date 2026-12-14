@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { ForkArchivedCodexRequest, ForkArchivedCodexResponse } from '@hapi/protocol/apiTypes'
+import type { ForkArchivedCodexRequest, ForkArchivedCodexResponse } from '@berry/protocol/apiTypes'
 import { ApiClient } from '@/api/api'
 import { CodexAppServerClient } from '../codexAppServerClient'
 import { initializeSharedClient } from './launch'
@@ -63,7 +63,7 @@ export async function performArchivedFork(
         await assertSourceInactive()
         const source = await readHistory(client, request.sourceThreadId)
         if (source.id !== request.sourceThreadId || source.parentThreadId) throw new Error('Archived fork requires an exact native root thread')
-        if (resolve(string(source.cwd) ?? '') !== resolve(request.directory)) throw new Error('Native source directory does not match the HAPI session')
+        if (resolve(string(source.cwd) ?? '') !== resolve(request.directory)) throw new Error('Native source directory does not match the Berry Bot session')
         if (record(source.status).type !== 'notLoaded') throw new Error('Native source is loaded; stop it before forking archived history')
         if (request.boundary) {
             const turns = (Array.isArray(source.turns) ? source.turns : []).map(record)

@@ -1,16 +1,16 @@
 /**
  * Per-session, workspace-local Cursor rule overlay for session status summaries.
  *
- * Cursor ACP has no HAPI-controlled system-prompt channel (unlike Claude / Codex /
+ * Cursor ACP has no Berry Bot-controlled system-prompt channel (unlike Claude / Codex /
  * OpenCode / Grok). It discovers rules from workspace `.cursor/rules/*.mdc`
  * files (plain `.md` is ignored) and global `~/.cursor` user rules. Editing the
- * global user rules would pollute the operator's non-HAPI Cursor experience, so
+ * global user rules would pollute the operator's non-Berry Bot Cursor experience, so
  * we install a transient, repo-local rule for the lifetime of a session and
  * remove it on teardown — only when the emit status-summary setting is on.
  *
- * Concurrent sessions sharing a cwd share ownership state under HAPI_HOME (not
+ * Concurrent sessions sharing a cwd share ownership state under BERRY_HOME (not
  * inside the workspace) with live PIDs so: (1) only the last live owner restores
- * the pre-HAPI file, (2) crashed owners are reaped on the next install, and
+ * the pre-Berry Bot file, (2) crashed owners are reaped on the next install, and
  * (3) `git add -A` cannot stage bookkeeping sidecars.
  *
  * Non-clobbering discipline (mirrors how a config overlay behaves): if the user
@@ -37,6 +37,7 @@ import {
     unlinkSync,
     writeFileSync
 } from 'node:fs';
+import { resolveBerryHomeDir } from '@/runtime/compatibility';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { SESSION_SUMMARY_CONTRACT_LINE } from '@/modules/common/sessionSummaryInstruction';
@@ -44,22 +45,22 @@ import { logger } from '@/ui/logger';
 import { isProcessAlive } from '@/utils/process';
 
 /** Preferred rule filename; fall back when Git already tracks this path. */
-export const RULE_FILENAME_PRIMARY = 'hapi-session.mdc';
+export const RULE_FILENAME_PRIMARY = 'berry-session.mdc';
 /** Alternate when the primary path is git-tracked (still alwaysApply). */
-export const RULE_FILENAME_ALTERNATE = 'hapi-session-summary.mdc';
+export const RULE_FILENAME_ALTERNATE = 'berry-bot-session-summary.mdc';
 const RULE_CANDIDATES = [RULE_FILENAME_PRIMARY, RULE_FILENAME_ALTERNATE] as const;
 const OWNERSHIP_LOCK_RETRY_INTERVAL_MS = 50;
 const OWNERSHIP_LOCK_MAX_ATTEMPTS = 100;
 
 /** Prefix for `.git/info/exclude` lease markers (do not commit transient rule). */
-export const HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX = '# hapi-cursor-notify-rule';
+export const BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX = '# berry-cursor-notify-rule';
 
 /**
  * Hidden marker identifying files this overlay owns. Lets us distinguish a
- * user's pre-existing rule (back up + restore) from one written by another HAPI
+ * user's pre-existing rule (back up + restore) from one written by another Berry Bot
  * session sharing the cwd.
  */
-export const HAPI_SESSION_RULE_SENTINEL = '<!-- hapi:session-summary-rule -->';
+export const BERRY_SESSION_RULE_SENTINEL = '<!-- berry:session-summary-rule -->';
 
 export interface CursorNotifyRuleOverlay {
     /** Absolute path of the rule file this overlay manages. */
@@ -93,13 +94,13 @@ type OverlayOwnershipState = {
     cwd: string;
     owners: OverlayOwner[];
     /**
-     * True once we have snapshotted the pre-HAPI rule state for this cwd.
+     * True once we have snapshotted the pre-Berry Bot rule state for this cwd.
      * Distinguishes "never captured" from "captured as absent" (`restore: null`).
      */
     snapshotTaken: boolean;
-    /** Pre-HAPI rule bytes when `snapshotTaken`; null means no file existed. */
+    /** Pre-Berry Bot rule bytes when `snapshotTaken`; null means no file existed. */
     restore: string | null;
-    /** Pre-HAPI file mode bits (permission only) when restore content was captured. */
+    /** Pre-Berry Bot file mode bits (permission only) when restore content was captured. */
     restoreMode: number | null;
 };
 
@@ -134,7 +135,7 @@ export function buildNotifyRuleContent(opts: { project?: string | null; agentId?
         '---',
         'alwaysApply: true',
         '---',
-        HAPI_SESSION_RULE_SENTINEL,
+        BERRY_SESSION_RULE_SENTINEL,
         '',
         '# Session status summary',
         '',
@@ -193,7 +194,7 @@ export function installCursorNotifyRuleOverlay(
     // Dirs we create so cleanup can prune exactly what we added (deepest first).
     const createdDirs: string[] = [];
     let cleaned = false;
-    /** Owner row written to HAPI_HOME state (even if the workspace rule write fails). */
+    /** Owner row written to BERRY_HOME state (even if the workspace rule write fails). */
     let registered = false;
     /** Workspace rule successfully overwritten with generated content. */
     let installed = false;
@@ -240,9 +241,9 @@ export function installCursorNotifyRuleOverlay(
                 );
             }
             const stillOurs = current.status === 'ok'
-                && current.content.includes(HAPI_SESSION_RULE_SENTINEL);
+                && current.content.includes(BERRY_SESSION_RULE_SENTINEL);
 
-            // Always refresh when the on-disk file is non-HAPI user content —
+            // Always refresh when the on-disk file is non-Berry Bot user content —
             // including while another session is still live — so a mid-session
             // operator replacement is what last-owner cleanup restores.
             if (current.status === 'ok' && !stillOurs) {
@@ -254,7 +255,7 @@ export function installCursorNotifyRuleOverlay(
                     restoreMode: current.mode
                 };
             } else if (state.owners.length === 0 && !state.snapshotTaken) {
-                // First install (or recovered empty state): capture pre-HAPI bytes,
+                // First install (or recovered empty state): capture pre-Berry Bot bytes,
                 // including an explicit "file was absent" snapshot.
                 state = {
                     cwd: absCwd,
@@ -314,7 +315,7 @@ export function installCursorNotifyRuleOverlay(
                 }
 
                 // Last live owner. Restore from the shared snapshot whenever the
-                // on-disk rule is still HAPI-owned (or absent) — including when
+                // on-disk rule is still Berry Bot-owned (or absent) — including when
                 // *this* handle never finished install (crash-recovery peer that
                 // registered then failed). Mid-session user replacements without
                 // the sentinel are left alone.
@@ -332,7 +333,7 @@ export function installCursorNotifyRuleOverlay(
                     return;
                 }
                 const stillOurs = current.status === 'absent'
-                    || current.content.includes(HAPI_SESSION_RULE_SENTINEL);
+                    || current.content.includes(BERRY_SESSION_RULE_SENTINEL);
                 if (stillOurs) {
                     if (state.snapshotTaken && state.restore !== null) {
                         writeRuleFileNoFollow(
@@ -468,8 +469,8 @@ function resolveGitExcludePath(root: string): string | null {
     return isAbsolute(raw) ? raw : resolve(root, raw);
 }
 
-function hapiNotifyGitExcludeMarker(leaseId: string): string {
-    return `${HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} ${leaseId}`;
+function berryNotifyGitExcludeMarker(leaseId: string): string {
+    return `${BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} ${leaseId}`;
 }
 
 function parseExcludeLeasePid(leaseId: string): number | null {
@@ -482,7 +483,7 @@ function parseExcludeLeasePid(leaseId: string): number | null {
 }
 
 function appendExcludeLeaseUnlocked(excludePath: string, pattern: string, leaseId: string): void {
-    const marker = hapiNotifyGitExcludeMarker(leaseId);
+    const marker = berryNotifyGitExcludeMarker(leaseId);
     const existing = existsSync(excludePath) ? readFileSync(excludePath, 'utf-8') : '';
     const lines = existing.split(/\r?\n/);
     if (lines.includes(marker)) {
@@ -500,7 +501,7 @@ function removeExcludeLeaseUnlocked(excludePath: string, pattern: string, leaseI
     if (!existsSync(excludePath)) {
         return;
     }
-    const marker = hapiNotifyGitExcludeMarker(leaseId);
+    const marker = berryNotifyGitExcludeMarker(leaseId);
     const lines = readFileSync(excludePath, 'utf-8').split(/\r?\n/);
     const out: string[] = [];
     for (let i = 0; i < lines.length; i++) {
@@ -527,8 +528,8 @@ function pruneDeadExcludeLeasesUnlocked(excludePath: string): void {
     let removed = false;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i]!;
-        if (line.startsWith(`${HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} `)) {
-            const leaseId = line.slice(HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX.length + 1).trim();
+        if (line.startsWith(`${BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} `)) {
+            const leaseId = line.slice(BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX.length + 1).trim();
             const leasePid = parseExcludeLeasePid(leaseId);
             if (leasePid !== null && !isProcessAlive(leasePid)) {
                 removed = true;
@@ -707,18 +708,18 @@ function readRuleFile(path: string): RuleFileRead {
     }
 }
 
-function getHapiHomeDir(): string {
-    const fromEnv = process.env.HAPI_HOME?.trim();
+function getBerryHomeDir(): string {
+    const fromEnv = process.env.BERRY_HOME?.trim();
     if (fromEnv) {
         const expanded = fromEnv.replace(/^~(?=$|[/\\])/, homedir());
         return isAbsolute(expanded) ? expanded : resolve(expanded);
     }
-    return join(homedir(), '.hapi');
+    return resolveBerryHomeDir();
 }
 
 function getOverlayStateDir(absCwd: string, ruleRelPosix: string): string {
     const hash = createHash('sha256').update(`${absCwd}\0${ruleRelPosix}`).digest('hex').slice(0, 24);
-    return join(getHapiHomeDir(), 'cursor-notify-overlays', hash);
+    return join(getBerryHomeDir(), 'cursor-notify-overlays', hash);
 }
 
 function emptyOwnershipState(absCwd: string): OverlayOwnershipState {

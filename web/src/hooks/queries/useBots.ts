@@ -9,7 +9,7 @@ import type {
     CreateBotRequest,
     UpdateBotItemRequest,
     UpdateBotRequest
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { ApiError, apiErrorMessage, type ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 import { botOwningSession, type NeedsYouEntry } from '@/lib/bots'

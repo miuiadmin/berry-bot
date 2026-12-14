@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import { ApiError } from '@/api/client'
 import { SessionChat } from './SessionChat'
 import { AppContextProvider } from '@/lib/app-context'
@@ -10,7 +10,7 @@ import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider } from '@/lib/toast-context'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage, Machine, Session } from '@/types/api'
-import type { ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
+import type { ForkPreviewResponse } from '@berry/protocol/forkBoundary'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),

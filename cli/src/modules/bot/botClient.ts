@@ -3,8 +3,8 @@
  * answering another session's pending request.
  *
  * One implementation behind two entry points — MCP `bot_item` / `bot_task`
- * (registered only in a bot's home chat) and the shell commands `hapi item`,
- * `hapi task`, `hapi peer-answer`. Same hub JWT flow as ping-peer
+ * (registered only in a bot's home chat) and the shell commands `berry-bot item`,
+ * `berry-bot task`, `berry-bot peer-answer`. Same hub JWT flow as ping-peer
  * (`POST /api/auth` with the CLI access token, scoped to its namespace);
  * callers must not invent parallel auth or arbitrary hosts. HTTP is
  * injectable so every call is testable without a hub.
@@ -37,14 +37,14 @@ export class BotClientError extends Error {
 }
 
 export const BOT_AUTH_RECOVERY_HINT =
-    'On a remote runner, set HAPI_API_URL to the runner hub, and set CLI_API_TOKEN ' +
-    'or run `hapi auth login`. Inside a HAPI session prefer the MCP tools, which use ' +
+    'On a remote runner, set BERRY_API_URL to the runner hub, and set CLI_API_TOKEN ' +
+    'or run `berry-bot auth login`. Inside a Berry Bot session prefer the MCP tools, which use ' +
     'the session CLI credentials.'
 
 export function resolveBotApiUrl(apiUrl?: string): string {
     const raw = getActiveHubBaseUrl(apiUrl)
     if (!raw) {
-        throw new BotClientError('bad_args', `HAPI API URL is empty. ${BOT_AUTH_RECOVERY_HINT}`)
+        throw new BotClientError('bad_args', `Berry Bot API URL is empty. ${BOT_AUTH_RECOVERY_HINT}`)
     }
     // Bot calls only target the configured hub — never a host from tool args.
     return raw
@@ -60,7 +60,7 @@ export function resolveBotAccessToken(accessToken?: string): string {
     if (!token) {
         throw new BotClientError(
             'bad_args',
-            `CLI_API_TOKEN is required (run \`hapi auth login\`). ${BOT_AUTH_RECOVERY_HINT}`
+            `CLI_API_TOKEN is required (run \`berry-bot auth login\`). ${BOT_AUTH_RECOVERY_HINT}`
         )
     }
     return token
@@ -226,7 +226,7 @@ export async function botRequest<T>(
 }
 
 /**
- * Exit codes for the bot shell commands, following the `hapi job` convention:
+ * Exit codes for the bot shell commands, following the `berry-bot job` convention:
  * 2 bad arguments (or the peer-tools switch), 3 auth, 4 not found, 5 refused
  * by the hub, 1 anything else.
  */

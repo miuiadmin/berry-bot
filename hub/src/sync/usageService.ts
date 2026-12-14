@@ -1,4 +1,4 @@
-import type { UsageSummaryBucket, UsageSummaryResponse } from '@hapi/protocol/apiTypes'
+import type { UsageSummaryBucket, UsageSummaryResponse } from '@berry/protocol/apiTypes'
 import type { StoredMessage, StoredSession } from '../store'
 import type { UsageEvent } from '../store/usage'
 import type { Store } from '../store'
@@ -369,7 +369,7 @@ export function getUsageSummary(
     timeZone: string = 'UTC'
 ): UsageSummaryResponse {
     const sessions = store.sessions.getSessionsByNamespace(namespace)
-    // This is intentionally lazy. Existing HAPI databases have no usage table;
+    // This is intentionally lazy. Existing Berry Bot databases have no usage table;
     // the first dashboard request backfills history, while later requests only
     // update the idempotent event rows.
     collectUsageEvents(store, sessions)

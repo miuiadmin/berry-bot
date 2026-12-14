@@ -10,7 +10,7 @@ vi.mock('cross-spawn', () => ({
     }
 }))
 
-import { getHapiRunnerProcessIdentity, killProcess, killProcessTreeByPid } from './process'
+import { getBerryRunnerProcessIdentity, killProcess, killProcessTreeByPid } from './process'
 import { monotonicTimeMs } from './time'
 import { windowsSystemTool } from './windowsSystemTools'
 
@@ -71,7 +71,7 @@ describe('preparation signal deadline on POSIX', () => {
     })
 })
 
-describe('getHapiRunnerProcessIdentity on Windows', () => {
+describe('getBerryRunnerProcessIdentity on Windows', () => {
     it.each(['', '[]', '{}', '{broken', JSON.stringify([{ ProcessId: 100, CreationDate: 'generation' }]),
         JSON.stringify([{ ProcessId: process.pid }, { ProcessId: process.pid }]),
         JSON.stringify([{ ProcessId: process.pid }, { ProcessId: 1.5 }]),
@@ -106,7 +106,7 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
     it('reads the generation directly from CIM without a redundant tasklist probe', async () => {
         const { getProcessStartMarker } = await import('./process')
         spawnSyncMock.mockImplementation((command: string) => command === windowsSystemTool('powershell')
-            ? completed('generation-100') : completed('hapi.exe 100 Console'))
+            ? completed('generation-100') : completed('berry-bot.exe 100 Console'))
         expect(getProcessStartMarker(100)).toBe('generation-100')
         expect(spawnSyncMock.mock.calls.filter(call => call[0] === windowsSystemTool('tasklist'))).toHaveLength(0)
     })
@@ -153,29 +153,29 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('foreign')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('foreign')
         expect(spawnSyncMock.mock.calls.some((call) => call[0] === windowsSystemTool('powershell'))).toBe(true)
     })
 
     it('reports the runner when CIM identifies it', () => {
         spawnSyncMock.mockImplementation((cmd: string) => {
             if (cmd === windowsSystemTool('tasklist')) return unavailable(cmd)
-            if (cmd === windowsSystemTool('powershell')) return completed('hapi-local.exe runner start-sync')
+            if (cmd === windowsSystemTool('powershell')) return completed('berry-bot-local.exe runner start-sync')
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(9124)).toBe('runner')
+        expect(getBerryRunnerProcessIdentity(9124)).toBe('runner')
     })
 
     it('falls back to WMIC when PowerShell is unavailable', () => {
         spawnSyncMock.mockImplementation((cmd: string) => {
             if (cmd === windowsSystemTool('tasklist')) return unavailable(cmd)
             if (cmd === windowsSystemTool('powershell')) return unavailable(cmd)
-            if (cmd === windowsSystemTool('wmic')) return completed('hapi-local.exe runner start-sync')
+            if (cmd === windowsSystemTool('wmic')) return completed('berry-bot-local.exe runner start-sync')
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(9124)).toBe('runner')
+        expect(getBerryRunnerProcessIdentity(9124)).toBe('runner')
         expect(spawnSyncMock.mock.calls.some((call) => call[0] === windowsSystemTool('wmic'))).toBe(true)
     })
 
@@ -187,11 +187,11 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
                 powershellCalls += 1
                 return completed('')
             }
-            if (cmd === windowsSystemTool('wmic')) return completed('CommandLine\r\nhapi-local.exe runner start-sync\r\n')
+            if (cmd === windowsSystemTool('wmic')) return completed('CommandLine\r\nberry-bot-local.exe runner start-sync\r\n')
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(9124)).toBe('runner')
+        expect(getBerryRunnerProcessIdentity(9124)).toBe('runner')
         expect(spawnSyncMock.mock.calls.some((call) => call[0] === windowsSystemTool('wmic'))).toBe(true)
     })
 
@@ -203,18 +203,18 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('unknown')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('unknown')
     })
 
     it('falls back to WMIC when PowerShell exits non-zero', () => {
         spawnSyncMock.mockImplementation((cmd: string) => {
             if (cmd === windowsSystemTool('tasklist')) return unavailable(cmd)
             if (cmd === windowsSystemTool('powershell')) return completed('', 1)
-            if (cmd === windowsSystemTool('wmic')) return completed('hapi-local.exe runner start-sync')
+            if (cmd === windowsSystemTool('wmic')) return completed('berry-bot-local.exe runner start-sync')
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(9124)).toBe('runner')
+        expect(getBerryRunnerProcessIdentity(9124)).toBe('runner')
     })
 
     it('reports unknown when no probe reports a command line', () => {
@@ -225,7 +225,7 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('unknown')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('unknown')
     })
 
     it('reports dead when the pid exits while the probes run', () => {
@@ -239,7 +239,7 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
             return unavailable(cmd)
         })
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('dead')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('dead')
     })
 
     it('reports dead without probing when the pid is already gone', () => {
@@ -251,7 +251,7 @@ describe('getHapiRunnerProcessIdentity on Windows', () => {
             return completed('')
         })
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('dead')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('dead')
         expect(spawnSyncMock.mock.calls.every((call) => call[0] === windowsSystemTool('tasklist'))).toBe(true)
     })
 })
@@ -266,7 +266,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
                 // A synchronous OS query consumes real time even though it is
                 // not part of the timer used to yield between observations.
                 vi.setSystemTime(Date.now() + 400)
-                return completed(alive ? 'hapi.exe 7788 Console' : 'INFO: No tasks')
+                return completed(alive ? 'berry-bot.exe 7788 Console' : 'INFO: No tasks')
             }
             if (command === windowsSystemTool('taskkill') && args.includes('/F')) {
                 forcedAt = Date.now()
@@ -291,7 +291,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
         spawnSyncMock.mockImplementation((command: string) => {
             if (command === windowsSystemTool('tasklist')) {
                 vi.setSystemTime(Date.now() + 400)
-                return completed('hapi.exe 7788 Console')
+                return completed('berry-bot.exe 7788 Console')
             }
             return completed('')
         })
@@ -327,7 +327,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
     it('retains the upstream stop report while an expired lease prevents signalling', async () => {
         const reports: Array<import('./windowsProcessStop').WindowsStopReport> = []
         spawnSyncMock.mockImplementation((cmd: string, args: string[] = []) => {
-            if (cmd === windowsSystemTool('tasklist')) return completed('hapi.exe 5544 Console')
+            if (cmd === windowsSystemTool('tasklist')) return completed('berry-bot.exe 5544 Console')
             if (cmd === windowsSystemTool('powershell')) return completed(args.join(' ').includes('$children=') ? 'OK:5544' : 'generation')
             return completed('')
         })
@@ -345,7 +345,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
         spawnSyncMock.mockImplementation((cmd: string) => {
             if (cmd === windowsSystemTool('tasklist')) {
                 if (!delayed) { delayed = true; vi.advanceTimersByTime(100) }
-                return completed('hapi.exe 5544 Console')
+                return completed('berry-bot.exe 5544 Console')
             }
             return completed('')
         })
@@ -358,7 +358,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
     it('does not force taskkill when preparation expires during a refused soft signal', async () => {
         const deadline = monotonicTimeMs() + 100
         spawnSyncMock.mockImplementation((cmd: string) => {
-            if (cmd === windowsSystemTool('tasklist')) return completed('hapi.exe 5544 Console')
+            if (cmd === windowsSystemTool('tasklist')) return completed('berry-bot.exe 5544 Console')
             if (cmd === windowsSystemTool('taskkill')) { vi.advanceTimersByTime(100); return completed('', 1) }
             return completed('')
         })
@@ -389,7 +389,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
                 if (!alive) {
                     return completed('INFO: No tasks are running which match the specified criteria.')
                 }
-                return completed(`hapi.exe                      5544 Console                    1     5,000 K`)
+                return completed(`berry-bot.exe                      5544 Console                    1     5,000 K`)
             }
             if (cmd !== windowsSystemTool('taskkill')) {
                 return completed('')
@@ -437,7 +437,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
                 if (!alive) {
                     return completed('INFO: No tasks are running which match the specified criteria.')
                 }
-                return completed(`hapi.exe                      7788 Console                    1     5,000 K`)
+                return completed(`berry-bot.exe                      7788 Console                    1     5,000 K`)
             }
             if (cmd === windowsSystemTool('taskkill') && args.includes('/F')) {
                 alive = false
@@ -483,7 +483,7 @@ describe('killProcess on Windows (orphanReap / stopSession)', () => {
                 if (!alive) {
                     return completed('INFO: No tasks are running which match the specified criteria.')
                 }
-                return completed(`hapi.exe                      9901 Console                    1     5,000 K`)
+                return completed(`berry-bot.exe                      9901 Console                    1     5,000 K`)
             }
             if (cmd === windowsSystemTool('taskkill') && args.includes('/F')) {
                 alive = false
@@ -616,7 +616,7 @@ describe('killProcessTreeByPid on POSIX (pgrep tree scan)', () => {
     })
 })
 
-describe('getHapiRunnerProcessIdentity on POSIX', () => {
+describe('getBerryRunnerProcessIdentity on POSIX', () => {
     beforeEach(() => {
         setPlatform('linux')
         spawnSyncMock.mockReset()
@@ -634,14 +634,14 @@ describe('getHapiRunnerProcessIdentity on POSIX', () => {
     })
 
     it('reports the runner from the ps command line', () => {
-        spawnSyncMock.mockReturnValueOnce(completed('hapi runner start-sync'))
+        spawnSyncMock.mockReturnValueOnce(completed('berry-bot runner start-sync'))
 
-        expect(getHapiRunnerProcessIdentity(9124)).toBe('runner')
+        expect(getBerryRunnerProcessIdentity(9124)).toBe('runner')
     })
 
     it('reports unknown when ps cannot report a command line', () => {
         spawnSyncMock.mockReturnValueOnce(completed(''))
 
-        expect(getHapiRunnerProcessIdentity(8328)).toBe('unknown')
+        expect(getBerryRunnerProcessIdentity(8328)).toBe('unknown')
     })
 })

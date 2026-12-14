@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
-import type { SyncEvent } from '@hapi/protocol/types'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { SSEManager } from '../sse/sseManager'
 import { VisibilityTracker } from '../visibility/visibilityTracker'
@@ -144,7 +144,7 @@ describe('SyncEngine resumes a session whose scheduled message came due', () => 
             h.resume.result = refused('resume_unavailable', 'Retry after the agent has initialized')
             h.released.sessions = [h.idle.id]
             h.schedule(h.idle.id, 'local-1', 'report the build')
-            h.idle.metadata = { name: 'hapi' }
+            h.idle.metadata = { name: 'berry' }
 
             tick(h.engine)
             await settle()
@@ -154,7 +154,7 @@ describe('SyncEngine resumes a session whose scheduled message came due', () => 
                     type: 'toast',
                     data: {
                         title: 'Scheduled message not sent',
-                        body: '"report the build" is waiting in hapi: the session could not be resumed. The hub keeps retrying.',
+                        body: '"report the build" is waiting in berry: the session could not be resumed. The hub keeps retrying.',
                         sessionId: h.idle.id,
                         url: `/sessions/${h.idle.id}`
                     }
@@ -174,8 +174,8 @@ describe('SyncEngine resumes a session whose scheduled message came due', () => 
             tick(h.engine)
             await settle()
             expect(h.toasts.map(({ event }) => event.data.body)).toEqual([
-                '"report the build" is waiting in hapi: the session could not be resumed. The hub keeps retrying.',
-                '"ship it" is waiting in hapi: the session could not be resumed. The hub keeps retrying.'
+                '"report the build" is waiting in berry: the session could not be resumed. The hub keeps retrying.',
+                '"ship it" is waiting in berry: the session could not be resumed. The hub keeps retrying.'
             ])
         })
 

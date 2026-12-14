@@ -1,1 +1,1 @@
-export { getSessionTitle, hasSessionTitleSignal } from '@hapi/protocol/sessionTitle'
+export { getSessionTitle, hasSessionTitleSignal } from '@berry/protocol/sessionTitle'

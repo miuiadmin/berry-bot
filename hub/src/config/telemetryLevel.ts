@@ -1,4 +1,5 @@
-import type { TelemetryLevel } from '@hapi/protocol/telemetry'
+import { readHubEnv } from './environment'
+import type { TelemetryLevel } from '@berry/protocol/telemetry'
 import {
     getSettingsFile,
     readSettingsOrThrowCached,
@@ -13,7 +14,7 @@ import {
  * always-on telemetry would also be unacceptable to upstream review).
  *
  * Single source of truth: settings.json `telemetryLevel` (0-3, default 0).
- * `HAPI_TELEMETRY_LEVEL` env hard-overrides at read time (ops pin — wins for
+ * `BERRY_TELEMETRY_LEVEL` env hard-overrides at read time (ops pin — wins for
  * the whole process lifetime, and the L3 auto-fallback deliberately does not
  * fight it). `telemetryLevelChangedAt` is internal bookkeeping: the timestamp
  * the level last changed, driving the 24h L3 auto-fallback.
@@ -42,7 +43,7 @@ export function parseTelemetryLevel(raw: string | undefined): TelemetryLevel | n
 }
 
 export function readEnvTelemetryLevel(): TelemetryLevel | null {
-    return parseTelemetryLevel(process.env.HAPI_TELEMETRY_LEVEL)
+    return parseTelemetryLevel(readHubEnv('BERRY_TELEMETRY_LEVEL'))
 }
 
 export function resolveTelemetryLevel(

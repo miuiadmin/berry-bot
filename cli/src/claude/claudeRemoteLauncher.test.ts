@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -139,7 +139,7 @@ import { Session } from './session'
 // deterministic and fixture-backed instead of relying on a missing file.
 let configRoot: string | null = null
 beforeAll(() => {
-    configRoot = mkdtempSync(join(tmpdir(), 'hapi-rewind-launcher-'))
+    configRoot = mkdtempSync(join(tmpdir(), 'berry-bot-rewind-launcher-'))
     const projectDir = join(configRoot, 'projects', '/tmp/test'.replace(/[^a-zA-Z0-9]/g, '-'))
     mkdirSync(projectDir, { recursive: true })
     writeFileSync(join(projectDir, 'captured-session-id.jsonl'), [
@@ -741,10 +741,10 @@ describe('claudeRemoteLauncher resume anchor', () => {
         const { session, queue } = createSession(client, undefined)
 
         try {
-            session.setNativeSkillNames(['hapi'])
+            session.setNativeSkillNames(['berry-bot'])
             expect(session.expandSkillReference('$unknown inspect')).toBe('$unknown inspect')
-            expect(session.expandSkillReference('ask $hapi')).toBe('ask $hapi')
-            queue.push('$hapi inspect', { permissionMode: 'default' }, 'local-1')
+            expect(session.expandSkillReference('ask $berry-bot')).toBe('ask $berry-bot')
+            queue.push('$berry-bot inspect', { permissionMode: 'default' }, 'local-1')
             harness.switchAfterCall = 1
             harness.triggerSwitch = () => {
                 client.rpcHandlers.get(RPC_METHODS.Switch)?.()
@@ -752,7 +752,7 @@ describe('claudeRemoteLauncher resume anchor', () => {
 
             await claudeRemoteLauncher(session as any)
 
-            expect(harness.initialMessages).toEqual(['/hapi inspect'])
+            expect(harness.initialMessages).toEqual(['/berry-bot inspect'])
         } finally {
             session.stopKeepAlive()
         }
@@ -763,9 +763,9 @@ describe('claudeRemoteLauncher resume anchor', () => {
         const { session, queue } = createSession(client, undefined)
 
         try {
-            session.setNativeSkillNames(['hapi'])
+            session.setNativeSkillNames(['berry-bot'])
             const prompt = session.expandSkillReference(
-                '$hapi inspect',
+                '$berry-bot inspect',
                 '@C:\\Users\\Jane Doe\\input.txt'
             )
             queue.push(prompt, { permissionMode: 'default' }, 'local-1')
@@ -777,7 +777,7 @@ describe('claudeRemoteLauncher resume anchor', () => {
             await claudeRemoteLauncher(session as any)
 
             expect(harness.initialMessages).toEqual([
-                '/hapi inspect\n\n@C:\\Users\\Jane Doe\\input.txt'
+                '/berry-bot inspect\n\n@C:\\Users\\Jane Doe\\input.txt'
             ])
         } finally {
             session.stopKeepAlive()

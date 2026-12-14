@@ -7,7 +7,7 @@ import { getSystemPrompt } from "./utils/systemPrompt";
 import { isPeerToolsDisabled, peerToolsEnvOverlay, withPeerToolsPreference } from '@/modules/common/peerTools';
 import { withBunRuntimeEnv } from "@/utils/bunRuntime";
 import { spawnWithTerminalGuard } from "@/utils/spawnWithTerminalGuard";
-import { getHapiBlobsDir } from "@/constants/uploadPaths";
+import { getBerryBlobsDir } from "@/constants/uploadPaths";
 import { stripNewlinesForWindowsShellArg } from "@/utils/shellEscape";
 import { getDefaultClaudeCodePath } from "./sdk/utils";
 import type { SessionModel } from "@/api/types";
@@ -110,8 +110,8 @@ export async function claudeLocal(opts: {
     logger.debug(`[ClaudeLocal] Using hook settings: ${opts.hookSettingsPath}`);
 
     // Add blobs directory for file upload access
-    args.push('--add-dir', getHapiBlobsDir());
-    logger.debug(`[ClaudeLocal] Adding blobs directory: ${getHapiBlobsDir()}`);
+    args.push('--add-dir', getBerryBlobsDir());
+    logger.debug(`[ClaudeLocal] Adding blobs directory: ${getBerryBlobsDir()}`);
 
     // Prepare environment variables
     // Note: Local mode uses global Claude installation
@@ -126,9 +126,9 @@ export async function claudeLocal(opts: {
         ...cleanEnv,
         DISABLE_AUTOUPDATER: '1',
         // Propagate the resolved peer-tools switch into the wrapped-agent env:
-        // shells spawning `hapi ping-peer` lose the wrapper's module memory,
+        // shells spawning `berry-bot ping-peer` lose the wrapper's module memory,
         // so the preference must travel as an explicit env value. Explicit
-        // claudeEnvVars still win; machine-level HAPI_DISABLE_PEER_TOOLS stays
+        // claudeEnvVars still win; machine-level BERRY_DISABLE_PEER_TOOLS stays
         // authoritative inside peerToolsEnvOverlay.
         ...peerToolsEnvOverlay(peerToolsDisabled),
         ...opts.claudeEnvVars

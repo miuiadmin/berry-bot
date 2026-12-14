@@ -11,7 +11,7 @@ import { findAttachedBinding, findColdBinding, findRuntime, readRuntimes, runtim
 const directories: string[] = [];
 afterEach(async () => { state.processes.clear(); state.auth = 'token'; await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
 async function fixture(): Promise<CodexRuntimeRecord> {
-    const home = await mkdtemp(join(tmpdir(), 'hapi-owner-')); directories.push(home); state.home = join(home, 'hapi');
+    const home = await mkdtemp(join(tmpdir(), 'berry-bot-owner-')); directories.push(home); state.home = join(home, 'berry-bot');
     return { id: 'owner', pid: 1111, marker: 'worker-start', serverPid: 2222, serverMarker: 'server-start', command: 'codex', args: [],
         codexHome: join(home, 'codex'), endpoint: 'unix://private', hub: 'hub', authHash: runtimeAuthHash(),
         sessions: { sid: { threadId: 'thread', namespace: 'ns', active: true } } };
@@ -60,12 +60,12 @@ describe('shared runtime ownership', () => {
         await saveRuntime(owner);
         await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('orphaned');
     });
-    it('protects one native store even across HAPI homes and scopes attach by authentication', async () => {
+    it('protects one native store even across Berry Bot homes and scopes attach by authentication', async () => {
         const owner = await fixture(); state.processes.set(1111, owner.marker); await saveRuntime(owner);
         expect(await findRuntime('sid')).toMatchObject({ id: owner.id });
         state.auth = 'other'; expect(await findRuntime('sid')).toBeUndefined();
-        state.home = join(directories[0], 'different-hapi');
-        await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('hapi resume sid');
+        state.home = join(directories[0], 'different-berry-bot');
+        await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('berry-bot resume sid');
         state.processes.clear(); expect(await withThreadOwnership(owner.codexHome, 'thread', 'new', async () => 'safe')).toBe('safe');
     });
     it('fails closed on corrupt records and unknown thread IDs after a creation timeout', async () => {
@@ -95,16 +95,16 @@ describe('external bridge ownership', () => {
     it('never permits owned cold resume of an attached thread, even after detach or worker death', async () => {
         const owner = await attachedFixture(); owner.sessions.sid.active = false; await saveRuntime(owner);
         expect(await findColdBinding(owner.codexHome, 'thread')).toBeUndefined();
-        await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('use hapi attach');
+        await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('use berry-bot attach');
         expect(await withThreadOwnership(owner.codexHome, 'different', 'new', async () => 'independent')).toBe('independent');
     });
     it('rejects implicit migration of a detached owned binding into an attached view', async () => {
         const owner = await fixture(); owner.sessions.sid.active = false; await saveRuntime(owner);
         await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {}, undefined, 'attached')).rejects.toThrow('no automatic migration');
     });
-    it('excludes a live or unverifiable attached generation across HAPI homes, but allows a dead worker to reattach', async () => {
+    it('excludes a live or unverifiable attached generation across Berry Bot homes, but allows a dead worker to reattach', async () => {
         const owner = await attachedFixture(); state.processes.set(owner.pid, owner.marker); await saveRuntime(owner);
-        state.home = join(directories[0], 'another-hapi');
+        state.home = join(directories[0], 'another-berry-bot');
         const attach = () => withThreadOwnership(owner.codexHome, 'thread', 'new', async () => 'ok', undefined, 'attached');
         await expect(attach()).rejects.toThrow('another Codex runtime');
         state.processes.set(owner.pid, undefined); await expect(attach()).rejects.toThrow('another Codex runtime');

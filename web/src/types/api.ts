@@ -9,7 +9,7 @@ import type {
     SessionSummary,
     SyncEvent as ProtocolSyncEvent,
     WorktreeMetadata
-} from '@hapi/protocol/types'
+} from '@berry/protocol/types'
 
 export type {
     AgyModelsResponse,
@@ -79,7 +79,7 @@ export type {
     UploadFileResponse,
     UsageMachineQuotasEntry,
     UsageQuotasResponse
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 
 export type {
     AgentState,
@@ -111,15 +111,15 @@ export type {
     ThreadGoalStatus,
     TodoItem,
     WorktreeMetadata
-} from '@hapi/protocol/types'
+} from '@berry/protocol/types'
 
 export type {
-    HapiSessionExport,
-    HapiSessionExportResponse,
-    HapiSessionExportWarning
-} from '@hapi/protocol/sessionExport'
+    BerrySessionExport,
+    BerrySessionExportResponse,
+    BerrySessionExportWarning
+} from '@berry/protocol/sessionExport'
 
-export type { ForkBoundary, ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
+export type { ForkBoundary, ForkPreviewResponse } from '@berry/protocol/forkBoundary'
 
 export type SessionMetadataSummary = {
     path: string
@@ -156,7 +156,7 @@ export type HubHealthResponse = {
     protocolVersion: number
     /**
      * The build this hub is, when the one who installed it said so
-     * (`HAPI_BUILD_TAG`): the hub's binary and the page it serves are one file,
+     * (`BERRY_BUILD_TAG`): the hub's binary and the page it serves are one file,
      * so this is also the page's version. `null` when nothing set it — the answer
      * to "which build is live" then still needs the file's hash (2026-12-11
      * audit, D8/D4).
@@ -167,6 +167,13 @@ export type HubHealthResponse = {
         titleSuggestion?: boolean
         /** Calls between runners: a runner of a build that opens a relay socket looks here before it does. */
         modelRelay?: boolean
+        timelineRead?: number
+        /** History/catch-up/context ranges over `POST /sessions/:id/timeline/query`, independent of `timelineRead`. */
+        timelineRange?: number
+        /** Batched provisional previews over `POST /sessions/previews`. */
+        previewBatch?: number
+        /** Saved-tail change verdicts over `POST /sync/check`. */
+        changeCheck?: number
     }
 }
 
@@ -499,7 +506,7 @@ export type CodexArchiveSessionResponse = {
 }
 
 export type CodexDesktopSyncRequest = {
-    // 中文注释：前端弹窗直接提交 Codex thread ID，后端会按这些 transcript 直接导入到 Hapi。
+    // 中文注释：前端弹窗直接提交 Codex thread ID，后端会按这些 transcript 直接导入到 Berry Bot。
     sessionIds: string[]
     cwd?: string | null
     machineId?: string | null

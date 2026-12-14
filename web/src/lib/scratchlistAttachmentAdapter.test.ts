@@ -368,7 +368,7 @@ describe('createScratchlistAttachmentAdapter.send migrates chat-path chips (#122
             contentType: 'image/png',
             file,
             status: { type: 'requires-action', reason: 'composer-send' },
-            path: '/tmp/hapi-blobs/session-1/before-mode.png',
+            path: '/tmp/berry-blobs/session-1/before-mode.png',
             previewUrl: 'data:image/png;base64,iVBORw0KGgo=',
         } as never)
 
@@ -387,7 +387,7 @@ describe('createScratchlistAttachmentAdapter.send migrates chat-path chips (#122
                     __attachmentMetadata: {
                         ...hubAttachment,
                         previewUrl: 'data:image/png;base64,iVBORw0KGgo=',
-                        migratedFromPath: '/tmp/hapi-blobs/session-1/before-mode.png',
+                        migratedFromPath: '/tmp/berry-blobs/session-1/before-mode.png',
                     },
                 }),
             },
@@ -410,7 +410,7 @@ describe('createScratchlistAttachmentAdapter.send migrates chat-path chips (#122
             contentType: 'image/png',
             file,
             status: { type: 'requires-action', reason: 'composer-send' },
-            path: '/tmp/hapi-blobs/x.png',
+            path: '/tmp/berry-blobs/x.png',
         } as never)).rejects.toThrow(/quota|Failed to migrate/i)
     })
 

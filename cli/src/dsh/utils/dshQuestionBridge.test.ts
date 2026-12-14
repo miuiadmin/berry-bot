@@ -5,13 +5,13 @@ import { shouldUseDshNativeQuestions, startDshQuestionBridge } from './dshQuesti
 describe('native DSH question admission', () => {
     it('enables the stock launch shape without touching legacy ACP commands', () => {
         expect(shouldUseDshNativeQuestions({})).toBe(true)
-        const official = { HAPI_DSH_ACP_COMMAND: '/usr/local/bin/dsh', HAPI_DSH_ACP_ARGS_JSON: '["--profile","acp"]' }
+        const official = { BERRY_DSH_ACP_COMMAND: '/usr/local/bin/dsh', BERRY_DSH_ACP_ARGS_JSON: '["--profile","acp"]' }
         expect(shouldUseDshNativeQuestions(official)).toBe(true)
-        expect(shouldUseDshNativeQuestions({ ...official, HAPI_DSH_NATIVE_QUESTIONS: '0' })).toBe(false)
-        const custom = { ...official, HAPI_DSH_ACP_COMMAND: '/custom/bin/dsh-adapter' }
+        expect(shouldUseDshNativeQuestions({ ...official, BERRY_DSH_NATIVE_QUESTIONS: '0' })).toBe(false)
+        const custom = { ...official, BERRY_DSH_ACP_COMMAND: '/custom/bin/dsh-adapter' }
         expect(shouldUseDshNativeQuestions(custom)).toBe(false)
-        expect(shouldUseDshNativeQuestions({ ...custom, HAPI_DSH_NATIVE_QUESTIONS: '1' })).toBe(true)
-        expect(shouldUseDshNativeQuestions({ ...official, HAPI_DSH_ACP_ARGS_JSON: '["--different"]' })).toBe(false)
+        expect(shouldUseDshNativeQuestions({ ...custom, BERRY_DSH_NATIVE_QUESTIONS: '1' })).toBe(true)
+        expect(shouldUseDshNativeQuestions({ ...official, BERRY_DSH_ACP_ARGS_JSON: '["--different"]' })).toBe(false)
     })
 
     it('requires the live backend credential and session, and cancels a waiting caller on disconnect', async () => {

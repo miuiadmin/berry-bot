@@ -21,7 +21,7 @@ function makeBot(store: Store, overrides: Partial<Parameters<Store['bots']['inse
         name: 'Ops',
         purpose: 'keeps CI green',
         machineId: 'mac-1',
-        homeDir: '/Users/me/.hapi/bots/ops',
+        homeDir: '/Users/me/.berry-bot/bots/ops',
         agent: 'claude',
         model: null,
         permissionMode: 'default',

@@ -6,9 +6,9 @@ import {
     getPermissionModeLabel,
     type AgentFlavor,
     type PermissionMode
-} from '@hapi/protocol'
-import type { UpdateHubSettingsRequest } from '@hapi/protocol/apiTypes'
-import type { ResolvedPeerSpawnDefaults } from '@hapi/protocol/peerSpawnDefaults'
+} from '@berry/protocol'
+import type { UpdateHubSettingsRequest } from '@berry/protocol/apiTypes'
+import type { ResolvedPeerSpawnDefaults } from '@berry/protocol/peerSpawnDefaults'
 import { apiErrorMessage } from '@/api/client'
 import { useTranslation, type Locale } from '@/lib/use-translation'
 import { useAppContext } from '@/lib/app-context'

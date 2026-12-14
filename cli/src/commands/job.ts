@@ -1,6 +1,6 @@
 import chalk from 'chalk'
 import { initializeToken } from '@/ui/tokenInit'
-import type { AttachedJobPatch, AttachedJobUpsert } from '@hapi/protocol'
+import type { AttachedJobPatch, AttachedJobUpsert } from '@berry/protocol'
 import {
     SessionJobError,
     SESSION_JOB_GATE,
@@ -68,14 +68,14 @@ export type ParsedJobArgs = {
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi job')} - Attach long-running work to a HAPI session (tiann/hapi#1404)
+${chalk.bold('berry-bot job')} - Attach long-running work to a Berry Bot session (tiann/hapi#1404)
 
 ${chalk.bold('When to use:')}
   ${SESSION_JOB_GATE.replaceAll('. ', '.\n  ')}
   Not thinking progress or in-agent background tools.
 
 ${chalk.bold('Agent contract:')}
-  Prefer ${chalk.bold('hapi job run')} — it heartbeats for you and marks completed/failed on exit.
+  Prefer ${chalk.bold('berry-bot job run')} — it heartbeats for you and marks completed/failed on exit.
   An idle agent cannot heartbeat; set-once jobs go amber after ~15m.
   ${chalk.bold('run/set require --progress')} unknown|fraction|until, except inferred numeric sleep countdowns.
   unknown → indeterminate stripes (no counts). fraction → remaining+total or done+total.
@@ -84,15 +84,15 @@ ${chalk.bold('Agent contract:')}
   ${chalk.bold('job update')}ing done/remaining (or use --progress unknown).
   Numeric ${chalk.bold('sleep N')} automatically infers ${chalk.bold('--progress until')} (supports multi-operand sleep N M).
   Never invent a fake percent.
-  Do not wrap hapi-restart-hub / stack-switch in job run (hub down → zombie running meter).
+  Do not wrap berry-bot-restart-hub / stack-switch in job run (hub down → zombie running meter).
 
 ${chalk.bold('Usage:')}
-  hapi job run <session> <job-key> --label <text> --progress unknown|fraction|until […] -- <cmd>…
-  hapi job set <session> <job-key> --label <text> --progress unknown|fraction|until […] [--force]
-  hapi job update <session> <job-key> [--expected-run-id UUID] [--remaining N] [--done N] [--total N] [--status running|completed|failed] [--wake-on-terminal] [--wake-prompt <text>] [--detail ...] [--force]
+  berry-bot job run <session> <job-key> --label <text> --progress unknown|fraction|until […] -- <cmd>…
+  berry-bot job set <session> <job-key> --label <text> --progress unknown|fraction|until […] [--force]
+  berry-bot job update <session> <job-key> [--expected-run-id UUID] [--remaining N] [--done N] [--total N] [--status running|completed|failed] [--wake-on-terminal] [--wake-prompt <text>] [--detail ...] [--force]
                        [--clear-remaining|--clear-done|--clear-total|--clear-unit|--clear-detail]
-  hapi job clear <session> <job-key> [--expected-run-id UUID] [--force]
-  hapi job list <session>
+  berry-bot job clear <session> <job-key> [--expected-run-id UUID] [--force]
+  berry-bot job list <session>
 
 ${chalk.bold('A live meter (all three write commands):')}
   A meter whose supervisor still reports (a heartbeat inside 15m) is ${chalk.bold('live work')}:
@@ -141,7 +141,7 @@ ${chalk.bold('startedAt / elapsed:')}
   steal the older wrapper's PATCHes or DELETE the newer run.
 
 ${chalk.bold('Notes:')}
-  Hub-persisted. Prefer "$HAPI_SESSION_ID" when it matches the operator chat row
+  Hub-persisted. Prefer "$BERRY_SESSION_ID" when it matches the operator chat row
   (/sessions/<id> in the web URL). Remote Cursor runner may export a worker-row id —
   pass that URL uuid explicitly (see docs/guide/session-jobs.md).
   Needs a hub/CLI that includes the job subcommand (soup / feat build — not every npm release).
@@ -150,7 +150,7 @@ ${chalk.bold('Notes:')}
   Docs: docs/guide/session-jobs.md
 
 ${chalk.bold('Env:')}
-  HAPI_API_URL / CLI_API_TOKEN (or ~/.hapi/settings.json via \`hapi auth login\`)
+  BERRY_API_URL / CLI_API_TOKEN (or ~/.berry-bot/settings.json via \`berry-bot auth login\`)
 `)
 }
 
@@ -518,7 +518,7 @@ export function parseJobArgs(args: string[]): ParsedJobArgs {
 }
 
 /**
- * The moment `hapi job list` ages its heartbeats against: the hub's
+ * The moment `berry-bot job list` ages its heartbeats against: the hub's
  * `serverTime` when the hub named one, else this machine's clock (a hub of an
  * earlier build). A hub that answered is an authority on how old its own rows
  * are; the laptop is not — 5 minutes fast turns a row that died 20 minutes ago
@@ -531,7 +531,7 @@ export function jobListNowMs(serverTime: number | null | undefined): number {
 }
 
 /**
- * One job row as `hapi job list` prints it, with [nowMs] the moment its ages are
+ * One job row as `berry-bot job list` prints it, with [nowMs] the moment its ages are
  * measured from (see [jobListNowMs] — the hub's clock, never the laptop's).
  * A heartbeat still in the future is clamped to 0s rather than printed negative.
  */
@@ -552,7 +552,7 @@ export function formatCliJobLine(job: {
 }
 
 /**
- * The line `hapi job set` and `hapi job update` print about the row the hub just
+ * The line `berry-bot job set` and `berry-bot job update` print about the row the hub just
  * wrote, aged on the hub's own clock.
  *
  * `PUT`/`PATCH` answers carry no clock at all (just the row), so the reading used
@@ -587,7 +587,7 @@ export async function handleJobCommand(args: string[]): Promise<void> {
     if (parsed.help || !parsed.action) {
         showHelp()
         if (!parsed.action && !parsed.help) {
-            throw new SessionJobError('bad_args', 'missing action; usage: hapi job set|update|clear|list|run ...')
+            throw new SessionJobError('bad_args', 'missing action; usage: berry-bot job set|update|clear|list|run ...')
         }
         return
     }
@@ -642,13 +642,13 @@ export async function handleJobCommand(args: string[]): Promise<void> {
         // Nothing here ages a row — the erase answers `{ok: true}`, not a record — so this
         // line is the one print with no clock in it. `result.serverTime` still carries the
         // hub reading the command resolved through, for anything added here later: the ages
-        // of a `hapi job` line are the hub's to name, never this machine's.
+        // of a `berry-bot job` line are the hub's to name, never this machine's.
         console.log(`cleared ${parsed.jobKey} on ${result.sessionId}`)
         if (parsed.force === true) {
             // The one thing --force buys is the ability to erase work in progress: say
             // what that cost, so nobody reads a plain "cleared" as "the job stopped".
             console.error(
-                chalk.yellow('hapi job hint:'),
+                chalk.yellow('berry-bot job hint:'),
                 'erased with --force. If that job was still running, its process keeps going'
                 + ' and nothing records its end: no heartbeat, no terminal state, no wake.'
             )
@@ -696,7 +696,7 @@ export async function handleJobCommand(args: string[]): Promise<void> {
         // machine's (`formatWrittenJobLine`).
         console.log(`set ${formatWrittenJobLine(result.job, result.serverTime)}`)
         if (parsed.force === true) {
-            console.error(chalk.yellow('hapi job hint:'), LIVE_WRITE_FORCED_HINT)
+            console.error(chalk.yellow('berry-bot job hint:'), LIVE_WRITE_FORCED_HINT)
         }
         return
     }
@@ -773,10 +773,10 @@ export async function handleJobCommand(args: string[]): Promise<void> {
     }
     console.log(`updated ${formatWrittenJobLine(result.job, result.serverTime)}`)
     if (parsed.force === true) {
-        console.error(chalk.yellow('hapi job hint:'), LIVE_WRITE_FORCED_HINT)
+        console.error(chalk.yellow('berry-bot job hint:'), LIVE_WRITE_FORCED_HINT)
     }
     if (result.job.status === 'running' && result.job.remaining === 0) {
-        console.error(chalk.yellow('hapi job hint:'), SESSION_JOB_REMAINING_ZERO_HINT)
+        console.error(chalk.yellow('berry-bot job hint:'), SESSION_JOB_REMAINING_ZERO_HINT)
     }
 }
 
@@ -788,11 +788,11 @@ export const jobCommand: CommandDefinition = {
             await handleJobCommand(commandArgs)
         } catch (error) {
             if (error instanceof SessionJobError) {
-                console.error(chalk.red('hapi job:'), error.message)
+                console.error(chalk.red('berry-bot job:'), error.message)
                 process.exit(exitCodeForSessionJobError(error))
             }
             console.error(
-                chalk.red('hapi job:'),
+                chalk.red('berry-bot job:'),
                 error instanceof Error ? error.message : 'Unknown error'
             )
             if (process.env.DEBUG) {

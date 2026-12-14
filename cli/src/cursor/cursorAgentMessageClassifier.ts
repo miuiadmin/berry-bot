@@ -75,7 +75,7 @@ type Pattern = {
 //        "\n\nError: RetriableError: [canceled] http/2 stream closed..."
 //      -- same gRPC bracket notation as `Error: T:` but cursor-agent
 //      sometimes stringifies via RetriableError instead. Still a Cursor
-//      ACP session; HAPI persists agent messages in a codex-shaped
+//      ACP session; Berry Bot persists agent messages in a codex-shaped
 //      envelope (`convertAgentMessage`) which is NOT the Codex runner.
 //
 // The diagnostic strength is in the `[snake_case]` bracket form (gRPC's

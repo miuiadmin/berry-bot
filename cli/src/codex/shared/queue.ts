@@ -586,7 +586,7 @@ export class SharedCodexQueue {
     private async createBatch(entry: Entry, id: string, input: QueueInput, resumeInterrupted: boolean, batchKey: string): Promise<void> {
         // Never reuse an original member ID as the native client ID: steering a
         // member must not collide with batch consumption.
-        const clientId = `hapi-batch-${randomUUID()}`;
+        const clientId = `berry-bot-batch-${randomUUID()}`;
         const batch: Batch = { clientId, nativeId: '', key: batchKey, state: 'unknown', current: 0,
             versions: [this.version(input, [{ id, input }])] };
         this.batches[clientId] = batch; entry.batchId = clientId;

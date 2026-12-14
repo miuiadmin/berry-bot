@@ -42,7 +42,7 @@ const session: SessionSummary = {
     thinking: true,
     activeAt: Date.now(),
     updatedAt: Date.now(),
-    metadata: { path: '/work/hapi', name: 'Pending request navigation' },
+    metadata: { path: '/work/berry', name: 'Pending request navigation' },
     metadataVersion: 1,
     agentStateVersion: 1,
     todosUpdatedAt: 0,

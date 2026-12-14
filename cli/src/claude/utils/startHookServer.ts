@@ -232,7 +232,7 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
 
                     try {
                         // Dispatch before acknowledging so Codex cannot append the matching
-                        // transcript output before HAPI records the nested tool lifecycle.
+                        // transcript output before Berry Bot records the nested tool lifecycle.
                         onSessionHook(sessionId, data);
                     } catch (error) {
                         logger.debug('[hookServer] Error dispatching session hook:', error);

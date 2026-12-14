@@ -2,7 +2,7 @@ import {
     classifyKind,
     type AgentStateRequest,
     type PendingRequestKind
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { AgentState } from '@/types/api'
 
 export type PendingRequestEntry = {

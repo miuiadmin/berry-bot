@@ -84,7 +84,7 @@ describe('ApiClient prefetch: how long a page nobody took yet waits', () => {
         now += 6_000
         landFirst()
         expect(await asked).toEqual(body([row('a', 'a', 'aaaaaaaaaaaa')]))
-        markReconcilePage('session-1', { epoch: 3, rows: heldWindow() })
+        markReconcilePage('session-1', { epoch: 3, rows: heldWindow().set('a', 'aaaaaaaaaaaa') })
 
         // The reconcile takes the list that was started on the tap: it is not asked for again.
         const reconciled = await api.getMessages('session-1', { limit: 200 })

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SESSION_TASK_MIN_INTERVAL_MS, SessionTaskSchema, type SessionTask } from '@hapi/protocol'
+import { SESSION_TASK_MIN_INTERVAL_MS, SessionTaskSchema, type SessionTask } from '@berry/protocol'
 import {
     addTask,
     buildTaskSpec,

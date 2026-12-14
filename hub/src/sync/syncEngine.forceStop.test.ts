@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX, type SessionTask } from '@hapi/protocol'
-import type { SyncEvent } from '@hapi/protocol/types'
+import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX, type SessionTask } from '@berry/protocol'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { ABORT_RPC_TIMEOUT_MS, OPENCODE_REWIND_PENDING_MESSAGE, SyncEngine, type ForceStopResult } from './syncEngine'
@@ -660,7 +660,7 @@ describe('SyncEngine.forceStopSession', () => {
     })
 
     /**
-     * `hapi job run` is spawned under the agent's shell with `stdio: 'inherit'`, so the runner's tree-kill takes the
+     * `berry-bot job run` is spawned under the agent's shell with `stdio: 'inherit'`, so the runner's tree-kill takes the
      * supervisor with it: the terminal PATCH that would end the meter is never sent, and the row said `running` for the
      * rest of the hub's run. The stop used to cut that work without asking and without leaving a receipt
      * (2026-12-11 audit, I-2: this is where the production row came from).

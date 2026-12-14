@@ -265,9 +265,9 @@ describe('sessions routes', () => {
     it('returns structured externalRefs for a session', async () => {
         const externalRefs = [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1160,
-            url: 'https://github.com/tiann/hapi/pull/1160',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1160',
             role: 'primary' as const
         }]
         const session = createSession({
@@ -303,9 +303,9 @@ describe('sessions routes', () => {
             body: JSON.stringify({
                 externalRefs: [{
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 1162,
-                    url: 'https://github.com/tiann/hapi/pull/1162',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/1162',
                     role: 'primary'
                 }]
             })
@@ -318,9 +318,9 @@ describe('sessions routes', () => {
         const calls: unknown[] = []
         const externalRefs = [{
             kind: 'github_pr' as const,
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1162,
-            url: 'https://github.com/tiann/hapi/pull/1162',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1162',
             role: 'primary' as const,
             source: 'user' as const,
             linkedAt: 1_700_000_000_000
@@ -355,16 +355,16 @@ describe('sessions routes', () => {
                 externalRefs: [
                     {
                         kind: 'github_pr',
-                        repo: 'tiann/hapi',
+                        repo: 'miuiadmin/berry-bot',
                         number: 1,
-                        url: 'https://github.com/tiann/hapi/pull/1',
+                        url: 'https://github.com/miuiadmin/berry-bot/pull/1',
                         role: 'primary'
                     },
                     {
                         kind: 'github_pr',
-                        repo: 'tiann/hapi',
+                        repo: 'miuiadmin/berry-bot',
                         number: 2,
-                        url: 'https://github.com/tiann/hapi/pull/2',
+                        url: 'https://github.com/miuiadmin/berry-bot/pull/2',
                         role: 'primary'
                     }
                 ]
@@ -388,9 +388,9 @@ describe('sessions routes', () => {
             body: JSON.stringify({
                 ref: {
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 99,
-                    url: 'https://github.com/tiann/hapi/pull/99',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/99',
                     role: 'secondary'
                 }
             })

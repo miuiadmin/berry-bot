@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SessionReadState, SessionReadStateRequest } from '@hapi/protocol'
+import type { SessionReadState, SessionReadStateRequest } from '@berry/protocol'
 import { configureSessionReadState, markSessionUnread, getSessionLastSeenAt, getSessionManualUnreadAt, getUnreadSessionCount, observeSessionReadStates } from '@/lib/sessionLastSeen'
 import { useSelectedSessionSeen } from './useSelectedSessionSeen'
 

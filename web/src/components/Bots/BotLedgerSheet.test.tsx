@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BotItem, BotItemEvent, BotSummary, BotWorker, NeedsYouResponse, UpdateBotItemRequest, UpdateBotRequest } from '@hapi/protocol'
+import type { BotItem, BotItemEvent, BotSummary, BotWorker, NeedsYouResponse, UpdateBotItemRequest, UpdateBotRequest } from '@berry/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { queryKeys } from '@/lib/query-keys'
@@ -25,7 +25,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: 'Ship every week',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',

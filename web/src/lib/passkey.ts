@@ -1,4 +1,4 @@
-import { PASSKEY_ORIGIN, passkeyBase64url } from '@hapi/protocol/passkey'
+import { PASSKEY_ORIGIN, passkeyBase64url } from '@berry/protocol/passkey'
 import { ApiClient, ApiError } from '@/api/client'
 
 /** WebAuthn needs a secure context; plain-HTTP LAN addresses are not one. */
@@ -92,7 +92,7 @@ export function completePasskeyCallback(): void {
         }, window.location.origin)
         window.close()
     }
-    document.body.textContent = 'Return to the HAPI window to finish signing in.'
+    document.body.textContent = 'Return to the Berry Bot window to finish signing in.'
 }
 
 /** Best-effort label for a new passkey, e.g. "Chrome on macOS". */

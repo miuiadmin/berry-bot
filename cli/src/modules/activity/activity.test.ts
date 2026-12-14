@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
-import type { AgentActivitySession } from '@hapi/protocol/apiTypes'
+import type { AgentActivitySession } from '@berry/protocol/apiTypes'
 import {
     ACTIVITY_REPORT_SCHEMA,
     ActivityError,

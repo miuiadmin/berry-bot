@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import { clearLocalSessionSources, getLocalSessionSource, listLocalSessionFlavors, registerLocalSessionSource } from './registry'
 import { registerLocalSessionHandlers } from './rpcHandlers'
 import type { CliLocalSessionSource, LocalSessionHandlerDeps } from './types'

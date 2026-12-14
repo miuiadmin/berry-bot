@@ -1,9 +1,8 @@
+import { ACCESS_TOKEN_PREFIX, PASSKEY_SESSION_PREFIX } from '@/lib/storageKeys'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTelegramWebApp, isTelegramEnvironment } from './useTelegram'
 import type { AuthSource } from './useAuth'
 
-const ACCESS_TOKEN_PREFIX = 'hapi_access_token::'
-const PASSKEY_SESSION_PREFIX = 'hapi_passkey_session::'
 
 function getTelegramInitData(): string | null {
     const tg = getTelegramWebApp()

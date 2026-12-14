@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { CodexModelsResponse, CodexModelSummary } from '@hapi/protocol/apiTypes';
+import type { CodexModelsResponse, CodexModelSummary } from '@berry/protocol/apiTypes';
 import { CodexAppServerClient } from '@/codex/codexAppServerClient';
 import { resolveModelCatalogArgs } from '@/codex/utils/modelCatalog';
 import { resolveCodexHome } from '@/codex/utils/codexHome';
@@ -170,7 +170,7 @@ async function fetchCodexModelsFromAppServer(includeHidden: boolean): Promise<Co
         await client.connect();
         await client.initialize({
             clientInfo: {
-                name: 'hapi-codex-models',
+                name: 'berry-bot-codex-models',
                 version: '1.0.0'
             },
             capabilities: {

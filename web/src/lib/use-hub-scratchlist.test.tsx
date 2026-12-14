@@ -121,7 +121,7 @@ describe('useHubScratchlist - add', () => {
         expect(result.current.entries[0]?.text).toBe('new note')
     })
 
-    it('dedupes when SSE refetch lands before POST resolves (HAPI Bot, PR #896)', async () => {
+    it('dedupes when SSE refetch lands before POST resolves (upstream review bot, PR #896)', async () => {
         const queryClient = new QueryClient({
             defaultOptions: {
                 queries: { retry: false, gcTime: Infinity },
@@ -200,7 +200,7 @@ describe('useHubScratchlist - add', () => {
         expect(result.current.entries.map((e) => e.id)).toEqual(['a'])
     })
 
-    it('removes optimistic ghost when create fails before initial fetch populates (HAPI Bot, PR #896)', async () => {
+    it('removes optimistic ghost when create fails before initial fetch populates (upstream review bot, PR #896)', async () => {
         const sid = makeSid()
         let releaseFetch: (value: { entries: HubEntry[] }) => void = () => undefined
         const fetchDeferred = new Promise<{ entries: HubEntry[] }>((resolve) => {
@@ -298,7 +298,7 @@ describe('useHubScratchlist - delete', () => {
         expect(result.current.entries.map((e) => e.id).sort()).toEqual(['a', 'b'])
     })
 
-    it('keeps entry removed when hub returns 404 (deleted elsewhere) (HAPI Bot, PR #896)', async () => {
+    it('keeps entry removed when hub returns 404 (deleted elsewhere) (upstream review bot, PR #896)', async () => {
         const queryClient = new QueryClient({
             defaultOptions: {
                 queries: { retry: false, gcTime: Infinity },
@@ -361,7 +361,7 @@ describe('useHubScratchlist - update', () => {
         await waitFor(() => expect(result.current.entries[0]?.text).toBe('after'))
     })
 
-    it('drops entry when update returns 404 (deleted elsewhere) (HAPI Bot, PR #896)', async () => {
+    it('drops entry when update returns 404 (deleted elsewhere) (upstream review bot, PR #896)', async () => {
         const sid = makeSid()
         let fetchCount = 0
         const api = createMockApi({
@@ -448,7 +448,7 @@ describe('useHubScratchlist - localStorage migration', () => {
         await waitFor(() => expect(result.current.isLoading).toBe(false))
         await new Promise((r) => setTimeout(r, 30))
         expect(create).not.toHaveBeenCalled()
-        // HAPI Bot, PR #896 follow-up: migrationFlag-set without a
+        // upstream review bot, PR #896 follow-up: migrationFlag-set without a
         // dismiss flag now means 'completed' (banner shows on
         // remount) so the operator gets a chance to see and dismiss
         // the banner across page reloads.
@@ -527,7 +527,7 @@ describe('useHubScratchlist - localStorage migration', () => {
         expect(localStorage.getItem(`hapi.scratchlist.v2.banner-dismissed.${sid}`)).toBe('1')
     })
 
-    it('skips migration when localStorage is empty and pre-dismisses the banner (HAPI Bot, PR #896 follow-up)', async () => {
+    it('skips migration when localStorage is empty and pre-dismisses the banner (upstream review bot, PR #896 follow-up)', async () => {
         const sid = makeSid()
         const create = vi.fn()
         const api = createMockApi({
@@ -545,7 +545,7 @@ describe('useHubScratchlist - localStorage migration', () => {
         expect(result.current.migrationStatus).toBe('dismissed')
     })
 
-    it('persists FAILED entries back to localStorage and leaves the flag unset (HAPI Bot, PR #896)', async () => {
+    it('persists FAILED entries back to localStorage and leaves the flag unset (upstream review bot, PR #896)', async () => {
         // Migration partial failure: 2 entries in localStorage, the
         // first POST succeeds and the second throws. Per the bot
         // review, the failed entry must be written back to
@@ -587,7 +587,7 @@ describe('useHubScratchlist - localStorage migration', () => {
         expect(parsed[0]?.text).toBe('another')
     })
 
-    it('does not retry failed migration in a tight loop within the same mount (HAPI Bot, PR #896)', async () => {
+    it('does not retry failed migration in a tight loop within the same mount (upstream review bot, PR #896)', async () => {
         const sid = makeSid()
         seedV1Entries(sid)
         const create = vi.fn(async () => {
@@ -609,7 +609,7 @@ describe('useHubScratchlist - localStorage migration', () => {
         expect(create).toHaveBeenCalledTimes(callsAfterFailure)
     })
 
-    it('does NOT mirror an empty hub fetch into localStorage before migration runs (HAPI Bot, PR #896)', async () => {
+    it('does NOT mirror an empty hub fetch into localStorage before migration runs (upstream review bot, PR #896)', async () => {
         // Pre-fix the offline-cache effect would clobber the v1
         // entries with `[]` the moment the initial fetch returned an
         // empty list, racing the migration effect's localStorage

@@ -121,7 +121,7 @@ describe('NotifySummaryText', () => {
         renderText('Plain assistant prose.', 'complete', 'message-42')
 
         expect(screen.getByTestId('raw-markdown').parentElement).toHaveAttribute(
-            'data-hapi-source-message-id',
+            'data-berry-source-message-id',
             'message-42'
         )
     })

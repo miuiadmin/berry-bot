@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BotSummary } from '@hapi/protocol'
+import type { BotSummary } from '@berry/protocol'
 import type { ApiClient } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { en } from '@/lib/locales'
@@ -16,7 +16,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: '',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',

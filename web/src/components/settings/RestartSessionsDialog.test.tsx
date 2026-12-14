@@ -441,7 +441,7 @@ describe('RestartSessionsDialog', () => {
             error: new ApiError('HTTP 503', 503, 'restart_disabled', '{"code":"restart_disabled"}')
         }))
 
-        expect(screen.getByRole('alert')).toHaveTextContent('Restarting sessions is switched off on this hub (HAPI_SESSION_RESTART=off).')
+        expect(screen.getByRole('alert')).toHaveTextContent('Restarting sessions is switched off on this hub (BERRY_SESSION_RESTART=off).')
     })
 
     it('makes the list of sessions a keyboard-reachable, named region', () => {

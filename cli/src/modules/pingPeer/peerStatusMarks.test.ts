@@ -83,7 +83,7 @@ describe('inspect_peer pending requests', () => {
         })
         expect(report).toContain('pending requests (waiting on an answer): 1')
         expect(report).toContain('  - id req-1  tool Bash since 2023-11-14T22:13:20.000Z')
-        expect(report).toContain(`answer with: hapi peer-answer ${SESSION} <request id>`)
+        expect(report).toContain(`answer with: berry-bot peer-answer ${SESSION} <request id>`)
         const quiet = formatInspectPeerReport({
             sessionId: SESSION, name: 'Worker', active: true, thinking: false, flavor: 'claude', path: null,
             machine: null, lifecycleState: null, updatedAt: null, messages: []

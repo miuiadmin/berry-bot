@@ -19,7 +19,7 @@ vi.mock('@/api/auth', () => ({
 import { ApiClient } from './api'
 import { HubEntryManager, resetSharedHubEntryManagerForTests } from './hubEntryManager'
 import { buildSpawnHubEntryEnv } from '@/runner/run'
-import { HAPI_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch'
+import { BERRY_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch'
 
 const now = 1_710_000_000_000
 
@@ -32,7 +32,7 @@ function makeMachineRow(id = 'machine-1') {
         updatedAt: now,
         active: true,
         activeAt: now,
-        metadata: { host: 'test-host', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/tmp', happyHomeDir: '/tmp/.hapi' },
+        metadata: { host: 'test-host', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/tmp', happyHomeDir: '/tmp/.berry-bot' },
         metadataVersion: 1,
         runnerState: null,
         runnerStateVersion: 0,
@@ -63,14 +63,14 @@ function makeSessionRow(id = '11111111-1111-4111-8111-111111111111') {
 }
 
 describe('ApiClient multi-entry REST failover', () => {
-    const originalFallbackEnv = process.env.HAPI_API_FALLBACK_URLS
-    const originalHubEntryEnv = process.env[HAPI_HUB_ENTRY_ENV]
+    const originalFallbackEnv = process.env.BERRY_API_FALLBACK_URLS
+    const originalHubEntryEnv = process.env[BERRY_HUB_ENTRY_ENV]
 
     beforeEach(() => {
         configuration._setApiUrl('https://primary.example/')
         configuration._setExtraHeaders({})
-        delete process.env.HAPI_API_FALLBACK_URLS
-        delete process.env[HAPI_HUB_ENTRY_ENV]
+        delete process.env.BERRY_API_FALLBACK_URLS
+        delete process.env[BERRY_HUB_ENTRY_ENV]
         resetSharedHubEntryManagerForTests()
         axiosGetMock.mockReset()
         axiosPostMock.mockReset()
@@ -78,10 +78,10 @@ describe('ApiClient multi-entry REST failover', () => {
 
     afterEach(() => {
         resetSharedHubEntryManagerForTests()
-        if (originalFallbackEnv === undefined) delete process.env.HAPI_API_FALLBACK_URLS
-        else process.env.HAPI_API_FALLBACK_URLS = originalFallbackEnv
-        if (originalHubEntryEnv === undefined) delete process.env[HAPI_HUB_ENTRY_ENV]
-        else process.env[HAPI_HUB_ENTRY_ENV] = originalHubEntryEnv
+        if (originalFallbackEnv === undefined) delete process.env.BERRY_API_FALLBACK_URLS
+        else process.env.BERRY_API_FALLBACK_URLS = originalFallbackEnv
+        if (originalHubEntryEnv === undefined) delete process.env[BERRY_HUB_ENTRY_ENV]
+        else process.env[BERRY_HUB_ENTRY_ENV] = originalHubEntryEnv
     })
 
     it('fails over getOrCreateMachine from unreachable primary to fallback and updates HubEntryManager', async () => {
@@ -102,7 +102,7 @@ describe('ApiClient multi-entry REST failover', () => {
         const client = await ApiClient.create({ hubEntryManager: manager })
         const machine = await client.getOrCreateMachine({
             machineId: 'machine-failover',
-            metadata: { host: 'test-host', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/tmp', happyHomeDir: '/tmp/.hapi' },
+            metadata: { host: 'test-host', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/tmp', happyHomeDir: '/tmp/.berry-bot' },
         })
 
         expect(machine.id).toBe('machine-failover')
@@ -123,8 +123,8 @@ describe('ApiClient multi-entry REST failover', () => {
         manager.dispose()
     })
 
-    it('fails over getOrCreateSession when primary times out and honors HAPI_HUB_ENTRY as initial active entry', async () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
+    it('fails over getOrCreateSession when primary times out and honors BERRY_HUB_ENTRY as initial active entry', async () => {
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
         const calledUrls: string[] = []
         axiosPostMock.mockImplementation(async (url: string) => {
             calledUrls.push(url)
@@ -148,9 +148,9 @@ describe('ApiClient multi-entry REST failover', () => {
         ])
         expect(client.getHubEntryManager().getActiveBaseUrl()).toBe('https://fallback-a.example')
 
-        // A freshly spawned child that inherits HAPI_HUB_ENTRY starts straight on fallback-b.
+        // A freshly spawned child that inherits BERRY_HUB_ENTRY starts straight on fallback-b.
         resetSharedHubEntryManagerForTests()
-        process.env[HAPI_HUB_ENTRY_ENV] = 'https://fallback-b.example/'
+        process.env[BERRY_HUB_ENTRY_ENV] = 'https://fallback-b.example/'
         axiosPostMock.mockReset()
         axiosPostMock.mockResolvedValueOnce({ data: { session: makeSessionRow() } })
 
@@ -168,7 +168,7 @@ describe('ApiClient multi-entry REST failover', () => {
     })
 
     it('does not fail over getOrCreateSession on non-network 4xx responses', async () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
         axiosPostMock.mockRejectedValueOnce({ isAxiosError: true, response: { status: 401 } })
 
         const client = await ApiClient.create()
@@ -182,7 +182,7 @@ describe('ApiClient multi-entry REST failover', () => {
         expect(axiosPostMock).toHaveBeenCalledTimes(1)
     })
 
-    it('buildSpawnHubEntryEnv passes active HAPI_HUB_ENTRY and preserves full HAPI_API_FALLBACK_URLS', () => {
+    it('buildSpawnHubEntryEnv passes active BERRY_HUB_ENTRY and preserves full BERRY_API_FALLBACK_URLS', () => {
         const manager = new HubEntryManager({
             primaryUrl: 'https://primary.example/',
             fallbackUrlsEnv: 'https://fallback-a.example/,https://fallback-b.example/',
@@ -192,8 +192,8 @@ describe('ApiClient multi-entry REST failover', () => {
 
         const env = buildSpawnHubEntryEnv(manager.getActiveBaseUrl(), manager, {})
         expect(env).toEqual({
-            [HAPI_HUB_ENTRY_ENV]: 'https://fallback-a.example',
-            HAPI_API_FALLBACK_URLS: 'https://fallback-a.example,https://fallback-b.example',
+            [BERRY_HUB_ENTRY_ENV]: 'https://fallback-a.example',
+            BERRY_API_FALLBACK_URLS: 'https://fallback-a.example,https://fallback-b.example',
         })
 
         manager.dispose()

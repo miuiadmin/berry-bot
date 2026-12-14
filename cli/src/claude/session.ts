@@ -4,7 +4,7 @@ import { ApiClient, ApiSessionClient } from '@/lib';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { logger } from '@/ui/logger';
 import { AgentSessionBase } from '@/agent/sessionBase';
-import { appendClaudeSessionIdHistory } from '@hapi/protocol';
+import { appendClaudeSessionIdHistory } from '@berry/protocol';
 import type { SessionEffort, SessionModel } from '@/api/types';
 import type { EnhancedMode } from './loop';
 import type { PermissionMode } from './loop';
@@ -85,7 +85,7 @@ export class Session extends AgentSessionBase<EnhancedMode> {
             sessionIdLabel: 'Claude Code',
             applySessionIdToMetadata: (metadata, sessionId) => {
                 // Keep rotated-away ids so a later resume by an older Claude id
-                // still finds this HAPI session (hub resume-target-by-agent).
+                // still finds this Berry Bot session (hub resume-target-by-agent).
                 const history = appendClaudeSessionIdHistory(
                     metadata.claudeSessionIdHistory,
                     metadata.claudeSessionId,

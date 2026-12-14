@@ -1,4 +1,4 @@
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import type { Store } from '../../../store'
 import type { StoredMessage } from '../../../store'
 import type { SyncEngine } from '../../../sync/syncEngine'
@@ -6,7 +6,7 @@ import { truncateOversizedMessageContent } from '../../../store/contentCodec'
 import { stableSerializeContent } from './compare'
 
 /**
- * Content-prefix target matching: pick the reusable HAPI session whose
+ * Content-prefix target matching: pick the reusable Berry Bot session whose
  * stored comparable keys form a prefix of the source transcript's keys.
  * Codex's current behavior, with one tolerance for duplicate runs.
  *
@@ -159,7 +159,7 @@ export function matchContentPrefix(options: {
     if (related.some((candidate) => candidate.active)) {
         return {
             status: 'session_active',
-            message: 'Cannot sync the local transcript while the matching HAPI session is active'
+            message: 'Cannot sync the local transcript while the matching Berry Bot session is active'
         }
     }
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import type { CodexAppServerClient } from '../codexAppServerClient';
 import { registerAppServerPermissionHandlers, IGNORE_SHARED_REQUEST } from '../utils/appServerPermissionAdapter';
 import { record, string } from './gateway';
@@ -102,7 +102,7 @@ export class SharedCodexPermissions {
             if (this.closed || this.retired.has(key)) return;
             // No pending entry means a native client already resolved the displayed request.
             if (this.pending.has(key) || request.method === 'mcpServer/elicitation/request' && record(request.params).serverName === 'hapi') {
-                // The adapter's decision envelope is HAPI-internal, not the
+                // The adapter's decision envelope is Berry Bot-internal, not the
                 // native request_user_input response schema. An invalid first
                 // response would consume Codex's callback even if it cannot decode.
                 if (request.method === 'item/tool/requestUserInput') {

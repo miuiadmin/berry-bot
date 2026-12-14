@@ -5,7 +5,7 @@ import {
     WorkGraphEventCreateSchema,
     WorkGraphEventLinkCreateSchema,
     principalMatchesAuthenticatedOwner
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Store } from '../../store'
 import {
     WorkGraphNotFoundError,

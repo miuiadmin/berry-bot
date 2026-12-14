@@ -5,6 +5,7 @@ import { getCodexCommandActions, type CodexCommandAction } from '@/chat/codexCom
 import type { SessionMetadataSummary } from '@/types/api'
 import { useHappyChatContext, useHappyChatStatus } from '@/components/AssistantChat/context'
 import { getToolTimingDetails, ToolDetailDialogContent, ToolStatusIcon, ToolTimingSummary, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
+import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { formatGroupedHeaderSubtitle, formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -100,14 +101,15 @@ function formatActionSummary(block: ToolGroupBlock, t: (key: string, params?: Re
 
 function RowLabel(props: { block: ToolCallBlock; metadata: SessionMetadataSummary | null }) {
     const { t } = useTranslation()
+    const displayName = useToolSemantic(props.block.tool)?.canonicalName ?? props.block.tool.name
     const presentation = useMemo(() => getToolPresentation({
-        toolName: props.block.tool.name,
+        toolName: displayName,
         input: props.block.tool.input,
         result: props.block.tool.result,
         childrenCount: props.block.children.length,
         description: props.block.tool.nativeTitle ?? props.block.tool.description,
         metadata: props.metadata
-    }, t), [props.block, props.metadata, t])
+    }, t), [displayName, props.block, props.metadata, t])
 
     return (
         <div className="min-w-0 flex-1">
@@ -284,17 +286,18 @@ export function ToolGroupCard(props: {
         selectedTool !== null,
         selectedTool?.truncatedMessageIds,
     )
+    const selectedName = useToolSemantic(selectedTool?.tool)?.canonicalName ?? selectedTool?.tool.name
     const selectedPresentation = useMemo(() => {
-        if (!selectedTool) return null
+        if (!selectedTool || selectedName === undefined) return null
         return getToolPresentation({
-            toolName: selectedTool.tool.name,
+            toolName: selectedName,
             input: selectedTool.tool.input,
             result: selectedTool.tool.result,
             childrenCount: selectedTool.children.length,
             description: selectedTool.tool.nativeTitle ?? selectedTool.tool.description,
             metadata: props.metadata
         }, t)
-    }, [selectedTool, props.metadata, t])
+    }, [selectedName, selectedTool, props.metadata, t])
 
     const primaryTitle = formatGroupedHeaderTitle(props.block, t)
     const subtitle = props.block.presentationMode === 'codex-exploration'

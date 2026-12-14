@@ -1,7 +1,7 @@
 /**
  * Resolve a spawn-peer `--machine` / MCP `machine` selector to a hub machine id.
  *
- * Matches estate `hapi-spawn-peer.sh`: UUID (or exact id) passthrough; otherwise
+ * Matches estate `berry-bot-spawn-peer.sh`: UUID (or exact id) passthrough; otherwise
  * hostname / metadata.host / metadata.name via GET /api/machines.
  * Label matches that hit more than one online machine fail closed (hub does
  * not enforce unique hostnames / display names).

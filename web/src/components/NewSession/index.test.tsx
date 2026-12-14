@@ -1622,7 +1622,7 @@ describe('NewSession launch preferences', () => {
         expect(mocks.spawnSession).toHaveBeenCalledTimes(1)
     })
 
-    it('imports the selected Pi history and resumes the canonical HAPI session', async () => {
+    it('imports the selected Pi history and resumes the canonical Berry Bot session', async () => {
         savePreferredAgent('pi')
         const piApi = {
             getPiSessions: vi.fn().mockResolvedValue({

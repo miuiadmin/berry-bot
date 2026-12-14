@@ -1,4 +1,4 @@
-import type { SessionSummary } from '@hapi/protocol'
+import type { SessionSummary } from '@berry/protocol'
 
 import { sessionJobState } from './attachedJob'
 

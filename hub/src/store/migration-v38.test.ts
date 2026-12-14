@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { SCHEMA_VERSION, Store } from '.'
 
 it('adds passkey_credentials when upgrading a v35 database', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-passkey-v36-migration-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-passkey-v36-migration-'))
     const log = spyOn(console, 'log').mockImplementation(() => {})
     try {
         const path = join(dir, 'hub.db')

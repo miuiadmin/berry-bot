@@ -14,7 +14,7 @@ import { envWithoutSecrets, resolveDshHome, resolveDshLaunch } from './dshConfig
  * It is taken from each file's contents. Not from size and modification time:
  * dsh saves the model a session picked as the profile's default and rewrites
  * the profile's patch file whole — contents as they were — on every pick, so
- * hapi starting a dsh session with a model moved such a fingerprint, and the
+ * berry-bot starting a dsh session with a model moved such a fingerprint, and the
  * hub read the machine again for every dsh session opened. A file written
  * again as it was, touched, or copied over by a backup tool leaves the
  * fingerprint as it is; only a real change moves it. A file's contents are

@@ -1,4 +1,4 @@
-import type { AgentFlavor, CopilotAgentMode, ModelLaunchPlan, SessionLaunchPlan } from '@hapi/protocol'
+import type { AgentFlavor, CopilotAgentMode, ModelLaunchPlan, SessionLaunchPlan } from '@berry/protocol'
 
 export interface SpawnSessionOptions {
     machineId?: string
@@ -6,7 +6,7 @@ export interface SpawnSessionOptions {
     sessionId?: string
     // Live hub row id for reopen/resume. Runner stamps `--existing-session-id`.
     existingSessionId?: string
-    // Hub-preallocated machine-spawn stub. Runner stamps `--hapi-session-id`
+    // Hub-preallocated machine-spawn stub. Runner stamps `--berry-session-id`
     // (adopt-stub create/getOrCreate) — must NOT take the reopen path.
     reservedSessionId?: string
     resumeSessionId?: string

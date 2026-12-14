@@ -1210,7 +1210,7 @@ describe('SSEManager OPT-24c hardening (heartbeat close, in-place ring folding, 
                     host: 'dev.example.com',
                     tools: Array.from({ length: 100 }, (_, i) => `tool_${i}`),
                     conversationHistoryEntryIds: { a: 'e1' },
-                    happyHomeDir: '/tmp/hapi'
+                    happyHomeDir: '/tmp/berry-bot'
                 },
                 agentState: {
                     controlledByUser: false,

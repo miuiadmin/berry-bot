@@ -24,7 +24,7 @@ describe('Store V14→V15 migration: scratchlist attachments column', () => {
     })
 
     it('V14 text-only scratchlist migrates to V15 and gains attachments column', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v14-to-v15-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v14-to-v15-'))
         const dbPath = join(dir, 'test.db')
         let store: Store | undefined
         try {
@@ -48,7 +48,7 @@ describe('Store V14→V15 migration: scratchlist attachments column', () => {
     })
 
     it('latest DB reopen is idempotent: schema unchanged', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v15-idempotent-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v15-idempotent-'))
         const dbPath = join(dir, 'test.db')
         let store1: Store | undefined
         let store2: Store | undefined

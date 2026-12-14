@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ClaudeModelsResponse } from '@hapi/protocol/apiTypes'
+import type { ClaudeModelsResponse } from '@berry/protocol/apiTypes'
 import { ApiError, type ApiClient } from '@/api/client'
 import { invalidateModelCatalogPickerQueries } from '@/hooks/queries/useModelCatalog'
 import { I18nProvider } from '@/lib/i18n-context'

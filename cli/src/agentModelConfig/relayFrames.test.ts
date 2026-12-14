@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createZstdCompress } from 'node:zlib'
-import { MODEL_RELAY_FRAME } from '@hapi/protocol/modelCatalog'
+import { MODEL_RELAY_FRAME } from '@berry/protocol/modelCatalog'
 import { MODEL_RELAY_CONTENT_TYPE, deframingFetch, safeZstdDecompressRelay, zstdCompressRelay } from './relayFrames'
 
 const encoder = new TextEncoder()

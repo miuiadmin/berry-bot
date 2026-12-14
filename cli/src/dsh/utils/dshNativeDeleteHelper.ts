@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import type { DeleteMessagesRpcRequest, DeleteMessagesRpcResponse } from '@hapi/protocol/schemas'
+import type { DeleteMessagesRpcRequest, DeleteMessagesRpcResponse } from '@berry/protocol/schemas'
 import { resolveDshAcpCommand } from './dshBackend'
 import { planDshSurfaceDelete, type DshEventLike } from './dshSurfaceDelete'
 
@@ -19,7 +19,7 @@ export function resolveDshDeleteToolchain(): { node: string; bin: string } | nul
     if (typeof Bun === 'undefined' || process.platform === 'win32') return null
     try {
         const { command } = resolveDshAcpCommand()
-        const sidecar = process.env.HAPI_DSH_FORK_CLI?.trim()
+        const sidecar = process.env.BERRY_DSH_FORK_CLI?.trim()
         if (sidecar && !isAbsolute(sidecar)) return null
         const node = Bun.which('node')
         const dsh = sidecar || Bun.which(command)
@@ -33,7 +33,7 @@ export function resolveDshDeleteToolchain(): { node: string; bin: string } | nul
     }
 }
 
-// Node worker embedded in HAPI CLI so it loads DSH's official persistence backend
+// Node worker embedded in Berry Bot CLI so it loads DSH's official persistence backend
 // and flock write lease under Node (not Bun). Dedicated fds 3/4 keep protocol
 // traffic separate from ACP stdio.
 const workerSource = String.raw`
@@ -152,7 +152,7 @@ export async function runDshNativeDelete(
             return { ok: false, code: 'unavailable', error: 'Official @deepseek-ai/dsh Node toolchain is not available on this machine' }
         }
         const cwd = await realpath(params.directory)
-        dir = await mkdtemp(join(tmpdir(), 'hapi-dsh-delete-'))
+        dir = await mkdtemp(join(tmpdir(), 'berry-bot-dsh-delete-'))
         const runner = join(dir, 'worker.mjs')
         await writeFile(runner, workerSource, { mode: 0o600 })
         options.signal?.throwIfAborted()

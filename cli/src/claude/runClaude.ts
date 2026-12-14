@@ -6,7 +6,7 @@ import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { classifyClaudeSlashCatalog, extractSDKMetadata } from '@/claude/sdk/metadataExtractor';
 import { parseSpecialCommand } from '@/parsers/specialCommands';
 import { getEnvironmentInfo } from '@/ui/doctor';
-import { startHappyServer, toClaudeAllowedHapiMcpTools } from '@/claude/utils/startHappyServer';
+import { startHappyServer, toClaudeAllowedBerryMcpTools } from '@/claude/utils/startHappyServer';
 import { withBotCliAllowedTools } from '@/modules/bot/allowedTools';
 import { isBotSession } from '@/modules/bot/replyVia';
 import { startHookServer } from '@/claude/utils/startHookServer';
@@ -19,7 +19,7 @@ import {
     applyLoopbackNoProxyToEnv,
     extractClaudeProxyUpstream,
 } from '@/agentModelConfig/sessionProxy';
-import type { SessionLaunchPlan } from '@hapi/protocol/modelCatalog';
+import type { SessionLaunchPlan } from '@berry/protocol/modelCatalog';
 import { hubEntriesFromEnv, resolveLaunchForThisWrapper } from '@/agentModelConfig/launchResolution';
 import { forwardClaudeAutoCompactionStart } from './utils/autoCompactionHook';
 import { registerKillSessionHandler } from './registerKillSessionHandler';
@@ -27,9 +27,9 @@ import type { Session } from './session';
 import { bootstrapExistingSession, bootstrapSession } from '@/agent/sessionFactory';
 import { registerLocalHandoffHandler } from '@/agent/localHandoff';
 import { createModeChangeHandler, createRunnerLifecycle, setControlledByUser } from '@/agent/runnerLifecycle';
-import { isPermissionModeAllowedForFlavor } from '@hapi/protocol';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
-import { DeleteMessagesRpcRequestSchema, PermissionModeSchema } from '@hapi/protocol/schemas';
+import { isPermissionModeAllowedForFlavor } from '@berry/protocol';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
+import { DeleteMessagesRpcRequestSchema, PermissionModeSchema } from '@berry/protocol/schemas';
 import { deleteClaudeMessagesOnDisk } from './deleteMessages';
 import { formatAttachmentsForClaude, formatMessageWithAttachments } from '@/utils/attachmentFormatter';
 import { normalizeClaudeSessionModel } from './model';
@@ -53,7 +53,7 @@ export interface StartOptions {
     startedBy?: 'runner' | 'terminal'
     existingSessionId?: string
     /**
-     * Fresh-spawn reserved hub id from `--hapi-session-id` (create/getOrCreate).
+     * Fresh-spawn reserved hub id from `--berry-session-id` (create/getOrCreate).
      * Distinct from `existingSessionId` / `--existing-session-id` (reopen).
      */
     reservedSessionId?: string
@@ -66,7 +66,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     const startedBy = options.startedBy ?? 'terminal';
 
     // Log environment info at startup
-    logger.debugLargeJson('[START] HAPI process started', getEnvironmentInfo());
+    logger.debugLargeJson('[START] Berry Bot process started', getEnvironmentInfo());
     logger.debug(`[START] Options: startedBy=${startedBy}, startingMode=${options.startingMode}`);
 
     // Read the hub's plan before any child is spawned. The runner put it on this process's standard input
@@ -146,7 +146,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     // to give (the catalog is off for this machine, the plan could not be
     // resolved, Claude's env is empty), and such a session must keep the
     // right to be switched later — its wrapper takes the plan the hub pushes
-    // then. A wrapper started from a terminal (`hapi resume`) has no plan and
+    // then. A wrapper started from a terminal (`berry-bot resume`) has no plan and
     // never will: the session runs on what the machine has, and the hub must
     // not switch it to a gateway of another machine. Said either way, so that
     // what a wrapper of before claimed for this session is replaced rather
@@ -225,9 +225,9 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         logger.debug('[start] Failed to update session metadata:', error);
     });
 
-    // Start HAPI MCP server (pass session cwd so spawn_peer "." anchors here)
+    // Start Berry Bot MCP server (pass session cwd so spawn_peer "." anchors here)
     const happyServer = await startHappyServer(session, { workingDirectory });
-    logger.debug(`[START] HAPI MCP server started at ${happyServer.url}`);
+    logger.debug(`[START] Berry Bot MCP server started at ${happyServer.url}`);
 
     const formatFailureReason = (message: string): string => {
         const maxLength = 200;
@@ -283,7 +283,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
             }
 
             // Local mode has no SDK stream; derive thinking from turn hooks.
-            // PreToolUse also covers a turn HAPI attached to mid-flight.
+            // PreToolUse also covers a turn Berry Bot attached to mid-flight.
             if (currentSession?.mode === 'local' && sessionId === currentSession.sessionId) {
                 const event = data.hook_event_name;
                 if (event === 'UserPromptSubmit') {
@@ -1376,10 +1376,10 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
             api,
             // One place for both launch paths: local turns this into
             // `--allowedTools`, remote into the SDK `allowedTools`. A bot's
-            // home chat also pre-approves the peer MCP tools and hapi's own
+            // home chat also pre-approves the peer MCP tools and berry-bot's own
             // shell commands (only tools the session actually registered).
             allowedTools: withBotCliAllowedTools(
-                toClaudeAllowedHapiMcpTools(happyServer.toolNames),
+                toClaudeAllowedBerryMcpTools(happyServer.toolNames),
                 isBotSession(session.botId),
                 { registeredToolNames: happyServer.toolNames }
             ),

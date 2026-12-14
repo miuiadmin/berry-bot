@@ -41,7 +41,7 @@ describe('LoginPrompt', () => {
         fireEvent.change(screen.getByPlaceholderText('Access token'), { target: { value: 'token' } })
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
-        const hubInput = await screen.findByPlaceholderText('https://hapi.example.com')
+        const hubInput = await screen.findByPlaceholderText('https://berry.example.com')
         expect(screen.getByText('Hub URL required. Please set it before signing in.')).toBeInTheDocument()
 
         fireEvent.change(hubInput, { target: { value: 'https://hub.example.com' } })

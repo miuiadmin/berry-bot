@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, ApiTimeoutError, type ApiClient } from '@/api/client'
-import type { ForceStopResponse } from '@hapi/protocol/schemas'
+import type { ForceStopResponse } from '@berry/protocol/schemas'
 import { noteStreamHandshake, noteStreamOpened, resetStreamLive } from '@/lib/streamLive'
 import {
     FORCE_STOP_DEADLINE_MS,

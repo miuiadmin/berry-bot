@@ -2,7 +2,7 @@ import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequest
 import {
     canonicalPasskeyHub, PASSKEY_MAX_REQUEST_LENGTH, PASSKEY_RP_ID,
     validatePasskeyChallenge, validatePasskeyUserHandle
-} from '@hapi/protocol/passkey'
+} from '@berry/protocol/passkey'
 
 type Request =
     | { hub: string; operation: 'login'; options: PublicKeyCredentialRequestOptionsJSON }
@@ -34,8 +34,8 @@ export async function parseCeremonyRequest(fragment: string): Promise<Request> {
     return {
         hub, operation: 'register', options: {
             challenge: value.options.challenge,
-            rp: { id: PASSKEY_RP_ID, name: 'HAPI' },
-            user: { ...value.options.user, displayName: `HAPI · ${new URL(hub).host}` },
+            rp: { id: PASSKEY_RP_ID, name: 'Berry Bot' },
+            user: { ...value.options.user, displayName: `Berry Bot · ${new URL(hub).host}` },
             pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
             excludeCredentials: value.options.excludeCredentials,
             authenticatorSelection: { residentKey: 'required', userVerification: 'required' },

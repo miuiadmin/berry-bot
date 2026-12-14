@@ -1,7 +1,7 @@
-import { isObject } from '@hapi/protocol'
-import { unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
-import { TodoItemSchema, TodosSchema } from '@hapi/protocol/schemas'
-import type { TodoItem } from '@hapi/protocol/types'
+import { isObject } from '@berry/protocol'
+import { unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
+import { TodoItemSchema, TodosSchema } from '@berry/protocol/schemas'
+import type { TodoItem } from '@berry/protocol/types'
 
 export { TodoItemSchema, TodosSchema }
 export type { TodoItem }

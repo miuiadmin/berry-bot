@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import type { ApiSessionClient } from '@/api/apiSession'
-import { getHapiBlobsDir } from '@/constants/uploadPaths'
+import { getBerryBlobsDir } from '@/constants/uploadPaths'
 import { getProjectPath } from './path'
 
 const MAX_FALLBACK_TITLE_LENGTH = 80
@@ -16,7 +16,7 @@ export function createSessionTitleFallback(message: string): string | null {
 
 /** Drop the @path references prepended for uploads; upload filenames contain no whitespace. */
 export function stripAttachmentReferences(message: string): string {
-    const prefix = `@${getHapiBlobsDir()}${sep}`
+    const prefix = `@${getBerryBlobsDir()}${sep}`
     return message.split(/(\s+)/).filter((part) => !part.startsWith(prefix)).join('')
 }
 

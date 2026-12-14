@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { parse as parseYaml } from 'yaml'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CollectModelSetupResponseSchema, CollectModelSetupV2ResponseSchema, CollectModelSetupV3ResponseSchema, type CollectModelSetupRequest } from '@hapi/protocol/modelCatalog'
+import { CollectModelSetupResponseSchema, CollectModelSetupV2ResponseSchema, CollectModelSetupV3ResponseSchema, type CollectModelSetupRequest } from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { DSH_BASE_DUMP, fakeDsh } from '@/test/fakeDsh'
 import { heldKeysOf } from '@/modelRelay/machineKeys'
@@ -34,7 +34,7 @@ describe('collectModelSetup', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-collect-test-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-collect-test-'))
         dirs.push(dir)
         return dir
     }
@@ -724,7 +724,7 @@ describe('collectModelSetup', () => {
 
         const custom = await collectV2(
             { agents: ['dsh'] },
-            { dshHome: dir, runDsh: fakeDsh(), env: { HAPI_DSH_ACP_COMMAND: '/opt/custom-dsh' } }
+            { dshHome: dir, runDsh: fakeDsh(), env: { BERRY_DSH_ACP_COMMAND: '/opt/custom-dsh' } }
         )
         expect(custom.dsh).toMatchObject({ status: 'unsupported', baseUrl: null, hasKey: false, defaultModelId: null, models: [] })
         expect(custom.dsh?.note).toMatch(/custom DSH server/)

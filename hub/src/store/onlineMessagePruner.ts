@@ -1,4 +1,6 @@
+import { readHubEnv } from '../config/environment'
 import type { Database } from 'bun:sqlite'
+import { directChanges } from './statementCache'
 
 export const DEFAULT_PRUNE_BATCH_SIZE = 25
 export const DEFAULT_PRUNE_YIELD_MS = 250
@@ -74,29 +76,29 @@ function parseNonNegativeInt(raw: string | undefined): number | null {
 /**
  * Resolves opt-in background pruning config from environment variables.
  *
- * Disabled by default so existing host maintenance timers (e.g. `hapi-db-trim.timer`)
- * are never contended with. Enabled only when `HAPI_ONLINE_PRUNE_ENABLED=1|true`
- * or when an explicit positive `HAPI_ONLINE_PRUNE_INTERVAL_MS` is configured
- * (unless explicitly disabled with `HAPI_ONLINE_PRUNE_ENABLED=0|false`).
+ * Disabled by default so existing host maintenance timers (e.g. `berry-db-trim.timer`)
+ * are never contended with. Enabled only when `BERRY_ONLINE_PRUNE_ENABLED=1|true`
+ * or when an explicit positive `BERRY_ONLINE_PRUNE_INTERVAL_MS` is configured
+ * (unless explicitly disabled with `BERRY_ONLINE_PRUNE_ENABLED=0|false`).
  */
 export function resolveOnlinePruneConfig(
     env: Record<string, string | undefined> = process.env
 ): OnlinePruneConfig {
-    const rawEnabled = env.HAPI_ONLINE_PRUNE_ENABLED?.trim().toLowerCase()
-    const explicitIntervalMs = parsePositiveInt(env.HAPI_ONLINE_PRUNE_INTERVAL_MS)
+    const rawEnabled = readHubEnv('BERRY_ONLINE_PRUNE_ENABLED', env)?.trim().toLowerCase()
+    const explicitIntervalMs = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_INTERVAL_MS', env))
     const explicitlyDisabled = rawEnabled === '0' || rawEnabled === 'false'
     const explicitlyEnabled = rawEnabled === '1' || rawEnabled === 'true'
     const enabled = !explicitlyDisabled && (explicitlyEnabled || explicitIntervalMs !== null)
 
-    const batchSize = parsePositiveInt(env.HAPI_ONLINE_PRUNE_BATCH_SIZE) ?? DEFAULT_PRUNE_BATCH_SIZE
-    const yieldMs = parseNonNegativeInt(env.HAPI_ONLINE_PRUNE_YIELD_MS) ?? DEFAULT_PRUNE_YIELD_MS
-    const maxMessagesPerSession = parsePositiveInt(env.HAPI_ONLINE_PRUNE_MAX_MESSAGES_PER_SESSION)
+    const batchSize = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_BATCH_SIZE', env)) ?? DEFAULT_PRUNE_BATCH_SIZE
+    const yieldMs = parseNonNegativeInt(readHubEnv('BERRY_ONLINE_PRUNE_YIELD_MS', env)) ?? DEFAULT_PRUNE_YIELD_MS
+    const maxMessagesPerSession = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_MAX_MESSAGES_PER_SESSION', env))
         ?? DEFAULT_MAX_MESSAGES_PER_SESSION
-    const retentionHours = parsePositiveInt(env.HAPI_ONLINE_PRUNE_EVENTS_RETENTION_HOURS)
+    const retentionHours = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_EVENTS_RETENTION_HOURS', env))
     const eventsRetentionMs = retentionHours !== null
         ? retentionHours * 60 * 60 * 1000
         : DEFAULT_EVENTS_RETENTION_MS
-    const incrementalVacuumPages = parsePositiveInt(env.HAPI_ONLINE_PRUNE_VACUUM_PAGES)
+    const incrementalVacuumPages = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_VACUUM_PAGES', env))
         ?? DEFAULT_INCREMENTAL_VACUUM_PAGES
 
     return {
@@ -270,14 +272,14 @@ export async function runOnlineMessagePrunePass(
                 }
 
                 // Double-guard against deleting undelivered scheduled messages even under concurrency.
-                const deleteResult = db.prepare(`
+                db.prepare(`
                     DELETE FROM messages
                     WHERE id IN (${placeholders})
                       AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
                 `).run(...messageIds)
 
                 return {
-                    deletedMessages: deleteResult.changes,
+                    deletedMessages: directChanges(db),
                     deletedSearch
                 }
             })(ids)

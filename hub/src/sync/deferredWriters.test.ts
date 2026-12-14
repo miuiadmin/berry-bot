@@ -42,21 +42,21 @@ describe('what the hub writes without being an event — started and not waited 
     let previousHome: string | undefined
 
     beforeEach(async () => {
-        previousHome = process.env.HAPI_HOME
-        home = mkdtempSync(join(tmpdir(), 'hapi-deferred-writers-home-'))
-        process.env.HAPI_HOME = home
+        previousHome = process.env.BERRY_HOME
+        home = mkdtempSync(join(tmpdir(), 'berry-deferred-writers-home-'))
+        process.env.BERRY_HOME = home
         _resetConfigurationForTests()
         await createConfiguration()
     })
     afterEach(() => {
         _resetConfigurationForTests()
-        if (previousHome === undefined) delete process.env.HAPI_HOME
-        else process.env.HAPI_HOME = previousHome
+        if (previousHome === undefined) delete process.env.BERRY_HOME
+        else process.env.BERRY_HOME = previousHome
     })
 
     /** The real engine on a database that is a file, and a second connection to hold it. */
     function hub() {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-deferred-writers-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-deferred-writers-'))
         const path = join(dir, 'hub.db')
         const store = new Store(path)
         const other = new Database(path, { create: true, readwrite: true, strict: true })

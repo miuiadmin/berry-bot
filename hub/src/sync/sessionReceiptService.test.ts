@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { RegisterSessionReceiptRequest } from '@hapi/protocol'
-import { BOT_MAX_PENDING_RECEIPTS, buildSessionReceiptMessageLocalId } from '@hapi/protocol'
+import type { RegisterSessionReceiptRequest } from '@berry/protocol'
+import { BOT_MAX_PENDING_RECEIPTS, buildSessionReceiptMessageLocalId } from '@berry/protocol'
 import { Store } from '../store'
 import {
     computeSessionReceiptOutcome,
@@ -742,9 +742,9 @@ describe('SessionReceiptService: what the child reports itself', () => {
 describe('SessionReceiptService across a hub restart', () => {
     const tempDirs: string[] = []
     function restartableDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-receipts-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-receipts-'))
         tempDirs.push(dir)
-        return join(dir, 'hapi.db')
+        return join(dir, 'berry.db')
     }
     afterEach(() => {
         for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -834,7 +834,7 @@ describe('SessionReceiptService across a hub restart', () => {
         const receipt = first.service.register('worker', request())
         childTakes(first, 'worker', 'task-1', ['Sent, then the hub died.'])
         first.store.sessionReceipts.claim(receipt.id)
-        first.store.messages.addMessage('bot', { role: 'user', content: { type: 'text', text: '[hapi receipt] Sent, then the hub died.' } }, buildSessionReceiptMessageLocalId(receipt.id))
+        first.store.messages.addMessage('bot', { role: 'user', content: { type: 'text', text: '[berry receipt] Sent, then the hub died.' } }, buildSessionReceiptMessageLocalId(receipt.id))
         first.store.close()
 
         const second = makeHarness({ dbPath, load: true })

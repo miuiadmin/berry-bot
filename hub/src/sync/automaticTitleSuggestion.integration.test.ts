@@ -5,9 +5,9 @@ import { SyncEngine } from './syncEngine'
 
 const originalFetch = globalThis.fetch
 const titleProviderEnvironment = {
-    HAPI_TITLE_PROVIDER_BASE_URL: 'https://provider.example/v1',
-    HAPI_TITLE_PROVIDER_API_KEY: 'secret',
-    HAPI_TITLE_PROVIDER_MODEL: 'small-model'
+    BERRY_TITLE_PROVIDER_BASE_URL: 'https://provider.example/v1',
+    BERRY_TITLE_PROVIDER_API_KEY: 'secret',
+    BERRY_TITLE_PROVIDER_MODEL: 'small-model'
 } as const
 
 const titleProviderEnvironmentKeys = Object.keys(titleProviderEnvironment) as Array<keyof typeof titleProviderEnvironment>

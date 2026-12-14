@@ -7,7 +7,7 @@ import type { AcpJsonRpcError } from '@/agent/backends/acp/AcpStdioTransport'
  * the gateway no longer knows fails through `GatewayClientError("not_found")`
  * / a `RequestError.invalid_params` response — while a REPLAYING resume that
  * simply has not finished yet must never be mistaken for a dead session. On
- * the hapi side the JSON-RPC rejection carries the code on `error.code` and
+ * the berry-bot side the JSON-RPC rejection carries the code on `error.code` and
  * the bounded gateway reason in `error.data` (the bare message is the
  * generic "Internal error" / "Invalid params").
  */
@@ -24,7 +24,7 @@ export const HERMES_RESUME_TIMEOUT_MS = 10 * 60 * 1000
 /** Bounded gateway reason codes / message fragments that mean "this session
  * id is dead or unknown to hermes" (GatewayRPCError reason strings: snake
  * codes, no spaces) — plus the invalidParams text form, for servers whose
- * rejections reach hapi as pre-formatted messages without a code field. */
+ * rejections reach berry-bot as pre-formatted messages without a code field. */
 const SESSION_GONE_MARKERS = [
     'not_found',
     'unknown_session',

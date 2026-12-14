@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { logger } from '@/ui/logger';
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 import type { CodexPermissionHandler } from './permissionHandler';
 import type { CodexAppServerClient } from '../codexAppServerClient';
 
@@ -376,7 +376,7 @@ function elicitationServerName(params: unknown): string | undefined {
     return asString(record?.serverName);
 }
 
-function isHapiBridgeElicitation(params: unknown): boolean {
+function isBerryBridgeElicitation(params: unknown): boolean {
     return elicitationServerName(params) === 'hapi';
 }
 
@@ -487,9 +487,9 @@ export function registerAppServerPermissionHandlers(args: {
         const record = asRecord(params) ?? {};
         const request = unwrapElicitationRequest(params);
 
-        // HAPI's own bridge only asks for values whose safe defaults are defined by HAPI.
+        // Berry Bot's own bridge only asks for values whose safe defaults are defined by Berry Bot.
         // MCP tool-call approvals still route through the permission handler (trusted envelope provenance).
-        if (isHapiBridgeElicitation(params) && !getMcpToolApprovalMeta(params)) {
+        if (isBerryBridgeElicitation(params) && !getMcpToolApprovalMeta(params)) {
             return {
                 action: 'accept',
                 content: buildAcceptedElicitationContent(request),
@@ -505,7 +505,7 @@ export function registerAppServerPermissionHandlers(args: {
                 requestId,
                 approval.toolName,
                 approval.input,
-                { trustedHapiMcp: isHapiBridgeElicitation(params) }
+                { trustedBerryMcp: isBerryBridgeElicitation(params) }
             ) as PermissionResult;
             return mapMcpToolApprovalDecision(result.decision, approvalMeta);
         }

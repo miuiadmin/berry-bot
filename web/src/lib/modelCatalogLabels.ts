@@ -1,5 +1,5 @@
 import { ApiError, apiErrorMessage } from '@/api/client'
-import type { ModelCatalogMachineStatus } from '@hapi/protocol/modelCatalog'
+import type { ModelCatalogMachineStatus } from '@berry/protocol/modelCatalog'
 import type { en } from '@/lib/locales'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
@@ -47,7 +47,7 @@ export const MODEL_UNAVAILABLE_WORDS: {
 } = {
     // The gateway's key is on another machine, and no machine that holds one is connected.
     'machine-offline': { own: 'modelCatalog.reason.machineOffline' },
-    // A machine that holds the key is connected, but its hapi is of a build that cannot make the call.
+    // A machine that holds the key is connected, but its Berry Bot is of a build that cannot make the call.
     'machine-old-runner': { own: 'modelCatalog.reason.machineOldRunner' },
     // No machine holds the gateway's key: for the picker, a model this machine cannot use (the settings page's chip has its own words for it).
     'no-key': { generic: true },

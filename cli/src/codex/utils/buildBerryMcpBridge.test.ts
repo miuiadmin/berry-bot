@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiSessionClient } from '@/api/apiSession'
-import { HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 
 const harness = vi.hoisted(() => ({
     startOptions: null as unknown,
@@ -28,11 +28,11 @@ vi.mock('@/claude/utils/startHappyServer', () => ({
 vi.mock('@/utils/spawnHappyCLI', () => ({
     getHappyCliCommand: vi.fn((args: string[]) => {
         harness.cliArgs = args
-        return { command: 'hapi', args }
+        return { command: 'berry-bot', args }
     })
 }))
 
-import { buildHapiMcpBridge } from './buildHapiMcpBridge'
+import { buildBerryMcpBridge } from './buildBerryMcpBridge'
 
 function createClient(options?: { pending?: boolean; sessionId?: string }): ApiSessionClient {
     let pending = options?.pending ?? false
@@ -49,13 +49,13 @@ function createClient(options?: { pending?: boolean; sessionId?: string }): ApiS
     } as unknown as ApiSessionClient
 }
 
-describe('buildHapiMcpBridge skill lookup config', () => {
+describe('buildBerryMcpBridge skill lookup config', () => {
     beforeEach(() => {
         harness.startOptions = null
         harness.cliArgs = []
         harness.materialize.mockReset()
         harness.materialize.mockResolvedValue(true)
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it('forwards the enabled HTTP tool through STDIO and auto-approves it', async () => {
@@ -64,7 +64,7 @@ describe('buildHapiMcpBridge skill lookup config', () => {
             flavor: 'opencode'
         }
 
-        const bridge = await buildHapiMcpBridge(createClient(), { skillLookup })
+        const bridge = await buildBerryMcpBridge(createClient(), { skillLookup })
 
         expect(harness.startOptions).toEqual({
             emitTitleSummary: undefined,
@@ -79,7 +79,7 @@ describe('buildHapiMcpBridge skill lookup config', () => {
             'http://127.0.0.1:43006/',
             '--tools',
             'change_title,link_pr,display_image,display_video,display_media,list_peers,ping_peer,inspect_peer,spawn_peer,session_job,session_waiting,skill_lookup',
-            '--hapi-session-id',
+            '--berry-session-id',
             'hub-session-1',
         ])
         expect(bridge.mcpServers.hapi.tools).toEqual({
@@ -96,7 +96,7 @@ describe('buildHapiMcpBridge skill lookup config', () => {
     })
 
     it('prompts for link_pr so read-only mode still consults the permission handler', async () => {
-        const bridge = await buildHapiMcpBridge(createClient())
+        const bridge = await buildBerryMcpBridge(createClient())
         const tools = bridge.mcpServers.hapi.tools
 
         expect(tools).toMatchObject({
@@ -106,7 +106,7 @@ describe('buildHapiMcpBridge skill lookup config', () => {
     })
 
     it('does not expose skill_lookup for native-skill bridge callers', async () => {
-        const bridge = await buildHapiMcpBridge(createClient())
+        const bridge = await buildBerryMcpBridge(createClient())
 
         expect(harness.cliArgs).toEqual([
             'mcp',
@@ -114,7 +114,7 @@ describe('buildHapiMcpBridge skill lookup config', () => {
             'http://127.0.0.1:43006/',
             '--tools',
             'change_title,link_pr,display_image,display_video,display_media,list_peers,ping_peer,inspect_peer,spawn_peer,session_job,session_waiting',
-            '--hapi-session-id',
+            '--berry-session-id',
             'hub-session-1',
         ])
         expect(bridge.mcpServers.hapi.tools).toEqual({
@@ -132,10 +132,10 @@ describe('buildHapiMcpBridge skill lookup config', () => {
     it('materializes pending lazy sessions before starting the MCP server', async () => {
         const client = createClient({ pending: true, sessionId: 'lazy-session-1' })
 
-        await buildHapiMcpBridge(client)
+        await buildBerryMcpBridge(client)
 
         expect(harness.materialize).toHaveBeenCalledOnce()
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBe('lazy-session-1')
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBe('lazy-session-1')
         expect(client.isPending()).toBe(false)
     })
 
@@ -143,14 +143,14 @@ describe('buildHapiMcpBridge skill lookup config', () => {
         harness.materialize.mockResolvedValue(false)
         const client = createClient({ pending: true, sessionId: 'lazy-session-fail' })
 
-        await expect(buildHapiMcpBridge(client)).rejects.toThrow(
-            'Failed to materialize HAPI session lazy-session-fail before MCP bridge start'
+        await expect(buildBerryMcpBridge(client)).rejects.toThrow(
+            'Failed to materialize Berry Bot session lazy-session-fail before MCP bridge start'
         )
-        expect(process.env[HAPI_SESSION_ID_ENV]).toBeUndefined()
+        expect(process.env[BERRY_SESSION_ID_ENV]).toBeUndefined()
     })
 
     it('restricts registered server tools and bridge config when enabledTools is provided', async () => {
-        const bridge = await buildHapiMcpBridge(createClient(), {
+        const bridge = await buildBerryMcpBridge(createClient(), {
             workingDirectory: '/repo',
             skillLookup: { workingDirectory: '/repo', flavor: 'agy' },
             enabledTools: ['change_title', 'session_job', 'skill_lookup']
@@ -171,17 +171,17 @@ describe('buildHapiMcpBridge skill lookup config', () => {
     })
 })
 
-describe('buildHapiMcpBridge bot peer tools', () => {
+describe('buildBerryMcpBridge bot peer tools', () => {
     beforeEach(() => {
         harness.startOptions = null
         harness.cliArgs = []
         harness.materialize.mockReset()
         harness.materialize.mockResolvedValue(true)
-        delete process.env[HAPI_SESSION_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
     })
 
     it('auto-approves the peer MCP tools for a bot home chat', async () => {
-        const bridge = await buildHapiMcpBridge({ ...createClient(), botId: 'bot-1', getMetadata: () => ({ name: 'Ops' }) } as unknown as ApiSessionClient)
+        const bridge = await buildBerryMcpBridge({ ...createClient(), botId: 'bot-1', getMetadata: () => ({ name: 'Ops' }) } as unknown as ApiSessionClient)
         const tools = bridge.mcpServers.hapi.tools as Record<string, { approval_mode: string }>
         expect(tools).toMatchObject({
             list_peers: { approval_mode: 'approve' },
@@ -193,7 +193,7 @@ describe('buildHapiMcpBridge bot peer tools', () => {
     })
 
     it('keeps the peer tools prompting for an ordinary session', async () => {
-        const bridge = await buildHapiMcpBridge(createClient())
+        const bridge = await buildBerryMcpBridge(createClient())
         const tools = bridge.mcpServers.hapi.tools as Record<string, { approval_mode: string }>
         expect(tools.list_peers).toEqual({ approval_mode: 'approve' })
         expect(tools).not.toHaveProperty('ping_peer')

@@ -1,3 +1,4 @@
+import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
 import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -83,9 +84,9 @@ import {
     resolveMessageDeliveryMode,
     type ComposerSendIntent,
 } from '@/lib/messageDelivery'
-import type { MessageDeliveryMode } from '@hapi/protocol'
-import { hasActiveSteeringTurn, usesModelReasoningEffort } from '@hapi/protocol'
-import { AGY_MODEL_LABELS, AGY_MODEL_PRESETS, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel } from '@hapi/protocol'
+import type { MessageDeliveryMode } from '@berry/protocol'
+import { hasActiveSteeringTurn, usesModelReasoningEffort } from '@berry/protocol'
+import { AGY_MODEL_LABELS, AGY_MODEL_PRESETS, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel } from '@berry/protocol'
 import { buildClaudeCatalogPickerOptions, buildDshCatalogPickerOptions } from '@/components/AssistantChat/modelOptions'
 import { ModelCatalogDialog } from '@/components/AssistantChat/ModelCatalogDialog'
 import { ModelFallbackNotice } from '@/components/ModelFallbackNotice'
@@ -109,7 +110,7 @@ import {
     type ScratchlistParkResult,
 } from '@/lib/scratchlistAttachmentFlow'
 import type { ScratchlistEntry } from '@/lib/scratchlist'
-import { isHubScratchlistAttachmentPath } from '@hapi/protocol'
+import { isHubScratchlistAttachmentPath } from '@berry/protocol'
 import {
     type AttachmentDraftInput,
 } from '@/lib/composer-attachment-drafts'
@@ -118,7 +119,7 @@ import { useOptionalAddToast } from '@/lib/toast-context'
 import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import type { SendMessageAcceptance } from '@/hooks/mutations/useSendMessage'
 import { useSessionTaskMutations, useSessionTasks } from '@/hooks/queries/useSessionTasks'
-import type { CreateSessionTaskRequest } from '@hapi/protocol'
+import type { CreateSessionTaskRequest } from '@berry/protocol'
 import { handoffComposerDraft, transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { SessionHeader } from '@/components/SessionHeader'
 import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
@@ -131,6 +132,7 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
 import { sessionReopenMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { useAgentProfile } from '@/hooks/queries/useAgentProfile'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
 import { useCursorModels } from '@/hooks/queries/useCursorModels'
 import { useCursorModelsForMachine } from '@/hooks/queries/useCursorModelsForMachine'
@@ -424,7 +426,7 @@ export function applyGlobalSelectAll(e: KeyboardEvent): boolean {
     // The thread container is rendered by HappyThread; its class is the
     // stable handle between the page-level shortcut and the message DOM.
     const scope = filesPanel
-        ? filesPanel.querySelector<HTMLElement>('[data-hapi-file-scroll]') ?? filesPanel
+        ? filesPanel.querySelector<HTMLElement>('[data-berry-file-scroll]') ?? filesPanel
         : document.querySelector<HTMLElement>('.happy-thread-messages')
     if (!scope || !scope.textContent) return false
     e.preventDefault()
@@ -1306,8 +1308,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         [props.onSend, props.api, props.session.id, props.session.metadata?.capabilities?.concurrentClients, navigate, scratchlist, scratchlistMode],
     )
     const agentFlavor = props.session.metadata?.flavor ?? null
-    // Read from the flavor's declaration: Codex, OpenCode, DSH and (this fork) Hermes carry their effort on it.
-    const supportsModelReasoningEffort = usesModelReasoningEffort(agentFlavor)
+    const controlledByUser = props.session.agentState?.controlledByUser === true && !props.session.metadata?.capabilities?.concurrentClients
+    // Profile hints can hide an existing control, never enable it on their own.
+    const profile = useAgentProfile(props.api, props.session.id, agentFlavor ?? 'claude', props.session.active, controlledByUser)
+    const supportsModelReasoningEffort = usesModelReasoningEffort(agentFlavor) && profile?.reasoningEffort !== false
     // The effort-options query is keyed by session only, so a stale option
     // list from the previous model would survive a switch. Reset when the
     // session model changes. `session.model` is updated by the hub at REST-ack
@@ -1324,7 +1328,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         if (!effortInvalidationKey || sessionModel === undefined) return
         void queryClient.resetQueries({ queryKey: effortInvalidationKey, exact: true })
     }, [agentFlavor, sessionId, sessionModel, queryClient])
-    const controlledByUser = props.session.agentState?.controlledByUser === true && !props.session.metadata?.capabilities?.concurrentClients
     // Gate for the per-message branch action (see the HappyThread prop below).
     const canBranchConversation = Boolean(props.session.metadata?.machineId)
         && (!props.session.active || !controlledByUser)
@@ -2528,7 +2531,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         if (restoredSendErrorIdRef.current === error.id) return
         // A retry cannot carry the original Pi streaming generation. Preserve
         // queue, but deliberately downgrade a failed turn-scoped steer to the
-        // HAPI queue so a later active turn is never steered by stale text.
+        // Berry Bot queue so a later active turn is never steered by stale text.
         pendingSendIntentRef.current = getRestoredComposerSendIntent(error.deliveryMode)
         restoredSendErrorIdRef.current = error.id
     }, [props.sendError])
@@ -2748,6 +2751,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 </div>
             ) : null}
 
+            <ToolSemanticsProvider api={props.api}>
             <AssistantRuntimeProvider runtime={runtime}>
             {/* What can still be done with a message the agent does not have yet, shared by the
                 thread's waiting bubble and the pending panel's rows. It reads the composer,
@@ -2764,7 +2768,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                     setPendingOpen(false)
                 }}
                 deliveryActive={props.session.active && props.session.thinking}
-                canSteer={props.session.active && props.session.thinking
+                canSteer={profile?.steer !== false && props.session.active && props.session.thinking
                     && hasActiveSteeringTurn(props.session)
                     && !controlledByUser}
                 sharedNative={props.session.metadata?.capabilities?.concurrentClients === true}
@@ -3041,7 +3045,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                         modelReasoningEffort={agentFlavor === 'codex' || agentFlavor === 'opencode'
                             ? props.session.modelReasoningEffort
                             : agentFlavor === 'dsh'
-                                // dsh has no provider-default level: while HAPI
+                                // dsh has no provider-default level: while Berry Bot
                                 // stores none, show what the agent really runs with.
                                 ? (props.session.modelReasoningEffort?.trim()
                                     || dshModelsState.currentEffortId?.trim()
@@ -3195,7 +3199,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                                 : undefined
                         }
                         onModelChange={
-                            agentFlavor === 'codex'
+                            profile?.modelChange === false ? undefined : agentFlavor === 'codex'
                                 ? (props.session.active && !controlledByUser && !codexModelsState.error ? handleModelChange : undefined)
                                 : agentFlavor === 'cursor'
                                     ? (props.session.active
@@ -3219,7 +3223,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                                         : handleModelChange
                         }
                         onModelEffortChange={
-                            agentFlavor === 'cursor'
+                            profile?.modelChange !== false && agentFlavor === 'cursor'
                                 && props.session.active
                                 && !controlledByUser
                                 && !cursorCatalogPending
@@ -3236,7 +3240,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                                 : undefined
                         }
                         onEffortChange={
-                            agentFlavor === 'agy'
+                            profile?.effort === false ? undefined : agentFlavor === 'agy'
                                 ? (props.session.active && !controlledByUser && agyEffortOptions.length > 0
                                     ? handleEffortChange
                                     : undefined)
@@ -3292,6 +3296,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 </DragDropZone>
             </QueuedMessageActionsProvider>
             </AssistantRuntimeProvider>
+            </ToolSemanticsProvider>
             </div>
 
             {/* Voice session component - renders nothing but initializes voice backend */}

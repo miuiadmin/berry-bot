@@ -9,7 +9,7 @@ import type {
     Session,
     SessionPatch,
     SessionReadState,
-} from '@hapi/protocol'
+} from '@berry/protocol'
 
 export type RoleWrappedRecord = {
     role: string

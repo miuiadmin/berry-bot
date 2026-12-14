@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
 import type { Machine, SyncEngine } from '../../../sync/syncEngine'
 import type { WebAppEnv } from '../../middleware/auth'
 import { Store } from '../../../store'
@@ -10,7 +10,7 @@ import { importPiSession } from '../piSessions'
 
 /**
  * Pinning tests for the generic-route Pi/OpenCode import semantics: gaps
- * without a cursor and HAPI-created sessions fail closed, imports are atomic
+ * without a cursor and Berry Bot-created sessions fail closed, imports are atomic
  * and serialize, vanished sessions fail with import_failed, Pi gets the
  * 200-session import cap, and machine selection prefers the cwd owner. The
  * legacy route test files stay untouched.
@@ -151,7 +151,7 @@ describe('generic Pi import route', () => {
         for (const store of stores.splice(0)) store.close()
     })
 
-    it('keeps fork/rewind locators of HAPI turns when the session is re-imported', async () => {
+    it('keeps fork/rewind locators of Berry Bot turns when the session is re-imported', async () => {
         const { app, store } = harness()
         stores.push(store)
         const importOnce = async () => {
@@ -164,15 +164,15 @@ describe('generic Pi import route', () => {
         const first = await importOnce()
         expect(first.action).toBe('created')
 
-        // The session continues in HAPI: the live Pi machinery stores the turn
-        // under a HAPI local id and maps it to its native entry.
+        // The session continues in Berry Bot: the live Pi machinery stores the turn
+        // under a Berry Bot local id and maps it to its native entry.
         const session = store.sessions.getSessionByNamespace(first.hapiSessionId!, 'default')!
-        store.messages.addMessage(session.id, userContent('continued in HAPI'), 'hapi-live-1')
+        store.messages.addMessage(session.id, userContent('continued in Berry Bot'), 'berry-live-1')
         const metadata = session.metadata as Record<string, unknown>
         store.sessions.updateSessionMetadata(session.id, {
             ...metadata,
-            conversationHistoryEntryIds: { ...(metadata.conversationHistoryEntryIds as Record<string, string>), 'hapi-live-1': 'entry-live' },
-            conversationHistoryPoints: { ...(metadata.conversationHistoryPoints as Record<string, true>), 'hapi-live-1': true }
+            conversationHistoryEntryIds: { ...(metadata.conversationHistoryEntryIds as Record<string, string>), 'berry-live-1': 'entry-live' },
+            conversationHistoryPoints: { ...(metadata.conversationHistoryPoints as Record<string, true>), 'berry-live-1': true }
         }, session.metadataVersion, 'default')
 
         const again = await importOnce()
@@ -180,11 +180,11 @@ describe('generic Pi import route', () => {
         const after = store.sessions.getSessionByNamespace(session.id, 'default')!.metadata as Record<string, unknown>
         expect(after.conversationHistoryEntryIds).toEqual({
             'pi:native-1:entry-1:user': 'entry-1',
-            'hapi-live-1': 'entry-live'
+            'berry-live-1': 'entry-live'
         })
         expect(after.conversationHistoryPoints).toEqual({
             'pi:native-1:entry-1:user': true,
-            'hapi-live-1': true
+            'berry-live-1': true
         })
     })
 
@@ -227,15 +227,15 @@ describe('generic Pi import route', () => {
         expect(store.messages.getAllMessages(stored.id)).toHaveLength(1)
     })
 
-    it('reports already_in_hapi for a HAPI-created session', async () => {
+    it('reports already_in_hapi for a Berry Bot-created session', async () => {
         const { app, store } = harness()
         stores.push(store)
-        const created = store.sessions.getOrCreateSession('hapi-native', {
+        const created = store.sessions.getOrCreateSession('berry-native', {
             machineId: 'm-1',
             flavor: 'pi',
             piSessionId: 'native-1'
         }, {}, 'default')
-        store.messages.addImportedMessage(created.id, userContent('typed in HAPI'), 'local-1', 1)
+        store.messages.addImportedMessage(created.id, userContent('typed in Berry Bot'), 'local-1', 1)
         const response = await app.request('/api/pi/import-sessions', {
             method: 'POST',
             body: JSON.stringify({ sessionIds: ['native-1'] })
@@ -330,7 +330,7 @@ describe('generic OpenCode import route', () => {
         for (const store of stores.splice(0)) store.close()
     })
 
-    it('reports already_in_hapi for a HAPI-created session', async () => {
+    it('reports already_in_hapi for a Berry Bot-created session', async () => {
         const { app, store } = harness({
             transcripts: [opencodeTranscript('native-oc', ['native history'])],
             summaries: [{
@@ -343,12 +343,12 @@ describe('generic OpenCode import route', () => {
             }]
         })
         stores.push(store)
-        const created = store.sessions.getOrCreateSession('hapi-oc', {
+        const created = store.sessions.getOrCreateSession('berry-oc', {
             machineId: 'm-1',
             flavor: 'opencode',
             opencodeSessionId: 'native-oc'
         }, {}, 'default')
-        store.messages.addImportedMessage(created.id, userContent('typed in HAPI'), 'local-1', 1)
+        store.messages.addImportedMessage(created.id, userContent('typed in Berry Bot'), 'local-1', 1)
         const response = await app.request('/api/opencode/import-sessions', {
             method: 'POST',
             body: JSON.stringify({ sessionIds: ['native-oc'] })

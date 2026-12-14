@@ -5,7 +5,7 @@ import { getShareTurnReasoningLabel, selectShareTurnMetadata } from './shareTurn
 describe('selectShareTurnMetadata', () => {
     const available = {
         agent: { text: 'codex', flavor: 'codex' },
-        project: { text: 'Project: coding/hapi' },
+        project: { text: 'Project: coding/berry' },
         machine: { text: 'Machine: workstation' },
         lastActive: { text: '2 minutes ago' },
         model: { text: 'Model: gpt-5.6-sol' },

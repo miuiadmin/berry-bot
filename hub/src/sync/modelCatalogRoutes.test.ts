@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import {
     MODEL_CATALOG_READ_VERSION,
     dshModelValue,
@@ -11,7 +11,7 @@ import {
     type ModelCatalog,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests } from '../config/settings'
 import { dshRouteAddress, keyHoldersOf, mergeCollectedSetup, readModelCatalog, type MachineReport, type OwnRouteReport } from '../config/modelCatalog'
 import { RpcRegistry } from '../socket/rpcRegistry'
@@ -493,7 +493,7 @@ interface Harness {
 }
 
 function setup(machines: Array<[string, Machine]>): Harness {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-routes-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-routes-'))
     dirs.push(dir)
     const harness: Harness = {
         dir,
@@ -982,7 +982,7 @@ describe('the hub with a machine that has dsh routes of its own', () => {
     })
 
     function make() {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-routes-engine-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-routes-engine-'))
         dirs.push(dir)
         const store = new Store(':memory:')
         // The socket server as far as the engine speaks to it (a session's end is told to its rooms).
@@ -1778,12 +1778,12 @@ describe('the hub with a machine that has dsh routes of its own', () => {
         // (The engine of this suite was stopped at the start; the tick only starts its job while it runs.)
         const stoppedFlag = engine as unknown as { stopped: boolean }
         stoppedFlag.stopped = false
-        process.env.HAPI_DSH_IDLE_RECYCLE = 'off'
+        process.env.BERRY_DSH_IDLE_RECYCLE = 'off'
         const before = sweep.mock.calls.length
         tick()
         await turn()
         expect(sweep.mock.calls.length).toBe(before)
-        delete process.env.HAPI_DSH_IDLE_RECYCLE
+        delete process.env.BERRY_DSH_IDLE_RECYCLE
         tick()
         await turn()
         // Counted from here: another engine of this process may have ticked since the spy went on (it is the class's).

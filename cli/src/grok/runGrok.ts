@@ -25,7 +25,7 @@ export async function runGrok(opts: {
     effort?: string
     resumeSessionId?: string
     existingSessionId?: string
-    /** Fresh machine-spawn stub (`--hapi-session-id`); adopt via bootstrapSession. */
+    /** Fresh machine-spawn stub (`--berry-session-id`); adopt via bootstrapSession. */
     reservedSessionId?: string
     workingDirectory?: string
 } = {}): Promise<void> {
@@ -119,7 +119,7 @@ export async function runGrok(opts: {
     try {
         await grokLoop({
             path: workingDirectory,
-            hapiSessionId: sessionInfo.id,
+            berrySessionId: sessionInfo.id,
             startingMode,
             startedBy,
             messageQueue: queue,

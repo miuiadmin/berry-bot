@@ -6,7 +6,7 @@ const { version: PACKAGE_VERSION } = require('../package.json');
 
 const platform = process.platform;
 const arch = process.arch;
-const RELEASE_URL = 'https://github.com/tiann/hapi/releases';
+const RELEASE_URL = 'https://github.com/miuiadmin/berry-bot/releases';
 const OFFICIAL_NPM_REGISTRY = 'https://registry.npmjs.org';
 const SUPPORTED_PLATFORMS = [
     {
@@ -40,7 +40,7 @@ function isSupportedPlatform(platformName = platform, archName = arch) {
 }
 
 function getBinaryPath(platformName = platform, archName = arch) {
-    const pkgName = `@twsxtd/hapi-${platformName}-${archName}`;
+    const pkgName = `@berry/cli-${platformName}-${archName}`;
     let pkgPath;
 
     try {
@@ -57,11 +57,11 @@ function getBinaryPath(platformName = platform, archName = arch) {
         throw new Error(
             `Platform package version mismatch: ${pkgName}\n` +
             `Expected ${PACKAGE_VERSION}, but found ${installedVersion ?? 'unknown'}.\n` +
-            'Refusing to run a platform binary from a different HAPI release.'
+            'Refusing to run a platform binary from a different Berry Bot release.'
         );
     }
 
-    const binName = platformName === 'win32' ? 'hapi.exe' : 'hapi';
+    const binName = platformName === 'win32' ? 'berry-bot.exe' : 'berry-bot';
     return path.join(path.dirname(pkgPath), 'bin', binName);
 }
 
@@ -112,16 +112,16 @@ function reportUnsupportedPlatform(platformName = platform, archName = arch, log
 function reportReinstall(log = console.error) {
     log('Try reinstalling with the official npm registry:');
     log('Use the same package manager as your current installation:');
-    log(`  npm install -g @twsxtd/hapi@${PACKAGE_VERSION} --registry=${OFFICIAL_NPM_REGISTRY}`);
+    log(`  npm install -g @berry/cli@${PACKAGE_VERSION} --registry=${OFFICIAL_NPM_REGISTRY}`);
     log('For Bun, remove the launcher first to retry skipped optional dependencies:');
-    log(`  bun remove -g @twsxtd/hapi && bun add -g @twsxtd/hapi@${PACKAGE_VERSION} --registry=${OFFICIAL_NPM_REGISTRY}`);
+    log(`  bun remove -g @berry/cli && bun add -g @berry/cli@${PACKAGE_VERSION} --registry=${OFFICIAL_NPM_REGISTRY}`);
     log('');
     log('Or download the binary manually from:');
     log(`  ${RELEASE_URL}`);
 }
 
 function reportMissingPlatformPackage(platformName = platform, archName = arch, log = console.error) {
-    const platformPackage = `@twsxtd/hapi-${platformName}-${archName}`;
+    const platformPackage = `@berry/cli-${platformName}-${archName}`;
     log(`Missing platform package: ${platformPackage}`);
     log('');
     log(`Detected platform ${platformName}-${archName} is supported, but the platform binary package was not installed.`);
@@ -158,7 +158,7 @@ function main() {
         // processes it detaches (see cli/src/runtime/responsibility.ts).
         execFileSync(binPath, args, {
             stdio: 'inherit',
-            env: { ...process.env, HAPI_LAUNCHER_PID: String(process.pid) },
+            env: { ...process.env, BERRY_LAUNCHER_PID: String(process.pid) },
         });
     } catch (error) {
         const { status, signal } = reportExecutionFailure(error, binPath, args);

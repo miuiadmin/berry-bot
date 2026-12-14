@@ -9,7 +9,7 @@ import {
     isObject,
     toSessionSummary,
     toSessionSummaryMetadata
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import {
     isMachineRecord,
     isSessionRecord,
@@ -45,6 +45,7 @@ import {
     markMessagesIndeterminate,
     markMessagesDispatching,
     markMessagesRequeued,
+    observeTimelineStamp,
     removeOptimisticMessage
 } from '@/lib/windowStoreBridge'
 import {
@@ -342,6 +343,7 @@ export function useSSE(options: {
     /** Optional EndpointPool for reporting SSE transport health and resolving failover origin (OPT-26). */
     endpointPool?: EndpointPool
     subscription?: SSESubscription
+    timelineApi?: import('@/api/client').ApiClient | null
     scope?: SSEScope
     /** When true, appends `summaryOnly=1` so the hub skips non-selected message bodies on global streams (OPT-05). */
     summaryOnly?: boolean
@@ -472,6 +474,8 @@ export function useSSE(options: {
     }, [activeEndpointPool, options.baseUrl])
     const effectiveTransportOrigin = options.transportOrigin ?? (activeEndpointPool ? poolOrigin : options.baseUrl)
 
+    const timelineApi = scope === 'full' && subscription.sessionId && !subscription.all ? options.timelineApi : null
+    const timelineToken = timelineApi ? options.token : null
     const useSharedLeader = Boolean(options.enabled && subscription.all && isGlobalSseSharingSupported())
     const [sharedRole, setSharedRole] = useState<'pending' | 'leader' | 'follower'>('pending')
     const coordinatorRef = useRef<GlobalSseLeaderHandle | null>(null)
@@ -556,6 +560,11 @@ export function useSSE(options: {
         // queued for it belongs to a subscription the caller has left.
         let tornDown = false
         let eventSource: EventSource | null = null
+        // Each connection owns its acknowledgements, including across replayed reconnects.
+        const timelineCurrent = () => !tornDown && eventSourceRef.current === eventSource
+            && getVisibilityState() === 'visible' && navigator.onLine !== false
+            && tokenRef.current === timelineToken && timelineApi?.getAuthToken() === timelineToken
+            && (timelineApi.getActiveTransportOrigin() ?? '') === (effectiveTransportOrigin ?? '')
         let episode: SseEpisodeHandle | null = null
         let handshakeReceived = false
         let initialConnect = false
@@ -1025,6 +1034,11 @@ export function useSSE(options: {
 
             if (event.type === 'heartbeat') {
                 if (event.data) options.hubClock?.observe(event.data.timestamp)
+                const hint = event.data?.timeline
+                if (timelineApi && subscription.sessionId && hint?.contract === 1
+                    && hint.sessionId === subscription.sessionId && timelineCurrent()) {
+                    observeTimelineStamp(timelineApi, subscription.sessionId, hint.stamp, timelineCurrent)
+                }
                 return
             }
 
@@ -1587,7 +1601,7 @@ export function useSSE(options: {
             setSubscriptionId(null)
             setSubscriptionVisibility(null)
         }
-    }, [effectiveTransportOrigin, activeEndpointPool, options.enabled, options.scope, hasToken, options.hubClock, scope, summaryOnly, streamDelta, subscriptionKey, effectiveRole, queryClient, reconnectNonce])
+    }, [effectiveTransportOrigin, activeEndpointPool, options.enabled, options.scope, hasToken, options.hubClock, timelineApi, timelineToken, scope, summaryOnly, streamDelta, subscriptionKey, effectiveRole, queryClient, reconnectNonce])
 
     return { subscriptionId, subscriptionVisibility, isSharedFollower }
 }

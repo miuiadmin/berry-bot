@@ -1,3 +1,4 @@
+import type { AgentDirectory, AgentProfile } from '@berry/protocol/agentDirectory'
 import { HUB_CLOCK_HEADER, HubClock, parseHubClockHeader } from '@/lib/hubClock'
 import { getConfiguredEndpointPool, isTransportFailureStatus, type EndpointPool } from '@/lib/endpointPool'
 // `decodeJwtClaims` reads the token's `ns` (tenant) claim — half of the identity a remembered validator is bound
@@ -25,14 +26,14 @@ import type {
     UpdateBotItemRequest,
     UpdateBotRequest,
     UpdateSessionTaskRequest
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type {
     AgentModelConfigStatusResponse,
     InspectAgentModelConfigResponse,
     PreviewAgentModelConfigResponse,
     ReapplyAgentModelConfigResponse,
     UpdateAgentModelConfigRequest,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import type {
     AddModelCatalogModelRequest,
     ModelCallAuditResponse,
@@ -40,8 +41,8 @@ import type {
     SetModelCatalogModelsShownRequest,
     UpdateModelCatalogModelRequest,
     UpdateModelCatalogSourceRequest,
-} from '@hapi/protocol/modelCatalog'
-import type { BranchConversationRequest, BranchConversationResponse } from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/modelCatalog'
+import type { BranchConversationRequest, BranchConversationResponse } from '@berry/protocol/apiTypes'
 import { MESSAGES_PAGE_MAX } from '@/lib/protocolLite'
 import {
     RECONCILE_MAX_IDS,
@@ -97,7 +98,7 @@ import type {
     SkillsResponse,
     SpawnResponse,
     VisibilityPayload,
-    HapiSessionExportResponse,
+    BerrySessionExportResponse,
     HubHealthResponse,
     SessionResponse,
     SessionContentMatchesResponse,
@@ -143,14 +144,20 @@ import type {
     UsageQuotasResponse,
     UsageSummaryResponse,
     UploadFileResponse
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
+import type { CommandReceipt, SessionCommand } from '@berry/protocol/commands'
+import {
+    legacyCommand, readReceipt, sendCommandId, validateCommandId,
+    type CommandInput, type CommandOptions, type CommandScope
+} from './sessionCommands'
+import { randomId } from '@/lib/randomId'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
-import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
-import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@hapi/protocol'
-import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@hapi/protocol'
+import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
+import type { AttachedJobPrimaryState, SessionReadState, SessionReadStateRequest, AgentFlavor, MessageDeliveryMode } from '@berry/protocol'
+import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserStartResponse, PasskeyBrowserExchangeResponse } from '@berry/protocol'
 
-import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@hapi/protocol/schemas'
-import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@hapi/protocol/voice'
+import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
+import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
 
 export type RetryIndeterminateMessageResponse =
     | { status: 'retried' | 'already-queued' | 'retry-unavailable'; localId: string | null }
@@ -318,6 +325,7 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
 }
 
 export class ApiError extends Error {
+    commandId?: string
     status: number
     code?: string
     body?: string
@@ -336,6 +344,7 @@ export class ApiError extends Error {
  * had done the thing by then is not known: it may have, and what it says of it still arrives.
  */
 export class ApiTimeoutError extends Error {
+    commandId?: string
     readonly timedOut = true
 
     constructor(readonly method: string, readonly timeoutMs: number) {
@@ -851,7 +860,196 @@ export type SessionRestartRunStarted = {
     status: 'queued' | 'running'
 }
 
+const TIMELINE_PROJECTION = 'messages.v1'
+const TIMELINE_BASE_TTL_MS = 5 * 60_000
+
+type TimelineBaseline = {
+    next: string
+    epoch: number
+    manifest: ReadonlyMap<string, string>
+}
+
+type TimelineScope = {
+    token: string
+    origin: string | null
+    // One fixed projection per client; the entry object also owns the request generation.
+    sessions: Map<string, { baseline?: TimelineBaseline; expires: number }>
+}
+
+/**
+ * The range/batch capabilities bootstrap advertised, bound to the credentials
+ * and transport origin that answered — the same isolation the timeline read
+ * scope uses. Each number is checked exactly: a hub that advertises another
+ * version of `timelineRange` is a hub this client must not speak the contract
+ * to, not one whose meaning it can guess. They stand alone: `timelineRange`
+ * needs no `timelineRead`, and the batch routes answer for themselves.
+ */
+type TimelineFeatures = {
+    token: string
+    origin: string | null
+    timelineRange: boolean
+    previewBatch: boolean
+    changeCheck: boolean
+}
+
+function matchesTimelineBaseline(
+    response: import('@berry/protocol/timeline').TimelineQueryResponse,
+    prior: TimelineBaseline | undefined
+): boolean {
+    const { page, messages, result } = response
+    if (result === 'replace' || result === 'reset') return true
+    if (!prior || page.epoch !== prior.epoch) return false
+    if (result === 'unchanged') {
+        if (page.rowHashes.length !== prior.manifest.size) return false
+        const ids = prior.manifest.keys()
+        return page.rowHashes.every(({ id, hash }) => id === ids.next().value && prior.manifest.get(id) === hash)
+    }
+    // The window can contain newer SSE rows or history outside the prior tail.
+    // A patch may only omit rows in both the token's manifest and that window.
+    const supplied = new Set(messages.map(row => row.id))
+    return page.rowHashes.every(({ id, hash }) => supplied.has(id) || prior.manifest.get(id) === hash)
+}
+
+type TimelineRangeIntent = import('@berry/protocol/timeline').TimelineRangeQuery['intent']
+type RangePageIntent = Extract<TimelineRangeIntent, { kind: 'before' | 'after' }>
+
+/**
+ * The range intent a page option set maps onto, or null when the options are
+ * not a range page (a latest page — the GET's widening owns those — or a
+ * cursor pair the contract cannot express). Self-contained: a range page
+ * never carries a base token, so nothing local can make its answer stale.
+ */
+function timelineRangeIntent(options: MessagesPageOptions): RangePageIntent | null {
+    const { limit } = options
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MESSAGES_PAGE_MAX) return null
+    if (options.beforeAt != null && options.beforeSeq != null && options.afterAt == null && options.afterSeq == null) {
+        return { kind: 'before', cursor: { at: options.beforeAt, seq: options.beforeSeq }, limit }
+    }
+    if (options.afterAt != null && options.afterSeq != null && options.beforeAt == null && options.beforeSeq == null) {
+        const intent: { kind: 'after'; cursor: { at: number; seq: number }; limit: number; until?: { at: number; seq: number }; epoch?: number }
+            = { kind: 'after', cursor: { at: options.afterAt, seq: options.afterSeq }, limit }
+        if (options.untilAt != null && options.untilSeq != null) {
+            intent.until = { at: options.untilAt, seq: options.untilSeq }
+        }
+        if (typeof options.epoch === 'number') {
+            intent.epoch = options.epoch
+        }
+        return intent
+    }
+    return null
+}
+
+/** Only the answer the hub signs with its own `code` revokes a capability; prose never does. */
+function isTimelineUnavailableAnswer(error: unknown): boolean {
+    return explicitCode(error, 409, 'timeline_unavailable')
+}
+
+function explicitCode(error: unknown, status: number, code: string): boolean {
+    if (!(error instanceof ApiError) || error.status !== status || error.code !== code) return false
+    try {
+        return error.body !== undefined && JSON.parse(error.body)?.code === code
+    } catch {
+        return false
+    }
+}
+
+export type AgentDirectoryRequest = Pick<AgentDirectory, 'scope' | 'id' | 'flavor' | 'section'> & {
+    cwd?: string
+    refresh?: boolean
+}
+
+type DirectoryOptions = Pick<ApiRequestInit, 'signal' | 'timeoutMs'>
+let directoryGeneration = 0
+
+function directoryPaths({ scope, id, flavor, section, cwd, refresh }: AgentDirectoryRequest) {
+    const base = `/api/${scope}s/${encodeURIComponent(id)}`
+    const suffix = { models: 'models', efforts: 'reasoning-effort-options', variants: 'model-variants' }[section]
+    const query = [cwd !== undefined ? `cwd=${encodeURIComponent(cwd)}` : '', refresh ? 'refresh=true' : '']
+        .filter(Boolean).join('&')
+    return {
+        directory: `${base}/agent-directory?flavor=${encodeURIComponent(flavor)}&section=${section}${query ? `&${query}` : ''}`,
+        legacy: `${base}/${flavor}-${suffix}${query ? `?${query}` : ''}`
+    }
+}
+
 export class ApiClient {
+    private directoryScope?: { token: string; origin: string | null; generation: number }
+    private directoryListeners = new Set<() => void>()
+    private directoryUnavailable = false
+
+    private setDirectoryScope(identity?: { token: string; origin: string | null }): void {
+        if (this.directoryScope?.token === identity?.token && this.directoryScope?.origin === identity?.origin) return
+        this.directoryUnavailable = false
+        this.directoryScope = identity && { ...identity, generation: ++directoryGeneration }
+        for (const listener of this.directoryListeners) listener()
+    }
+
+    // Opaque query key: keep credentials out of the React Query cache.
+    readonly agentDirectoryGeneration = (): number => {
+        const scope = this.directoryScope
+        return scope && scope.token === this.getAuthToken() && scope.origin === this.getActiveTransportOrigin()
+            ? scope.generation : 0
+    }
+
+    readonly subscribeAgentDirectory = (listener: () => void) => {
+        this.directoryListeners.add(listener)
+        return () => { this.directoryListeners.delete(listener) }
+    }
+
+    private bootstrapGeneration = 0
+    private commandScope?: CommandScope
+
+    private currentCommands(token = this.getAuthToken(), origin = this.getActiveTransportOrigin()): CommandScope | undefined {
+        const held = this.commandScope
+        if (held && (held.token !== token || held.origin !== origin)) this.commandScope = undefined
+        return this.commandScope
+    }
+
+    sessionCommandsAvailable(): boolean {
+        return !!this.currentCommands()
+    }
+
+    private timeline: TimelineScope | undefined
+    private timelineFeatures: TimelineFeatures | undefined
+
+    private currentTimelineFeatures(token = this.getAuthToken(), origin = this.getActiveTransportOrigin()): TimelineFeatures | undefined {
+        const held = this.timelineFeatures
+        if (held && (held.token !== token || held.origin !== origin)) {
+            this.timelineFeatures = undefined
+            return undefined
+        }
+        return held
+    }
+
+    /** Whether the hub negotiated `timelineRange: 1` for this client's current credentials and transport. */
+    timelineRangeAvailable(): boolean {
+        return this.currentTimelineFeatures()?.timelineRange === true
+    }
+
+    /** Whether the hub negotiated `previewBatch: 1` for this client's current credentials and transport. */
+    previewBatchAvailable(): boolean {
+        return this.currentTimelineFeatures()?.previewBatch === true
+    }
+
+    /** Whether the hub negotiated `changeCheck: 1` for this client's current credentials and transport. */
+    changeCheckAvailable(): boolean {
+        return this.currentTimelineFeatures()?.changeCheck === true
+    }
+
+    /** A batch or range route answered its explicit disabled verdict: stop speaking that contract. */
+    private revokeTimelineFeature(feature: 'timelineRange' | 'previewBatch' | 'changeCheck'): void {
+        const held = this.timelineFeatures
+        if (held) this.timelineFeatures = { ...held, [feature]: false }
+    }
+
+    private currentTimeline(token = this.getAuthToken(), origin = this.getActiveTransportOrigin()): TimelineScope | undefined {
+        const scope = this.timeline
+        if (scope && (scope.token !== token || scope.origin !== origin)) {
+            this.timeline = undefined
+        }
+        return this.timeline
+    }
+
     readonly hubClock = new HubClock()
     private token: string
     /** Logical Hub origin: anchors credentials, ReadStateScope, and QueryCache identity. */
@@ -1103,14 +1301,20 @@ export class ApiClient {
 
     private async request<T>(
         path: string,
-        init?: ApiRequestInit & { onHeaders?: () => void },
+        init?: ApiRequestInit & {
+            onHeaders?: () => void
+            onDispatch?: (token: string, origin: string | null) => void
+            readOnlyPost?: boolean
+            malformedJsonAsNull?: boolean
+            commandIdentity?: CommandScope
+        },
         attempt: number = 0,
         overrideToken?: string | null
     ): Promise<T> {
         // `timeoutMs` is for this method and not for fetch; `onNotModified` is the caller's own answer to a
         // `304` and never goes on the wire — it is read below to decide, with the method, whether this read may
         // go out conditional at all.
-        const { timeoutMs, signal, onNotModified, onHeaders, ...rest } = init ?? {}
+        const { timeoutMs, signal, onNotModified, onHeaders, onDispatch, readOnlyPost, commandIdentity, malformedJsonAsNull, ...rest } = init ?? {}
         const method = (rest.method ?? 'GET').toUpperCase()
         const changesSomething = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
         const waitMs = timeoutMs !== undefined
@@ -1133,6 +1337,16 @@ export class ApiClient {
         }
 
         const requestOrigin = this.getActiveTransportOrigin()
+        if (this.timeline) this.currentTimeline(authToken, requestOrigin)
+        const currentToken = this.getToken ? liveToken : authToken
+        if (this.directoryScope && (this.directoryScope.token !== currentToken || this.directoryScope.origin !== requestOrigin)) {
+            this.setDirectoryScope(undefined)
+        }
+        if (this.commandScope) this.currentCommands(currentToken, requestOrigin)
+        if (commandIdentity && (currentToken !== commandIdentity.token || requestOrigin !== commandIdentity.origin)) {
+            throw new Error('Command identity changed')
+        }
+        onDispatch?.(authToken, requestOrigin)
         // A conditional read is one whose caller said what a `304` means (`onNotModified`): only then may the
         // hub be asked "still?". Every other request goes out unconditional, even on routes that carry a
         // validator — a caller that cannot produce the bytes must never be answered without them.
@@ -1149,7 +1363,7 @@ export class ApiClient {
             }
         }
         // The wait covers the answer's body too: headers that arrive and a body that does not is no answer.
-        const wait = beginWait(signal, waitMs, !changesSomething)
+        const wait = beginWait(signal, waitMs, !changesSomething || (method === 'POST' && readOnlyPost === true))
         // Set once a failed answer was noted with its status. The pool hears of a failed request once, from the answer: the
         // error thrown for that answer says nothing the status has not said, and told again it made one request two failures.
         let failureNoted = false
@@ -1160,6 +1374,7 @@ export class ApiClient {
             const clockOrder = this.hubClock.beginSample()
             const res = await fetchThroughAuthProxy(this.buildUrl(path, requestOrigin), {
                 ...rest,
+                ...(commandIdentity ? { redirect: 'error' as const } : {}),
                 headers,
                 ...(wait.signal ? { signal: wait.signal } : {})
             })
@@ -1169,7 +1384,8 @@ export class ApiClient {
             // hub's verdicts from the last full body it saw. `200` samples here too; a route without the header
             // (most of them) is not a sample at all.
             const sampledFromHeader = this.observeHubClockHeader(res.headers.get(HUB_CLOCK_HEADER), clockOrder)
-            if (res.status === 304) {
+            // A pinned request must neither replay after an auth refresh nor accept a non-200 receipt.
+            if (!commandIdentity && res.status === 304) {
                 // An answer, not a failure — and deliberately not routed through the `!res.ok` branch below, which
                 // would throw `HTTP 304` at a caller that asked for a conditional read and got exactly what it asked
                 // for. The body is the caller's to produce (`onNotModified`); the bytes this client remembered at the
@@ -1182,7 +1398,7 @@ export class ApiClient {
                     onNotModified
                 })
             }
-            if (res.status === 401) {
+            if (!commandIdentity && res.status === 401) {
                 this.noteTransportResponse(requestOrigin, res.status)
                 wait.stopWaiting()
                 if (attempt === 0 && this.onUnauthorized) {
@@ -1195,7 +1411,7 @@ export class ApiClient {
                 throw new Error(SESSION_EXPIRED_MESSAGE)
             }
 
-            if (!res.ok) {
+            if (commandIdentity ? res.status !== 200 : !res.ok) {
                 const body = await res.text().catch(() => '')
                 this.noteFailedAnswer(requestOrigin, res.status, body)
                 failureNoted = true
@@ -1209,7 +1425,10 @@ export class ApiClient {
             }
 
             this.noteTransportResponse(requestOrigin, res.status)
-            const payload = await res.json() as T
+            const payload = await res.json().catch((error: unknown) => {
+                if (malformedJsonAsNull && error instanceof SyntaxError) return null
+                throw error
+            }) as T
             // The header wins when both are there: it is the clock of *this* answer, and the only one a `304` has.
             // The body's `serverTime` stays readable for one reason — a hub older than the header still answers it,
             // and those hubs are why `HubClock.now()` has a fallback at all.
@@ -1492,7 +1711,7 @@ export class ApiClient {
     }
 
     async syncCodexSession(payload?: CodexDesktopSyncRequest): Promise<CodexDesktopScriptResponse> {
-        // 中文注释：当前按钮语义已改为“从 Codex 导入到 Hapi”；这里提交的是本地 transcript 对应的 Codex thread ID 列表。
+        // 中文注释：当前按钮语义已改为“从 Codex 导入到 Berry Bot”；这里提交的是本地 transcript 对应的 Codex thread ID 列表。
         return await this.request<CodexDesktopScriptResponse>('/api/codex/sync-session', {
             method: 'POST',
             ...(payload ? { body: JSON.stringify(payload) } : {}),
@@ -1651,9 +1870,9 @@ export class ApiClient {
     async getSessionExport(
         sessionId: string,
         options?: { force?: boolean; signal?: AbortSignal; timeoutMs?: number | null }
-    ): Promise<HapiSessionExportResponse> {
+    ): Promise<BerrySessionExportResponse> {
         const query = options?.force ? '?force=true' : ''
-        return await this.request<HapiSessionExportResponse>(
+        return await this.request<BerrySessionExportResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/export${query}`,
             { signal: options?.signal, timeoutMs: options?.timeoutMs !== undefined ? options.timeoutMs : null }
         )
@@ -1839,6 +2058,13 @@ export class ApiClient {
                 return await this.getReconcilePage(sessionId, mark, signal)
             }
         }
+        // History and catch-up pages may ride the negotiated range contract
+        // (one POST instead of one GET). The latest page never does: its
+        // widening and prefetch handoff are the GET's own.
+        const intent = timelineRangeIntent(options)
+        if (intent && this.timelineRangeAvailable()) {
+            return await this.timelineRangePage(sessionId, options, intent, signal)
+        }
         return await this.fetchMessagesPage(sessionId, query, (latestPage && options.limit != null) || catchUp, signal)
     }
 
@@ -1880,6 +2106,7 @@ export class ApiClient {
      * as before.
      */
     prefetchReconcileManifest(sessionId: string, epoch: number): void {
+        if (this.currentTimeline()) return
         this.stashPrefetchedPage(sessionId, reconcileManifestQuery(epoch))
     }
 
@@ -1940,6 +2167,156 @@ export class ApiClient {
         } finally {
             detach()
         }
+    }
+
+    /**
+     * One preview batch (`POST /api/sessions/previews`) under the negotiated
+     * `previewBatch` contract: several sessions' provisional 20-row previews in
+     * one request, each item presenting the base token a stored preview holds
+     * so an unchanged tail answers `hit` and costs no rows.
+     *
+     * The data is provisional paint, never a read: its page carries no
+     * `readThroughRevision` and no `rowHashes`, and its rows are truncated
+     * content. Returns null when the contract is not negotiated for this
+     * client's credentials and transport — the caller keeps the warm path it
+     * always had. A disabled verdict (409 `timeline_unavailable`) revokes the
+     * feature and still throws, so the dispatcher's backoff, not a silent
+     * downgrade, decides what the next round does.
+     */
+    async fetchSessionPreviews(
+        items: ReadonlyArray<{ sessionId: string; base?: string }>,
+        options?: { maxBytes?: number; signal?: AbortSignal }
+    ): Promise<import('@berry/protocol/timeline').PreviewBatchResponse | null> {
+        const held = this.currentTimelineFeatures()
+        if (!items.length || held?.previewBatch !== true) return null
+        // Keep schema code off the initial bundle; the request itself is checked
+        // against the same contract the hub validates it with.
+        const { PreviewBatchQuerySchema, PreviewBatchResponseSchema } = await import('@berry/protocol/timeline')
+        const body = {
+            contract: 1,
+            items: items.map(({ sessionId, base }) => (base === undefined ? { sessionId } : { sessionId, base })),
+            ...(options?.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {})
+        }
+        const request = PreviewBatchQuerySchema.safeParse(body)
+        if (!request.success) {
+            throw new Error('Preview batch needs 1..8 distinct sessions')
+        }
+        let answer: unknown
+        try {
+            answer = await this.request<unknown>('/api/sessions/previews', {
+                method: 'POST', signal: options?.signal, readOnlyPost: true, timeoutMs: READ_REQUEST_TIMEOUT_MS,
+                priority: 'low', body: JSON.stringify(body),
+                // Never send the batch under rotated credentials or a failover origin.
+                onDispatch: (auth, endpoint) => {
+                    if (held.token !== auth || held.origin !== endpoint) {
+                        throw new SupersededRequestError('Timeline feature scope changed')
+                    }
+                }
+            })
+        } catch (error) {
+            if (isTimelineUnavailableAnswer(error) && this.timelineFeatures === held) {
+                this.revokeTimelineFeature('previewBatch')
+            }
+            throw error
+        }
+        if (options?.signal?.aborted) throw options.signal.reason
+        if (held !== this.currentTimelineFeatures() || !held.previewBatch) {
+            throw new SupersededRequestError('Timeline feature scope changed')
+        }
+        const parsed = PreviewBatchResponseSchema.safeParse(answer)
+        if (!parsed.success) throw new Error('Invalid preview batch response')
+        // The hub answers one item per request item, in order, keyed by the id
+        // asked; `hit` is the base this item presented repeated back.
+        const asked = request.data.items
+        if (parsed.data.items.length !== asked.length || parsed.data.items.some((item, index) => (
+            item.sessionId !== asked[index]?.sessionId
+            || (item.status === 'hit' && item.next !== asked[index]?.base)
+        ))) {
+            throw new Error('Invalid preview batch response')
+        }
+        return parsed.data
+    }
+
+    /**
+     * The saved-tail change check (`POST /api/sync/check`): for sessions whose
+     * full-text tail baseline the caller holds, whether that baseline still
+     * describes the tail. An item without a `base` is checked against the tail
+     * baseline this client holds in memory (the `timelineRead` tail query's
+     * token); an id with no current baseline is answered `unavailable` rather
+     * than guessed. Available as a method; nothing calls it on a timer by
+     * default — a surface that saves its own 200-row tail decides when a check
+     * is worth a round trip. Returns null when the contract is not negotiated;
+     * a disabled verdict revokes the feature and still throws.
+     */
+    async checkSessions(
+        items: ReadonlyArray<{ sessionId: string; base?: string }>,
+        options?: { signal?: AbortSignal }
+    ): Promise<import('@berry/protocol/timeline').ChangeCheckResponse | null> {
+        const held = this.currentTimelineFeatures()
+        if (!items.length || held?.changeCheck !== true) return null
+        if (items.length > 8 || new Set(items.map(item => item.sessionId)).size !== items.length) {
+            throw new Error('Change check needs 1..8 distinct sessions')
+        }
+        const now = Date.now()
+        // The in-memory tail baselines, under the credentials that earned them.
+        const scope = this.currentTimeline()
+        const remembered = new Map<string, string>()
+        if (scope) {
+            for (const [sessionId, entry] of scope.sessions) {
+                if (entry.baseline && entry.expires > now) remembered.set(sessionId, entry.baseline.next)
+            }
+        }
+        const asked: Array<{ sessionId: string; base: string }> = []
+        const answer: import('@berry/protocol/timeline').ChangeCheckResponse = {
+            contract: 1,
+            items: items.map(({ sessionId, base }) => {
+                const token = base ?? remembered.get(sessionId)
+                if (token === undefined) return { sessionId, status: 'unavailable' }
+                asked.push({ sessionId, base: token })
+                // A stand-in only the hub's verdict below may leave in place.
+                return { sessionId, status: 'unavailable' }
+            })
+        }
+        if (!asked.length) return answer
+        const { ChangeCheckQuerySchema, ChangeCheckResponseSchema } = await import('@berry/protocol/timeline')
+        const body = { contract: 1, items: asked }
+        const request = ChangeCheckQuerySchema.safeParse(body)
+        if (!request.success) {
+            throw new Error('Change check needs 1..8 distinct sessions')
+        }
+        let verdicts: unknown
+        try {
+            verdicts = await this.request<unknown>('/api/sync/check', {
+                method: 'POST', signal: options?.signal, readOnlyPost: true, timeoutMs: READ_REQUEST_TIMEOUT_MS,
+                body: JSON.stringify(body),
+                // Never send the check under rotated credentials or a failover origin.
+                onDispatch: (auth, endpoint) => {
+                    if (held.token !== auth || held.origin !== endpoint) {
+                        throw new SupersededRequestError('Timeline feature scope changed')
+                    }
+                }
+            })
+        } catch (error) {
+            if (isTimelineUnavailableAnswer(error) && this.timelineFeatures === held) {
+                this.revokeTimelineFeature('changeCheck')
+            }
+            throw error
+        }
+        if (options?.signal?.aborted) throw options.signal.reason
+        if (held !== this.currentTimelineFeatures() || !held.changeCheck) {
+            throw new SupersededRequestError('Timeline feature scope changed')
+        }
+        const parsed = ChangeCheckResponseSchema.safeParse(verdicts)
+        if (!parsed.success) throw new Error('Invalid change check response')
+        // One verdict per wire item, in order, keyed by the id asked.
+        if (parsed.data.items.length !== asked.length || parsed.data.items.some((item, index) => (
+            item.sessionId !== asked[index]?.sessionId
+        ))) {
+            throw new Error('Invalid change check response')
+        }
+        const byId = new Map(parsed.data.items.map(item => [item.sessionId, item]))
+        answer.items = answer.items.map(item => byId.get(item.sessionId) ?? item)
+        return answer
     }
 
     private stashPrefetchedPage(sessionId: string, query: string, background = false): PrefetchedPage {
@@ -2021,6 +2398,189 @@ export class ApiClient {
         return newest
     }
 
+    /** Recovery must not consume a tap's earlier snapshot or recurse through getMessages. */
+    private freshReconcilePage(sessionId: string, signal?: AbortSignal): Promise<MessagesResponse> {
+        const query = `limit=${MESSAGES_PAGE_MAX}&withRowHashes=1`
+        const prefetched = this.takePrefetchedPage(sessionId, query)
+        prefetched?.abort(new SupersededRequestError('Reconcile needs a fresh page'))
+        return this.timedPage(() => this.request<MessagesResponse>(this.messagesUrl(sessionId, query), { signal }))
+    }
+
+    /**
+     * One range query (before / after / around) under the negotiated
+     * `timelineRange` contract. Returns the validated answer, or null when
+     * this caller must not speak the contract right now — not negotiated, the
+     * hub's explicit 409 disabled verdict (which also revokes the feature), or
+     * an answer the shared schema or the request identity does not recognize.
+     * Every other failure is thrown as-is: a range page never falls back over
+     * a line that answered, only over an answer it cannot trust.
+     */
+    private async timelineRangeAnswer(
+        sessionId: string,
+        intent: TimelineRangeIntent,
+        projection: 'messages.v1' | 'messages.preview.v1',
+        signal?: AbortSignal
+    ): Promise<import('@berry/protocol/timeline').TimelineRangeResponse | null> {
+        const held = this.currentTimelineFeatures()
+        if (held?.timelineRange !== true) return null
+        // After the answer is in hand, nothing may fall back to the GET this
+        // caller always had — or answer with what the POST brought — once the
+        // credentials or transport have moved: the fallback would re-send this
+        // request under an identity it was never made under.
+        const stillHeld = () => {
+            if (held.token !== this.getAuthToken() || held.origin !== this.getActiveTransportOrigin()) {
+                throw new SupersededRequestError('Timeline feature scope changed')
+            }
+        }
+        let answer: unknown
+        try {
+            answer = await this.timedPage(() => this.request<unknown>(
+                `/api/sessions/${encodeURIComponent(sessionId)}/timeline/query`, {
+                    method: 'POST', signal, timeoutMs: READ_REQUEST_TIMEOUT_MS, readOnlyPost: true,
+                    body: JSON.stringify({ contract: 1, projection, intent }),
+                    // Never send the contract under rotated credentials or a
+                    // failover origin — a 401 retry re-dispatches as a new token.
+                    onDispatch: (auth, endpoint) => {
+                        if (held.token !== auth || held.origin !== endpoint) {
+                            throw new SupersededRequestError('Timeline feature scope changed')
+                        }
+                    }
+                }
+            ))
+        } catch (error) {
+            if (isTimelineUnavailableAnswer(error)) {
+                stillHeld()
+                // Only the grant this request was dispatched under may be
+                // revoked: a newer bootstrap's grant is not an old failure's
+                // to take away.
+                if (this.timelineFeatures === held) this.revokeTimelineFeature('timelineRange')
+                return null
+            }
+            // A body that is not JSON is an answer this contract cannot trust,
+            // same as one that does not parse — not a line failure.
+            if (error instanceof SyntaxError) {
+                stillHeld()
+                return null
+            }
+            throw error
+        }
+        // Keep schema code off the initial bundle and out of the legacy path.
+        let schema: typeof import('@berry/protocol/timeline').TimelineRangeResponseSchema | undefined
+        try {
+            ({ TimelineRangeResponseSchema: schema } = await import('@berry/protocol/timeline'))
+        } catch {
+            stillHeld()
+            return null
+        }
+        const parsed = schema.safeParse(answer)
+        if (parsed.success && parsed.data.sessionId === sessionId
+            && parsed.data.projection === projection && parsed.data.kind === intent.kind
+            && (intent.kind === 'around'
+                || (parsed.data.kind !== 'around' && parsed.data.data.page.limit === intent.limit))) {
+            return parsed.data
+        }
+        // A page of another size than the one asked for is not the page asked
+        // for, whatever its other merits: one fresh GET, under this identity only.
+        stillHeld()
+        return null
+    }
+
+    /** A history or catch-up page: the range contract when negotiated, the GET this client always had otherwise. */
+    private async timelineRangePage(
+        sessionId: string,
+        options: MessagesPageOptions,
+        intent: RangePageIntent,
+        signal?: AbortSignal
+    ): Promise<MessagesResponse> {
+        const { query, latestPage, catchUp } = this.messagesQuery(options)
+        const legacy = () => this.fetchMessagesPage(
+            sessionId, query, (latestPage && options.limit != null) || catchUp, signal
+        )
+        const answer = await this.timelineRangeAnswer(
+            sessionId, intent,
+            options.previewMode === true ? 'messages.preview.v1' : 'messages.v1', signal
+        )
+        if (answer && answer.kind !== 'around') {
+            return answer.data
+        }
+        // Exactly one GET: an untrusted POST answer costs one page, never two.
+        return await legacy()
+    }
+
+    private async timelineReconcile(
+        scope: TimelineScope, sessionId: string, mark: ReconcileMark, signal?: AbortSignal
+    ): Promise<MessagesResponse> {
+        const now = Date.now()
+        const { sessions, token, origin } = scope
+        for (const [id, entry] of sessions) {
+            if (entry.expires <= now) sessions.delete(id)
+        }
+        const entry = sessions.get(sessionId)
+        const generation = entry ? { ...entry } : { expires: now + TIMELINE_BASE_TTL_MS }
+        sessions.set(sessionId, generation)
+        const prior = entry?.baseline
+        const base = prior?.next
+        const checkCurrent = () => {
+            if (signal?.aborted) throw signal.reason
+            if (scope !== this.currentTimeline() || sessions.get(sessionId) !== generation) {
+                throw new SupersededRequestError('Timeline query superseded')
+            }
+        }
+        let answer: unknown
+        try {
+            answer = await this.timedPage(() => this.request<unknown>(
+                `/api/sessions/${encodeURIComponent(sessionId)}/timeline/query`, {
+                    method: 'POST', signal, timeoutMs: READ_REQUEST_TIMEOUT_MS, readOnlyPost: true,
+                    body: JSON.stringify({
+                        contract: 1, intent: { kind: 'tail', limit: MESSAGES_PAGE_MAX },
+                        projection: TIMELINE_PROJECTION, base
+                    }),
+                    // Never replay a base under rotated credentials or a failover origin.
+                    onDispatch: (auth, endpoint) => {
+                        if (token !== auth || origin !== endpoint) throw new SupersededRequestError('Timeline scope changed')
+                    }
+                }
+            ))
+        } catch (error) {
+            // parseErrorCode also accepts free-form `error`; only an explicit code revokes a capability.
+            const unavailable = isTimelineUnavailableAnswer(error)
+            if (!unavailable && !(error instanceof SyntaxError)) throw error
+            checkCurrent()
+            if (unavailable) this.timeline = undefined
+            sessions.delete(sessionId)
+            return this.freshReconcilePage(sessionId, signal)
+        }
+        // Keep schema code off the initial bundle and out of the legacy path.
+        const { TimelineQueryResponseSchema, validateTimelineRows } = await import('@berry/protocol/timeline')
+        checkCurrent()
+        const parsed = TimelineQueryResponseSchema.safeParse(answer)
+        if (parsed.success) {
+            const response = parsed.data
+            const { page, messages, result, next } = response
+            const full = result === 'replace' || result === 'reset'
+            if (response.sessionId === sessionId && response.projection === TIMELINE_PROJECTION
+                && response.base === base && page.limit === MESSAGES_PAGE_MAX
+                && page.epoch >= Math.max(mark.epoch, mark.seenEpoch ?? 0, prior?.epoch ?? 0)
+                && matchesTimelineBaseline(response, prior)
+                && validateTimelineRows(response, mark.rows)) {
+                const manifest = new Map(page.rowHashes.map(({ id, hash }) => [id, hash]))
+                sessions.set(sessionId, {
+                    baseline: { next, epoch: page.epoch, manifest },
+                    expires: Date.now() + TIMELINE_BASE_TTL_MS
+                })
+                // The store interprets rowHashes as a partial page and may ask for
+                // another GET on an epoch change. A complete answer already has it.
+                if (full) {
+                    const { rowHashes: _, ...whole } = page
+                    return { page: whole, messages }
+                }
+                return { page, messages }
+            }
+        }
+        sessions.delete(sessionId)
+        return this.freshReconcilePage(sessionId, signal)
+    }
+
     /**
      * The gap-recovery reconcile (see ./reconcilePage). The page metadata —
      * cursors, hasMore, snapshot head, epoch — is always the whole page's;
@@ -2030,6 +2590,8 @@ export class ApiClient {
      * holds it now, and the window store checks its rows against it.
      */
     private async getReconcilePage(sessionId: string, mark: ReconcileMark, signal?: AbortSignal): Promise<MessagesResponse> {
+        const scope = this.currentTimeline()
+        if (scope) return this.timelineReconcile(scope, sessionId, mark, signal)
         const wholePage = `limit=${MESSAGES_PAGE_MAX}`
         const fetchWholePage = () => this.fetchMessagesPage(sessionId, wholePage, true, signal)
         // A cold open, or a window saved before the hub labelled pages, differs
@@ -2077,6 +2639,14 @@ export class ApiClient {
             // it may still list rows that page lacked. The page is the answer.
             return await fetchWholePage()
         }
+        const hashes = new Map<string, string>()
+        if (!Array.isArray(list.page.rowHashes)) return this.freshReconcilePage(sessionId, signal)
+        for (const item of list.page.rowHashes) {
+            if (typeof item?.id !== 'string' || !item.id || typeof item.hash !== 'string' || !item.hash || hashes.has(item.id)) {
+                return this.freshReconcilePage(sessionId, signal)
+            }
+            hashes.set(item.id, item.hash)
+        }
         const changed = rowsToFetch(mark, list.page.rowHashes)
         if (changed.length > RECONCILE_MAX_IDS) {
             return await fetchWholePage()
@@ -2095,6 +2665,11 @@ export class ApiClient {
             if (rows.page.epoch !== list.page.epoch) {
                 return rows
             }
+            const pending = new Set(changed)
+            if (!Array.isArray(rows.messages) || rows.messages.length !== pending.size
+                || rows.messages.some(row => !pending.delete(row?.id) || hashes.get(row.id) !== row.rowHash)) {
+                return this.freshReconcilePage(sessionId, signal)
+            }
             messages = rows.messages
         }
         return { messages, page: list.page }
@@ -2105,6 +2680,15 @@ export class ApiClient {
         messageId: string,
         options: { signal?: AbortSignal } = {}
     ): Promise<MessageContextResponse | null> {
+        // The bounded context window is exactly the range contract's `around`
+        // intent: one POST instead of one GET when negotiated. A null answer
+        // (the searched row is gone) is the GET's null, not a failure.
+        const answer = await this.timelineRangeAnswer(
+            sessionId, { kind: 'around', messageId }, 'messages.v1', options.signal
+        )
+        if (answer?.kind === 'around') {
+            return answer.data
+        }
         return await this.request<MessageContextResponse | null>(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/context`,
             { signal: options.signal }
@@ -2346,6 +2930,99 @@ export class ApiClient {
         )
     }
 
+    async getCommandReceipt(
+        sessionId: string, commandId: string, options?: { kind?: SessionCommand['kind']; signal?: AbortSignal }
+    ): Promise<CommandReceipt> {
+        // Turning off new writes must not strand a command already dispatched.
+        const scope = this.currentCommands() ?? { token: this.getAuthToken(), origin: this.getActiveTransportOrigin() }
+        if (!scope.token) throw new Error('No command identity')
+        return this.fetchCommandReceipt({ token: scope.token, origin: scope.origin }, sessionId, commandId, options?.kind, options?.signal)
+    }
+
+    private async fetchCommandReceipt(
+        scope: CommandScope, sessionId: string, commandId: string, kind?: SessionCommand['kind'], signal?: AbortSignal
+    ): Promise<CommandReceipt> {
+        const path = `/api/sessions/${encodeURIComponent(sessionId)}/commands/${validateCommandId(commandId)}`
+        const answer = await this.request<unknown>(path, {
+            method: 'GET', cache: 'no-store', signal, commandIdentity: scope
+        })
+        signal?.throwIfAborted()
+        if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+        const receipt = await readReceipt(answer, sessionId, commandId, kind)
+        signal?.throwIfAborted()
+        if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+        return receipt
+    }
+
+    private sameCommandIdentity(scope: CommandScope): boolean {
+        const current = this.getAuthToken() === scope.token && this.getActiveTransportOrigin() === scope.origin
+        if (!current && this.commandScope === scope) this.commandScope = undefined
+        return current
+    }
+
+    private async writeCommand<T>(sessionId: string, input: CommandInput, options?: CommandOptions): Promise<T> {
+        const scope = this.currentCommands()
+        const base = `/api/sessions/${encodeURIComponent(sessionId)}`
+        const signal = options?.signal
+        const init = {
+            ...(signal ? { signal } : {}),
+            ...(input.kind === 'cancel' ? { keepalive: true } : {}),
+            ...(input.kind === 'model' ? { timeoutMs: MODEL_SWITCH_TIMEOUT_MS } : {})
+        }
+        const legacy = async () => {
+            const { path, ...request } = legacyCommand(input)
+            const result = await this.request<T>(`${base}/${path}`, { ...request, ...init, commandIdentity: scope })
+            if (scope && !this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+            return result
+        }
+        if (!scope) {
+            // A manual replay must not silently lose its idempotency key on an older hub.
+            if (options?.commandId !== undefined) throw new Error('Session commands not negotiated')
+            return legacy()
+        }
+        const commandId = input.kind === 'send' && input.payload.localId != null
+            ? await sendCommandId(input.payload.localId)
+            : validateCommandId(options?.commandId ?? randomId())
+        if (options?.commandId !== undefined && options.commandId !== commandId) throw new Error('Mismatched send commandId')
+        signal?.throwIfAborted()
+        if (!this.currentCommands() || !this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+        const command: SessionCommand = { contract: 1, commandId, ...input }
+        const body = JSON.stringify(command)
+        let answer: unknown
+        let dispatched = false
+        try {
+            answer = await this.request<unknown>(`${base}/commands`, {
+                ...init, method: 'POST', body, commandIdentity: scope,
+                onDispatch: () => { dispatched = true }
+            })
+        } catch (error) {
+            if (!dispatched || signal?.aborted) throw error
+            if (error instanceof Error && Object.isExtensible(error)) Object.assign(error, { commandId })
+            if (!this.sameCommandIdentity(scope)) throw error
+            if (explicitCode(error, 409, 'commands_unavailable')) {
+                if (this.commandScope === scope) this.commandScope = undefined
+                return legacy()
+            }
+            // A lost answer is not permission for another write. Only a matching, completed
+            // receipt can replace the original error; the read itself is best effort.
+            const uncertain = error instanceof ApiError
+                ? explicitCode(error, 409, 'command_pending') || explicitCode(error, 503, 'command_unknown')
+                : error instanceof Error && error.name !== 'AbortError' && !(error instanceof SyntaxError)
+            if (uncertain) {
+                const receipt = await this.fetchCommandReceipt(scope, sessionId, commandId, input.kind, signal).catch(() => null)
+                if (receipt?.state === 'completed' && !signal?.aborted && this.sameCommandIdentity(scope)) return receipt.result as T
+            }
+            throw error
+        }
+        signal?.throwIfAborted()
+        if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+        const receipt = await readReceipt(answer, sessionId, commandId, input.kind)
+        signal?.throwIfAborted()
+        if (!this.sameCommandIdentity(scope)) throw new Error('Command identity changed')
+        if (receipt.state !== 'completed') throw new Error('Incomplete command response')
+        return receipt.result as T
+    }
+
     async sendMessage(
         sessionId: string,
         text: string,
@@ -2353,21 +3030,18 @@ export class ApiClient {
         attachments?: AttachmentMetadata[],
         scheduledAt?: number | null,
         deliveryMode?: MessageDeliveryMode,
-        options?: { signal?: AbortSignal },
+        options?: CommandOptions,
     ): Promise<SendMessageResponse | void> {
-        const answer = await this.request<SendMessageResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
-            method: 'POST',
-            // Aborting the fetch stops the wait on this device only: the hub may still be
-            // holding the request. What happens next is useSendMessage's to settle.
-            signal: options?.signal,
-            body: JSON.stringify({
+        const answer = await this.writeCommand<SendMessageResponse>(sessionId, {
+            kind: 'send',
+            payload: {
                 text,
                 localId: localId ?? undefined,
                 attachments: attachments ?? undefined,
                 scheduledAt: scheduledAt ?? undefined,
                 deliveryMode: deliveryMode ?? undefined,
-            })
-        })
+            }
+        }, options)
         // What says whether the message was taken in. A hub that says it in another way took it in.
         return answer && typeof answer === 'object' ? answer : undefined
     }
@@ -2523,37 +3197,21 @@ export class ApiClient {
      * made by the reconciler, or as the page leaves — and the hub does not resolve by it a row whose
      * delivery it cannot make out; that row is left for the user to decide on.
      */
-    async cancelMessage(sessionId: string, messageId: string, options: { automatic?: true } = {}): Promise<CancelMessageResponse> {
-        // `keepalive`: a cancel tapped just before the page is closed must still reach the hub,
-        // or a message the user watched disappear goes out after all.
-        const response = await this.request(
-            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}${options.automatic === true ? '?automatic=1' : ''}`,
-            { method: 'DELETE', keepalive: true }
-        )
-        return response as CancelMessageResponse
+    async cancelMessage(sessionId: string, messageId: string, options: CommandOptions & { automatic?: true } = {}): Promise<CancelMessageResponse> {
+        return this.writeCommand(sessionId, { kind: 'cancel', payload: { messageId, automatic: options.automatic } }, options)
     }
 
-    async steerMessage(sessionId: string, messageId: string): Promise<SteerQueuedMessageResponse> {
-        const response = await this.request(
-            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/steer`,
-            { method: 'POST' }
-        )
-        return response as SteerQueuedMessageResponse
+    async steerMessage(sessionId: string, messageId: string, options?: CommandOptions): Promise<SteerQueuedMessageResponse> {
+        return this.writeCommand(sessionId, { kind: 'steer', payload: { messageId } }, options)
     }
 
-    async retryIndeterminateMessage(sessionId: string, messageId: string): Promise<RetryIndeterminateMessageResponse> {
-        return await this.request<RetryIndeterminateMessageResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/retry`,
-            { method: 'POST' }
-        )
+    async retryIndeterminateMessage(sessionId: string, messageId: string, options?: CommandOptions): Promise<RetryIndeterminateMessageResponse> {
+        return this.writeCommand(sessionId, { kind: 'retry', payload: { messageId } }, options)
     }
 
     /** Force re-deliver one queued row to the CLI ("send now" / ↑ affordance). */
-    async deliverQueuedMessageNow(sessionId: string, messageId: string): Promise<DeliverQueuedMessageNowResponse> {
-        return await this.request<DeliverQueuedMessageNowResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/deliver-now`,
-            { method: 'POST' }
-        )
+    async deliverQueuedMessageNow(sessionId: string, messageId: string, options?: CommandOptions): Promise<DeliverQueuedMessageNowResponse> {
+        return this.writeCommand(sessionId, { kind: 'deliver-now', payload: { messageId } }, options)
     }
 
     async abortSession(sessionId: string): Promise<void> {
@@ -2948,14 +3606,9 @@ export class ApiClient {
     async setModel(
         sessionId: string,
         model: { provider: string; modelId: string } | string | null,
-        options?: { effort: string | null }
+        options?: CommandOptions & { effort?: string | null }
     ): Promise<void> {
-        // Past the hub's longest ordinary path for a pick, which is past the ordinary write timeout (`MODEL_SWITCH_TIMEOUT_MS`).
-        await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/model`, {
-            method: 'POST',
-            body: JSON.stringify(options ? { model, effort: options.effort } : { model }),
-            timeoutMs: MODEL_SWITCH_TIMEOUT_MS
-        })
+        await this.writeCommand(sessionId, { kind: 'model', payload: { model, effort: options?.effort } }, options)
     }
 
     // Not a model pick: the hub sends this config to the session's process at once, waits for it as long as the page does
@@ -3331,165 +3984,214 @@ export class ApiClient {
         })
     }
 
+    private checkDirectoryRead(generation: number, options?: DirectoryOptions): void {
+        options?.signal?.throwIfAborted()
+        if (generation !== this.agentDirectoryGeneration()) throw new Error('Agent directory identity changed')
+    }
+
+    private async scopedDirectoryRead<T>(path: string, generation: number, options?: DirectoryOptions, malformedJsonAsNull = false): Promise<T> {
+        const payload = await this.request<T>(path, {
+            signal: options?.signal, timeoutMs: options?.timeoutMs, malformedJsonAsNull,
+            onDispatch: (token) => {
+                this.checkDirectoryRead(generation, options)
+                if (token !== this.directoryScope?.token) throw new Error('Agent directory identity changed')
+            }
+        })
+        this.checkDirectoryRead(generation, options)
+        return payload
+    }
+
+    private async directoryPayload(path: string, generation: number, options?: DirectoryOptions): Promise<unknown> {
+        // A withdrawn rollout stays on the old read surface until the next bootstrap.
+        // Keep the identity generation alive to fence the fallback already in flight.
+        if (this.directoryUnavailable) return null
+        try {
+            return await this.scopedDirectoryRead<unknown>(path, generation, options, true)
+        } catch (error) {
+            if (!explicitCode(error, 409, 'agent_directory_unavailable')) throw error
+            this.checkDirectoryRead(generation, options)
+            this.directoryUnavailable = true
+            return null
+        }
+    }
+
+    async getAgentProfile(sessionId: string, flavor: string, options?: DirectoryOptions): Promise<AgentProfile | null> {
+        const generation = this.agentDirectoryGeneration()
+        if (!generation) return null
+        const payload = await this.directoryPayload(`/api/sessions/${encodeURIComponent(sessionId)}/agent-profile`, generation, options)
+        if (payload == null) return null
+        const { AgentProfileSchema } = await import('@berry/protocol/agentDirectory')
+        this.checkDirectoryRead(generation, options)
+        const profile = AgentProfileSchema.safeParse(payload).data
+        return profile?.sessionId === sessionId && profile.flavor === flavor ? profile : null
+    }
+
+    /** Null means unnegotiated, explicitly unavailable or malformed. Other failures propagate. */
+    async getAgentDirectory(target: AgentDirectoryRequest, options?: DirectoryOptions): Promise<AgentDirectory | null> {
+        const generation = this.agentDirectoryGeneration()
+        if (!generation) return null
+        const payload = await this.directoryPayload(directoryPaths(target).directory, generation, options)
+        if (payload == null) return null
+        const { AgentDirectorySchema } = await import('@berry/protocol/agentDirectory')
+        this.checkDirectoryRead(generation, options)
+        const directory = AgentDirectorySchema.safeParse(payload).data
+        return directory && directory.scope === target.scope && directory.id === target.id
+            && directory.flavor === target.flavor && directory.section === target.section ? directory : null
+    }
+
+    private async readDirectory<T>(target: AgentDirectoryRequest, options?: DirectoryOptions): Promise<T> {
+        const generation = this.agentDirectoryGeneration()
+        if (generation) {
+            const directory = await this.getAgentDirectory(target, options)
+            if (directory) {
+                const { restoreAgentDirectory } = await import('@berry/protocol/agentDirectory')
+                this.checkDirectoryRead(generation, options)
+                return restoreAgentDirectory(directory) as T
+            }
+            return this.scopedDirectoryRead<T>(directoryPaths(target).legacy, generation, options)
+        }
+        return this.request<T>(directoryPaths(target).legacy, { signal: options?.signal, timeoutMs: options?.timeoutMs })
+    }
+
     async getMachineAgyModels(
         machineId: string,
-        options?: { refresh?: boolean; signal?: AbortSignal }
+        options?: DirectoryOptions & { refresh?: boolean }
     ): Promise<AgyModelsResponse> {
-        // Without `refresh` the machine may answer from its cached catalog.
-        const query = options?.refresh ? '?refresh=true' : ''
-        return await this.request<AgyModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/agy-models${query}`,
-            { signal: options?.signal }
+        return this.readDirectory<AgyModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'agy', section: 'models', refresh: options?.refresh }, options
         )
     }
 
-    async getMachineClaudeModels(machineId: string, options?: { signal?: AbortSignal }): Promise<ClaudeModelsResponse> {
-        return await this.request<ClaudeModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/claude-models`,
-            options
+    async getMachineClaudeModels(machineId: string, options?: DirectoryOptions): Promise<ClaudeModelsResponse> {
+        return this.readDirectory<ClaudeModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'claude', section: 'models' }, options
         )
     }
 
-    async getMachineDshModels(machineId: string, options?: { signal?: AbortSignal }): Promise<DshModelsResponse> {
-        return await this.request<DshModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/dsh-models`,
-            options
+    async getMachineDshModels(machineId: string, options?: DirectoryOptions): Promise<DshModelsResponse> {
+        return this.readDirectory<DshModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'dsh', section: 'models' }, options
         )
     }
 
-    async getMachinePiModels(machineId: string, options?: { signal?: AbortSignal }): Promise<PiModelsResponse> {
-        return await this.request<PiModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/pi-models`,
-            options
+    async getMachinePiModels(machineId: string, options?: DirectoryOptions): Promise<PiModelsResponse> {
+        return this.readDirectory<PiModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'pi', section: 'models' }, options
         )
     }
 
-    async getMachineCodexModels(machineId: string, options?: { signal?: AbortSignal }): Promise<CodexModelsResponse> {
-        return await this.request<CodexModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/codex-models`,
-            options
+    async getMachineCodexModels(machineId: string, options?: DirectoryOptions): Promise<CodexModelsResponse> {
+        return this.readDirectory<CodexModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'codex', section: 'models' }, options
         )
     }
 
-    async getSessionCodexModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<CodexModelsResponse> {
-        return await this.request<CodexModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/codex-models`,
-            options
+    async getSessionCodexModels(sessionId: string, options?: DirectoryOptions): Promise<CodexModelsResponse> {
+        return this.readDirectory<CodexModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'codex', section: 'models' }, options
         )
     }
 
-    async getSessionOpencodeModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<OpencodeModelsResponse> {
-        return await this.request<OpencodeModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/opencode-models`,
-            options
+    async getSessionOpencodeModels(sessionId: string, options?: DirectoryOptions): Promise<OpencodeModelsResponse> {
+        return this.readDirectory<OpencodeModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'opencode', section: 'models' }, options
         )
     }
 
-    async getSessionOpencodeReasoningEffortOptions(sessionId: string, options?: { signal?: AbortSignal }): Promise<OpencodeReasoningEffortResponse> {
-        return await this.request<OpencodeReasoningEffortResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/opencode-reasoning-effort-options`,
-            options
+    async getSessionOpencodeReasoningEffortOptions(sessionId: string, options?: DirectoryOptions): Promise<OpencodeReasoningEffortResponse> {
+        return this.readDirectory<OpencodeReasoningEffortResponse>(
+            { scope: 'session', id: sessionId, flavor: 'opencode', section: 'efforts' }, options
         )
     }
 
-    async getSessionCursorModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<CursorModelsResponse> {
-        return await this.request<CursorModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/cursor-models`,
-            options
+    async getSessionCursorModels(sessionId: string, options?: DirectoryOptions): Promise<CursorModelsResponse> {
+        return this.readDirectory<CursorModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'cursor', section: 'models' }, options
         )
     }
 
     /** Generic Pi session endpoint — replaces per-method wrappers. */
-    async callPiEndpoint<T = unknown>(sessionId: string, path: string, init?: RequestInit): Promise<T> {
+    async callPiEndpoint<T = unknown>(sessionId: string, path: string, init?: ApiRequestInit): Promise<T> {
+        if (path === 'models' && (init?.method ?? 'GET').toUpperCase() === 'GET') {
+            return this.readDirectory<T>({ scope: 'session', id: sessionId, flavor: 'pi', section: 'models' }, init)
+        }
         return await this.request<T>(
             `/api/sessions/${encodeURIComponent(sessionId)}/pi-${path}`,
             init
         )
     }
 
-    async getMachineCursorModels(machineId: string, options?: { signal?: AbortSignal }): Promise<CursorModelsResponse> {
-        return await this.request<CursorModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/cursor-models`,
-            options
+    async getMachineCursorModels(machineId: string, options?: DirectoryOptions): Promise<CursorModelsResponse> {
+        return this.readDirectory<CursorModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'cursor', section: 'models' }, options
         )
     }
 
-    async getMachineOpencodeModelsForCwd(machineId: string, cwd: string, options?: { signal?: AbortSignal }): Promise<OpencodeModelsResponse> {
-        return await this.request<OpencodeModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/opencode-models?cwd=${encodeURIComponent(cwd)}`,
-            options
+    async getMachineOpencodeModelsForCwd(machineId: string, cwd: string, options?: DirectoryOptions): Promise<OpencodeModelsResponse> {
+        return this.readDirectory<OpencodeModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'opencode', section: 'models', cwd }, options
         )
     }
 
-    async getMachineOpencodeModelVariants(machineId: string, cwd?: string | null, options?: { signal?: AbortSignal }): Promise<OpencodeModelVariantsResponse> {
-        return await this.request<OpencodeModelVariantsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/opencode-model-variants${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ''}`,
-            options
+    async getMachineOpencodeModelVariants(machineId: string, cwd?: string | null, options?: DirectoryOptions): Promise<OpencodeModelVariantsResponse> {
+        return this.readDirectory<OpencodeModelVariantsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'opencode', section: 'variants', cwd: cwd || undefined }, options
         )
     }
 
-    async getMachineGrokModelsForCwd(machineId: string, cwd: string, options?: { signal?: AbortSignal }): Promise<GrokModelsResponse> {
-        return await this.request<GrokModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/grok-models?cwd=${encodeURIComponent(cwd)}`,
-            options
+    async getMachineGrokModelsForCwd(machineId: string, cwd: string, options?: DirectoryOptions): Promise<GrokModelsResponse> {
+        return this.readDirectory<GrokModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'grok', section: 'models', cwd }, options
         )
     }
 
-    async getMachineCopilotModelsForCwd(machineId: string, cwd: string, options?: { signal?: AbortSignal }): Promise<CopilotModelsResponse> {
-        return await this.request<CopilotModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/copilot-models?cwd=${encodeURIComponent(cwd)}`,
-            options
+    async getMachineCopilotModelsForCwd(machineId: string, cwd: string, options?: DirectoryOptions): Promise<CopilotModelsResponse> {
+        return this.readDirectory<CopilotModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'copilot', section: 'models', cwd }, options
         )
     }
 
-    async getMachineKimiModelsForCwd(machineId: string, cwd: string, options?: { signal?: AbortSignal }): Promise<KimiModelsResponse> {
-        return await this.request<KimiModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/kimi-models?cwd=${encodeURIComponent(cwd)}`,
-            options
+    async getMachineKimiModelsForCwd(machineId: string, cwd: string, options?: DirectoryOptions): Promise<KimiModelsResponse> {
+        return this.readDirectory<KimiModelsResponse>(
+            { scope: 'machine', id: machineId, flavor: 'kimi', section: 'models', cwd }, options
         )
     }
 
-    async getSessionKimiModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<KimiModelsResponse> {
-        return await this.request<KimiModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/kimi-models`,
-            options
+    async getSessionKimiModels(sessionId: string, options?: DirectoryOptions): Promise<KimiModelsResponse> {
+        return this.readDirectory<KimiModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'kimi', section: 'models' }, options
         )
     }
 
-    async getSessionDshModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<DshModelsResponse> {
-        return await this.request<DshModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/dsh-models`,
-            options
+    async getSessionDshModels(sessionId: string, options?: DirectoryOptions): Promise<DshModelsResponse> {
+        return this.readDirectory<DshModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'dsh', section: 'models' }, options
         )
     }
 
-    async getSessionHermesModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<HermesModelsResponse> {
-        return await this.request<HermesModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/hermes-models`,
-            options
+    async getSessionHermesModels(sessionId: string, options?: DirectoryOptions): Promise<HermesModelsResponse> {
+        return this.readDirectory<HermesModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'hermes', section: 'models' }, options
         )
     }
 
     // ZCode rides the same opaque ACP config-option catalog shape as hermes
     // (`providerId\modelId` values); the hub route mirrors hermes-models.
-    async getSessionZcodeModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<HermesModelsResponse> {
-        return await this.request<HermesModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/zcode-models`,
-            options
+    async getSessionZcodeModels(sessionId: string, options?: DirectoryOptions): Promise<HermesModelsResponse> {
+        return this.readDirectory<HermesModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'zcode', section: 'models' }, options
         )
     }
 
-    async getSessionGrokModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<GrokModelsResponse> {
-        return await this.request<GrokModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/grok-models`,
-            options
+    async getSessionGrokModels(sessionId: string, options?: DirectoryOptions): Promise<GrokModelsResponse> {
+        return this.readDirectory<GrokModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'grok', section: 'models' }, options
         )
     }
 
-    async getSessionCopilotModels(sessionId: string, options?: { signal?: AbortSignal }): Promise<CopilotModelsResponse> {
-        return await this.request<CopilotModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/copilot-models`,
-            options
+    async getSessionCopilotModels(sessionId: string, options?: DirectoryOptions): Promise<CopilotModelsResponse> {
+        return this.readDirectory<CopilotModelsResponse>(
+            { scope: 'session', id: sessionId, flavor: 'copilot', section: 'models' }, options
         )
     }
 
@@ -3500,24 +4202,21 @@ export class ApiClient {
         })
     }
 
-    async getSessionCopilotReasoningEffortOptions(sessionId: string, options?: { signal?: AbortSignal }): Promise<CopilotReasoningEffortResponse> {
-        return await this.request<CopilotReasoningEffortResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/copilot-reasoning-effort-options`,
-            options
+    async getSessionCopilotReasoningEffortOptions(sessionId: string, options?: DirectoryOptions): Promise<CopilotReasoningEffortResponse> {
+        return this.readDirectory<CopilotReasoningEffortResponse>(
+            { scope: 'session', id: sessionId, flavor: 'copilot', section: 'efforts' }, options
         )
     }
 
-    async getSessionKimiReasoningEffortOptions(sessionId: string, options?: { signal?: AbortSignal }): Promise<KimiReasoningEffortResponse> {
-        return await this.request<KimiReasoningEffortResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/kimi-reasoning-effort-options`,
-            options
+    async getSessionKimiReasoningEffortOptions(sessionId: string, options?: DirectoryOptions): Promise<KimiReasoningEffortResponse> {
+        return this.readDirectory<KimiReasoningEffortResponse>(
+            { scope: 'session', id: sessionId, flavor: 'kimi', section: 'efforts' }, options
         )
     }
 
-    async getSessionGrokReasoningEffortOptions(sessionId: string, options?: { signal?: AbortSignal }): Promise<GrokReasoningEffortResponse> {
-        return await this.request<GrokReasoningEffortResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/grok-reasoning-effort-options`,
-            options
+    async getSessionGrokReasoningEffortOptions(sessionId: string, options?: DirectoryOptions): Promise<GrokReasoningEffortResponse> {
+        return this.readDirectory<GrokReasoningEffortResponse>(
+            { scope: 'session', id: sessionId, flavor: 'grok', section: 'efforts' }, options
         )
     }
 
@@ -3551,8 +4250,9 @@ export class ApiClient {
 
     async getFeatures(options?: { signal?: AbortSignal }): Promise<{
         githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
-        prChipDisplay: import('@hapi/protocol').PrChipDisplayProfile
+        prChipDisplay: import('@berry/protocol').PrChipDisplayProfile
         inputTranslation?: { available: boolean }
+        toolSemantics?: unknown
     }> {
         return await this.request('/api/features', options)
     }
@@ -3563,11 +4263,13 @@ export class ApiClient {
      * endpoints so the caller can seed the per-key query caches directly.
      */
     async getBootstrap(options?: { signal?: AbortSignal }): Promise<{
+        clientCapabilities?: { agentDirectory?: number; sessionCommands?: number; timelineRead?: number; timelineRange?: number; previewBatch?: number; changeCheck?: number }
         sessions: unknown[]
         machines: MachinesResponse['machines']
         features: {
+            toolSemantics?: unknown
             githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
-            prChipDisplay: import('@hapi/protocol').PrChipDisplayProfile
+            prChipDisplay: import('@berry/protocol').PrChipDisplayProfile
         }
         voiceBackend: { backend: string | null; backends: string[] }
         /** Hub clock, present when the seed asked for job verdicts. */
@@ -3587,22 +4289,50 @@ export class ApiClient {
         // conditional request here could only ever come back `200`. The route
         // does carry one (`/api/bootstrap`), for a client that one day re-seeds
         // the same connection and can say what a `304` means.
-        return await this.request<{
-            sessions: unknown[]
-            machines: MachinesResponse['machines']
-            features: {
-                githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
-                prChipDisplay: import('@hapi/protocol').PrChipDisplayProfile
+        const generation = ++this.bootstrapGeneration
+        let token = ''
+        let origin: string | null = null
+        const response = await this.request<Awaited<ReturnType<ApiClient['getBootstrap']>>>(
+            '/api/bootstrap?jobStates=true', {
+                ...options,
+                onDispatch: (auth, endpoint) => { token = auth; origin = endpoint }
             }
-            voiceBackend: { backend: string | null; backends: string[] }
-            serverTime?: number
-        }>('/api/bootstrap?jobStates=true', options)
+        )
+        if (generation === this.bootstrapGeneration && !options?.signal?.aborted
+            && token && token === this.getAuthToken() && origin === this.getActiveTransportOrigin()) {
+            if (response?.clientCapabilities?.timelineRead === 1) {
+                this.timeline = this.currentTimeline() ?? { token, origin, sessions: new Map() }
+                for (const [key, entry] of this.prefetchedPages) {
+                    if (isReconcileManifestQuery(entry.query)) this.forgetPrefetchedPage(key, entry)
+                }
+            } else {
+                this.timeline = undefined
+            }
+            // The range and batch contracts are advertised on their own: a hub
+            // may offer any of them without `timelineRead`, and their numbers
+            // are exact, so an unknown version is "not negotiated", never a
+            // guess at what the hub meant.
+            const advertised = response?.clientCapabilities
+            this.directoryUnavailable = false
+            this.setDirectoryScope(advertised?.agentDirectory === 1 ? { token, origin } : undefined)
+            this.commandScope = advertised?.sessionCommands === 1 ? { token, origin } : undefined
+            this.timelineFeatures = advertised?.timelineRange === 1 || advertised?.previewBatch === 1 || advertised?.changeCheck === 1
+                ? {
+                    token, origin,
+                    timelineRange: advertised?.timelineRange === 1,
+                    previewBatch: advertised?.previewBatch === 1,
+                    changeCheck: advertised?.changeCheck === 1
+                }
+                : undefined
+        }
+        return response
     }
 
     async patchFeatures(patch: { githubPrAwareness?: boolean }): Promise<{
         githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
-        prChipDisplay: import('@hapi/protocol').PrChipDisplayProfile
+        prChipDisplay: import('@berry/protocol').PrChipDisplayProfile
         inputTranslation?: { available: boolean }
+        toolSemantics?: unknown
     }> {
         return await this.request('/api/features', {
             method: 'PATCH',
@@ -3720,7 +4450,7 @@ export class ApiClient {
             text: string
             createdAt: number
             updatedAt: number
-            attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
+            attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }>
     }> {
         return await this.request(
@@ -3736,7 +4466,7 @@ export class ApiClient {
         mimeType: string
     ): Promise<{
         success: boolean
-        attachment?: import('@hapi/protocol').ScratchlistAttachmentMetadata
+        attachment?: import('@berry/protocol').ScratchlistAttachmentMetadata
         error?: string
         code?: string
     }> {
@@ -3855,7 +4585,7 @@ export class ApiClient {
             text: string
             entryId?: string
             createdAt?: number
-            attachments?: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
+            attachments?: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }
     ): Promise<{
         entry: {
@@ -3863,7 +4593,7 @@ export class ApiClient {
             text: string
             createdAt: number
             updatedAt: number
-            attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
+            attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }
     }> {
         return await this.request(
@@ -3885,7 +4615,7 @@ export class ApiClient {
             text: string
             createdAt: number
             updatedAt: number
-            attachments: import('@hapi/protocol').ScratchlistAttachmentMetadata[]
+            attachments: import('@berry/protocol').ScratchlistAttachmentMetadata[]
         }
     }> {
         return await this.request(

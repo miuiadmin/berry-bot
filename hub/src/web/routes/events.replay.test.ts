@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
+import type { SyncEngine } from '../../sync/syncEngine'
 import { Hono } from 'hono'
 import { SSEManager } from '../../sse/sseManager'
 import { VisibilityTracker } from '../../visibility/visibilityTracker'
@@ -58,20 +60,97 @@ async function collectFrames(response: Response, count: number): Promise<Frame[]
     return frames
 }
 
-function buildApp(manager: SSEManager): Hono<WebAppEnv> {
+function buildApp(manager: SSEManager, getEngine: () => SyncEngine | null = () => null): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
     app.use('*', async (c, next) => {
         c.set('namespace', 'ns-test')
         c.set('userId', 1)
         await next()
     })
-    app.route('/api', createEventsRoutes(() => manager, () => null, () => null))
+    app.route('/api', createEventsRoutes(() => manager, getEngine, () => null))
     return app
 }
 
 async function openStream(app: Hono<WebAppEnv>, query: string): Promise<Response> {
     return await app.request(`/api/events?all=true${query}`)
 }
+
+describe('GET /api/events timeline heartbeat', () => {
+    const stamp = '0123456789abcdef'.repeat(2)
+    const plain = { type: 'heartbeat', namespace: 'ns-test', data: { timestamp: expect.any(Number) } }
+    const flags = ['BERRY_TIMELINE_READ', 'BERRY_TIMELINE_INDEX', 'BERRY_TIMELINE_RECOVERY']
+    const saved = new Map<string, string | undefined>()
+    beforeEach(() => {
+        for (const key of flags) {
+            saved.set(key, process.env[key])
+            process.env[key] = '1'
+        }
+    })
+    afterEach(() => {
+        for (const [key, value] of saved) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        }
+    })
+
+    async function connect(query: string) {
+        const manager = new SSEManager(0, new VisibilityTracker())
+        const subscribe = spyOn(manager, 'subscribe')
+        const getTimelineStamp = mock((_sessionId: string, _namespace: string): string | null => stamp)
+        const engine = {
+            resolveSessionAccess: (id: string, namespace: string, options: { followRedirects: boolean }) =>
+                id === 'alias' && namespace === 'ns-test' && options.followRedirects
+                    ? { ok: true, sessionId: 'resolved', session: {} }
+                    : { ok: false, reason: 'access-denied' },
+            getMachine: () => ({ namespace: 'ns-test' }),
+            getTimelineStamp
+        } as unknown as SyncEngine
+        const app = buildApp(manager, () => engine)
+        const response = await app.request(`/api/events?${query}`, {
+            headers: { [FOLLOW_SESSION_REDIRECTS_HEADER]: '1' }
+        })
+        return { response, getTimelineStamp, subscribe }
+    }
+
+    it('checks the resolved session on each beat and never caches a stamp or assigns a replay id', async () => {
+        const { response, getTimelineStamp, subscribe } = await connect('sessionId=alias&streamDelta=1')
+        const beat = subscribe.mock.calls[0]![0].sendHeartbeat
+        const reading = collectFrames(response, 7)
+        await beat()
+        expect(getTimelineStamp).toHaveBeenCalledWith('resolved', 'ns-test')
+        getTimelineStamp.mockReturnValueOnce(null) // revoked or no persisted state
+        await beat()
+        getTimelineStamp.mockImplementationOnce(() => { throw new Error('lookup failed') })
+        await beat()
+        getTimelineStamp.mockReturnValueOnce('malformed')
+        await beat()
+        process.env.BERRY_TIMELINE_RECOVERY = '0'
+        await beat()
+        expect(getTimelineStamp).toHaveBeenCalledTimes(4)
+        process.env.BERRY_TIMELINE_RECOVERY = '1'
+        await beat()
+        const frames = await reading
+        const enriched = { ...plain, data: { ...plain.data, timeline: { contract: 1, sessionId: 'resolved', stamp } } }
+        expect(frames.slice(1).map(frame => frame.data)).toEqual([enriched, plain, plain, plain, plain, enriched])
+        expect(frames.every(frame => frame.id === null)).toBe(true)
+    })
+
+    it.each(['all=true', 'machineId=m', 'sessionId=alias&all=true', 'sessionId=alias&summaryOnly=1',
+        'sessionId=alias&machineId=m'])('skips stamp lookup for %s', async (query) => {
+        const { response, getTimelineStamp, subscribe } = await connect(query)
+        const reading = collectFrames(response, 2)
+        await subscribe.mock.calls[0]![0].sendHeartbeat()
+        expect((await reading)[1]).toEqual({ id: null, data: plain })
+        expect(getTimelineStamp).not.toHaveBeenCalled()
+    })
+
+    it('denies access before subscribing or checking a stamp', async () => {
+        const { response, getTimelineStamp, subscribe } = await connect('sessionId=other')
+        expect(response.status).toBe(403)
+        expect(subscribe).not.toHaveBeenCalled()
+        expect(getTimelineStamp).not.toHaveBeenCalled()
+    })
+})
 
 describe('GET /api/events replay', () => {
     it('first connect gets a gap verdict and id-tagged live events', async () => {

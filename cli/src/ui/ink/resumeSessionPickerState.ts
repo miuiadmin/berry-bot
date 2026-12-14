@@ -1,5 +1,5 @@
-import type { ResumableSession } from '@hapi/protocol'
-import { getSessionTitle } from '@hapi/protocol/sessionTitle'
+import type { ResumableSession } from '@berry/protocol'
+import { getSessionTitle } from '@berry/protocol/sessionTitle'
 
 export type PickerState = {
     query: string

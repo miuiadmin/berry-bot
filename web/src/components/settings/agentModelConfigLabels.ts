@@ -1,4 +1,4 @@
-import type { MachineModelConfigSyncState } from '@hapi/protocol/agentModelConfig'
+import type { MachineModelConfigSyncState } from '@berry/protocol/agentModelConfig'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 

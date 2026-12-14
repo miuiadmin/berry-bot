@@ -1,4 +1,4 @@
-import type { LocalSessionFlavor, LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
+import type { LocalSessionFlavor, LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
 
 /**
  * CLI-side local session source. Each flavor adapts its disk reader to the

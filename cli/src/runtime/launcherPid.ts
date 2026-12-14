@@ -1,14 +1,14 @@
 /**
- * The npm launcher (`bin/hapi.cjs`) passes its own pid so the binary can tell
+ * The npm launcher (`bin/berry-bot.cjs`) passes its own pid so the binary can tell
  * whether launchd started it through the launcher (see responsibility.ts).
  *
  * This module imports nothing: the CLI entry reads the value before any module
- * with side effects loads, so `hapi --help` still works when HAPI_HOME cannot be
+ * with side effects loads, so `berry-bot --help` still works when BERRY_HOME cannot be
  * created.
  */
 
 /** Set by the npm launcher to its own pid; read once at startup and never passed on. */
-export const LAUNCHER_PID_ENV = 'HAPI_LAUNCHER_PID'
+export const LAUNCHER_PID_ENV = 'BERRY_LAUNCHER_PID'
 
 let launcherPid: number | null = null
 

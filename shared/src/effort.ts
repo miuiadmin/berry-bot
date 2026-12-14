@@ -1,5 +1,5 @@
 // Effort levels Claude Code's `--effort` flag accepts, in ascending order.
-// "auto"/null is hapi's sentinel for omitting --effort (model default), not a level here.
+// "auto"/null is Berry Bot's sentinel for omitting --effort (model default), not a level here.
 export const CLAUDE_EFFORT_LABELS = {
     low: 'Low',
     medium: 'Medium',

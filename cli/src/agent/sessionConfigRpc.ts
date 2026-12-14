@@ -1,8 +1,8 @@
-import { isPermissionModeAllowedForFlavor, type AgentFlavor } from '@hapi/protocol'
-import type { SessionLaunchPlan } from '@hapi/protocol/modelCatalog'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
-import { PermissionModeSchema } from '@hapi/protocol/schemas'
-import type { PermissionMode } from '@hapi/protocol/types'
+import { isPermissionModeAllowedForFlavor, type AgentFlavor } from '@berry/protocol'
+import type { SessionLaunchPlan } from '@berry/protocol/modelCatalog'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
+import { PermissionModeSchema } from '@berry/protocol/schemas'
+import type { PermissionMode } from '@berry/protocol/types'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { resolveLaunchForThisWrapper } from '@/agentModelConfig/launchResolution'
 

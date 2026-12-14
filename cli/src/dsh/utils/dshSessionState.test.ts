@@ -7,7 +7,7 @@ import { readDshLastUsedModel, readDshModelSelection } from './dshSessionState'
 describe('what dsh keeps of what a session last ran on', () => {
     const dirs: string[] = []
     const home = () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-dsh-state-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-state-'))
         dirs.push(dir)
         return dir
     }

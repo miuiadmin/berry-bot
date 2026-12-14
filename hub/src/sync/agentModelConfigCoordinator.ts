@@ -13,8 +13,8 @@ import {
     type PreviewAgentModelConfigMachine,
     type PreviewAgentModelConfigResponse,
     type UpdateAgentModelConfigRequest,
-} from '@hapi/protocol'
-import type { AgentModelFlavorApplyResult } from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol'
+import type { AgentModelFlavorApplyResult } from '@berry/protocol/agentModelConfig'
 import { normalizeAgentModelConfigInput, type StoredAgentModelConfig } from '../config/agentModelConfig'
 import type { Machine } from './machineCache'
 

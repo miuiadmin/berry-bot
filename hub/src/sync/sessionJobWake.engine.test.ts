@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
-import type { AttachedJobUpsert } from '@hapi/protocol'
+import type { AttachedJobUpsert } from '@berry/protocol'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { Store } from '../store'
 import { SyncEngine } from './syncEngine'

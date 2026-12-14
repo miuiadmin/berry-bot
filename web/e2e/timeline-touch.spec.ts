@@ -7,7 +7,7 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
 const CHROMIUM = (page: Page) => page.context().browser()?.browserType().name() === 'chromium'
 
 async function viewportBox(page: Page) {
-    return page.locator('[data-hapi-thread-viewport="true"]').boundingBox()
+    return page.locator('[data-berry-thread-viewport="true"]').boundingBox()
 }
 
 async function dispatchCdpTouch(
@@ -45,7 +45,7 @@ async function dispatchWebKitTouch(page: Page, centerX: number, startY: number, 
     // A finger dragging DOWN on the content (startY < endY) scrolls upward
     // into older history, exactly like a real phone.
     const moved = await page.evaluate(({ centerX, startY, endY, steps, stepMs }) => {
-        const viewport = document.querySelector('[data-hapi-thread-viewport="true"]') as HTMLElement | null
+        const viewport = document.querySelector('[data-berry-thread-viewport="true"]') as HTMLElement | null
         if (!viewport) return false
         const target = document.elementFromPoint(centerX, startY) ?? viewport
         const mk = (type: string, x: number, y: number) => {
@@ -92,7 +92,7 @@ async function touchDrag(page: Page, distance: number, steps: number, stepMs: nu
 /** Move the viewport close to the top so a downward finger drag pages older history. */
 async function nearTop(page: Page, offset: number) {
     await page.evaluate((target) => {
-        const viewport = document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+        const viewport = document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
         if (viewport) {
             viewport.scrollTop = Math.max(0, Math.min(target, viewport.scrollHeight))
             viewport.dispatchEvent(new Event('scroll', { bubbles: true }))
@@ -136,7 +136,7 @@ test.describe('touch scrolling the connected timeline (real store)', () => {
             // distance only; make sure the first flick actually leaves the
             // near-bottom zone so the mode transition is not suppressed.
             await page.evaluate(() => {
-                const viewport = document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+                const viewport = document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
                 if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 600) {
                     viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight - 900)
                     viewport.dispatchEvent(new Event('scroll', { bubbles: true }))
@@ -199,7 +199,7 @@ test.describe('touch scrolling the component fixture', () => {
         await flickUp(page, 900)
         if (!CHROMIUM(page)) {
             await page.evaluate(() => {
-                const viewport = document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+                const viewport = document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
                 if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 600) {
                     viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight - 900)
                     viewport.dispatchEvent(new Event('scroll', { bubbles: true }))

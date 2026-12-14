@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 
 function patchDiff(change: unknown): string | null {
     if (!isObject(change)) return null

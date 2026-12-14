@@ -1,10 +1,10 @@
 import { ApiClient, ApiSessionClient } from '@/lib'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { AgentSessionBase } from '@/agent/sessionBase'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import type { ZcodeMode } from './types'
 
-/** Remote-only HAPI session wrapper for the ZCode ACP server bridge. */
+/** Remote-only Berry Bot session wrapper for the ZCode ACP server bridge. */
 export class ZcodeSession extends AgentSessionBase<ZcodeMode> {
     readonly startedBy: 'runner' | 'terminal'
 
@@ -39,7 +39,7 @@ export class ZcodeSession extends AgentSessionBase<ZcodeMode> {
             // stay stable across bridge restarts; restore is ACP
             // session/resume (verified bridge source: session/resume is the
             // resume path, lazy ids survive a bridge process restart). Keep
-            // the native id separate from the HAPI row id.
+            // the native id separate from the Berry Bot row id.
             applySessionIdToMetadata: (metadata, sessionId) => ({
                 ...metadata,
                 zcodeSessionId: sessionId

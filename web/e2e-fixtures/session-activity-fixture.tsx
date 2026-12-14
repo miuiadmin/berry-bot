@@ -14,7 +14,7 @@ localStorage.setItem('hapi-pin-in-progress-sessions', params.has('pinned') ? 'tr
 const makeSession = (id: string, name: string, patch: Partial<SessionSummary> = {}): SessionSummary => ({
     id, active: true, thinking: false, activeAt: Date.now(), updatedAt: Date.now(),
     contentRevision: 0, readState: { readRevision: 0, version: 0, manualUnread: false },
-    metadata: { path: '/workspace/hapi', name, flavor: 'codex' },
+    metadata: { path: '/workspace/berry', name, flavor: 'codex' },
     pinned: true, metadataVersion: 0, agentStateVersion: 0, todosUpdatedAt: 0,
     todoProgress: null, pendingRequestsCount: 0, pendingRequestKinds: [], pendingRequests: [],
     backgroundTaskCount: 0, futureScheduledMessageCount: 0, nextScheduledAt: null,

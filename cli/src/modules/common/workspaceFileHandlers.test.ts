@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { MachinePathPolicy } from '@/api/machinePathPolicy'
 import { MAX_WORKSPACE_FILE_BYTES, registerWorkspaceFileHandlers, type WorkspaceFilePathPolicy } from './workspaceFileHandlers'
@@ -28,7 +28,7 @@ describe('workspace file RPC handlers', () => {
     let rpc: RpcHandlerManager
 
     beforeEach(async () => {
-        rootDir = await mkdtemp(join(tmpdir(), 'hapi-workspace-file-handler-'))
+        rootDir = await mkdtemp(join(tmpdir(), 'berry-bot-workspace-file-handler-'))
         await mkdir(join(rootDir, 'src'))
         await writeFile(join(rootDir, 'src', 'index.ts'), 'export const answer = 42\n')
         await writeFile(join(rootDir, '.env.example'), 'EXAMPLE=true\n')
@@ -180,7 +180,7 @@ describe('workspace file RPC handlers', () => {
     })
 
     it('rejects workspace roots outside the runner allowlist', async () => {
-        const outsideDir = await mkdtemp(join(tmpdir(), 'hapi-workspace-file-outside-'))
+        const outsideDir = await mkdtemp(join(tmpdir(), 'berry-bot-workspace-file-outside-'))
         try {
             await writeFile(join(outsideDir, 'secret.txt'), 'secret')
             const result = await callWorkspaceHandler(rpc, RPC_METHODS.WorkspaceReadFile, {
@@ -194,7 +194,7 @@ describe('workspace file RPC handlers', () => {
     })
 
     it('rejects file paths that escape the session workspace', async () => {
-        const outsideFile = join(tmpdir(), `hapi-workspace-file-secret-${Date.now()}.txt`)
+        const outsideFile = join(tmpdir(), `berry-bot-workspace-file-secret-${Date.now()}.txt`)
         await writeFile(outsideFile, 'secret')
         try {
             rpc = new RpcHandlerManager({ scopePrefix: 'machine-test' })
@@ -213,8 +213,8 @@ describe('workspace file RPC handlers', () => {
         await execFileAsync('git', ['init', '-q'], { cwd: rootDir })
         await execFileAsync('git', ['add', '.'], { cwd: rootDir })
         await execFileAsync('git', [
-            '-c', 'user.name=HAPI test',
-            '-c', 'user.email=hapi-test@example.invalid',
+            '-c', 'user.name=Berry Bot test',
+            '-c', 'user.email=berry-bot-test@example.invalid',
             'commit', '-qm', 'initial'
         ], { cwd: rootDir })
         await writeFile(join(rootDir, 'src', 'index.ts'), 'export const answer = 43\n')
@@ -256,8 +256,8 @@ describe('workspace file RPC handlers', () => {
         await execFileAsync('git', ['init', '-q'], { cwd: rootDir })
         await execFileAsync('git', ['add', '.'], { cwd: rootDir })
         await execFileAsync('git', [
-            '-c', 'user.name=HAPI test',
-            '-c', 'user.email=hapi-test@example.invalid',
+            '-c', 'user.name=Berry Bot test',
+            '-c', 'user.email=berry-bot-test@example.invalid',
             'commit', '-qm', 'initial'
         ], { cwd: rootDir })
 

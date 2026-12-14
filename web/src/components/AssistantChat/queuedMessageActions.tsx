@@ -15,7 +15,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { useToast } from '@/lib/toast-context'
 import { isRowParked } from '@/lib/parked-messages'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
-import { isSessionTaskMessageLocalId } from '@hapi/protocol'
+import { isSessionTaskMessageLocalId } from '@berry/protocol'
 import { requestFailureMessage } from '@/lib/requestFailure'
 import {
     beginQueuedOperation,

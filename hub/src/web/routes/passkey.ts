@@ -1,3 +1,4 @@
+import { readHubEnv } from '../../config/environment'
 import { createHash, randomBytes } from 'node:crypto'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -10,12 +11,12 @@ import {
     PasskeyRegisterVerifyRequestSchema,
     type PasskeyBrowserStartRequest,
     type PasskeyListResponse
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import {
     canonicalPasskeyHub, encodePasskeyChallenge, parsePasskeyNativeLoginChallenge, PASSKEY_CALLBACK_PATH,
     PASSKEY_MAX_REQUEST_LENGTH, PASSKEY_NATIVE_LOGIN_MAX_AGE_MS, PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS,
     PASSKEY_ORIGIN, PASSKEY_RP_ID, type PasskeyChannel, type PasskeyOperation
-} from '@hapi/protocol/passkey'
+} from '@berry/protocol/passkey'
 import { getConfiguration } from '../../configuration'
 import { getOrCreateOwnerId } from '../../config/ownerId'
 import { constantTimeEquals } from '../../utils/crypto'
@@ -118,9 +119,9 @@ export const OFFICIAL_ANDROID_PASSKEY_ORIGINS = [
 /** Forks must change the shared RP and app associations together. Extra origins
  * are only for explicitly trusted Android signing certificates (e.g. debug). */
 export function nativePasskeyConfigFromEnv(env: Record<string, string | undefined> = process.env): NativePasskeyConfig {
-    const extra = (env.HAPI_PASSKEY_NATIVE_ORIGINS ?? '').split(',').map((v) => v.trim()).filter(Boolean)
+    const extra = (readHubEnv('BERRY_PASSKEY_NATIVE_ORIGINS', env) ?? '').split(',').map((v) => v.trim()).filter(Boolean)
     if (extra.some((origin) => !/^android:apk-key-hash:[A-Za-z0-9_-]+$/.test(origin))) {
-        throw new Error('HAPI_PASSKEY_NATIVE_ORIGINS only accepts Android signing-certificate origins')
+        throw new Error('BERRY_PASSKEY_NATIVE_ORIGINS only accepts Android signing-certificate origins')
     }
     return { rpId: PASSKEY_RP_ID, origins: [...new Set([PASSKEY_ORIGIN, ...OFFICIAL_ANDROID_PASSKEY_ORIGINS, ...extra])] }
 }
@@ -140,7 +141,7 @@ function fingerprint(deps: PasskeyRouteDeps): string {
 
 function hubOrigin(deps: PasskeyRouteDeps): string {
     try { return canonicalPasskeyHub(deps.hubUrl()) } catch {
-        throw new Error('Configure HAPI_PUBLIC_URL as the canonical HTTPS Hub origin to use passkeys')
+        throw new Error('Configure BERRY_PUBLIC_URL as the canonical HTTPS Hub origin to use passkeys')
     }
 }
 
@@ -168,10 +169,10 @@ async function optionsFor(
     const existing = deps.store.passkeys.listByNamespace(ns).filter((p) => p.rpId === PASSKEY_RP_ID)
     const account = ns === 'default' ? 'hapi' : `hapi:${ns}`
     const options = await generateRegistrationOptions({
-        rpName: 'HAPI', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
+        rpName: 'Berry Bot', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
         userID: await passkeyUserHandle(deps.jwtSecret, ns, hub),
         userName: `${account}@${new URL(hub).host}`,
-        userDisplayName: `HAPI · ${new URL(hub).host}${ns === 'default' ? '' : ` (${ns})`}`,
+        userDisplayName: `Berry Bot · ${new URL(hub).host}${ns === 'default' ? '' : ` (${ns})`}`,
         attestationType: 'none',
         excludeCredentials: existing.map((p) => ({ id: p.id, transports: p.transports })),
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' }
@@ -247,7 +248,7 @@ async function session(deps: PasskeyRouteDeps, id: string, namespace: string) {
 function message(error: unknown): string {
     const text = error instanceof Error ? error.message : ''
     return ['cancelled', 'no_passkeys', 'passkey_revoked', 'Unknown passkey', 'Passkey challenge expired', 'Passkey already registered'].includes(text)
-        || text.startsWith('Configure HAPI_PUBLIC_URL') ? text : 'Passkey verification failed'
+        || text.startsWith('Configure BERRY_PUBLIC_URL') ? text : 'Passkey verification failed'
 }
 
 const limitedRequests = new WeakSet<object>()

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import type { TranscriptionProviderInfo } from '@hapi/protocol/voice'
+import type { TranscriptionProviderInfo } from '@berry/protocol/voice'
 import { I18nProvider } from '@/lib/i18n-context'
 import { useVoiceSettings } from './useVoiceSettings'
 
@@ -70,14 +70,14 @@ describe('useVoiceSettings', () => {
 
         await waitFor(() => expect(result.current.backend).toBe('gemini-live'))
         const refreshSpy = vi.fn()
-        window.addEventListener('hapi-voice-backends-refresh', refreshSpy)
+        window.addEventListener('berry-voice-backends-refresh', refreshSpy)
         act(() => result.current.setBackend('elevenlabs'))
 
         expect(result.current.backend).toBe('elevenlabs')
         expect(result.current.voiceId).toBe('eleven-1')
         expect(localStorage.getItem('hapi-voice-backend')).toBe('elevenlabs')
         expect(refreshSpy).toHaveBeenCalled()
-        window.removeEventListener('hapi-voice-backends-refresh', refreshSpy)
+        window.removeEventListener('berry-voice-backends-refresh', refreshSpy)
     })
 
     it('stops a playing preview when the picker unmounts', async () => {

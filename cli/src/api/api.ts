@@ -1,13 +1,13 @@
 import axios from 'axios'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { DEFAULT_RPC_TIMEOUT_MS, type SessionStopPreparationLease } from '@hapi/protocol/rpcMethods'
+import { DEFAULT_RPC_TIMEOUT_MS, type SessionStopPreparationLease } from '@berry/protocol/rpcMethods'
 import type { AgentState, ClearOpencodeSessionCallbackRequest, ClearOpencodeSessionResponse, CreateMachineResponse, CreateSessionResponse, RunnerState, Machine, MachineMetadata, Metadata, Session } from '@/api/types'
 import { applyHubSessionSummaryContract } from '@/modules/common/sessionSummaryInstruction'
 import { applyHubAutoTitlePerTurn } from '@/modules/common/titleInstruction'
 import { applyHubPeerToolsDisabled } from '@/modules/common/peerTools'
 import { setAutoBridgeTransientModelErrors } from '@/cursor/cursorModelErrorBridgePrefs'
-import type { LocalResumeTarget, LocalResumeTargetByAgentResponse, ResumableSession } from '@hapi/protocol'
+import type { LocalResumeTarget, LocalResumeTargetByAgentResponse, ResumableSession } from '@berry/protocol'
 
 import {
     AgentStateSchema,
@@ -382,7 +382,7 @@ export class ApiClient {
     }
 
     /**
-     * HAPI session that owns a native Claude session id (current or rotated
+     * Berry Bot session that owns a native Claude session id (current or rotated
      * away), or `target: null` when none does.
      */
     async getLocalResumeTargetByAgentSessionId(

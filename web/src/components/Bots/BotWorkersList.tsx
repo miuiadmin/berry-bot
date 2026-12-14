@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BotWorker } from '@hapi/protocol'
+import type { BotWorker } from '@berry/protocol'
 import { botWorkersSummaryKey } from '@/lib/bots'
 import { useTranslation } from '@/lib/use-translation'
 import { useBotLedger } from './BotLedgerContext'

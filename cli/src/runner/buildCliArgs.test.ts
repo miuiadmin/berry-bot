@@ -99,7 +99,7 @@ describe('buildCliArgs', () => {
             modelReasoningEffort: 'max',
             effort: 'max',
             resumeSessionId: 'dsh-native-1',
-            existingSessionId: 'hapi-row-1'
+            existingSessionId: 'berry-bot-row-1'
         })
         expect(args.slice(0, 2)).toEqual(['dsh', '--resume'])
         expect(args[args.indexOf('--resume') + 1]).toBe('dsh-native-1')
@@ -144,11 +144,11 @@ describe('buildCliArgs', () => {
         expect(args).not.toContain('--service-tier')
     })
 
-    it('passes existing Hapi session id separately from Codex resume thread', () => {
+    it('passes existing Berry Bot session id separately from Codex resume thread', () => {
         const args = buildCliArgs('codex', {
             directory: '/tmp',
             resumeSessionId: 'codex-thread-1',
-            existingSessionId: 'hapi-session-1',
+            existingSessionId: 'berry-bot-session-1',
             model: 'gpt-5.5',
             modelReasoningEffort: 'low',
         })
@@ -159,7 +159,7 @@ describe('buildCliArgs', () => {
             '--started-by',
             'runner',
             '--existing-session-id',
-            'hapi-session-1',
+            'berry-bot-session-1',
             '--model',
             'gpt-5.5',
             '--model-reasoning-effort',
@@ -169,43 +169,43 @@ describe('buildCliArgs', () => {
 
 
 
-    it('passes the preallocated HAPI id to OpenCode without resuming its native session', () => {
+    it('passes the preallocated Berry Bot id to OpenCode without resuming its native session', () => {
         const args = buildCliArgs('opencode', {
             directory: '/tmp',
-            existingSessionId: 'fresh-hapi-session',
+            existingSessionId: 'fresh-berry-bot-session',
         })
 
         expect(args).toContain('--existing-session-id')
-        expect(args).toContain('fresh-hapi-session')
+        expect(args).toContain('fresh-berry-bot-session')
         expect(args).not.toContain('--resume')
     })
 
-    it('passes the existing HAPI row id when resuming OpenCode', () => {
+    it('passes the existing Berry Bot row id when resuming OpenCode', () => {
         const args = buildCliArgs('opencode', {
             directory: '/tmp',
             resumeSessionId: 'opencode-session-1',
-            existingSessionId: 'hapi-session-1',
+            existingSessionId: 'berry-bot-session-1',
         })
         expect(args).toContain('--resume')
         expect(args).toContain('opencode-session-1')
         expect(args).toContain('--existing-session-id')
-        expect(args).toContain('hapi-session-1')
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).toContain('berry-bot-session-1')
+        expect(args).not.toContain('--berry-session-id')
     })
 
     it('passes --existing-session-id for cursor resume when existingSessionId is set (#991)', () => {
-        // Child `hapi cursor --existing-session-id <hub-row>` must bootstrap that
-        // same id into HAPI_SESSION_ID (sessionFactory) so job run can target it.
+        // Child `berry-bot cursor --existing-session-id <hub-row>` must bootstrap that
+        // same id into BERRY_SESSION_ID (sessionFactory) so job run can target it.
         const args = buildCliArgs('cursor', {
             directory: '/tmp',
             resumeSessionId: 'cursor-csid-1',
-            existingSessionId: 'hapi-session-991',
+            existingSessionId: 'berry-bot-session-991',
         })
         expect(args).toContain('--existing-session-id')
-        expect(args[args.indexOf('--existing-session-id') + 1]).toBe('hapi-session-991')
+        expect(args[args.indexOf('--existing-session-id') + 1]).toBe('berry-bot-session-991')
         expect(args).toContain('--resume')
         expect(args).toContain('cursor-csid-1')
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
     })
 
     it('does not pass --collaboration-mode for non-codex agents', () => {
@@ -247,8 +247,8 @@ describe('buildCliArgs', () => {
     })
 
     it('skips --cursor-worktree when directory is already a linked git worktree', () => {
-        const main = mkdtempSync(join(tmpdir(), 'hapi-cliargs-main-'))
-        const linkedParent = mkdtempSync(join(tmpdir(), 'hapi-cliargs-wt-'))
+        const main = mkdtempSync(join(tmpdir(), 'berry-bot-cliargs-main-'))
+        const linkedParent = mkdtempSync(join(tmpdir(), 'berry-bot-cliargs-wt-'))
         const linked = join(linkedParent, 'feature')
         const gitEnv = {
             ...process.env,
@@ -300,17 +300,17 @@ describe('buildCliArgs', () => {
         expect(args[0]).toBe('pi')
     })
 
-    it('reuses the original HAPI row for Pi native resume', () => {
+    it('reuses the original Berry Bot row for Pi native resume', () => {
         const args = buildCliArgs('pi', {
             directory: '/tmp',
             resumeSessionId: 'pi-native-session-1',
-            existingSessionId: 'hapi-session-pi-1',
+            existingSessionId: 'berry-bot-session-pi-1',
         })
 
         expect(args).toContain('--session-id')
         expect(args).toContain('pi-native-session-1')
         expect(args).toContain('--existing-session-id')
-        expect(args).toContain('hapi-session-pi-1')
+        expect(args).toContain('berry-bot-session-pi-1')
     })
 
     it('still passes --resume for claude when resumeSessionId is provided', () => {
@@ -328,7 +328,7 @@ describe('buildCliArgs', () => {
         const args = buildCliArgs('claude', {
             directory: '/tmp',
             resumeSessionId: 'claude-source-id',
-            existingSessionId: 'hapi-child-id',
+            existingSessionId: 'berry-bot-child-id',
             forkSession: true,
         })
         expect(args).toContain('--resume')
@@ -336,14 +336,14 @@ describe('buildCliArgs', () => {
         expect(args).toContain('--fork-session')
         expect(args.indexOf('--fork-session')).toBeGreaterThan(args.indexOf('--resume'))
         expect(args).toContain('--existing-session-id')
-        expect(args).toContain('hapi-child-id')
+        expect(args).toContain('berry-bot-child-id')
     })
 
     it('passes --resume-session-at for Claude fork at a message and rewind (no drops guard)', () => {
         const args = buildCliArgs('claude', {
             directory: '/tmp',
             resumeSessionId: 'claude-source-id',
-            existingSessionId: 'hapi-child-id',
+            existingSessionId: 'berry-bot-child-id',
             forkSession: true,
             resumeSessionAt: 'keep-boundary-uuid',
         })
@@ -405,7 +405,7 @@ describe('buildCliArgs', () => {
         expect(args).toEqual([
             'grok',
             '--resume', 'grok-session-1',
-            '--hapi-starting-mode', 'remote',
+            '--berry-starting-mode', 'remote',
             '--started-by', 'runner',
             '--model', 'grok-4.5',
             '--effort', 'low',
@@ -420,7 +420,7 @@ describe('buildCliArgs', () => {
         })
         expect(args).toContain('--existing-session-id')
         expect(args[args.indexOf('--existing-session-id') + 1]).toBe('existing-hub-id')
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
     })
 
     it('builds a remote DSH ACP runner command with the spawn-time policy flag', () => {
@@ -434,7 +434,7 @@ describe('buildCliArgs', () => {
         }, true)
         expect(args).toEqual([
             'dsh',
-            '--hapi-starting-mode', 'remote',
+            '--berry-starting-mode', 'remote',
             '--started-by', 'runner',
             '--existing-session-id', 'existing-hub-id',
             '--permission-mode', 'read-only'
@@ -461,7 +461,7 @@ describe('buildCliArgs', () => {
         expect(args).toEqual([
             'hermes',
             '--resume', 'hermes-session-1',
-            '--hapi-starting-mode', 'remote',
+            '--berry-starting-mode', 'remote',
             '--started-by', 'runner',
             '--model', 'newapi:glm-5.3',
             '--permission-mode', 'yolo'
@@ -480,7 +480,7 @@ describe('buildCliArgs', () => {
         expect(args).toEqual([
             'berry',
             '--resume', 'berry-session-1',
-            '--hapi-starting-mode', 'remote',
+            '--berry-starting-mode', 'remote',
             '--started-by', 'runner',
             '--model', 'newapi/glm-5.3',
             '--permission-mode', 'read-only'
@@ -499,22 +499,22 @@ describe('buildCliArgs', () => {
         expect(args).toEqual([
             'zcode',
             '--resume', 'zcode-session-1',
-            '--hapi-starting-mode', 'remote',
+            '--berry-starting-mode', 'remote',
             '--started-by', 'runner',
             '--model', 'zhipu\\glm-5.3',
             '--permission-mode', 'safe-yolo'
         ])
     })
 
-    it('stamps --hapi-session-id for local HTTP sessionId hints (reap / adopt-stub)', () => {
+    it('stamps --berry-session-id for local HTTP sessionId hints (reap / adopt-stub)', () => {
         // sessionId alone is not reopen — that was the round-4 Major when we
         // collapsed everything onto --existing-session-id.
         const args = buildCliArgs('claude', {
             directory: '/tmp',
             sessionId: 'spawned-test-456',
         })
-        expect(args).toContain('--hapi-session-id')
-        expect(args[args.indexOf('--hapi-session-id') + 1]).toBe('spawned-test-456')
+        expect(args).toContain('--berry-session-id')
+        expect(args[args.indexOf('--berry-session-id') + 1]).toBe('spawned-test-456')
         expect(args).not.toContain('--existing-session-id')
     })
 
@@ -526,22 +526,22 @@ describe('buildCliArgs', () => {
             directory: '/tmp',
             sessionId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
         })
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
         expect(args).not.toContain('--existing-session-id')
     })
 
-    it('stamps --hapi-session-id for reservedSessionId (fresh machine-spawn stub)', () => {
+    it('stamps --berry-session-id for reservedSessionId (fresh machine-spawn stub)', () => {
         const args = buildCliArgs('codex', {
             directory: '/tmp',
             reservedSessionId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
             startingMode: 'remote',
         })
-        expect(args).toContain('--hapi-session-id')
-        expect(args[args.indexOf('--hapi-session-id') + 1]).toBe('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
+        expect(args).toContain('--berry-session-id')
+        expect(args[args.indexOf('--berry-session-id') + 1]).toBe('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
         expect(args).not.toContain('--existing-session-id')
     })
 
-    it('stamps --existing-session-id for Claude reopen/resume (not adopt --hapi-session-id)', () => {
+    it('stamps --existing-session-id for Claude reopen/resume (not adopt --berry-session-id)', () => {
         // #1911 Opus Critical: syncEngine resume passes access.sessionId as
         // existingSessionId; adopt-stub stamp → SessionNotAdoptableError → 409.
         const args = buildCliArgs('claude', {
@@ -552,7 +552,7 @@ describe('buildCliArgs', () => {
         })
         expect(args).toContain('--existing-session-id')
         expect(args[args.indexOf('--existing-session-id') + 1]).toBe('live-hub-row-uuid')
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
         expect(args).toContain('--resume')
     })
 
@@ -565,7 +565,7 @@ describe('buildCliArgs', () => {
             })
             expect(args).toContain('--existing-session-id')
             expect(args[args.indexOf('--existing-session-id') + 1]).toBe('live-hub-row-uuid')
-            expect(args).not.toContain('--hapi-session-id')
+            expect(args).not.toContain('--berry-session-id')
         }
     })
 
@@ -576,16 +576,16 @@ describe('buildCliArgs', () => {
             reservedSessionId: 'stub-row',
         })
         expect(args).toContain('--existing-session-id')
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
     })
 
-    it('does not emit --hapi-session-id for a non-pty flavor that already uses --existing-session-id', () => {
+    it('does not emit --berry-session-id for a non-pty flavor that already uses --existing-session-id', () => {
         const args = buildCliArgs('opencode', {
             directory: '/tmp',
             existingSessionId: 'existing-hub-id',
             startingMode: 'remote',
         })
-        expect(args).not.toContain('--hapi-session-id')
+        expect(args).not.toContain('--berry-session-id')
         expect(args).toContain('--existing-session-id')
     })
 
@@ -600,13 +600,13 @@ describe('createSpawnDeduplicator', () => {
             return { type: 'success' as const, sessionId: 'duplicate' }
         })
 
-        dedupe.recoverChild('fresh-hapi-session', {
+        dedupe.recoverChild('fresh-berry-bot-session', {
             type: 'error',
-            errorMessage: 'Session fresh-hapi-session is still starting'
+            errorMessage: 'Session fresh-berry-bot-session is still starting'
         })
 
-        await expect(dedupe({ directory: '/tmp', existingSessionId: 'fresh-hapi-session' })).resolves.toEqual({
-            type: 'error', errorMessage: 'Session fresh-hapi-session is still starting'
+        await expect(dedupe({ directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' })).resolves.toEqual({
+            type: 'error', errorMessage: 'Session fresh-berry-bot-session is still starting'
         })
         expect(calls).toBe(0)
     })
@@ -621,15 +621,15 @@ describe('createSpawnDeduplicator', () => {
             })
         })
 
-        const first = dedupe({ directory: '/tmp', existingSessionId: 'fresh-hapi-session' })
-        const concurrentRetry = dedupe({ directory: '/tmp', existingSessionId: 'fresh-hapi-session' })
+        const first = dedupe({ directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' })
+        const concurrentRetry = dedupe({ directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' })
         expect(calls).toBe(1)
-        resolveSpawn?.({ type: 'success', sessionId: 'fresh-hapi-session' })
-        await expect(first).resolves.toEqual({ type: 'success', sessionId: 'fresh-hapi-session' })
-        await expect(concurrentRetry).resolves.toEqual({ type: 'success', sessionId: 'fresh-hapi-session' })
+        resolveSpawn?.({ type: 'success', sessionId: 'fresh-berry-bot-session' })
+        await expect(first).resolves.toEqual({ type: 'success', sessionId: 'fresh-berry-bot-session' })
+        await expect(concurrentRetry).resolves.toEqual({ type: 'success', sessionId: 'fresh-berry-bot-session' })
 
-        await expect(dedupe({ directory: '/tmp', existingSessionId: 'fresh-hapi-session' })).resolves.toEqual({
-            type: 'success', sessionId: 'fresh-hapi-session'
+        await expect(dedupe({ directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' })).resolves.toEqual({
+            type: 'success', sessionId: 'fresh-berry-bot-session'
         })
         expect(calls).toBe(1)
     })
@@ -638,12 +638,12 @@ describe('createSpawnDeduplicator', () => {
         let calls = 0
         const dedupe = createSpawnDeduplicator(async () => {
             calls += 1
-            return { type: 'error' as const, errorMessage: 'Failed to spawn HAPI process - no PID returned' }
+            return { type: 'error' as const, errorMessage: 'Failed to spawn Berry Bot process - no PID returned' }
         })
 
-        const options = { directory: '/tmp', existingSessionId: 'fresh-hapi-session' }
-        await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Failed to spawn HAPI process - no PID returned' })
-        await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Failed to spawn HAPI process - no PID returned' })
+        const options = { directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' }
+        await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Failed to spawn Berry Bot process - no PID returned' })
+        await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Failed to spawn Berry Bot process - no PID returned' })
 
         expect(calls).toBe(2)
     })
@@ -657,12 +657,12 @@ describe('createSpawnDeduplicator', () => {
             return { type: 'error' as const, errorMessage: 'Session webhook timeout' }
         })
 
-        const options = { directory: '/tmp', existingSessionId: 'fresh-hapi-session' }
+        const options = { directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' }
         await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Session webhook timeout' })
         await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Session webhook timeout' })
         expect(calls).toBe(1)
 
-        dedupe.onChildExited('fresh-hapi-session')
+        dedupe.onChildExited('fresh-berry-bot-session')
         await expect(dedupe(options)).resolves.toEqual({ type: 'error', errorMessage: 'Session webhook timeout' })
         expect(calls).toBe(2)
     })
@@ -673,19 +673,19 @@ describe('createSpawnDeduplicator', () => {
         dedupe = createSpawnDeduplicator(async (options) => {
             calls += 1
             dedupe.markChildAlive(options.existingSessionId!)
-            return { type: 'success' as const, sessionId: 'fresh-hapi-session' }
+            return { type: 'success' as const, sessionId: 'fresh-berry-bot-session' }
         })
 
-        const options = { directory: '/tmp', existingSessionId: 'fresh-hapi-session' }
-        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-hapi-session' })
+        const options = { directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' }
+        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-berry-bot-session' })
 
         // stopSession() has only requested termination; the child can still be alive.
-        dedupe.markChildStopping('fresh-hapi-session')
-        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-hapi-session' })
+        dedupe.markChildStopping('fresh-berry-bot-session')
+        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-berry-bot-session' })
         expect(calls).toBe(1)
 
-        dedupe.onChildExited('fresh-hapi-session')
-        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-hapi-session' })
+        dedupe.onChildExited('fresh-berry-bot-session')
+        await expect(dedupe(options)).resolves.toEqual({ type: 'success', sessionId: 'fresh-berry-bot-session' })
         expect(calls).toBe(2)
     })
 })
@@ -738,13 +738,13 @@ describe('releaseRecoveredSpawnDedupe', () => {
         let calls = 0
         const dedupe = createSpawnDeduplicator(async () => {
             calls += 1
-            return { type: 'success' as const, sessionId: 'fresh-hapi-session' }
+            return { type: 'success' as const, sessionId: 'fresh-berry-bot-session' }
         })
-        dedupe.recoverChild('fresh-hapi-session', { type: 'success', sessionId: 'fresh-hapi-session' })
-        const recovered = new Map([[123, 'fresh-hapi-session']])
+        dedupe.recoverChild('fresh-berry-bot-session', { type: 'success', sessionId: 'fresh-berry-bot-session' })
+        const recovered = new Map([[123, 'fresh-berry-bot-session']])
 
         releaseRecoveredSpawnDedupe(123, recovered, dedupe)
-        await dedupe({ directory: '/tmp', existingSessionId: 'fresh-hapi-session' })
+        await dedupe({ directory: '/tmp', existingSessionId: 'fresh-berry-bot-session' })
 
         expect(calls).toBe(1)
         expect(recovered.has(123)).toBe(false)

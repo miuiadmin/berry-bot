@@ -9,10 +9,10 @@ import {
 } from './postCloseHarnessSilence'
 
 const DONE_FOOTER =
-    'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Finished the topic"}'
+    'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Finished the topic"}'
 
 const BLOCKED_FOOTER =
-    'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"blocked","summary":"Need a decision"}'
+    'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"blocked","summary":"Need a decision"}'
 
 describe('postCloseHarnessSilence (#2267)', () => {
     it('suppresses harness speech after done even while promptInFlight (drain window)', () => {
@@ -209,7 +209,7 @@ describe('postCloseHarnessSilence (#2267)', () => {
 
     it('truncates after a done footer whose summary contains brace characters', () => {
         const footer =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Fixed handling of the } character"}'
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Fixed handling of the } character"}'
         const coalesced = `Answer.\n\n${footer}Shell finished; redundant.`
         expect(truncateCoalescedHarnessAfterDoneFooter(coalesced)).toBe(`Answer.\n\n${footer}`)
     })

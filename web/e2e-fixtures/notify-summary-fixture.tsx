@@ -78,7 +78,7 @@ function Fixture() {
     ])
     return <HappyChatProvider value={context}><AssistantRuntimeProvider runtime={runtime}>
         <main className="mx-auto max-w-3xl p-5">
-            <p className="mb-6 text-xs text-[var(--app-hint)]">Real HAPI runtime and rendering components; synthetic conversation data.</p>
+            <p className="mb-6 text-xs text-[var(--app-hint)]">Real Berry Bot runtime and rendering components; synthetic conversation data.</p>
             <ThreadPrimitive.Root>
                 <ThreadPrimitive.Messages components={{ AssistantMessage, UserMessage }} />
             </ThreadPrimitive.Root>

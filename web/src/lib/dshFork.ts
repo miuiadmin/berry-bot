@@ -1,4 +1,4 @@
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import type { ChatBlock } from '@/chat/types'
 import { buildVisibleChatBlocks, type VisibleChatBlock } from '@/chat/toolGroups'
 import { assignThreadMessageIds } from '@/lib/assistant-runtime'
@@ -49,7 +49,7 @@ export function isDshHistoricalForkMachine(
  * before them. The cut is exclusive — before the selected user — so the child
  * always ends on the previous complete round; the first user turn is therefore
  * never an anchor. This mirrors the hub-side proof's own rule ("no completed
- * DSH turn before the selected HAPI user message") closely enough to avoid
+ * DSH turn before the selected Berry Bot user message") closely enough to avoid
  * offering entries the hub would refuse; the preview stays authoritative.
  *
  * `null` when there is nothing derivable, so callers fall back to persisted

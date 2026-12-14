@@ -7,7 +7,7 @@ for (const width of [1366, 390]) {
         page.on('pageerror', e => errors.push(e.message))
         await page.setViewportSize({ width, height: 844 })
         await page.goto('/e2e/timeline-connected.html')
-        const viewport = page.locator('[data-hapi-thread-viewport="true"]')
+        const viewport = page.locator('[data-berry-thread-viewport="true"]')
         const state = () => page.evaluate(() => window.timeline.state())
         const settle = () => page.evaluate(async () => {
             for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)

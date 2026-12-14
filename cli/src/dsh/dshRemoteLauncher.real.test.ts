@@ -7,14 +7,14 @@ import type { DshMode } from './types'
 
 // Only the hub-facing edge and MCP bridge are faked. The launcher, queue,
 // permission handler, AcpSdkBackend and DSH processes are the real ones.
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async () => ({ server: { stop: () => {} }, mcpServers: {} }),
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async () => ({ server: { stop: () => {} }, mcpServers: {} }),
 }))
 vi.mock('@/ui/ink/RemoteModeDisplay', () => ({ RemoteModeDisplay: () => null }))
 
-const entry = process.env.HAPI_TEST_DSH_JS
-const previousEntry = process.env.HAPI_TEST_DSH_PREVIOUS_JS ?? entry
-const node = process.env.HAPI_TEST_DSH_NODE ?? process.execPath
+const entry = process.env.BERRY_TEST_DSH_JS
+const previousEntry = process.env.BERRY_TEST_DSH_PREVIOUS_JS ?? entry
+const node = process.env.BERRY_TEST_DSH_NODE ?? process.execPath
 const sandbox = '/usr/bin/sandbox-exec'
 
 function quote(value: string): string {
@@ -23,7 +23,7 @@ function quote(value: string): string {
 
 describe.skipIf(process.platform !== 'darwin' || !entry || !existsSync(sandbox))('real DSH hot update', () => {
     it('keeps the launcher and native session while changing the profile and executable between turns', async () => {
-        const root = mkdtempSync('/tmp/hapi-real-dsh-')
+        const root = mkdtempSync('/tmp/berry-bot-real-dsh-')
         const dshHome = join(root, 'dsh')
         const workspace = join(root, 'workspace')
         const userHome = join(root, 'home')
@@ -58,14 +58,14 @@ describe.skipIf(process.platform !== 'darwin' || !entry || !existsSync(sandbox))
         writePatch(modelOne)
         writeLauncher('runtime-v1', previousEntry!)
         vi.stubEnv('DSH_HOME', dshHome)
-        vi.stubEnv('HAPI_DSH_PROFILE_DIR', join(dshHome, 'profiles', 'acp'))
-        vi.stubEnv('HAPI_DSH_ACP_COMMAND', executable)
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', '[]')
-        vi.stubEnv('HAPI_DSH_ACP_CONFIG', undefined)
+        vi.stubEnv('BERRY_DSH_PROFILE_DIR', join(dshHome, 'profiles', 'acp'))
+        vi.stubEnv('BERRY_DSH_ACP_COMMAND', executable)
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', '[]')
+        vi.stubEnv('BERRY_DSH_ACP_CONFIG', undefined)
 
         const queue = new MessageQueue2<DshMode>(mode => JSON.stringify(mode))
         const session = {
-            path: workspace, logPath: join(root, 'hapi.log'), sessionId: null as string | null,
+            path: workspace, logPath: join(root, 'berry-bot.log'), sessionId: null as string | null,
             client: { rpcHandlerManager: { registerHandler: vi.fn() }, flushMetadata: async () => true, updateAgentState: vi.fn() },
             queue, getPermissionMode: () => 'default',
             onSessionFound: vi.fn((id: string) => { session.sessionId = id }),

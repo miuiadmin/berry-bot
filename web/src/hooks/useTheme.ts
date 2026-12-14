@@ -204,7 +204,7 @@ export function initializeTheme(): void {
                 if (event.key === APPEARANCE_KEY) updateScheme()
                 if (event.key === getColorThemeStorageKey()) updateScheme(true)
             })
-            window.addEventListener('hapi-color-theme-change', () => updateScheme(true))
+            window.addEventListener('berry-color-theme-change', () => updateScheme(true))
         }
     }
 }

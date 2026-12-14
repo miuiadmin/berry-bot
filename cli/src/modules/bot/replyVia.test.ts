@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ensureParentStamp, extractParentSessionIdFromRemit, parentSectionHasSessionChip } from '@hapi/protocol/peerParentStamp'
+import { ensureParentStamp, extractParentSessionIdFromRemit, parentSectionHasSessionChip } from '@berry/protocol/peerParentStamp'
 import {
     appendWorkerContract,
     assertTaskSessionAllowed,
@@ -15,7 +15,7 @@ import {
     workerContractIdentityFromEnv
 } from './replyVia'
 import { BotClientError } from './botClient'
-import { HAPI_BOT_ID_ENV, HAPI_BOT_NAME_ENV, HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_BOT_ID_ENV, BERRY_BOT_NAME_ENV, BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 
 /** What registerReceipt throws when the hub answers 404 (older hub, route missing). */
 const rejected = (status: number, detail = `HTTP ${status}`) => new BotClientError(
@@ -28,29 +28,29 @@ const unknownOutcome = () => new BotClientError('request_failed', 'register repl
 
 describe('bot identity', () => {
     afterEach(() => {
-        delete process.env[HAPI_BOT_ID_ENV]
-        delete process.env[HAPI_BOT_NAME_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
+        delete process.env[BERRY_BOT_NAME_ENV]
     })
 
     it('reads the bot from the session env and lets an explicit id win', () => {
         expect(isBotSession(undefined, {})).toBe(false)
-        process.env[HAPI_BOT_ID_ENV] = 'bot-env'
+        process.env[BERRY_BOT_ID_ENV] = 'bot-env'
         expect(botIdFromEnv()).toBe('bot-env')
         expect(isBotSession(undefined)).toBe(true)
         expect(isBotSession('bot-mcp')).toBe(true)
         expect(resolveBotId(' bot-x ')).toBe('bot-x')
         expect(resolveBotId(undefined)).toBe('bot-env')
-        process.env[HAPI_BOT_NAME_ENV] = 'Ops'
+        process.env[BERRY_BOT_NAME_ENV] = 'Ops'
         expect(workerContractIdentityFromEnv()).toEqual({ botId: 'bot-env', botName: 'Ops' })
     })
 
     it('a ledger write names the bot session, and inside a bot session that is mandatory', () => {
-        expect(requireWriteFromSessionId({ [HAPI_SESSION_ID_ENV]: ' s1 ' })).toBe('s1')
+        expect(requireWriteFromSessionId({ [BERRY_SESSION_ID_ENV]: ' s1 ' })).toBe('s1')
         expect(requireWriteFromSessionId({})).toBeUndefined()
-        expect(requireWriteFromSessionId({ [HAPI_SESSION_ID_ENV]: 's1', [HAPI_BOT_ID_ENV]: 'b' })).toBe('s1')
-        expect(() => requireWriteFromSessionId({ [HAPI_BOT_ID_ENV]: 'b' })).toThrow(BotClientError)
+        expect(requireWriteFromSessionId({ [BERRY_SESSION_ID_ENV]: 's1', [BERRY_BOT_ID_ENV]: 'b' })).toBe('s1')
+        expect(() => requireWriteFromSessionId({ [BERRY_BOT_ID_ENV]: 'b' })).toThrow(BotClientError)
         try {
-            requireWriteFromSessionId({ [HAPI_BOT_ID_ENV]: 'b' })
+            requireWriteFromSessionId({ [BERRY_BOT_ID_ENV]: 'b' })
         } catch (error) {
             expect((error as BotClientError).code).toBe('bad_args')
             expect((error as Error).message).toMatch(/would count as the owner's/)
@@ -58,7 +58,7 @@ describe('bot identity', () => {
     })
 
     it('a bot may only schedule its own home chat; everyone else may name any session', () => {
-        const bot = { [HAPI_BOT_ID_ENV]: 'b', [HAPI_SESSION_ID_ENV]: 'home-1' }
+        const bot = { [BERRY_BOT_ID_ENV]: 'b', [BERRY_SESSION_ID_ENV]: 'home-1' }
         expect(() => assertTaskSessionAllowed(undefined, bot)).not.toThrow()
         expect(() => assertTaskSessionAllowed('home-1', bot)).not.toThrow()
         expect(() => assertTaskSessionAllowed('other', bot)).toThrow(/a bot schedules only itself/)
@@ -67,7 +67,7 @@ describe('bot identity', () => {
         } catch (error) {
             expect((error as BotClientError).code).toBe('forbidden')
         }
-        expect(() => assertTaskSessionAllowed('other', { [HAPI_SESSION_ID_ENV]: 'home-1' })).not.toThrow()
+        expect(() => assertTaskSessionAllowed('other', { [BERRY_SESSION_ID_ENV]: 'home-1' })).not.toThrow()
         expect(() => assertTaskSessionAllowed('other', {})).not.toThrow()
     })
 
@@ -81,7 +81,7 @@ describe('bot identity', () => {
 
 describe('resolveReplyVia', () => {
     const noBot = {}
-    const bot = { [HAPI_BOT_ID_ENV]: 'bot-1' }
+    const bot = { [BERRY_BOT_ID_ENV]: 'bot-1' }
 
     it('gives an explicit replyVia precedence over waitForReply', () => {
         expect(resolveReplyVia({ replyVia: 'hub', waitForReply: true, env: noBot })).toBe('hub')
@@ -134,7 +134,7 @@ describe('settlePeerReply', () => {
         expect(register).toHaveBeenCalledTimes(1)
         expect(h.forward).toHaveBeenCalledWith({ peerSessionId: 'child-1', taskLocalId: 'ping-peer-1', callerSessionId: 'home-1' })
         expect(result.mode).toBe('caller')
-        expect(result.note).toBe('; hub receipt registration failed (register reply receipt failed: HTTP 404) — falling back to this session\'s hapi process: its reply will be posted here')
+        expect(result.note).toBe('; hub receipt registration failed (register reply receipt failed: HTTP 404) — falling back to this session\'s berry-bot process: its reply will be posted here')
     })
 
     it('explains instead of watching when the hub refused and the caller cannot keep a watch (shell)', async () => {
@@ -149,7 +149,7 @@ describe('settlePeerReply', () => {
         const unsupported = harness({ onHubFailure: 'forward', registerReceipt: vi.fn(async () => { throw rejected(403, 'not the home chat') }) })
         const r = await settlePeerReply(unsupported.base)
         expect(r.mode).toBe('unsupported')
-        expect(r.note).toBe('; hub receipt registration failed (register reply receipt failed: not the home chat) — falling back to this session\'s hapi process: hermes peers do not report turn ends, so check the reply with inspect_peer')
+        expect(r.note).toBe('; hub receipt registration failed (register reply receipt failed: not the home chat) — falling back to this session\'s berry-bot process: hermes peers do not report turn ends, so check the reply with inspect_peer')
     })
 
     it('an unknown outcome (timeout / network / 5xx) is retried once and, when the retry lands, nobody watches from here', async () => {
@@ -215,11 +215,11 @@ describe('worker contract', () => {
     it('names the bot and asks for a report and for caution', () => {
         const text = formatWorkerContract(identity)
         expect(text).toContain('## Worker contract')
-        expect(text).toContain('the HAPI bot "Ops" (id bot-1)')
+        expect(text).toContain('Berry Bot coordinator "Ops" (id bot-1)')
         expect(text).toContain('final message')
         expect(text).toContain('force-pushing')
         expect(text).toContain('ask with your ask-user tool')
-        expect(formatWorkerContract({ botId: 'bot-2', botName: null })).toContain('HAPI bot bot-2')
+        expect(formatWorkerContract({ botId: 'bot-2', botName: null })).toContain('Berry Bot coordinator bot-2')
     })
 
     it('counts code fences and closes an open block before the contract so it is not swallowed', () => {

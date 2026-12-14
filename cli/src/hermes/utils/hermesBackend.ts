@@ -13,10 +13,10 @@ function parseArgsJson(raw: string): string[] {
     try {
         value = JSON.parse(raw)
     } catch {
-        throw new Error('HAPI_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
     }
     if (!Array.isArray(value) || value.some((arg) => typeof arg !== 'string')) {
-        throw new Error('HAPI_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
+        throw new Error('BERRY_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
     }
     return value
 }
@@ -29,10 +29,10 @@ export function resolveHermesAcpCommand(env: HermesAcpEnvironment = process.env)
     command: string
     args: string[]
 } {
-    const override = env.HAPI_HERMES_ACP_COMMAND?.trim()
+    const override = env.BERRY_HERMES_ACP_COMMAND?.trim()
     const command = override || HERMES_DEFAULT_ACP_COMMAND
-    if (env.HAPI_HERMES_ACP_ARGS_JSON?.trim()) {
-        return { command, args: parseArgsJson(env.HAPI_HERMES_ACP_ARGS_JSON.trim()) }
+    if (env.BERRY_HERMES_ACP_ARGS_JSON?.trim()) {
+        return { command, args: parseArgsJson(env.BERRY_HERMES_ACP_ARGS_JSON.trim()) }
     }
     // An explicitly configured server keeps bare `[]` args: custom wrappers
     // must not silently receive the official CLI's `acp` subcommand.

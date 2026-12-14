@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MODEL_RELAY_FRAME, type ModelCatalog } from '@hapi/protocol/modelCatalog'
+import { MODEL_RELAY_FRAME, type ModelCatalog } from '@berry/protocol/modelCatalog'
 import { ModelRelayService } from './modelRelay'
 
 /**
@@ -406,15 +406,15 @@ describe('the relay of this build behind a real Bun server, and the runner that 
 })
 
 describe('a handover on one machine: the new runner starts while the old one, of the build in production, is still there', () => {
-    // Shared HAPI_HOME for CLI logger singleton across tests in this suite (logger caches its log path at first import).
-    const cliHome = mkdtempSync(join(tmpdir(), 'hapi-relay-handover-'))
+    // Shared BERRY_HOME for CLI logger singleton across tests in this suite (logger caches its log path at first import).
+    const cliHome = mkdtempSync(join(tmpdir(), 'berry-relay-handover-'))
     afterAll(() => {
         rmSync(cliHome, { recursive: true, force: true })
     })
 
     it('the old one takes the socket back each time it is let go of, until it goes out — and the new runner is back within three seconds of that', async () => {
         // The runner of this build, loaded here (not imported: the hub's type check does not reach into the cli), with a home of its own.
-        process.env.HAPI_HOME = cliHome
+        process.env.BERRY_HOME = cliHome
         const cliSource = join(import.meta.dir, '..', '..', '..', 'cli', 'src')
         const { configuration } = (await import(join(cliSource, 'configuration.ts'))) as { configuration: { _setCliApiToken: (token: string) => void } }
         configuration._setCliApiToken('fixture-token')
@@ -448,7 +448,7 @@ describe('a handover on one machine: the new runner starts while the old one, of
     }, 30_000)
 
     it('end-to-end 3-hop (SessionModelProxy -> Hub -> RunnerRelay -> Gateway): negotiates zstd zero-RTT, passes compressed req & coalesced DATA_ZSTD zero-decompress through Hub', async () => {
-        process.env.HAPI_HOME = cliHome
+        process.env.BERRY_HOME = cliHome
         let upstreamServer: ReturnType<typeof Bun.serve> | null = null
         let proxy: { claudeBaseUrl: string; token: string; close: () => Promise<void> } | null = null
         let runner: RunnerLike | null = null

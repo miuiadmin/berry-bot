@@ -99,14 +99,14 @@ describe('DiffView', () => {
             </I18nProvider>
         )
 
-        expect(container.querySelectorAll('[data-hapi-code-wrap-toggle="true"]')).toHaveLength(1)
+        expect(container.querySelectorAll('[data-berry-code-wrap-toggle="true"]')).toHaveLength(1)
         expect(container.querySelectorAll('button button')).toHaveLength(0)
         expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1)
         expect(screen.getByRole('button', { name: 'Open diff for example.ts' })).toContainElement(screen.getByText('View'))
-        const wrapToggle = container.querySelector('[data-hapi-code-wrap-toggle="true"]')!
-        expect(wrapToggle).toHaveAttribute('data-hapi-share-export-exclude', 'true')
-        expect(wrapToggle).toHaveAttribute('data-hapi-wrap-enable-label')
-        expect(wrapToggle).toHaveAttribute('data-hapi-wrap-disable-label')
+        const wrapToggle = container.querySelector('[data-berry-code-wrap-toggle="true"]')!
+        expect(wrapToggle).toHaveAttribute('data-berry-share-export-exclude', 'true')
+        expect(wrapToggle).toHaveAttribute('data-berry-wrap-enable-label')
+        expect(wrapToggle).toHaveAttribute('data-berry-wrap-disable-label')
     })
 
     it('renders the same toggle in the opened preview dialog and restores focus to its header trigger', async () => {

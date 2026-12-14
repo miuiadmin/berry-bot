@@ -21,7 +21,7 @@ describe('file RPC handlers', () => {
     let rpc: RpcHandlerManager
 
     beforeEach(async () => {
-        rootDir = await createTempDir('hapi-file-handler')
+        rootDir = await createTempDir('berry-bot-file-handler')
         rpc = new RpcHandlerManager({ scopePrefix: 'session-test' })
         registerFileHandlers(rpc, rootDir)
     })
@@ -116,7 +116,7 @@ describe('file RPC handlers', () => {
     })
 
     it('rejects bounded reads through a symlink to an outside regular file', async () => {
-        const outsideDir = await createTempDir('hapi-file-handler-outside')
+        const outsideDir = await createTempDir('berry-bot-file-handler-outside')
         const outsidePath = join(outsideDir, 'secret.png')
         const link = join(rootDir, 'linked-secret.png')
         await writeFile(outsidePath, Buffer.from('secret'))

@@ -1,3 +1,4 @@
+import { readHubEnv } from '../config/environment'
 import type { Database } from 'bun:sqlite'
 import { isLockError, lockCode } from './lockError'
 
@@ -18,7 +19,7 @@ import { isLockError, lockCode } from './lockError'
  *   · an event whose handling runs into a lock error anyway (the probe and the write are two moments) is put back at
  *     the head of the queue and done again once the database answers: written at least once, never dropped for that.
  *
- * `HAPI_DB_WRITE_GATE=off` turns all of it off: every event is handled as it comes, as before.
+ * `BERRY_DB_WRITE_GATE=off` turns all of it off: every event is handled as it comes, as before.
  */
 
 export type GateState = 'open' | 'hesitating' | 'paused'
@@ -88,7 +89,7 @@ export interface GatedWork {
 
 export interface WriteGateDeps {
     db: Database
-    /** Default: on, unless `HAPI_DB_WRITE_GATE` is `off`. */
+    /** Default: on, unless `BERRY_DB_WRITE_GATE` is `off`. */
     enabled?: boolean
     now?: () => number
     setTimer?: (fn: () => void, ms: number) => unknown
@@ -157,7 +158,7 @@ export class WriteGate {
 
     constructor(deps: WriteGateDeps) {
         this.db = deps.db
-        this.enabled = deps.enabled ?? process.env.HAPI_DB_WRITE_GATE !== 'off'
+        this.enabled = deps.enabled ?? readHubEnv('BERRY_DB_WRITE_GATE') !== 'off'
         this.now = deps.now ?? (() => Date.now())
         this.setTimer = deps.setTimer ?? ((fn, ms) => {
             const timer = setTimeout(fn, ms)

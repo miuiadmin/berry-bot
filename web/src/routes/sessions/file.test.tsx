@@ -97,7 +97,7 @@ describe('FilePage markdown preview', () => {
         expect(screen.getByText(formatFileMetadata(fileSize, fileModified, 'en')!)).toBeInTheDocument()
         expect(screen.getAllByText(filePath)).toHaveLength(1)
         const previewCopyButton = screen.getByRole('button', { name: 'Copy file content' })
-        expect(previewCopyButton.closest('[data-hapi-file-content-header="true"]')).not.toBeNull()
+        expect(previewCopyButton.closest('[data-berry-file-content-header="true"]')).not.toBeNull()
         expect(previewCopyButton).not.toHaveClass('absolute')
         fireEvent.click(previewCopyButton)
         expect(copyMock).toHaveBeenCalledWith(sampleMarkdown)
@@ -108,11 +108,11 @@ describe('FilePage markdown preview', () => {
         await waitFor(() => {
             expect(screen.getByRole('code')).toHaveTextContent('# Heading')
         })
-        const sourcePreview = screen.getByRole('code').closest('[data-hapi-file-source-preview="true"]')
+        const sourcePreview = screen.getByRole('code').closest('[data-berry-file-source-preview="true"]')
         const sourceCopyButton = screen.getByRole('button', { name: 'Copy file content' })
         expect(sourcePreview).not.toBeNull()
         expect(sourcePreview).toContainElement(sourceCopyButton)
-        expect(sourceCopyButton.closest('[data-hapi-file-content-header="true"]')).not.toBeNull()
+        expect(sourceCopyButton.closest('[data-berry-file-content-header="true"]')).not.toBeNull()
         expect(sourceCopyButton).not.toHaveClass('absolute')
         expect(screen.queryByTestId('markdown-preview')).not.toBeInTheDocument()
 
@@ -176,7 +176,7 @@ describe('FilePage markdown preview', () => {
         await waitFor(() => {
             expect(screen.getByTestId('markdown-preview')).toBeInTheDocument()
         })
-        const firstScrollRegion = document.querySelector('[data-hapi-file-scroll="true"]') as HTMLElement
+        const firstScrollRegion = document.querySelector('[data-berry-file-scroll="true"]') as HTMLElement
         expect(firstScrollRegion).not.toBeNull()
         firstScrollRegion.scrollTop = 123
         firstRender.unmount()
@@ -185,7 +185,7 @@ describe('FilePage markdown preview', () => {
         await waitFor(() => {
             expect(screen.getByTestId('markdown-preview')).toBeInTheDocument()
         })
-        const secondScrollRegion = document.querySelector('[data-hapi-file-scroll="true"]') as HTMLElement
+        const secondScrollRegion = document.querySelector('[data-berry-file-scroll="true"]') as HTMLElement
         expect(secondScrollRegion.scrollTop).toBe(123)
     })
 })

@@ -1,3 +1,4 @@
+import { readHubEnv } from '../config/environment'
 import { Server as Engine } from '@socket.io/bun-engine'
 import { Server, type DefaultEventsMap } from 'socket.io'
 import { jwtVerify } from 'jose'
@@ -12,7 +13,7 @@ import { registerTerminalHandlers } from './handlers/terminal'
 import { isHandledWhateverTheDatabase } from './handledNow'
 import { RpcRegistry } from './rpcRegistry'
 import { SOCKET_MAX_HTTP_BUFFER_SIZE } from './socketLimits'
-import type { BackgroundTask } from '@hapi/protocol/types'
+import type { BackgroundTask } from '@berry/protocol/types'
 import type { SyncEvent } from '../sync/syncEngine'
 import { TerminalRegistry } from './terminalRegistry'
 import { clearUserTerminalBuffer } from './userTerminalBuffer'
@@ -29,7 +30,7 @@ export const SOCKET_PING_INTERVAL_MS = 15_000
 export const SOCKET_PING_TIMEOUT_MS = 10_000
 
 function resolveEnvNumber(name: string, fallback: number): number {
-    const raw = process.env[name]
+    const raw = readHubEnv(name)
     if (!raw) {
         return fallback
     }
@@ -94,8 +95,8 @@ export function createSocketServer(deps: SocketServerDeps): {
     io.bind(engine)
 
     const rpcRegistry = new RpcRegistry()
-    const idleTimeoutMs = resolveEnvNumber('HAPI_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
-    const maxTerminals = resolveEnvNumber('HAPI_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
+    const idleTimeoutMs = resolveEnvNumber('BERRY_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
+    const maxTerminals = resolveEnvNumber('BERRY_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
     const maxTerminalsPerSocket = maxTerminals
     const maxTerminalsPerSession = maxTerminals
     const cliNs = io.of('/cli')

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import { Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'
 import { createUsageRoutes } from './usage'
@@ -125,7 +125,7 @@ describe('GET /api/usage/summary', () => {
 
     it('serves the last snapshot without probing when automatic refresh is off', async () => {
         const store = new Store(':memory:')
-        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-usage-auto-refresh-'))
+        const dataDir = await mkdtemp(join(tmpdir(), 'berry-usage-auto-refresh-'))
         try {
             await writeFile(join(dataDir, 'settings.json'), JSON.stringify({ agentQuotaAutoRefresh: false }))
             let probes = 0

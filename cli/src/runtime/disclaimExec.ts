@@ -1,5 +1,5 @@
 /**
- * macOS responsibility disclaim for detached HAPI processes.
+ * macOS responsibility disclaim for detached Berry Bot processes.
  *
  * macOS attributes a process's privacy decisions (Local Network, TCC) to its
  * "responsible process", inherited from the spawner. A session spawned by a
@@ -9,7 +9,7 @@
  * that connects to a LAN address fails with EHOSTUNREACH.
  *
  * When the spawner may hand its responsibility on (see responsibility.ts), a
- * detached child is started with `HAPI_DISCLAIM_RESPONSIBILITY=<spawner pid>`.
+ * detached child is started with `BERRY_DISCLAIM_RESPONSIBILITY=<spawner pid>`.
  * The entry hook below honours it only in a direct child of that pid, removes
  * the variable, and re-executes `process.execPath` in place (same pid, stdio,
  * cwd, and otherwise the same environment) with
@@ -19,9 +19,9 @@
  * leaks further down such a tree is ignored by later binaries because their
  * parent is not the spawner.
  */
-export const DISCLAIM_RESPONSIBILITY_ENV = 'HAPI_DISCLAIM_RESPONSIBILITY'
+export const DISCLAIM_RESPONSIBILITY_ENV = 'BERRY_DISCLAIM_RESPONSIBILITY'
 /** Set for the re-executed image when the disclaim degraded, so it can log why. */
-export const DISCLAIM_FALLBACK_ENV = 'HAPI_DISCLAIM_FALLBACK'
+export const DISCLAIM_FALLBACK_ENV = 'BERRY_DISCLAIM_FALLBACK'
 
 export interface SpawnExecNative {
     /** Whether the private disclaim symbol was found. */
@@ -128,7 +128,7 @@ export async function handleDisclaimExecEntry(options: DisclaimEntryOptions = {}
         return
     }
 
-    const writeStderr = options.writeStderr ?? ((line: string) => process.stderr.write(`[hapi] ${line}\n`))
+    const writeStderr = options.writeStderr ?? ((line: string) => process.stderr.write(`[berry-bot] ${line}\n`))
     const notes: string[] = []
     const log = (line: string) => {
         notes.push(line)

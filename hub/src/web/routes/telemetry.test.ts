@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { SignJWT } from 'jose'
-import type { TelemetryBatch, TelemetryEvent } from '@hapi/protocol/telemetry'
-import { TELEMETRY_BODY_LIMIT_BYTES } from '@hapi/protocol/telemetry'
+import type { TelemetryBatch, TelemetryEvent } from '@berry/protocol/telemetry'
+import { TELEMETRY_BODY_LIMIT_BYTES } from '@berry/protocol/telemetry'
 import type { WebAppEnv } from '../middleware/auth'
 import { createAuthMiddleware } from '../middleware/auth'
 import { Store } from '../../store'
@@ -31,7 +31,7 @@ async function authHeaders(namespace = 'default', userId = 1) {
 }
 
 async function createApp(store: Store) {
-    const dataDir = await mkdtemp(join(tmpdir(), 'hapi-telemetry-routes-'))
+    const dataDir = await mkdtemp(join(tmpdir(), 'berry-telemetry-routes-'))
     directories.push(dataDir)
     // Product default is now 0 (opt-in developer mode); pin L1 explicitly so
     // these ingest tests keep exercising the accepting path.
@@ -429,7 +429,7 @@ describe('telemetry level via hub-settings patch', () => {
         const store = new Store(':memory:')
         try {
             // Fresh dataDir, default level 0: the hub-plane gate is closed.
-            const dataDir = await mkdtemp(join(tmpdir(), 'hapi-telemetry-routes-'))
+            const dataDir = await mkdtemp(join(tmpdir(), 'berry-telemetry-routes-'))
             directories.push(dataDir)
             const settingsApp = new Hono<WebAppEnv>()
             settingsApp.use('*', async (c, next) => {

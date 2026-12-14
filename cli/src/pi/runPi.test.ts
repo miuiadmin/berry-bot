@@ -16,7 +16,7 @@ const harness = vi.hoisted(() => ({
     happyServerStopCount: 0,
     happyServerOptions: null as Record<string, unknown> | null,
     session: {
-        sessionId: 'hapi-session-test',
+        sessionId: 'berry-bot-session-test',
         keepAlive: vi.fn(),
         onUserMessage: vi.fn(),
         onCancelQueuedMessage: vi.fn(),
@@ -60,12 +60,12 @@ vi.mock('@/agent/runnerLifecycle', () => ({
 vi.mock('@/ui/logger', () => ({
     logger: {
         debug: vi.fn(),
-        getLogPath: vi.fn(() => '/tmp/hapi.log'),
+        getLogPath: vi.fn(() => '/tmp/berry-bot.log'),
     },
 }));
 
-vi.mock('./hapiExtension', () => ({
-    materializePiExtension: vi.fn(async () => '/materialized/hapi-extension.ts'),
+vi.mock('./berryExtension', () => ({
+    materializePiExtension: vi.fn(async () => '/materialized/berry-bot-extension.ts'),
 }));
 
 vi.mock('@/claude/utils/startHappyServer', () => ({
@@ -119,14 +119,14 @@ import { PiSession } from './session';
 import { PiHistoryRestoreError } from './conversationHistory';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 
-const originalDisablePeerTools = process.env.HAPI_DISABLE_PEER_TOOLS;
-const originalPiMcpUrl = process.env.HAPI_PI_MCP_URL;
+const originalDisablePeerTools = process.env.BERRY_DISABLE_PEER_TOOLS;
+const originalPiMcpUrl = process.env.BERRY_PI_MCP_URL;
 
 beforeEach(() => {
-    delete process.env.HAPI_DISABLE_PEER_TOOLS;
-    delete process.env.HAPI_PI_MCP_URL;
+    delete process.env.BERRY_DISABLE_PEER_TOOLS;
+    delete process.env.BERRY_PI_MCP_URL;
     harness.happyServerStartCount = 0;
     harness.happyServerStopCount = 0;
     harness.happyServerOptions = null;
@@ -135,14 +135,14 @@ beforeEach(() => {
 
 afterAll(() => {
     if (originalDisablePeerTools === undefined) {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS;
+        delete process.env.BERRY_DISABLE_PEER_TOOLS;
     } else {
-        process.env.HAPI_DISABLE_PEER_TOOLS = originalDisablePeerTools;
+        process.env.BERRY_DISABLE_PEER_TOOLS = originalDisablePeerTools;
     }
     if (originalPiMcpUrl === undefined) {
-        delete process.env.HAPI_PI_MCP_URL;
+        delete process.env.BERRY_PI_MCP_URL;
     } else {
-        process.env.HAPI_PI_MCP_URL = originalPiMcpUrl;
+        process.env.BERRY_PI_MCP_URL = originalPiMcpUrl;
     }
 });
 
@@ -190,7 +190,7 @@ describe('Pi command namespaces', () => {
         });
     });
 
-    it('rewrites HAPI $ skills to Pi native skill commands', () => {
+    it('rewrites Berry Bot $ skills to Pi native skill commands', () => {
         expect(rewritePiSkillPrompt('$brave-search latest news', commands))
             .toBe('/skill:brave-search latest news');
         expect(rewritePiSkillPrompt('$new-skill now', [])).toBe('/skill:new-skill now');
@@ -239,7 +239,7 @@ describe('runPi startup', () => {
 
         expect(harness.transportOptions).toMatchObject({
             command: 'pi',
-            args: ['--mode', 'rpc', '--extension', '/materialized/hapi-extension.ts'],
+            args: ['--mode', 'rpc', '--extension', '/materialized/berry-bot-extension.ts'],
             cwd: '/work',
         });
         expect(harness.sent).toEqual([
@@ -250,31 +250,31 @@ describe('runPi startup', () => {
     });
 
     it('pins the session peer-tools preference into the Pi transport env (#2056)', async () => {
-        const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+        const original = process.env.BERRY_DISABLE_PEER_TOOLS;
         try {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS;
+            delete process.env.BERRY_DISABLE_PEER_TOOLS;
 
             await runPi({ workingDirectory: '/work' });
-            expect(harness.transportOptions?.env?.HAPI_DISABLE_PEER_TOOLS).toBe('0');
+            expect(harness.transportOptions?.env?.BERRY_DISABLE_PEER_TOOLS).toBe('0');
 
             const session = harness.session as { peerToolsDisabled?: boolean };
             session.peerToolsDisabled = true;
             try {
                 await runPi({ workingDirectory: '/work' });
-                expect(harness.transportOptions?.env?.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+                expect(harness.transportOptions?.env?.BERRY_DISABLE_PEER_TOOLS).toBe('1');
             } finally {
                 delete session.peerToolsDisabled;
             }
         } finally {
             if (original === undefined) {
-                delete process.env.HAPI_DISABLE_PEER_TOOLS;
+                delete process.env.BERRY_DISABLE_PEER_TOOLS;
             } else {
-                process.env.HAPI_DISABLE_PEER_TOOLS = original;
+                process.env.BERRY_DISABLE_PEER_TOOLS = original;
             }
         }
     });
 
-    it('starts a peer-only HAPI MCP server and passes its URL to Pi', async () => {
+    it('starts a peer-only Berry Bot MCP server and passes its URL to Pi', async () => {
         await runPi({ workingDirectory: '/work' });
 
         expect(startHappyServer).toHaveBeenCalledWith(harness.session, {
@@ -282,18 +282,18 @@ describe('runPi startup', () => {
             enabledTools: ['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer'],
         });
         expect(harness.transportOptions?.env).toMatchObject({
-            HAPI_PI_MCP_URL: 'http://127.0.0.1:45678/',
+            BERRY_PI_MCP_URL: 'http://127.0.0.1:45678/',
         });
         expect(harness.happyServerStopCount).toBe(1);
     });
 
-    it('does not start the peer MCP server when HAPI_DISABLE_PEER_TOOLS is set', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1';
-        process.env.HAPI_PI_MCP_URL = 'http://127.0.0.1:1/stale';
+    it('does not start the peer MCP server when BERRY_DISABLE_PEER_TOOLS is set', async () => {
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1';
+        process.env.BERRY_PI_MCP_URL = 'http://127.0.0.1:1/stale';
         await runPi({ workingDirectory: '/work' });
 
         expect(startHappyServer).not.toHaveBeenCalled();
-        expect(harness.transportOptions?.env?.HAPI_PI_MCP_URL).toBeUndefined();
+        expect(harness.transportOptions?.env?.BERRY_PI_MCP_URL).toBeUndefined();
         expect(harness.happyServerStopCount).toBe(0);
     });
 
@@ -305,7 +305,7 @@ describe('runPi startup', () => {
 
         expect(harness.transportOptions).toMatchObject({
             command: 'pi',
-            args: ['--mode', 'rpc', '--extension', '/materialized/hapi-extension.ts', '--session', 'pi-session-123'],
+            args: ['--mode', 'rpc', '--extension', '/materialized/berry-bot-extension.ts', '--session', 'pi-session-123'],
             cwd: '/work',
         });
         expect(harness.sent).toEqual([
@@ -315,16 +315,16 @@ describe('runPi startup', () => {
         ]);
     });
 
-    it('bootstraps the existing HAPI row for runner native resume', async () => {
+    it('bootstraps the existing Berry Bot row for runner native resume', async () => {
         await runPi({
             workingDirectory: '/work',
-            existingSessionId: 'hapi-session-pi-1',
+            existingSessionId: 'berry-bot-session-pi-1',
             resumeSessionId: 'pi-session-1',
             startedBy: 'runner',
         });
 
         expect(bootstrapExistingSession).toHaveBeenCalledWith({
-            sessionId: 'hapi-session-pi-1',
+            sessionId: 'berry-bot-session-pi-1',
             flavor: 'pi',
             startedBy: 'runner',
             workingDirectory: '/work',
@@ -1425,7 +1425,7 @@ describe('Pi built-in slash commands', () => {
             type: 'compact', customInstructions: 'focus on the API design',
         })));
         // The /compact row is consumed at dispatch: slash commands are
-        // executed by HAPI and never delivered to Pi as prompts, so they must
+        // executed by Berry Bot and never delivered to Pi as prompts, so they must
         // not linger in the web queued bar for the duration of the command.
         await vi.waitFor(() => expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['compact-id'], undefined));
         // Compaction keeps working for minutes without a Pi streaming event,
@@ -1964,7 +1964,7 @@ describe('Pi built-in slash commands', () => {
         await running;
     });
 
-    it('merges HAPI builtins with Pi extension commands in the slash-command list', async () => {
+    it('merges Berry Bot builtins with Pi extension commands in the slash-command list', async () => {
         const { running } = await startReadySession();
         const slashHandler = harness.rpcHandlers.get(RPC_METHODS.ListSlashCommands)!;
 
@@ -1985,7 +1985,7 @@ describe('Pi built-in slash commands', () => {
         onUserMessage({ role: 'user', content: { type: 'text', text: '/compact' } }, 'ext-compact-id');
 
         // The menu lists the extension over the builtin, so the message must
-        // reach Pi as an ordinary prompt instead of the HAPI compact RPC.
+        // reach Pi as an ordinary prompt instead of the Berry Bot compact RPC.
         await vi.waitFor(() => expect(harness.sent).toContainEqual(expect.objectContaining({
             type: 'prompt', message: '/compact',
         })));

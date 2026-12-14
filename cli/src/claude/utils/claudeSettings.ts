@@ -44,7 +44,7 @@ function readArg(args: string[], name: string): string | undefined {
  * The model Claude Code starts with, with any "[1m]" suffix intact, using its
  * launch precedence: --model, ANTHROPIC_MODEL, project local settings, project
  * settings, user settings (limited by --setting-sources). `env` is the extra
- * env HAPI passes to the process; `args` are the user's extra Claude args.
+ * env Berry Bot passes to the process; `args` are the user's extra Claude args.
  */
 export function resolveClaudeLaunchModel(opts: { model?: string | null; cwd: string; env?: Record<string, string>; args?: string[] }): string | null {
   const env = { ...process.env, ...opts.env };

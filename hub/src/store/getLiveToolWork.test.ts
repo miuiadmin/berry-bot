@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import { getToolCallId } from '@hapi/protocol/messages'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import { getToolCallId } from '@berry/protocol/messages'
 import { Store } from './index'
 
 function makeStore(): Store {

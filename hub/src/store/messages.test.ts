@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { Database } from 'bun:sqlite'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import { getReasoningStreamId, getToolCallId } from '@hapi/protocol/messages'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import { getReasoningStreamId, getToolCallId } from '@berry/protocol/messages'
 import { MessageService } from '../sync/messageService'
 import type { EventPublisher } from '../sync/eventPublisher'
 import type { Server } from 'socket.io'
@@ -671,7 +671,7 @@ describe('content codec integration', () => {
 
         const readContent = read[0]!.content as typeof content
         expect(readContent.content.data.output.stdout.length).toBeLessThan(stdout.length)
-        expect(readContent.content.data.output.stdout).toContain('[hapi: truncated')
+        expect(readContent.content.data.output.stdout).toContain('[berry: truncated')
         expect(readContent.content.data.callId).toBe('c1')
         // addMessage's return value matches what a later read sees (SSE broadcast uses it)
         expect(added.content).toEqual(read[0]!.content)

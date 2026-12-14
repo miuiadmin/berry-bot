@@ -18,7 +18,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 import { useSessionListView } from '@/hooks/useSessionListView'
 import { SessionPrChip } from '@/components/SessionPrChip'
-import type { PrChipDisplayProfile } from '@hapi/protocol'
+import type { PrChipDisplayProfile } from '@berry/protocol'
 import { getPrimaryGithubPrRef } from '@/lib/protocolLite'
 import {
     attachedJobFraction,

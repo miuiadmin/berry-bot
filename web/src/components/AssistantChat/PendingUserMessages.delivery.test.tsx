@@ -52,7 +52,7 @@ function setup() {
     // The first message the agent has not taken yet is in the thread, as a bubble; the one behind it
     // is in the pending panel. They share one set of actions.
     render(<QueryClientProvider client={client}><QueuedMessageActionsProvider api={api} sessionId={sid} canSteer deliveryActive pendingSchedule={null} pendingScheduleRevision={0}><div className="happy-thread-messages flex flex-col gap-3"><PendingUserMessages sessionId={sid} agentBusy={false} /></div><PendingPanelHost api={null} sessionId={sid} agentBusy={false} open onOpenChange={() => {}} /></QueuedMessageActionsProvider></QueryClientProvider>)
-    const first = () => within(screen.getByText('Correction one').closest('[data-hapi-pending-row]')!)
+    const first = () => within(screen.getByText('Correction one').closest('[data-berry-pending-row]')!)
     const second = within(screen.getByText('Correction two').closest('[data-testid="pending-panel-row"]')!)
     // The thread's row keeps its actions behind its menu; the panel's row shows them inline.
     const openThreadMenu = () => {

@@ -24,18 +24,18 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { logger } from '@/ui/logger';
 
-/** Historical fixed id — prefer {@link cursorHapiMcpServerId} so concurrent sessions do not share one key. */
-export const CURSOR_HAPI_MCP_SERVER_ID = 'hapi';
+/** Historical fixed id — prefer {@link cursorBerryMcpServerId} so concurrent sessions do not share one key. */
+export const CURSOR_BERRY_MCP_SERVER_ID = 'hapi';
 
 /**
  * Per-session MCP server id for user-level `~/.cursor/mcp.json`.
  * Concurrent sessions must not share a single `hapi` key — cleanup of an
  * older session would otherwise restore a dead loopback URL over a newer live bridge.
  */
-export function cursorHapiMcpServerId(sessionId: string): string {
+export function cursorBerryMcpServerId(sessionId: string): string {
     const trimmed = sessionId.trim();
     if (!trimmed) {
-        throw new Error('sessionId is required for Cursor HAPI MCP overlay');
+        throw new Error('sessionId is required for Cursor Berry Bot MCP overlay');
     }
     return `hapi-${trimmed}`;
 }
@@ -52,8 +52,8 @@ type McpServerEntry = {
     env?: Record<string, string>;
 };
 
-/** Marks HAPI-owned overlay entries so a later launch can prune dead PIDs. */
-export const HAPI_MCP_OVERLAY_PID_ENV = 'HAPI_MCP_OVERLAY_PID';
+/** Marks Berry Bot-owned overlay entries so a later launch can prune dead PIDs. */
+export const BERRY_MCP_OVERLAY_PID_ENV = 'BERRY_MCP_OVERLAY_PID';
 
 type CursorMcpJson = {
     mcpServers?: Record<string, McpServerEntry>;
@@ -241,11 +241,11 @@ export function withMcpJsonLock(lockPath: string, fn: () => void): void {
 }
 
 function comparableMcpEnv(env?: Record<string, string>): string {
-    // Ignore the HAPI PID stamp (rewritten on install / crash-recovery), but
+    // Ignore the Berry Bot PID stamp (rewritten on install / crash-recovery), but
     // treat any other env edit as a concurrent user change that must survive cleanup.
     return JSON.stringify(
         Object.entries(env ?? {})
-            .filter(([key]) => key !== HAPI_MCP_OVERLAY_PID_ENV)
+            .filter(([key]) => key !== BERRY_MCP_OVERLAY_PID_ENV)
             .sort(([left], [right]) => left.localeCompare(right)),
     );
 }
@@ -260,7 +260,7 @@ function sameMcpEntry(a: McpServerEntry | undefined, b: McpServerEntry | undefin
 }
 
 /**
- * Merge the per-session HAPI stdio bridge into `~/.cursor/mcp.json` (or
+ * Merge the per-session Berry Bot stdio bridge into `~/.cursor/mcp.json` (or
  * `options.mcpConfigDir`) and approve it for Cursor's native MCP loader.
  *
  * Cleanup undoes only the exact entry this session installed under `serverId` (or restores a
@@ -282,7 +282,7 @@ export function installCursorMcpOverlay(
 ): CursorMcpOverlayHandle {
     const serverId = options.serverId.trim();
     if (!serverId) {
-        throw new Error('serverId is required for Cursor HAPI MCP overlay');
+        throw new Error('serverId is required for Cursor Berry Bot MCP overlay');
     }
 
     const cursorDir = resolveCursorMcpConfigDir(options.mcpConfigDir);
@@ -294,10 +294,10 @@ export function installCursorMcpOverlay(
     }
     mkdirSync(cursorDir, { recursive: true });
 
-    const installedHapi: McpServerEntry = {
+    const installedBerry: McpServerEntry = {
         command: bridge.command,
         args: [...bridge.args],
-        env: { [HAPI_MCP_OVERLAY_PID_ENV]: String(process.pid) },
+        env: { [BERRY_MCP_OVERLAY_PID_ENV]: String(process.pid) },
     };
 
     let hadFile = false;
@@ -310,12 +310,12 @@ export function installCursorMcpOverlay(
         previous.mcpServers ??= {};
 
         // Crash recovery: drop prior hapi-* overlays whose owner PID is gone.
-        // Only prune entries we stamped with HAPI_MCP_OVERLAY_PID — never user-owned keys.
+        // Only prune entries we stamped with BERRY_MCP_OVERLAY_PID — never user-owned keys.
         for (const [id, entry] of Object.entries(previous.mcpServers)) {
             if (!id.startsWith('hapi-')) {
                 continue;
             }
-            const pidRaw = entry.env?.[HAPI_MCP_OVERLAY_PID_ENV];
+            const pidRaw = entry.env?.[BERRY_MCP_OVERLAY_PID_ENV] ?? entry.env?.HAPI_MCP_OVERLAY_PID;
             if (typeof pidRaw !== 'string' || pidRaw.trim() === '') {
                 continue;
             }
@@ -335,7 +335,7 @@ export function installCursorMcpOverlay(
             ...previous,
             mcpServers: {
                 ...previous.mcpServers,
-                [serverId]: installedHapi,
+                [serverId]: installedBerry,
             },
         };
         writeMcpJsonAtomic(mcpJsonPath, config);
@@ -352,7 +352,7 @@ export function installCursorMcpOverlay(
                 current.mcpServers ??= {};
 
                 const currentServer = current.mcpServers[serverId];
-                if (!sameMcpEntry(currentServer, installedHapi)) {
+                if (!sameMcpEntry(currentServer, installedBerry)) {
                     // User/Cursor replaced or removed our overlay entry — leave alone.
                     return;
                 }

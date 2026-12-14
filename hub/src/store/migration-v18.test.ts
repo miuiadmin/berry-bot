@@ -7,7 +7,7 @@ import { SCHEMA_VERSION, Store } from './index'
 
 describe('Store V18->V19 migration: usage scan state', () => {
     it('adds the usage_scan_state table to a V18 database', () => {
-        const directory = mkdtempSync(join(tmpdir(), 'hapi-migration-v18-to-v19-'))
+        const directory = mkdtempSync(join(tmpdir(), 'berry-migration-v18-to-v19-'))
         const dbPath = join(directory, 'test.db')
         let store: Store | undefined
         try {

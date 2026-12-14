@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
-import { MESSAGES_PAGE_MAX, type MessageContextResponse, type MessagesResponse } from '@hapi/protocol/apiTypes'
+import { MESSAGES_PAGE_MAX, type MessageContextResponse, type MessagesResponse } from '@berry/protocol/apiTypes'
 import { Store } from '../../store'
 import { EventPublisher } from '../../sync/eventPublisher'
 import { countConversationRows, isConversationRow } from '../../sync/conversationRows'

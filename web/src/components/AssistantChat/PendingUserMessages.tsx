@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { isObject, isSessionTaskMessageLocalId } from '@hapi/protocol'
+import { isObject, isSessionTaskMessageLocalId } from '@berry/protocol'
 import type { AttachmentMetadata, DecryptedMessage } from '@/types/api'
 import type { QueuedRowActions } from '@/components/AssistantChat/queuedMessageActions'
 import { useWaitingPlacement } from '@/hooks/useQueuedMessages'
@@ -79,10 +79,10 @@ function PendingUserMessage(props: {
         <div
             ref={rowRef}
             className="happy-message flex flex-col items-end scroll-mt-4"
-            data-hapi-message-role="user"
-            data-hapi-pending-row="true"
-            data-hapi-local-send={arrived ? 'true' : undefined}
-            data-hapi-send-phase={getUserSendPhase(row, props.agentBusy)}
+            data-berry-message-role="user"
+            data-berry-pending-row="true"
+            data-berry-local-send={arrived ? 'true' : undefined}
+            data-berry-send-phase={getUserSendPhase(row, props.agentBusy)}
         >
             <div className={getUserBubbleClassName(row.status)}>
                 {fromTask ? (
@@ -104,7 +104,7 @@ function PendingUserMessage(props: {
             {/* The settled message's own footprint: one right-aligned actions row (`h-5`) under the
                 bubble (`mt-1`), where the time and actions sit once the agent has it. While it is on
                 its way the row says so quietly, with the actions behind the menu (PendingRowMenu). */}
-            <div className="mt-1 flex h-5 items-center gap-1 justify-end" data-hapi-pending-footer="true">
+            <div className="mt-1 flex h-5 items-center gap-1 justify-end" data-berry-pending-footer="true">
                 <UserSendStatus {...sendState} />
                 <PendingRowMenu actions={actions} />
             </div>

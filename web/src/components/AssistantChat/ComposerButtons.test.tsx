@@ -622,7 +622,7 @@ describe('ComposerButtons attachment entrypoint', () => {
         expect(screen.queryByTestId('composer-attachment-picker')).not.toBeInTheDocument()
     })
 
-    it('uses the HAPI source panel on narrow viewports', () => {
+    it('uses the Berry Bot source panel on narrow viewports', () => {
         stubViewport(true)
         render(composerToolbar())
 

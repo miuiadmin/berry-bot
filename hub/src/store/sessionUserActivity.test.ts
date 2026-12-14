@@ -38,7 +38,7 @@ describe('persisted last user-message time', () => {
     })
 
     it('preserves original time through import, copy, merge and restart', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-user-activity-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-user-activity-'))
         dirs.push(dir)
         const path = join(dir, 'db')
         const store = open(path)
@@ -59,7 +59,7 @@ describe('persisted last user-message time', () => {
     })
 
     it('migrates plaintext/compressed history once, ignoring tool results and prompt echoes', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-user-activity-migration-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-user-activity-migration-'))
         dirs.push(dir)
         const path = join(dir, 'db')
         const store = open(path)

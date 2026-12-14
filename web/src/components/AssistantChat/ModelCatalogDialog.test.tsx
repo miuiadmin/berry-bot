@@ -6,7 +6,7 @@ import type {
     ModelCatalogModel,
     ModelCatalogSourceView,
     ModelCatalogStatusResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { ApiError, type ApiClient } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { queryKeys } from '@/lib/query-keys'

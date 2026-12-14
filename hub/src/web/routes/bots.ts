@@ -8,7 +8,7 @@ import {
     RegisterSessionReceiptRequestSchema,
     UpdateBotItemRequestSchema,
     UpdateBotRequestSchema
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { BotError } from '../../bots/botService'
 import { SessionReceiptLimitError } from '../../sync/sessionReceiptService'
 import type { SyncEngine } from '../../sync/syncEngine'

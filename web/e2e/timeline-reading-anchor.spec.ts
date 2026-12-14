@@ -17,7 +17,7 @@ async function waitForRows(page: import('@playwright/test').Page): Promise<void>
 
 async function scrollViewportTo(page: import('@playwright/test').Page, target: number | 'bottom'): Promise<void> {
     await page.evaluate((position) => {
-        const viewport = document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+        const viewport = document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
         if (!viewport) throw new Error('viewport missing')
         if (position === 'bottom') {
             viewport.scrollTop = viewport.scrollHeight
@@ -174,11 +174,11 @@ test.describe('bounded automatic fill of a short window', () => {
         const browserName = await page.context().browser()?.browserType().name()
         if (browserName === 'webkit') {
             await page.evaluate(() => {
-                const viewport = document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+                const viewport = document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
                 viewport?.dispatchEvent(new WheelEvent('wheel', { deltaY: -1_000, bubbles: true, cancelable: true }))
             })
         } else {
-            const viewport = page.locator('[data-hapi-thread-viewport="true"]')
+            const viewport = page.locator('[data-berry-thread-viewport="true"]')
             await viewport.hover()
             await page.mouse.wheel(0, -1_000)
         }

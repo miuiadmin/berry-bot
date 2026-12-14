@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ProbeModelSourcesResponseSchema } from '@hapi/protocol/modelCatalog'
+import { ProbeModelSourcesResponseSchema } from '@berry/protocol/modelCatalog'
 import { DSH_BASE_DUMP, fakeDsh } from '@/test/fakeDsh'
 import { MachineKeyStore, type HeldKey } from '@/modelRelay/machineKeys'
 import { probeModelSources } from './probe'
@@ -442,7 +442,7 @@ describe('probeModelSources', () => {
             sources: [{ id: 'src_aaaaaaaa', baseUrl: `${url}/anthropic` }],
         }, { keys: holding(dshKey(`${url}/anthropic`, 'sk-deepseek-key')) })
 
-        expect(seenUserAgent).toBe('hapi-model-probe')
+        expect(seenUserAgent).toBe('berry-bot-model-probe')
         expect(seenPaths).toEqual(['/anthropic/v1/models', '/anthropic/models', '/v1/models'])
         expect(response.results[0].dsh).toMatchObject({
             state: 'reachable',
@@ -452,7 +452,7 @@ describe('probeModelSources', () => {
     })
 
     it('takes the keys from this machine\'s key store: what Claude Code and dsh read here is what the gateways are asked with', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-probe-keys-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-probe-keys-'))
         dirs.push(dir)
         const claudeSettingsPath = join(dir, 'settings.json')
         writeFileSync(claudeSettingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw-claude.example.com', ANTHROPIC_AUTH_TOKEN: 'sk-read-from-claude-settings' } }), { mode: 0o600 })

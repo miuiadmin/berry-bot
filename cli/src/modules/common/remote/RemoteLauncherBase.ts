@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import { restoreTerminalState } from '@/ui/terminalState';
 import { ensureLiveStdin } from '@/utils/stdinLifecycle';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 
 export type RemoteLauncherExitReason = 'switch' | 'exit';
 

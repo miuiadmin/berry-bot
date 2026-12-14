@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configuration } from '@/configuration'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { DshMode } from './types'
 
 const FLASH = '["deepseek-official","deepseek-flash"]'
@@ -249,8 +249,8 @@ vi.mock('./utils/dshPromptContent', async (importOriginal) => {
     }
 })
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
         mcpServers: {}
     }))
@@ -292,22 +292,22 @@ import { delayUnlessAborted, dshTurnFailureHint } from './utils/dshTurnFailure'
 // `~/.dsh/profiles/acp` (and the real `~/.dsh/cordis.patch.yml`); point both
 // at an empty directory so a change on the machine running the tests cannot
 // reload a session in an unrelated test.
-const EMPTY_PROFILE_DIR = mkdtempSync(join(tmpdir(), 'hapi-dsh-profile-'))
-const OUTER_DSH_PROFILE_DIR = process.env.HAPI_DSH_PROFILE_DIR
+const EMPTY_PROFILE_DIR = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-'))
+const OUTER_DSH_PROFILE_DIR = process.env.BERRY_DSH_PROFILE_DIR
 const OUTER_DSH_HOME = process.env.DSH_HOME
-process.env.HAPI_DSH_PROFILE_DIR = EMPTY_PROFILE_DIR
+process.env.BERRY_DSH_PROFILE_DIR = EMPTY_PROFILE_DIR
 process.env.DSH_HOME = EMPTY_PROFILE_DIR
 afterEach(() => {
-    process.env.HAPI_DSH_PROFILE_DIR = EMPTY_PROFILE_DIR
+    process.env.BERRY_DSH_PROFILE_DIR = EMPTY_PROFILE_DIR
     process.env.DSH_HOME = EMPTY_PROFILE_DIR
 })
 afterAll(() => {
-    restoreEnv('HAPI_DSH_PROFILE_DIR', OUTER_DSH_PROFILE_DIR)
+    restoreEnv('BERRY_DSH_PROFILE_DIR', OUTER_DSH_PROFILE_DIR)
     restoreEnv('DSH_HOME', OUTER_DSH_HOME)
     rmSync(EMPTY_PROFILE_DIR, { recursive: true, force: true })
 })
 
-function restoreEnv(name: 'HAPI_DSH_PROFILE_DIR' | 'DSH_HOME', value: string | undefined): void {
+function restoreEnv(name: 'BERRY_DSH_PROFILE_DIR' | 'DSH_HOME', value: string | undefined): void {
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
 }
@@ -340,7 +340,7 @@ function createQueue() {
 function createSession(queue = createQueue(), sessionId: string | null = null) {
     const session = {
         path: '/tmp/dsh-test',
-        logPath: '/tmp/dsh-test/hapi.log',
+        logPath: '/tmp/dsh-test/berry-bot.log',
         client: {
             rpcHandlerManager: { registerHandler: vi.fn() },
             updateMetadata: vi.fn((fn: (metadata: unknown) => unknown) => fn({})),
@@ -504,8 +504,8 @@ describe('DshRemoteLauncher', () => {
         expect(session.client.flushMetadata).toHaveBeenCalled()
     })
 
-    it('persists the native id when an explicit resume opens a fresh HAPI row', async () => {
-        // `hapi dsh --resume <id>` without --existing-session-id starts from a
+    it('persists the native id when an explicit resume opens a fresh Berry Bot row', async () => {
+        // `berry-bot dsh --resume <id>` without --existing-session-id starts from a
         // new row whose metadata has no dshSessionId; the launcher must pin
         // the id even though the resume returns exactly the requested one.
         harness.supportsResume = true
@@ -572,7 +572,7 @@ describe('DshRemoteLauncher', () => {
         // session/close, which ends the ACP session but leaves the process
         // alive. A session that cannot be restored is a continuity failure —
         // surface it, keep the id, and never silently start a blank
-        // conversation for this HAPI row.
+        // conversation for this Berry Bot row.
         harness.supportsCancel = false
         let releaseFirstPrompt!: () => void
         harness.promptBlocker = new Promise((resolve) => { releaseFirstPrompt = resolve })
@@ -647,7 +647,7 @@ describe('DshRemoteLauncher', () => {
 
     it('keeps the id and reports failure when the post-abort resume fails', async () => {
         // The closed session may no longer be restorable (cleaned ~/.dsh,
-        // version migration): that is a continuity failure of this HAPI row.
+        // version migration): that is a continuity failure of this Berry Bot row.
         // Keep the pinned id and say so; a hidden session/new would silently
         // forget the whole conversation.
         harness.supportsCancel = false
@@ -837,7 +837,7 @@ describe('DshRemoteLauncher', () => {
             type: 'message',
             message: 'DSH prompt failed (session closed by the earlier cancel; restarting it for the next message): Session not found: dsh-session-1'
         })
-        // hapi restarts the session by itself here, so no "open a new session" advice follows that line
+        // berry-bot restarts the session by itself here, so no "open a new session" advice follows that line
         expect(session.sendSessionEvent.mock.calls.map((call) => (call[0] as { message?: string }).message ?? ''))
             .not.toContain(dshTurnFailureHint('Session not found: dsh-session-1'))
         // ...and 'third' re-entered the resume branch: the stored id is
@@ -1562,10 +1562,10 @@ describe('DshRemoteLauncher', () => {
         // Park the bridge build: the picker's catalog query arrives while the
         // bridge HTTP server is still being created — before the first
         // establishment has run at all.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let releaseBridge!: () => void
         const bridgeBlocker = new Promise<void>((resolve) => { releaseBridge = resolve })
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(async () => {
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(async () => {
             await bridgeBlocker
             return {
                 server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
@@ -2049,9 +2049,9 @@ describe('DshRemoteLauncher', () => {
      * profile directory; waits until the main loop is parked waiting. */
     async function launchWithProfile() {
         harness.supportsResume = true
-        const profileDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-profile-change-'))
+        const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-change-'))
         profileDirs.push(profileDir)
-        process.env.HAPI_DSH_PROFILE_DIR = profileDir
+        process.env.BERRY_DSH_PROFILE_DIR = profileDir
         const queue = createQueue()
         const session = createSession(queue, 'dsh-stored-1')
         const launcher = new DshRemoteLauncher(session as never)
@@ -2474,15 +2474,15 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('mounts the other MCP tools without a second ask tool on official DSH', async () => {
-        vi.stubEnv('HAPI_DSH_NATIVE_QUESTIONS', undefined)
-        vi.stubEnv('HAPI_DSH_ACP_COMMAND', undefined)
-        vi.stubEnv('HAPI_DSH_ACP_ARGS_JSON', undefined)
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        vi.stubEnv('BERRY_DSH_NATIVE_QUESTIONS', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_COMMAND', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_ARGS_JSON', undefined)
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         const stop = vi.fn()
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce({
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/hapi', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         const session = createSessionWithMode()
@@ -2490,12 +2490,12 @@ describe('DshRemoteLauncher', () => {
 
         await launcher.launch()
 
-        expect(buildHapiMcpBridge).toHaveBeenCalledWith(session.client, {
+        expect(buildBerryMcpBridge).toHaveBeenCalledWith(session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: '/tmp/dsh-test', flavor: 'dsh' },
         })
         expect(harness.createCalls[0].opts?.questionBridge).toEqual({
-            patchPath: expect.stringMatching(/hapi-dsh-questions-.*[\\/]patch\.yml$/),
+            patchPath: expect.stringMatching(/berry-bot-dsh-questions-.*[\\/]patch\.yml$/),
             url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/question$/),
             token: expect.any(String),
         })
@@ -2503,7 +2503,7 @@ describe('DshRemoteLauncher', () => {
             cwd: '/tmp/dsh-test',
             mcpServers: [{
                 name: 'hapi',
-                command: '/usr/local/bin/hapi',
+                command: '/usr/local/bin/berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
                 env: []
             }]
@@ -2513,11 +2513,11 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('retains MCP ask fallback for explicitly configured ACP adapters', async () => {
-        vi.stubEnv('HAPI_DSH_NATIVE_QUESTIONS', undefined)
-        vi.stubEnv('HAPI_DSH_ACP_COMMAND', '/custom/dsh-adapter')
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        vi.stubEnv('BERRY_DSH_NATIVE_QUESTIONS', undefined)
+        vi.stubEnv('BERRY_DSH_ACP_COMMAND', '/custom/dsh-adapter')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let escalate: ((input: unknown) => Promise<unknown>) | undefined
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(
             async (_client: unknown, options?: { askUserTool?: { escalate: (input: unknown) => Promise<unknown> } }) => {
                 escalate = options?.askUserTool?.escalate
                 return {
@@ -2598,7 +2598,7 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('appends the machine-wide overlay first and the catalog overlay after it when catalogOverlayPath is set', async () => {
-        const tempDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-catalog-overlay-'))
+        const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-catalog-overlay-'))
         const v3Dir = join(configuration.happyHomeDir, 'agent-model-config')
         const v3Overlay = join(v3Dir, 'dsh-overlay.yml')
         const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
@@ -2611,7 +2611,7 @@ describe('DshRemoteLauncher', () => {
             await new DshRemoteLauncher(session as never, { catalogOverlayPath: catalogOverlay }).launch()
 
             expect(harness.createCalls).toHaveLength(1)
-            const argsJson = harness.createCalls[0].env?.HAPI_DSH_ACP_ARGS_JSON
+            const argsJson = harness.createCalls[0].env?.BERRY_DSH_ACP_ARGS_JSON
             expect(argsJson).toBeDefined()
             expect(JSON.parse(argsJson!)).toEqual([
                 '--profile', 'acp',
@@ -2652,7 +2652,7 @@ describe('DshRemoteLauncher', () => {
 
     it('respawns and resumes before switching when the requested model is unknown to the live backend and a new launch arrived', async () => {
         const ROUTE_C_M2 = '["hapi-cccccccc","m2"]'
-        const tempDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-catalog-respawn-'))
+        const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-catalog-respawn-'))
         const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
         writeFileSync(catalogOverlay, '- id: llm-pi-ai\n  config:\n    providers: {}\n', { mode: 0o600 })
 
@@ -2689,7 +2689,7 @@ describe('DshRemoteLauncher', () => {
 
             // Respawned into a second backend using the new catalog overlay, resumed the session, then switched model.
             expect(harness.backends).toHaveLength(2)
-            expect(JSON.parse(harness.createCalls[1].env!.HAPI_DSH_ACP_ARGS_JSON!)).toEqual([
+            expect(JSON.parse(harness.createCalls[1].env!.BERRY_DSH_ACP_ARGS_JSON!)).toEqual([
                 '--profile', 'acp', '--patch', catalogOverlay,
             ])
             expect(harness.resumeCalls).toHaveLength(1)
@@ -2860,9 +2860,9 @@ describe('DshRemoteLauncher', () => {
             expect(waits).toEqual([])
         })
 
-        it('reads the budget from HAPI_DSH_TURN_RETRIES when no option is given', async () => {
-            const previous = process.env.HAPI_DSH_TURN_RETRIES
-            process.env.HAPI_DSH_TURN_RETRIES = '0'
+        it('reads the budget from BERRY_DSH_TURN_RETRIES when no option is given', async () => {
+            const previous = process.env.BERRY_DSH_TURN_RETRIES
+            process.env.BERRY_DSH_TURN_RETRIES = '0'
             try {
                 harness.promptErrorQueue = [new Error(TRANSIENT), null]
                 const queue = createQueue()
@@ -2876,8 +2876,8 @@ describe('DshRemoteLauncher', () => {
 
                 expect(eventsOf(session)).toContain(FAILED)
             } finally {
-                if (previous === undefined) delete process.env.HAPI_DSH_TURN_RETRIES
-                else process.env.HAPI_DSH_TURN_RETRIES = previous
+                if (previous === undefined) delete process.env.BERRY_DSH_TURN_RETRIES
+                else process.env.BERRY_DSH_TURN_RETRIES = previous
             }
         })
 
@@ -3136,10 +3136,10 @@ describe('DshRemoteLauncher', () => {
 
     describe('catalog overlay preflight before handoff', () => {
         it('keeps the live child alive when the pending overlay omits the active llm-pi-ai catalog provider, then recovers once repaired', async () => {
-            const tempDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-overlay-preflight-'))
-            const profileDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-profile-preflight-'))
+            const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-overlay-preflight-'))
+            const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-preflight-'))
             profileDirs.push(profileDir)
-            process.env.HAPI_DSH_PROFILE_DIR = profileDir
+            process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
             const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
@@ -3152,14 +3152,14 @@ describe('DshRemoteLauncher', () => {
                 `      ${ACTIVE_ROUTE}:`,
                 '        api: anthropic-messages',
                 '        baseURL: https://example.invalid',
-                '        apiKeyEnv: HAPI_TEST_PREFLIGHT_KEY',
+                '        apiKeyEnv: BERRY_TEST_PREFLIGHT_KEY',
                 '      super:',
                 '        api: anthropic-messages',
                 '        baseURL: https://example.invalid/super',
-                '        apiKeyEnv: HAPI_TEST_PREFLIGHT_KEY',
+                '        apiKeyEnv: BERRY_TEST_PREFLIGHT_KEY',
             ].join('\n'), { mode: 0o600 })
-            const previousKey = process.env.HAPI_TEST_PREFLIGHT_KEY
-            process.env.HAPI_TEST_PREFLIGHT_KEY = 'test-token'
+            const previousKey = process.env.BERRY_TEST_PREFLIGHT_KEY
+            process.env.BERRY_TEST_PREFLIGHT_KEY = 'test-token'
 
             try {
                 harness.supportsResume = true
@@ -3189,7 +3189,7 @@ describe('DshRemoteLauncher', () => {
                     '      super:',
                     '        api: anthropic-messages',
                     '        baseURL: https://example.invalid/super',
-                    '        apiKeyEnv: HAPI_TEST_PREFLIGHT_KEY',
+                    '        apiKeyEnv: BERRY_TEST_PREFLIGHT_KEY',
                 ].join('\n'), { mode: 0o600 })
                 launcher.updateCatalogLaunch({ overlayPath: catalogOverlay, revision: 2, fixedProxy: true })
 
@@ -3223,11 +3223,11 @@ describe('DshRemoteLauncher', () => {
                     `      ${ACTIVE_ROUTE}:`,
                     '        api: anthropic-messages',
                     '        baseURL: https://example.invalid',
-                    '        apiKeyEnv: HAPI_TEST_PREFLIGHT_KEY',
+                    '        apiKeyEnv: BERRY_TEST_PREFLIGHT_KEY',
                     '      super:',
                     '        api: anthropic-messages',
                     '        baseURL: https://example.invalid/super',
-                    '        apiKeyEnv: HAPI_TEST_PREFLIGHT_KEY',
+                    '        apiKeyEnv: BERRY_TEST_PREFLIGHT_KEY',
                 ].join('\n'), { mode: 0o600 })
                 launcher.updateCatalogLaunch({ overlayPath: catalogOverlay, revision: 3, fixedProxy: true })
                 harness.modelsMetadata = {
@@ -3246,17 +3246,17 @@ describe('DshRemoteLauncher', () => {
                     value: NEW_MODEL,
                 })
             } finally {
-                if (previousKey === undefined) delete process.env.HAPI_TEST_PREFLIGHT_KEY
-                else process.env.HAPI_TEST_PREFLIGHT_KEY = previousKey
+                if (previousKey === undefined) delete process.env.BERRY_TEST_PREFLIGHT_KEY
+                else process.env.BERRY_TEST_PREFLIGHT_KEY = previousKey
                 rmSync(tempDir, { recursive: true, force: true })
             }
         })
 
         it('keeps the live child alive when the target overlay declares a missing credential env var for the active provider', async () => {
-            const tempDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-overlay-key-'))
-            const profileDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-profile-key-'))
+            const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-overlay-key-'))
+            const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-key-'))
             profileDirs.push(profileDir)
-            process.env.HAPI_DSH_PROFILE_DIR = profileDir
+            process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
             const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
@@ -3268,11 +3268,11 @@ describe('DshRemoteLauncher', () => {
                 `      ${ACTIVE_ROUTE}:`,
                 '        api: anthropic-messages',
                 '        baseURL: https://example.invalid',
-                '        apiKeyEnv: HAPI_TEST_PRESENT_KEY',
+                '        apiKeyEnv: BERRY_TEST_PRESENT_KEY',
             ].join('\n'), { mode: 0o600 })
-            const previousKey = process.env.HAPI_TEST_PRESENT_KEY
-            process.env.HAPI_TEST_PRESENT_KEY = 'ok-key'
-            delete process.env.HAPI_TEST_MISSING_KEY
+            const previousKey = process.env.BERRY_TEST_PRESENT_KEY
+            process.env.BERRY_TEST_PRESENT_KEY = 'ok-key'
+            delete process.env.BERRY_TEST_MISSING_KEY
 
             try {
                 harness.supportsResume = true
@@ -3300,13 +3300,13 @@ describe('DshRemoteLauncher', () => {
                     `      ${ACTIVE_ROUTE}:`,
                     '        api: anthropic-messages',
                     '        baseURL: https://example.invalid',
-                    '        apiKeyEnv: HAPI_TEST_MISSING_KEY',
+                    '        apiKeyEnv: BERRY_TEST_MISSING_KEY',
                 ].join('\n'), { mode: 0o600 })
                 launcher.updateCatalogLaunch({ overlayPath: catalogOverlay, revision: 2, fixedProxy: true })
 
                 queue.push('blocked by missing key env', {})
                 await vi.waitFor(() => expect(
-                    sessionEventMessages(session).some((msg) => msg.includes('Missing credential environment variable "HAPI_TEST_MISSING_KEY"') && msg.includes('Continuing on the previous DSH process'))
+                    sessionEventMessages(session).some((msg) => msg.includes('Missing credential environment variable "BERRY_TEST_MISSING_KEY"') && msg.includes('Continuing on the previous DSH process'))
                 ).toBe(true), { timeout: 3000 })
 
                 expect(harness.backends).toHaveLength(1)
@@ -3318,17 +3318,17 @@ describe('DshRemoteLauncher', () => {
                 queue.close()
                 await done
             } finally {
-                if (previousKey === undefined) delete process.env.HAPI_TEST_PRESENT_KEY
-                else process.env.HAPI_TEST_PRESENT_KEY = previousKey
+                if (previousKey === undefined) delete process.env.BERRY_TEST_PRESENT_KEY
+                else process.env.BERRY_TEST_PRESENT_KEY = previousKey
                 rmSync(tempDir, { recursive: true, force: true })
             }
         })
 
         it('a model only the new route table has, whose table would drop the provider the session is on: the message runs on the model the session is on, the hub is told, nothing is closed — and the switch goes through once the table is repaired', async () => {
-            const tempDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-overlay-model-'))
-            const profileDir = mkdtempSync(join(tmpdir(), 'hapi-dsh-profile-model-'))
+            const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-overlay-model-'))
+            const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-model-'))
             profileDirs.push(profileDir)
-            process.env.HAPI_DSH_PROFILE_DIR = profileDir
+            process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
             const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
@@ -3341,13 +3341,13 @@ describe('DshRemoteLauncher', () => {
                     `      ${route}:`,
                     '        api: anthropic-messages',
                     `        baseURL: https://example.invalid/${route}`,
-                    '        apiKeyEnv: HAPI_TEST_MODEL_KEY',
+                    '        apiKeyEnv: BERRY_TEST_MODEL_KEY',
                 ]),
             ].join('\n')
 
             writeFileSync(catalogOverlay, tableWith(ACTIVE_ROUTE, 'super'), { mode: 0o600 })
-            const previousKey = process.env.HAPI_TEST_MODEL_KEY
-            process.env.HAPI_TEST_MODEL_KEY = 'test-token'
+            const previousKey = process.env.BERRY_TEST_MODEL_KEY
+            process.env.BERRY_TEST_MODEL_KEY = 'test-token'
 
             try {
                 harness.supportsResume = true
@@ -3400,8 +3400,8 @@ describe('DshRemoteLauncher', () => {
                 expect(harness.setConfigOptionCalls).toContainEqual({ sessionId: 'dsh-session-1', configId: 'model', value: NEW_MODEL })
                 expect(harness.prompts[1]).toEqual([{ type: 'text', text: 'and now the new model' }])
             } finally {
-                if (previousKey === undefined) delete process.env.HAPI_TEST_MODEL_KEY
-                else process.env.HAPI_TEST_MODEL_KEY = previousKey
+                if (previousKey === undefined) delete process.env.BERRY_TEST_MODEL_KEY
+                else process.env.BERRY_TEST_MODEL_KEY = previousKey
                 rmSync(tempDir, { recursive: true, force: true })
             }
         })

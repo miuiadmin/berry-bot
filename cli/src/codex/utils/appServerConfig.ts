@@ -44,7 +44,7 @@ function resolveApprovalPolicy(mode: EnhancedMode): ApprovalPolicy {
     if (mode.permissionMode === 'yolo' || mode.permissionMode === 'read-only') {
         // Codex's `never` policy auto-declines MCP elicitations before app-server
         // can forward them. Keep command/sandbox prompts disabled for Yolo and
-        // read-only while allowing auth and structured input to reach HAPI's UI.
+        // read-only while allowing auth and structured input to reach Berry Bot's UI.
         return MCP_ELICITATION_ONLY_APPROVAL_POLICY;
     }
     return resolveCodexPermissionModeConfig(mode.permissionMode).approvalPolicy;
@@ -79,7 +79,7 @@ function resolveSandboxPolicyOverride(value: CodexCliOverrides['sandbox'] | unde
 const APP_SERVER_FAST_TIER = 'priority';
 
 /**
- * Translate HAPI's stored service-tier representation into the Codex
+ * Translate Berry Bot's stored service-tier representation into the Codex
  * app-server `serviceTier` field for thread/turn params:
  * - `'fast'`     → `'priority'`  (the advertised Fast tier request value)
  * - `'standard'` → `null`        (explicit Standard tier)
@@ -115,14 +115,14 @@ function buildMcpServerConfig(mcpServers: CodexMcpServersConfig): Record<string,
 function resolveInstructions(args: {
     baseInstructions?: string;
     developerInstructions?: string;
-    /** Env used to resolve the hapi developer instructions; defaults to process.env. */
+    /** Env used to resolve the berry-bot developer instructions; defaults to process.env. */
     env?: NodeJS.ProcessEnv;
 }): { baseInstructions: string | undefined; developerInstructions: string } {
     const baseInstructions = args.baseInstructions;
-    const hapiDeveloperInstructions = getCodexSystemPrompt(args.env ?? process.env);
+    const berryDeveloperInstructions = getCodexSystemPrompt(args.env ?? process.env);
     const developerInstructions = args.developerInstructions
-        ? `${hapiDeveloperInstructions}\n\n${args.developerInstructions}`
-        : hapiDeveloperInstructions;
+        ? `${berryDeveloperInstructions}\n\n${args.developerInstructions}`
+        : berryDeveloperInstructions;
     return {
         baseInstructions,
         developerInstructions
@@ -200,7 +200,7 @@ export function buildThreadStartParams(args: {
     baseInstructions?: string;
     developerInstructions?: string;
     contextManagementConfig?: CodexContextManagementConfig;
-    /** Env for resolving hapi developer instructions; defaults to process.env. */
+    /** Env for resolving berry-bot developer instructions; defaults to process.env. */
     env?: NodeJS.ProcessEnv;
 }): ThreadStartParams {
     const approvalPolicy = resolveApprovalPolicy(args.mode);
@@ -267,7 +267,7 @@ export function buildTurnStartParams(args: {
         model?: string;
         suppressCollaborationMode?: boolean;
     };
-    /** Env for resolving hapi developer instructions; defaults to process.env. */
+    /** Env for resolving berry-bot developer instructions; defaults to process.env. */
     env?: NodeJS.ProcessEnv;
 }): TurnStartParams {
     const params: TurnStartParams = {

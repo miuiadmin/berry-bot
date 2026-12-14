@@ -60,7 +60,7 @@ const FINAL: Array<[string, string]> = [
     [P + "This model's maximum context length is 131072 tokens. However, you requested 140000 tokens.", 'context'],
     [P + 'Cannot switch to made-up-route-1/gpt-5.2-astr: context compaction failed: {"error":{"message":"made-up-upstream upstream HTTP 402: …', 'context'],
     [P + 'ContextWindowExceededError: upstream request timed out after 300000 ms', 'context'],
-    // the provider declined on policy: sending the same request again is not hapi's call
+    // the provider declined on policy: sending the same request again is not berry-bot's call
     [P + 'Response incomplete: content_filter', 'content policy'],
     [P + 'Provider finish_reason: content_filter', 'content policy'],
     [P + 'Provider stopped with: sensitive', 'content policy'],
@@ -72,7 +72,7 @@ const FINAL: Array<[string, string]> = [
     [P + 'RECITATION', 'content policy'],
     [P + 'Google prompt blocked: SAFETY', 'content policy'],
     ['This content was flagged for possible cybersecurity risk. Please adjust your request and try again.', 'content policy'],
-    // a provider token hapi does not know to be transient: not repeated
+    // a provider token berry-bot does not know to be transient: not repeated
     [P + 'Provider stopped with: LANGUAGE', VERDICT],
     [P + 'Provider stopped with: NO_IMAGE', VERDICT],
     [P + 'Provider stopped with: MODEL_ARMOR', VERDICT],

@@ -28,6 +28,8 @@ async function rawFetchAuthProxy(
     init: RequestInit | undefined,
     fetchOne: (init: RequestInit | undefined) => Promise<Response>
 ): Promise<Response> {
+    // A command pinned to its issuing origin must never enter the two-attempt proxy path.
+    if (init?.redirect === 'error') return fetchOne(init)
     const first = await fetchOne({ ...init, redirect: 'manual' })
     if (first.type !== 'opaqueredirect') {
         return first

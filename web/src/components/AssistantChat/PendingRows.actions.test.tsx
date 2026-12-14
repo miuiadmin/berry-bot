@@ -314,8 +314,8 @@ describe('the pending panel, open', () => {
         makeQueuedMessage(null, id, { createdAt, seq: createdAt, content: text(words), ...overrides })
     const panelRows = () => [...document.querySelectorAll('[data-testid="pending-panel-row"]')]
     /** The row holding these words, wherever it is drawn. */
-    const anyRow = (words: string) => within(screen.getByText(words).closest('[data-hapi-pending-row], [data-testid="pending-panel-row"]')!)
-    const threadRows = () => [...document.querySelectorAll('[data-hapi-pending-row]')]
+    const anyRow = (words: string) => within(screen.getByText(words).closest('[data-berry-pending-row], [data-testid="pending-panel-row"]')!)
+    const threadRows = () => [...document.querySelectorAll('[data-berry-pending-row]')]
 
     const tree = (options: RowOptions, agentBusy: boolean) => (
         <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>

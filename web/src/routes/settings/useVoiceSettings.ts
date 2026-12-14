@@ -1,3 +1,4 @@
+import { VOICE_LANGUAGE_KEY } from '@/lib/storageKeys'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
@@ -11,7 +12,7 @@ import {
     writeStoredVoiceBackendPreference,
     writeStoredVoiceSelection,
 } from '@/lib/voicePickerPreferences'
-import type { VoiceBackendType } from '@hapi/protocol/voice'
+import type { VoiceBackendType } from '@berry/protocol/voice'
 import { useVoiceInputPreferences } from '@/hooks/useVoiceInputPreferences'
 
 export function useVoiceSettings() {
@@ -22,7 +23,7 @@ export function useVoiceSettings() {
     const [backend, setBackendState] = useState<VoiceBackendType | null>(null)
     const [voiceId, setVoiceIdState] = useState<string | null>(null)
     const [dynamicVoices, setDynamicVoices] = useState<VoiceInfo[] | null>(null)
-    const [voiceLanguage, setVoiceLanguageState] = useState<string | null>(() => localStorage.getItem('hapi-voice-lang'))
+    const [voiceLanguage, setVoiceLanguageState] = useState<string | null>(() => localStorage.getItem(VOICE_LANGUAGE_KEY))
     const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null)
     const audioRef = useRef<HTMLAudioElement | null>(null)
 
@@ -45,15 +46,15 @@ export function useVoiceSettings() {
         }
         load()
         const onRefresh = () => load()
-        window.addEventListener('hapi-voice-backends-refresh', onRefresh)
+        window.addEventListener('berry-voice-backends-refresh', onRefresh)
         return () => {
             cancelled = true
-            window.removeEventListener('hapi-voice-backends-refresh', onRefresh)
+            window.removeEventListener('berry-voice-backends-refresh', onRefresh)
         }
     }, [api])
 
     const refreshBackends = useCallback(() => {
-        window.dispatchEvent(new Event('hapi-voice-backends-refresh'))
+        window.dispatchEvent(new Event('berry-voice-backends-refresh'))
     }, [])
 
     useEffect(() => {
@@ -86,7 +87,7 @@ export function useVoiceSettings() {
         setBackendState(value)
         setVoiceIdState(readStoredVoiceSelection(value))
         // Wake VoiceBackendSession so the registered realtime impl matches this picker.
-        window.dispatchEvent(new Event('hapi-voice-backends-refresh'))
+        window.dispatchEvent(new Event('berry-voice-backends-refresh'))
     }, [])
 
     const setVoice = useCallback((value: string | null) => {
@@ -96,8 +97,8 @@ export function useVoiceSettings() {
 
     const setVoiceLanguage = useCallback((language: Language) => {
         setVoiceLanguageState(language.code)
-        if (language.code === null) localStorage.removeItem('hapi-voice-lang')
-        else localStorage.setItem('hapi-voice-lang', language.code)
+        if (language.code === null) localStorage.removeItem(VOICE_LANGUAGE_KEY)
+        else localStorage.setItem(VOICE_LANGUAGE_KEY, language.code)
     }, [])
 
     const stopPreview = useCallback(() => {

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import { SCHEMA_VERSION, Store } from './index'
 import { isTextSnapshotBackfillDone, runTextSnapshotBackfill } from './textSnapshotBackfill'
 
@@ -17,9 +17,9 @@ afterEach(() => {
 
 describe('schema migration v28 to v29', () => {
     it('adds the store_maintenance marker table', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v28-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v28-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

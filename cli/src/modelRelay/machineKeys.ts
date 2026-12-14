@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DSH_DEFAULT_PROTOCOL, DSH_PROTOCOLS, DshProtocolSchema, dshRouteAddress, normalizeGatewayUrl, type DshProtocol } from '@hapi/protocol/modelCatalog'
+import { DSH_DEFAULT_PROTOCOL, DSH_PROTOCOLS, DshProtocolSchema, dshRouteAddress, normalizeGatewayUrl, type DshProtocol } from '@berry/protocol/modelCatalog'
 import { readMachineSetup, type CollectModelSetupDeps, type MachineSetup } from '@/agentModelConfig/collect'
 import { envWithoutSecrets, resolveDshHome, resolveDshLaunch } from '@/agentModelConfig/dshConfig'
 import { managedDshOverlayPath } from '@/agentModelConfig/dshEnv'
@@ -26,7 +26,7 @@ import { getClaudeSettingsPath } from '@/claude/utils/claudeSettings'
 export type HeldAgent = 'claude' | 'dsh'
 
 /** The catalog's way of writing a gateway's address, for whoever matches keys to gateways; it lives in the shared contract now. */
-export { normalizeGatewayUrl } from '@hapi/protocol/modelCatalog'
+export { normalizeGatewayUrl } from '@berry/protocol/modelCatalog'
 
 /** A key this machine holds for a gateway: for one agent, with the protocol that agent speaks to it. */
 export interface HeldKey {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Database } from 'bun:sqlite'
-import { ATTACHED_JOB_STALE_MS, isAttachedJobStale } from '@hapi/protocol'
-import type { AttachedJob, AttachedJobPatch, AttachedJobStatus, AttachedJobUpsert } from '@hapi/protocol'
+import { ATTACHED_JOB_STALE_MS, isAttachedJobStale } from '@berry/protocol'
+import type { AttachedJob, AttachedJobPatch, AttachedJobStatus, AttachedJobUpsert } from '@berry/protocol'
 
 import type { StoredSessionJob } from './types'
 
@@ -245,7 +245,7 @@ export function settleStaleRunningJobsOfSession(
  */
 export function settleStaleRunningJobs(db: Database, now: number = Date.now()): StoredSessionJob[] {
     // The index on `(status, heartbeat_at)` is what keeps this from being a full
-    // scan of a table that only ever grows (one row per `hapi job run`).
+    // scan of a table that only ever grows (one row per `berry-bot job run`).
     const rows = db.prepare(
         `SELECT ${JOB_COLUMNS}
          FROM session_jobs
@@ -888,7 +888,7 @@ export function transferSessionJobs(
              WHERE session_id = ? AND job_key = ?`
         ).run(toSessionId, fromSessionId, job.key)
         // No collision: still record identity so A→B→C chains compose when a
-        // later merge remaps the key (HAPI Bot Major on #1424).
+        // later merge remaps the key (Berry Bot Major on #1424).
         keyRedirects.push({ fromKey: job.key, toKey: job.key })
         moved += 1
     }

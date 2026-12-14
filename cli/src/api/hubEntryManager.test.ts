@@ -439,7 +439,7 @@ describe('HubEntryManager', () => {
     })
 
     it('atomically persists active-hub-entry.json and syncs newer runner updates without reverting local failover on stale files', () => {
-        const tmpDir = mkdtempSync(join(tmpdir(), 'hapi-hub-entry-'))
+        const tmpDir = mkdtempSync(join(tmpdir(), 'berry-hub-entry-'))
         const stateFile = join(tmpDir, 'active-hub-entry.json')
         let clock = 2_000_000
 
@@ -578,7 +578,7 @@ describe('HubEntryManager', () => {
         })
 
         it('increments monotonic revision, honors canWrite/isSuperseded guards, and only rewrites unchanged URL on 5-min lease renewal', () => {
-            const tmpDir = mkdtempSync(join(tmpdir(), 'hapi-hub-rev-'))
+            const tmpDir = mkdtempSync(join(tmpdir(), 'berry-hub-rev-'))
             const stateFile = join(tmpDir, 'active-hub-entry.json')
             let clock = 10_000_000
             let superseded = false
@@ -640,7 +640,7 @@ describe('HubEntryManager', () => {
         })
 
         it('reconciles a locally rest-failover drifted session back to the authoritative runner entry after 60s and 2 healthy probes even when updatedAt is unchanged', async () => {
-            const tmpDir = mkdtempSync(join(tmpdir(), 'hapi-hub-drift-'))
+            const tmpDir = mkdtempSync(join(tmpdir(), 'berry-hub-drift-'))
             const stateFile = join(tmpDir, 'active-hub-entry.json')
             try {
                 // Runner published primary once and never touched active-hub-entry.json again.
@@ -714,7 +714,7 @@ describe('HubEntryManager', () => {
         })
 
         it('caches readActiveHubEntryFile by (mtimeMs, ino, size) with zero JSON.parse on unchanged reads', () => {
-            const tmpDir = mkdtempSync(join(tmpdir(), 'hapi-hub-cache-'))
+            const tmpDir = mkdtempSync(join(tmpdir(), 'berry-hub-cache-'))
             const stateFile = join(tmpDir, 'active-hub-entry.json')
             clearActiveHubEntryFileCacheForTests()
             try {

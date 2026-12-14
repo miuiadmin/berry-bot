@@ -46,22 +46,22 @@ async function stop(child: ChildProcess | undefined): Promise<void> {
 
 /** Every process carries the run marker so the globalSetup sweep reaps leaks. */
 function testEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-    return { ...process.env, [TEST_OWNED_MARKER_KEY]: process.env.HAPI_HOME, ...overrides }
+    return { ...process.env, [TEST_OWNED_MARKER_KEY]: process.env.BERRY_HOME, ...overrides }
 }
 
 /** Long-lived stand-in for a CLI process; its own group so tree kills stay local. */
 function spawnIdleChild(): ChildProcess {
-    const child = spawn(process.env.HAPI_BUN_EXEC!, ['--eval', 'setInterval(() => {}, 1000)'], {
+    const child = spawn(process.env.BERRY_BUN_EXEC!, ['--eval', 'setInterval(() => {}, 1000)'], {
         env: testEnv(), stdio: 'ignore', detached: true,
     })
     expect(child.pid).toBeDefined()
     return child
 }
 
-/** Isolated HAPI_HOME: own state file, lock and resume records; same temp hub. */
+/** Isolated BERRY_HOME: own state file, lock and resume records; same temp hub. */
 function startRunner(home: string): ChildProcess {
-    return spawn(process.env.HAPI_BUN_EXEC!, ['--cwd', resolve('.'), resolve('src/index.ts'), 'runner', 'start-sync'], {
-        env: testEnv({ HAPI_HOME: home, HAPI_DISABLE_VERSION_HANDOFF: '1' }), stdio: 'ignore',
+    return spawn(process.env.BERRY_BUN_EXEC!, ['--cwd', resolve('.'), resolve('src/index.ts'), 'runner', 'start-sync'], {
+        env: testEnv({ BERRY_HOME: home, BERRY_DISABLE_VERSION_HANDOFF: '1' }), stdio: 'ignore',
     })
 }
 
@@ -93,7 +93,7 @@ async function readResumeRecords(home: string): Promise<ResumeRecord[]> {
 describe.skipIf(process.platform === 'win32')('untracked runner webhook adoption', () => {
     it('adopts a webhook that carries the live process start marker, so the child is listed and stoppable', async () => {
         const sessionId = randomUUID()
-        const home = await mkdtemp(join(tmpdir(), 'hapi-late-webhook-adopt-'))
+        const home = await mkdtemp(join(tmpdir(), 'berry-bot-late-webhook-adopt-'))
         // A child of the previous runner generation: nothing on disk names it.
         const child = spawnIdleChild()
         const runner = startRunner(home)
@@ -118,7 +118,7 @@ describe.skipIf(process.platform === 'win32')('untracked runner webhook adoption
 
     it('leaves a webhook alone that cannot prove the process generation, and never kills the PID', async () => {
         const sessionId = randomUUID()
-        const home = await mkdtemp(join(tmpdir(), 'hapi-late-webhook-reused-pid-'))
+        const home = await mkdtemp(join(tmpdir(), 'berry-bot-late-webhook-reused-pid-'))
         // Stands in for the process the OS handed the PID to after the
         // reporting CLI exited: the webhook names a generation that is gone,
         // or (older CLI) no generation at all.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SESSION_TASK_MAX_ITEMS, type SessionTask, type SessionTaskErrorCode, type SessionTaskRun } from '@hapi/protocol'
+import { SESSION_TASK_MAX_ITEMS, type SessionTask, type SessionTaskErrorCode, type SessionTaskRun } from '@berry/protocol'
 import {
     applySessionTaskEdit,
     buildQueueEditRequest,

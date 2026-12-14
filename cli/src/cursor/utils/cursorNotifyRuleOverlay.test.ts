@@ -20,8 +20,8 @@ import { SESSION_SUMMARY_CONTRACT_LINE } from '@/modules/common/sessionSummaryIn
 import {
     buildNotifyRuleContent,
     classifyContendedNotifyOverlayLock,
-    HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX,
-    HAPI_SESSION_RULE_SENTINEL,
+    BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX,
+    BERRY_SESSION_RULE_SENTINEL,
     installCursorNotifyRuleOverlay,
     readNotifyOverlayLockOwner,
     RULE_FILENAME_ALTERNATE,
@@ -34,7 +34,7 @@ describe('buildNotifyRuleContent', () => {
     it('includes alwaysApply frontmatter, sentinel, and the contract line', () => {
         const content = buildNotifyRuleContent();
         expect(content.startsWith('---\nalwaysApply: true\n---')).toBe(true);
-        expect(content).toContain(HAPI_SESSION_RULE_SENTINEL);
+        expect(content).toContain(BERRY_SESSION_RULE_SENTINEL);
         expect(content).toContain(SESSION_SUMMARY_CONTRACT_LINE);
         expect(content).toContain('"status":"done|blocked|needs_review|needs_decision|failed|stalled"');
         expect(content.toLowerCase()).toContain('omit the action key');
@@ -67,38 +67,38 @@ describe('buildNotifyRuleContent', () => {
 
 describe('installCursorNotifyRuleOverlay', () => {
     let cwd: string;
-    let hapiHome: string;
-    let previousHapiHome: string | undefined;
+    let berryHome: string;
+    let previousBerryHome: string | undefined;
 
     beforeEach(() => {
-        cwd = mkdtempSync(join(tmpdir(), 'hapi-notify-rule-'));
-        hapiHome = mkdtempSync(join(tmpdir(), 'hapi-home-'));
-        previousHapiHome = process.env.HAPI_HOME;
-        process.env.HAPI_HOME = hapiHome;
+        cwd = mkdtempSync(join(tmpdir(), 'berry-bot-notify-rule-'));
+        berryHome = mkdtempSync(join(tmpdir(), 'berry-bot-home-'));
+        previousBerryHome = process.env.BERRY_HOME;
+        process.env.BERRY_HOME = berryHome;
     });
 
     afterEach(() => {
         rmSync(cwd, { recursive: true, force: true });
-        rmSync(hapiHome, { recursive: true, force: true });
-        if (previousHapiHome === undefined) {
-            delete process.env.HAPI_HOME;
+        rmSync(berryHome, { recursive: true, force: true });
+        if (previousBerryHome === undefined) {
+            delete process.env.BERRY_HOME;
         } else {
-            process.env.HAPI_HOME = previousHapiHome;
+            process.env.BERRY_HOME = previousBerryHome;
         }
     });
 
     // The overlay canonicalizes cwd (realpath) for symlink-safe ownership, so
     // expected paths must be built from the canonical root (macOS tmpdir
     // /var/folders → /private/var/folders).
-    const rulePathOf = (root: string) => join(realpathSync(root), '.cursor', 'rules', 'hapi-session.mdc');
+    const rulePathOf = (root: string) => join(realpathSync(root), '.cursor', 'rules', 'berry-session.mdc');
 
     it('keeps ownership state outside the workspace', () => {
         mkdirSync(join(cwd, '.cursor', 'rules'), { recursive: true });
         writeFileSync(rulePathOf(cwd), '# tracked\n', 'utf-8');
         const overlay = installCursorNotifyRuleOverlay({ cwd });
-        expect(existsSync(join(cwd, '.cursor', 'rules', 'hapi-session.mdc.hapi-refs'))).toBe(false);
-        expect(existsSync(join(cwd, '.cursor', 'rules', 'hapi-session.mdc.hapi-restore'))).toBe(false);
-        expect(readdirSync(hapiHome).length).toBeGreaterThan(0);
+        expect(existsSync(join(cwd, '.cursor', 'rules', 'berry-session.mdc.berry-refs'))).toBe(false);
+        expect(existsSync(join(cwd, '.cursor', 'rules', 'berry-session.mdc.berry-restore'))).toBe(false);
+        expect(readdirSync(berryHome).length).toBeGreaterThan(0);
         overlay.cleanup();
     });
 
@@ -106,7 +106,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         const overlay = installCursorNotifyRuleOverlay({ cwd });
         expect(overlay.rulePath).toBe(rulePathOf(cwd));
         expect(existsSync(overlay.rulePath)).toBe(true);
-        expect(readFileSync(overlay.rulePath, 'utf-8')).toContain(HAPI_SESSION_RULE_SENTINEL);
+        expect(readFileSync(overlay.rulePath, 'utf-8')).toContain(BERRY_SESSION_RULE_SENTINEL);
     });
 
     it('cleanup removes our file and prunes dirs it created', () => {
@@ -124,7 +124,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         writeFileSync(rulePath, userContent, 'utf-8');
 
         const overlay = installCursorNotifyRuleOverlay({ cwd });
-        expect(readFileSync(rulePath, 'utf-8')).toContain(HAPI_SESSION_RULE_SENTINEL);
+        expect(readFileSync(rulePath, 'utf-8')).toContain(BERRY_SESSION_RULE_SENTINEL);
 
         overlay.cleanup();
         expect(readFileSync(rulePath, 'utf-8')).toBe(userContent);
@@ -179,7 +179,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         installCursorNotifyRuleOverlay({ cwd, project: 'crash' });
         expect(existsSync(rulePath)).toBe(true);
 
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot)[0];
         expect(stateDirName).toBeTruthy();
         const statePath = join(overlayRoot, stateDirName!, 'state.json');
@@ -206,7 +206,7 @@ describe('installCursorNotifyRuleOverlay', () => {
             '---',
             'alwaysApply: true',
             '---',
-            HAPI_SESSION_RULE_SENTINEL,
+            BERRY_SESSION_RULE_SENTINEL,
             '',
             '# Session status summary',
             '',
@@ -262,14 +262,14 @@ describe('installCursorNotifyRuleOverlay', () => {
         execFileSync('git', ['init'], { cwd });
         const excludePath = join(cwd, '.git', 'info', 'exclude');
         mkdirSync(dirname(excludePath), { recursive: true });
-        const deadLease = `${HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} 2147483646:dead-lease\n/.cursor/rules/${RULE_FILENAME_PRIMARY}\n`;
+        const deadLease = `${BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX} 2147483646:dead-lease\n/.cursor/rules/${RULE_FILENAME_PRIMARY}\n`;
         writeFileSync(excludePath, `# keep-me\n${deadLease}`, 'utf-8');
 
         const overlay = installCursorNotifyRuleOverlay({ cwd, project: 'reap' });
         const mid = readFileSync(excludePath, 'utf-8');
         expect(mid).toContain('# keep-me');
         expect(mid).not.toContain('2147483646:dead-lease');
-        expect(mid).toContain(HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
+        expect(mid).toContain(BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
 
         overlay.cleanup();
         expect(readFileSync(excludePath, 'utf-8')).toBe('# keep-me\n');
@@ -278,7 +278,7 @@ describe('installCursorNotifyRuleOverlay', () => {
     it('refuses to write through a symlinked rule path', () => {
         if (process.platform === 'win32') return;
         const rulePath = rulePathOf(cwd);
-        const outside = join(hapiHome, 'outside-target.mdc');
+        const outside = join(berryHome, 'outside-target.mdc');
         writeFileSync(outside, '# outside\n', 'utf-8');
         mkdirSync(join(cwd, '.cursor', 'rules'), { recursive: true });
         symlinkSync(outside, rulePath);
@@ -292,7 +292,7 @@ describe('installCursorNotifyRuleOverlay', () => {
 
     it('shares ownership across realpath and symlink workspace aliases', () => {
         if (process.platform === 'win32') return;
-        const alias = join(hapiHome, 'cwd-alias');
+        const alias = join(berryHome, 'cwd-alias');
         symlinkSync(cwd, alias);
 
         const first = installCursorNotifyRuleOverlay({ cwd, project: 'real' });
@@ -307,8 +307,8 @@ describe('installCursorNotifyRuleOverlay', () => {
     });
 
     it('escapes bracketed path segments in git exclude patterns', () => {
-        expect(toLiteralGitExcludePattern('packages/[id]/.cursor/rules/hapi-session.mdc'))
-            .toBe('/packages/\\[id\\]/.cursor/rules/hapi-session.mdc');
+        expect(toLiteralGitExcludePattern('packages/[id]/.cursor/rules/berry-session.mdc'))
+            .toBe('/packages/\\[id\\]/.cursor/rules/berry-session.mdc');
 
         const nested = join(cwd, 'packages', '[id]');
         mkdirSync(nested, { recursive: true });
@@ -330,7 +330,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         installCursorNotifyRuleOverlay({ cwd, project: 'crash' });
         expect(existsSync(rulePath)).toBe(true);
 
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot)[0];
         expect(stateDirName).toBeTruthy();
         const statePath = join(overlayRoot, stateDirName!, 'state.json');
@@ -356,7 +356,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         execFileSync('git', ['init'], { cwd });
         const overlay = installCursorNotifyRuleOverlay({ cwd, project: 'stage' });
         const exclude = readFileSync(join(cwd, '.git', 'info', 'exclude'), 'utf-8');
-        expect(exclude).toContain(HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
+        expect(exclude).toContain(BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
         expect(exclude).toContain(`/.cursor/rules/${RULE_FILENAME_PRIMARY}`);
 
         const ignored = execFileSync(
@@ -368,7 +368,7 @@ describe('installCursorNotifyRuleOverlay', () => {
 
         overlay.cleanup();
         const after = readFileSync(join(cwd, '.git', 'info', 'exclude'), 'utf-8');
-        expect(after).not.toContain(HAPI_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
+        expect(after).not.toContain(BERRY_NOTIFY_GIT_EXCLUDE_MARKER_PREFIX);
     });
 
     it('preserves pre-existing .git/info/exclude rules across install and cleanup', () => {
@@ -405,9 +405,9 @@ describe('installCursorNotifyRuleOverlay', () => {
         expect(readFileSync(rulePath, 'utf-8')).toBe(userReplacement);
     });
 
-    it('resolves relative HAPI_HOME to an absolute path', () => {
-        const relName = `hapi-overlay-home-${Date.now()}`;
-        process.env.HAPI_HOME = relName;
+    it('resolves relative BERRY_HOME to an absolute path', () => {
+        const relName = `berry-bot-overlay-home-${Date.now()}`;
+        process.env.BERRY_HOME = relName;
         const absHome = resolve(relName);
         mkdirSync(join(cwd, '.cursor', 'rules'), { recursive: true });
         writeFileSync(rulePathOf(cwd), '# tracked\n', 'utf-8');
@@ -457,7 +457,7 @@ describe('installCursorNotifyRuleOverlay', () => {
 
         const overlay = installCursorNotifyRuleOverlay({ cwd, project: 'mode' });
         expect(readFileSync(rulePath, 'utf-8')).toContain('"project":"mode"');
-        const stateDir = join(hapiHome, 'cursor-notify-overlays', readdirSync(join(hapiHome, 'cursor-notify-overlays'))[0]!);
+        const stateDir = join(berryHome, 'cursor-notify-overlays', readdirSync(join(berryHome, 'cursor-notify-overlays'))[0]!);
         expect(statSync(join(stateDir, 'state.json')).mode & 0o777).toBe(0o600);
         overlay.cleanup();
         expect(readFileSync(rulePath, 'utf-8')).toBe('# private\n');
@@ -475,7 +475,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         installCursorNotifyRuleOverlay({ cwd, project: 'crash' });
         expect(readFileSync(rulePath, 'utf-8')).toContain('"project":"crash"');
 
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot)[0];
         expect(stateDirName).toBeTruthy();
         const statePath = join(overlayRoot, stateDirName!, 'state.json');
@@ -520,7 +520,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         chmodSync(rulePath, 0o000);
         overlay.cleanup();
 
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot)[0];
         expect(stateDirName).toBeTruthy();
         const state = JSON.parse(readFileSync(join(overlayRoot, stateDirName!, 'state.json'), 'utf-8')) as {
@@ -540,7 +540,7 @@ describe('installCursorNotifyRuleOverlay', () => {
 
     it('recreates ownership stateDir when a prior cleanup removed it', () => {
         const first = installCursorNotifyRuleOverlay({ cwd, project: 'prior' });
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot).find((name) => !name.endsWith('.lock'));
         expect(stateDirName).toBeTruthy();
         const stateDir = join(overlayRoot, stateDirName!);
@@ -563,7 +563,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         // Plant an abandoned ownership lock at the hashed path by letting a first
         // install create the state dir, then leave a dead empty lock beside it.
         const first = installCursorNotifyRuleOverlay({ cwd, project: 'seed' });
-        const overlayRoot = join(hapiHome, 'cursor-notify-overlays');
+        const overlayRoot = join(berryHome, 'cursor-notify-overlays');
         const stateDirName = readdirSync(overlayRoot)[0];
         expect(stateDirName).toBeTruthy();
         first.cleanup();
@@ -603,7 +603,7 @@ describe('withNotifyOverlayLock', () => {
     let lockDir: string;
 
     beforeEach(() => {
-        lockDir = mkdtempSync(join(tmpdir(), 'hapi-notify-lock-'));
+        lockDir = mkdtempSync(join(tmpdir(), 'berry-bot-notify-lock-'));
     });
 
     afterEach(() => {

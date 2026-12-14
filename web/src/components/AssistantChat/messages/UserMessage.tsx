@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { isSessionTaskMessageLocalId } from '@hapi/protocol'
+import { isSessionTaskMessageLocalId } from '@berry/protocol'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
@@ -82,7 +82,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
         return (
             <MessagePrimitive.Root
                 id={elementId}
-                data-hapi-message-role="system-note"
+                data-berry-message-role="system-note"
                 className="happy-message scroll-mt-4 px-1"
             >
                 <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
@@ -154,8 +154,8 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
         return (
             <MessagePrimitive.Root
                 id={elementId}
-                data-hapi-message-role="user"
-                data-hapi-source-message-ids={sourceMessageIds?.join(' ') || undefined}
+                data-berry-message-role="user"
+                data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
                 className="happy-message scroll-mt-4 px-1 min-w-0 max-w-full overflow-x-hidden"
             >
                 <div className="ml-auto w-full max-w-[92%]">
@@ -183,8 +183,8 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
     return (
         <MessagePrimitive.Root
             id={elementId}
-            data-hapi-message-role="user"
-            data-hapi-source-message-ids={sourceMessageIds?.join(' ') || undefined}
+            data-berry-message-role="user"
+            data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
             className="happy-message flex flex-col items-end scroll-mt-4"
         >
             <div className={getUserBubbleClassName(status)}>

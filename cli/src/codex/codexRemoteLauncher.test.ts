@@ -19,11 +19,11 @@ const harness = vi.hoisted(() => ({
     listSkillsCalls: [] as unknown[],
     skillsListResponse: {
         data: [{
-            cwd: '/tmp/hapi-update',
+            cwd: '/tmp/berry-bot-update',
             skills: [{
-                name: 'hapi',
-                description: 'Manage HAPI',
-                path: '/home/user/.agents/skills/hapi/SKILL.md',
+                name: 'berry-bot',
+                description: 'Manage Berry Bot',
+                path: '/home/user/.agents/skills/berry-bot/SKILL.md',
                 scope: 'user',
                 enabled: true
             }],
@@ -466,7 +466,7 @@ vi.mock('./codexAppServerClient', () => {
                         id: 'cmd-1',
                         type: 'commandExecution',
                         command: 'echo ok',
-                        cwd: '/tmp/hapi-update'
+                        cwd: '/tmp/berry-bot-update'
                     }
                 };
                 harness.notifications.push({ method: 'item/started', params: commandStart });
@@ -1092,8 +1092,8 @@ vi.mock('./codexAppServerClient', () => {
     };
 });
 
-vi.mock('./utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async (_client: unknown, options?: unknown) => {
+vi.mock('./utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async (_client: unknown, options?: unknown) => {
         harness.bridgeOptions.push(options);
         return {
         server: {
@@ -1106,7 +1106,7 @@ vi.mock('./utils/buildHapiMcpBridge', () => ({
 
 import { codexRemoteLauncher, isCurrentSteerHandler } from './codexRemoteLauncher';
 import { INDETERMINATE_SYMBOL } from './codexAppServerClient';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 
 type FakeAgentState = {
     requests: Record<string, unknown>;
@@ -1158,7 +1158,7 @@ function createSessionStub(
         completedRequests: {}
     };
     let metadata: Record<string, unknown> = {
-        path: '/tmp/hapi-update',
+        path: '/tmp/berry-bot-update',
         host: 'localhost',
         name: 'issue-triage-#54'
     };
@@ -1193,8 +1193,8 @@ function createSessionStub(
     };
 
     const session = {
-        path: '/tmp/hapi-update',
-        logPath: '/tmp/hapi-update/test.log',
+        path: '/tmp/berry-bot-update',
+        logPath: '/tmp/berry-bot-update/test.log',
         client,
         queue,
         codexArgs: undefined,
@@ -1477,11 +1477,11 @@ describe('codexRemoteLauncher', () => {
         harness.listSkillsCalls = [];
         harness.skillsListResponse = {
             data: [{
-                cwd: '/tmp/hapi-update',
+                cwd: '/tmp/berry-bot-update',
                 skills: [{
-                    name: 'hapi',
-                    description: 'Manage HAPI',
-                    path: '/home/user/.agents/skills/hapi/SKILL.md',
+                    name: 'berry-bot',
+                    description: 'Manage Berry Bot',
+                    path: '/home/user/.agents/skills/berry-bot/SKILL.md',
                     scope: 'user',
                     enabled: true
                 }],
@@ -1574,7 +1574,7 @@ describe('codexRemoteLauncher', () => {
         expect(harness.startThreadParams[0]?.threadSource).toBe('user');
         expect(harness.initializeCalls).toEqual([{
             clientInfo: {
-                name: 'hapi-codex-client',
+                name: 'berry-bot-codex-client',
                 version: '1.0.0'
             },
             capabilities: {
@@ -1582,7 +1582,7 @@ describe('codexRemoteLauncher', () => {
             }
         }]);
         expect(harness.configReadCalls).toEqual([{
-            cwd: '/tmp/hapi-update',
+            cwd: '/tmp/berry-bot-update',
             includeLayers: false
         }]);
         expect(harness.setFeatureEnablementCalls).toEqual([{ enablement: { goals: true } }]);
@@ -1703,21 +1703,21 @@ describe('codexRemoteLauncher', () => {
     });
 
     it('uses the native skill catalog for completion and structured turn input', async () => {
-        const { session, rpcHandlers } = createSessionStub(['$hapi inspect']);
+        const { session, rpcHandlers } = createSessionStub(['$berry-bot inspect']);
 
         await codexRemoteLauncher(session as never);
 
         expect(harness.listSkillsCalls).toEqual([{
-            cwds: ['/tmp/hapi-update'],
+            cwds: ['/tmp/berry-bot-update'],
             forceReload: false
         }]);
         expect(Array.from(rpcHandlers.keys())).toContain('listSkills');
         expect(await rpcHandlers.get('listSkills')?.({})).toEqual({
             success: true,
-            skills: [{ name: 'hapi', description: 'Manage HAPI' }]
+            skills: [{ name: 'berry-bot', description: 'Manage Berry Bot' }]
         });
         expect(harness.startTurnParams[0]?.input).toEqual([
-            { type: 'skill', name: 'hapi', path: '/home/user/.agents/skills/hapi/SKILL.md' },
+            { type: 'skill', name: 'berry-bot', path: '/home/user/.agents/skills/berry-bot/SKILL.md' },
             { type: 'text', text: ' inspect' }
         ]);
     });
@@ -1725,7 +1725,7 @@ describe('codexRemoteLauncher', () => {
     it('keeps the filesystem skill handler when native discovery reports errors', async () => {
         harness.skillsListResponse = {
             data: [{
-                cwd: '/tmp/hapi-update',
+                cwd: '/tmp/berry-bot-update',
                 skills: [],
                 errors: ['failed to read skills']
             }]
@@ -1743,7 +1743,7 @@ describe('codexRemoteLauncher', () => {
         await codexRemoteLauncher(session as never);
         harness.skillsListResponse = {
             data: [{
-                cwd: '/tmp/hapi-update',
+                cwd: '/tmp/berry-bot-update',
                 skills: [{
                     name: 'new-skill',
                     description: 'New skill',
@@ -1758,7 +1758,7 @@ describe('codexRemoteLauncher', () => {
         harness.dispatchNotification?.('skills/changed', {});
         await vi.waitFor(() => {
             expect(harness.listSkillsCalls.at(-1)).toEqual({
-                cwds: ['/tmp/hapi-update'],
+                cwds: ['/tmp/berry-bot-update'],
                 forceReload: true
             });
         });
@@ -2766,7 +2766,7 @@ describe('codexRemoteLauncher', () => {
             callId: 'cmd-1',
             output: expect.objectContaining({
                 command: 'echo ok',
-                cwd: '/tmp/hapi-update',
+                cwd: '/tmp/berry-bot-update',
                 stdout: 'ok\n',
                 exit_code: 0
             })
@@ -3369,7 +3369,7 @@ describe('codexRemoteLauncher', () => {
         }));
     });
 
-    it('applies parent-thread hapi change_title after disabling MCP-side title writes', async () => {
+    it('applies parent-thread berry-bot change_title after disabling MCP-side title writes', async () => {
         harness.emitParentTitleChange = true;
         const { session, codexMessages, summaryMessages, getMetadata } = createSessionStub();
 
@@ -3377,7 +3377,7 @@ describe('codexRemoteLauncher', () => {
 
         expect(harness.bridgeOptions).toEqual([{
             emitTitleSummary: false,
-            workingDirectory: '/tmp/hapi-update',
+            workingDirectory: '/tmp/berry-bot-update',
         }]);
         expect(summaryMessages).toEqual([]);
         expect(getMetadata().name).toBe('Parent Title');

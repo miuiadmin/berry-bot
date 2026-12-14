@@ -374,7 +374,7 @@ function toSlimSessionSummaryMetadata(
     if (!metadata) {
         return null
     }
-    const { hapiMcpUrl: _omitHapiMcpUrl, lastModelError, ...rest } = metadata
+    const { hapiMcpUrl: _omitBerryMcpUrl, lastModelError, ...rest } = metadata
     if (!lastModelError) {
         return rest
     }

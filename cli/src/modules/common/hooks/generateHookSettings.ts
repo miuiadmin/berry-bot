@@ -43,7 +43,7 @@ export type HookSettingsOptions = {
     hooksEnabled?: boolean;
     /**
      * Also forward UserPromptSubmit and PreToolUse hooks. Unlike SessionStart,
-     * their payloads carry `permission_mode`, letting HAPI track the mode the
+     * their payloads carry `permission_mode`, letting Berry Bot track the mode the
      * user picks inside the interactive TUI (shift+tab). PostModelSwitch
      * tracks /model switches for the local context window. Keep this off for
      * the remote SDK process: these hooks block Claude while the forwarder runs,

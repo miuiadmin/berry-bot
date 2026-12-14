@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { UsageQueryAgent, UsageQueryCredentialStatus } from '@hapi/protocol/usageQuery'
+import type { UsageQueryAgent, UsageQueryCredentialStatus } from '@berry/protocol/usageQuery'
 
 export type ResolvedUsageCredentials = {
     baseUrl: string

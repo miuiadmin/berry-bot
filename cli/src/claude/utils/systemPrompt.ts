@@ -1,5 +1,5 @@
 import { trimIdent } from "@/utils/trimIdent";
-import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from "@hapi/protocol/sessionCitation";
+import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from "@berry/protocol/sessionCitation";
 import { isPeerToolsDisabled } from "@/modules/common/peerTools";
 import { shouldIncludeCoAuthoredBy } from "./claudeSettings";
 import { withSessionJobInstruction } from "@/modules/common/sessionJobInstruction";
@@ -27,13 +27,13 @@ function buildBaseSystemPrompt(env: NodeJS.ProcessEnv): string {
  * Co-authored-by credits to append when enabled
  */
 const CO_AUTHORED_CREDITS = (() => trimIdent(`
-    When making commit messages, you SHOULD also give credit to HAPI like so:
+    When making commit messages, you SHOULD also give credit to Berry Bot like so:
 
     <main commit message>
 
-    via [HAPI](https://hapi.run)
+    via [Berry Bot](https://github.com/miuiadmin/berry-bot)
 
-    Co-Authored-By: HAPI <noreply@hapi.run>
+    Co-Authored-By: Berry Bot <miuiadmin@users.noreply.github.com>
 `))();
 
 /**

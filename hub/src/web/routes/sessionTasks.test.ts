@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
-import type { CreateSessionTaskRequest, SessionTask, SessionTaskRun, UpdateSessionTaskRequest } from '@hapi/protocol'
+import type { CreateSessionTaskRequest, SessionTask, SessionTaskRun, UpdateSessionTaskRequest } from '@berry/protocol'
 import type { Session, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createSessionTaskRoutes, TASK_REQUEST_DRAIN_MAX_BYTES } from './sessionTasks'

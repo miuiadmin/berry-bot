@@ -18,13 +18,13 @@ type ParsedUsageArgs = {
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi usage')} - When agents were working, across every machine on this hub
+${chalk.bold('berry-bot usage')} - When agents were working, across every machine on this hub
 
 ${chalk.bold('Usage:')}
-  hapi usage                      Last 24 hours
-  hapi usage --since 7d
-  hapi usage --since 2026-10-01 --until 2026-10-08
-  hapi usage --json               Machine-readable (schema hapi.activity.v1)
+  berry-bot usage                      Last 24 hours
+  berry-bot usage --since 7d
+  berry-bot usage --since 2026-10-01 --until 2026-10-08
+  berry-bot usage --json               Machine-readable (schema hapi.activity.v1)
 
 ${chalk.bold('Notes:')}
   A turn runs from the agent starting to think until it stops; waits for
@@ -35,7 +35,7 @@ ${chalk.bold('Exit codes:')}
   2 bad arguments · 3 not signed in or refused · 4 hub too old · 1 other
 
 ${chalk.bold('Env:')}
-  HAPI_API_URL / CLI_API_TOKEN (or ~/.hapi/settings.json via \`hapi auth login\`)
+  BERRY_API_URL / CLI_API_TOKEN (or ~/.berry-bot/settings.json via \`berry-bot auth login\`)
 `)
 }
 
@@ -90,10 +90,10 @@ export const usageCommand: CommandDefinition = {
         } catch (error) {
             // Errors go to stderr so --json output on stdout stays parseable.
             if (error instanceof ActivityError) {
-                console.error(chalk.red('hapi usage:'), error.message)
+                console.error(chalk.red('berry-bot usage:'), error.message)
                 process.exit(exitCodeForActivityError(error))
             }
-            console.error(chalk.red('hapi usage:'), error instanceof Error ? error.message : 'Unknown error')
+            console.error(chalk.red('berry-bot usage:'), error instanceof Error ? error.message : 'Unknown error')
             if (process.env.DEBUG) {
                 console.error(error)
             }

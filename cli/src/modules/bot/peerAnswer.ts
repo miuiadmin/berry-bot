@@ -1,5 +1,5 @@
 /**
- * Answer another session's pending request on its behalf (`hapi peer-answer`):
+ * Answer another session's pending request on its behalf (`berry-bot peer-answer`):
  * a worker's tool-permission prompt or its structured question (Claude Code's
  * `AskUserQuestion`, DSH's `ask_user_question`, Cursor's `CursorAskQuestion`,
  * Codex's `request_user_input`). Wraps the routes the web permission cards use:
@@ -27,7 +27,7 @@
  */
 
 import { z } from 'zod'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import { resolveSessionByPrefix, type PingPeerSessionSummary } from '@/modules/pingPeer/pingPeer'
 import {
     BotClientError,

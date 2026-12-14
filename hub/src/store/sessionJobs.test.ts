@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { ATTACHED_JOB_STALE_MS } from '@hapi/protocol'
+import { ATTACHED_JOB_STALE_MS } from '@berry/protocol'
 import { Store } from './index'
 
 /**
  * The meters of jobs whose supervisor is gone (2026-12-11 audit, I-1).
  *
- * `hapi job run` writes the terminal status itself, and it is spawned under the
+ * `berry-bot job run` writes the terminal status itself, and it is spawned under the
  * agent's shell: when the session's process is ended the supervisor goes with it
  * and the row keeps `running` for the rest of the hub's run. What is under test
  * here is the write that ends it — the CAS that leaves a supervisor which is in

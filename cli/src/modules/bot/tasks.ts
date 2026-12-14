@@ -28,7 +28,7 @@ import {
     SessionTaskSchema,
     type CreateSessionTaskRequest,
     type SessionTask
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { BotClientError, botAuthHeaders, botRequest, type BotClientOptions } from './botClient'
 import { humanizeDuration, parseDurationMs, parsePointInTime } from './time'
 
@@ -42,7 +42,7 @@ const tasksPath = (sessionId: string) => `/api/sessions/${encodeURIComponent(ses
 function requireSessionId(sessionId: string | undefined): string {
     const id = (sessionId ?? '').trim()
     if (!id) {
-        throw new BotClientError('bad_args', 'a session id is required (inside a session HAPI_SESSION_ID is set; otherwise pass --session <id>)')
+        throw new BotClientError('bad_args', 'a session id is required (inside a session BERRY_SESSION_ID is set; otherwise pass --session <id>)')
     }
     return id
 }

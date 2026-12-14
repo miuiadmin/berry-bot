@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import QRCode from 'qrcode'
 import { I18nProvider } from '@/lib/i18n-context'
 import { CompanionPairing } from './CompanionPairing'
 
@@ -11,7 +12,7 @@ vi.mock('qrcode', () => ({
 
 const BASE_URL = 'http://192.168.1.20:3001'
 const ACCESS_TOKEN = 'test-access-token'
-const DEEPLINK = `hapicompanion://bind?hub=${encodeURIComponent(BASE_URL)}&code=${ACCESS_TOKEN}`
+const DEEPLINK = `berrybot://bind?hub=${encodeURIComponent(BASE_URL)}&code=${ACCESS_TOKEN}`
 
 const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
 
@@ -72,6 +73,7 @@ describe('CompanionPairing copy link', () => {
             expect(screen.getByRole('button', { name: 'Copied!' })).toBeTruthy()
         })
         expect(screen.getByText(DEEPLINK)).toBeTruthy()
+        expect(QRCode.toCanvas).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), DEEPLINK, expect.any(Object))
     })
 
     it('does not claim success when both copy strategies fail', async () => {

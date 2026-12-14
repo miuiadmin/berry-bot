@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient, ApiError } from '@/api/client'
-import { PASSKEY_ORIGIN, passkeyBase64url } from '@hapi/protocol/passkey'
+import { PASSKEY_ORIGIN, passkeyBase64url } from '@berry/protocol/passkey'
 import { signInWithPasskey } from './passkey'
 
 const start = vi.spyOn(ApiClient.prototype, 'startPasskeyBrowser')

@@ -283,12 +283,12 @@ describe('FilesPage reopen draft transfer', () => {
 
     it('preserves the directory scroll position across route remounts', () => {
         const firstRender = renderFilesPage()
-        const firstScrollRegion = document.querySelector('[data-hapi-session-files-scroll="true"]') as HTMLElement
+        const firstScrollRegion = document.querySelector('[data-berry-session-files-scroll="true"]') as HTMLElement
         firstScrollRegion.scrollTop = 87
         firstRender.unmount()
 
         renderFilesPage()
-        const secondScrollRegion = document.querySelector('[data-hapi-session-files-scroll="true"]') as HTMLElement
+        const secondScrollRegion = document.querySelector('[data-berry-session-files-scroll="true"]') as HTMLElement
         expect(secondScrollRegion.scrollTop).toBe(87)
     })
 })

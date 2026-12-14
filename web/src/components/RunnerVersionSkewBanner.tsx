@@ -31,7 +31,7 @@ export function listSkewedMachines(machines: Machine[]): Machine[] {
  * Compact, minimizable skew banner (#1084 dogfood), a block of the status column.
  * Temp-dismiss (1h, sessionStorage) or minimize so sessions stay clickable.
  * Manual Restart asks hub to stop-runner (escape hatch when version handoff
- * is stuck or HAPI_DISABLE_VERSION_HANDOFF=1). Normal upgrades self-restart.
+ * is stuck or BERRY_DISABLE_VERSION_HANDOFF=1). Normal upgrades self-restart.
  */
 export function RunnerVersionSkewBanner() {
     const { api } = useAppContext()

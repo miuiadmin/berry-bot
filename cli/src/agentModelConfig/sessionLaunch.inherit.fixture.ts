@@ -5,16 +5,16 @@ import { spawn } from 'node:child_process'
  * runtime, for `sessionLaunch.inherit.test.ts`. A wrapper the runner started
  * — the mark in its environment, the plan on its standard input — reads the
  * plan as `runClaude` and `runDsh` do first, then does what its agent's Bash
- * tool does: starts a `hapi` of its own with the environment it has left and
+ * tool does: starts a `berry-bot` of its own with the environment it has left and
  * a standard input nobody ends. Says what became of each in one line of JSON.
  */
 
 if (process.argv[2] === 'descendant') {
-    // The wrapper a session's agent starts (`hapi claude`, `hapi dsh`, `hapi resume`): nothing was written to its standard input, and nobody ends it.
+    // The wrapper a session's agent starts (`berry-bot claude`, `berry-bot dsh`, `berry-bot resume`): nothing was written to its standard input, and nobody ends it.
     await new Promise((resolve) => setTimeout(resolve, 3000))
     const { readSessionLaunch } = await import('./sessionLaunch')
     await readSessionLaunch()
-    console.log(JSON.stringify({ descendantGotPastReading: true, descendantHadMark: process.env.HAPI_MODEL_LAUNCH_VIA_STDIN === '1' }))
+    console.log(JSON.stringify({ descendantGotPastReading: true, descendantHadMark: process.env.BERRY_MODEL_LAUNCH_VIA_STDIN === '1' }))
     process.exit(0)
 }
 
@@ -39,7 +39,7 @@ child.stdin!.destroy()
 console.log(JSON.stringify({
     runtime: `Bun ${Bun.version}`,
     wrapperHadPlan: launch !== null,
-    markLeftInWrapperEnv: process.env.HAPI_MODEL_LAUNCH_VIA_STDIN === '1',
+    markLeftInWrapperEnv: process.env.BERRY_MODEL_LAUNCH_VIA_STDIN === '1',
     descendant: line ? JSON.parse(line) : null,
     descendantStderr: childErr.slice(-300),
 }))

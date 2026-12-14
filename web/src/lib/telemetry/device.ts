@@ -1,23 +1,14 @@
-import type { TelemetryDeviceKind, TelemetryOriginKind } from '@hapi/protocol/telemetry'
+import { HUB_URL_KEY } from '@/lib/storageKeys'
+import type { TelemetryDeviceKind, TelemetryOriginKind } from '@berry/protocol/telemetry'
 import { DEVICE_STORAGE_KEY } from './state'
 import { randomId } from '@/lib/randomId'
 
 /**
  * Device identity & classification (design §4.1 TelemetryDevice).
  *
- * kind priority (研究 §9 开放问题 8 已拍板): android-web 壳标记
- * `window.__HAPI_WEB_SHELL__` → 'berry' > Telegram Mini App → 'telegram' >
- * standalone PWA (navigator.standalone / display-mode) → 'browser'.
+ * Device priority: Telegram Mini App > standalone PWA > browser.
  * origin = 延迟分层键(报告 §2.2 六类慢因判别): local / cf-orange / direct.
  */
-
-declare global {
-    interface Window {
-        /** Injected by the android-web shell (StaticResourceInterceptor) as the
-         *  earliest executing script in the served index.html. */
-        __HAPI_WEB_SHELL__?: boolean
-    }
-}
 
 /**
  * The hub entries that sit behind Cloudflare's orange cloud (hapi.supertoken.lol). By exact
@@ -26,13 +17,9 @@ declare global {
  */
 const CF_ORANGE_HOSTS: readonly string[] = ['hapi.supertoken.lol']
 
-/** Keep in sync with hooks/useServerUrl.ts (HUB_URL_KEY) — the SDK re-resolves
- *  the live hub on every send so a settings-side hub switch needs no reinstall. */
-const HUB_URL_KEY = 'hapi_hub_url'
 
 export function resolveDeviceKind(): TelemetryDeviceKind {
     try {
-        if (typeof window !== 'undefined' && window.__HAPI_WEB_SHELL__ === true) return 'berry'
         if (isTelegramMiniApp()) return 'telegram'
         const nav = navigator as Navigator & { standalone?: boolean }
         if (nav.standalone === true) return 'pwa'

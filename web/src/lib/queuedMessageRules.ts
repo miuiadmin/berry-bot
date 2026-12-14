@@ -1,4 +1,4 @@
-import type { CancelMessageResponse } from '@hapi/protocol/schemas'
+import type { CancelMessageResponse } from '@berry/protocol/schemas'
 import type { DecryptedMessage } from '@/types/api'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { normalizeDecryptedMessage } from '@/chat/normalize'

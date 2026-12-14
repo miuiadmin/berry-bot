@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { parseHermesCommandOptions } from './hermes'
 
 describe('parseHermesCommandOptions', () => {
-    it('forces remote mode and accepts an existing HAPI row', () => {
+    it('forces remote mode and accepts an existing Berry Bot row', () => {
         expect(parseHermesCommandOptions([
-            '--hapi-starting-mode', 'remote',
-            '--existing-session-id', 'hapi-session'
+            '--berry-starting-mode', 'remote',
+            '--existing-session-id', 'berry-bot-session'
         ])).toEqual({
             startingMode: 'remote',
-            existingSessionId: 'hapi-session'
+            existingSessionId: 'berry-bot-session'
         })
     })
 

@@ -93,7 +93,7 @@ function locateRow(seq: number): HTMLElement | null {
 }
 
 function viewportElement(): HTMLElement | null {
-    return document.querySelector<HTMLElement>('[data-hapi-thread-viewport="true"]')
+    return document.querySelector<HTMLElement>('[data-berry-thread-viewport="true"]')
 }
 
 function delay(ms: number): Promise<void> {
@@ -110,7 +110,7 @@ window.__probe = {
         // Content arriving late above the reader: an inserted block the
         // renderer did not know about when it laid the window out.
         const spacer = document.createElement('div')
-        spacer.dataset.hapiGrowSpacer = '1'
+        spacer.dataset.berryGrowSpacer = '1'
         spacer.style.height = `${px}px`
         row.insertAdjacentElement('beforebegin', spacer)
         return true

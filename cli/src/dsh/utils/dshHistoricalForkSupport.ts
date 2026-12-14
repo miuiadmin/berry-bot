@@ -10,7 +10,7 @@ export function resolveDshHistoricalToolchain(): { node: string; bin: string } |
         // tested; only the stock ACP profile layout is accepted.
         const { command, args } = resolveDshAcpCommand()
         if (args.length !== 2 || args[0] !== '--profile' || args[1] !== 'acp') return null
-        const sidecar = process.env.HAPI_DSH_FORK_CLI?.trim()
+        const sidecar = process.env.BERRY_DSH_FORK_CLI?.trim()
         if (sidecar && !isAbsolute(sidecar)) return null
         const node = Bun.which('node')
         const dsh = sidecar || Bun.which(command)

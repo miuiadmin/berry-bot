@@ -26,7 +26,7 @@ describe('appServerConfig', () => {
         expect(params.developerInstructions).toBe(getCodexSystemPrompt());
     });
 
-    it('keeps an explicit base instruction override separate from HAPI developer instructions', () => {
+    it('keeps an explicit base instruction override separate from Berry Bot developer instructions', () => {
         const params = buildThreadStartParams({
             cwd: '/workspace/project',
             mode: { permissionMode: 'default', collaborationMode: 'default' },
@@ -175,7 +175,7 @@ describe('appServerConfig', () => {
         });
     });
 
-    it('concatenates custom developer instructions after HAPI instructions without overriding base instructions', () => {
+    it('concatenates custom developer instructions after Berry Bot instructions without overriding base instructions', () => {
         const params = buildThreadStartParams({
             cwd: '/workspace/project',
             mode: { permissionMode: 'default', collaborationMode: 'default' },
@@ -629,14 +629,14 @@ describe('appServerConfig', () => {
     });
 
     it('builds a structured leading skill input from the native catalog', () => {
-        expect(buildUserInputFromMessage('$hapi inspect @"README.md"', [{
-            name: 'hapi',
-            path: '/home/user/.agents/skills/hapi/SKILL.md',
-            description: 'Manage HAPI',
+        expect(buildUserInputFromMessage('$berry-bot inspect @"README.md"', [{
+            name: 'berry-bot',
+            path: '/home/user/.agents/skills/berry-bot/SKILL.md',
+            description: 'Manage Berry Bot',
             scope: 'user',
             enabled: true
         }])).toEqual([
-            { type: 'skill', name: 'hapi', path: '/home/user/.agents/skills/hapi/SKILL.md' },
+            { type: 'skill', name: 'berry-bot', path: '/home/user/.agents/skills/berry-bot/SKILL.md' },
             { type: 'text', text: ' inspect ' },
             { type: 'mention', name: 'README.md', path: 'README.md' }
         ]);

@@ -1,4 +1,4 @@
-import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
+import { isLiveLifecycleState } from '@berry/protocol/sessionLifecycle'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { NativeAppPromoButton } from '@/components/NativeAppPromo'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
@@ -38,7 +38,7 @@ import {
     DEFAULT_PR_CHIP_DISPLAY,
     getPrimaryGithubPrRef,
     resolveGithubPrChipDisplay
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { formatGithubPrChipDetailParts } from '@/components/SessionPrChip'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'

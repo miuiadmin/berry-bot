@@ -165,8 +165,8 @@ vi.mock('@/modules/common/permission/AcpPermissionHandler', () => ({
     }
 }))
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
         mcpServers: {}
     }))
@@ -200,7 +200,7 @@ async function settlesQuickly(promise: Promise<unknown>): Promise<boolean> {
 function createSessionFromQueue(queue: MessageQueue2<HermesMode>, sessionId: string | null = null) {
     return {
         path: '/tmp/hermes-test',
-        logPath: '/tmp/hermes-test/hapi.log',
+        logPath: '/tmp/hermes-test/berry-bot.log',
         client: {
             rpcHandlerManager: { registerHandler: vi.fn() },
             getMetadata: vi.fn(() => ({})),
@@ -425,7 +425,7 @@ describe('HermesRemoteLauncher', () => {
 
         await launcher.launch()
 
-        // The turn still runs: HAPI-side auto-approval honors the mode even
+        // The turn still runs: Berry Bot-side auto-approval honors the mode even
         // when the Hermes edit axis cannot be switched.
         expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
         expect(session.sendSessionEvent).toHaveBeenCalledWith({
@@ -810,10 +810,10 @@ describe('HermesRemoteLauncher', () => {
         // Park the bridge build: the picker's catalog query arrives while the
         // bridge HTTP server is still being created — before the first
         // establishment has run at all.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let releaseBridge!: () => void
         const bridgeBlocker = new Promise<void>((resolve) => { releaseBridge = resolve })
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(async () => {
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(async () => {
             await bridgeBlocker
             return {
                 server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
@@ -1063,13 +1063,13 @@ describe('HermesRemoteLauncher', () => {
         expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
     })
 
-    it('mounts the hapi MCP bridge servers on a fresh ACP session and stops the server with the launcher', async () => {
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+    it('mounts the berry-bot MCP bridge servers on a fresh ACP session and stops the server with the launcher', async () => {
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         const stop = vi.fn()
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce({
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/hapi', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         const session = createSession()
@@ -1077,7 +1077,7 @@ describe('HermesRemoteLauncher', () => {
 
         await launcher.launch()
 
-        expect(buildHapiMcpBridge).toHaveBeenCalledWith(session.client, {
+        expect(buildBerryMcpBridge).toHaveBeenCalledWith(session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: '/tmp/hermes-test', flavor: 'hermes' },
             askUserTool: { escalate: expect.any(Function) }
@@ -1086,7 +1086,7 @@ describe('HermesRemoteLauncher', () => {
             cwd: '/tmp/hermes-test',
             mcpServers: [{
                 name: 'hapi',
-                command: '/usr/local/bin/hapi',
+                command: '/usr/local/bin/berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
                 env: []
             }]
@@ -1095,12 +1095,12 @@ describe('HermesRemoteLauncher', () => {
         expect(stop).toHaveBeenCalled()
     })
 
-    it('remounts the same hapi MCP bridge servers on resume and on the respawned backend', async () => {
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
-        vi.mocked(buildHapiMcpBridge).mockResolvedValueOnce({
+    it('remounts the same berry-bot MCP bridge servers on resume and on the respawned backend', async () => {
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
+        vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop: vi.fn() },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/hapi', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         // Gateway daemon restart mid-conversation: the first prompt dies with
@@ -1113,7 +1113,7 @@ describe('HermesRemoteLauncher', () => {
 
         const expectedServers = [{
             name: 'hapi',
-            command: '/usr/local/bin/hapi',
+            command: '/usr/local/bin/berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
             env: []
         }]
@@ -1143,9 +1143,9 @@ describe('HermesRemoteLauncher', () => {
         // the bridge tool escalates through the CURRENT permission handler so
         // every client renders the interactive AskUserQuestion card. The
         // captured askUserTool callback is what the MCP server invokes.
-        const { buildHapiMcpBridge } = await import('@/codex/utils/buildHapiMcpBridge')
+        const { buildBerryMcpBridge } = await import('@/codex/utils/buildBerryMcpBridge')
         let escalate: ((input: unknown) => Promise<unknown>) | undefined
-        vi.mocked(buildHapiMcpBridge).mockImplementationOnce(
+        vi.mocked(buildBerryMcpBridge).mockImplementationOnce(
             async (_client: unknown, options?: { askUserTool?: { escalate: (input: unknown) => Promise<unknown> } }) => {
                 escalate = options?.askUserTool?.escalate
                 return {
@@ -1179,24 +1179,24 @@ describe('HermesRemoteLauncher', () => {
     it('threads the session peer-tools preference into the hermes child env', async () => {
         // Same gating contract as the other ACP flavors: the session's
         // captured preference rides the child env so a hermes-shell
-        // `hapi ping-peer` inside the agent respects it.
-        const previous = process.env.HAPI_DISABLE_PEER_TOOLS
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        // `berry-bot ping-peer` inside the agent respects it.
+        const previous = process.env.BERRY_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         try {
             const disabled = createSessionWithBatches([['first', {}]])
             ;(disabled.client as { peerToolsDisabled?: boolean }).peerToolsDisabled = true
             await new HermesRemoteLauncher(disabled as never).launch()
             expect(harness.createCalls).toHaveLength(1)
-            expect(harness.createCalls[0].env?.HAPI_DISABLE_PEER_TOOLS).toBe('1')
+            expect(harness.createCalls[0].env?.BERRY_DISABLE_PEER_TOOLS).toBe('1')
 
             harness.createCalls = []
             const enabled = createSessionWithBatches([['first', {}]])
             ;(enabled.client as { peerToolsDisabled?: boolean }).peerToolsDisabled = false
             await new HermesRemoteLauncher(enabled as never).launch()
-            expect(harness.createCalls[0].env?.HAPI_DISABLE_PEER_TOOLS).toBe('0')
+            expect(harness.createCalls[0].env?.BERRY_DISABLE_PEER_TOOLS).toBe('0')
         } finally {
             if (previous !== undefined) {
-                process.env.HAPI_DISABLE_PEER_TOOLS = previous
+                process.env.BERRY_DISABLE_PEER_TOOLS = previous
             }
         }
     })
@@ -1227,7 +1227,7 @@ describe('HermesRemoteLauncher', () => {
     it('emits a mode-change notice and re-asserts after a foreign current_mode_update', async () => {
         // Another surface (hermes TUI / dashboard) switched the edit policy:
         // the launcher says so, drops the apply dedupe, and the NEXT batch
-        // re-issues session/set_mode with the HAPI-side preference. The
+        // re-issues session/set_mode with the Berry Bot-side preference. The
         // first prompt parks so the change demonstrably lands BETWEEN the
         // two batches (distinct modes keep them separate).
         let releaseFirst!: () => void
@@ -1279,9 +1279,9 @@ describe('HermesRemoteLauncher', () => {
         expect(harness.setModeCalls.map((call) => call.modeId)).toEqual(['default'])
     })
 
-    it('re-asserts the HAPI mode when the established session reports a different one', async () => {
+    it('re-asserts the Berry Bot mode when the established session reports a different one', async () => {
         // Resume after a respawn: hermes reports dont_ask (left over from
-        // another surface), HAPI's session mode is default — the launcher
+        // another surface), Berry Bot's session mode is default — the launcher
         // notices and pushes its own mode back.
         harness.currentMode = 'dont_ask'
         const session = createSession(undefined, 'hermes-existing-1')

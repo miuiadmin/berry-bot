@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { hubEntriesFromEnv, HAPI_HUB_ENTRIES_ENV } from './launchResolution'
+import { hubEntriesFromEnv, BERRY_HUB_ENTRIES_ENV } from './launchResolution'
 import {
     MODEL_RELAY_ACCEPT_ENCODING_HEADER,
     MODEL_RELAY_BODY_ENCODING_HEADER,
@@ -10,7 +10,7 @@ import {
     MODEL_RELAY_FRAME,
     MODEL_RELAY_MODEL_HEADER,
     MODEL_RELAY_RAW_BYTES_HEADER,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { HubEntryManager, getSharedHubEntryManager, resetSharedHubEntryManagerForTests, setSharedHubEntryManager } from '@/api/hubEntryManager'
 import {
     RELAY_CAPS_TTL_MS,
@@ -909,21 +909,21 @@ describe('the hub has more than one entry', () => {
     })
 
     it('the table comes from the variable the runner hands over: hub addresses only, trimmed, without their trailing slashes or repeats', () => {
-        expect(HAPI_HUB_ENTRIES_ENV).toBe('HAPI_HUB_ENTRIES')
+        expect(BERRY_HUB_ENTRIES_ENV).toBe('BERRY_HUB_ENTRIES')
         expect(hubEntriesFromEnv({})).toBeUndefined()
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: '' })).toBeUndefined()
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: 'not json' })).toBeUndefined()
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: '{"a":1}' })).toBeUndefined()
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com', 7]) })).toBeUndefined()
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(['  https://a.example.com/ ', 'https://b.example.com//', 'https://a.example.com']) }))
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: '' })).toBeUndefined()
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: 'not json' })).toBeUndefined()
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: '{"a":1}' })).toBeUndefined()
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com', 7]) })).toBeUndefined()
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(['  https://a.example.com/ ', 'https://b.example.com//', 'https://a.example.com']) }))
             .toEqual(['https://a.example.com', 'https://b.example.com'])
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com']) })).toEqual(['https://a.example.com'])
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com']) })).toEqual(['https://a.example.com'])
         // Read once: the table is not left in the environment for grandchildren (the hub's entry itself stays: later plans are resolved against it).
-        const env: NodeJS.ProcessEnv = { [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com', 'https://b.example.com']), HAPI_HUB_ENTRY: 'https://a.example.com' }
+        const env: NodeJS.ProcessEnv = { [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(['https://a.example.com', 'https://b.example.com']), BERRY_HUB_ENTRY: 'https://a.example.com' }
         expect(hubEntriesFromEnv(env)).toEqual(['https://a.example.com', 'https://b.example.com'])
-        expect(HAPI_HUB_ENTRIES_ENV in env).toBe(false)
-        expect(env.HAPI_HUB_ENTRY).toBe('https://a.example.com')
-        expect(hubEntriesFromEnv({ [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(Array.from({ length: 40 }, (_, i) => `https://h${i}.example.com`)) })).toBeUndefined()
+        expect(BERRY_HUB_ENTRIES_ENV in env).toBe(false)
+        expect(env.BERRY_HUB_ENTRY).toBe('https://a.example.com')
+        expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(Array.from({ length: 40 }, (_, i) => `https://h${i}.example.com`)) })).toBeUndefined()
     })
 })
 
@@ -1030,8 +1030,8 @@ describe('the hub has more than one entry, and the runner moves', () => {
         const second = await startEntry()
         // What this process knows of the hub: these two entries; the runner is on the first, and moves to the second.
         setSharedHubEntryManager(new HubEntryManager({ primaryUrl: first.url, fallbackUrlsEnv: second.url, enablePrimaryProbe: false, stateFilePath: null }))
-        const previous = process.env.HAPI_HUB_ENTRY
-        process.env.HAPI_HUB_ENTRY = first.url
+        const previous = process.env.BERRY_HUB_ENTRY
+        process.env.BERRY_HUB_ENTRY = first.url
         try {
             const proxy = await SessionModelProxy.start({ claude: claudeOn(first.url) })
             proxies.push(proxy)
@@ -1042,14 +1042,14 @@ describe('the hub has more than one entry, and the runner moves', () => {
 
             // An address built on an entry nothing here knows (a gateway reached as if it were the hub's) is sent as it is: refused, not moved.
             const strayEntry = await refusedPort()
-            process.env.HAPI_HUB_ENTRY = strayEntry
+            process.env.BERRY_HUB_ENTRY = strayEntry
             const stray = await SessionModelProxy.start({ claude: claudeOn(strayEntry) })
             proxies.push(stray)
             expect((await call(stray)).status).toBe(502)
             expect(second.seen).toEqual([PATH])
         } finally {
-            if (previous === undefined) delete process.env.HAPI_HUB_ENTRY
-            else process.env.HAPI_HUB_ENTRY = previous
+            if (previous === undefined) delete process.env.BERRY_HUB_ENTRY
+            else process.env.BERRY_HUB_ENTRY = previous
         }
     })
 

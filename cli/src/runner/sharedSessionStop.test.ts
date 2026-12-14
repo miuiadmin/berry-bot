@@ -115,7 +115,7 @@ describe('runtime registry sibling guards (post-restart)', () => {
 
     it('PID-filters shared wrappers while leaving other orphan PIDs killable', () => {
         // Older untracked CLI (9999) and current shared wrapper (4242) both
-        // match the same HAPI session id. Session-wide sibling presence must
+        // match the same Berry Bot session id. Session-wide sibling presence must
         // not skip the argv scan — only the wrapper PID is excluded.
         const orphanPids = [4242, 9999]
         const filtered = orphanPids.filter(

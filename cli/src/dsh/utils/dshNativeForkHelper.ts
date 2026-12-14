@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, open, readFile, realpath, rename, rm, writeFile } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import type { DshHistoricalForkRequest, DshHistoricalForkResponse } from '@hapi/protocol/apiTypes'
+import type { DshHistoricalForkRequest, DshHistoricalForkResponse } from '@berry/protocol/apiTypes'
 import { configuration } from '@/configuration'
 import { projectDshNativeForkTurns, proveDshCompletedTurn } from './dshForkTurnProof'
 import { resolveDshHistoricalToolchain } from './dshHistoricalForkSupport'
@@ -16,7 +16,7 @@ const nativeIdPattern = /^(?:session-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{1
 type ForkResult = Extract<DshHistoricalForkResponse, { type: 'fork' }>
 type Journal = { binding: string; result?: ForkResult }
 
-// Embed the worker in the HAPI executable. It runs under Node, like the stock
+// Embed the worker in the Berry Bot executable. It runs under Node, like the stock
 // DSH CLI; loading DSH's native addons inside Bun is not supported. stdin stays
 // open for the ACP profile. Dedicated private pipes keep its ACP stdout and
 // diagnostics separate. No native event or prompt goes back to the hub.
@@ -166,7 +166,7 @@ export async function runDshHistoricalFork(
         if (!toolchain) return { type: 'error', code: 'unavailable' }
         const { node, bin } = toolchain
         const cwd = await realpath(request.directory)
-        dir = await mkdtemp(join(tmpdir(), 'hapi-dsh-fork-'))
+        dir = await mkdtemp(join(tmpdir(), 'berry-bot-dsh-fork-'))
         const runner = join(dir, 'worker.mjs')
         const patch = join(dir, 'patch.yml')
         await Promise.all([writeFile(runner, workerSource, { mode: 0o600 }), writeFile(patch, patchSource, { mode: 0o600 })])

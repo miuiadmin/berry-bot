@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { parentSectionHasSessionChip } from '@hapi/protocol/peerParentStamp'
+import { parentSectionHasSessionChip } from '@berry/protocol/peerParentStamp'
 import { spawnPeer } from './spawnPeer'
-import { HAPI_BOT_ID_ENV, HAPI_BOT_NAME_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_BOT_ID_ENV, BERRY_BOT_NAME_ENV } from '@/agent/berrySessionEnv'
 
 type MockResponse = { status: number; data: unknown }
 
@@ -41,16 +41,16 @@ function hub() {
 
 describe('spawnPeer worker contract', () => {
     beforeEach(() => {
-        delete process.env.HAPI_SESSION_ID
-        delete process.env[HAPI_BOT_ID_ENV]
-        delete process.env[HAPI_BOT_NAME_ENV]
-        vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', '')
+        delete process.env.BERRY_SESSION_ID
+        delete process.env[BERRY_BOT_ID_ENV]
+        delete process.env[BERRY_BOT_NAME_ENV]
+        vi.stubEnv('BERRY_DISABLE_PEER_TOOLS', '')
     })
 
     afterEach(() => {
         vi.unstubAllEnvs()
-        delete process.env[HAPI_BOT_ID_ENV]
-        delete process.env[HAPI_BOT_NAME_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
+        delete process.env[BERRY_BOT_NAME_ENV]
     })
 
     const spawn = (http: unknown, extra: Partial<Parameters<typeof spawnPeer>[0]> = {}) => spawnPeer({
@@ -80,17 +80,17 @@ describe('spawnPeer worker contract', () => {
         expect(parentSectionHasSessionChip(text, PARENT_ID)).toBe(true)
         expect(text.indexOf('Fix the login tests')).toBeGreaterThan(text.indexOf('## Parent'))
         expect(text.indexOf('## Worker contract')).toBeGreaterThan(text.indexOf('Fix the login tests'))
-        expect(text).toContain('the HAPI bot "Ops" (id bot-1)')
+        expect(text).toContain('Berry Bot coordinator "Ops" (id bot-1)')
         expect(text).toContain('force-pushing')
         expect(onProgress).toHaveBeenCalledWith('appended the worker contract for bot bot-1')
     })
 
-    it('resolves the contract from HAPI_BOT_ID for a bot\'s shell, and null opts out', async () => {
-        process.env[HAPI_BOT_ID_ENV] = 'bot-env'
-        process.env[HAPI_BOT_NAME_ENV] = 'Night Watch'
+    it('resolves the contract from BERRY_BOT_ID for a bot\'s shell, and null opts out', async () => {
+        process.env[BERRY_BOT_ID_ENV] = 'bot-env'
+        process.env[BERRY_BOT_NAME_ENV] = 'Night Watch'
         const h = hub()
         await spawn(h.http)
-        expect(h.delivered.text).toContain('the HAPI bot "Night Watch" (id bot-env)')
+        expect(h.delivered.text).toContain('Berry Bot coordinator "Night Watch" (id bot-env)')
 
         const plain = hub()
         await spawn(plain.http, { workerContract: null })

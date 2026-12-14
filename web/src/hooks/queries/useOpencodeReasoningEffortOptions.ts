@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import type { OpencodeReasoningEffortResponse } from '@hapi/protocol/apiTypes'
+import type { OpencodeReasoningEffortResponse } from '@berry/protocol/apiTypes'
 import type { ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 

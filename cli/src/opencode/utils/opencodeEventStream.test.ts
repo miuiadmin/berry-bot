@@ -208,7 +208,7 @@ describe('subscribeToOpencodeEvents', () => {
         sse.close();
     });
 
-    it('reports v2 scheduled retries with HAPI numbering, sampling and step dedupe boundaries', async () => {
+    it('reports v2 scheduled retries with Berry Bot numbering, sampling and step dedupe boundaries', async () => {
         const sse = createSseStream();
         const fetchImpl = vi.fn(async () => new Response(sse.stream));
         const retries: number[] = [];

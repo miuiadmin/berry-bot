@@ -679,6 +679,7 @@ function AppInner() {
         scope: 'full',
         summaryOnly: false,
         streamDelta: true,
+        timelineApi: api,
         onConnect: handleSessionSseConnect,
         onDisconnect: handleSessionSseDisconnect,
         onAuthError: handleSseClosed,

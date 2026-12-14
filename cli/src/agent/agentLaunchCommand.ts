@@ -1,7 +1,7 @@
 import { accessSync, existsSync, statSync } from 'node:fs'
 import { constants } from 'node:fs'
 import { delimiter, posix, win32 } from 'node:path'
-import type { AgentFlavor } from '@hapi/protocol'
+import type { AgentFlavor } from '@berry/protocol'
 
 type LaunchEnvironment = Record<string, string | undefined>
 
@@ -27,12 +27,12 @@ export function getAgentLaunchCommand(
     flavor: AgentFlavor,
     env: LaunchEnvironment = process.env,
 ): string {
-    if (flavor === 'claude') return env.HAPI_CLAUDE_PATH?.trim() || DEFAULT_COMMANDS.claude
+    if (flavor === 'claude') return env.BERRY_CLAUDE_PATH?.trim() || DEFAULT_COMMANDS.claude
     if (flavor === 'copilot') return env.COPILOT_CLI_PATH?.trim() || DEFAULT_COMMANDS.copilot
-    if (flavor === 'dsh') return env.HAPI_DSH_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.dsh
-    if (flavor === 'hermes') return env.HAPI_HERMES_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.hermes
-    if (flavor === 'berry') return env.HAPI_BERRY_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.berry
-    if (flavor === 'zcode') return env.HAPI_ZCODE_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.zcode
+    if (flavor === 'dsh') return env.BERRY_DSH_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.dsh
+    if (flavor === 'hermes') return env.BERRY_HERMES_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.hermes
+    if (flavor === 'berry') return env.BERRY_AGENT_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.berry
+    if (flavor === 'zcode') return env.BERRY_ZCODE_ACP_COMMAND?.trim() || DEFAULT_COMMANDS.zcode
     return DEFAULT_COMMANDS[flavor]
 }
 

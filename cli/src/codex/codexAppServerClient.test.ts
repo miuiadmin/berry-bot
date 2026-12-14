@@ -108,7 +108,7 @@ describe('CodexAppServerClient process cwd', () => {
 
     it('passes the explicit catalog to a single app-server without preparation processes', async () => {
         const file = process.platform === 'win32' ? 'C:\\Models with spaces\\catalog.json' : '/Models with spaces/catalog.json';
-        vi.stubEnv('HAPI_CODEX_MODEL_CATALOG_JSON', file);
+        vi.stubEnv('BERRY_CODEX_MODEL_CATALOG_JSON', file);
         const client = new CodexAppServerClient();
         try {
             spawnMock.mockReturnValue(fakeChild());

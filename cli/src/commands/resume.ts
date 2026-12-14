@@ -2,11 +2,11 @@ import chalk from 'chalk'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { catalogModelValue, type CatalogModelValue } from '@/agentModelConfig/catalogResume'
-import type { LocalResumeTarget, ResumableSession } from '@hapi/protocol'
+import type { LocalResumeTarget, ResumableSession } from '@berry/protocol'
 import type {
     PermissionModeOf,
     Flavors
-} from '@hapi/protocol/types'
+} from '@berry/protocol/types'
 import { ApiClient } from '@/api/api'
 import type { ReasoningEffort } from '@/codex/appServerTypes'
 import { authAndSetupMachineIfNeeded } from '@/ui/auth'
@@ -292,14 +292,14 @@ async function resolveSessionId(api: ApiClient, machineId: string, args: string[
         for (const [index, session] of sessions.entries()) {
             console.log(formatSessionLine(session, index))
         }
-        throw new Error('Run: hapi resume <session-id>')
+        throw new Error('Run: berry-bot resume <session-id>')
     }
 
     return await selectResumableSession(sessions)
 }
 
 /**
- * Checks and control handoff shared by `hapi resume` and `hapi claude --resume`
+ * Checks and control handoff shared by `berry-bot resume` and `berry-bot claude --resume`
  * before the local launcher reopens `target.sessionId`. Rejects targets that
  * cannot be reopened here; hands an active remote session over to this
  * terminal so only one process ever drives the conversation.
@@ -368,7 +368,7 @@ export function catalogModelNotice(sessionId: string, value: CatalogModelValue):
     return `Session ${sessionId} is on "${value.model}", a model of the hub's catalog (gateway ${value.sourceId}; recorded as ${value.stored}). `
         + 'A terminal cannot start it the way the catalog means it: resumed here, that model goes to this machine\'s own '
         + `${value.agent} as it is written, which does not know it. `
-        + 'Open the session from hapi\'s web or mobile app instead, or switch its model to one of this machine\'s own first.'
+        + 'Open the session from Berry Bot\'s web or mobile app instead, or switch its model to one of this machine\'s own first.'
 }
 
 /**
@@ -443,7 +443,7 @@ export async function checkCatalogModelBeforeLocalResume(target: LocalResumeTarg
         console.log(chalk.gray('Not resumed.'))
         return false
     }
-    throw new Error(`Not resumed: no terminal to confirm on. To resume it here anyway: ${options.wayOn ?? `hapi resume ${target.sessionId} --yolo`}`)
+    throw new Error(`Not resumed: no terminal to confirm on. To resume it here anyway: ${options.wayOn ?? `berry-bot resume ${target.sessionId} --yolo`}`)
 }
 
 export const resumeCommand: CommandDefinition = {

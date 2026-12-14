@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand'
-import { asString, isObject } from '@hapi/protocol'
-import type { KimiModelSummary, KimiModelsResponse } from '@hapi/protocol/apiTypes'
+import { asString, isObject } from '@berry/protocol'
+import type { KimiModelSummary, KimiModelsResponse } from '@berry/protocol/apiTypes'
 import { readKimiLocalConfig } from '@/kimi/utils/config'
 import { logger } from '@/ui/logger'
 import { getErrorMessage } from './rpcResponses'
@@ -27,7 +27,7 @@ export function buildKimiProviderListArgs(): string[] {
 }
 
 /**
- * Extract only the fields HAPI is allowed to transmit. Everything else in the
+ * Extract only the fields Berry Bot is allowed to transmit. Everything else in the
  * `kimi provider list --json` output (api keys, base urls, upstream model ids,
  * context sizes) stays on the machine.
  */

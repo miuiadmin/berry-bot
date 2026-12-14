@@ -28,9 +28,9 @@ import { parsePointInTime } from '@/modules/bot/time'
 import type { CommandDefinition } from './types'
 
 /**
- * `hapi item` — the bot's ledger from a shell (any flavor's session).
- * `hapi item add|set|ask|comment|list|show|done|cancel`. The bot is
- * `HAPI_BOT_ID` inside a bot's home chat, else `--bot <id>`.
+ * `berry-bot item` — the bot's ledger from a shell (any flavor's session).
+ * `berry-bot item add|set|ask|comment|list|show|done|cancel`. The bot is
+ * `BERRY_BOT_ID` inside a bot's home chat, else `--bot <id>`.
  */
 
 export type ParsedItemArgs = {
@@ -56,17 +56,17 @@ const ITEM_ACTIONS = ['add', 'set', 'ask', 'comment', 'list', 'show', 'done', 'c
 
 function showHelp(): void {
     console.log(`
-${chalk.bold('hapi item')} - The bot's ledger of deliverables and decisions
+${chalk.bold('berry-bot item')} - The bot's ledger of deliverables and decisions
 
 ${chalk.bold('Usage:')}
-  hapi item add <title> [--detail <text>] [--status planned|working] [--worker <sessionId>]
-  hapi item set <n> [--status planned|working|waiting|done|canceled] [--title <t>] [--detail <text>] [--worker <sessionId>] [--snooze-until <time>]
-  hapi item ask <n> --question "…" [--option "…" …] [--recommended N] [--detail <background>]
-  hapi item comment <n> <text>
-  hapi item list [--all]
-  hapi item show <n>
-  hapi item done <n> [--detail <result>]
-  hapi item cancel <n>
+  berry-bot item add <title> [--detail <text>] [--status planned|working] [--worker <sessionId>]
+  berry-bot item set <n> [--status planned|working|waiting|done|canceled] [--title <t>] [--detail <text>] [--worker <sessionId>] [--snooze-until <time>]
+  berry-bot item ask <n> --question "…" [--option "…" …] [--recommended N] [--detail <background>]
+  berry-bot item comment <n> <text>
+  berry-bot item list [--all]
+  berry-bot item show <n>
+  berry-bot item done <n> [--detail <result>]
+  berry-bot item cancel <n>
 
 ${chalk.bold('Arguments:')}
   <n>          item number (12 or #12) or item id
@@ -79,9 +79,9 @@ ${chalk.bold('Notes:')}
   One item per deliverable and per decision. Attach the worker session once opened
   (--worker). "ask" puts the item to your owner (needs_you) with options and a
   recommendation; their comment arrives back in this session as a new message.
-  The bot is taken from HAPI_BOT_ID (set inside a bot's home chat), else --bot <id>.
-  Same hub token/namespace as this CLI. On a remote runner, set HAPI_API_URL and
-  CLI_API_TOKEN (or \`hapi auth login\`).
+  The bot is taken from BERRY_BOT_ID (set inside a bot's home chat), else --bot <id>.
+  Same hub token/namespace as this CLI. On a remote runner, set BERRY_API_URL and
+  CLI_API_TOKEN (or \`berry-bot auth login\`).
 
 ${chalk.bold('Exit codes:')}
   0 ok · 2 bad arguments or peer tools disabled · 3 auth · 4 no such item / session · 5 refused by the hub · 1 other
@@ -213,7 +213,7 @@ export function parseItemArgs(args: string[]): ParsedItemArgs {
                 throw new BotClientError('bad_args', 'give the title as a positional or with --title, not both')
             }
             result.title = result.title ?? titleFromPositional
-            if (!result.title?.trim()) throw new BotClientError('bad_args', 'hapi item add <title>')
+            if (!result.title?.trim()) throw new BotClientError('bad_args', 'berry-bot item add <title>')
             if (result.status !== undefined && !['planned', 'working'].includes(result.status)) {
                 throw new BotClientError('bad_args', 'a new item starts as planned or working (--status)')
             }
@@ -225,46 +225,46 @@ export function parseItemArgs(args: string[]): ParsedItemArgs {
             result.itemRef = rest.length > 0 ? toRef(rest[0]!) : undefined
             result.text = result.text ?? rest.slice(1).join(' ')
             if (result.itemRef === undefined || !result.text?.trim()) {
-                throw new BotClientError('bad_args', 'hapi item comment <n> <text>')
+                throw new BotClientError('bad_args', 'berry-bot item comment <n> <text>')
             }
             break
         case 'list':
-            if (rest.length > 0) throw new BotClientError('bad_args', 'hapi item list takes no item')
+            if (rest.length > 0) throw new BotClientError('bad_args', 'berry-bot item list takes no item')
             break
         case undefined:
             break
         default:
-            if (rest.length === 0) throw new BotClientError('bad_args', `hapi item ${result.action} <n>`)
+            if (rest.length === 0) throw new BotClientError('bad_args', `berry-bot item ${result.action} <n>`)
             if (rest.length > 1) throw new BotClientError('bad_args', `unexpected arg: ${rest[1]}`)
             result.itemRef = toRef(rest[0]!)
     }
 
     if (result.action === 'ask' && !result.question?.trim()) {
-        throw new BotClientError('bad_args', 'hapi item ask needs --question "…"')
+        throw new BotClientError('bad_args', 'berry-bot item ask needs --question "…"')
     }
     if (result.action === 'set' && [result.title, result.detail, result.status, result.workerSessionId, result.snoozeUntil].every((value) => value === undefined)) {
-        throw new BotClientError('bad_args', 'hapi item set needs at least one of --status, --title, --detail, --worker, --snooze-until')
+        throw new BotClientError('bad_args', 'berry-bot item set needs at least one of --status, --title, --detail, --worker, --snooze-until')
     }
     if (result.action === 'set' && result.status === 'needs_you') {
-        throw new BotClientError('bad_args', 'needs_you is set by "hapi item ask"; use waiting for work held by someone else')
+        throw new BotClientError('bad_args', 'needs_you is set by "berry-bot item ask"; use waiting for work held by someone else')
     }
     if (result.action !== 'ask' && (result.question !== undefined || result.options.length > 0 || result.recommended !== undefined)) {
-        throw new BotClientError('bad_args', '--question/--option/--recommended are only valid with hapi item ask')
+        throw new BotClientError('bad_args', '--question/--option/--recommended are only valid with berry-bot item ask')
     }
     if (result.action !== 'set' && result.snoozeUntil !== undefined) {
-        throw new BotClientError('bad_args', '--snooze-until is only valid with hapi item set')
+        throw new BotClientError('bad_args', '--snooze-until is only valid with berry-bot item set')
     }
     if (result.action === 'list' && [result.title, result.detail, result.status, result.workerSessionId].some((value) => value !== undefined)) {
-        throw new BotClientError('bad_args', 'hapi item list takes no item fields')
+        throw new BotClientError('bad_args', 'berry-bot item list takes no item fields')
     }
     return result
 }
 
-export const ITEM_USAGE = 'hapi item add|set|ask|comment|list|show|done|cancel'
+export const ITEM_USAGE = 'berry-bot item add|set|ask|comment|list|show|done|cancel'
 
 /**
  * Help and usage are answered before any hub credential is needed: `--help`
- * prints the help and exits 0; a bare `hapi item` prints the help and fails
+ * prints the help and exits 0; a bare `berry-bot item` prints the help and fails
  * with the usage line.
  */
 export function handleItemHelpOrUsage(args: string[]): 'handled' | 'run' {
@@ -293,12 +293,12 @@ export async function handleItemCommand(args: string[], deps: BotClientOptions =
 
     const botId = resolveBotId(parsed.botId)
     if (!botId) {
-        throw new BotClientError('bad_args', 'not a bot session: run inside a bot\'s home chat (HAPI_BOT_ID) or pass --bot <id>')
+        throw new BotClientError('bad_args', 'not a bot session: run inside a bot\'s home chat (BERRY_BOT_ID) or pass --bot <id>')
     }
     // Inside a bot session this is mandatory for writes: the hub takes a write
     // without it as the owner's. Reads (list / show) are open to anyone.
     const fromSessionId = parsed.action === 'list' || parsed.action === 'show'
-        ? process.env.HAPI_SESSION_ID?.trim() || undefined
+        ? process.env.BERRY_SESSION_ID?.trim() || undefined
         : requireWriteFromSessionId()
     // One JWT exchange for the whole command, however many hub calls it makes.
     const request: BotClientOptions & { botId: string; fromSessionId?: string } = { ...deps, auth: deps.auth ?? createBotAuthSource(deps), botId, fromSessionId }
@@ -320,12 +320,12 @@ export async function handleItemCommand(args: string[], deps: BotClientOptions =
                     ...(parsed.workerSessionId ? { workerSessionId: parsed.workerSessionId } : {})
                 }
             })
-            console.log(chalk.green(`hapi item: Created ${formatBotItemLine(item, now)}`))
+            console.log(chalk.green(`berry-bot item: Created ${formatBotItemLine(item, now)}`))
             return
         }
         case 'set': {
             if (parsed.status === 'needs_you') {
-                throw new BotClientError('bad_args', 'needs_you is set by "hapi item ask"; use waiting for work held by someone else')
+                throw new BotClientError('bad_args', 'needs_you is set by "berry-bot item ask"; use waiting for work held by someone else')
             }
             const snoozeMs = typeof parsed.snoozeUntil === 'string' ? parsePointInTime(parsed.snoozeUntil, now) : undefined
             if (typeof parsed.snoozeUntil === 'string' && snoozeMs === null) {
@@ -343,7 +343,7 @@ export async function handleItemCommand(args: string[], deps: BotClientOptions =
                     ...(snoozeMs !== undefined ? { snoozeUntil: snoozeMs } : parsed.snoozeUntil === null ? { snoozeUntil: null } : {})
                 }
             })
-            console.log(chalk.green(`hapi item: Updated ${formatBotItemLine(item, now)}`))
+            console.log(chalk.green(`berry-bot item: Updated ${formatBotItemLine(item, now)}`))
             return
         }
         case 'ask': {
@@ -356,14 +356,14 @@ export async function handleItemCommand(args: string[], deps: BotClientOptions =
                 await updateItem({ ...request, itemId: parsed.itemRef!, body: { detail: parsed.detail } })
             }
             const item = await askItem({ ...request, itemId: parsed.itemRef!, body })
-            console.log(chalk.green(`hapi item: ${formatBotItemLine(item, now)}`))
+            console.log(chalk.green(`berry-bot item: ${formatBotItemLine(item, now)}`))
             console.log(`  ${formatAskText(item.ask).split('\n').join('\n  ')}`)
             console.log('  The owner is notified; their comment comes back into this session as a new message and the item returns to working. End your turn now.')
             return
         }
         case 'comment': {
             const result = await commentItem({ ...request, itemId: parsed.itemRef!, body: { text: parsed.text! } })
-            console.log(chalk.green(`hapi item: Commented on item ${parsed.itemRef}${result.item ? ` ${formatBotItemLine(result.item, now)}` : ''}`))
+            console.log(chalk.green(`berry-bot item: Commented on item ${parsed.itemRef}${result.item ? ` ${formatBotItemLine(result.item, now)}` : ''}`))
             return
         }
         case 'show': {
@@ -387,7 +387,7 @@ export async function handleItemCommand(args: string[], deps: BotClientOptions =
                     ...(parsed.action === 'done' && parsed.detail !== undefined ? { detail: parsed.detail } : {})
                 }
             })
-            console.log(chalk.green(`hapi item: ${formatBotItemLine(item, now)}`))
+            console.log(chalk.green(`berry-bot item: ${formatBotItemLine(item, now)}`))
             return
         }
     }
@@ -403,10 +403,10 @@ export const itemCommand: CommandDefinition = {
             await handleItemCommand(commandArgs)
         } catch (error) {
             if (error instanceof BotClientError) {
-                console.error(chalk.red('hapi item:'), error.message)
+                console.error(chalk.red('berry-bot item:'), error.message)
                 process.exit(exitCodeForBotClientError(error))
             }
-            console.error(chalk.red('hapi item:'), botErrorMessage(error))
+            console.error(chalk.red('berry-bot item:'), botErrorMessage(error))
             if (process.env.DEBUG) {
                 console.error(error)
             }

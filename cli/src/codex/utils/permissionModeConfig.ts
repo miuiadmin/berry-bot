@@ -1,4 +1,4 @@
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 import type { ApprovalPolicyPreset, SandboxMode, SandboxPolicy } from '../appServerTypes';
 
 export type CodexPermissionModeConfig = {
@@ -12,7 +12,7 @@ export function resolveCodexPermissionModeConfig(mode: PermissionModeOf<typeof F
         case 'default':
         case 'autoReview':
             return {
-                // Remote Codex sessions rely on HAPI's approval UI for sandbox escalation.
+                // Remote Codex sessions rely on Berry Bot's approval UI for sandbox escalation.
                 // `on-request` keeps workspace-write sandboxing while still surfacing a
                 // user-approvable elevation request when the model needs it.
                 approvalPolicy: 'on-request',

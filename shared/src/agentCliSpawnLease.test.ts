@@ -13,7 +13,7 @@ import {
 } from './agentCliSpawnLease'
 
 describe('agentCliSpawnLease', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-agent-cli-spawn-lease-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-agent-cli-spawn-lease-'))
 
     afterEach(() => {
         _resetAgentCliSpawnLeaseForTests(dir)

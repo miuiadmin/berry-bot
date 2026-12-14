@@ -178,7 +178,7 @@ describe('VoiceBackendSession', () => {
 
         localStorage.setItem('hapi-voice-backend', 'elevenlabs')
         act(() => {
-            window.dispatchEvent(new Event('hapi-voice-backends-refresh'))
+            window.dispatchEvent(new Event('berry-voice-backends-refresh'))
         })
 
         await waitFor(() => {

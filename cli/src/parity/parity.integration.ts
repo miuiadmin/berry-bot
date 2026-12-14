@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { corpus, names, repo, run, testTimeout } from './run'
 
-const candidate = process.env.HAPI_PARITY_WRAPPER_BIN
+const candidate = process.env.BERRY_PARITY_WRAPPER_BIN
 
 describe.each(names)('%s', name => {
     const golden = JSON.parse(readFileSync(join(corpus, name, 'golden.ts.json'), 'utf8'))

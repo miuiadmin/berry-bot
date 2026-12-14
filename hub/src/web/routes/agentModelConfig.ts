@@ -4,7 +4,7 @@ import {
     RPC_TARGET_MISSING_ERROR_CODE,
     UpdateAgentModelConfigRequestSchema,
     type UpdateAgentModelConfigRequest,
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { readAgentModelConfig, writeAgentModelConfig } from '../../config/agentModelConfig'
 import { AgentModelConfigNotConfiguredError, AgentModelConfigRetiredError } from '../../sync/agentModelConfigCoordinator'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'

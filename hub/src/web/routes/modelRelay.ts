@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { MODEL_SOURCE_ID_PATTERN } from '@hapi/protocol/modelCatalog'
+import { MODEL_SOURCE_ID_PATTERN } from '@berry/protocol/modelCatalog'
 import type { ModelRelayService, RelayAgent } from '../../relay/modelRelay'
 
 /**

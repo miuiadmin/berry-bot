@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HTTP_BODY_READ_TIMEOUT_MS, state } from './state'
-import { TELEMETRY_SELF_HEADER, TELEMETRY_TRACE_HEADER } from '@hapi/protocol/telemetry'
+import { TELEMETRY_SELF_HEADER, TELEMETRY_TRACE_HEADER } from '@berry/protocol/telemetry'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { noteBearerFromHeaders } from './httpObserver'
 import { queuedEventsForTest } from './queue'

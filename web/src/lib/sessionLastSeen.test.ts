@@ -5,7 +5,7 @@ import {
     markListedSessionSeen, markRenderedSessionSeen, markSessionSeen, markSessionUnread, observeSessionReadStates,
     READ_STATE_TELL_INTERVAL_MS,
 } from './sessionLastSeen'
-import type { SessionReadState, SessionReadStateRequest } from '@hapi/protocol'
+import type { SessionReadState, SessionReadStateRequest } from '@berry/protocol'
 import { onStoragePressure } from '@/lib/storagePressure'
 
 const server = (readRevision = 0, version = 0, manualUnread = false): SessionReadState => ({ readRevision, version, manualUnread })

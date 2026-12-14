@@ -4,7 +4,7 @@
  * preserved, fail-open without the private symbol, a request addressed to
  * another process ignored, and a binary without the hook ignoring the request.
  * The compiled binary needs a separate smoke test on a Mac. LAN access itself
- * needs a LAN peer and is not exercised here. Needs HAPI_BUN_EXEC from the test
+ * needs a LAN peer and is not exercised here. Needs BERRY_BUN_EXEC from the test
  * setup.
  */
 import { spawn } from 'node:child_process'
@@ -26,14 +26,14 @@ interface RunResult {
 
 // The spawned bun process is a direct child of this test process.
 function run(args: string[], cwd: string, request: boolean | string): Promise<RunResult> {
-    const env: NodeJS.ProcessEnv = { ...process.env, HAPI_DISCLAIM_TEST_PROBE: 'kept as is' }
+    const env: NodeJS.ProcessEnv = { ...process.env, BERRY_DISCLAIM_TEST_PROBE: 'kept as is' }
     if (request !== false) {
         env[DISCLAIM_RESPONSIBILITY_ENV] = request === true ? String(process.pid) : request
     } else {
         delete env[DISCLAIM_RESPONSIBILITY_ENV]
     }
     return new Promise((resolvePromise, reject) => {
-        const child = spawn(process.env.HAPI_BUN_EXEC!, args, {
+        const child = spawn(process.env.BERRY_BUN_EXEC!, args, {
             cwd,
             detached: true,
             stdio: ['ignore', 'pipe', 'pipe'],
@@ -49,7 +49,7 @@ function run(args: string[], cwd: string, request: boolean | string): Promise<Ru
 }
 
 describe.runIf(process.platform === 'darwin')('macOS responsibility re-exec', () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'hapi-disclaim-')))
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'berry-bot-disclaim-')))
     afterAll(() => rmSync(cwd, { recursive: true, force: true }))
 
     it('re-executes in place as its own responsible process, keeping pid, pipe, group, env and cwd', async () => {
@@ -93,7 +93,7 @@ describe.runIf(process.platform === 'darwin')('macOS responsibility re-exec', ()
 
         expect(result.code, result.stderr).toBe(0)
         expect(result.stderr.trim().split('\n')).toEqual([
-            '[hapi] macOS responsibility disclaim: disclaim symbol not found; executing without it'
+            '[berry-bot] macOS responsibility disclaim: disclaim symbol not found; executing without it'
         ])
         const report = JSON.parse(result.stdout)
         expect(report.pid).toBe(result.spawnedPid)

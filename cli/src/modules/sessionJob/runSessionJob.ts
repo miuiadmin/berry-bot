@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { constants as osConstants } from 'node:os'
-import type { AttachedJobUpsert } from '@hapi/protocol'
+import type { AttachedJobUpsert } from '@berry/protocol'
 import { killProcessByChildProcess } from '@/utils/process'
 import {
     SessionJobError,
@@ -51,7 +51,7 @@ export type RunSessionJobOptions = SessionJobClientOptions & {
     nowImpl?: () => number
     /**
      * How long to keep retrying terminal PATCH while the hub is unreachable
-     * (ECONNREFUSED after `hapi-restart-hub`, brief remat, etc.). Default 10m.
+     * (ECONNREFUSED after `berry-bot-restart-hub`, brief remat, etc.). Default 10m.
      */
     terminalHubDownDeadlineMs?: number
     /** Injected for tests — defaults to tree-kill via killProcessByChildProcess. */
@@ -72,10 +72,10 @@ const TERMINAL_HUB_DOWN_BACKOFF_CAP_MS = 30_000
 
 /** Argv tokens that take this hub (or active stack) down mid-supervision. */
 const HUB_STACK_CONTROL_BASENAMES = new Set([
-    'hapi-restart-hub',
-    'hapi-use-worktree',
-    'hapi-use-driver',
-    'hapi-watch-activate-driver',
+    'berry-bot-restart-hub',
+    'berry-bot-use-worktree',
+    'berry-bot-use-driver',
+    'berry-bot-watch-activate-driver',
 ])
 
 /**
@@ -181,7 +181,7 @@ async function markTerminalWithRetry(options: {
                 loggedHubDownWait = true
                 const message = error instanceof Error ? error.message : String(error)
                 console.error(
-                    `[hapi job run] hub unreachable after child exit (${message}); `
+                    `[berry-bot job run] hub unreachable after child exit (${message}); `
                     + `retrying terminal ${options.status} for up to `
                     + `${Math.round(options.hubDownDeadlineMs / 1000)}s`
                 )
@@ -202,8 +202,8 @@ export async function runSessionJob(options: RunSessionJobOptions): Promise<numb
     if (commandLooksLikeHubStackControl(options.command)) {
         throw new SessionJobError(
             'bad_args',
-            'do not wrap hapi-restart-hub / hapi-use-worktree / hapi-use-driver / '
-            + 'hapi-watch-activate-driver in `hapi job run` — the hub is down exactly when '
+            'do not wrap berry-bot-restart-hub / berry-bot-use-worktree / berry-bot-use-driver / '
+            + 'berry-bot-watch-activate-driver in `berry-bot job run` — the hub is down exactly when '
             + 'the terminal status PATCH must land, leaving a zombie running meter. '
             + 'Run the hub restart outside the job (job = remat/work only; restart after exit).'
         )
@@ -293,7 +293,7 @@ export async function runSessionJob(options: RunSessionJobOptions): Promise<numb
             if (!loggedHeartbeatFailure) {
                 loggedHeartbeatFailure = true
                 const message = error instanceof Error ? error.message : String(error)
-                console.error(`[hapi job run] heartbeat failed (will keep trying): ${message}`)
+                console.error(`[berry-bot job run] heartbeat failed (will keep trying): ${message}`)
             }
         })
     }, heartbeatMs)
@@ -351,7 +351,7 @@ export async function runSessionJob(options: RunSessionJobOptions): Promise<numb
         const stopped = await terminationPromise
         if (!stopped) {
             treeKillFailed = true
-            console.error('[hapi job run] failed to terminate the complete child process tree')
+            console.error('[berry-bot job run] failed to terminate the complete child process tree')
         }
     }
 
@@ -380,7 +380,7 @@ export async function runSessionJob(options: RunSessionJobOptions): Promise<numb
             && (error.code === 'run_mismatch' || error.code === 'not_found')
         )
         const message = error instanceof Error ? error.message : String(error)
-        console.error(`[hapi job run] failed to mark job ${terminalStatus}: ${message}`)
+        console.error(`[berry-bot job run] failed to mark job ${terminalStatus}: ${message}`)
     }
 
     // Child success with a frozen "running" meter (or uncleared descendants) is

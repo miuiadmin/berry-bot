@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractNotifySummary } from '@hapi/protocol';
+import { extractNotifySummary } from '@berry/protocol';
 import {
     UNEXPECTED_STOP_BLOCKED_ACTION,
     formatUnexpectedStopBlockedFooter

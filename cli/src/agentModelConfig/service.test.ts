@@ -24,7 +24,7 @@ describe('cli agentModelConfig', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-cli-model-cfg-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-cli-model-cfg-'))
         dirs.push(dir)
         return dir
     }
@@ -423,7 +423,7 @@ describe('AgentModelConfigService with Claude and DSH', () => {
     const at = (path: string, seconds: number) => utimesSync(path, seconds, seconds)
 
     function sandbox(extraEnv: NodeJS.ProcessEnv = {}) {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-cli-model-both-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-cli-model-both-'))
         dirs.push(dir)
         const settingsPath = join(dir, '.claude', 'settings.json')
         mkdirSync(join(dir, '.claude'), { recursive: true })
@@ -509,7 +509,7 @@ describe('AgentModelConfigService with Claude and DSH', () => {
     })
 
     it('a machine where dsh is a custom server reports that without failing', async () => {
-        const { dir, settingsPath, env } = sandbox({ HAPI_DSH_ACP_COMMAND: '/opt/other-acp' })
+        const { dir, settingsPath, env } = sandbox({ BERRY_DSH_ACP_COMMAND: '/opt/other-acp' })
         const service = new AgentModelConfigService({ baseDir: join(dir, 'agent-model-config'), claudeSettingsPath: settingsPath, runnerEnv: env, runDsh: never })
 
         const res = await service.apply({ revision: 1, profile: { claude: { model: 'glm-5.4[1m]' }, dsh: HUB_DSH } })

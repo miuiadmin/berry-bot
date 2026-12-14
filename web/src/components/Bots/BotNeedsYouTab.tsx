@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BotItem } from '@hapi/protocol'
+import type { BotItem } from '@berry/protocol'
 import { Button } from '@/components/ui/button'
 import { isBotItemSnoozed, type NeedsYouEntry } from '@/lib/bots'
 import { formatRelativeTime } from '@/lib/relativeTime'

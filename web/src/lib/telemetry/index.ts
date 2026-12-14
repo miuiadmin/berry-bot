@@ -1,4 +1,4 @@
-import type { TelemetryDomain, TelemetryLevel } from '@hapi/protocol/telemetry'
+import type { TelemetryDomain, TelemetryLevel } from '@berry/protocol/telemetry'
 import { getOrCreateDeviceId } from './device'
 import { installGlobalHandlers, uninstallGlobalHandlers } from './installers'
 import { startNegotiation } from './negotiate'
@@ -9,7 +9,7 @@ import { resetTelemetryState, state, type TelemetryCaptureOpts } from './state'
 export { TelemetryErrorBoundary } from './ErrorBoundary'
 
 /**
- * hapi web 遥测 SDK 公共面(详细日志模式 P0)。
+ * Berry Bot web 遥测 SDK 公共面(详细日志模式 P0)。
  *
  * - `capture` 入队(SDK 自动补 id/ts/seq/device/level=TELEMETRY_KINDS[kind].minLevel;
  *   未安装 / 等级不足 / 旧 hub(无能力位)→ 静默 no-op);

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
-import { UpdateHubSettingsRequestSchema, type HubSettingsResponse } from '@hapi/protocol'
-import { mergePeerSpawnDefaults } from '@hapi/protocol/peerSpawnDefaults'
+import { UpdateHubSettingsRequestSchema, type HubSettingsResponse } from '@berry/protocol'
+import { mergePeerSpawnDefaults } from '@berry/protocol/peerSpawnDefaults'
 import {
     getSettingsFile,
     readSettingsOrThrowCached,
@@ -93,7 +93,7 @@ export function createHubSettingsRoutes(
             const levelState = await readTelemetryLevelState(dataDir)
             if (levelState.source === 'env') {
                 return c.json({
-                    error: 'telemetryLevel is pinned by HAPI_TELEMETRY_LEVEL',
+                    error: 'telemetryLevel is pinned by BERRY_TELEMETRY_LEVEL',
                     code: 'telemetry_level_pinned_by_env'
                 }, 409)
             }

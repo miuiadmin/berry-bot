@@ -7,8 +7,8 @@ import {
     parseClaudeCatalogValue,
     parseDshModelValue,
     stripClaude1mSuffix,
-} from '@hapi/protocol'
-import type { ClaudeModelSummary, DshModelSummary } from '@hapi/protocol/apiTypes'
+} from '@berry/protocol'
+import type { ClaudeModelSummary, DshModelSummary } from '@berry/protocol/apiTypes'
 import { MODEL_OPTIONS } from '@/components/NewSession/types'
 import { CURSOR_AUTO_MODEL_LABEL } from '@/lib/cursorModelOptions'
 import { getClaudeComposerModelOptions, getNextClaudeComposerModel } from './claudeModelOptions'

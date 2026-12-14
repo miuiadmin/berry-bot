@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
-import type { PrChipDisplayProfile } from '@hapi/protocol'
+import type { PrChipDisplayProfile } from '@berry/protocol'
 import { queryKeys } from '@/lib/query-keys'
 
 export type FeaturesResponse = {
@@ -9,6 +9,7 @@ export type FeaturesResponse = {
         source: 'env' | 'file' | 'default'
     }
     prChipDisplay: PrChipDisplayProfile
+    toolSemantics?: unknown
     /** Hub has a translation provider; gates the per-session "translate input" toggle. */
     inputTranslation?: { available: boolean }
 }

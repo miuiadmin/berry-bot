@@ -11,7 +11,7 @@ import { MessageService } from './messageService'
 import type { EventPublisher } from './eventPublisher'
 import { Store } from '../store'
 import type { Server } from 'socket.io'
-import type { SyncEvent } from '@hapi/protocol/types'
+import type { SyncEvent } from '@berry/protocol/types'
 
 type RoomEmit = { room: string; event: string; data: unknown }
 

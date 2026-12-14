@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 
 type RecordValue = Record<string, unknown>;
 export type OpencodeCompactionTrigger = 'auto' | 'manual' | undefined;

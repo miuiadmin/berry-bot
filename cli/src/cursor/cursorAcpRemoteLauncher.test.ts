@@ -369,20 +369,20 @@ vi.mock('@/agent/permissionAdapter', () => ({
     }
 }));
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async (_client: unknown, options?: { onChangeTitle?: (title: string) => void }) => {
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async (_client: unknown, options?: { onChangeTitle?: (title: string) => void }) => {
         harness.onChangeTitle = options?.onChangeTitle ?? null;
         return {
             server: { stop: () => {} },
             mcpServers: {
-                hapi: { command: 'hapi', args: ['mcp', '--url', 'http://127.0.0.1:1/'] },
+                hapi: { command: 'berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:1/'] },
             },
         };
     },
 }));
 
 vi.mock('./utils/cursorMcpOverlay', () => ({
-    cursorHapiMcpServerId: (sessionId: string) => `hapi-${sessionId}`,
+    cursorBerryMcpServerId: (sessionId: string) => `hapi-${sessionId}`,
     installCursorMcpOverlay: () => {
         harness.overlayCleanup = vi.fn();
         return { cleanup: harness.overlayCleanup };
@@ -397,7 +397,7 @@ vi.mock('./utils/cursorNotifyRuleOverlay', () => ({
     }) => {
         harness.notifyRuleInstallCalls.push(opts);
         harness.notifyRuleCleanup = vi.fn();
-        return { rulePath: `${opts.cwd}/.cursor/rules/hapi-session.mdc`, cleanup: harness.notifyRuleCleanup };
+        return { rulePath: `${opts.cwd}/.cursor/rules/berry-session.mdc`, cleanup: harness.notifyRuleCleanup };
     },
 }));
 
@@ -411,7 +411,7 @@ vi.mock('@/ui/logger', () => ({
 
 import { classifyCursorAcpLoadError, cursorAcpRemoteLauncher } from './cursorAcpRemoteLauncher';
 import { createCursorAcpBackend } from './utils/cursorAcpBackend';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { CursorSession } from './session';
 import { ApiSessionClient } from '@/api/apiSession';
 import {
@@ -650,7 +650,7 @@ describe('cursorAcpRemoteLauncher', () => {
         harness.notifyRuleCleanup = null;
         harness.agentActivityListener = null;
         resetSessionSummaryContractForTests();
-        delete process.env.HAPI_SESSION_SUMMARY_CONTRACT;
+        delete process.env.BERRY_SESSION_SUMMARY_CONTRACT;
         harness.titleSyncControllers = [];
         harness.titleSyncRegistered = [];
         harness.onChangeTitle = null;
@@ -671,7 +671,7 @@ describe('cursorAcpRemoteLauncher', () => {
         setAutoBridgeTransientModelErrors(false);
         _resetSharedCursorModelsCacheForTests();
         resetSessionSummaryContractForTests();
-        delete process.env.HAPI_SESSION_SUMMARY_CONTRACT;
+        delete process.env.BERRY_SESSION_SUMMARY_CONTRACT;
     });
 
     it('does not auto-bridge after a soft-steer accepted newer input', async () => {
@@ -3241,9 +3241,9 @@ describe('cursorAcpRemoteLauncher', () => {
         expect(harness.notifyRuleCleanup).toHaveBeenCalled();
     });
 
-    it('drops post-done harness speech after the HAPI prompt ends (#2267)', async () => {
+    it('drops post-done harness speech after the Berry Bot prompt ends (#2267)', async () => {
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
         let releasePrompt!: () => void;
         harness.deferPrompt = new Promise<void>((resolve) => {
             releasePrompt = resolve;
@@ -3280,7 +3280,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
     it('forwards a coalesced done footer without the buried harness prose (#2268)', async () => {
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
         harness.promptMessages = [
             {
                 type: 'text',
@@ -3306,7 +3306,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
     it('does not truncate coalesced speech while a soft-steer is outstanding (#2268)', async () => {
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
         let releasePrompt!: () => void;
         let releaseSoftSteer!: () => void;
         harness.deferPrompt = new Promise<void>((resolve) => {
@@ -5215,7 +5215,7 @@ describe('cursorAcpRemoteLauncher', () => {
     // original settled text or the turn reports ready with no banner.
     it('classifies an inline failure appended after a done footer in the same segment', async () => {
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
         harness.emitTextOnPrompt = `Done.\n${doneFooter}\nError: T: [resource_exhausted] Error`;
 
         const session = makeSession(null, { keepQueueOpen: true });
@@ -5241,7 +5241,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
     it('classifies an inline failure arriving in a segment after a done footer', async () => {
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
         harness.promptMessageBatches = [[
             { type: 'text', text: `Done.\n${doneFooter}` },
             { type: 'text', text: 'Error: T: [resource_exhausted] Error' }
@@ -6079,7 +6079,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await new Promise((r) => setTimeout(r, 30));
 
         expect(harness.promptCalls).toBe(1);
-        expect(JSON.stringify(harness.prompts)).not.toContain('[HAPI bridge');
+        expect(JSON.stringify(harness.prompts)).not.toContain('[Berry Bot bridge');
 
         session.queue.close();
         await launchPromise;
@@ -6744,7 +6744,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await launchPromise;
     });
 
-    // An internal control command is HAPI's own, not a newer task instruction.
+    // An internal control command is Berry Bot's own, not a newer task instruction.
     // Letting the dequeued `/auto-review` toggle slash set supersededByUserTurn
     // durably removed Bridge & retry for an error the operator never replaced.
     it('keeps a bridgeable modelError when only an internal control command is dequeued', async () => {
@@ -6793,7 +6793,7 @@ describe('cursorAcpRemoteLauncher', () => {
             ).toBe(true);
         });
 
-        // The control command is HAPI's own and must not supersede the error.
+        // The control command is Berry Bot's own and must not supersede the error.
         expect((metadata.lastModelError as { supersededByUserTurn?: boolean } | undefined)
             ?.supersededByUserTurn).not.toBe(true);
 
@@ -7032,7 +7032,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
         await vi.waitFor(() => expect(harness.promptSends).toBe(2));
         const dispatched = JSON.stringify(harness.prompts);
-        expect(dispatched).not.toContain('[HAPI bridge');
+        expect(dispatched).not.toContain('[Berry Bot bridge');
         expect(dispatched).toContain('correction instead of retry');
 
         session.queue.close();
@@ -7097,7 +7097,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
         expect(harness.promptSends).toBe(1);
         const dispatched = JSON.stringify(harness.prompts);
-        expect(dispatched).not.toContain('[HAPI bridge');
+        expect(dispatched).not.toContain('[Berry Bot bridge');
         expect(client.sendSessionEvent.mock.calls.some(
             (call) => call[0]?.type === 'modelErrorBridged'
         )).toBe(false);
@@ -7163,7 +7163,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await launchPromise;
 
         expect(harness.promptSends).toBe(1);
-        expect(JSON.stringify(harness.prompts)).not.toContain('[HAPI bridge');
+        expect(JSON.stringify(harness.prompts)).not.toContain('[Berry Bot bridge');
         expect(client.sendSessionEvent.mock.calls.some(
             (call) => call[0]?.type === 'modelErrorBridged'
         )).toBe(false);
@@ -7357,7 +7357,7 @@ describe('cursorAcpRemoteLauncher', () => {
             await vi.waitFor(() => {
                 expect(JSON.stringify(harness.prompts)).toContain('after stop');
             });
-            expect(JSON.stringify(harness.prompts)).not.toContain('[HAPI bridge');
+            expect(JSON.stringify(harness.prompts)).not.toContain('[Berry Bot bridge');
             session.queue.close();
             await launchPromise;
         } finally {
@@ -7454,7 +7454,7 @@ describe('cursorAcpRemoteLauncher', () => {
             await vi.waitFor(() => {
                 expect(JSON.stringify(harness.prompts)).toContain('after stop');
             });
-            expect(JSON.stringify(harness.prompts)).not.toContain('[HAPI bridge');
+            expect(JSON.stringify(harness.prompts)).not.toContain('[Berry Bot bridge');
             session.queue.close();
             await launchPromise;
         } finally {
@@ -7642,7 +7642,7 @@ describe('cursorAcpRemoteLauncher', () => {
                 expect(JSON.stringify(harness.prompts)).toContain('do the work again');
             });
             await new Promise<void>(resolve => setTimeout(resolve, 120));
-            expect(JSON.stringify(harness.prompts)).not.toContain('[HAPI bridge');
+            expect(JSON.stringify(harness.prompts)).not.toContain('[Berry Bot bridge');
             session.queue.close();
             await launchPromise;
         } finally {

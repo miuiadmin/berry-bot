@@ -7,7 +7,7 @@ import {
     VOICE_MAX_DURATION_DEFAULT_SECONDS,
     VOICE_MAX_DURATION_MAX_SECONDS,
     VOICE_MAX_DURATION_MIN_SECONDS
-} from '@hapi/protocol/voice'
+} from '@berry/protocol/voice'
 import { DICTATION_PROVIDER_PRESETS, dictationOnboardProviders, hasOpenAICompatibleCredentials, type DictationProviderPreset } from './transcriptionProviders'
 
 type DictationProvider = DictationProviderPreset | 'deepgram' | 'openai-compatible'

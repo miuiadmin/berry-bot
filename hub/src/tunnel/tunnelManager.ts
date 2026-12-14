@@ -11,15 +11,11 @@
 import { spawn, type Subprocess } from 'bun'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { platform, arch, homedir } from 'node:os'
+import { platform, arch } from 'node:os'
 import { isBunCompiled } from '../utils/bunCompiled'
-import { APP_VERSION } from '@hapi/protocol'
+import { APP_VERSION } from '@berry/protocol'
 
-function getHapiHome(): string {
-    return process.env.HAPI_HOME
-        ? process.env.HAPI_HOME.replace(/^~/, homedir())
-        : join(homedir(), '.hapi')
-}
+import { resolveHubHome } from '../config/paths'
 
 function getPlatformDir(): string {
     const platformName = platform()
@@ -43,8 +39,8 @@ function getTunwgPath(): string {
     const tunwgBinary = isWin ? 'tunwg.exe' : 'tunwg'
 
     if (isBunCompiled()) {
-        const hapiHome = getHapiHome()
-        const runtimePath = join(hapiHome, 'runtime', APP_VERSION)
+        const berryHome = resolveHubHome()
+        const runtimePath = join(berryHome, 'runtime', APP_VERSION)
         return join(runtimePath, 'tools', 'tunwg', tunwgBinary)
     }
 
@@ -112,7 +108,7 @@ export class TunnelManager {
         const env: Record<string, string> = { ...process.env as Record<string, string> }
 
         if (!env.TUNWG_PATH) {
-            env.TUNWG_PATH = join(getHapiHome(), 'tunwg')
+            env.TUNWG_PATH = join(resolveHubHome(), 'tunwg')
         }
 
         if (this.config.apiDomain) {

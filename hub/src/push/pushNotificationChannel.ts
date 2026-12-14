@@ -1,3 +1,4 @@
+import { readHubEnv } from '../config/environment'
 import type { Session } from '../sync/syncEngine'
 import type {
     ModelErrorNotification,
@@ -21,13 +22,13 @@ export class PushNotificationChannel implements NotificationChannel {
     ) {}
 
     /**
-     * Debug observability: gated on `HAPI_NOTIFY_DEBUG=1`. Lets the operator
+     * Debug observability: gated on `BERRY_NOTIFY_DEBUG=1`. Lets the operator
      * see which branch each notification took so we can root-cause "still
      * getting PWA notifications" reports without committing permanent log
      * spam to the hub journal.
      */
     private logBranch(method: string, namespace: string, branch: string, extra: string = ''): void {
-        if (process.env.HAPI_NOTIFY_DEBUG !== '1') return
+        if (readHubEnv('BERRY_NOTIFY_DEBUG') !== '1') return
         const note = extra ? ` ${extra}` : ''
         console.log(`[Push.${method}] ns=${namespace} ${branch}${note}`)
     }

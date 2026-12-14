@@ -5,11 +5,11 @@ import type {
     UsageQueryTemplate,
     UsageQueryWindow,
     UsageQueryWindowSpec
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import {
     USAGE_QUERY_MAX_RESPONSE_BYTES,
     USAGE_QUERY_TIMEOUT_MS
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import type { ResolvedUsageCredentials } from './credentials'
 
 type FetchResponseLike = {
@@ -206,7 +206,7 @@ async function readBoundedResponseText(response: FetchResponseLike): Promise<str
     return new TextDecoder().decode(bytes)
 }
 
-/** Convert one response window into the normalized Hapi shape. */
+/** Convert one response window into the normalized Berry Bot shape. */
 export function normalizeUsageWindow(body: unknown, spec: UsageQueryWindowSpec): UsageQueryWindow | null {
     let percent: number | null = null
     const direct = parseNumber(getUsageJsonPath(body, spec.percentPath))

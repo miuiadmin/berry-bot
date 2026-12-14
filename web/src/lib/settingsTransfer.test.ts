@@ -42,6 +42,8 @@ const NOT_SETTINGS_KEYS = new Set([
     'hapi:queued-edit-recovery',
     'hapi:message-window:v2:',
     'hapi:message-window:v3:', // cached transcript windows + their __lru__ index (device-local)
+    'hapi-timeline-cache',
+    'hapi-composer-drafts',
     'hapi-offline-cache', // IndexedDB offline cache db name (device-local)
     'hapi:aborted-sends:v1', // sends cancelled in flight, until the hub's answer settles (device-local); one list, as an earlier version kept them
     'hapi:aborted-send:v2:', // the same, one entry per key
@@ -65,17 +67,6 @@ const NOT_SETTINGS_KEYS = new Set([
     'hapi.scratchlist.v2.migrated.',
     // Not storage keys: event names and the export file format tag
     'hapi-web-settings',
-    'hapi-chat-shortcuts-change',
-    'hapi-color-theme-change',
-    'hapi-composer-toolbar-layout-change',
-    'hapi-session-preview-limit-changed',
-    'hapi-tool-card-display-mode-change',
-    'hapi-transcription-providers-refresh',
-    'hapi-voice-backends-refresh',
-    'hapi-voice-input-change',
-    'hapi.push.subscriptionChanged',
-    'hapi.sessionReadState.changed',
-    'hapi:codex-imported-sessions-updated',
     'hapi.supertoken.lol', // a hub entry's host, classified for telemetry (lib/telemetry/device.ts)
 ])
 

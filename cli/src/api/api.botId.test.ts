@@ -33,7 +33,7 @@ function sessionRow() {
         updatedAt: now,
         active: true,
         activeAt: now,
-        metadata: { path: '/home/ops/.hapi/bots/ops', host: 'test-host' },
+        metadata: { path: '/home/ops/.berry-bot/bots/ops', host: 'test-host' },
         metadataVersion: 1,
         agentState: null,
         agentStateVersion: 0,
@@ -49,7 +49,7 @@ function sessionRow() {
 
 describe('ApiClient bootstrap botId', () => {
     beforeEach(() => {
-        configuration._setApiUrl('https://hapi.example.com')
+        configuration._setApiUrl('https://berry-bot.example.com')
         configuration._setExtraHeaders({})
         axiosGetMock.mockReset()
         axiosPostMock.mockReset()
@@ -72,7 +72,7 @@ describe('ApiClient bootstrap botId', () => {
         const client = await ApiClient.create()
         const session = await client.getOrCreateSession({
             tag: 'test',
-            metadata: { path: '/home/ops/.hapi/bots/ops', host: 'test-host' },
+            metadata: { path: '/home/ops/.berry-bot/bots/ops', host: 'test-host' },
             state: null
         })
 

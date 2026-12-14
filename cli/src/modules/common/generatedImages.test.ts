@@ -201,7 +201,7 @@ describe('generatedImages', () => {
     })
 
     it('ignores URI-only ACP image blocks that would read local disk without a permission prompt', async () => {
-        const dir = join(tmpdir(), `hapi-acp-uri-only-${Date.now()}`)
+        const dir = join(tmpdir(), `berry-bot-acp-uri-only-${Date.now()}`)
         mkdirSync(dir, { recursive: true })
         const path = join(dir, 'secret.png')
         writeFileSync(path, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]))
@@ -218,7 +218,7 @@ describe('generatedImages', () => {
     })
 
     it('registers images from local file paths in ACP uri blocks', async () => {
-        const dir = join(tmpdir(), `hapi-acp-image-${Date.now()}`)
+        const dir = join(tmpdir(), `berry-bot-acp-image-${Date.now()}`)
         mkdirSync(dir, { recursive: true })
         const path = join(dir, 'inline.png')
         const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
@@ -230,7 +230,7 @@ describe('generatedImages', () => {
     })
 
     it('registers mp4 from local file paths after MIME sniffing', async () => {
-        const dir = join(tmpdir(), `hapi-inline-mp4-${Date.now()}`)
+        const dir = join(tmpdir(), `berry-bot-inline-mp4-${Date.now()}`)
         mkdirSync(dir, { recursive: true })
         const path = join(dir, 'inline.mp4')
         const bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
@@ -242,7 +242,7 @@ describe('generatedImages', () => {
     })
 
     it('readBoundedRegularFile rejects oversize files without allocating the full path size', async () => {
-        const dir = join(tmpdir(), `hapi-bounded-read-${Date.now()}`)
+        const dir = join(tmpdir(), `berry-bot-bounded-read-${Date.now()}`)
         mkdirSync(dir, { recursive: true })
         const path = join(dir, 'big.bin')
         writeFileSync(path, Buffer.alloc(1024, 0xab))
@@ -252,7 +252,7 @@ describe('generatedImages', () => {
     })
 
     it.skipIf(process.platform === 'win32')('rejects a POSIX FIFO without waiting for a writer', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-bounded-fifo-'))
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-bounded-fifo-'))
         const fifo = join(dir, 'image.png')
         try {
             await execFileAsync('mkfifo', [fifo])
@@ -260,17 +260,17 @@ describe('generatedImages', () => {
             const script = `
                 const { readBoundedRegularFile } = await import(${JSON.stringify(moduleUrl)})
                 try {
-                    await readBoundedRegularFile(process.env.HAPI_FIFO_PATH, 1024)
+                    await readBoundedRegularFile(process.env.BERRY_FIFO_PATH, 1024)
                     console.log('unexpected success')
                 } catch (error) {
                     console.log(error instanceof Error ? error.message : String(error))
                 }
             `
-            const bunExec = process.env.HAPI_BUN_EXEC
-            if (!bunExec) throw new Error('HAPI_BUN_EXEC is required for the FIFO subprocess test')
+            const bunExec = process.env.BERRY_BUN_EXEC
+            if (!bunExec) throw new Error('BERRY_BUN_EXEC is required for the FIFO subprocess test')
             const child = spawn(bunExec, ['--eval', script], {
                 cwd: process.cwd(),
-                env: { ...process.env, HAPI_FIFO_PATH: fifo },
+                env: { ...process.env, BERRY_FIFO_PATH: fifo },
                 stdio: ['ignore', 'pipe', 'pipe'],
             })
             const stdout: Buffer[] = []

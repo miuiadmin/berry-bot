@@ -1,4 +1,4 @@
-import type { AgentState, AgentStateCompletedRequest, Metadata, Session, SyncEvent } from '@hapi/protocol/types'
+import type { AgentState, AgentStateCompletedRequest, Metadata, Session, SyncEvent } from '@berry/protocol/types'
 import { computeWeakEtag } from './weakEtag'
 
 /**

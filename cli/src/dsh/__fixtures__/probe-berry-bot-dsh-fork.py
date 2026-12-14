@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """macOS full-stack acceptance probe; needs bun, real dsh, zstd and workspace dependencies.
 
-From the repository root: python3 -B cli/src/dsh/__fixtures__/probe-hapi-dsh-fork.py
+From the repository root: python3 -B cli/src/dsh/__fixtures__/probe-berry-bot-dsh-fork.py
 Use --source-only to check the real Web/Runner/DSH projection before fork RPC wiring lands.
 Use --extras for repeated previews/confirmation and a mismatched epoch. --archive-reopen
 also tests lifecycle recovery; some macOS sandbox-exec environments block setuid /bin/ps,
@@ -32,8 +32,8 @@ import uuid
 
 
 REPO = Path(__file__).resolve().parents[4]
-PREFIX, SUFFIX, CHILD, PARENT, REOPEN = [f'HAPI_FORK_{part}_O9Q7' for part in ('FIRST', 'SECOND', 'CHILD', 'PARENT', 'REOPEN')]
-ANSWERS = {prompt: f'HAPI_FAKE_REPLY_{i}_VC2K' for i, prompt in enumerate((PREFIX, SUFFIX, CHILD, PARENT, REOPEN), 1)}
+PREFIX, SUFFIX, CHILD, PARENT, REOPEN = [f'BERRY_FORK_{part}_O9Q7' for part in ('FIRST', 'SECOND', 'CHILD', 'PARENT', 'REOPEN')]
+ANSWERS = {prompt: f'BERRY_FAKE_REPLY_{i}_VC2K' for i, prompt in enumerate((PREFIX, SUFFIX, CHILD, PARENT, REOPEN), 1)}
 SANDBOX = '/usr/bin/sandbox-exec'
 LOCAL_NET = ('(version 1)(allow default)(deny network*)'
              '(allow network-bind network-inbound (local ip "localhost:*"))'
@@ -139,7 +139,7 @@ class Probe:
         self.jwt = None
         self.processes = {}
         self.sessions = set()
-        for name in ('hapi', 'dsh', 'os', 'agents', 'work', 'tmp', 'cache', 'config'):
+        for name in ('berry-bot', 'dsh', 'os', 'agents', 'work', 'tmp', 'cache', 'config'):
             (home / name).mkdir()
         self.work = home / 'work'
         model_port, self.requests = start_model(stack)
@@ -151,16 +151,16 @@ class Probe:
         self.env = dict(PATH=os.pathsep.join(dict.fromkeys([str(Path(bun).parent), str(Path(dsh).parent),
             '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])), HOME=str(home / 'os'),
             TMPDIR=str(home / 'tmp'), XDG_CONFIG_HOME=str(home / 'config'), XDG_CACHE_HOME=str(home / 'cache'),
-            HAPI_HOME=str(home / 'hapi'), DB_PATH=str(home / 'hapi' / 'hapi.db'),
-            HAPI_API_URL=self.base, HAPI_PUBLIC_URL=self.base, HAPI_LISTEN_HOST='127.0.0.1', HAPI_LISTEN_PORT=str(hub_port),
-            HAPI_TELEMETRY_LEVEL='0', TELEGRAM_NOTIFICATION='false', SERVERCHAN_NOTIFICATION='false',
-            HAPI_INVOKED_CWD=str(self.work), HAPI_BUN_EXEC=bun, CLI_API_TOKEN=self.token,
+            BERRY_HOME=str(home / 'berry-bot'), DB_PATH=str(home / 'berry-bot' / 'berry-bot.db'),
+            BERRY_API_URL=self.base, BERRY_PUBLIC_URL=self.base, BERRY_LISTEN_HOST='127.0.0.1', BERRY_LISTEN_PORT=str(hub_port),
+            BERRY_TELEMETRY_LEVEL='0', TELEGRAM_NOTIFICATION='false', SERVERCHAN_NOTIFICATION='false',
+            BERRY_INVOKED_CWD=str(self.work), BERRY_BUN_EXEC=bun, CLI_API_TOKEN=self.token,
             DSH_HOME=str(home / 'dsh'), DSH_AGENTS_HOME=str(home / 'agents'), DSH_TELEMETRY_DISABLED='1',
-            DSH_PERMISSION_MODE='read-only', HAPI_DSH_ACP_COMMAND=dsh,
-            HAPI_DSH_ACP_ARGS_JSON='["--profile","acp"]',
+            DSH_PERMISSION_MODE='read-only', BERRY_DSH_ACP_COMMAND=dsh,
+            BERRY_DSH_ACP_ARGS_JSON='["--profile","acp"]',
             DEEPSEEK_BASE_URL=f'http://127.0.0.1:{model_port}', DEEPSEEK_API_KEY=self.model_key)
         if fork_cli is not None:
-            self.env['HAPI_DSH_FORK_CLI'] = fork_cli
+            self.env['BERRY_DSH_FORK_CLI'] = fork_cli
         (home / 'dsh' / 'cordis.patch.yml').write_text('''- id: acp
   config:
     provider: deepseek-official
@@ -371,7 +371,7 @@ db.close();
         proof = self.projection(source, native, anchor)
         need(proof.get('kept') == 1 and proof.get('hubTurns') == proof.get('nativeTurns') == 2
              and proof.get('webMatchesStoredProof') is True and isinstance(proof.get('cutEndSeq'), int),
-             'the real HAPI projection does not prove a native cut')
+             'the real Berry Bot projection does not prove a native cut')
         if source_only:
             return
         source_rows, source_disk = self.history(source), self.native_snapshot(native)
@@ -396,7 +396,7 @@ db.close();
         result = self.api(f'/sessions/{source}/fork', confirm)
         child = result['sessionId']
         self.sessions.add(child)
-        need(child != source, 'fork must create an independent HAPI session')
+        need(child != source, 'fork must create an independent Berry Bot session')
         child_state = self.idle(child)['metadata']
         child_native = child_state['dshSessionId']
         need(child_native != native and child_state['forkedFrom'] == source, 'fork must bind a distinct native child')
@@ -448,7 +448,7 @@ db.close();
                        lambda row: not row['active'] and row['metadata'].get('lifecycleState') == 'archived')
             reopened = self.api(f'/sessions/{child}/reopen', {})
             need(reopened['sessionId'] == child and self.idle(child)['metadata']['dshSessionId'] == child_native,
-                 'reopen changed HAPI or native identity')
+                 'reopen changed Berry Bot or native identity')
             self.turn(child, REOPEN)
             model_conversation(self.requests, REOPEN, [PREFIX, ANSWERS[PREFIX], CHILD, ANSWERS[CHILD], REOPEN])
             say(stage='archive_reopen', keptWebAndNativeIdentity=True, reopenedOutboundVerified=True)
@@ -468,7 +468,7 @@ def main():
     bun, dsh = (os.path.abspath(path) for path in (options.bun, options.dsh))
     # Run outside the checkout so dotenv discovery and provider workspace context
     # start at an empty synthetic workspace, never at the real user repository.
-    with tempfile.TemporaryDirectory(prefix='hapi-dsh-fork-', dir='/tmp') as home, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='berry-bot-dsh-fork-', dir='/tmp') as home, ExitStack() as stack:
         probe = Probe(stack, Path(home).resolve(), bun, dsh, options.fork_cli)
         try:
             probe.execute(options.source_only, options.extras, options.archive_reopen)

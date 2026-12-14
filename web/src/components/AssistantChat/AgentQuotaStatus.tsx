@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AgentQuotaBucket, AgentQuotasResponse } from '@hapi/protocol/apiTypes'
+import type { AgentQuotaBucket, AgentQuotasResponse } from '@berry/protocol/apiTypes'
 import * as Popover from '@radix-ui/react-popover'
 import { useQuery } from '@tanstack/react-query'
 import { useAppContext } from '@/lib/app-context'

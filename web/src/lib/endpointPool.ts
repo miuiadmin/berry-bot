@@ -1,6 +1,7 @@
+import { FALLBACK_ORIGINS_STORAGE_KEY } from '@/lib/storageKeys'
 import { getRuntimeFallbackOriginsRaw } from '@/lib/runtime-config'
 
-export const FALLBACK_ORIGINS_STORAGE_KEY = 'hapi_fallback_origins'
+export { FALLBACK_ORIGINS_STORAGE_KEY }
 export const DEFAULT_FAILOVER_THRESHOLD = 3
 export const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 5_000
 /** Out-of-band primary recovery probe cadence while operating on a fallback origin (4 min, within 3-5 min). */
@@ -82,8 +83,8 @@ function readLocalStorageFallbackRaw(): string | null {
 
 function readGlobalFallbackRaw(): unknown {
     try {
-        const g = globalThis as { __HAPI_FALLBACK_ORIGINS__?: unknown }
-        return g.__HAPI_FALLBACK_ORIGINS__
+        const g = globalThis as { __BERRY_FALLBACK_ORIGINS__?: unknown; __HAPI_FALLBACK_ORIGINS__?: unknown }
+        return g.__BERRY_FALLBACK_ORIGINS__ ?? g.__HAPI_FALLBACK_ORIGINS__
     } catch {
         return undefined
     }
@@ -91,7 +92,7 @@ function readGlobalFallbackRaw(): unknown {
 
 /**
  * Reads optional fallback API origins from `localStorage['hapi_fallback_origins']`,
- * global runtime injection (`__HAPI_FALLBACK_ORIGINS__`), or `VITE_FALLBACK_ORIGINS`.
+ * global runtime injection (`__BERRY_FALLBACK_ORIGINS__`, formerly `__HAPI_FALLBACK_ORIGINS__`), or `VITE_FALLBACK_ORIGINS`.
  * Returns an empty array when unconfigured (zero-overhead pass-through).
  */
 export function readConfiguredFallbackOrigins(primaryOrigin?: string): string[] {

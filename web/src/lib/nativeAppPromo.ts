@@ -2,12 +2,12 @@ import { useCallback, useSyncExternalStore } from 'react'
 
 /**
  * Native-app promo: nudges web users toward the paid App Store / Google Play
- * apps, framed as "HAPI is fully open source; the app is how you support it".
+ * apps, framed as "Berry Bot is fully open source; the app is how you support it".
  *
  * Frequency rules (patterned on store banners and rating prompts that avoid
  * nagging):
  *   - Never on the very first visit: the modal waits FIRST_PROMPT_DELAY_MS
- *     after the browser first opened HAPI, so it never interrupts setup.
+ *     after the browser first opened Berry Bot, so it never interrupts setup.
  *   - Dismissal holds for the whole release line (`major.minor`): patch
  *     releases never bring it back; the next minor release may.
  *   - Even across release lines, a dismissal suppresses for

@@ -8,7 +8,7 @@ import { SCHEMA_VERSION, Store } from './index'
 
 describe('Store V20->V21 migration: usage semantics re-index', () => {
     it('clears both derived tables, preserves messages, and lazily rebuilds idempotently', () => {
-        const directory = mkdtempSync(join(tmpdir(), 'hapi-migration-v20-to-v21-'))
+        const directory = mkdtempSync(join(tmpdir(), 'berry-migration-v20-to-v21-'))
         const dbPath = join(directory, 'test.db')
         let store: Store | undefined
         try {

@@ -136,7 +136,7 @@ describe('session tasks in the chat', () => {
         ingestIncomingMessages('ses-1', [waitingRow('w1', 'the follow-up, sent during the turn', 2)])
         render(shell(api, 'default', {}, { session: { ...makeSession(), thinking: true } as Session }))
         const tab = await screen.findByRole('button', { name: 'Pending: 1' })
-        expect(document.querySelector('[data-hapi-pending-row]')).toBeNull()
+        expect(document.querySelector('[data-berry-pending-row]')).toBeNull()
         expect(screen.queryByText('the follow-up, sent during the turn')).toBeNull()
 
         fireEvent.click(tab)
@@ -151,11 +151,11 @@ describe('session tasks in the chat', () => {
         ingestIncomingMessages('ses-1', [waitingRow('w1', 'first in line', 2), waitingRow('w2', 'second in line', 3)])
         const view = render(shell(api, 'default', {}, { session: { ...makeSession(), thinking: true } as Session }))
         await screen.findByRole('button', { name: 'Pending: 2' })
-        expect(document.querySelector('[data-hapi-pending-row]')).toBeNull()
+        expect(document.querySelector('[data-berry-pending-row]')).toBeNull()
         // The agent is free: the first is on its way into the thread, the second still waits.
         view.rerender(shell(api, 'default', {}, { session: makeSession() }))
-        await waitFor(() => expect(document.querySelectorAll('[data-hapi-pending-row]')).toHaveLength(1))
-        expect(document.querySelector('[data-hapi-pending-row]')).toHaveTextContent('first in line')
+        await waitFor(() => expect(document.querySelectorAll('[data-berry-pending-row]')).toHaveLength(1))
+        expect(document.querySelector('[data-berry-pending-row]')).toHaveTextContent('first in line')
         expect(screen.getByRole('button', { name: 'Pending: 1' })).toBeTruthy()
     })
 
@@ -231,7 +231,7 @@ describe('session tasks in the chat', () => {
         await screen.findByTestId('agent-terminal')
         expect(screen.getByTestId('agent-terminal')).toHaveAttribute('data-visible', 'true')
         // The thread made way.
-        const viewport = document.querySelector('[data-hapi-thread-viewport]')!
+        const viewport = document.querySelector('[data-berry-thread-viewport]')!
         expect(viewport).toBeTruthy()
         expect(viewport.closest('.hidden')).not.toBeNull()
         // The tab was not hidden with it: it is drawn beside the terminal, as beside the thread.

@@ -8,6 +8,7 @@
  * it will be saved to settings.json for future use
  */
 
+import { readHubEnv } from './environment'
 import { getSettingsFile, updateSettings } from './settings'
 
 const OLD_SETTINGS_FIELDS = ['webappHost', 'webappPort', 'webappUrl'] as const
@@ -19,9 +20,9 @@ const OLD_SETTINGS_FIELDS = ['webappHost', 'webappPort', 'webappUrl'] as const
  */
 const PUSH_SETTING_KEYS = [
     ['fcmServiceAccountPath', 'FCM_SERVICE_ACCOUNT_PATH'],
-    ['androidPushMode', 'HAPI_ANDROID_PUSH'],
-    ['iosPushMode', 'HAPI_IOS_PUSH'],
-    ['iosPushRelayUrl', 'HAPI_PUSH_RELAY_URL'],
+    ['androidPushMode', 'BERRY_ANDROID_PUSH'],
+    ['iosPushMode', 'BERRY_IOS_PUSH'],
+    ['iosPushRelayUrl', 'BERRY_PUSH_RELAY_URL'],
     ['apnsKeyP8Path', 'APNS_KEY_P8_PATH'],
     ['apnsKeyId', 'APNS_KEY_ID'],
     ['apnsTeamId', 'APNS_TEAM_ID'],
@@ -222,8 +223,9 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
 
         // listenHost: env > file > default
         let listenHost = '127.0.0.1'
-        if (process.env.HAPI_LISTEN_HOST) {
-            listenHost = process.env.HAPI_LISTEN_HOST
+        const envHost = readHubEnv('BERRY_LISTEN_HOST')
+        if (envHost) {
+            listenHost = envHost
             sources.listenHost = 'env'
             if (settings.listenHost === undefined) {
                 settings.listenHost = listenHost
@@ -236,10 +238,11 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
 
         // listenPort: env > file > default
         let listenPort = 3006
-        if (process.env.HAPI_LISTEN_PORT) {
-            const parsed = parseInt(process.env.HAPI_LISTEN_PORT, 10)
+        const envPort = readHubEnv('BERRY_LISTEN_PORT')
+        if (envPort) {
+            const parsed = parseInt(envPort, 10)
             if (!Number.isFinite(parsed) || parsed <= 0) {
-                throw new Error('HAPI_LISTEN_PORT must be a valid port number')
+                throw new Error('BERRY_LISTEN_PORT must be a valid port number')
             }
             listenPort = parsed
             sources.listenPort = 'env'
@@ -254,8 +257,9 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
 
         // publicUrl: env > file > default
         let publicUrl = `http://localhost:${listenPort}`
-        if (process.env.HAPI_PUBLIC_URL) {
-            publicUrl = process.env.HAPI_PUBLIC_URL
+        const envUrl = readHubEnv('BERRY_PUBLIC_URL')
+        if (envUrl) {
+            publicUrl = envUrl
             sources.publicUrl = 'env'
             if (settings.publicUrl === undefined) {
                 settings.publicUrl = publicUrl
@@ -284,8 +288,9 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
 
         // githubPrAwareness: env > file > false (opt-in). tiann/hapi#1162.
         let githubPrAwareness = false
-        if (process.env.HAPI_GITHUB_PR_AWARENESS !== undefined) {
-            const raw = process.env.HAPI_GITHUB_PR_AWARENESS.trim().toLowerCase()
+        const envPrAwareness = readHubEnv('BERRY_GITHUB_PR_AWARENESS')
+        if (envPrAwareness !== undefined) {
+            const raw = envPrAwareness.trim().toLowerCase()
             githubPrAwareness = raw === '1' || raw === 'true' || raw === 'yes'
             sources.githubPrAwareness = 'env'
             if (settings.githubPrAwareness === undefined) {
@@ -313,7 +318,7 @@ export async function loadServerSettings(dataDir: string): Promise<ServerSetting
             apnsEnv: null,
         }
         for (const [key, envName] of PUSH_SETTING_KEYS) {
-            const envValue = process.env[envName]?.trim()
+            const envValue = readHubEnv(envName)?.trim()
             if (envValue) {
                 push[key] = envValue
                 sources[key] = 'env'

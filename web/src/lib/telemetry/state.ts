@@ -1,4 +1,4 @@
-import type { TelemetryEvent, TelemetryLevel } from '@hapi/protocol/telemetry'
+import type { TelemetryEvent, TelemetryLevel } from '@berry/protocol/telemetry'
 
 /**
  * Telemetry SDK shared runtime state (module-level singleton, non-React).

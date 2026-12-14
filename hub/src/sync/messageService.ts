@@ -1,29 +1,29 @@
 import {
-    HAPI_SESSION_EXPORT_SCHEMA_VERSION,
+    BERRY_SESSION_EXPORT_SCHEMA_VERSION,
     SESSION_EXPORT_MAX_BYTES,
     SESSION_EXPORT_MESSAGE_LIMIT,
-    type HapiSessionExport,
-    type HapiSessionExportResult
-} from '@hapi/protocol/sessionExport'
-import type { AttachmentMetadata, DecryptedMessage, Metadata, Session } from '@hapi/protocol/types'
+    type BerrySessionExport,
+    type BerrySessionExportResult
+} from '@berry/protocol/sessionExport'
+import type { AttachmentMetadata, DecryptedMessage, Metadata, Session } from '@berry/protocol/types'
 import {
     isClaudeChatVisibleMessage,
     isRedundantGoalStatusEventContent,
     unwrapRoleWrappedRecordEnvelope
-} from '@hapi/protocol/messages'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@hapi/protocol'
+} from '@berry/protocol/messages'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@berry/protocol'
 import type {
     MessageContextResponse,
     MessageDeliveryMode,
     MessagesResponse,
     QueuedStateResponse
-} from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/apiTypes'
 import type { Server } from 'socket.io'
 import { randomUUID } from 'node:crypto'
 import type { Store, CancelQueuedMessageOptions, CancelQueuedMessageResult } from '../store'
 import { EventPublisher } from './eventPublisher'
 import { countConversationRows } from './conversationRows'
-import { MESSAGES_PAGE_MAX } from '@hapi/protocol/apiTypes'
+import { MESSAGES_PAGE_MAX } from '@berry/protocol/apiTypes'
 import { extractInlineImagePreview, type InlineImagePreview } from './attachmentPreviews'
 import { JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX } from './sessionJobWake'
 import type { InputTranslationService } from './inputTranslation'
@@ -69,7 +69,7 @@ const MESSAGE_CONTEXT_BEFORE_LIMIT = 20
 const MESSAGE_CONTEXT_AFTER_LIMIT = 20
 const TOOL_CALL_TARGET_PREFIX = 'tool-call:'
 /**
- * localId prefix for peer submissions (`hapi ping-peer` / MCP `ping_peer`).
+ * localId prefix for peer submissions (`berry-bot ping-peer` / MCP `ping_peer`).
  * Shared with the CLI sender.
  */
 export const PEER_MESSAGE_LOCAL_ID_PREFIX = 'ping-peer-'
@@ -102,18 +102,6 @@ function contentContainsToolCallId(value: unknown, targetId: string, depth = 0):
     }
 
     return Object.values(value).some((entry) => contentContainsToolCallId(entry, targetId, depth + 1))
-}
-
-function findMessageByToolCallTarget(
-    messages: ReturnType<Store['messages']['getAllMessages']>,
-    targetId: string
-): (typeof messages)[number] | null {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index]!
-        const record = unwrapRoleWrappedRecordEnvelope(message.content)
-        if (record && contentContainsToolCallId(record.content, targetId)) return message
-    }
-    return null
 }
 
 function isWebVisibleStoredMessage(message: StoredMessageForDelivery): boolean {
@@ -174,10 +162,10 @@ function estimateSessionExportBytes(
     session: Session,
     exportedAt: number,
     messages: StoredMessageForDelivery[],
-    scratchlist: HapiSessionExport['scratchlist']
+    scratchlist: BerrySessionExport['scratchlist']
 ): number {
     const prefix = JSON.stringify({
-        schemaVersion: HAPI_SESSION_EXPORT_SCHEMA_VERSION,
+        schemaVersion: BERRY_SESSION_EXPORT_SCHEMA_VERSION,
         exportedAt,
         session
     })
@@ -486,7 +474,10 @@ export class MessageService {
             : null
         const directTarget = this.store.messages.getMessageById(sessionId, messageId)
         const target = directTarget ?? (toolCallTarget
-            ? findMessageByToolCallTarget(this.store.messages.getAllMessages(sessionId), toolCallTarget)
+            ? this.store.messages.findNewestMessage(sessionId, message => {
+                const record = unwrapRoleWrappedRecordEnvelope(message.content)
+                return !!record && contentContainsToolCallId(record.content, toolCallTarget)
+            })
             : null)
         if (!target) {
             return null
@@ -563,7 +554,7 @@ export class MessageService {
         sessionId: string,
         session: Session,
         options: { force?: boolean } = {}
-    ): HapiSessionExportResult {
+    ): BerrySessionExportResult {
         const storedMessages = this.store.messages.getAllMessages(sessionId)
             .filter(isExportVisibleStoredMessage)
             .sort((a, b) => {
@@ -610,7 +601,7 @@ export class MessageService {
         return {
             type: 'success',
             payload: {
-                schemaVersion: HAPI_SESSION_EXPORT_SCHEMA_VERSION,
+                schemaVersion: BERRY_SESSION_EXPORT_SCHEMA_VERSION,
                 exportedAt,
                 session,
                 messages: storedMessages.map(toDecryptedMessage),
@@ -651,7 +642,7 @@ export class MessageService {
             )
         }
         const before = options.before ?? null
-        const pageRowHashes = before === null ? requested : undefined
+        const pageRowHashes = before === null ? requested : label
         const page = this.getLatestOrBeforeMessagesPage(sessionId, options.limit, before, epoch, false, pageRowHashes)
         if (
             options.minConversation !== undefined
@@ -682,14 +673,31 @@ export class MessageService {
         return page
     }
 
+    /** Never report a partial background scan as an authoritative range. */
+    getBackgroundTail(sessionId: string, limit: number): MessagesResponse | 'deferred' {
+        const epoch = this.store.messages.getMessageEpoch(sessionId)
+        const queued = this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash: true, limit: limit + 1 })
+        if (queued.length > limit) return 'deferred'
+        return this.getLatestOrBeforeMessagesPage(sessionId, limit, null, epoch, false, { kind: 'label' }, queued)
+    }
+
+    private getLatestOrBeforeMessagesPage(
+        sessionId: string, limit: number, requestedBefore: MessagePosition | null, epoch: number,
+        reset: boolean, rowHashes?: MessagePageRowHashes
+    ): MessagesResponse
+    private getLatestOrBeforeMessagesPage(
+        sessionId: string, limit: number, requestedBefore: null, epoch: number,
+        reset: false, rowHashes: MessagePageRowHashes, backgroundQueue: StoredMessageForDelivery[]
+    ): MessagesResponse | 'deferred'
     private getLatestOrBeforeMessagesPage(
         sessionId: string,
         limit: number,
         requestedBefore: MessagePosition | null,
         epoch: number,
         reset: boolean,
-        rowHashes?: MessagePageRowHashes
-    ): MessagesResponse {
+        rowHashes?: MessagePageRowHashes,
+        backgroundQueue?: StoredMessageForDelivery[]
+    ): MessagesResponse | 'deferred' {
         const direction = requestedBefore ? 'before' as const : 'latest' as const
         const withRowHash = rowHashes !== undefined
         const snapshotHead = this.store.messages.getNewestMessagePosition(sessionId)
@@ -702,7 +710,7 @@ export class MessageService {
         // The cursor stays anchored to pageRows so out-of-band rows don't affect
         // pagination of older pages.
         let queuedRows = requestedBefore === null
-            ? this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash })
+            ? backgroundQueue ?? this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash })
             : []
 
         let byId = new Map<string, typeof pageRows[number]>()
@@ -733,6 +741,7 @@ export class MessageService {
             ).length > 0
 
         while (messages.length === 0 && hasMore && oldestSeq !== null && oldestPositionAt !== null) {
+            if (backgroundQueue) return 'deferred' // no unbounded hidden-page walking in a batch
             before = { at: oldestPositionAt, seq: oldestSeq }
             pageRows = this.store.messages.getMessagesByPosition(sessionId, limit, before, { withRowHash })
             queuedRows = []

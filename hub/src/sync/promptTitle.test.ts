@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import type { SyncEvent } from '@hapi/protocol'
-import { toSessionSummary } from '@hapi/protocol'
+import type { SyncEvent } from '@berry/protocol'
+import { toSessionSummary } from '@berry/protocol'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { createPromptTitle } from './promptTitle'

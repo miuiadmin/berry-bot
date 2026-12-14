@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { compareSessionSummaries } from '@hapi/protocol'
+import { compareSessionSummaries } from '@berry/protocol'
 import { mergeReadState } from '@/lib/protocolLite'
 import type { ApiClient } from '@/api/client'
 import type { SessionsResponse, SessionSummary } from '@/types/api'

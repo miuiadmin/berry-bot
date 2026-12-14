@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { isObject } from '@hapi/protocol';
-import type { OpencodeModelVariantsResponse } from '@hapi/protocol/apiTypes';
+import { isObject } from '@berry/protocol';
+import type { OpencodeModelVariantsResponse } from '@berry/protocol/apiTypes';
 
 export type ListOpencodeModelVariantsResponse = OpencodeModelVariantsResponse;
 

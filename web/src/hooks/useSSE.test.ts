@@ -9,7 +9,8 @@ import { queryKeys } from '@/lib/query-keys'
 import { BOT_INVALIDATION_DELAY_MS } from '@/hooks/queries/useBots'
 import { isSubscriptionTornDown, resetSubscriptionLivenessForTests } from '@/lib/sseSubscriptionLiveness'
 import { resetStreamLive, streamsAreLive, streamsTrusted } from '@/lib/streamLive'
-import { clearMessageWindow, getMessageWindowState } from '@/lib/message-window-store'
+import type { ApiClient } from '@/api/client'
+import { clearMessageWindow, getMessageWindowState, subscribeMessageWindow } from '@/lib/message-window-store'
 import {
     applySessionDetailPatch,
     isGlobalScopedMessageStreamEvent,
@@ -730,7 +731,7 @@ function makeSummary(overrides: Partial<SessionSummary> = {}): SessionSummary {
     } as SessionSummary
 }
 
-describe('isNewerVersionedPatch (PR #897 review, HAPI Bot 2026-06-16 Major)', () => {
+describe('isNewerVersionedPatch (PR #897 review, upstream review bot 2026-06-16 Major)', () => {
     // Pin the version-monotonicity contract for structured metadata /
     // agentState patches. Without this gate, an SSE reconnect that replays
     // a buffered older patch after a fresh REST refetch would regress the
@@ -1062,7 +1063,7 @@ describe('useSSE handshake info', () => {
     }
 
     /** A session-scoped stream for `sessionId`, reporting every handshake to `onConnect`. */
-    function renderSessionStream(sessionId: string, onConnect: (info: SseConnectInfo) => void) {
+    function renderSessionStream(sessionId: string, onConnect: (info: SseConnectInfo) => void, timelineApi?: ApiClient) {
         const queryClient = new QueryClient()
         const wrapper = ({ children }: { children: ReactNode }) =>
             createElement(QueryClientProvider, { client: queryClient }, children)
@@ -1071,6 +1072,7 @@ describe('useSSE handshake info', () => {
             token: 'test-token',
             baseUrl: 'http://hub.test',
             subscription: { sessionId: current },
+            timelineApi,
             scope: 'full',
             onEvent: () => {},
             onConnect
@@ -1088,6 +1090,51 @@ describe('useSSE handshake info', () => {
         handshake(FakeEventSource.instances[0]!, 'sub-2', 'ok')
         expect(connects[1]).toEqual({ resumed: true, initial: true, sessionId: 's-a' })
         unmount()
+    })
+
+    it('routes only visible, current, authenticated heartbeat hints to the mounted session, including after replay', async () => {
+        const id = 'heartbeat-session'
+        const getMessages = vi.fn(async () => ({ messages: [], page: { epoch: 1, direction: 'latest', hasMore: false } }))
+        const getAuthToken = vi.fn(() => 'test-token')
+        const api = { getMessages, getAuthToken, getActiveTransportOrigin: () => 'http://hub.test' } as unknown as ApiClient
+        const hook = renderSessionStream(id, () => {}, api)
+        const first = FakeEventSource.instances[0]!
+        const hint = { contract: 1, sessionId: id, stamp: 'a'.repeat(32) }
+        const beat = (source: FakeEventSource, timeline: unknown) => source.simulateMessage({ type: 'heartbeat', data: { timestamp: 1, timeline } })
+        handshake(first, 'one', 'ok')
+        getMessageWindowState(id)
+        beat(first, hint)
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        const visibility = vi.spyOn(document, 'visibilityState', 'get')
+        try {
+            beat(first, undefined)
+            beat(first, { ...hint, contract: 2 })
+            beat(first, { ...hint, sessionId: 'other' })
+            beat(first, { ...hint, stamp: 'A'.repeat(32) })
+            visibility.mockReturnValue('hidden')
+            beat(first, hint)
+            visibility.mockReturnValue('visible')
+            getAuthToken.mockReturnValueOnce('other-account')
+            beat(first, hint)
+            await vi.dynamicImportSettled()
+            expect(getMessages).not.toHaveBeenCalled()
+            beat(first, hint)
+            await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(1))
+            act(() => { first.onerror?.({}); vi.advanceTimersByTime(5_000) })
+            const second = FakeEventSource.instances[1]!
+            handshake(second, 'two', 'ok')
+            beat(second, { ...hint, stamp: 'b'.repeat(32) })
+            await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
+            hook.rerender({ current: 'elsewhere' })
+            beat(second, hint)
+            await vi.dynamicImportSettled()
+            expect(getMessages).toHaveBeenCalledTimes(2)
+        } finally {
+            visibility.mockRestore()
+            hook.unmount()
+            unsubscribe()
+            clearMessageWindow(id)
+        }
     })
 
     it('a connection that dropped and came back is not initial', () => {
@@ -1333,7 +1380,7 @@ describe('useSSE handshake info', () => {
             }]
         })
         queryClient.setQueryData(queryKeys.machines, {
-            machines: [{ id: 'm-1', active: true, activeAt: 1, updatedAt: 1, metadata: { host: 'h', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/', happyHomeDir: '/.hapi' } }]
+            machines: [{ id: 'm-1', active: true, activeAt: 1, updatedAt: 1, metadata: { host: 'h', platform: 'darwin', happyCliVersion: '1.0.0', homeDir: '/', happyHomeDir: '/.berry-bot' } }]
         })
         const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
         const receivedTypes: string[] = []

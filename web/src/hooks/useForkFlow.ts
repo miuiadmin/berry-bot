@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { ForkPreviewView } from '@/lib/forkPreview'
 import { useTranslation } from '@/lib/use-translation'
-import type { ForkBoundary, ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
+import type { ForkBoundary, ForkPreviewResponse } from '@berry/protocol/forkBoundary'
 
 /** Live session facts the fork flow needs; a superset is fine. */
 export type ForkFlowSession = {

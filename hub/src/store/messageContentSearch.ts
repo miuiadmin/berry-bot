@@ -8,7 +8,7 @@ import {
     getLiveReasoningStreamId,
     isLiveStreamSnapshot,
     unwrapRoleWrappedRecordEnvelope
-} from '@hapi/protocol/messages'
+} from '@berry/protocol/messages'
 import { decodeMessageContent } from './contentCodec'
 import { prepareCached } from './statementCache'
 

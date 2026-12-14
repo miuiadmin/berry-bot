@@ -21,7 +21,7 @@ const JWT_SECRET = new Uint8Array(randomBytes(32))
  * (`/api/*`, behind the hub's auth) and outside it.
  */
 function hubOnAFile(withEngine = false): { store: Store; other: Database; dir: string; engine: SyncEngine | null; app: ReturnType<typeof createWebApp> } {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-web-gate-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-web-gate-'))
     const path = join(dir, 'hub.db')
     const store = new Store(path)
     const other = new Database(path, { create: true, readwrite: true, strict: true })
@@ -126,17 +126,17 @@ describe('HTTP while another process holds the database', () => {
     let home: string | null = null
     let previousHome: string | undefined
     beforeAll(async () => {
-        previousHome = process.env.HAPI_HOME
-        home = mkdtempSync(join(tmpdir(), 'hapi-web-gate-home-'))
-        process.env.HAPI_HOME = home
+        previousHome = process.env.BERRY_HOME
+        home = mkdtempSync(join(tmpdir(), 'berry-web-gate-home-'))
+        process.env.BERRY_HOME = home
         _resetConfigurationForTests()
         await createConfiguration()
         token = await signWebJwt(JWT_SECRET, 1, 'default')
     })
     afterAll(() => {
         _resetConfigurationForTests()
-        if (previousHome === undefined) delete process.env.HAPI_HOME
-        else process.env.HAPI_HOME = previousHome
+        if (previousHome === undefined) delete process.env.BERRY_HOME
+        else process.env.BERRY_HOME = previousHome
     })
 
     it('the database is the hub\'s own: every route answers as it would without the gate', async () => {

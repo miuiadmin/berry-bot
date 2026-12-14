@@ -42,6 +42,7 @@ import {
     subscribeMessageWindow,
     syncTailMessages,
     recoverWindowAfterGapResume,
+    observeTimelineStamp,
     updateMessageStatus,
 } from '@/lib/message-window-store'
 import {
@@ -3037,6 +3038,88 @@ describe('gap recovery', () => {
     function mergedContentOf(state: ReturnType<typeof getMessageWindowState>): unknown {
         return state.messages.find(message => message.id === 'call-row')?.content
     }
+
+    it('confirms only a successful heartbeat reconcile, even for a same-head edit', async () => {
+        const id = sessionId('heartbeat-edit')
+        const current = () => true
+        const stale = toolCallRow('call-row', 10, 1000, 'in_progress')
+        const merged = toolCallRow('call-row', 10, 1000, 'completed')
+        const missed = makeAgentMessage({ id: 'missed', at: 1100, seq: 11 })
+        let latest = [stale]
+        let pages = 0
+        const api = createApi(async (_, query) => {
+            if (query.afterAt !== undefined) {
+                const head = latest.at(-1)!
+                return afterResponse(latest.filter(row => row.seq! > query.afterSeq!), {
+                    nextAfterAt: head.createdAt, nextAfterSeq: head.seq!, snapshotHeadAt: head.createdAt, snapshotHeadSeq: head.seq!
+                })
+            }
+            if (++pages === 3) throw new Error('offline')
+            return latestResponse(latest)
+        })
+        const beat = (value: string) => observeTimelineStamp(api, id, value.repeat(32), current)
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        try {
+            await syncTailMessages(api, id)
+            await beat('a')
+            await beat('a')
+            expect(pages).toBe(2)
+            latest = [merged]
+            setMessageWindowTargetLock(id, true)
+            await beat('b')
+            expect(pages).toBe(2)
+            setMessageWindowTargetLock(id, false)
+            await beat('b')
+            expect(getMessageWindowState(id).warning).toBe('offline')
+            await beat('b')
+            await beat('b')
+            expect(pages).toBe(4)
+            expect(mergedContentOf(getMessageWindowState(id))).toEqual(merged.content)
+            latest.push(missed)
+            await beat('c')
+            expect(getMessageWindowState(id).messages.map(row => row.id)).toEqual(['call-row', 'missed'])
+            clearMessageWindow(id)
+            await beat('c')
+            expect(pages).toBe(6)
+        } finally {
+            unsubscribe()
+        }
+    })
+
+    it('drains an older read, coalesces trailing stamps and drops queued work on teardown', async () => {
+        const id = sessionId('heartbeat-busy')
+        const getMessages = vi.fn(async () => latestResponse([]))
+        const api = createApi(getMessages)
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        const current = () => true
+        const beat = (value: string) => observeTimelineStamp(api, id, value.repeat(32), current)
+        const open = deferred<MessagesResponse>()
+        const first = deferred<MessagesResponse>()
+        getMessages.mockReturnValueOnce(open.promise).mockReturnValueOnce(first.promise)
+        const opening = syncTailMessages(api, id)
+        const recovering = beat('a')
+        await beat('a')
+        expect(getMessages).toHaveBeenCalledTimes(1)
+        open.resolve(latestResponse([]))
+        await opening
+        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
+        await beat('b')
+        await beat('c')
+        expect(getMessages).toHaveBeenCalledTimes(2)
+        first.resolve(latestResponse([]))
+        await recovering
+        await beat('c')
+        expect(getMessages).toHaveBeenCalledTimes(3)
+        const last = deferred<MessagesResponse>()
+        getMessages.mockReturnValueOnce(last.promise)
+        const finishing = beat('d')
+        await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(4))
+        await beat('e')
+        unsubscribe()
+        last.resolve(latestResponse([]))
+        await finishing
+        expect(getMessages).toHaveBeenCalledTimes(4)
+    })
 
     it('replaces a merged row with its current content after a gap resume', async () => {
         const id = sessionId('gap-recovery')

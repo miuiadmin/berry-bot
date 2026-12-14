@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PEER_CONTACT_SUMMARY } from '@hapi/protocol/sessionCitation'
+import { PEER_CONTACT_SUMMARY } from '@berry/protocol/sessionCitation'
 
 /**
  * Peer-tools citation steer across all three flavors.
@@ -12,9 +12,9 @@ import { PEER_CONTACT_SUMMARY } from '@hapi/protocol/sessionCitation'
  */
 async function importFlavorPrompts(disabled: boolean) {
     vi.resetModules()
-    const prev = process.env.HAPI_DISABLE_PEER_TOOLS
-    if (disabled) process.env.HAPI_DISABLE_PEER_TOOLS = '1'
-    else delete process.env.HAPI_DISABLE_PEER_TOOLS
+    const prev = process.env.BERRY_DISABLE_PEER_TOOLS
+    if (disabled) process.env.BERRY_DISABLE_PEER_TOOLS = '1'
+    else delete process.env.BERRY_DISABLE_PEER_TOOLS
     const [claude, codex, opencode, peerTools] = await Promise.all([
         import('./systemPrompt'),
         import('../../codex/utils/systemPrompt'),
@@ -22,14 +22,14 @@ async function importFlavorPrompts(disabled: boolean) {
         import('../../modules/common/peerTools'),
     ])
     const restore = () => {
-        if (prev === undefined) delete process.env.HAPI_DISABLE_PEER_TOOLS
-        else process.env.HAPI_DISABLE_PEER_TOOLS = prev
+        if (prev === undefined) delete process.env.BERRY_DISABLE_PEER_TOOLS
+        else process.env.BERRY_DISABLE_PEER_TOOLS = prev
     }
     return { claude, codex, opencode, peerTools, restore }
 }
 
 describe('peer-tools citation steer across flavors', () => {
-    it('replaces the citation tool steer with the disabled notice when HAPI_DISABLE_PEER_TOOLS is set', async () => {
+    it('replaces the citation tool steer with the disabled notice when BERRY_DISABLE_PEER_TOOLS is set', async () => {
         const { claude, codex, opencode, restore } = await importFlavorPrompts(true)
         try {
             const claudePrompt = claude.getSystemPrompt()
@@ -61,7 +61,7 @@ describe('peer-tools citation steer across flavors', () => {
                 expect(prompt).not.toContain('display_media')
                 expect(prompt).not.toContain('Web/PWA')
                 expect(prompt).toContain('change_title')
-                expect(prompt).toContain('hapi job run')
+                expect(prompt).toContain('berry-bot job run')
             }
         } finally {
             restore()
@@ -103,10 +103,10 @@ describe('peer-tools citation steer across flavors', () => {
     })
 
     it('lets an explicit env value override the hub preference in both directions', async () => {
-        const prev = process.env.HAPI_DISABLE_PEER_TOOLS
+        const prev = process.env.BERRY_DISABLE_PEER_TOOLS
         try {
             vi.resetModules()
-            process.env.HAPI_DISABLE_PEER_TOOLS = '0'
+            process.env.BERRY_DISABLE_PEER_TOOLS = '0'
             const [claude, peerTools] = await Promise.all([
                 import('./systemPrompt'),
                 import('../../modules/common/peerTools'),
@@ -117,14 +117,14 @@ describe('peer-tools citation steer across flavors', () => {
             expect(claude.getSystemPrompt()).not.toContain('are disabled on this machine')
 
             peerTools.applyHubPeerToolsDisabled(false)
-            process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+            process.env.BERRY_DISABLE_PEER_TOOLS = '1'
             expect(claude.getSystemPrompt()).not.toContain('read it with mcp__hapi__inspect_peer')
             expect(claude.getSystemPrompt()).toContain('are disabled on this machine')
 
             peerTools.resetPeerToolsForTests()
         } finally {
-            if (prev === undefined) delete process.env.HAPI_DISABLE_PEER_TOOLS
-            else process.env.HAPI_DISABLE_PEER_TOOLS = prev
+            if (prev === undefined) delete process.env.BERRY_DISABLE_PEER_TOOLS
+            else process.env.BERRY_DISABLE_PEER_TOOLS = prev
         }
     })
 })

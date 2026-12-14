@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LocalResumeTarget, LocalResumeTargetByAgentResponse, ResumableSession } from '@hapi/protocol'
+import type { LocalResumeTarget, LocalResumeTargetByAgentResponse, ResumableSession } from '@berry/protocol'
 import {
     findLatestClaudeTranscriptId,
     parseClaudeResumeArgs,
@@ -61,7 +61,7 @@ describe('findLatestClaudeTranscriptId', () => {
     const originalConfigDir = process.env.CLAUDE_CONFIG_DIR
 
     beforeEach(() => {
-        configDir = mkdtempSync(join(tmpdir(), 'hapi-claude-config-'))
+        configDir = mkdtempSync(join(tmpdir(), 'berry-bot-claude-config-'))
         process.env.CLAUDE_CONFIG_DIR = configDir
     })
 
@@ -93,7 +93,7 @@ describe('findLatestClaudeTranscriptId', () => {
 
 function target(overrides: Partial<LocalResumeTarget> = {}): LocalResumeTarget {
     return {
-        sessionId: 'hapi-1',
+        sessionId: 'berry-bot-1',
         flavor: 'claude',
         directory: '/work/project',
         machineId: 'machine-1',
@@ -134,7 +134,7 @@ function deps(overrides: Partial<ClaudeResumeDeps> = {}) {
 }
 
 describe('resolveClaudeResume', () => {
-    it('reopens the HAPI session that owns an explicit Claude id', async () => {
+    it('reopens the Berry Bot session that owns an explicit Claude id', async () => {
         const { api, deps: d } = deps()
         api.getLocalResumeTargetByAgentSessionId.mockResolvedValue({ target: target({ agentSessionId: ID_A }), historical: false })
 
@@ -153,7 +153,7 @@ describe('resolveClaudeResume', () => {
         expect(resolution.kind === 'reopen' && resolution.notice).toContain(ID_B)
     })
 
-    it('passes through when no HAPI session owns the Claude id', async () => {
+    it('passes through when no Berry Bot session owns the Claude id', async () => {
         const { deps: d } = deps()
 
         await expect(resolveClaudeResume({ kind: 'explicit', agentSessionId: ID_A }, d))
@@ -191,7 +191,7 @@ describe('resolveClaudeResume', () => {
         expect(resolution).toMatchObject({ kind: 'reopen', target: { sessionId: 'here-new' } })
     })
 
-    it("falls back to Claude's picker when HAPI knows no Claude sessions", async () => {
+    it("falls back to Claude's picker when Berry Bot knows no Claude sessions", async () => {
         const { api, selectSession, deps: d } = deps()
         api.listResumableSessions.mockResolvedValue([resumable({ flavor: 'codex' })])
 
@@ -203,6 +203,6 @@ describe('resolveClaudeResume', () => {
         const { api, deps: d } = deps({ isTTY: false })
         api.listResumableSessions.mockResolvedValue([resumable({})])
 
-        await expect(resolveClaudeResume({ kind: 'picker' }, d)).rejects.toThrow('hapi claude --resume <claude-session-id>')
+        await expect(resolveClaudeResume({ kind: 'picker' }, d)).rejects.toThrow('berry-bot claude --resume <claude-session-id>')
     })
 })

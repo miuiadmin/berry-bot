@@ -58,7 +58,7 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
     let home: string
 
     const startWith = async (records: unknown[]) => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-stop-recovered-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-recovered-'))
         const originalStateFile = configuration.runnerStateFile
         const captured = new Error('control handlers captured before runner networking')
         mocks.controlServer.mockImplementation(async handlers => {
@@ -67,7 +67,7 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
         })
         vi.spyOn(process, 'on').mockReturnValue(process)
         vi.spyOn(process, 'exit').mockImplementation(() => { throw captured })
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
         const stateFile = join(home, 'runner.json')
         writeFileSync(`${stateFile}.resume-processes.json`, JSON.stringify(records))
         Object.defineProperty(configuration, 'runnerStateFile', { value: stateFile, configurable: true })

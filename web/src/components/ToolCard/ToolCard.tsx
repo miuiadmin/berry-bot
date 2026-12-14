@@ -2,7 +2,7 @@ import type { ChatBlock, ChatToolCall, ToolCallBlock } from '@/chat/types'
 import type { ApiClient } from '@/api/client'
 import type { SessionMetadataSummary } from '@/types/api'
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { getClaudeModelLabel, isObject, safeStringify } from '@hapi/protocol'
+import { getClaudeModelLabel, isObject, safeStringify } from '@berry/protocol'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
@@ -13,10 +13,11 @@ import { AskUserQuestionFooter } from '@/components/ToolCard/AskUserQuestionFoot
 import { RequestUserInputFooter } from '@/components/ToolCard/RequestUserInputFooter'
 import { isAskUserQuestionToolName } from '@/components/ToolCard/askUserQuestion'
 import { isRequestUserInputToolName } from '@/components/ToolCard/requestUserInput'
+import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { getToolFullViewComponent, getToolViewComponent } from '@/components/ToolCard/views/_all'
 import { getToolResultViewComponent } from '@/components/ToolCard/views/_results'
-import { formatTaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
+import { TaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
 import { toolDurationMs } from '@/components/ToolCard/toolDuration'
 import { formatDuration, formatMessageTimestampTitle } from '@/chat/presentation'
 import { getToolGroupActionKind, isTerminalToolBlock } from '@/chat/toolGroups'
@@ -295,7 +296,7 @@ function renderTaskSummary(
                                 <TaskStateIcon state={child.tool.state} />
                             </span>
                             <span className="align-middle break-all">
-                                {formatTaskChildLabel(child, metadata, t)}
+                                <TaskChildLabel child={child} metadata={metadata} t={t} />
                             </span>
                         </div>
                     </div>
@@ -435,7 +436,7 @@ export function ToolDetailDialogContent(props: {
                 <div
                     role="status"
                     aria-live="polite"
-                    data-hapi-loading-full-content="true"
+                    data-berry-loading-full-content="true"
                     className="flex items-center gap-2 rounded-lg bg-[var(--app-subtle-bg)] px-2.5 py-1.5 text-xs text-[var(--app-hint)]"
                 >
                     <Spinner size="sm" label={null} className="text-current" />
@@ -473,8 +474,10 @@ function ToolCardInner(props: ToolCardProps) {
         detailsOpen,
         props.block.truncatedMessageIds,
     )
+    const semantic = useToolSemantic(props.block.tool)
+    const displayName = semantic?.canonicalName ?? props.block.tool.name
     const presentation = useMemo(() => getToolPresentation({
-        toolName: props.block.tool.name,
+        toolName: displayName,
         input: props.block.tool.input,
         result: props.block.tool.result,
         childrenCount: props.block.children.length,
@@ -482,7 +485,7 @@ function ToolCardInner(props: ToolCardProps) {
         metadata: props.metadata,
         pending: props.block.tool.permission?.status === 'pending'
     }, t), [
-        props.block.tool.name,
+        displayName,
         props.block.tool.input,
         props.block.tool.result,
         props.block.children.length,
@@ -501,7 +504,7 @@ function ToolCardInner(props: ToolCardProps) {
         ? getSubagentModel(props.block.children, getInputStringAny(props.block.tool.input, ['model']))
         : null
     const isCodexAgentCard = toolName === 'CodexAgent'
-    const isTerminalTool = isTerminalToolBlock(props.block)
+    const isTerminalTool = semantic?.category === 'shell' || isTerminalToolBlock(props.block)
     const useCompactTerminalCard = shouldUseCompactTerminalToolCard(toolName, props.terminalToolDisplayMode, isTerminalTool)
     const showInline = shouldShowInlineToolCardBody(toolName, presentation.minimal, props.terminalToolDisplayMode, isTerminalTool)
     const CompactToolView = showInline ? getToolViewComponent(toolName, props.block.tool) : null
@@ -585,7 +588,7 @@ function ToolCardInner(props: ToolCardProps) {
     )
 
     return (
-        <Card data-hapi-source-message-id={`tool-call:${props.block.id}`} className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] shadow-none">
+        <Card data-berry-source-message-id={`tool-call:${props.block.id}`} className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] shadow-none">
             <CardHeader className={cn('space-y-0 p-3', subtitle ? 'pb-2' : null)}>
                 <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
                     <DialogTrigger asChild>

@@ -13,7 +13,7 @@ import { registerSessionConfigRpc } from '@/agent/sessionConfigRpc';
 import { formatMessageWithAttachments } from '@/utils/attachmentFormatter';
 import { getInvokedCwd } from '@/utils/invokedCwd';
 import type { SessionEffort, SessionModel } from '@/api/types';
-import { splitAgyModelSelection } from '@hapi/protocol';
+import { splitAgyModelSelection } from '@berry/protocol';
 import { listAgyModels } from '@/modules/common/agyModels';
 import { parseAgySwarmBoardCommand } from './agySwarmBoard';
 import { normalizeAgyModelSelection } from './utils/agyModelSelection';
@@ -27,7 +27,7 @@ export async function runAgy(opts: {
     effort?: string;
     resumeSessionId?: string;
     existingSessionId?: string;
-    /** Fresh machine-spawn stub (`--hapi-session-id`); adopt via bootstrapSession. */
+    /** Fresh machine-spawn stub (`--berry-session-id`); adopt via bootstrapSession. */
     reservedSessionId?: string;
     workingDirectory?: string;
 } = {}): Promise<void> {
@@ -58,7 +58,7 @@ export async function runAgy(opts: {
             flavor: 'agy',
             startedBy,
             workingDirectory,
-            tag: `__hapi_agy_${randomUUID()}`,
+            tag: `__berry_agy_${randomUUID()}`,
             agentState: initialState,
             model: initialModel ?? undefined,
             effort: opts.effort,

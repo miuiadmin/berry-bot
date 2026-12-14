@@ -410,7 +410,7 @@ describe('POST /api/voice/token', () => {
         delete process.env.ELEVENLABS_AGENT_ID
 
         const existingAgentId = `agent_ensure_${Math.random().toString(36).slice(2, 10)}`
-        const existingAgentName = `Hapi Voice Assistant [voice:ensure-voice-${Math.random().toString(36).slice(2, 6)}]`
+        const existingAgentName = `Berry Bot Voice Assistant [voice:ensure-voice-${Math.random().toString(36).slice(2, 6)}]`
         const voiceId = existingAgentName.match(/\[voice:([^\]]+)\]/)?.[1] ?? ''
 
         const patchCalls: Array<{ url: string; body: unknown }> = []
@@ -582,7 +582,7 @@ describe('POST /api/voice/token max conversation duration', () => {
             if (url.endsWith('/convai/agents') && init?.method === 'GET') {
                 return new Response(JSON.stringify({
                     agents: opts.existingAgent
-                        ? [{ agent_id: `agent_${suffix}`, name: `Hapi Voice Assistant [voice:${voiceId}]` }]
+                        ? [{ agent_id: `agent_${suffix}`, name: `Berry Bot Voice Assistant [voice:${voiceId}]` }]
                         : []
                 }), { status: 200 })
             }
@@ -892,7 +892,7 @@ describe('transcription credentials onboarding', () => {
 
     test('PUT saves a key, masks GET response, and discovers the provider live', async () => {
         clearManagedEnv()
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         const app = createApp(dir)
         const headers = await authHeaders()
@@ -929,7 +929,7 @@ describe('transcription credentials onboarding', () => {
         resetProviderCredentialEnvLocksForTests()
         // Re-lock as if hub started with this env
         const { applyProviderCredentialsFromSettings } = await import('../../config/providerCredentials')
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-env-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-env-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         await applyProviderCredentialsFromSettings(dir)
 
@@ -946,7 +946,7 @@ describe('transcription credentials onboarding', () => {
 
     test('credentials routes refuse non-owner namespaces', async () => {
         clearManagedEnv()
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-ns-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-ns-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         const app = createApp(dir)
         const token = await new SignJWT({ uid: 2, ns: 'other' })
@@ -975,7 +975,7 @@ describe('transcription credentials onboarding', () => {
 
     test('PUT elevenLabsMaxDurationSeconds persists and takes effect on the next token request without a restart', async () => {
         clearManagedEnv()
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-maxdur-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-maxdur-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         const app = createApp(dir)
         const headers = { ...(await authHeaders()), 'content-type': 'application/json' }
@@ -1066,7 +1066,7 @@ describe('transcription credentials onboarding', () => {
 
     test('PUT elevenLabsMaxDurationSeconds rejects out-of-range values', async () => {
         clearManagedEnv()
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-maxdur-bad-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-maxdur-bad-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         const app = createApp(dir)
         const headers = { ...(await authHeaders()), 'content-type': 'application/json' }
@@ -1091,7 +1091,7 @@ describe('transcription credentials onboarding', () => {
         process.env.ELEVENLABS_MAX_DURATION_SECONDS = '3600'
         resetProviderCredentialEnvLocksForTests()
         const { applyProviderCredentialsFromSettings } = await import('../../config/providerCredentials')
-        dir = mkdtempSync(join(tmpdir(), 'hapi-voice-creds-maxdur-locked-'))
+        dir = mkdtempSync(join(tmpdir(), 'berry-voice-creds-maxdur-locked-'))
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({}))
         await applyProviderCredentialsFromSettings(dir)
 

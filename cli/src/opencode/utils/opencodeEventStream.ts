@@ -1,4 +1,4 @@
-import { asNumber, asString, isObject } from '@hapi/protocol';
+import { asNumber, asString, isObject } from '@berry/protocol';
 import { logger } from '@/ui/logger';
 import type { FetchLike } from './opencodeCompactBridge';
 import { collapseWhitespace, truncateOpencodeProviderText } from './opencodeErrorText';
@@ -188,7 +188,7 @@ function parseRetryStatus(attemptValue: unknown, messageValue: unknown): Opencod
 
 export function parseOpencodeV2RetryStatus(value: unknown): OpencodeRetryStatus | null {
     if (!isObject(value)) return null;
-    // OpenCode counts the initial request as attempt 1. HAPI counts retries from 1.
+    // OpenCode counts the initial request as attempt 1. Berry Bot counts retries from 1.
     const attempt = asNumber(value.attempt);
     return parseRetryStatus(
         attempt === null ? null : attempt - 1,
@@ -398,7 +398,7 @@ export function subscribeToOpencodeEvents(options: OpencodeEventStreamOptions): 
             payload = { id: payload.id, type: payload.type, properties: payload.data };
         }
         // Dispatched outside the parse guard on purpose: everything
-        // downstream of handleEvent is HAPI's own code (the launcher's
+        // downstream of handleEvent is Berry Bot's own code (the launcher's
         // report, the hub client), and a throw from there is a bug in this
         // process — not provider noise. Sharing one catch labelled
         // "unparsable payload" would file it as the latter and lose it.

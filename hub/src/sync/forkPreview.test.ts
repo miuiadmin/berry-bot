@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
-import { FORK_PREVIEW_TAIL_ROWS, type ForkBoundary, type ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { FORK_PREVIEW_TAIL_ROWS, type ForkBoundary, type ForkPreviewResponse } from '@berry/protocol/forkBoundary'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import type { RpcGateway } from './rpcGateway'
 
 type FixtureOptions = {
@@ -470,7 +470,7 @@ describe('preview-capable shared runtime', () => {
         // eligibility check; the preview must refuse the same source for
         // the current intent (which a running Codex source resolves to
         // latestCompleted) and the message intent.
-        const expected = { type: 'error' as const, message: 'Fork external threads in the owning desktop, then use hapi attach' }
+        const expected = { type: 'error' as const, message: 'Fork external threads in the owning desktop, then use berry-bot attach' }
         expect(await engine.forkPreview(source.id, 'default', 'current')).toEqual(expected)
         expect(await engine.forkPreview(source.id, 'default', 'message', 'u1')).toEqual(expected)
     })

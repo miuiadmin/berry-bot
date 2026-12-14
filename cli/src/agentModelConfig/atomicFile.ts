@@ -1,7 +1,7 @@
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { withSettingsFileLock } from '@hapi/protocol/settingsFileLock'
+import { withSettingsFileLock } from '@berry/protocol/settingsFileLock'
 
 const DEFAULT_MAX_BACKUPS = 5
 
@@ -111,7 +111,7 @@ async function createBackupFile(
 async function atomicWriteBytes(targetPath: string, data: Buffer | string, mode: number): Promise<void> {
     const dir = dirname(targetPath)
     await mkdir(dir, { recursive: true, mode: 0o700 })
-    const tmpPath = join(dir, `.${basename(targetPath)}.hapi-tmp-${randomUUID()}`)
+    const tmpPath = join(dir, `.${basename(targetPath)}.berry-bot-tmp-${randomUUID()}`)
     try {
         await writeFile(tmpPath, data, { mode })
         await chmod(tmpPath, mode)

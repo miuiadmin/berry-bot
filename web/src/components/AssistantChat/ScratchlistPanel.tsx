@@ -19,7 +19,7 @@ import {
     type ScratchlistEntry,
 } from '@/lib/scratchlist'
 import type { ApiClient } from '@/api/client'
-import type { ScratchlistAttachmentMetadata } from '@hapi/protocol'
+import type { ScratchlistAttachmentMetadata } from '@berry/protocol'
 import { isImageMimeType } from '@/lib/fileAttachments'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import { useTranslation } from '@/lib/use-translation'

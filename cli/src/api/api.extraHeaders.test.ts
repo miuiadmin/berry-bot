@@ -51,7 +51,7 @@ describe('API extra headers integration', () => {
     const now = 1_710_000_000_000
 
     beforeEach(() => {
-        configuration._setApiUrl('https://hapi.example.com')
+        configuration._setApiUrl('https://berry-bot.example.com')
         configuration._setExtraHeaders({})
         axiosPostMock.mockReset()
         ioMock.mockReset()
@@ -68,7 +68,7 @@ describe('API extra headers integration', () => {
         const request = client.prepareOpenCodeSessionStop('session/1', 'machine-1', 123, 'gen-a').then(() => { done = true })
         await Promise.resolve()
         expect(done).toBe(false)
-        expect(axiosPostMock).toHaveBeenCalledWith('https://hapi.example.com/cli/sessions/session%2F1/prepare-stop',
+        expect(axiosPostMock).toHaveBeenCalledWith('https://berry-bot.example.com/cli/sessions/session%2F1/prepare-stop',
             expect.objectContaining({ machineId: 'machine-1', pid: 123, processStartMarker: 'gen-a',
                 preparationLease: expect.objectContaining({ id: expect.any(String), expiresAt: expect.any(Number) }) }),
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer cli-token', Cookie: 'fixture' }) }))
@@ -160,7 +160,7 @@ describe('API extra headers integration', () => {
         await expect(client.clearOpenCodeSession('source-session')).resolves.toBe('fresh-session')
 
         expect(axiosPostMock).toHaveBeenCalledWith(
-            'https://hapi.example.com/cli/sessions/source-session/clear-opencode',
+            'https://berry-bot.example.com/cli/sessions/source-session/clear-opencode',
             {},
             expect.objectContaining({
                 headers: expect.objectContaining({ Authorization: 'Bearer cli-token' })
@@ -173,7 +173,7 @@ describe('API extra headers integration', () => {
         const client = await ApiClient.create()
         await expect(client.reserveOpenCodeClearSession('source-session')).resolves.toBe('fresh-session')
         expect(axiosPostMock).toHaveBeenCalledWith(
-            'https://hapi.example.com/cli/sessions/source-session/clear-opencode/reserve', {},
+            'https://berry-bot.example.com/cli/sessions/source-session/clear-opencode/reserve', {},
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer cli-token' }) })
         )
     })

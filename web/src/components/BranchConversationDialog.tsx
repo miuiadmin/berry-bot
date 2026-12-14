@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { BranchConversationRequest } from '@hapi/protocol/apiTypes'
+import type { BranchConversationRequest } from '@berry/protocol/apiTypes'
 import { apiErrorMessage, type ApiClient } from '@/api/client'
 import { getClaudeLaunchModelOptions } from '@/components/AssistantChat/modelOptions'
 import type { ModelSelectorOption } from '@/components/NewSession/ModelSelector'

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { CHAT_SHORTCUTS_STORAGE_KEY, DEFAULT_CHAT_SHORTCUTS, parseChatShortcuts, type ChatShortcuts } from '@/lib/chatShortcuts'
 
-const CHANGE_EVENT = 'hapi-chat-shortcuts-change'
+const CHANGE_EVENT = 'berry-chat-shortcuts-change'
 let snapshot = { raw: null as string | null, shortcuts: DEFAULT_CHAT_SHORTCUTS as ChatShortcuts }
 let unsaved: ChatShortcuts | null = null
 

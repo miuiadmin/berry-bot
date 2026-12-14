@@ -1,8 +1,8 @@
-import type { AttachedJob, AttachedJobPrimaryState } from '@hapi/protocol'
+import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
 
-import { attachedJobPrimaryState, attachedJobStateHolds, isAttachedJobStale } from '@hapi/protocol'
-export { ATTACHED_JOB_STALE_MS, isAttachedJobLive, isAttachedJobStale } from '@hapi/protocol'
-export type { AttachedJobPrimaryState } from '@hapi/protocol'
+import { attachedJobPrimaryState, attachedJobStateHolds, isAttachedJobStale } from '@berry/protocol'
+export { ATTACHED_JOB_STALE_MS, isAttachedJobLive, isAttachedJobStale } from '@berry/protocol'
+export type { AttachedJobPrimaryState } from '@berry/protocol'
 
 /** The row fields the hub's verdict rides on (`?jobStates=true`). */
 export type SessionJobVerdictFields = {

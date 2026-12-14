@@ -1,8 +1,8 @@
 {
-    "name": "hapi-hub",
+    "name": "berry-hub",
     "private": true,
-    "version": "0.1.0",
-    "description": "Telegram Bot client for HAPI - control Claude Code sessions",
+    "version": "0.1.6",
+    "description": "Telegram Bot client for Berry Bot - control Claude Code sessions",
     "author": "weishu",
     "license": "AGPL-3.0-only",
     "type": "module",
@@ -21,7 +21,7 @@
         "generate:embedded-web-assets": "bun run scripts/generate-embedded-web-assets.ts"
     },
     "dependencies": {
-        "@hapi/protocol": "workspace:*",
+        "@berry/protocol": "workspace:*",
         "@simplewebauthn/server": "^14.1.0",
         "@socket.io/bun-engine": "^0.1.0",
         "grammy": "^1.38.4",

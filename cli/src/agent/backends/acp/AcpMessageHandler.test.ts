@@ -786,7 +786,7 @@ describe('AcpMessageHandler', () => {
         });
 
         it('preserves OpenCode other/fetch/think tool rawInput (MCP, webfetch, task)', () => {
-            // These kinds have no kind+title fallback in HAPI — usable rawInput is
+            // These kinds have no kind+title fallback in Berry Bot — usable rawInput is
             // the only path. Empty {} must not be stored in place of later args.
             const cases: Array<{
                 id: string;
@@ -1378,7 +1378,7 @@ describe('AcpMessageHandler', () => {
             { textChunkMode: 'delta' }
         );
 
-        const answer = '{"name":"hapi","version":"0.23.4"}';
+        const answer = '{"name":"berry-bot","version":"0.23.4"}';
         for (const chunk of [answer.slice(0, 10), answer.slice(10)]) {
             handler.handleUpdate({
                 sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
@@ -1726,7 +1726,7 @@ describe('AcpMessageHandler', () => {
         const messages: AgentMessage[] = [];
         const handler = new AcpMessageHandler((message) => messages.push(message));
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
 
         handler.handleUpdate({
             sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
@@ -1754,7 +1754,7 @@ describe('AcpMessageHandler', () => {
         const messages: AgentMessage[] = [];
         const handler = new AcpMessageHandler((message) => messages.push(message));
         const doneFooter =
-            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"hapi","status":"done","summary":"Topic closed"}';
+            'AGENT_NOTIFY_SUMMARY {"version":1,"agent":"a","project":"berry-bot","status":"done","summary":"Topic closed"}';
 
         handler.handleUpdate({
             sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
@@ -1822,7 +1822,7 @@ describe('AcpMessageHandler', () => {
     describe('tool_call_update content normalization (Gemini/OpenCode path)', () => {
         it('unwraps text content block to string output', () => {
             // Gemini sends content: [{type:'content', content:{type:'text', text:'...'}}]
-            // when the tool has stdout. HAPI must normalize this to a plain string.
+            // when the tool has stdout. Berry Bot must normalize this to a plain string.
             const messages: AgentMessage[] = [];
             const handler = new AcpMessageHandler((message) => messages.push(message));
 
@@ -1874,7 +1874,7 @@ describe('AcpMessageHandler', () => {
 
         it('preserves diff content block fields in output', () => {
             // Gemini sends content: [{type:'diff', path, oldText, newText, _meta:{kind}}]
-            // for file-edit tools. HAPI must surface these fields intact.
+            // for file-edit tools. Berry Bot must surface these fields intact.
             const messages: AgentMessage[] = [];
             const handler = new AcpMessageHandler((message) => messages.push(message));
 
@@ -3357,11 +3357,11 @@ describe('AcpMessageHandler idle text flush', () => {
 
         await handler.handleUpdate({
             sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
-            content: { type: 'text', text: '{"name":"hapi",' }
+            content: { type: 'text', text: '{"name":"berry-bot",' }
         });
 
         await vi.advanceTimersByTimeAsync(1000);
-        expect(textMessages(messages)).toEqual([{ type: 'text', text: '{"name":"hapi",', id: expect.any(String), streamSnapshot: true, live: true }]);
+        expect(textMessages(messages)).toEqual([{ type: 'text', text: '{"name":"berry-bot",', id: expect.any(String), streamSnapshot: true, live: true }]);
     });
 
     it('defers a control envelope whose data key arrives before type', async () => {

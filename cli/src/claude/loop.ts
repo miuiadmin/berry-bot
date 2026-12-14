@@ -7,7 +7,7 @@ import { Session } from "./session"
 import { claudeRemoteLauncher } from "./claudeRemoteLauncher"
 import { ApiClient } from "@/lib"
 import type { SessionEffort, SessionModel } from "@/api/types"
-import type { PermissionModeOf, Flavors } from "@hapi/protocol/types"
+import type { PermissionModeOf, Flavors } from "@berry/protocol/types"
 
 export type PermissionMode = PermissionModeOf<typeof Flavors.claude>;
 

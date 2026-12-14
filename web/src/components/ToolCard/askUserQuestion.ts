@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 
 export type AskUserQuestionOption = {
     /** Stable option id from agent protocol (Cursor ACP); falls back to label in UI submit. */
@@ -27,7 +27,7 @@ export function isAskUserQuestionToolName(toolName: string): boolean {
     return toolName === 'AskUserQuestion'
         || toolName === 'ask_user_question'
         || toolName === 'CursorAskQuestion'
-        // DSH surfaces hapi MCP bridge tools under mcp__<server>__<name>; the
+        // DSH surfaces Berry Bot MCP bridge tools under mcp__<server>__<name>; the
         // transcript card renders the questions read-only while the pending
         // AskUserQuestion permission card carries the interactive footer.
         || toolName === 'mcp__hapi__ask_user_question'

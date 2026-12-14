@@ -1,11 +1,11 @@
 /**
  * When agents were working, from the hub's GET /api/activity, for
- * `hapi usage`. Other tools (e.g. time trackers) read the `--json` output, so
+ * `berry-bot usage`. Other tools (e.g. time trackers) read the `--json` output, so
  * its shape is versioned by `ACTIVITY_REPORT_SCHEMA`.
  */
 
 import axios, { type AxiosInstance } from 'axios'
-import type { AgentActivitySession } from '@hapi/protocol/apiTypes'
+import type { AgentActivitySession } from '@berry/protocol/apiTypes'
 import { readSettings } from '@/persistence'
 import {
     PingPeerError,

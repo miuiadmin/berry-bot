@@ -29,8 +29,7 @@
  */
 
 import { Database } from 'bun:sqlite'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { resolveHubDatabase } from '../src/config/paths'
 import { existsSync } from 'node:fs'
 
 import { decodeMessageContent } from '../src/store/contentCodec'
@@ -113,17 +112,6 @@ function parseArgs(): { minMessages: number | null; pathPattern: string | null; 
     }
 
     return { minMessages, pathPattern, messagePattern, orphaned, force, help }
-}
-
-// Get database path (same logic as configuration.ts)
-function getDbPath(): string {
-    if (process.env.DB_PATH) {
-        return process.env.DB_PATH.replace(/^~/, homedir())
-    }
-    const dataDir = process.env.HAPI_HOME
-        ? process.env.HAPI_HOME.replace(/^~/, homedir())
-        : join(homedir(), '.hapi')
-    return join(dataDir, 'hapi.db')
 }
 
 // Session info for display
@@ -354,7 +342,7 @@ Examples:
     }
 
     // Check database exists
-    const dbPath = getDbPath()
+    const dbPath = resolveHubDatabase()
     if (!existsSync(dbPath)) {
         console.error(`Database not found: ${dbPath}`)
         process.exit(1)

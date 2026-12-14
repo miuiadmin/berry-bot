@@ -3,7 +3,7 @@ import {
     normalizeApiPath,
     TELEMETRY_SELF_HEADER,
     TELEMETRY_TRACE_HEADER
-} from '@hapi/protocol/telemetry'
+} from '@berry/protocol/telemetry'
 import type { HubPerfSampleInput } from '../store/telemetry'
 import type { WebAppEnv } from './middleware/auth'
 

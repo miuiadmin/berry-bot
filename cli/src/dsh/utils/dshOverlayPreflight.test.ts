@@ -19,7 +19,7 @@ const MODEL = (route: string) => JSON.stringify([route, 'some-model'])
 
 describe('the catalog route table, read before a handoff', () => {
     const dirs: string[] = []
-    const dir = () => { const d = mkdtempSync(join(tmpdir(), 'hapi-dsh-preflight-')); dirs.push(d); return d }
+    const dir = () => { const d = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-preflight-')); dirs.push(d); return d }
     afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }) })
 
     it('says which plugins the table replaces and which llm-pi-ai routes it carries, with the name of each key variable and no key', async () => {

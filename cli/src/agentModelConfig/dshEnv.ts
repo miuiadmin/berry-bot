@@ -29,7 +29,7 @@ function appendDshPatches(baseEnv: NodeJS.ProcessEnv, overlayPaths: string[]): N
     const patches = overlayPaths.flatMap((overlayPath) => ['--patch', overlayPath])
     return {
         ...baseEnv,
-        HAPI_DSH_ACP_ARGS_JSON: JSON.stringify([...launch.args, ...patches]),
+        BERRY_DSH_ACP_ARGS_JSON: JSON.stringify([...launch.args, ...patches]),
     }
 }
 

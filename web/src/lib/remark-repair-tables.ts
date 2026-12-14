@@ -169,7 +169,7 @@ export default function remarkRepairTables(this: Processor) {
         const repaired = repairMarkdownTables(original)
         if (repaired === original) return
 
-        ;(file.data as Record<string, unknown>).__hapiRepairedTablesSource = repaired
+        ;(file.data as Record<string, unknown>).__berryRepairedTablesSource = repaired
         // Re-parse with the repaired source so remark-gfm produces table nodes
         // processor.parse() runs only the parse phase, not transformers
         const newTree = processor.parse(repaired) as Root

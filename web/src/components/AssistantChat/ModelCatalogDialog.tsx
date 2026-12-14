@@ -1,4 +1,4 @@
-import type { ModelCatalogAgent } from '@hapi/protocol/modelCatalog'
+import type { ModelCatalogAgent } from '@berry/protocol/modelCatalog'
 import type { ApiClient } from '@/api/client'
 import {
     Dialog,

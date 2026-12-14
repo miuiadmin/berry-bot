@@ -62,7 +62,7 @@ function compactBoundary(uuid: string, logicalParentUuid: string): string {
 }
 
 function writeSessionJsonl(lines: string[], sessionId = 'claude-del-1'): { root: string; file: string } {
-    const root = mkdtempSync(join(tmpdir(), 'hapi-claude-del-'))
+    const root = mkdtempSync(join(tmpdir(), 'berry-bot-claude-del-'))
     const projectId = CWD.replace(/[^a-zA-Z0-9]/g, '-')
     const dir = join(root, 'projects', projectId)
     mkdirSync(dir, { recursive: true })

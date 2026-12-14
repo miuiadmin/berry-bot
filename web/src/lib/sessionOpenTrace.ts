@@ -25,7 +25,7 @@ import { peekSessionEntry } from '@/chat/sessionVisitTelemetry'
  * every open can be looked up later with its wall-clock time) and, while
  * developer mode is on, can be opened from the session's menu (the
  * SessionOpenTraceDialog). Nothing of it stands over the conversation; tools
- * read it through `window.__hapiOpenTrace` (installSessionOpenTraceDebugHook).
+ * read it through `window.__berryOpenTrace` (installSessionOpenTraceDebugHook).
  * Observation only: nothing here may throw into the feature it watches.
  */
 
@@ -513,15 +513,15 @@ export type SessionOpenTraceDebugHook = Readonly<{
 }>
 
 /**
- * `window.__hapiOpenTrace`: the same timeline the dialog shows, for tools that measure an
+ * `window.__berryOpenTrace`: the same timeline the dialog shows, for tools that measure an
  * open (the measurement harness used to read it off a bar that stood over every
  * conversation). Installed by the session header while developer mode is on.
  */
 export function installSessionOpenTraceDebugHook(): void {
     if (typeof window === 'undefined') return
-    const target = window as unknown as { __hapiOpenTrace?: SessionOpenTraceDebugHook }
-    if (target.__hapiOpenTrace) return
-    target.__hapiOpenTrace = Object.freeze({
+    const target = window as unknown as { __berryOpenTrace?: SessionOpenTraceDebugHook }
+    if (target.__berryOpenTrace) return
+    target.__berryOpenTrace = Object.freeze({
         get: (sessionId: string | null) => getSessionOpenTrace(sessionId),
         subscribe: (listener: () => void) => subscribeSessionOpenTrace(listener)
     })

@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import { apiErrorMessage } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary } from '@/types/api'
-import { CREATABLE_AGENT_FLAVORS, getYoloToggleMigrationMode, usesNativePermissionSelect, usesSharedPermissionModeState, usesSessionModelReasoningEffort, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, parseDshModelValue } from '@hapi/protocol'
-import type { AgentAvailabilityEntry, CodexCollaborationMode, PermissionModeOf, Flavors, PermissionMode, CopilotAgentMode } from '@hapi/protocol'
+import { CREATABLE_AGENT_FLAVORS, getYoloToggleMigrationMode, usesNativePermissionSelect, usesSharedPermissionModeState, usesSessionModelReasoningEffort, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, parseDshModelValue } from '@berry/protocol'
+import type { AgentAvailabilityEntry, CodexCollaborationMode, PermissionModeOf, Flavors, PermissionMode, CopilotAgentMode } from '@berry/protocol'
 import { codexModelAdvertisesFastTier } from '@/components/AssistantChat/codexFastMode'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useMachinePathsExists } from '@/hooks/useMachinePathsExists'
@@ -86,7 +86,7 @@ import {
     seedNewSessionFromPeerSpawnDefaults,
     isYoloStylePermissionMode,
 } from './preferences'
-import { resolvePermissionModeForFlavor } from '@hapi/protocol/peerSpawnDefaults'
+import { resolvePermissionModeForFlavor } from '@berry/protocol/peerSpawnDefaults'
 import { SessionTypeSelector } from './SessionTypeSelector'
 import { PermissionField } from './PermissionField'
 import { CodexSessionSyncDialog } from '@/components/CodexSessionSyncDialog'
@@ -159,7 +159,7 @@ export function NewSession(props: {
     const [suppressSuggestions, setSuppressSuggestions] = useState(false)
     const [isDirectoryFocused, setIsDirectoryFocused] = useState(false)
     const [agent, setAgent] = useState<AgentType>(loadPreferredAgent)
-    // Snapshot a saved HAPI YOLO toggle for bridge flavors (incl. Cursor after
+    // Snapshot a saved Berry Bot YOLO toggle for bridge flavors (incl. Cursor after
     // native-select move). null = no sticky key; true/false = migrate into native mode.
     const [legacyYoloBridge] = useState(() => {
         if (!hasSavedPreferredYoloMode()) {
@@ -276,7 +276,7 @@ export function NewSession(props: {
     const [isBulkImportingCodexSessions, setIsBulkImportingCodexSessions] = useState(false)
     const [isRestartingCodexDesktop, setIsRestartingCodexDesktop] = useState(false)
     const [pendingDuplicateSessionIds, setPendingDuplicateSessionIds] = useState<string[]>([])
-    const [pendingDuplicateHapiSessionIds, setPendingDuplicateHapiSessionIds] = useState<string[]>([])
+    const [pendingDuplicateBerrySessionIds, setPendingDuplicateBerrySessionIds] = useState<string[]>([])
     const [duplicateSessionGroups, setDuplicateSessionGroups] = useState<CodexDuplicateSessionGroup[]>([])
     const [isDuplicateMergeConfirmOpen, setIsDuplicateMergeConfirmOpen] = useState(false)
     const [isMergingDuplicateSessions, setIsMergingDuplicateSessions] = useState(false)
@@ -980,7 +980,7 @@ export function NewSession(props: {
         return [{ value: 'auto', label: 'Default' }, ...ownRow, ...rows]
     }, [dshModelsState.availableModels, dshModelsState.catalogRevision, dshModelsState.isLoading, dshModelsState.error, dshSelectedModel, t])
     // Why the row of the chosen model (Claude or dsh) says it cannot be used where the session would start: the
-    // machine holding its gateway's key is away, its hapi is too old. Creating would only be refused (409), so the
+    // machine holding its gateway's key is away, its Berry Bot is too old. Creating would only be refused (409), so the
     // form says it and Create waits for another model.
     const chosenModelOutOfReach = agent === 'claude'
         ? claudeModelOptions?.find((option) => option.value === model)?.disabledReason
@@ -1543,7 +1543,7 @@ export function NewSession(props: {
         const raw = (message ?? '').trim()
         if (!raw) return fallback
         if (/执行超时|timed\s*out|timeout/i.test(raw)) return t('codexSync.error.timeout')
-        if (/当前会话仍处于活跃状态，请等待会话结束后重试|Active Hapi process already has this Codex thread/i.test(raw)) {
+        if (/当前会话仍处于活跃状态，请等待会话结束后重试|Active (?:Berry Bot|Hapi) process already has this Codex thread/i.test(raw)) {
             return t('codexSync.error.active')
         }
         if (/未安装\/找不到codex客户端|unable to find codex launcher|找不到.*codex/i.test(raw)) {
@@ -1597,7 +1597,7 @@ export function NewSession(props: {
     const closeDuplicateMergeDialog = useCallback(() => {
         setIsDuplicateMergeConfirmOpen(false)
         setPendingDuplicateSessionIds([])
-        setPendingDuplicateHapiSessionIds([])
+        setPendingDuplicateBerrySessionIds([])
         setDuplicateSessionGroups([])
     }, [])
 
@@ -1629,7 +1629,7 @@ export function NewSession(props: {
             await refetchSessions()
 
             closeDuplicateMergeDialog()
-            setPendingDuplicateHapiSessionIds(result.hapiSessionIds ?? [])
+            setPendingDuplicateBerrySessionIds(result.hapiSessionIds ?? [])
             try {
                 const duplicateResult = await props.api.getCodexDuplicateSessions({ sessionIds })
                 if (!duplicateResult.success) {
@@ -1640,7 +1640,7 @@ export function NewSession(props: {
                 }
                 if (duplicateResult.duplicates.length > 0) {
                     setPendingDuplicateSessionIds(sessionIds)
-                    setPendingDuplicateHapiSessionIds(result.hapiSessionIds ?? [])
+                    setPendingDuplicateBerrySessionIds(result.hapiSessionIds ?? [])
                     setDuplicateSessionGroups(duplicateResult.duplicates)
                     setIsDuplicateMergeConfirmOpen(true)
                 }
@@ -1701,7 +1701,7 @@ export function NewSession(props: {
             })
             const redirectSessionId = resolveCodexImportRedirectSessionId(
                 result.merged,
-                pendingDuplicateHapiSessionIds
+                pendingDuplicateBerrySessionIds
             )
             closeDuplicateMergeDialog()
             await refetchSessions()
@@ -1725,7 +1725,7 @@ export function NewSession(props: {
         closeDuplicateMergeDialog,
         isMergingDuplicateSessions,
         normalizeCodexScriptError,
-        pendingDuplicateHapiSessionIds,
+        pendingDuplicateBerrySessionIds,
         pendingDuplicateSessionIds,
         props.api,
         props.onSuccess,
@@ -2351,7 +2351,7 @@ export function NewSession(props: {
                     if (!importedSessionId) {
                         throw new Error('Imported session id missing')
                     }
-                    // 中文注释：Codex transcript 导入只会创建 Hapi 记录，不会自动启动 agent。
+                    // 中文注释：Codex transcript 导入只会创建 Berry Bot 记录，不会自动启动 agent。
                     // 这里立刻 resume，避免进入会话页时先看到离线，等首条消息才触发启动。
                     const resumedSessionId = await props.api.resumeSession(
                         importedSessionId,
@@ -2554,7 +2554,7 @@ export function NewSession(props: {
             setIsImportingDshSession(false)
             setIsImportingCursorSession(false)
             haptic.notification('error')
-            // A model the machine cannot use now: the hub names why (the machine holding the gateway's key is away, its hapi is too old, …).
+            // A model the machine cannot use now: the hub names why (the machine holding the gateway's key is away, its Berry Bot is too old, …).
             // The form drew its list before that was so; read the list again, so the row says it.
             const refusal = modelSwitchRefusalMessage(t, e)
             if (refusal !== null) {

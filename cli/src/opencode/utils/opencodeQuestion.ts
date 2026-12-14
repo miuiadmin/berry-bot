@@ -1,4 +1,4 @@
-import { asString, isObject } from '@hapi/protocol';
+import { asString, isObject } from '@berry/protocol';
 import type { AgentMessage, FormElicitationContent } from '@/agent/types';
 
 /**

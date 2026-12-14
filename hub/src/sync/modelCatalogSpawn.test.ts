@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { Hono } from 'hono'
-import { ModelLaunchPlanSchema, dshModelValue } from '@hapi/protocol/modelCatalog'
+import { ModelLaunchPlanSchema, dshModelValue } from '@berry/protocol/modelCatalog'
 import type { WebAppEnv } from '../web/middleware/auth'
 import { createMachinesRoutes } from '../web/routes/machines'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
-import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@hapi/protocol/modelCatalog'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
+import type { CollectModelSetupV2Response, ModelLaunchPlan, ProbeModelSourcesRequest } from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import { readModelCatalog } from '../config/modelCatalog'
 import { ModelRelayService } from '../relay/modelRelay'
@@ -48,7 +48,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
     })
 
     function make(workAddress = WORK) {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-catalog-spawn-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-catalog-spawn-'))
         dirs.push(dir)
         const store = new Store(':memory:')
         // What a prompt out to a session's process touches of the hub's sockets: nothing that matters here.
@@ -1514,7 +1514,7 @@ describe('how a session of the model catalog starts, reopens and forks', () => {
         await engine.getModelCatalog().collectMachine('m-home')
         await engine.getModelCatalog().collectMachine('m-work')
         const workId = await sourceAt(WORK)
-        // `hapi resume` in a terminal starts a process without a plan; it says it cannot relay, and how it was started.
+        // `berry-bot resume` in a terminal starts a process without a plan; it says it cannot relay, and how it was started.
         const local = session('resumed-in-a-terminal', 'claude', { startedBy: 'terminal' }, { modelRelay: false })
         ;(engine.getSession(local.id) as { active: boolean }).active = true
 

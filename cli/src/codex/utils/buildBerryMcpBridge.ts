@@ -1,17 +1,17 @@
 /**
  * Unified MCP bridge setup for Codex local and remote modes.
  *
- * This module provides a single source of truth for starting the hapi MCP
+ * This module provides a single source of truth for starting the berry-bot MCP
  * bridge server and generating the MCP server configuration that Codex needs.
  */
 
-import { startHappyServer, type HappyAskUserOutcome, type HapiMcpToolName } from '@/claude/utils/startHappyServer';
+import { startHappyServer, type HappyAskUserOutcome, type BerryMcpToolName } from '@/claude/utils/startHappyServer';
 import { getHappyCliCommand } from '@/utils/spawnHappyCLI';
 import type { ApiSessionClient } from '@/api/apiSession';
-import { exportHapiBotEnv, exportHapiSessionEnv } from '@/agent/hapiSessionEnv';
+import { exportBerryBotEnv, exportBerrySessionEnv } from '@/agent/berrySessionEnv';
 import { BOT_ITEM_TOOL_NAME } from '@/modules/bot/botItemMcp';
 import { BOT_TASK_TOOL_NAME } from '@/modules/bot/botTaskMcp';
-import { BOT_HAPI_PEER_TOOL_NAMES } from '@/modules/bot/allowedTools';
+import { BOT_BERRY_PEER_TOOL_NAMES } from '@/modules/bot/allowedTools';
 import { isPeerToolsDisabled } from '@/modules/common/peerTools';
 import type { CodexMcpServerConfig } from './codexMcpServers';
 
@@ -36,9 +36,9 @@ export interface McpServerEntry extends CodexMcpServerConfig {
 export type McpServersConfig = Record<string, McpServerEntry>;
 
 /**
- * Result of starting the hapi MCP bridge.
+ * Result of starting the berry-bot MCP bridge.
  */
-export interface HapiMcpBridge {
+export interface BerryMcpBridge {
     /** The running server instance */
     server: {
         url: string;
@@ -48,7 +48,7 @@ export interface HapiMcpBridge {
     mcpServers: McpServersConfig;
 }
 
-export interface HapiMcpBridgeOptions {
+export interface BerryMcpBridgeOptions {
     exportSessionEnv?: boolean;
     emitTitleSummary?: boolean;
     enableChangeTitle?: boolean;
@@ -60,8 +60,8 @@ export interface HapiMcpBridgeOptions {
         workingDirectory: string;
         flavor: string;
     };
-    /** Optional subset of HAPI MCP tools to register and expose to the agent. */
-    enabledTools?: readonly HapiMcpToolName[];
+    /** Optional subset of Berry Bot MCP tools to register and expose to the agent. */
+    enabledTools?: readonly BerryMcpToolName[];
     /** Register the MCP ask_user_question tool (DSH: its ACP profile has no
      * native ask-user tool). See StartHappyServerOptions.askUserTool. */
     askUserTool?: {
@@ -70,7 +70,7 @@ export interface HapiMcpBridgeOptions {
 }
 
 /**
- * Start the hapi MCP bridge server and return the configuration
+ * Start the berry-bot MCP bridge server and return the configuration
  * needed to connect Codex to it.
  *
  * This is the single source of truth for MCP bridge setup,
@@ -78,23 +78,23 @@ export interface HapiMcpBridgeOptions {
  *
  * Lazy Codex sessions stay pending until first materialization. We materialize
  * here (before startHappyServer / agent spawn) so:
- * - the hub row exists for REST self-targeting via HAPI_SESSION_ID
+ * - the hub row exists for REST self-targeting via BERRY_SESSION_ID
  * - hapiMcpUrl from startHappyServer is persisted to the hub, not only local pending state
  */
-export async function buildHapiMcpBridge(
+export async function buildBerryMcpBridge(
     client: ApiSessionClient,
-    options: HapiMcpBridgeOptions = {}
-): Promise<HapiMcpBridge> {
+    options: BerryMcpBridgeOptions = {}
+): Promise<BerryMcpBridge> {
     if (client.isPending()) {
         const materialized = await client.materialize();
         if (!materialized) {
-            throw new Error(`Failed to materialize HAPI session ${client.sessionId} before MCP bridge start`);
+            throw new Error(`Failed to materialize Berry Bot session ${client.sessionId} before MCP bridge start`);
         }
     }
     // Belt-and-suspenders: onMaterialized already exports; keep env set for non-lazy too.
     if (options.exportSessionEnv !== false) {
-        exportHapiSessionEnv(client.sessionId);
-        exportHapiBotEnv(client.botId ? { id: client.botId, name: client.getMetadata()?.name } : null);
+        exportBerrySessionEnv(client.sessionId);
+        exportBerryBotEnv(client.botId ? { id: client.botId, name: client.getMetadata()?.name } : null);
     }
 
     const happyServer = await startHappyServer(client, {
@@ -115,7 +115,7 @@ export async function buildHapiMcpBridge(
         happyServer.url,
         '--tools',
         happyServer.toolNames.join(','),
-        '--hapi-session-id',
+        '--berry-session-id',
         client.sessionId,
     ]);
     const enabledTools = new Set<string>(happyServer.toolNames);
@@ -174,7 +174,7 @@ export async function buildHapiMcpBridge(
     // as trusted as list_peers. Same list and same registered-only rule as
     // the Claude launch options (`withBotCliAllowedTools`).
     if (client.botId) {
-        for (const name of BOT_HAPI_PEER_TOOL_NAMES) {
+        for (const name of BOT_BERRY_PEER_TOOL_NAMES) {
             if (enabledTools.has(name)) {
                 tools[name] = {
                     approval_mode: 'approve'

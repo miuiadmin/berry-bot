@@ -1,6 +1,6 @@
 import { RpcHandlerManager } from "@/api/rpc/RpcHandlerManager";
 import { logger } from "@/lib";
-import { DEFAULT_RPC_TIMEOUT_MS, getSessionStopPreparationMethod, RPC_METHODS, type SessionStopPreparationLease } from '@hapi/protocol/rpcMethods';
+import { DEFAULT_RPC_TIMEOUT_MS, getSessionStopPreparationMethod, RPC_METHODS, type SessionStopPreparationLease } from '@berry/protocol/rpcMethods';
 import { getProcessStartMarker } from '@/utils/process';
 import { monotonicTimeMs } from '@/utils/time';
 
@@ -96,7 +96,7 @@ export function registerKillSessionHandler(
         // this exact process generation exited (#1910) — not a reused PID.
         return {
             success: true,
-            message: request?.prepareOnly === true ? 'Session shutdown prepared' : 'Killing hapi CLI process',
+            message: request?.prepareOnly === true ? 'Session shutdown prepared' : 'Killing berry-bot CLI process',
             pid: process.pid,
             ...(processStartMarker ? { processStartMarker } : {}),
             ...(lease ? { preparationLease: lease } : {}),

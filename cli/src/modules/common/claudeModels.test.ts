@@ -27,7 +27,7 @@ import {
     parseClaudeModelsProbeLine,
 } from './claudeModels'
 
-const PROBE_REQUEST_ID = 'hapi-claude-models-probe'
+const PROBE_REQUEST_ID = 'berry-bot-claude-models-probe'
 
 class FakeChild extends EventEmitter {
     stdout = new EventEmitter()
@@ -131,7 +131,7 @@ describe('parseClaudeModelsProbeLine', () => {
         ] })
     })
 
-    it('keeps only the fields HAPI uses and folds effort support into levels', () => {
+    it('keeps only the fields Berry Bot uses and folds effort support into levels', () => {
         const result = parseClaudeModelsProbeLine(successLine([
             OPUS_ROW,
             { value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5' },

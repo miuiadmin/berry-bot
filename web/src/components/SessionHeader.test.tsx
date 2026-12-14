@@ -18,7 +18,7 @@ afterEach(() => {
     cleanup()
     localStorage.clear()
     traceMock.developerMode = false
-    delete (window as unknown as { __hapiOpenTrace?: unknown }).__hapiOpenTrace
+    delete (window as unknown as { __berryOpenTrace?: unknown }).__berryOpenTrace
 })
 
 function ToastMessages() {
@@ -114,7 +114,7 @@ describe('SessionHeader', () => {
         expect(screen.queryByText(/hapi-0a1b2c3d/)).toBeNull()
     })
 
-    it('does not offer manual Codex sync while the HAPI session is active', () => {
+    it('does not offer manual Codex sync while the Berry Bot session is active', () => {
         const api = {
             getMachines: vi.fn().mockResolvedValue({ machines: [] }),
             getScratchlist: vi.fn().mockResolvedValue({ entries: [] }),
@@ -151,7 +151,7 @@ describe('SessionHeader', () => {
         fireEvent.click(screen.getByRole('button', { name: /More/ }))
         expect(screen.queryByRole('menuitem', { name: /Open timing/ })).toBeNull()
         // Measuring tools get the timeline only in developer mode too.
-        expect((window as unknown as { __hapiOpenTrace?: unknown }).__hapiOpenTrace).toBeUndefined()
+        expect((window as unknown as { __berryOpenTrace?: unknown }).__berryOpenTrace).toBeUndefined()
 
         cleanup()
         traceMock.developerMode = true
@@ -161,7 +161,7 @@ describe('SessionHeader', () => {
         fireEvent.click(screen.getByRole('button', { name: /More/ }))
         fireEvent.click(screen.getByRole('menuitem', { name: /Open timing/ }))
         expect(screen.getByTestId('open-trace-dialog')).toBeTruthy()
-        expect(typeof (window as unknown as { __hapiOpenTrace?: { get: unknown } }).__hapiOpenTrace?.get).toBe('function')
+        expect(typeof (window as unknown as { __berryOpenTrace?: { get: unknown } }).__berryOpenTrace?.get).toBe('function')
     })
 
     it('hides title generation when the Hub does not advertise the capability', () => {
@@ -236,7 +236,7 @@ describe('SessionHeader', () => {
         expect(invalidateQueries).toHaveBeenCalledTimes(3)
     })
 
-    it('does not offer manual Pi sync while the HAPI session is active', () => {
+    it('does not offer manual Pi sync while the Berry Bot session is active', () => {
         const api = {
             getMachines: vi.fn().mockResolvedValue({ machines: [] }),
             importPiSessions: vi.fn()
@@ -348,7 +348,7 @@ describe('SessionHeader', () => {
             updatedAt: fiveMinutesAgo,
             metadata: {
                 flavor: 'cursor',
-                path: '/home/heavygee/coding/hapi',
+                path: '/home/heavygee/coding/berry',
                 host: 'oos-linux',
                 machineId: 'machine-deadbeef'
             }
@@ -362,24 +362,24 @@ describe('SessionHeader', () => {
         renderHeader(baseSession({
             metadata: {
                 flavor: 'cursor',
-                path: '/home/user/coding/hapi-worktrees/fix-resume',
+                path: '/home/user/coding/berry-worktrees/fix-resume',
                 host: 'machine',
                 worktree: {
-                    basePath: '/home/user/coding/hapi',
+                    basePath: '/home/user/coding/berry',
                     branch: 'fix/resume',
                     name: 'fix-resume',
-                    worktreePath: '/home/user/coding/hapi-worktrees/fix-resume'
+                    worktreePath: '/home/user/coding/berry-worktrees/fix-resume'
                 }
             }
         }))
 
-        expect(screen.getByTestId('session-header-project')).toHaveTextContent('project: coding/hapi')
+        expect(screen.getByTestId('session-header-project')).toHaveTextContent('project: coding/berry')
         expect(screen.getByText('worktree: fix/resume')).toBeInTheDocument()
     })
 
     it('hides the project label when its display setting is disabled', () => {
         localStorage.setItem('hapi-session-header-metadata', JSON.stringify({ project: false }))
-        renderHeader(baseSession({ metadata: { flavor: 'cursor', path: '/home/user/coding/hapi', host: 'machine' } }))
+        renderHeader(baseSession({ metadata: { flavor: 'cursor', path: '/home/user/coding/berry', host: 'machine' } }))
 
         expect(screen.queryByTestId('session-header-project')).not.toBeInTheDocument()
     })

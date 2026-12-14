@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-    commandMatchesHapiMcpBridgeForSession,
+    commandMatchesBerryMcpBridgeForSession,
     commandMatchesRunnerSpawnedSession,
     findRunnerSpawnedOrphanTargets,
     findStopSessionOrphanTargets,
@@ -32,12 +32,12 @@ describe('orphanReap argv matching', () => {
     const sessionId = 'sess-abc-123'
 
     it('matches runner-spawned CLI with --existing-session-id', () => {
-        const cmd = `bun src/index.ts claude --hapi-starting-mode remote --started-by runner --existing-session-id ${sessionId}`
+        const cmd = `bun src/index.ts claude --berry-starting-mode remote --started-by runner --existing-session-id ${sessionId}`
         expect(commandMatchesRunnerSpawnedSession(cmd, sessionId)).toBe(true)
     })
 
-    it('matches --hapi-session-id= form', () => {
-        const cmd = `hapi cursor --started-by=runner --hapi-session-id=${sessionId}`
+    it('matches --berry-session-id= form', () => {
+        const cmd = `berry-bot cursor --started-by=runner --berry-session-id=${sessionId}`
         expect(commandMatchesRunnerSpawnedSession(cmd, sessionId)).toBe(true)
     })
 
@@ -47,7 +47,7 @@ describe('orphanReap argv matching', () => {
     })
 
     it('rejects --resume native id that merely equals the session string', () => {
-        // Guard: native agent resume ids must not be treated as HAPI row ids.
+        // Guard: native agent resume ids must not be treated as Berry Bot row ids.
         const cmd = `bun src/index.ts cursor --resume ${sessionId} --started-by runner`
         expect(commandMatchesRunnerSpawnedSession(cmd, sessionId)).toBe(false)
     })
@@ -57,28 +57,28 @@ describe('orphanReap argv matching', () => {
         expect(commandMatchesRunnerSpawnedSession(cmd, sessionId)).toBe(false)
     })
 
-    it('matches stamped HAPI MCP bridge helpers without --started-by (#2003)', () => {
-        const cmd = `hapi-hapi-soup mcp --url http://127.0.0.1:45619/ --tools display_image --hapi-session-id ${sessionId}`
-        expect(commandMatchesHapiMcpBridgeForSession(cmd, sessionId)).toBe(true)
+    it('matches stamped Berry Bot MCP bridge helpers without --started-by (#2003)', () => {
+        const cmd = `berry-bot-berry-bot-soup mcp --url http://127.0.0.1:45619/ --tools display_image --berry-session-id ${sessionId}`
+        expect(commandMatchesBerryMcpBridgeForSession(cmd, sessionId)).toBe(true)
         expect(commandMatchesRunnerSpawnedSession(cmd, sessionId)).toBe(false)
     })
 
     it('rejects MCP helpers for a different session id', () => {
-        const cmd = `hapi mcp --url http://127.0.0.1:1/ --hapi-session-id other-sess`
-        expect(commandMatchesHapiMcpBridgeForSession(cmd, sessionId)).toBe(false)
+        const cmd = `berry-bot mcp --url http://127.0.0.1:1/ --berry-session-id other-sess`
+        expect(commandMatchesBerryMcpBridgeForSession(cmd, sessionId)).toBe(false)
     })
 
     it('rejects unstamped legacy MCP helpers (no session flag)', () => {
-        const cmd = 'hapi mcp --url http://127.0.0.1:1/ --tools display_image'
-        expect(commandMatchesHapiMcpBridgeForSession(cmd, sessionId)).toBe(false)
+        const cmd = 'berry-bot mcp --url http://127.0.0.1:1/ --tools display_image'
+        expect(commandMatchesBerryMcpBridgeForSession(cmd, sessionId)).toBe(false)
     })
 
     it('selectOrphanPidsForSession includes stamped MCP bridges alongside agent roots', () => {
         const pids = selectOrphanPidsForSession(
             [
                 { pid: 10, cmd: `bun src/index.ts cursor --started-by runner --existing-session-id ${sessionId}`, name: 'bun' },
-                { pid: 11, cmd: `hapi mcp --url http://127.0.0.1:9/ --hapi-session-id ${sessionId}`, name: 'hapi' },
-                { pid: 12, cmd: `hapi mcp --url http://127.0.0.1:9/ --hapi-session-id other`, name: 'hapi' },
+                { pid: 11, cmd: `berry-bot mcp --url http://127.0.0.1:9/ --berry-session-id ${sessionId}`, name: 'berry-bot' },
+                { pid: 12, cmd: `berry-bot mcp --url http://127.0.0.1:9/ --berry-session-id other`, name: 'berry-bot' },
             ],
             sessionId
         )
@@ -101,7 +101,7 @@ describe('orphanReap argv matching', () => {
         expect(found).toBe('scan_failed')
     })
 
-    it('selectOrphanPidsForSession filters non-hapi and self', () => {
+    it('selectOrphanPidsForSession filters non-berry-bot and self', () => {
         const pids = selectOrphanPidsForSession(
             [
                 { pid: 1, cmd: 'systemd', name: 'systemd' },
@@ -120,8 +120,8 @@ describe('orphanReap argv matching', () => {
                 {
                     // ps-list has returned string PIDs on Windows; Number.isFinite("42") is false
                     pid: '42' as unknown as number,
-                    cmd: `hapi.exe cursor --started-by runner --existing-session-id ${sessionId}`,
-                    name: 'hapi.exe',
+                    cmd: `berry-bot.exe cursor --started-by runner --existing-session-id ${sessionId}`,
+                    name: 'berry-bot.exe',
                 },
             ],
             sessionId
@@ -134,12 +134,12 @@ describe('orphanReap argv matching', () => {
             [
                 {
                     pid: 99,
-                    name: 'hapi.exe',
-                    cmd: `"C:\\\\Temp\\\\hapi.exe" /c keep.cmd --started-by runner --existing-session-id ${sessionId}`,
+                    name: 'berry-bot.exe',
+                    cmd: `"C:\\\\Temp\\\\berry-bot.exe" /c keep.cmd --started-by runner --existing-session-id ${sessionId}`,
                 },
                 {
                     pid: 100,
-                    name: 'hapi.exe',
+                    name: 'berry-bot.exe',
                     cmd: '', // name-only (fastlist shape) cannot argv-match
                 },
             ],
@@ -442,14 +442,14 @@ describe('reapRunnerSpawnedOrphans (stopSession orphan path)', () => {
         const listProcesses = async () => [
             {
                 pid: 1111,
-                name: 'hapi',
-                cmd: `hapi cursor --started-by runner --existing-session-id ${sessionId}`,
+                name: 'berry-bot',
+                cmd: `berry-bot cursor --started-by runner --existing-session-id ${sessionId}`,
                 startMarker: 'snap-protected',
             },
             {
                 pid: 2222,
-                name: 'hapi',
-                cmd: `hapi cursor --started-by runner --existing-session-id ${sessionId}`,
+                name: 'berry-bot',
+                cmd: `berry-bot cursor --started-by runner --existing-session-id ${sessionId}`,
                 startMarker: snapshotIso,
             },
         ]
@@ -525,8 +525,8 @@ describe('Windows orphan startMarker format agreement', () => {
             [
                 {
                     pid: 4242,
-                    name: 'hapi.exe',
-                    cmd: `hapi.exe cursor --started-by runner --existing-session-id ${sessionId}`,
+                    name: 'berry-bot.exe',
+                    cmd: `berry-bot.exe cursor --started-by runner --existing-session-id ${sessionId}`,
                     startMarker: iso, // as listWindowsProcessesWithCommandLine would set
                 },
             ],

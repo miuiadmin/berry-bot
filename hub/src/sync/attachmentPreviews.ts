@@ -1,4 +1,4 @@
-import type { DecryptedMessage } from '@hapi/protocol'
+import type { DecryptedMessage } from '@berry/protocol'
 
 /**
  * Inline image previews on message pages.

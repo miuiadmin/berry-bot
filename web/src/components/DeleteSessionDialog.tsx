@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AttachedJob } from '@hapi/protocol'
+import type { AttachedJob } from '@berry/protocol'
 import { parseAttachedJob } from '@/lib/protocolLite'
 import { ApiError, apiErrorMessage, type ApiClient } from '@/api/client'
 import { useIsMutating, useQuery } from '@tanstack/react-query'

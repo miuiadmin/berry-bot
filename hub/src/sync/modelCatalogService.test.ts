@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import {
     MODEL_CATALOG_READ_VERSION,
     MODEL_RELAY_AUDIT_DAYS,
@@ -15,7 +15,7 @@ import {
     type ModelCatalog,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../config/settings'
 import { mergeCollectedSetup, readModelCatalog, updateModelCatalog } from '../config/modelCatalog'
 import type { ModelRelayService } from '../relay/modelRelay'
@@ -110,7 +110,7 @@ async function setup(
     overrides: Partial<Pick<ModelCatalogServiceDeps, 'collect' | 'probe' | 'onCatalogChanged' | 'relay'>> = {},
     options: { seed?: (dir: string) => Promise<void> } = {},
 ): Promise<Harness> {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-service-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-service-'))
     dirs.push(dir)
     __resetSettingsReadCacheForTests()
     if (options.seed) await options.seed(dir)

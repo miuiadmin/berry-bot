@@ -8,7 +8,7 @@ const cliRoot = join(here, '..', '..')
 
 /** The handover's runner side on Bun, as `launchHandover.bun.fixture.ts` reported it. */
 async function runOnBun(): Promise<Record<string, any>> {
-    const child = spawn(process.env.HAPI_BUN_EXEC ?? 'bun', ['run', join(here, 'launchHandover.bun.fixture.ts')], { cwd: cliRoot, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.env.BERRY_BUN_EXEC ?? 'bun', ['run', join(here, 'launchHandover.bun.fixture.ts')], { cwd: cliRoot, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     child.stdout!.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
@@ -26,9 +26,9 @@ async function runOnBun(): Promise<Record<string, any>> {
 async function runnerThenWrapper(mode: 'exit-at-once' | 'wait'): Promise<{ report: Record<string, any>; lines: string[] }> {
     const { mkdtempSync, readFileSync, rmSync, existsSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-gone-runner-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-bot-gone-runner-'))
     const out = join(dir, 'wrapper.txt')
-    const runner = spawn(process.env.HAPI_BUN_EXEC ?? 'bun', ['run', join(here, 'launchHandover.goneRunner.fixture.ts')], {
+    const runner = spawn(process.env.BERRY_BUN_EXEC ?? 'bun', ['run', join(here, 'launchHandover.goneRunner.fixture.ts')], {
         cwd: cliRoot,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, OUT: out, RUNNER_MODE: mode },

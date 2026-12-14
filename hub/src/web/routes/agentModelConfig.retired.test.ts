@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import { __resetSettingsReadCacheForTests, getSettingsFile } from '../../config/settings'
 import { RpcRegistry } from '../../socket/rpcRegistry'
 import { Store } from '../../store'
@@ -44,7 +44,7 @@ describe('the older per-machine configuration and the model catalog', () => {
     })
 
     function hub(withCatalog: boolean): { dir: string; app: Hono<WebAppEnv>; pushes: string[]; ready: Promise<void> } {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-older-config-routes-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-older-config-routes-'))
         dirs.push(dir)
         __resetSettingsReadCacheForTests()
         writeFileSync(getSettingsFile(dir), JSON.stringify({ agentModelConfig: OLDER_CONFIG }))

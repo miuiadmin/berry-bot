@@ -4,9 +4,9 @@ import { Store } from '../store'
 import { SyncEngine } from './syncEngine'
 import { ArchiveCleanupError } from './archiveCleanupError'
 import { RpcRegistry } from '../socket/rpcRegistry'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES } from '@berry/protocol'
 import type { RpcGateway } from './rpcGateway'
-import type { ForkArchivedCodexRequest } from '@hapi/protocol/apiTypes'
+import type { ForkArchivedCodexRequest } from '@berry/protocol/apiTypes'
 
 function fixture() {
     const store = new Store(':memory:')
@@ -238,7 +238,7 @@ describe('archived Codex fork coordination', () => {
             // also fail the later eligibility guard (no native session id).
             expect(await f.engine.forkConversation(f.source.id, 'ns')).toEqual({
                 type: 'error',
-                message: 'Fork external threads in the owning desktop, then use hapi attach. The source was not reopened; retry the same fork to reconcile a pending operation.'
+                message: 'Fork external threads in the owning desktop, then use berry-bot attach. The source was not reopened; retry the same fork to reconcile a pending operation.'
             })
             expect(f.counts()).toEqual({ forks: 0, spawns: 0 })
         } finally { f.engine.stop() }

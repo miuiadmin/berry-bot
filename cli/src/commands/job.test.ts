@@ -9,17 +9,17 @@ import {
 } from '@/modules/sessionJob/sessionJob'
 
 /**
- * The clock every `hapi job <write>` print is measured against, and the hub that
+ * The clock every `berry-bot job <write>` print is measured against, and the hub that
  * answers the requests those commands make.
  *
  * `serverTime` is what `GET /api/sessions` names while the command resolves the
  * session — the only hub clock a `PUT`/`PATCH`/`DELETE` answer ever has, since
  * those answer the row (or `{ok: true}`) and nothing else. Hoisted so the env the
- * CLI reads at import (`CLI_API_TOKEN`, `HAPI_API_URL`) is already in place.
+ * CLI reads at import (`CLI_API_TOKEN`, `BERRY_API_URL`) is already in place.
  */
 const hub = vi.hoisted(() => {
     process.env.CLI_API_TOKEN = 'test-token'
-    process.env.HAPI_API_URL = 'https://hub.test'
+    process.env.BERRY_API_URL = 'https://hub.test'
     const state: {
         serverTime: number
         /** What `GET /sessions/:id/jobs` answers with; the row is stamped by [serverTime]. */
@@ -81,7 +81,7 @@ vi.mock('axios', async (importOriginal) => {
     }
 })
 
-describe('hapi job --help', () => {
+describe('berry-bot job --help', () => {
     it('states when a job may be attached', async () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
         try {
@@ -104,7 +104,7 @@ describe('hapi job --help', () => {
             expect(help).toContain('job clear <session> <job-key> [--expected-run-id UUID] [--force]')
             // The guard is not only about erasing: a status write over a live meter is
             // refused too, and the help has to say so where an operator looks for --force.
-            expect(help).toContain('hapi job update <session> <job-key>')
+            expect(help).toContain('berry-bot job update <session> <job-key>')
             expect(help).toContain('[--force]')
             expect(help).toContain('confirm=live')
             for (const code of ['2 bad arguments', '3 auth', '4 no such job', '5 ambiguous', '6 run_mismatch']) {
@@ -555,7 +555,7 @@ describe('formatJobLine terminal sanitization', () => {
     })
 })
 
-describe('hapi job list clock (2026-12-11 audit, C)', () => {
+describe('berry-bot job list clock (2026-12-11 audit, C)', () => {
     const hubNow = 1_700_000_000_000
     /** A row whose last heartbeat was [agoMs] before the hub's answer. */
     const job = (agoMs: number) => ({
@@ -621,11 +621,11 @@ describe('hapi job list clock (2026-12-11 audit, C)', () => {
     })
 })
 
-describe('hapi job set/update/list print on the hub clock (2026-12-11 audit, C)', () => {
+describe('berry-bot job set/update/list print on the hub clock (2026-12-11 audit, C)', () => {
     const hubNow = 1_700_000_000_000
     const skew = 20 * 60_000
 
-    /** Run one `hapi job` command against [hub], with this machine's clock [skewMs] away from the hub's. */
+    /** Run one `berry-bot job` command against [hub], with this machine's clock [skewMs] away from the hub's. */
     async function runJob(args: string[], skewMs: number): Promise<string> {
         const clock = vi.spyOn(Date, 'now').mockReturnValue(hubNow + skewMs)
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})

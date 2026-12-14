@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { Server, Socket } from 'socket.io'
-import { getSessionStopPreparationMethod, PERMISSION_REQUEST_NOT_FOUND_MESSAGE, RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { getSessionStopPreparationMethod, PERMISSION_REQUEST_NOT_FOUND_MESSAGE, RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import {
     PermissionRequestNotFoundError,

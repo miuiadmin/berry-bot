@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@hapi/protocol'
+import type { PermissionMode } from '@berry/protocol'
 
 /**
  * The modes the web calls YOLO (the New Session form's "Bypass approvals and

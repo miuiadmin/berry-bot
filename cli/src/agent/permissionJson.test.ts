@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AgentStateSchema, SessionSchema, type AgentStateRequest, type AgentStateCompletedRequest } from '@hapi/protocol/schemas'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { AgentStateSchema, SessionSchema, type AgentStateRequest, type AgentStateCompletedRequest } from '@berry/protocol/schemas'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { AgentBackend, PermissionRequest } from './types'
 
 const transport = vi.hoisted(() => ({

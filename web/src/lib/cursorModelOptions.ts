@@ -8,7 +8,7 @@ import {
     isCursorAutoModelId,
     parseCursorSkuParamHints,
     PI_THINKING_LEVELS
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { CursorModelSummary } from '@/types/api'
 
 export type CursorModelOption = { value: string | null; label: string }

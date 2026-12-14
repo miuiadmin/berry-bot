@@ -16,8 +16,8 @@ vi.mock('./codexLocal', () => ({
     }
 }));
 
-vi.mock('./utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: async () => ({
+vi.mock('./utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: async () => ({
         server: {
             url: 'http://localhost:0',
             stop: () => {}
@@ -950,7 +950,7 @@ describe('codexLocalLauncher', () => {
                     payload: {
                         type: 'tool_search_call',
                         call_id: 'call-tool-search',
-                        arguments: { query: 'hapi change title', limit: 5 }
+                        arguments: { query: 'berry-bot change title', limit: 5 }
                     }
                 }),
                 JSON.stringify({
@@ -960,7 +960,7 @@ describe('codexLocalLauncher', () => {
                         call_id: 'call-tool-search',
                         execution: 'client',
                         status: 'completed',
-                        tools: [{ name: 'mcp__hapi', description: 'Hapi tools' }]
+                        tools: [{ name: 'mcp__hapi', description: 'Berry Bot tools' }]
                     }
                 }),
                 JSON.stringify({
@@ -1082,14 +1082,14 @@ describe('codexLocalLauncher', () => {
             type: 'tool-call',
             name: 'ToolSearch',
             callId: 'call-tool-search',
-            input: { query: 'hapi change title', limit: 5 },
+            input: { query: 'berry-bot change title', limit: 5 },
             id: expect.any(String)
         }, {
             type: 'tool-call-result',
             callId: 'call-tool-search',
             output: {
                 execution: 'client',
-                tools: [{ name: 'mcp__hapi', description: 'Hapi tools' }]
+                tools: [{ name: 'mcp__hapi', description: 'Berry Bot tools' }]
             },
             id: expect.any(String)
         }, {

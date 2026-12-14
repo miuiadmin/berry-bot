@@ -9,7 +9,7 @@ import {
     type CodexImportedMessageContent,
     type CodexImportedMessageEntry,
     type CodexImportedMessageSource
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { isCodexSubagentSource } from '@/codex/utils/codexSessionMetadata'
 
 const DEFAULT_CODEX_SESSION_SCAN_LIMIT = 200

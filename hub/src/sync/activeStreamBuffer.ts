@@ -1,5 +1,5 @@
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import type { DecryptedMessage, StreamBaselineEvent, SSEStreamKind } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import type { DecryptedMessage, StreamBaselineEvent, SSEStreamKind } from '@berry/protocol'
 
 export const DEFAULT_ACTIVE_STREAM_MAX_BYTES = 2 * 1024 * 1024
 export const DEFAULT_ACTIVE_STREAM_IDLE_TIMEOUT_MS = 30_000

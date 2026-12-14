@@ -11,7 +11,7 @@
  * `buildChangeTitleToolDescription` resolve the mode; nothing else needs to know about it).
  *
  * Resolution order for the toggle:
- * 1. Explicit `HAPI_AUTO_TITLE_PER_TURN` env (0|false|off|no → off; anything else → on)
+ * 1. Explicit `BERRY_AUTO_TITLE_PER_TURN` env (0|false|off|no → off; anything else → on)
  * 2. Hub preference applied via `applyHubAutoTitlePerTurn` (from session bootstrap)
  * 3. Default: off (stock rule, matches upstream behavior)
  *
@@ -22,14 +22,14 @@
 
 /** MCP `change_title` tool description (stock mode). When to rename belongs here, not in every agent's prompt. */
 export const CHANGE_TITLE_TOOL_DESCRIPTION =
-    'Change the title of the current HAPI chat session. ' +
+    'Change the title of the current Berry Bot chat session. ' +
     'Call once when the user\'s primary objective is clear; use a concise task title. ' +
     'Do not rename for routine progress, substeps, implementation details, or slightly better wording. ' +
     'Rename only when the objective changes substantially and the existing title would be misleading.'
 
 /** MCP `change_title` tool description (per-turn mode). */
 export const CHANGE_TITLE_TOOL_DESCRIPTION_PER_TURN =
-    'Change the title of the current HAPI chat session. Per-turn mode is enabled: call this at the end of every user turn ' +
+    'Change the title of the current Berry Bot chat session. Per-turn mode is enabled: call this at the end of every user turn ' +
     'with a concise task title (eight words or fewer, in the conversation\'s language) reflecting the current focus, ' +
     'rewriting the title even when the focus has shifted only slightly.'
 
@@ -53,7 +53,7 @@ export function resetAutoTitlePerTurnForTests(): void {
 export function isAutoTitlePerTurnEnabled(
     env: NodeJS.ProcessEnv = process.env
 ): boolean {
-    const raw = env.HAPI_AUTO_TITLE_PER_TURN
+    const raw = env.BERRY_AUTO_TITLE_PER_TURN
     if (raw !== undefined && raw !== '') {
         const normalized = raw.trim().toLowerCase()
         return !(normalized === '0' || normalized === 'false' || normalized === 'off' || normalized === 'no')

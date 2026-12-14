@@ -3,18 +3,18 @@ import { createServer } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { installHapiAuth } from './helpers/hapi-live'
+import { berryEnv, installBerryAuth } from './helpers/berry-live'
 
-const enabled = process.env.HAPI_LIVE === '1' && process.env.HAPI_ARCHIVED_FORK_TEST === '1'
-    && Boolean(process.env.HAPI_FORK_TEST_DIR) && Boolean(process.env.HAPI_ACCESS_TOKEN)
+const enabled = berryEnv('LIVE') === '1' && berryEnv('ARCHIVED_FORK_TEST') === '1'
+    && Boolean(berryEnv('FORK_TEST_DIR')) && Boolean(berryEnv('ACCESS_TOKEN'))
 
 for (const mobile of [false, true]) {
     test(`archived Codex session forks without reopening source (${mobile ? 'mobile' : 'desktop'})`, async ({ page, request }, testInfo) => {
         test.skip(!enabled, 'Requires an explicitly isolated Full environment and CODEX_HOME')
         test.setTimeout(480_000)
-        const base = process.env.HAPI_FORK_LOCAL_URL ?? process.env.HAPI_URL!
-        const runtime = process.env.HAPI_FORK_TEST_DIR!
-        const auth = await request.post(`${base}/api/auth`, { data: { accessToken: process.env.HAPI_ACCESS_TOKEN } })
+        const base = berryEnv('FORK_LOCAL_URL') ?? berryEnv('URL')!
+        const runtime = berryEnv('FORK_TEST_DIR')!
+        const auth = await request.post(`${base}/api/auth`, { data: { accessToken: berryEnv('ACCESS_TOKEN') } })
         expect(auth.ok()).toBe(true)
         const headers = { Authorization: `Bearer ${(await auth.json()).token}` }
         const api = async (path: string, data?: unknown) => {
@@ -98,10 +98,10 @@ for (const mobile of [false, true]) {
             }, { timeout: 90_000, intervals: [2_000] }).toBe(true)
             const originalHistory = await messages(source)
             const requestsBeforeFork = inputs.length
-            await installHapiAuth(page, base, process.env.HAPI_ACCESS_TOKEN!)
+            await installBerryAuth(page, base, berryEnv('ACCESS_TOKEN')!)
             await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 })
             await page.goto(`${base}/sessions/${source}`)
-            const boundary = page.locator('[data-hapi-message-role="user"]').filter({ hasText: excluded })
+            const boundary = page.locator('[data-berry-message-role="user"]').filter({ hasText: excluded })
             await expect(boundary).toBeVisible()
             const tourDismiss = page.getByRole('button', { name: 'Got it', exact: true })
             if (await tourDismiss.isVisible()) await tourDismiss.click()

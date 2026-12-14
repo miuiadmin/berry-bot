@@ -1,3 +1,4 @@
+import { ACCESS_TOKEN_PREFIX } from '@/lib/storageKeys'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Button } from '@/components/ui/button'
@@ -8,8 +9,7 @@ type CompanionPairingProps = {
     baseUrl: string
 }
 
-const COMPANION_DEEPLINK_SCHEME = 'hapicompanion://bind'
-const ACCESS_TOKEN_PREFIX = 'hapi_access_token::'
+const COMPANION_DEEPLINK_SCHEME = 'berrybot://bind'
 
 function readAccessToken(baseUrl: string): string {
     if (typeof window === 'undefined') return ''

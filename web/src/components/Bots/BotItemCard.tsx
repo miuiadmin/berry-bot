@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { BotItem } from '@hapi/protocol'
+import type { BotItem } from '@berry/protocol'
 import { useBotItemEvents } from '@/hooks/queries/useBots'
 import { botItemEventHead, isBotItemSnoozed } from '@/lib/bots'
 import { formatAbsoluteDateTime, formatRelativeTime } from '@/lib/relativeTime'

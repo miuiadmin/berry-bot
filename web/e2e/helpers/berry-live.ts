@@ -1,10 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 
-export function getHapiBaseUrl(): string {
-    return (process.env.HAPI_URL ?? 'http://127.0.0.1:3006').replace(/\/$/, '')
+/** Existing live-run wrappers can migrate one variable at a time. */
+export function berryEnv(key: string): string | undefined {
+    return process.env[`BERRY_${key}`] ?? process.env[`HAPI_${key}`]
+}
+
+export function getBerryBaseUrl(): string {
+    return (berryEnv('URL') ?? 'http://127.0.0.1:3006').replace(/\/$/, '')
 }
 
 export function getMermaidTestSessionId(): string {
@@ -12,10 +17,11 @@ export function getMermaidTestSessionId(): string {
 }
 
 export function readCliAccessToken(): string {
-    if (process.env.HAPI_ACCESS_TOKEN?.trim()) {
-        return process.env.HAPI_ACCESS_TOKEN.trim()
-    }
-    const settingsPath = process.env.HAPI_SETTINGS_PATH ?? join(homedir(), '.hapi', 'settings.json')
+    const token = berryEnv('ACCESS_TOKEN')?.trim()
+    if (token) return token
+    const current = join(homedir(), '.berry-bot', 'settings.json')
+    const settingsPath = berryEnv('SETTINGS_PATH')
+        ?? (existsSync(current) ? current : join(homedir(), '.hapi', 'settings.json'))
     const settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as { cliApiToken?: string }
     if (!settings.cliApiToken) {
         throw new Error(`Missing cliApiToken in ${settingsPath}`)
@@ -23,7 +29,7 @@ export function readCliAccessToken(): string {
     return settings.cliApiToken
 }
 
-export async function installHapiAuth(page: Page, baseUrl: string, accessToken: string) {
+export async function installBerryAuth(page: Page, baseUrl: string, accessToken: string) {
     await page.addInitScript(({ token, url }) => {
         localStorage.setItem(`hapi_access_token::${url}`, token)
     }, { token: accessToken, url: baseUrl })

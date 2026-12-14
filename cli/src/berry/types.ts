@@ -1,13 +1,13 @@
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 
 export type BerryMode = {
     /** Opaque ACP config-option value (Berry: `provider/model` catalog id).
      * null = explicit reset to the server default ("Default" in the picker);
      * undefined = no preference (keep whatever the backend is running). */
     model?: string | null
-    /** HAPI permission mode attached to the outgoing turn. undefined = the
+    /** Berry Bot permission mode attached to the outgoing turn. undefined = the
      * session default ('default'). Berry has no agent-side mode axis — the
-     * HAPI permission bridge is the only live enforcement and reads the
+     * Berry Bot permission bridge is the only live enforcement and reads the
      * session's mode on every request_permission; this field only rides the
      * turn for display sync. */
     permissionMode?: PermissionMode

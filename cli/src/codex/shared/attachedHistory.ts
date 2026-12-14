@@ -6,7 +6,7 @@ import { record, string } from './gateway';
 
 const SnapshotSchema = z.array(z.object({ id: z.string(), hash: z.string().nullable() }));
 export class AttachedHistoryChangedError extends Error {
-    constructor() { super('Native history changed outside HAPI; use hapi attach --new-view for a fresh projection'); }
+    constructor() { super('Native history changed outside Berry Bot; use berry-bot attach --new-view for a fresh projection'); }
 }
 
 /** Durable observed-prefix guard, including rewrites missed while detached. */

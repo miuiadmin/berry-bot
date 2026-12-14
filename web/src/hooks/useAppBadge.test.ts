@@ -114,7 +114,7 @@ describe('useAppBadge', () => {
 
         renderHook(() => useAppBadge({
             enabled: true,
-            scope: 'https://hapi.test',
+            scope: 'https://berry.test',
             sessions: [createSession('session-a', 11), createSession('session-b', 20)],
             isLoading: false,
             hasError: false,
@@ -131,7 +131,7 @@ describe('useAppBadge', () => {
 
         renderHook(() => useAppBadge({
             enabled: true,
-            scope: 'https://hapi.test',
+            scope: 'https://berry.test',
             sessions: [createSession('session-a', 11)],
             isLoading: false,
             hasError: false,
@@ -148,7 +148,7 @@ describe('useAppBadge', () => {
 
         renderHook(() => useAppBadge({
             enabled: true,
-            scope: 'https://hapi.test',
+            scope: 'https://berry.test',
             sessions: [createSession('session-a', 11)],
             isLoading: false,
             hasError: false,
@@ -166,7 +166,7 @@ describe('useAppBadge', () => {
         const { rerender } = renderHook(
             (options: { enabled: boolean }) => useAppBadge({
                 enabled: options.enabled,
-                scope: 'https://hapi.test',
+                scope: 'https://berry.test',
                 sessions: [createSession('session-a', 11)],
                 isLoading: false,
                 hasError: false,
@@ -187,7 +187,7 @@ describe('useAppBadge', () => {
         const { rerender } = renderHook(
             (sessions: SessionSummary[]) => useAppBadge({
                 enabled: true,
-                scope: 'https://hapi.test',
+                scope: 'https://berry.test',
                 sessions,
                 isLoading: false,
                 hasError: false,
@@ -208,7 +208,7 @@ describe('useAppBadge', () => {
 
         renderHook(() => useAppBadge({
             enabled: true,
-            scope: 'https://hapi.test',
+            scope: 'https://berry.test',
             sessions: [createStubSession('stub-session', 11)],
             isLoading: false,
             hasError: false,
@@ -224,7 +224,7 @@ describe('useAppBadge', () => {
 
         renderHook(() => useAppBadge({
             enabled: true,
-            scope: 'https://hapi.test',
+            scope: 'https://berry.test',
             sessions: [createSession('session-a', 11)],
             isLoading: false,
             hasError: false,

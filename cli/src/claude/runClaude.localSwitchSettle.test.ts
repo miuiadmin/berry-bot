@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -165,12 +165,12 @@ vi.mock('@/agent/sessionFactory', async (importOriginal) => {
         bootstrapSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-local-switch-settle-test', metadata: harness.localMetadata }
+            sessionInfo: { id: 'berry-bot-local-switch-settle-test', metadata: harness.localMetadata }
         }),
         bootstrapExistingSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-local-switch-settle-test', metadata: harness.localMetadata }
+            sessionInfo: { id: 'berry-bot-local-switch-settle-test', metadata: harness.localMetadata }
         })
     }
 })
@@ -250,7 +250,7 @@ vi.mock('@/claude/utils/startHappyServer', async (importOriginal) => {
     return {
         ...actual,
         startHappyServer: async () => ({ url: 'http://127.0.0.1:3997', toolNames: [], stop: async () => {} }),
-        toClaudeAllowedHapiMcpTools: (names: string[]) => names
+        toClaudeAllowedBerryMcpTools: (names: string[]) => names
     }
 })
 
@@ -270,7 +270,7 @@ vi.mock('@/modules/common/hooks/generateHookSettings', async (importOriginal) =>
     const actual = await importOriginal<typeof import('@/modules/common/hooks/generateHookSettings')>()
     return {
         ...actual,
-        generateHookSettingsFile: () => '/tmp/hapi-local-switch-settle-hooks.json',
+        generateHookSettingsFile: () => '/tmp/berry-bot-local-switch-settle-hooks.json',
         cleanupHookSettingsFile: () => {}
     }
 })
@@ -300,7 +300,7 @@ vi.mock('./sdk/utils', async (importOriginal) => {
 })
 
 describe('runClaude unknown rewind outcome before local mode', () => {
-    const WORK_DIR = '/tmp/hapi-local-switch-settle-work'
+    const WORK_DIR = '/tmp/berry-bot-local-switch-settle-work'
     let configDir = ''
     let prevConfigDir: string | undefined
     let projectDir = ''
@@ -334,7 +334,7 @@ describe('runClaude unknown rewind outcome before local mode', () => {
 
     beforeAll(() => {
         prevConfigDir = process.env.CLAUDE_CONFIG_DIR
-        configDir = mkdtempSync(join(tmpdir(), 'hapi-local-settle-test-'))
+        configDir = mkdtempSync(join(tmpdir(), 'berry-bot-local-settle-test-'))
         process.env.CLAUDE_CONFIG_DIR = configDir
         projectDir = getProjectPath(WORK_DIR)
         mkdirSync(projectDir, { recursive: true })
@@ -594,7 +594,7 @@ describe('runClaude unknown rewind outcome before local mode', () => {
             api: {} as any,
             client: clientStub,
             path: WORK_DIR,
-            logPath: '/tmp/hapi-init-fail.log',
+            logPath: '/tmp/berry-bot-init-fail.log',
             sessionId: 'native-init',
             mcpServers: {},
             messageQueue: queue,
@@ -619,7 +619,7 @@ describe('runClaude unknown rewind outcome before local mode', () => {
             api: {} as any,
             client: clientStub,
             path: WORK_DIR,
-            logPath: '/tmp/hapi-init-ok.log',
+            logPath: '/tmp/berry-bot-init-ok.log',
             sessionId: 'native-init',
             mcpServers: {},
             messageQueue: queue,

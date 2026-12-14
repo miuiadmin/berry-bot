@@ -1,6 +1,6 @@
 import { formatScheduledTime } from '@/lib/scheduledTime'
 import { isTaskRunCancelUnconfirmed, taskRunLabel, taskRunOutcome } from '@/lib/sessionTasks'
-import type { SessionTaskRun } from '@hapi/protocol'
+import type { SessionTaskRun } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import { TEXT_BUTTON_CLASS } from './SessionTaskFields'
 

@@ -21,7 +21,7 @@ describe('resolveZcodeAcpCommand', () => {
     })
 
     it('supports custom wrappers through the command override', () => {
-        expect(resolveZcodeAcpCommand({ HAPI_ZCODE_ACP_COMMAND: 'zcode-acp-demo' })).toEqual({
+        expect(resolveZcodeAcpCommand({ BERRY_ZCODE_ACP_COMMAND: 'zcode-acp-demo' })).toEqual({
             command: 'zcode-acp-demo',
             args: []
         })
@@ -29,8 +29,8 @@ describe('resolveZcodeAcpCommand', () => {
 
     it('supports source checkouts through JSON args', () => {
         expect(resolveZcodeAcpCommand({
-            HAPI_ZCODE_ACP_COMMAND: 'pnpm',
-            HAPI_ZCODE_ACP_ARGS_JSON: '["--dir", "/opt/zcode-acp", "run", "acp"]'
+            BERRY_ZCODE_ACP_COMMAND: 'pnpm',
+            BERRY_ZCODE_ACP_ARGS_JSON: '["--dir", "/opt/zcode-acp", "run", "acp"]'
         })).toEqual({
             command: 'pnpm',
             args: ['--dir', '/opt/zcode-acp', 'run', 'acp']
@@ -38,10 +38,10 @@ describe('resolveZcodeAcpCommand', () => {
     })
 
     it('rejects shell-like or malformed argument values', () => {
-        expect(() => resolveZcodeAcpCommand({ HAPI_ZCODE_ACP_ARGS_JSON: 'zcode-acp-server' }))
-            .toThrow('HAPI_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
-        expect(() => resolveZcodeAcpCommand({ HAPI_ZCODE_ACP_ARGS_JSON: '["--verbose", 1]' }))
-            .toThrow('HAPI_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveZcodeAcpCommand({ BERRY_ZCODE_ACP_ARGS_JSON: 'zcode-acp-server' }))
+            .toThrow('BERRY_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveZcodeAcpCommand({ BERRY_ZCODE_ACP_ARGS_JSON: '["--verbose", 1]' }))
+            .toThrow('BERRY_ZCODE_ACP_ARGS_JSON must be a JSON array of strings')
     })
 })
 

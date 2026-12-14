@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MODEL_CATALOG_READ_VERSION, ModelCatalogSchema, type CollectModelSetupResponse, type CollectModelSetupV2Response, type CollectModelSetupV3Response, type ModelCatalog } from '@hapi/protocol/modelCatalog'
+import { MODEL_CATALOG_READ_VERSION, ModelCatalogSchema, type CollectModelSetupResponse, type CollectModelSetupV2Response, type CollectModelSetupV3Response, type ModelCatalog } from '@berry/protocol/modelCatalog'
 import { __resetSettingsReadCacheForTests, getSettingsFile, writeSettings, type Settings } from './settings'
 import {
     MAX_CATALOG_SOURCES,
@@ -457,7 +457,7 @@ describe('taking the keys out of a catalog an earlier version stored', () => {
     }
 
     it('rewrites the file once without a key or a route table in it, keeps names, models and ticks, and says how many keys it took; a second call takes nothing and writes nothing', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-keys-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-keys-'))
         dirs.push(dir)
         const file = getSettingsFile(dir)
         const before = await settingsOfTheEarlierVersion(dir)
@@ -504,7 +504,7 @@ describe('taking the keys out of a catalog an earlier version stored', () => {
     })
 
     it('writes nothing when there is no catalog, or no settings file at all', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-nokeys-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-nokeys-'))
         dirs.push(dir)
         const file = getSettingsFile(dir)
         expect(await takeStoredKeysOutOfCatalog(dir)).toBe(0)
@@ -526,7 +526,7 @@ describe('model catalog store on disk', () => {
     })
 
     it('moves the revision only when the catalog changed, and removing it takes the catalog out of the settings file', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-'))
         dirs.push(dir)
         expect(await readModelCatalog(dir)).toBeNull()
 
@@ -570,7 +570,7 @@ describe('model catalog store on disk', () => {
     })
 
     it('stays switched off in the settings file: automatic writes are refused, only the owner\'s read switches it back on', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-catalog-off-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-catalog-off-'))
         dirs.push(dir)
         await updateModelCatalog(dir, (current) => ({ catalog: mergeCollectedSetup(current, 'm1', 'One', { claude: claudeReport(), dsh: dshReport() }, 1000), result: null }), () => 1000)
         expect(await readModelCatalog(dir)).not.toBeNull()

@@ -12,7 +12,7 @@ describe('resolveHermesAcpCommand', () => {
     it('keeps bare arguments for an explicitly configured server', () => {
         // Custom wrappers must not silently receive the official CLI's
         // `acp` subcommand; they opt into args via ARGS_JSON.
-        expect(resolveHermesAcpCommand({ HAPI_HERMES_ACP_COMMAND: 'hermes-acp-demo' })).toEqual({
+        expect(resolveHermesAcpCommand({ BERRY_HERMES_ACP_COMMAND: 'hermes-acp-demo' })).toEqual({
             command: 'hermes-acp-demo',
             args: []
         })
@@ -20,8 +20,8 @@ describe('resolveHermesAcpCommand', () => {
 
     it('supports source checkouts and community servers through JSON args', () => {
         expect(resolveHermesAcpCommand({
-            HAPI_HERMES_ACP_COMMAND: 'pnpm',
-            HAPI_HERMES_ACP_ARGS_JSON: '["--dir", "/opt/hermes", "run", "acp"]'
+            BERRY_HERMES_ACP_COMMAND: 'pnpm',
+            BERRY_HERMES_ACP_ARGS_JSON: '["--dir", "/opt/hermes", "run", "acp"]'
         })).toEqual({
             command: 'pnpm',
             args: ['--dir', '/opt/hermes', 'run', 'acp']
@@ -29,10 +29,10 @@ describe('resolveHermesAcpCommand', () => {
     })
 
     it('rejects shell-like or malformed argument values', () => {
-        expect(() => resolveHermesAcpCommand({ HAPI_HERMES_ACP_ARGS_JSON: 'hermes acp' }))
-            .toThrow('HAPI_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
-        expect(() => resolveHermesAcpCommand({ HAPI_HERMES_ACP_ARGS_JSON: '["hermes", 1]' }))
-            .toThrow('HAPI_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveHermesAcpCommand({ BERRY_HERMES_ACP_ARGS_JSON: 'hermes acp' }))
+            .toThrow('BERRY_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
+        expect(() => resolveHermesAcpCommand({ BERRY_HERMES_ACP_ARGS_JSON: '["hermes", 1]' }))
+            .toThrow('BERRY_HERMES_ACP_ARGS_JSON must be a JSON array of strings')
     })
 })
 

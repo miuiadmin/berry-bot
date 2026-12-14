@@ -10,7 +10,7 @@ import {
     type InspectAgentModelConfigResponse,
     type MachineAgentModelConfigFlavorReport,
     type MachineAgentModelConfigReport,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import { getClaudeSettingsPath } from '@/claude/utils/claudeSettings'
 import { invalidateClaudeModelsCache } from '@/modules/common/claudeModels'
 import { invalidateDshModelsCache } from '@/modules/common/dshModels'
@@ -63,7 +63,7 @@ function errorText(error: unknown, fallback: string): string {
 /**
  * Where the Claude writer may write. Resolved when first needed (not at
  * construction, so merely building a client never touches a path): a vitest
- * worker has HAPI_HOME in a temp directory but the real HOME, so there the
+ * worker has BERRY_HOME in a temp directory but the real HOME, so there the
  * default would be the developer's own settings.json. A test must name its
  * target explicitly; the default is refused there.
  */

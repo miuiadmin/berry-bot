@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol'
+import { RPC_METHODS } from '@berry/protocol'
 
 const harness = vi.hoisted(() => {
     const session = {
@@ -56,7 +56,7 @@ vi.mock('@/agent/sessionConfigRpc', () => ({
 }))
 vi.mock('@/ui/logger', () => ({
     logger: {
-        getLogPath: vi.fn(() => '/tmp/hermes-test/hapi.log'),
+        getLogPath: vi.fn(() => '/tmp/hermes-test/berry-bot.log'),
         debug: vi.fn()
     }
 }))
@@ -95,7 +95,7 @@ describe('runHermes', () => {
             api: {},
             session: harness.session,
             sessionInfo: {
-                id: 'hapi-session-hermes',
+                id: 'berry-bot-session-hermes',
                 metadata: { hermesSessionId: 'hermes-session-1' }
             }
         })
@@ -103,7 +103,7 @@ describe('runHermes', () => {
 
     it('registers the local handoff RPC for an active Hermes resume', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             resumeSessionId: 'hermes-session-1',
             startedBy: 'terminal',
             startingMode: 'remote',
@@ -118,7 +118,7 @@ describe('runHermes', () => {
 
     it('registers the session config RPC with nullable models and reasoning efforts', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -133,7 +133,7 @@ describe('runHermes', () => {
 
     it('hands the stored hermesSessionId to the launcher when no explicit resume id is given', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             startedBy: 'terminal',
             workingDirectory: '/tmp/project'
         })
@@ -146,7 +146,7 @@ describe('runHermes', () => {
 
     it('seeds the spawn permission mode into the session state', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             startedBy: 'terminal',
             startingMode: 'remote',
             permissionMode: 'yolo',
@@ -161,7 +161,7 @@ describe('runHermes', () => {
 
     it('routes image attachments onto the queued mode and excludes them from the text form', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             startedBy: 'terminal',
             startingMode: 'remote',
             workingDirectory: '/tmp/project'
@@ -197,7 +197,7 @@ describe('runHermes', () => {
 
     it('keeps plain text turns free of image mode metadata', async () => {
         await runHermes({
-            existingSessionId: 'hapi-session-hermes',
+            existingSessionId: 'berry-bot-session-hermes',
             startedBy: 'terminal',
             startingMode: 'remote',
             workingDirectory: '/tmp/project'

@@ -196,13 +196,13 @@ export const runnerCommand: CommandDefinition = {
         }
 
         console.log(`
-${chalk.bold('hapi runner')} - Runner management
+${chalk.bold('berry-bot runner')} - Runner management
 
 ${chalk.bold('Usage:')}
-  hapi runner start              Start the runner (replaces existing runner)
-  hapi runner stop               Stop the runner (sessions stay alive)
-  hapi runner status             Show runner status
-  hapi runner list               List active sessions
+  berry-bot runner start              Start the runner (replaces existing runner)
+  berry-bot runner stop               Stop the runner (sessions stay alive)
+  berry-bot runner status             Show runner status
+  berry-bot runner list               List active sessions
 
 ${chalk.bold('Options:')}
   --workspace-root <path>        Restrict the runner to this directory.
@@ -211,13 +211,13 @@ ${chalk.bold('Options:')}
                                  Supports \`~\` / \`~/foo\` expansion.
                                  Omit to leave browsing off (legacy mode).
 
-  If you want to kill all hapi related processes run 
-  ${chalk.cyan('hapi doctor clean')}
+  If you want to kill all berry-bot related processes run
+  ${chalk.cyan('berry-bot doctor clean')}
 
 ${chalk.bold('Note:')} The runner runs in the background and manages Claude sessions.
-Running ${chalk.cyan('hapi runner start')} stops any existing runner first so new flags and environment variables take effect.
+Running ${chalk.cyan('berry-bot runner start')} stops any existing runner first so new flags and environment variables take effect.
 
-${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('hapi doctor clean')}
+${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('berry-bot doctor clean')}
 `)
     }
 }

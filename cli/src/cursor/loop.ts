@@ -4,9 +4,9 @@ import { runLocalRemoteSession } from '@/agent/loopBase';
 import { CursorSession } from './session';
 import { cursorLocalLauncher } from './cursorLocalLauncher';
 import { cursorRemoteLauncher } from './cursorRemoteLauncher';
-import type { Metadata } from '@hapi/protocol/schemas';
+import type { Metadata } from '@berry/protocol/schemas';
 import { ApiClient, ApiSessionClient } from '@/lib';
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 
 export type PermissionMode = PermissionModeOf<typeof Flavors.cursor>;
 

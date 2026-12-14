@@ -144,7 +144,7 @@ describe('AttachmentItem', () => {
         expect(dragHandle.parentElement).toHaveClass('gap-1.5', 'pl-2', 'pr-2')
 
         for (const control of [dragHandle, removeButton]) {
-            expect(control).toHaveClass('hapi-composer-attachment-file-control', 'h-6', 'w-6', 'items-center')
+            expect(control).toHaveClass('berry-composer-attachment-file-control', 'h-6', 'w-6', 'items-center')
             expect(control).not.toHaveClass('absolute', 'top-1/2', '-translate-y-1/2')
             expect(control.querySelector('span')).toBeNull()
         }
@@ -170,9 +170,9 @@ describe('AttachmentItem', () => {
         expect(screen.getByText('broken.png')).toHaveClass('line-through')
         expect(screen.getByRole('button', { name: 'Retry upload' })).toBeInTheDocument()
         const retryButton = screen.getByRole('button', { name: 'Retry upload' })
-        expect(retryButton).toHaveClass('hapi-composer-attachment-file-control', 'h-6', 'w-6', '-mx-1', 'items-center')
+        expect(retryButton).toHaveClass('berry-composer-attachment-file-control', 'h-6', 'w-6', '-mx-1', 'items-center')
         expect(screen.getByRole('button', { name: 'Remove attachment' })).toHaveClass(
-            'hapi-composer-attachment-file-control', 'h-6', 'w-6', '-mx-1', 'items-center',
+            'berry-composer-attachment-file-control', 'h-6', 'w-6', '-mx-1', 'items-center',
         )
         expect(screen.getByRole('button', { name: 'Remove attachment' })).not.toHaveStyle({ marginLeft: '-7px' })
         expect(retryButton.querySelector('svg')).toHaveClass('h-[18px]', 'w-[18px]')

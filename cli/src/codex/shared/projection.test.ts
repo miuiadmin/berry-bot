@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { SharedCodexProjection, inputText } from './projection';
 import { codexPlanProposalId } from './plan';
-import { extractNotifySummary } from '@hapi/protocol/messages';
+import { extractNotifySummary } from '@berry/protocol/messages';
 import { asyncQuestionsForItem } from './asyncQuestions';
 
 describe('shared history projection', () => {
@@ -136,7 +136,7 @@ describe('shared history projection', () => {
         expect(parentThreadId ? send.mock.lastCall![0].message : send.mock.lastCall![0]).toMatchObject({ type: 'message', message: 'Still working' });
     });
     it('projects viewed images as inline media tied to the view_image call', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-view-image-'));
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-view-image-'));
         try {
             const path = join(dir, 'shot.png');
             await writeFile(path, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));

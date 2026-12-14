@@ -15,12 +15,12 @@ import { tmpdir } from 'node:os'
 import { AcpVerifyProbe, tryAcquireAcpActiveLock } from './acpVerifyProbe'
 
 describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)', () => {
-    let hapiHome: string
+    let berryHome: string
     beforeEach(() => {
-        hapiHome = mkdtempSync(join(tmpdir(), 'hapi-acp-lock-test-'))
+        berryHome = mkdtempSync(join(tmpdir(), 'berry-acp-lock-test-'))
     })
     afterEach(() => {
-        try { rmSync(hapiHome, { recursive: true, force: true }) } catch {}
+        try { rmSync(berryHome, { recursive: true, force: true }) } catch {}
     })
 
     function lockDir(home: string): string {
@@ -30,45 +30,45 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
     it('acquires the lock atomically when no holder exists (and releases on stop)', async () => {
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env', // any executable; we'll stop() before sending RPC
-            hapiHome
+            berryHome
         })
         // Spawn would normally fail RPC, but the start path itself should
         // succeed up through agent spawn — what we care about here is the
         // lock side-effect.
         probe.start()
-        expect(existsSync(join(lockDir(hapiHome), 'pid'))).toBe(true)
+        expect(existsSync(join(lockDir(berryHome), 'pid'))).toBe(true)
         await probe.stop()
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 
     it('throws when the lock is held by another live process (atomic refusal)', () => {
         // Pre-create the lock dir with a pid that IS alive (our own pid).
-        mkdirSync(lockDir(hapiHome), { recursive: true })
-        writeFileSync(join(lockDir(hapiHome), 'pid'), String(process.pid))
+        mkdirSync(lockDir(berryHome), { recursive: true })
+        writeFileSync(join(lockDir(berryHome), 'pid'), String(process.pid))
 
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env',
-            hapiHome
+            berryHome
         })
         expect(() => probe.start()).toThrow(/agent-acp-active lock is held/)
         // Pre-existing lock dir must NOT be removed by the failed acquire.
-        expect(existsSync(lockDir(hapiHome))).toBe(true)
+        expect(existsSync(lockDir(berryHome))).toBe(true)
     })
 
     it('clears a stale lock (dead pid file present) and acquires on retry', async () => {
         // Pre-create with a pid that is virtually certain to be dead.
-        mkdirSync(lockDir(hapiHome), { recursive: true })
-        writeFileSync(join(lockDir(hapiHome), 'pid'), '999999') // typical max_pid; if collides, test is slightly flaky but unlikely on CI
+        mkdirSync(lockDir(berryHome), { recursive: true })
+        writeFileSync(join(lockDir(berryHome), 'pid'), '999999') // typical max_pid; if collides, test is slightly flaky but unlikely on CI
 
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env',
-            hapiHome
+            berryHome
         })
         probe.start()
         // We acquired by clearing the stale dir and re-creating it.
-        expect(existsSync(join(lockDir(hapiHome), 'pid'))).toBe(true)
+        expect(existsSync(join(lockDir(berryHome), 'pid'))).toBe(true)
         await probe.stop()
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 
     it('refuses on a pidless lock dir (mid-startup race, Codex #34 P2 v3)', () => {
@@ -77,56 +77,56 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
         // tiny window between mkdir and writeFileSync. Treating it as
         // "stale because no pid" would clobber the freshly-starting CLI
         // ACP transport.
-        mkdirSync(lockDir(hapiHome), { recursive: true })
+        mkdirSync(lockDir(berryHome), { recursive: true })
 
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env',
-            hapiHome
+            berryHome
         })
         expect(() => probe.start()).toThrow(/agent-acp-active lock is held/)
         // The pidless lock dir must still be intact.
-        expect(existsSync(lockDir(hapiHome))).toBe(true)
+        expect(existsSync(lockDir(berryHome))).toBe(true)
     })
 
     it('stop() does not remove a lock dir owned by another holder', async () => {
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env',
-            hapiHome
+            berryHome
         })
         probe.start()
         // Simulate another process clobbering the pid file before our stop().
-        writeFileSync(join(lockDir(hapiHome), 'pid'), String(process.pid + 1))
+        writeFileSync(join(lockDir(berryHome), 'pid'), String(process.pid + 1))
         await probe.stop()
         // Lock dir is preserved because we no longer own the pid file.
-        expect(existsSync(lockDir(hapiHome))).toBe(true)
+        expect(existsSync(lockDir(berryHome))).toBe(true)
     })
 
     it('skipLockAcquire makes start() bypass internal acquire and stop() bypass release (Codex #34 P2 v7)', async () => {
         // Caller (migrator) holds the lock externally.
-        const externalHandle = tryAcquireAcpActiveLock(hapiHome)
+        const externalHandle = tryAcquireAcpActiveLock(berryHome)
         expect(externalHandle).not.toBeNull()
         if (!externalHandle) return
 
         const probe = new AcpVerifyProbe({
             agentBinary: '/usr/bin/env',
-            hapiHome,
+            berryHome,
             skipLockAcquire: true
         })
         // start() must NOT throw 'lock is held' — it skipped its internal acquire.
         probe.start()
         // Lock still held by the external handle.
-        expect(existsSync(join(lockDir(hapiHome), 'pid'))).toBe(true)
+        expect(existsSync(join(lockDir(berryHome), 'pid'))).toBe(true)
         await probe.stop()
         // Lock is still held — probe.stop() did NOT release it.
-        expect(existsSync(join(lockDir(hapiHome), 'pid'))).toBe(true)
+        expect(existsSync(join(lockDir(berryHome), 'pid'))).toBe(true)
         externalHandle.release()
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 
     it('falls back to $HOME/.local/bin and $HOME/.npm-global/bin in PATH when spawning agent (live dogfood 2026-06-07 regression: hub systemd unit ships minimal PATH AND the migrator overrides HOME to a tmpdir for isolation)', async () => {
-        // The dogfood failure mode: hapi-hub.service ships minimal PATH and
+        // The dogfood failure mode: berry-hub.service ships minimal PATH and
         // never sees ~/.local/bin/agent. The migrator additionally overrides
-        // HOME for the verify probe (HAPI_HOME isolation) — so any naive
+        // HOME for the verify probe (BERRY_HOME isolation) — so any naive
         // augmentation that derives bin paths from baseEnv.HOME points at a
         // tmpdir that doesn't contain agent.
         //
@@ -136,18 +136,18 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
         // We pin BOTH: explicit option AND fallback. We also pin that the
         // existing PATH wins over the fallback (precedence preservation —
         // codex #34 P2 round-13 finding F3).
-        const stubHome = mkdtempSync(join(tmpdir(), 'hapi-probe-stub-home-'))
+        const stubHome = mkdtempSync(join(tmpdir(), 'berry-probe-stub-home-'))
         const stubBin = join(stubHome, '.local', 'bin')
         mkdirSync(stubBin, { recursive: true })
         writeFileSync(join(stubBin, 'agent'), '#!/bin/sh\nexit 99\n', { mode: 0o755 })
 
-        const fakeOverrideHome = mkdtempSync(join(tmpdir(), 'hapi-probe-override-home-'))
+        const fakeOverrideHome = mkdtempSync(join(tmpdir(), 'berry-probe-override-home-'))
         // Deliberately NO .local/bin under fakeOverrideHome.
 
         // Case A: explicit agentLookupHome wins, env.HOME irrelevant.
         try {
             const probe = new AcpVerifyProbe({
-                hapiHome,
+                berryHome,
                 agentLookupHome: stubHome,
                 env: { HOME: fakeOverrideHome, PATH: '/usr/bin:/bin' }
             })
@@ -172,7 +172,7 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
         process.env.HOME = stubHome
         try {
             const probe = new AcpVerifyProbe({
-                hapiHome,
+                berryHome,
                 env: { HOME: fakeOverrideHome, PATH: '/usr/bin:/bin' }
             })
             probe.start()
@@ -201,19 +201,19 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
         // the cursor-bin fallback must NOT override it. We test by giving
         // BOTH a winning PATH entry (priorityBin) AND a fallback entry
         // (fallbackBin) and asserting the priority wins.
-        const priorityHome = mkdtempSync(join(tmpdir(), 'hapi-probe-priority-'))
+        const priorityHome = mkdtempSync(join(tmpdir(), 'berry-probe-priority-'))
         const priorityBin = join(priorityHome, 'bin')
         mkdirSync(priorityBin, { recursive: true })
         writeFileSync(join(priorityBin, 'agent'), '#!/bin/sh\nexit 11\n', { mode: 0o755 })
 
-        const fallbackHome = mkdtempSync(join(tmpdir(), 'hapi-probe-fallback-'))
+        const fallbackHome = mkdtempSync(join(tmpdir(), 'berry-probe-fallback-'))
         const fallbackBin = join(fallbackHome, '.local', 'bin')
         mkdirSync(fallbackBin, { recursive: true })
         writeFileSync(join(fallbackBin, 'agent'), '#!/bin/sh\nexit 22\n', { mode: 0o755 })
 
         try {
             const probe = new AcpVerifyProbe({
-                hapiHome,
+                berryHome,
                 agentLookupHome: fallbackHome,
                 env: { PATH: priorityBin } // explicit PATH wins; fallback bins appended
             })
@@ -242,7 +242,7 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
         // the augmented PATH contains a path.delimiter between segments,
         // not a hardcoded ':'. Reach into the spawn env via a stubbed
         // agent that prints its PATH.
-        const stubHome = mkdtempSync(join(tmpdir(), 'hapi-probe-delim-'))
+        const stubHome = mkdtempSync(join(tmpdir(), 'berry-probe-delim-'))
         const stubBin = join(stubHome, '.local', 'bin')
         mkdirSync(stubBin, { recursive: true })
         writeFileSync(
@@ -253,7 +253,7 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
 
         try {
             const probe = new AcpVerifyProbe({
-                hapiHome,
+                berryHome,
                 agentLookupHome: stubHome,
                 env: { PATH: '/usr/bin' }
             })
@@ -287,12 +287,12 @@ describe('AcpVerifyProbe — agent-acp-active lock acquisition (Codex #34 P2 v2)
 })
 
 describe('tryAcquireAcpActiveLock (Codex #34 P2 v7)', () => {
-    let hapiHome: string
+    let berryHome: string
     beforeEach(() => {
-        hapiHome = mkdtempSync(join(tmpdir(), 'hapi-acp-lock-helper-test-'))
+        berryHome = mkdtempSync(join(tmpdir(), 'berry-acp-lock-helper-test-'))
     })
     afterEach(() => {
-        try { rmSync(hapiHome, { recursive: true, force: true }) } catch {}
+        try { rmSync(berryHome, { recursive: true, force: true }) } catch {}
     })
 
     function lockDir(home: string): string {
@@ -300,59 +300,59 @@ describe('tryAcquireAcpActiveLock (Codex #34 P2 v7)', () => {
     }
 
     it('returns a handle on a clean home; release() removes the lock dir', () => {
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).not.toBeNull()
         if (!h) return
-        expect(existsSync(join(lockDir(hapiHome), 'pid'))).toBe(true)
+        expect(existsSync(join(lockDir(berryHome), 'pid'))).toBe(true)
         h.release()
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 
     it('returns null when another live process holds the lock', () => {
         // Pre-place an active lock (our pid is alive).
-        mkdirSync(lockDir(hapiHome), { recursive: true })
-        writeFileSync(join(lockDir(hapiHome), 'pid'), String(process.pid))
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        mkdirSync(lockDir(berryHome), { recursive: true })
+        writeFileSync(join(lockDir(berryHome), 'pid'), String(process.pid))
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).toBeNull()
         // Existing lock dir not clobbered.
-        expect(existsSync(lockDir(hapiHome))).toBe(true)
+        expect(existsSync(lockDir(berryHome))).toBe(true)
     })
 
     it('returns null on a pidless lock dir (mid-startup race)', () => {
-        mkdirSync(lockDir(hapiHome), { recursive: true })
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        mkdirSync(lockDir(berryHome), { recursive: true })
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).toBeNull()
-        expect(existsSync(lockDir(hapiHome))).toBe(true)
+        expect(existsSync(lockDir(berryHome))).toBe(true)
     })
 
     it('clears a stale lock (dead pid) and acquires on retry', () => {
-        mkdirSync(lockDir(hapiHome), { recursive: true })
-        writeFileSync(join(lockDir(hapiHome), 'pid'), '999999')
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        mkdirSync(lockDir(berryHome), { recursive: true })
+        writeFileSync(join(lockDir(berryHome), 'pid'), '999999')
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).not.toBeNull()
         if (!h) return
         h.release()
     })
 
     it('release() is idempotent', () => {
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).not.toBeNull()
         if (!h) return
         h.release()
         h.release() // second call should not throw
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 
     it('release() removes the lock dir even when the pid file is missing (Codex #34 P2 v7)', () => {
         // Simulate the rare case where mkdir succeeded but writeFileSync(pid)
         // failed. The handle still owns the dir; release must clean it up.
-        const h = tryAcquireAcpActiveLock(hapiHome)
+        const h = tryAcquireAcpActiveLock(berryHome)
         expect(h).not.toBeNull()
         if (!h) return
         // Remove the pid file underneath us.
-        rmSync(join(lockDir(hapiHome), 'pid'))
+        rmSync(join(lockDir(berryHome), 'pid'))
         h.release()
         // Lock dir gone — we own it, we remove it even when pidless.
-        expect(existsSync(lockDir(hapiHome))).toBe(false)
+        expect(existsSync(lockDir(berryHome))).toBe(false)
     })
 })

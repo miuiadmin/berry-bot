@@ -9,7 +9,7 @@ describe('cursorAskQuestion', () => {
     });
 
     it('recognizes the DSH MCP-bridged tool name', () => {
-        // DSH surfaces hapi MCP bridge tools as mcp__<server>__<name>; the
+        // DSH surfaces Berry Bot MCP bridge tools as mcp__<server>__<name>; the
         // transcript card renders the questions read-only while the pending
         // permission card carries the interactive footer.
         expect(isAskUserQuestionToolName('mcp__hapi__ask_user_question')).toBe(true);

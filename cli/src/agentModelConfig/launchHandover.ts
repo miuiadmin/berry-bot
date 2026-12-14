@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { buildHubEntryRotation } from '@/api/apiMachine'
 import { logger } from '@/ui/logger'
-import { HAPI_MODEL_LAUNCH_VIA_STDIN_ENV, LAUNCH_PLAN_READ_PREFIX } from './sessionLaunch'
+import { BERRY_MODEL_LAUNCH_VIA_STDIN_ENV, LAUNCH_PLAN_READ_PREFIX } from './sessionLaunch'
 
 /**
  * How the runner hands a session's wrapper the hub's launch plan.
@@ -24,15 +24,15 @@ export function launchPlanStdio(launch: unknown): 'pipe' | 'ignore' {
 
 /**
  * What the wrapper's environment says about the plan: that it is on its
- * standard input (`HAPI_MODEL_LAUNCH_VIA_STDIN=1`, no secret) — only when
+ * standard input (`BERRY_MODEL_LAUNCH_VIA_STDIN=1`, no secret) — only when
  * there is one. The wrapper reads its standard input only when this is set,
  * so that nothing else that pipes into a wrapper, and no wrapper without a
  * plan, ever waits on it. It drops the mark as soon as the plan is read:
- * everything the wrapper starts inherits its environment, and a `hapi` the
+ * everything the wrapper starts inherits its environment, and a `berry-bot` the
  * session's agent runs must not take the mark for its own.
  */
 export function launchPlanMark(launch: unknown): Record<string, string> {
-    return launch === undefined ? {} : { [HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' }
+    return launch === undefined ? {} : { [BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]: '1' }
 }
 
 /**
@@ -174,7 +174,7 @@ function describe(error: NodeJS.ErrnoException): string {
  * The hub's entries a session may use, in the order its proxy tries them: the
  * entry the session's plan is built on — the one the runner is on just now,
  * which may be a fallback it rotated to — first, then every other entry of
- * the runner's ring (its primary address, then `HAPI_API_FALLBACK_URLS`).
+ * the runner's ring (its primary address, then `BERRY_API_FALLBACK_URLS`).
  *
  * `undefined` when the runner has the one entry: such a session's environment
  * is what it always was, and its proxy behaves as it always did. The table is

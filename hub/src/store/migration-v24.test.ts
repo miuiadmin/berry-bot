@@ -15,9 +15,9 @@ afterEach(() => {
 
 describe('schema migrations through v37', () => {
     it('adds fcm_devices.push_key to a V23 database and keeps existing rows', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v24-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v24-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)
@@ -66,9 +66,9 @@ describe('schema migrations through v37', () => {
     })
 
     it('adds messages.delivery_state to an already-upgraded V24 database', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-migration-v24-delivery-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-migration-v24-delivery-'))
         tempDirs.push(dir)
-        const dbPath = join(dir, 'hapi.db')
+        const dbPath = join(dir, 'berry.db')
 
         new Store(dbPath).close()
         const legacy = new Database(dbPath)

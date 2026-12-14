@@ -10,7 +10,7 @@ const cliRoot = join(here, '..', '..')
 
 describe('the runner\'s standard-input mark must not outlive the reading (on the runtime the wrappers run on)', () => {
     it('a wrapper the runner started drops the mark with the plan read; a wrapper its agent then starts, with the environment it has left and a standard input nobody ends, gets past reading', async () => {
-        const home = mkdtempSync(join(tmpdir(), 'hapi-inherit-'))
+        const home = mkdtempSync(join(tmpdir(), 'berry-bot-inherit-'))
         const plan = JSON.stringify({
             catalogRevision: 5,
             claude: { sourceId: 'src_aaaaaaaa', baseUrl: 'https://gw.example.com', env: { ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: 'made-up-model' }, keyHere: false },
@@ -21,10 +21,10 @@ describe('the runner\'s standard-input mark must not outlive the reading (on the
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 HOME: home,
-                HAPI_HOME: join(home, '.hapi'),
+                BERRY_HOME: join(home, '.berry-bot'),
                 PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/bin:/bin',
-                HAPI_API_URL: 'http://127.0.0.1:1',
-                HAPI_MODEL_LAUNCH_VIA_STDIN: '1',
+                BERRY_API_URL: 'http://127.0.0.1:1',
+                BERRY_MODEL_LAUNCH_VIA_STDIN: '1',
             },
         })
         let stdout = ''

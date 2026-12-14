@@ -11,7 +11,7 @@ import '../src/index.css'
 const lang = new URLSearchParams(location.search).get('lang')
 if (lang) localStorage.setItem('hapi-lang', lang)
 const sessions = [
-    ['match', 'HAPI filter integration', 'mint', true, true, 9],
+    ['match', 'Berry Bot filter integration', 'mint', true, true, 9],
     ['read', 'Reviewed draft', 'mint', true, false, 9],
     ['no-draft', 'Unread without draft', 'mint', true, true, 9],
     ['archived', 'Archived draft', 'mint', false, true, 9],
@@ -24,7 +24,7 @@ const sessions = [
     lastUserMessageAt: new Date(2026, 10, Number(day), 12).getTime(),
     contentRevision: 1,
     readState: { readRevision: unread ? 0 : 1, version: 0, manualUnread: false },
-    metadata: { path: '/work/hapi', name, machineId, flavor: 'codex', agentSessionId: id },
+    metadata: { path: '/work/berry', name, machineId, flavor: 'codex', agentSessionId: id },
     metadataVersion: 0, agentStateVersion: 0, todosUpdatedAt: 0, todoProgress: null,
     pendingRequestsCount: 0, pendingRequestKinds: [], pendingRequests: [], backgroundTaskCount: 0,
     futureScheduledMessageCount: 0, nextScheduledAt: null, model: null, effort: null,

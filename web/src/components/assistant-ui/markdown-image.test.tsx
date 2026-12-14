@@ -8,7 +8,7 @@ import { encodeBase64 } from '@/lib/utils'
 import { MAX_MARKDOWN_IMAGE_BYTES } from '@/lib/markdown-file-assets'
 import { ChatMarkdownImage } from './markdown-image'
 
-function chatValue(api: ApiClient, metadataPath: string | null = '/home/ada/coding/hapi'): HappyChatContextValue {
+function chatValue(api: ApiClient, metadataPath: string | null = '/home/ada/coding/berry'): HappyChatContextValue {
     return {
         api,
         sessionId: 'session-1',
@@ -219,7 +219,7 @@ describe('ChatMarkdownImage', () => {
         const image = screen.getByRole('img', { name: 'Missing remote' })
         fireEvent.error(image)
 
-        await waitFor(() => expect(screen.getByRole('img', { name: 'Missing remote' })).toHaveAttribute('data-hapi-markdown-image-fallback', 'true'))
+        await waitFor(() => expect(screen.getByRole('img', { name: 'Missing remote' })).toHaveAttribute('data-berry-markdown-image-fallback', 'true'))
         expect(onError).toHaveBeenCalledTimes(1)
         expect(screen.queryByRole('button', { name: /missing remote/i })).not.toBeInTheDocument()
     })
@@ -235,7 +235,7 @@ describe('ChatMarkdownImage', () => {
 
         renderImage({ src, alt: 'Blocked image', api })
 
-        expect(screen.getByRole('img', { name: 'Blocked image' })).toHaveAttribute('data-hapi-markdown-image-fallback', 'true')
+        expect(screen.getByRole('img', { name: 'Blocked image' })).toHaveAttribute('data-berry-markdown-image-fallback', 'true')
         expect(readSessionFile).not.toHaveBeenCalled()
     })
 
@@ -247,9 +247,9 @@ describe('ChatMarkdownImage', () => {
         }))
         const api = { readSessionFile } as unknown as ApiClient
 
-        renderImage({ src: '/home/ada/coding/hapi/images/chart.png', alt: 'Absolute chart', api })
+        renderImage({ src: '/home/ada/coding/berry/images/chart.png', alt: 'Absolute chart', api })
 
         await waitFor(() => expect(screen.getByRole('img', { name: 'Absolute chart' }).tagName).toBe('IMG'))
-        expect(readSessionFile).toHaveBeenCalledWith('session-1', '/home/ada/coding/hapi/images/chart.png', MAX_MARKDOWN_IMAGE_BYTES)
+        expect(readSessionFile).toHaveBeenCalledWith('session-1', '/home/ada/coding/berry/images/chart.png', MAX_MARKDOWN_IMAGE_BYTES)
     })
 })

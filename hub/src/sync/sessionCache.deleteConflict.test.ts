@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { ATTACHED_JOB_STALE_MS } from '@hapi/protocol'
-import type { SyncEvent } from '@hapi/protocol/types'
+import { ATTACHED_JOB_STALE_MS } from '@berry/protocol'
+import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import type { EventPublisher } from './eventPublisher'
 import { SessionCache } from './sessionCache'

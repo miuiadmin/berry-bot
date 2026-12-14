@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import type { ChatBlock } from '@/chat/types'
 import { resolveAssistantForkPoints } from '@/lib/assistant-fork-points'
 import { buildVisibleChatBlocks } from '@/chat/toolGroups'

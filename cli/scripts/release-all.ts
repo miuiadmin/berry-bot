@@ -28,7 +28,7 @@ if (!version) {
 const releaseFiles = [
     'cli/package.json',
     'shared/src/buildInfo.ts',
-    'ios/Hapi.xcodeproj/project.pbxproj',
+    'ios/Berry.xcodeproj/project.pbxproj',
     'android/app/build.gradle.kts',
     'bun.lock',
 ];
@@ -84,7 +84,7 @@ function main(version: string): void {
     run(`git push --atomic origin main ${tag}`);
 
     console.log(`\n✅ Pushed ${tag}. The Release workflow will build and publish it:`);
-    console.log('   https://github.com/tiann/hapi/actions/workflows/release.yml');
+    console.log('   https://github.com/miuiadmin/berry-bot/actions/workflows/release.yml');
 }
 
 main(version);

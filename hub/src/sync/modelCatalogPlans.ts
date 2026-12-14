@@ -20,9 +20,9 @@ import {
     type ModelCatalogSource,
     type ModelLaunchPlan,
     type ProbeModelSourceResult,
-} from '@hapi/protocol/modelCatalog'
-import type { ClaudeModelSummary, DshModelSummary } from '@hapi/protocol/apiTypes'
-import type { DshModelEntry } from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/modelCatalog'
+import type { ClaudeModelSummary, DshModelSummary } from '@berry/protocol/apiTypes'
+import type { DshModelEntry } from '@berry/protocol/agentModelConfig'
 import { canonicalGatewayId, dshRouteAddress, dshRouteBaseUrl, keyHoldersOf, pickPlanModels } from '../config/modelCatalog'
 
 /**

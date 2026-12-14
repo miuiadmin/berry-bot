@@ -8,7 +8,7 @@ import {
     type SessionTaskRun,
     type SessionTaskRunOutcome,
     type SessionTaskState
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { prepareCached } from './statementCache'
 
 /**

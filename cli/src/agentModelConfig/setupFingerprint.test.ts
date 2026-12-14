@@ -12,7 +12,7 @@ describe('setup fingerprint', () => {
     })
 
     it('moves when a file appears, changes, or changes back; stays for a touch or a rewrite that leaves the contents as they were', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-fingerprint-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-fingerprint-'))
         dirs.push(dir)
         const a = join(dir, 'a.yml')
         const b = join(dir, 'b.yml')
@@ -49,7 +49,7 @@ describe('setup fingerprint', () => {
     })
 
     it('a file that cannot be read counts as absent, as one that is not there', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-unreadable-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-unreadable-'))
         dirs.push(dir)
         const file = join(dir, 'cordis.patch.yml')
         const absent = await computeSetupFingerprint([file])
@@ -62,14 +62,14 @@ describe('setup fingerprint', () => {
     })
 
     it('a dsh profile patch file that dsh rewrites as it was (it saves the selected model on every pick) does not move the fingerprint; one whose default model really changed does', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-dsh-patch-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-dsh-patch-'))
         dirs.push(dir)
         const file = join(dir, 'cordis.patch.yml')
         const patch = readFileSync(join(import.meta.dirname, '__fixtures__', 'dsh-cordis-patch.profile.yml'), 'utf8')
         writeFileSync(file, patch, { mode: 0o600 })
         const before = await computeSetupFingerprint([file])
 
-        // What dsh does when a session of hapi's picks a model: writes the profile's patch file whole again — the
+        // What dsh does when a session of berry-bot's picks a model: writes the profile's patch file whole again — the
         // contents as they were. It must not read as the machine's setup having changed.
         for (const seconds of [60, 120, 180]) {
             writeFileSync(file, patch, { mode: 0o600 })
@@ -84,7 +84,7 @@ describe('setup fingerprint', () => {
     })
 
     it('the background watcher keeps the fingerprint through a rewrite as it was, and moves it when the contents change', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-watcher-rewrite-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-watcher-rewrite-'))
         dirs.push(dir)
         const file = join(dir, 'cordis.patch.yml')
         writeFileSync(file, '- id: agent\n  config:\n    defaultModel: \'["deepseek-official","deepseek-v4-flash"]\'\n')
@@ -114,7 +114,7 @@ describe('setup fingerprint', () => {
     })
 
     it('a file too large to be a configuration file is not read whole: it counts by its size and time, as before', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-too-large-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-too-large-'))
         dirs.push(dir)
         const file = join(dir, 'huge.yml')
         writeFileSync(file, Buffer.alloc(16 * 1024 * 1024 + 1))
@@ -125,7 +125,7 @@ describe('setup fingerprint', () => {
     })
 
     it('names the files of a machine\'s setup when they are given; nothing real inside a test', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-files-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-files-'))
         dirs.push(dir)
         const files = setupFiles({ claudeSettingsPath: join(dir, 'settings.json'), dshHome: join(dir, 'dsh'), env: { HOME: dir } })
         expect(files).toEqual([
@@ -139,7 +139,7 @@ describe('setup fingerprint', () => {
     })
 
     it('keeps the last value computed in the background for the heartbeat, and stops when told', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-setup-watcher-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-setup-watcher-'))
         dirs.push(dir)
         const file = join(dir, 'cordis.patch.yml')
         const stop = startSetupFingerprintWatcher([file], 20)

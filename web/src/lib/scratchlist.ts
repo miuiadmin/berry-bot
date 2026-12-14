@@ -21,7 +21,7 @@ export const SCRATCHLIST_MAX_ENTRIES = 200
 /** Per-entry text cap: matches what a long composer paste can produce. */
 export const SCRATCHLIST_MAX_TEXT_LENGTH = 10_000
 
-import type { ScratchlistAttachmentMetadata } from '@hapi/protocol'
+import type { ScratchlistAttachmentMetadata } from '@berry/protocol'
 import { randomId } from '@/lib/randomId'
 
 export type ScratchlistEntry = {

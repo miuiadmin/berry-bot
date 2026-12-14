@@ -77,7 +77,7 @@ function makeClient(connected = false) {
 
 describe('ApiSessionClient.wake', () => {
     beforeEach(() => {
-        configuration._setApiUrl('https://hapi.example.com')
+        configuration._setApiUrl('https://berry-bot.example.com')
         ioMock.mockReset()
     })
 

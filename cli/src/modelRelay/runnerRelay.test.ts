@@ -11,7 +11,7 @@ import {
     MODEL_RELAY_WS_ZSTD_BIT,
     MODEL_RELAY_DATA_IDLE_TIMEOUT_MS,
     type DshProtocol,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { safeZstdDecompressRelay, zstdCompressRelay } from '@/agentModelConfig/relayFrames'
 import type { HeldKey, MachineKeyStore } from './machineKeys'
@@ -276,7 +276,7 @@ describe('startRunnerRelay', () => {
         })
 
         it('keeps a path prefix of the hub entry, as the runner\'s other URLs to the hub do', () => {
-            expect(relaySocketUrlFor('https://example.com/hapi///', 'machine-1')).toBe('wss://example.com/hapi/api/runner-relay?machineId=machine-1')
+            expect(relaySocketUrlFor('https://example.com/berry-bot///', 'machine-1')).toBe('wss://example.com/berry-bot/api/runner-relay?machineId=machine-1')
         })
     })
 
@@ -1340,7 +1340,7 @@ describe('startRunnerRelay', () => {
             expect(byGateway['src_cccccccc']).toMatchObject({ session: 'sess-1', model: 'gemini-4-neon', status: 200, end: 'ok', bytesIn: googleBody.length })
             expect(typeof byGateway['src_aaaaaaaa']?.ms).toBe('number')
             const said = log.info.mock.calls.map(String).join('\n')
-            for (const secret of ['sk-anthropic-for-gw', 'sk-openai-for-gw', 'sk-goog-for-gw', 'hash-1', 'hapi-proxy-', claudeStyleBody, 'msg_1']) expect(said).not.toContain(secret)
+            for (const secret of ['sk-anthropic-for-gw', 'sk-openai-for-gw', 'sk-goog-for-gw', 'hash-1', 'berry-proxy-', claudeStyleBody, 'msg_1']) expect(said).not.toContain(secret)
         })
 
         it('a call whose body comes in pieces is made once, whole, when the last piece is in', async () => {
@@ -2112,7 +2112,7 @@ describe('startRunnerRelay', () => {
         })
 
         it('uses MODEL_RELAY_DATA_IDLE_TIMEOUT_MS as the default upstream stream idle timeout', async () => {
-            const { MODEL_RELAY_DATA_IDLE_TIMEOUT_MS } = await import('@hapi/protocol/modelCatalog')
+            const { MODEL_RELAY_DATA_IDLE_TIMEOUT_MS } = await import('@berry/protocol/modelCatalog')
             const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
             const keys = keyStore([dshKey('https://idle-default.example.com', 'sk-dsh-real')])
             const socketFactory: NonNullable<RunnerRelayDeps['socketFactory']> = (url, headers) => {

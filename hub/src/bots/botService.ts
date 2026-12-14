@@ -31,7 +31,7 @@ import {
     type UpdateBotItemRequest,
     type UpdateBotRequest,
     type BotWorker
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { Store } from '../store'
 import type { PausedTask, StoredBot, StoredBotItem } from '../store/bots'
 

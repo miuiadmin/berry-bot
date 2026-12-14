@@ -4,8 +4,8 @@ import '../src/index.css'
 import { DirectorySection } from '../src/components/NewSession/DirectorySection'
 import { I18nProvider } from '../src/lib/i18n-context'
 
-const windowsPath = 'C:\\Users\\Example\\Downloads\\Agent\\Hapi\\worktrees\\directory-scroll-project'
-const posixPath = '/home/example/projects/hapi/worktrees/mobile-directory-scroll-project'
+const windowsPath = 'C:\\Users\\Example\\Downloads\\Agent\\Berry\\worktrees\\directory-scroll-project'
+const posixPath = '/home/example/projects/berry/worktrees/mobile-directory-scroll-project'
 
 function Fixture() {
     const [directory, setDirectory] = useState(new URLSearchParams(location.search).get('path') ?? windowsPath)
@@ -13,7 +13,7 @@ function Fixture() {
     const [revision, setRevision] = useState(0)
     return (
         <div className="flex h-full flex-col bg-[var(--app-bg)] text-[var(--app-fg)]">
-            <header className="border-b border-[var(--app-border)] p-4">HAPI · New Session · Directory fixture</header>
+            <header className="border-b border-[var(--app-border)] p-4">Berry Bot · New Session · Directory fixture</header>
             <main className="app-scroll-y min-h-0 flex-1">
                 <DirectorySection
                     directory={directory}

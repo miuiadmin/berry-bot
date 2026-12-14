@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
 import { connect } from 'node:net'
-import { MODEL_RELAY_FRAME, type ModelCatalog } from '@hapi/protocol/modelCatalog'
+import { MODEL_RELAY_FRAME, type ModelCatalog } from '@berry/protocol/modelCatalog'
 import { ModelRelayService } from './modelRelay'
 
 /**

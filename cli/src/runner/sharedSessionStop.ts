@@ -1,5 +1,5 @@
 /**
- * Shared Codex executions host multiple HAPI roots in one wrapper PID.
+ * Shared Codex executions host multiple Berry Bot roots in one wrapper PID.
  * Archiving one root must detach that root without tree-killing the wrapper
  * while sibling roots (or a different primary) still use it.
  */

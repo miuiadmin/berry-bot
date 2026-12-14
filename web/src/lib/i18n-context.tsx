@@ -21,7 +21,7 @@ const BOOTSTRAP_EN: Translations = {
     'authorizing': 'Authorizing…',
     'loading.session': 'Loading session…',
     'loading.messages': 'Loading messages…',
-    'login.title': 'HAPI',
+    'login.title': 'Berry Bot',
     'login.subtitle': 'Vibe Coding Anytime, Anywhere',
     'login.bind.title': 'Bind Telegram',
     'login.submit': 'Sign In',

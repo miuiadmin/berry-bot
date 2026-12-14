@@ -21,7 +21,7 @@ import {
     MODEL_RELAY_WS_ZSTD_BIT,
     type ModelCallAuditRow,
     type ModelCatalog,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { _resetConfigurationForTests, createConfiguration } from '../configuration'
 import { ModelRelayService, type RelayAgent } from './modelRelay'
 
@@ -340,7 +340,7 @@ function make(options: {
 }
 
 const dataDir = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-model-relay-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-model-relay-'))
     dirs.push(dir)
     return dir
 }
@@ -689,8 +689,8 @@ describe('the relay: what it knows from the catalog, and the tokens it gives', (
         expect(h.relay.upgrade(get(url('m-home'), {}), server, url('m-home'))?.status).toBe(401)
         expect(upgraded).toEqual([])
 
-        const previousHome = process.env.HAPI_HOME
-        process.env.HAPI_HOME = dataDir()
+        const previousHome = process.env.BERRY_HOME
+        process.env.BERRY_HOME = dataDir()
         try {
             const configuration = await createConfiguration()
             expect(h.relay.upgrade(get(url('m-home'), { authorization: 'Bearer not-the-hub-token' }), server, url('m-home'))?.status).toBe(401)
@@ -702,8 +702,8 @@ describe('the relay: what it knows from the catalog, and the tokens it gives', (
             expect(upgraded).toEqual([{ data: { machineId: 'm-home', relay: true } }])
         } finally {
             _resetConfigurationForTests()
-            if (previousHome === undefined) delete process.env.HAPI_HOME
-            else process.env.HAPI_HOME = previousHome
+            if (previousHome === undefined) delete process.env.BERRY_HOME
+            else process.env.BERRY_HOME = previousHome
         }
     })
 })
@@ -1294,10 +1294,10 @@ describe('the entry a session calls', () => {
     })
 
     it('supports env overrides for ACK and data idle timeouts while preserving deps precedence (R3-01)', async () => {
-        const prevAck = process.env.HAPI_MODEL_RELAY_ACK_TIMEOUT_MS
-        const prevIdle = process.env.HAPI_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
-        process.env.HAPI_MODEL_RELAY_ACK_TIMEOUT_MS = '45'
-        process.env.HAPI_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS = '55'
+        const prevAck = process.env.BERRY_MODEL_RELAY_ACK_TIMEOUT_MS
+        const prevIdle = process.env.BERRY_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
+        process.env.BERRY_MODEL_RELAY_ACK_TIMEOUT_MS = '45'
+        process.env.BERRY_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS = '55'
         try {
             const h = make({ tokenIdleMs: 60_000 })
             const work = h.connect('m-work')
@@ -1316,10 +1316,10 @@ describe('the entry a session calls', () => {
             expect(ans2.ended).toBe(true)
             expect(said(work).some((f) => f.t === 'abort' && f.reason === 'stream idle timeout (55 ms)')).toBe(true)
         } finally {
-            if (prevAck === undefined) delete process.env.HAPI_MODEL_RELAY_ACK_TIMEOUT_MS
-            else process.env.HAPI_MODEL_RELAY_ACK_TIMEOUT_MS = prevAck
-            if (prevIdle === undefined) delete process.env.HAPI_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
-            else process.env.HAPI_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS = prevIdle
+            if (prevAck === undefined) delete process.env.BERRY_MODEL_RELAY_ACK_TIMEOUT_MS
+            else process.env.BERRY_MODEL_RELAY_ACK_TIMEOUT_MS = prevAck
+            if (prevIdle === undefined) delete process.env.BERRY_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS
+            else process.env.BERRY_MODEL_RELAY_DATA_IDLE_TIMEOUT_MS = prevIdle
         }
     })
 
@@ -2073,12 +2073,12 @@ describe('what the hub says of the relay when nobody asks', () => {
         online = true
         h.clock.now += 40 * MINUTE
         await flood()
-        process.env.HAPI_MODEL_RELAY_ALERTS = 'off'
+        process.env.BERRY_MODEL_RELAY_ALERTS = 'off'
         try {
             await look()
             expect(notes).toEqual([])
         } finally {
-            delete process.env.HAPI_MODEL_RELAY_ALERTS
+            delete process.env.BERRY_MODEL_RELAY_ALERTS
         }
         // (The machine's relay socket came back meanwhile: only the failed calls are news.)
         h.connect('m-work')

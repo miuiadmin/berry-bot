@@ -1,26 +1,26 @@
 /**
- * OpenCode-specific system prompt for HAPI title, peer, and skill tools.
+ * OpenCode-specific system prompt for Berry Bot title, peer, and skill tools.
  *
  * OpenCode exposes MCP tools with the naming pattern: <server-name>_<tool-name>
- * The hapi MCP server exposes `change_title`, `display_image`, `display_video`, and `display_media`.
+ * The berry-bot MCP server exposes `change_title`, `display_image`, `display_video`, and `display_media`.
  */
 
 import { trimIdent } from '@/utils/trimIdent';
-import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@hapi/protocol/sessionCitation';
+import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from '@berry/protocol/sessionCitation';
 import { isPeerToolsDisabled } from '@/modules/common/peerTools';
-import { buildHapiMcpBridgePrompt } from '@/modules/common/hapiMcpBridgePrompt';
+import { buildBerryMcpBridgePrompt } from '@/modules/common/berryMcpBridgePrompt';
 import { SKILL_LOOKUP_INSTRUCTION } from '@/modules/common/skillLookupInstruction';
 import { withSessionJobInstruction } from '@/modules/common/sessionJobInstruction';
 import { withSessionSummaryInstruction } from '@/modules/common/sessionSummaryInstruction';
 
 /**
- * Title and display_image / display_video / display_media instructions for OpenCode to call the hapi MCP tools.
+ * Title and display_image / display_video / display_media instructions for OpenCode to call the berry-bot MCP tools.
  * The peer steer and MCP bridge variant are resolved at call time so the hub
  * toggle applied at session bootstrap (after module import) is honored.
  */
 function buildOpencodeTitleInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
-    ${buildHapiMcpBridgePrompt(env)}
+    ${buildBerryMcpBridgePrompt(env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
         inspectTool: 'hapi_inspect_peer',
     })}
@@ -39,7 +39,7 @@ export function getTitleInstruction(env: NodeJS.ProcessEnv = process.env): strin
  */
 function buildOpencodeNativeToolInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
-    ${buildHapiMcpBridgePrompt(env)}
+    ${buildBerryMcpBridgePrompt(env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
         inspectTool: 'hapi_inspect_peer',
     })}
@@ -77,7 +77,7 @@ export const TITLE_INSTRUCTION = buildOpencodeTitleInstruction(process.env)
 export const opencodeSystemPrompt = TITLE_INSTRUCTION;
 
 /**
- * Instruction prepended to OpenCode prompts while HAPI plan mode is active.
+ * Instruction prepended to OpenCode prompts while Berry Bot plan mode is active.
  */
 export const PLAN_MODE_INSTRUCTION = trimIdent(`
     You are in plan mode. Do not execute tools or make changes. Analyze the request, ask clarifying questions if needed, and respond with a concise implementation plan only.

@@ -5,7 +5,7 @@ import {
     SetModelCatalogModelsShownRequestSchema,
     UpdateModelCatalogModelRequestSchema,
     UpdateModelCatalogSourceRequestSchema,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { ModelCatalogError } from '../../sync/modelCatalogService'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'

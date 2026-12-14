@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, MACHINE_CAPABILITIES } from '@berry/protocol'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import type { RpcGateway } from './rpcGateway'

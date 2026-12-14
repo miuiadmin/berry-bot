@@ -74,14 +74,14 @@ describe('terminal-composer', () => {
         const text = extractActiveBufferText(
             makeTerminal({
                 lines: [
-                    { text: '/work/coding/hapi/worktrees/very-long-path-name-that-wraps ' },
+                    { text: '/work/coding/berry/worktrees/very-long-path-name-that-wraps ' },
                     { text: 'across-columns', isWrapped: true },
                     'next command',
                 ],
             }).buffer.active
         )
         expect(text).toBe(
-            '/work/coding/hapi/worktrees/very-long-path-name-that-wraps across-columns\nnext command'
+            '/work/coding/berry/worktrees/very-long-path-name-that-wraps across-columns\nnext command'
         )
     })
 

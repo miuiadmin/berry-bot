@@ -421,7 +421,7 @@ export const OpencodeLocalSessionWithMessagesSchema = OpencodeLocalSessionSummar
 
 /**
  * One importable Claude transcript entry: the native uuid (stable across
- * session-id rotation), the entry timestamp and the HAPI message content the
+ * session-id rotation), the entry timestamp and the Berry Bot message content the
  * live replay path would have sent (user text, or the raw entry as the
  * 'output' agent payload).
  */
@@ -1006,7 +1006,7 @@ export type RewindConversationResponse = {
     success: true
 }
 
-/** CLI → hub RPC result for native fork (before HAPI child binding). */
+/** CLI → hub RPC result for native fork (before Berry Bot child binding). */
 export type ForkConversationRpcResult = {
     completedTurnId?: string
     nativeSessionId: string
@@ -1103,7 +1103,7 @@ export type OpenCodeRewindReport = z.infer<typeof OpenCodeRewindReportSchema>
 
 export type RewindConversationRpcResult = {
     success: true
-    /** Truncate HAPI transcript at/after this localId, then accept rehydrated history. */
+    /** Truncate Berry Bot transcript at/after this localId, then accept rehydrated history. */
     truncateFromLocalId: string
     messages?: Array<{
         content: unknown

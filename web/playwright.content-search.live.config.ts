@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 const chromePath = process.env.PLAYWRIGHT_CHROME_PATH
 
-/** Live Hub session-content-search tests — no Vite; hits HAPI_URL with HAPI_LIVE=1. */
+/** Live Hub session-content-search tests — no Vite; hits BERRY_URL with BERRY_LIVE=1. */
 export default defineConfig({
     testDir: './e2e',
     testMatch: 'session-content-search-jump.spec.ts',

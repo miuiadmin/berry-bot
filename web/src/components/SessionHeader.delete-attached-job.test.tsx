@@ -9,7 +9,7 @@ import { I18nProvider } from '@/lib/i18n-context'
 import { ApiError, type ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 import { en } from '@/lib/locales'
-import type { AttachedJob, AttachedJobPrimaryState } from '@hapi/protocol'
+import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
 import { isAttachedJobStale } from '@/lib/attachedJob'
 import type { Session, SessionSummary } from '@/types/api'
 

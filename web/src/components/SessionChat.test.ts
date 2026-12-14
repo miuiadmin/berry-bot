@@ -471,7 +471,7 @@ describe('applyGlobalSelectAll', () => {
         const header = document.createElement('div')
         header.textContent = 'Files'
         const scroll = document.createElement('div')
-        scroll.setAttribute('data-hapi-file-scroll', 'true')
+        scroll.setAttribute('data-berry-file-scroll', 'true')
         scroll.textContent = 'const answer = 42'
         panel.append(header, scroll)
         document.body.appendChild(panel)

@@ -133,8 +133,8 @@ vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => navigate,
 }))
 
-vi.mock('@hapi/protocol', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@hapi/protocol')>(),
+vi.mock('@berry/protocol', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@berry/protocol')>(),
     API_VERSION: 1,
     PROTOCOL_VERSION: 1,
 }))
@@ -651,7 +651,7 @@ describe('responsive settings pages', () => {
         expect(screen.getByText('App Version')).toBeInTheDocument()
         expect(screen.getByText(String(__APP_VERSION__))).toBeInTheDocument()
         expect(screen.getByText('Protocol Version')).toBeInTheDocument()
-        expect(screen.getByRole('link', { name: 'hapi.run' })).toHaveAttribute('rel', 'noopener noreferrer')
+        expect(screen.getByRole('link', { name: 'miuiadmin/berry-bot' })).toHaveAttribute('rel', 'noopener noreferrer')
     })
 
     it('shows the build the hub says it is, not only the version of the page package', async () => {

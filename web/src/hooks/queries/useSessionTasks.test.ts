@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { describe, expect, it, vi, type Mock } from 'vitest'
-import type { SessionTask, SessionTaskDeleteResponse, SessionTaskRun, UpdateSessionTaskRequest } from '@hapi/protocol'
+import type { SessionTask, SessionTaskDeleteResponse, SessionTaskRun, UpdateSessionTaskRequest } from '@berry/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 import {

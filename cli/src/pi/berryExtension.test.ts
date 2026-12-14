@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PEER_CONTACT_SUMMARY } from '@hapi/protocol/sessionCitation';
-import { materializePiExtension, PI_EXTENSION_SOURCE } from './hapiExtension';
+import { PEER_CONTACT_SUMMARY } from '@berry/protocol/sessionCitation';
+import { materializePiExtension, PI_EXTENSION_SOURCE } from './berryExtension';
 
 describe('pi bundled extension source', () => {
     it('registers a namespaced hapi_change_title tool and applies it via setTitle', () => {
@@ -66,7 +66,7 @@ function loadExtension(options: {
         .replace("import { Type } from '@sinclair/typebox';", '')
         .replace('export default function', 'function')
         .replace("await import('node:fs/promises')", 'fs')
-        + '\nreturn hapiPiExtension;');
+        + '\nreturn berryPiExtension;');
     load({
         Object: (properties: unknown) => properties,
         String: (options: unknown) => options,
@@ -94,14 +94,14 @@ describe('pi peer MCP integration', () => {
         vi.restoreAllMocks();
     });
 
-    it('registers the HAPI MCP URL as a direct Pi MCP server', () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+    it('registers the Berry Bot MCP URL as a direct Pi MCP server', () => {
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension();
 
         expect(harness.registerMcpServer).toHaveBeenCalledWith('hapi', {
             url: 'http://127.0.0.1:12345/',
             exposure: 'direct',
-            description: 'HAPI peer-session tools for this HAPI session',
+            description: 'Berry Bot peer-session tools for this Berry Bot session',
         });
         expect(harness.prompt()).toContain('read it with mcp__hapi__inspect_peer');
         expect(harness.prompt()).toContain(PEER_CONTACT_SUMMARY);
@@ -109,9 +109,9 @@ describe('pi peer MCP integration', () => {
         expect(harness.prompt()).not.toContain('Peer session tools (inspect_peer / ping_peer / list_peers) are disabled');
     });
 
-    it('honors HAPI_DISABLE_PEER_TOOLS and injects the disabled steer', () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
-        vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', 'yes');
+    it('honors BERRY_DISABLE_PEER_TOOLS and injects the disabled steer', () => {
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_DISABLE_PEER_TOOLS', 'yes');
         const harness = loadExtension();
 
         expect(harness.registerMcpServer).not.toHaveBeenCalled();
@@ -120,7 +120,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('registers peer tools directly via registerTool when registerMcpServer is absent', () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
 
         expect(harness.registerMcpServer).toBeNull();
@@ -135,7 +135,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('fails closed when both registerMcpServer and registerTool are unavailable or throw', () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         const harness = loadExtension({
             registerMcpServer: false,
@@ -150,7 +150,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('fails closed when MCP server registration throws', () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         const harness = loadExtension({
             registerMcpServer: () => {
@@ -166,22 +166,22 @@ describe('pi peer MCP integration', () => {
         'mcp__hapi__ping_peer',
         'mcp__hapi__spawn_peer',
     ])('requires confirmation for %s', async (toolName) => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension();
         const toolCall = harness.handlers.get('tool_call')![0];
         const confirm = vi.fn(async () => false);
 
         const result = await toolCall({ toolName, input: {} }, { ui: { confirm } });
 
-        expect(confirm).toHaveBeenCalledWith('Allow HAPI peer tool?', expect.stringContaining('HAPI session'));
+        expect(confirm).toHaveBeenCalledWith('Allow Berry Bot peer tool?', expect.stringContaining('Berry Bot session'));
         expect(result).toEqual({
             block: true,
-            reason: 'The user did not approve this HAPI peer tool call.',
+            reason: 'The user did not approve this Berry Bot peer tool call.',
         });
     });
 
     it('allows a confirmed sensitive peer tool and does not gate list_peers', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension();
         const toolCall = harness.handlers.get('tool_call')![0];
         const confirm = vi.fn(async () => true);
@@ -193,7 +193,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('fails closed when confirmation is unavailable', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         const harness = loadExtension();
         const toolCall = harness.handlers.get('tool_call')![0];
@@ -204,8 +204,8 @@ describe('pi peer MCP integration', () => {
     });
 
     it('does not gate peer tools when MCP registration did not succeed', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
-        vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', 'yes');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_DISABLE_PEER_TOOLS', 'yes');
         const harness = loadExtension({ registerMcpServer: false });
         const toolCall = harness.handlers.get('tool_call')![0];
         const confirm = vi.fn(async () => true);
@@ -215,7 +215,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('executes direct peer tools by proxying to the MCP HTTP server', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
         const listTool = harness.registeredTools.get('mcp__hapi__list_peers');
         expect(listTool).toBeDefined();
@@ -243,7 +243,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('propagates cancellation signal to fetch calls', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
         const spawnTool = harness.registeredTools.get('mcp__hapi__spawn_peer');
         expect(spawnTool).toBeDefined();
@@ -265,7 +265,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('throws on tool failure so older and newer Pi versions record errors', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
         const pingTool = harness.registeredTools.get('mcp__hapi__ping_peer');
         expect(pingTool).toBeDefined();
@@ -287,7 +287,7 @@ describe('pi peer MCP integration', () => {
     });
 
     it('does not replay mutating calls on ambiguous transport failures', async () => {
-        vi.stubEnv('HAPI_PI_MCP_URL', 'http://127.0.0.1:12345/');
+        vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
         const pingTool = harness.registeredTools.get('mcp__hapi__ping_peer');
 
@@ -307,17 +307,17 @@ describe('pi peer MCP integration', () => {
 });
 describe('materializePiExtension', () => {
     it('writes the extension into the target dir and returns its path', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-pi-extension-'));
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-pi-extension-'));
         const file = await materializePiExtension(dir);
 
-        expect(file).toBe(join(dir, 'hapi-extension.ts'));
+        expect(file).toBe(join(dir, 'berry-bot-extension.ts'));
         const content = await readFile(file, 'utf8');
-        expect(content).toContain('hapiPiExtension');
+        expect(content).toContain('berryPiExtension');
         expect(content).toContain('hapi_change_title');
     });
 
     it('creates missing directories and is idempotent', async () => {
-        const root = await mkdtemp(join(tmpdir(), 'hapi-pi-extension-'));
+        const root = await mkdtemp(join(tmpdir(), 'berry-bot-pi-extension-'));
         const dir = join(root, 'runtime', '0.0.0-test', 'pi');
 
         const first = await materializePiExtension(dir);
@@ -327,21 +327,21 @@ describe('materializePiExtension', () => {
     });
 
     it('publishes atomically under concurrent launches', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-pi-extension-'));
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-pi-extension-'));
 
         const paths = await Promise.all(
             Array.from({ length: 8 }, () => materializePiExtension(dir)),
         );
 
         expect(new Set(paths).size).toBe(1);
-        const content = await readFile(join(dir, 'hapi-extension.ts'), 'utf8');
+        const content = await readFile(join(dir, 'berry-bot-extension.ts'), 'utf8');
         expect(content).toBe(PI_EXTENSION_SOURCE);
         const entries = await readdir(dir);
         expect(entries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
     });
 
     it('keeps injecting the instruction on later turns so renames stay possible', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-pi-extension-'));
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-pi-extension-'));
         const file = await materializePiExtension(dir);
 
         // The materialized source only imports typebox, which cannot be
@@ -351,7 +351,7 @@ describe('materializePiExtension', () => {
             "import { Type } from '@sinclair/typebox';",
             'const Type = { Object: (properties) => ({ properties }), String: (options) => options, Optional: (type) => type, Integer: (options) => options, Boolean: (options) => options };',
         );
-        const moduleFile = join(dir, 'hapi-extension.mjs');
+        const moduleFile = join(dir, 'berry-bot-extension.mjs');
         await writeFile(moduleFile, testable, 'utf8');
         const mod = await import(pathToFileURL(moduleFile).href);
 
@@ -418,7 +418,7 @@ function loadImageTool(fileSystem: unknown = fs) {
         .replace("import { Type } from '@sinclair/typebox';", '')
         .replace('export default function', 'function')
         .replace("await import('node:fs/promises')", 'fs')
-        + '\nreturn hapiPiExtension;');
+        + '\nreturn berryPiExtension;');
     const registerTool = vi.fn();
     load({
         Object: (properties: unknown) => properties,
@@ -449,7 +449,7 @@ describe('hapi_display_image execution', () => {
     const limit = 25 * 1024 * 1024;
 
     async function withImage(run: (path: string) => Promise<void>) {
-        const dir = await mkdtemp(join(tmpdir(), 'hapi-pi-image-'));
+        const dir = await mkdtemp(join(tmpdir(), 'berry-bot-pi-image-'));
         try {
             const path = join(dir, 'image.png');
             await writeFile(path, png);

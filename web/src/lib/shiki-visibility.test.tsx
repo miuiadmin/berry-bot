@@ -159,7 +159,7 @@ describe('visible-only highlighting', () => {
 
     it('uses the nearest thread viewport as the observation root', () => {
         const thread = document.createElement('div')
-        thread.setAttribute('data-hapi-thread-viewport', 'true')
+        thread.setAttribute('data-berry-thread-viewport', 'true')
         const block = document.createElement('div')
         thread.appendChild(block)
         document.body.appendChild(thread)

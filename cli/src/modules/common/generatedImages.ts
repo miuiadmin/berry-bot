@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { open } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { asString, isObject } from '@hapi/protocol'
+import { asString, isObject } from '@berry/protocol'
 
 /**
  * Read a regular file through one open descriptor: size is taken from the fd

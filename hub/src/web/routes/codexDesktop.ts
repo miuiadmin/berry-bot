@@ -1,7 +1,7 @@
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import type { CodexCollaborationMode } from '@hapi/protocol/types'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import type { CodexCollaborationMode } from '@berry/protocol/types'
 import { Hono, type Context } from 'hono'
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import type { Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'
@@ -316,9 +316,9 @@ function createImportErrorResponse(
     }
 }
 
-function parseImportedHapiSessionId(output?: string): string | null {
+function parseImportedBerrySessionId(output?: string): string | null {
     if (!output) return null
-    const match = /^Hapi session:\s*(.+)$/m.exec(output)
+    const match = /^(?:Berry Bot|Hapi) session:\s*(.+)$/m.exec(output)
     return match?.[1]?.trim() || null
 }
 
@@ -334,13 +334,13 @@ function createImportSuccessResponse(
     )
     return {
         success: true,
-        message: `Imported ${results.length} Codex session(s) into Hapi`,
+        message: `Imported ${results.length} Codex session(s) into Berry Bot`,
         pid: 0,
         command: DIRECT_IMPORT_COMMAND,
         cwd: workspace,
         output: combineSyncOutputs(results),
         sessionIds: codexSessionIds,
-        hapiSessionIds: results.map((result) => parseImportedHapiSessionId(result.output)).filter((id): id is string => Boolean(id)),
+        hapiSessionIds: results.map((result) => parseImportedBerrySessionId(result.output)).filter((id): id is string => Boolean(id)),
         syncedCount: results.length
     }
 }
@@ -461,7 +461,7 @@ export async function importSelectedCodexSessions(options: {
         })
 
         if (outcome.error || !outcome.hapiSessionId) {
-            const message = outcome.error?.message ?? `Failed to determine target Hapi session for Codex thread: ${codexSessionId}`
+            const message = outcome.error?.message ?? `Failed to determine target Berry Bot session for Codex thread: ${codexSessionId}`
             const failure: ScriptLaunchResponse = {
                 ...createImportErrorResponse([codexSessionId], message),
                 output: `Codex thread: ${codexSessionId}\n${message}`
@@ -480,7 +480,7 @@ export async function importSelectedCodexSessions(options: {
         const created = outcome.action === 'created'
         const output = [
             `Codex thread: ${codexSessionId}`,
-            `Hapi session: ${outcome.hapiSessionId}`,
+            `Berry Bot session: ${outcome.hapiSessionId}`,
             `Action: ${created ? 'created' : 'updated'}`,
             `Appended messages: ${outcome.appended ?? 0}`
         ].join('\n')
@@ -491,7 +491,7 @@ export async function importSelectedCodexSessions(options: {
         )
         results.push({
             success: true,
-            message: created ? 'Codex session imported into a new Hapi session' : 'Codex session appended to existing Hapi session',
+            message: created ? 'Codex session imported into a new Berry Bot session' : 'Codex session appended to existing Berry Bot session',
             pid: 0,
             command: DIRECT_IMPORT_COMMAND,
             cwd: getDirectImportRouteContext().workspace,
@@ -719,7 +719,7 @@ export function createCodexDesktopRoutes(options: {
             appendScriptLog(
                 workspace,
                 'sync',
-                `SUCCESS: merged duplicate Hapi sessions for selected codexSessionIds=${parsed.sessionIds.join(',')}`
+                `SUCCESS: merged duplicate Berry Bot sessions for selected codexSessionIds=${parsed.sessionIds.join(',')}`
             )
             return c.json(result satisfies CodexMergeDuplicateSessionsResponse)
         } catch (error) {

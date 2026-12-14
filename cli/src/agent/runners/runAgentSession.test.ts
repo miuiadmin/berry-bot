@@ -85,7 +85,7 @@ vi.mock('@/claude/utils/startHappyServer', () => ({
 vi.mock('@/utils/spawnHappyCLI', () => ({
     getHappyCliCommand: vi.fn((args: string[]) => {
         harness.bridgeArgs = args
-        return { command: 'hapi', args, env: [] }
+        return { command: 'berry-bot', args, env: [] }
     })
 }))
 
@@ -170,14 +170,14 @@ describe('runAgentSession', () => {
             'http://127.0.0.1:1234',
             '--tools',
             'change_title,display_image,display_video,display_media,list_peers,ping_peer,inspect_peer,spawn_peer,session_job,skill_lookup',
-            '--hapi-session-id',
+            '--berry-session-id',
             'hub-session-acp-1',
         ])
         expect(harness.newSessionOptions).toMatchObject({
             cwd: '/tmp/project',
             mcpServers: [{
                 name: 'happy',
-                command: 'hapi',
+                command: 'berry-bot',
                 args: harness.bridgeArgs
             }]
         })

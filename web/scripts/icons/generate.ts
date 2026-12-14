@@ -3,8 +3,8 @@
 // the stroke or fill its shapes are painted with.
 //
 // `bun run gen:icons` (repo root) writes two files from one model:
-//   shared/icons/hapi-icons.json                       every icon, tool-readable
-//   android/.../ui/components/HapiIcons.kt             the same as Compose vectors
+//   shared/icons/berry-icons.json                       every icon, tool-readable
+//   android/.../ui/components/BerryIcons.kt             the same as Compose vectors
 // `bun run gen:icons --check` only compares them with what is on disk.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -216,7 +216,7 @@ function webDir(): string {
 export function iconPaths(): { json: string; kotlin: string } {
     const root = resolve(webDir(), '..')
     return {
-        json: join(root, 'shared/icons/hapi-icons.json'),
+        json: join(root, 'shared/icons/berry-icons.json'),
         kotlin: join(root, 'android/app/src/main/kotlin/app/berry/companion/ui/components/BerryIcons.kt'),
     }
 }
@@ -701,7 +701,7 @@ export function renderKotlin(model: IconModel): string {
         '// from the repo root with `bun run gen:icons`. Two suites go red when this file',
         '// drifts from the web: web `src/hooks/designIcons.test.ts`, and',
         '// `BerryIconsParityTest`, which checks every spec below against',
-        '// shared/icons/hapi-icons.json.',
+        '// shared/icons/berry-icons.json.',
         '//',
         '// An icon is its viewBox (24 units square unless it says otherwise) with the',
         "// SVG's shapes as paths, stroked or filled the way the SVG paints them. Every",
@@ -717,7 +717,7 @@ export function renderKotlin(model: IconModel): string {
         '',
         ...model.icons.map((icon) => `    val ${kotlinName(icon.id)}: ImageVector by lazy { webIcon(Specs.${kotlinName(icon.id)}) }`),
         '',
-        '    /** Every spec by the icon\'s name in `shared/icons/hapi-icons.json`; `BerryIconsParityTest` reads it. */',
+        '    /** Every spec by the icon\'s name in `shared/icons/berry-icons.json`; `BerryIconsParityTest` reads it. */',
         '    internal val specs: Map<String, WebIconSpec> = mapOf(',
         ...model.icons.map((icon) => `        "${icon.id}" to Specs.${kotlinName(icon.id)},`),
         '    )',

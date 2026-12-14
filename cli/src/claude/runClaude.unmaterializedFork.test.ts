@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -60,12 +60,12 @@ vi.mock('@/agent/sessionFactory', async (importOriginal) => {
         bootstrapSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-unmaterialized-fork-test', metadata: {} }
+            sessionInfo: { id: 'berry-bot-unmaterialized-fork-test', metadata: {} }
         }),
         bootstrapExistingSession: async () => ({
             api: {},
             session: harness.sessionStub,
-            sessionInfo: { id: 'hapi-unmaterialized-fork-test', metadata: {} }
+            sessionInfo: { id: 'berry-bot-unmaterialized-fork-test', metadata: {} }
         })
     }
 })
@@ -86,7 +86,7 @@ vi.mock('@/claude/utils/startHappyServer', async (importOriginal) => {
     return {
         ...actual,
         startHappyServer: async () => ({ url: 'http://127.0.0.1:3998', toolNames: [], stop: async () => {} }),
-        toClaudeAllowedHapiMcpTools: (names: string[]) => names
+        toClaudeAllowedBerryMcpTools: (names: string[]) => names
     }
 })
 
@@ -105,7 +105,7 @@ vi.mock('@/modules/common/hooks/generateHookSettings', async (importOriginal) =>
     const actual = await importOriginal<typeof import('@/modules/common/hooks/generateHookSettings')>()
     return {
         ...actual,
-        generateHookSettingsFile: () => '/tmp/hapi-fork-test-hook-settings.json',
+        generateHookSettingsFile: () => '/tmp/berry-bot-fork-test-hook-settings.json',
         cleanupHookSettingsFile: () => {}
     }
 })
@@ -134,7 +134,7 @@ vi.mock('./sdk/utils', async (importOriginal) => {
     }
 })
 
-const WORK_DIR = '/tmp/hapi-unmaterialized-fork-test'
+const WORK_DIR = '/tmp/berry-bot-unmaterialized-fork-test'
 let configRoot: string | null = null
 let projectDir = ''
 
@@ -155,7 +155,7 @@ function createForkRunnerSession(claudeArgs: string[], mode: 'local' | 'remote' 
         api: {} as any,
         client: harness.sessionStub,
         path: WORK_DIR,
-        logPath: '/tmp/hapi-unmaterialized-fork-test.log',
+        logPath: '/tmp/berry-bot-unmaterialized-fork-test.log',
         sessionId: null,
         claudeEnvVars: {},
         claudeArgs,
@@ -166,13 +166,13 @@ function createForkRunnerSession(claudeArgs: string[], mode: 'local' | 'remote' 
         mode,
         startedBy: 'runner',
         startingMode: mode,
-        hookSettingsPath: '/tmp/hapi-fork-test-hook-settings.json',
+        hookSettingsPath: '/tmp/berry-bot-fork-test-hook-settings.json',
         permissionMode: 'default'
     })
 }
 
 beforeAll(() => {
-    configRoot = mkdtempSync(join(tmpdir(), 'hapi-unmaterialized-fork-'))
+    configRoot = mkdtempSync(join(tmpdir(), 'berry-bot-unmaterialized-fork-'))
     projectDir = join(configRoot, 'projects', WORK_DIR.replace(/[^a-zA-Z0-9]/g, '-'))
     mkdirSync(projectDir, { recursive: true })
     writeSourceTranscript('source-native-1')

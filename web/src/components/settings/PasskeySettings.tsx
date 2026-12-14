@@ -1,7 +1,7 @@
 import { ApiError } from '@/api/client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { PasskeySummary } from '@hapi/protocol'
+import type { PasskeySummary } from '@berry/protocol'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/Spinner'
 import { useAppContext } from '@/lib/app-context'

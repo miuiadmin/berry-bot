@@ -9,9 +9,9 @@ import type { ApiSessionClient } from '@/api/apiSession'
 import * as persistence from '@/persistence'
 import * as peerMessages from '@/modules/pingPeer/pingPeer'
 import { createAcpSessionTitleSync } from '@/agent/acpSessionTitle'
-import { buildHapiMcpBridge } from './buildHapiMcpBridge'
+import { buildBerryMcpBridge } from './buildBerryMcpBridge'
 
-describe('buildHapiMcpBridge title and spawn cwd integration', () => {
+describe('buildBerryMcpBridge title and spawn cwd integration', () => {
     afterEach(() => vi.restoreAllMocks())
 
     it.each([
@@ -19,7 +19,7 @@ describe('buildHapiMcpBridge title and spawn cwd integration', () => {
         { source: 'skill cwd over metadata', effective: false, skill: true },
         { source: 'metadata cwd without skill lookup', effective: false, skill: false }
     ])('preserves manual titles and resolves relative spawn directories using $source', async ({ effective, skill }) => {
-        const sandbox = await mkdtemp(join(tmpdir(), 'hapi-bridge-cwd-'))
+        const sandbox = await mkdtemp(join(tmpdir(), 'berry-bot-bridge-cwd-'))
         const effectiveCwd = join(sandbox, 'effective')
         const skillCwd = join(sandbox, 'skill')
         const metadataCwd = join(sandbox, 'metadata')
@@ -61,7 +61,7 @@ describe('buildHapiMcpBridge title and spawn cwd integration', () => {
             remit = options.message
             return { sessionId: 'child-session', name: 'Child', localId: 'remit', delivery: 'accepted', resumed: false }
         })
-        const bridge = await buildHapiMcpBridge(session, {
+        const bridge = await buildBerryMcpBridge(session, {
             exportSessionEnv: false,
             onChangeTitle,
             workingDirectory: effective ? effectiveCwd : undefined,

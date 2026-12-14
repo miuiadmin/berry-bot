@@ -102,7 +102,7 @@ async function setup(work: 'tool' | 'reasoning', concise: boolean) {
     return { id, current, older, update, load }
 }
 function forkAnchor(): string | null {
-    return screen.getByRole('button', { name: 'Fork' }).closest('[data-hapi-message-role="assistant"]')?.id ?? null
+    return screen.getByRole('button', { name: 'Fork' }).closest('[data-berry-message-role="assistant"]')?.id ?? null
 }
 
 describe('completed response identity across projections and real context windows', () => {

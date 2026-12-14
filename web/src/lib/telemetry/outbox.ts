@@ -1,4 +1,4 @@
-import type { TelemetryEvent } from '@hapi/protocol/telemetry'
+import type { TelemetryEvent } from '@berry/protocol/telemetry'
 import { OUTBOX_MAX_BYTES, OUTBOX_STORAGE_KEY } from './state'
 
 /**

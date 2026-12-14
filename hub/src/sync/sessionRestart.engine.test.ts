@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
-import { ATTACHED_JOB_STALE_MS, MACHINE_CAPABILITIES } from '@hapi/protocol'
-import type { Session } from '@hapi/protocol/types'
+import { ATTACHED_JOB_STALE_MS, MACHINE_CAPABILITIES } from '@berry/protocol'
+import type { Session } from '@berry/protocol/types'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { Store } from '../store'
 import type { Machine } from './machineCache'
@@ -199,7 +199,7 @@ function make() {
 
 describe('restarting a session in a process of the build the runner starts now', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
+        delete process.env.BERRY_SESSION_RESTART
     })
 
     it('ends the process, opens the session again, and answers "restarted" only for the process that came', async () => {
@@ -356,7 +356,7 @@ describe('restarting a session in a process of the build the runner starts now',
     it('is switched off by the hub\'s environment, and answers with the code the route maps', async () => {
         const { engine, dshSession } = make()
         const session = dshSession('restart-off', { hostPid: 4242 })
-        process.env.HAPI_SESSION_RESTART = 'off'
+        process.env.BERRY_SESSION_RESTART = 'off'
 
         const refused = await engine.restartSessionNow(session.id, 'default').catch((error: unknown) => error)
         expect((refused as { code?: string }).code).toBe('restart_disabled')
@@ -394,7 +394,7 @@ describe('restarting a session in a process of the build the runner starts now',
 
 describe('a restart that would go wrong is not taken', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
+        delete process.env.BERRY_SESSION_RESTART
     })
 
     it('leaves a session alone on a machine whose new processes would wait for a permission given by hand', async () => {
@@ -758,8 +758,8 @@ async function untilDone(engine: SyncEngine, runId: string): Promise<RestartRun>
  */
 describe('what the restart paths must not do', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
-        delete process.env.HAPI_DSH_IDLE_RECYCLE
+        delete process.env.BERRY_SESSION_RESTART
+        delete process.env.BERRY_DSH_IDLE_RECYCLE
     })
 
     it('leaves a session whose tools left work running alone, and says which work it was', async () => {
@@ -923,7 +923,7 @@ describe('what the restart paths must not do', () => {
     })
 
     it('forgets the per-session state of sessions that are gone even when the sweep of idle sessions is switched off', () => {
-        // The only caller was inside the sweep, and `HAPI_DSH_IDLE_RECYCLE=off` returns before it: a hub run that way
+        // The only caller was inside the sweep, and `BERRY_DSH_IDLE_RECYCLE=off` returns before it: a hub run that way
         // kept an entry for every session it ever restarted, and a stale `endedProcesses` entry judges the next end of
         // a row with nothing to compare against (2026-12-11 audit, R-14).
         const { engine, internals } = make()
@@ -933,7 +933,7 @@ describe('what the restart paths must not do', () => {
         internals.dshProcessesReplaced.set('gone-session', '100')
         internals.endedProcesses.set('gone-session', { hostPid: 1, at: 1 })
 
-        process.env.HAPI_DSH_IDLE_RECYCLE = 'off'
+        process.env.BERRY_DSH_IDLE_RECYCLE = 'off'
         // The fixture stops its engine; the tick is what is under test here.
         internals.stopped = false
         internals.sweepIdleDshRecycleFromTick()
@@ -955,15 +955,15 @@ describe('what the restart paths must not do', () => {
 
 describe('the job meters of a session whose supervisor is gone', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
-        delete process.env.HAPI_DSH_IDLE_RECYCLE
+        delete process.env.BERRY_SESSION_RESTART
+        delete process.env.BERRY_DSH_IDLE_RECYCLE
     })
 
-    /** `hapi job run`'s last write, long enough ago that nothing is reporting for it any more. */
+    /** `berry-bot job run`'s last write, long enough ago that nothing is reporting for it any more. */
     const staleHeartbeat = () => Date.now() - ATTACHED_JOB_STALE_MS - 60_000
 
     it('settles the meter of a session that just ended, and says which job it was', () => {
-        // `hapi job run` is spawned under the agent's shell: the session's process is ended, the supervisor goes with
+        // `berry-bot job run` is spawned under the agent's shell: the session's process is ended, the supervisor goes with
         // it, and its terminal PATCH is never sent. The row said `running` for the rest of the hub's run — the meter
         // never moved, the session could not be deleted and the idle sweep was held back by it
         // (2026-12-11 audit, I-1: the production row was 62.8 hours old).
@@ -1136,8 +1136,8 @@ describe('the job meters of a session whose supervisor is gone', () => {
  */
 describe('what a run, a sweep round and a rewind question read', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
-        delete process.env.HAPI_DSH_IDLE_RECYCLE
+        delete process.env.BERRY_SESSION_RESTART
+        delete process.env.BERRY_DSH_IDLE_RECYCLE
     })
 
     it('builds the permission index once for a run of many sessions', async () => {
@@ -1228,7 +1228,7 @@ describe('what a run, a sweep round and a rewind question read', () => {
 
 describe('a run this hub has dropped but still remembers the end of', () => {
     afterEach(() => {
-        delete process.env.HAPI_SESSION_RESTART
+        delete process.env.BERRY_SESSION_RESTART
     })
 
     /** A finished run, old enough to be dropped by the next one (`RESTART_RUN_KEEP_MS` before it starts); index 0 is the oldest. */
@@ -1286,7 +1286,7 @@ describe('a run this hub has dropped but still remembers the end of', () => {
         // A run still going is never the one that goes, however old it is.
         const running: RestartRun = { ...finishedRun(0), runId: 'restart-still-going', state: 'running', finishedAt: undefined }
         internals.restartRuns.set(running.runId, running)
-        process.env.HAPI_DSH_IDLE_RECYCLE = 'off'
+        process.env.BERRY_DSH_IDLE_RECYCLE = 'off'
         internals.stopped = false
 
         internals.sweepIdleDshRecycleFromTick()

@@ -7,8 +7,8 @@ import {
 } from '@/components/ToolCard/workflowParse'
 
 describe('stripWorkflowTruncationMarkers', () => {
-    it('strips hapi truncation markers anywhere in the payload', () => {
-        const script = "phase('A')\nconst x = 1 [hapi: truncated 4096 chars]"
+    it.each(['berry', 'hapi'])('strips %s truncation markers anywhere in the payload', (brand) => {
+        const script = `phase('A')\nconst x = 1 [${brand}: truncated 4096 chars]`
         expect(stripWorkflowTruncationMarkers(script)).toEqual({
             script: "phase('A')\nconst x = 1 ",
             truncated: true

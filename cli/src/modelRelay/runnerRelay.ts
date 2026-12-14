@@ -11,7 +11,7 @@ import { dshRouteAddress,
     MODEL_RELAY_TTFB_TIMEOUT_MS,
     MODEL_RELAY_WS_ZSTD_BIT,
     type DshProtocol,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import {
     MACHINE_RECONNECT_BASE_MS,
     RECONNECT_CEILING_MS,

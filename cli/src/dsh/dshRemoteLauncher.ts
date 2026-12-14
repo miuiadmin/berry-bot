@@ -1,7 +1,7 @@
 import React from 'react'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { DeleteMessagesRpcRequestSchema, RPC_METHODS } from '@hapi/protocol'
+import { DeleteMessagesRpcRequestSchema, RPC_METHODS } from '@berry/protocol'
 import { runDshNativeDelete } from './utils/dshNativeDeleteHelper'
 import { logger } from '@/ui/logger'
 import { configuration } from '@/configuration'
@@ -14,10 +14,10 @@ import {
 } from '@/modules/common/remote/RemoteLauncherBase'
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
-import type { PermissionMode } from '@hapi/protocol/types'
+import type { PermissionMode } from '@berry/protocol/types'
 import { isAcpIndeterminateError, isAcpNotDispatchedError } from '@/agent/backends/acp/AcpStdioTransport'
 import type { AcpConfigOptionDescriptor } from '@/agent/backends/acp'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
 import { createDshBackend } from './utils/dshBackend'
 import { shouldUseDshNativeQuestions, startDshQuestionBridge, type DshQuestionBridge } from './utils/dshQuestionBridge'
@@ -116,11 +116,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
     private respawnInProgress = false
     /** Serializes active-session message deletion with turns and respawns. */
     private deleteInFlight = false
-    /** HAPI MCP bridge HTTP server; mounted into every (re)established session. */
+    /** Berry Bot MCP bridge HTTP server; mounted into every (re)established session. */
     private happyServer: { stop: () => void } | null = null
     private questionBridge: DshQuestionBridge | null = null
     private readonly questionTokens = new WeakMap<NonNullable<DshRemoteLauncher['backend']>, string>()
-    /** ACP form of the hapi MCP bridge servers (name/command/args/env). */
+    /** ACP form of the berry-bot MCP bridge servers (name/command/args/env). */
     private acpMcpServers: McpServerStdio[] = []
     /** Answers, right before a message is dispatched, whether the dsh child
      * must be replaced first (its profile changed on disk, or dsh asked for
@@ -179,7 +179,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             /** Catalog revision of that overlay. */
             catalogRevision?: number
             /** Times a transiently failed turn is sent again (default
-             * DSH_DEFAULT_TURN_RETRIES, or HAPI_DSH_TURN_RETRIES; 0 = never). */
+             * DSH_DEFAULT_TURN_RETRIES, or BERRY_DSH_TURN_RETRIES; 0 = never). */
             turnRetries?: number
             /** The wait before each re-send (default: a timer that a stop cuts
              * short through the signal). */
@@ -209,7 +209,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         this.pendingCatalogFixedProxy = opts.catalogFixedProxy ?? false
         this.pendingCatalogRevision = opts.catalogRevision ?? null
         if (opts.catalogOverlayPath !== undefined) this.catalogLaunchSeq = 1
-        this.turnRetries = opts.turnRetries ?? resolveDshTurnRetries(process.env.HAPI_DSH_TURN_RETRIES, DSH_DEFAULT_TURN_RETRIES)
+        this.turnRetries = opts.turnRetries ?? resolveDshTurnRetries(process.env.BERRY_DSH_TURN_RETRIES, DSH_DEFAULT_TURN_RETRIES)
         this.waitBeforeTurnRetry = opts.waitBeforeTurnRetry ?? delayUnlessAborted
         this.now = opts.now ?? Date.now
     }
@@ -377,10 +377,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         // DSH 0.2.2 mounts client MCP servers at session/new (stdio absolute
         // path, names ^[A-Za-z0-9_-]{1,32}$) — the old `mcpServers: []` sites
         // pinned a stale claim that it rejected non-empty mounts. Bridge the
-        // hapi MCP tools exactly like the kimi/copilot/grok ACP flavors; the
+        // berry-bot MCP tools exactly like the kimi/copilot/grok ACP flavors; the
         // bridge is built once and remounted by every (re)establishment.
         // Peer-tools gating matches the other flavors: the backend env gets
-        // the session's captured preference, and buildHapiMcpBridge itself
+        // the session's captured preference, and buildBerryMcpBridge itself
         // drops list_peers from the auto-approved shortlist when disabled.
         if (shouldUseDshNativeQuestions(process.env)) {
             try {
@@ -392,12 +392,12 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     ask: (input, signal, toolCallId) => this.permissionHandler!.askUserUntilCancelled(input, signal, toolCallId),
                 })
             } catch (error) {
-                if (process.env.HAPI_DSH_NATIVE_QUESTIONS?.trim() === '1') throw new Error('Failed to start the required native DSH question bridge', { cause: error })
+                if (process.env.BERRY_DSH_NATIVE_QUESTIONS?.trim() === '1') throw new Error('Failed to start the required native DSH question bridge', { cause: error })
                 logger.warn('[dsh-acp] native question bridge unavailable; using the MCP fallback', error)
                 this.session.sendSessionEvent({ type: 'message', message: 'Native DSH questions are unavailable in this session; fallback question cards may time out.' })
             }
         }
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(this.session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(this.session.client, {
             enableChangeTitle: false,
             skillLookup: { workingDirectory: this.session.path, flavor: 'dsh' },
             // Keep the old bridge only for explicitly configured ACP adapters
@@ -900,7 +900,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     } else if (this.cancelSinceEstablishment && isSessionGoneRejection(message)) {
                         // Implicit session-end detection. The official dsh server
                         // keeps the session alive across session/cancel, but
-                        // custom wrappers (HAPI_DSH_ACP_COMMAND) may CLOSE the
+                        // custom wrappers (BERRY_DSH_ACP_COMMAND) may CLOSE the
                         // session on the notification without exiting — and in
                         // standard cancel mode there is no event for that (the
                         // close-path listener below never fires), so every later
@@ -1135,12 +1135,12 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // (tiann/hapi#913: gate until the metadata write reaches the hub — a
             // SIGTERM before that strands the session). Persist even when the id
             // matches the requested resume: an explicit `--resume` on a fresh
-            // HAPI row must still store it, and re-pinning a stored id is an
+            // Berry Bot row must still store it, and re-pinning a stored id is an
             // idempotent metadata merge.
             this.session.onSessionFound(acpSessionId)
             const flushed = await this.session.client.flushMetadata()
             if (!flushed) {
-                if (!opts.respawn) throw new Error('DSH session ID was not saved to HAPI; refusing to send messages without a durable session binding')
+                if (!opts.respawn) throw new Error('DSH session ID was not saved to Berry Bot; refusing to send messages without a durable session binding')
                 logger.warn(`[dsh-acp] dshSessionId metadata write did not ACK within the flush window (acpSessionId=${acpSessionId})`)
             }
         } catch (error) {
@@ -1362,7 +1362,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // Sending close ends the old session no matter how it answers.
             // From here the launcher either resumes this id on the prepared
             // child or reports a failed update — never a prompt to the old
-            // session and never a fresh session for this HAPI row. A kill()
+            // session and never a fresh session for this Berry Bot row. A kill()
             // in this window must still tear the old child down, so keep a
             // retirement marker of our own rather than relying on
             // `backend === null` (kill would treat that as nothing to do).
@@ -1486,7 +1486,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             } catch (error) {
                 logger.debug('[dsh-acp] disconnect of dead backend failed', error)
             }
-            if (this.shouldExit) throw new Error('HAPI session is closing')
+            if (this.shouldExit) throw new Error('Berry Bot session is closing')
             const retirement = this.unconfirmedRetirement
             if (retirement) {
                 await retirement.disconnect({ waitForTransport: true, requireAgentExit: true })
@@ -1852,7 +1852,7 @@ function toAcpMcpServers(config: Record<string, { command: string; args: string[
  * message: the ACP transport drops the JSON-RPC error code and rejects with
  * `new Error(message)`, so the phrasing is the only identity available.
  * These are the answers a server gives when the targeted session no longer
- * exists — e.g. a custom dsh wrapper (HAPI_DSH_ACP_COMMAND) that closed the
+ * exists — e.g. a custom dsh wrapper (BERRY_DSH_ACP_COMMAND) that closed the
  * session on session/cancel. Used only for the implicit session-end
  * detection in runMainLoop, gated on a cancel having been issued earlier in
  * the same session's life. */

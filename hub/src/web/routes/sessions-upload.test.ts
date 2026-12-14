@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'bun:test'
 import { Hono } from 'hono'
-import { UPLOAD_CHUNK_MAX_BYTES } from '@hapi/protocol'
-import { RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol/rpcMethods'
+import { UPLOAD_CHUNK_MAX_BYTES } from '@berry/protocol'
+import { RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol/rpcMethods'
 import { RpcTargetMissingError } from '../../sync/rpcGateway'
 import type { Session, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
@@ -79,13 +79,13 @@ function createApp(session: Session, overrides: EngineOverrides = {}) {
 }
 
 describe('sessions chunked upload routes', () => {
-    const previousLimit = process.env.HAPI_MAX_UPLOAD_BYTES
+    const previousLimit = process.env.BERRY_MAX_UPLOAD_BYTES
 
     afterEach(() => {
         if (previousLimit === undefined) {
-            delete process.env.HAPI_MAX_UPLOAD_BYTES
+            delete process.env.BERRY_MAX_UPLOAD_BYTES
         } else {
-            process.env.HAPI_MAX_UPLOAD_BYTES = previousLimit
+            process.env.BERRY_MAX_UPLOAD_BYTES = previousLimit
         }
     })
 
@@ -123,11 +123,11 @@ describe('sessions chunked upload routes', () => {
         expect(await finalRes.json()).toEqual({ success: true, path: '/tmp/uploads/file.bin' })
     })
 
-    it('rejects oversized uploads with 413 without calling initChunkedUpload and honors HAPI_MAX_UPLOAD_BYTES', async () => {
+    it('rejects oversized uploads with 413 without calling initChunkedUpload and honors BERRY_MAX_UPLOAD_BYTES', async () => {
         const initChunkedUpload = vi.fn(async () => ({ success: true, uploadId: 'upload-1' }))
         const app = createApp(createSession(), { initChunkedUpload })
 
-        process.env.HAPI_MAX_UPLOAD_BYTES = '1024'
+        process.env.BERRY_MAX_UPLOAD_BYTES = '1024'
         const res = await app.request('/sessions/session-1/uploads', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },

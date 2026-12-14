@@ -76,15 +76,15 @@ export function resolveDshHomePatchPath(
 /**
  * Resolve the DSH profile directory the ACP child boots from. Defaults to
  * `~/.dsh/profiles/acp` (the profile the official CLI boots via
- * `--profile acp`); `HAPI_DSH_PROFILE_DIR` overrides it for custom
- * HAPI_DSH_ACP_COMMAND wrappers with their own layout.
+ * `--profile acp`); `BERRY_DSH_PROFILE_DIR` overrides it for custom
+ * BERRY_DSH_ACP_COMMAND wrappers with their own layout.
  */
 export function resolveDshProfileDir(
     env: NodeJS.ProcessEnv = process.env,
     home: string = resolveUserHome(env),
     cwd: string = process.cwd()
 ): string {
-    const override = env.HAPI_DSH_PROFILE_DIR?.trim()
+    const override = env.BERRY_DSH_PROFILE_DIR?.trim()
     if (override) return override
     const { args } = resolveDshAcpCommand(env)
     const profile = argumentPaths(args, '--profile')[0] ?? (args[0] && !args[0].startsWith('-') ? args[0] : 'acp')

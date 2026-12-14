@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { LocalTranscript, LocalTranscriptMessage } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptMessage } from '@berry/protocol/localTranscript'
 import type { StoredMessage } from '../../../store'
 import { truncateOversizedMessageContent } from '../../../store/contentCodec'
 
 /**
- * Anchored target matching: the imported prefix P of the HAPI
+ * Anchored target matching: the imported prefix P of the Berry Bot
  * session must still line up with the source transcript S; the delta is what
  * follows the anchor. Reproduces OpenCode's strict prefix check and Pi's
  * append-after-leaf behavior.
@@ -109,17 +109,17 @@ export function matchAnchored(options: {
     const delta = sourceMessages.slice(imported.length)
     const storedExtras = storedMessages.length - imported.length
     if (storedExtras > 0 && delta.length > 0) {
-        // R4/R5: without a cursor the HAPI side must not have messages outside
+        // R4/R5: without a cursor the Berry Bot side must not have messages outside
         // the imported prefix when the source still advances.
         if (imported.length === 0) {
             return {
                 status: 'already_in_hapi',
-                message: 'This HAPI session was not imported from the local history; importing would duplicate its messages'
+                message: 'This Berry Bot session was not imported from the local history; importing would duplicate its messages'
             }
         }
         return {
             status: 'transcript_diverged',
-            message: 'The HAPI session continued past the imported history; re-importing would duplicate or reorder messages'
+            message: 'The Berry Bot session continued past the imported history; re-importing would duplicate or reorder messages'
         }
     }
     return { status: 'ok', delta }

@@ -7,12 +7,12 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { parse as parseYaml } from 'yaml'
-import { RPC_METHODS } from '@hapi/protocol'
+import { RPC_METHODS } from '@berry/protocol'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { configuration } from '@/configuration'
-import { HAPI_HUB_ENTRY_ENV, HAPI_MODEL_LAUNCH_ENV, HAPI_MODEL_LAUNCH_VIA_STDIN_ENV, fixedRouteRecordPath } from '@/agentModelConfig/sessionLaunch'
+import { BERRY_HUB_ENTRY_ENV, BERRY_MODEL_LAUNCH_ENV, BERRY_MODEL_LAUNCH_VIA_STDIN_ENV, fixedRouteRecordPath } from '@/agentModelConfig/sessionLaunch'
 import { SessionModelProxy, type SessionModelProxyOptions } from '@/agentModelConfig/sessionProxy'
-import { HAPI_HUB_ENTRIES_ENV, resolveLaunchForThisWrapper } from '@/agentModelConfig/launchResolution'
+import { BERRY_HUB_ENTRIES_ENV, resolveLaunchForThisWrapper } from '@/agentModelConfig/launchResolution'
 
 const harness = vi.hoisted(() => {
     const session = {
@@ -90,7 +90,7 @@ vi.mock('@/agent/sessionConfigRpc', () => ({
 }))
 vi.mock('@/ui/logger', () => ({
     logger: {
-        getLogPath: vi.fn(() => '/tmp/dsh-test/hapi.log'),
+        getLogPath: vi.fn(() => '/tmp/dsh-test/berry-bot.log'),
         debug: vi.fn(),
         info: vi.fn(),
         warn: vi.fn((...args: unknown[]) => {
@@ -122,7 +122,7 @@ describe('runDsh', () => {
     const originalStdin = Object.getOwnPropertyDescriptor(process, 'stdin')
     /** What the runner starts a wrapper with: the mark in the environment, and the plan on its standard input, then the end of it. */
     const stubStdin = (chunks: string[]) => {
-        process.env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV] = '1'
+        process.env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV] = '1'
         Object.defineProperty(process, 'stdin', { value: Readable.from(chunks), writable: true, configurable: true })
     }
 
@@ -141,16 +141,16 @@ describe('runDsh', () => {
         harness.launcherUpdateCatalogLaunch.mockClear()
         harness.warns.length = 0
         harness.bootstrapOptions.length = 0
-        delete process.env[HAPI_HUB_ENTRY_ENV]
+        delete process.env[BERRY_HUB_ENTRY_ENV]
         delete process.env.HAPI_DSH_KEY_bbbbbbbb
         delete process.env.HAPI_DSH_KEY_cccccccc
         delete process.env.HAPI_DSH_KEY_FIXED
-        delete process.env[HAPI_HUB_ENTRIES_ENV]
+        delete process.env[BERRY_HUB_ENTRIES_ENV]
         harness.bootstrapExistingSession.mockResolvedValue({
             api: {},
             session: harness.session,
             sessionInfo: {
-                id: 'hapi-session-dsh',
+                id: 'berry-bot-session-dsh',
                 metadata: { dshSessionId: 'dsh-session-1' }
             }
         })
@@ -172,7 +172,7 @@ describe('runDsh', () => {
         harness.bootstrapSession.mockResolvedValue({
             api: {},
             session: harness.session,
-            sessionInfo: { id: 'hapi-session-dsh', metadata: {} },
+            sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} },
             metadata: {}
         })
         await runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project', ...opts })
@@ -293,7 +293,7 @@ describe('runDsh', () => {
 
     it('registers the local handoff RPC for an active DSH resume', async () => {
         await runDsh({
-            existingSessionId: 'hapi-session-dsh',
+            existingSessionId: 'berry-bot-session-dsh',
             resumeSessionId: 'dsh-session-1',
             startedBy: 'terminal',
             startingMode: 'remote',
@@ -308,8 +308,8 @@ describe('runDsh', () => {
 
     afterEach(() => {
         Object.defineProperty(process, 'stdin', originalStdin!)
-        delete process.env[HAPI_MODEL_LAUNCH_VIA_STDIN_ENV]
-        delete process.env[HAPI_HUB_ENTRY_ENV]
+        delete process.env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]
+        delete process.env[BERRY_HUB_ENTRY_ENV]
         delete process.env.HAPI_DSH_KEY_bbbbbbbb
         delete process.env.HAPI_DSH_KEY_cccccccc
     })
@@ -337,7 +337,7 @@ describe('runDsh', () => {
         harness.bootstrapSession.mockResolvedValue({
             api: {},
             session: harness.session,
-            sessionInfo: { id: 'hapi-session-dsh', metadata: {} },
+            sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} },
             metadata: {},
         })
 
@@ -347,7 +347,7 @@ describe('runDsh', () => {
         })
 
         // Nothing of the plan is in the environment any child would inherit.
-        expect(HAPI_MODEL_LAUNCH_ENV in process.env).toBe(false)
+        expect(BERRY_MODEL_LAUNCH_ENV in process.env).toBe(false)
 
         const launcherOpts = harness.launcherConstructor.mock.calls.at(-1)![1] as {
             catalogOverlayPath?: string
@@ -368,7 +368,7 @@ describe('runDsh', () => {
         // The child's environment carries the proxy's one-off token under the route's key name, never the real key:
         // the real key lives only in the wrapper's memory.
         const routeKey = process.env.HAPI_DSH_KEY_bbbbbbbb
-        expect(routeKey).toMatch(/^hapi-proxy-[a-f0-9]{48}$/)
+        expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
         expect(routeKey).not.toBe('sk-dsh-b-secret')
         expect(JSON.stringify(process.env)).not.toContain('sk-dsh-b-secret')
         // Loopback is kept out of system/corporate proxies.
@@ -448,7 +448,7 @@ describe('runDsh', () => {
             models: [{ id: 'm1' }],
         }
         beforeEach(() => {
-            dshHome = mkdtempSync(join(tmpdir(), 'hapi-dsh-home-'))
+            dshHome = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-home-'))
             process.env.DSH_HOME = dshHome
         })
         afterEach(() => {
@@ -465,10 +465,10 @@ describe('runDsh', () => {
             harness.bootstrapExistingSession.mockResolvedValue({
                 api: {},
                 session: harness.session,
-                sessionInfo: { id: 'hapi-session-dsh', metadata: { dshSessionId: DSH_SESSION } },
+                sessionInfo: { id: 'berry-bot-session-dsh', metadata: { dshSessionId: DSH_SESSION } },
             })
             const startedBefore = harness.launcherConstructor.mock.calls.length
-            void runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project', existingSessionId: 'hapi-session-dsh', resumeSessionId: DSH_SESSION })
+            void runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project', existingSessionId: 'berry-bot-session-dsh', resumeSessionId: DSH_SESSION })
             await vi.waitFor(() => expect(harness.launcherConstructor.mock.calls.length).toBeGreaterThan(startedBefore))
             const launcherOpts = harness.launcherConstructor.mock.calls.at(-1)![1] as { catalogOverlayPath?: string }
             const path = launcherOpts.catalogOverlayPath!
@@ -553,7 +553,7 @@ describe('runDsh', () => {
         it('nor for a session that is new: it has run on nothing yet', async () => {
             lastUsed('hapi-8a1cdb8b', 'deepseek-v4-flash-aipm')
             stubStdin([plan([routeB])])
-            harness.bootstrapSession.mockResolvedValue({ api: {}, session: harness.session, sessionInfo: { id: 'hapi-session-dsh', metadata: {} }, metadata: {} })
+            harness.bootstrapSession.mockResolvedValue({ api: {}, session: harness.session, sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} }, metadata: {} })
             await runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project' })
             const launcherOpts = harness.launcherConstructor.mock.calls.at(-1)![1] as { catalogOverlayPath?: string }
             const rows = parseYaml(readFileSync(launcherOpts.catalogOverlayPath!, 'utf8')) as Array<{ id: string; config?: { providers?: Record<string, Provider> } }>
@@ -565,7 +565,7 @@ describe('runDsh', () => {
         // The runner state dir is the suite's own temporary home, shared by every test file of the run — and
         // every wrapper another file starts sweeps it. So this test keeps its own: what it leaves there is
         // removed by the wrapper it starts and by nobody else.
-        const home = mkdtempSync(join(tmpdir(), 'hapi-dsh-sweep-home-'))
+        const home = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-sweep-home-'))
         const originalHome = Object.getOwnPropertyDescriptor(configuration, 'happyHomeDir')
         Object.defineProperty(configuration, 'happyHomeDir', { value: home, writable: true, configurable: true })
         // What a wrapper that was killed leaves: its hook settings file and its dsh route table, named with its pid.
@@ -580,7 +580,7 @@ describe('runDsh', () => {
         writeFileSync(overlayFile, 'providers: {}')
         try {
             await runDsh({
-                existingSessionId: 'hapi-session-dsh',
+                existingSessionId: 'berry-bot-session-dsh',
                 resumeSessionId: 'dsh-session-1',
                 startedBy: 'terminal',
                 startingMode: 'remote',
@@ -636,13 +636,13 @@ describe('runDsh', () => {
         })
         // Reopened by the runner: the same.
         harness.bootstrapOptions.length = 0
-        await runDsh({ existingSessionId: 'hapi-session-dsh', resumeSessionId: 'dsh-session-1', startedBy: 'runner', startingMode: 'remote', workingDirectory: '/tmp/project' })
+        await runDsh({ existingSessionId: 'berry-bot-session-dsh', resumeSessionId: 'dsh-session-1', startedBy: 'runner', startingMode: 'remote', workingDirectory: '/tmp/project' })
         expect(harness.bootstrapOptions[0]!.metadataOverrides).toEqual({
             capabilities: { modelCatalogLaunch: true, modelRelay: true, modelCatalogRoutes: true, conversationHistory: { deleteMessage: true } }
         })
-        // Started from a terminal (`hapi resume`): it cannot, from the first report.
+        // Started from a terminal (`berry-bot resume`): it cannot, from the first report.
         harness.bootstrapOptions.length = 0
-        await runDsh({ existingSessionId: 'hapi-session-dsh', resumeSessionId: 'dsh-session-1', startedBy: 'terminal', startingMode: 'remote', workingDirectory: '/tmp/project' })
+        await runDsh({ existingSessionId: 'berry-bot-session-dsh', resumeSessionId: 'dsh-session-1', startedBy: 'terminal', startingMode: 'remote', workingDirectory: '/tmp/project' })
         expect(harness.bootstrapOptions[0]!.metadataOverrides).toEqual({
             capabilities: { modelCatalogLaunch: false, modelRelay: false, modelCatalogRoutes: false, conversationHistory: { deleteMessage: true } }
         })
@@ -666,10 +666,10 @@ describe('runDsh', () => {
             flavor: 'dsh',
         })
 
-        // A terminal's wrapper (`hapi resume`) has no plan and never will: it runs on the machine's own route.
+        // A terminal's wrapper (`berry-bot resume`) has no plan and never will: it runs on the machine's own route.
         harness.session.updateMetadata.mockClear()
         await runDsh({
-            existingSessionId: 'hapi-session-dsh',
+            existingSessionId: 'berry-bot-session-dsh',
             resumeSessionId: 'dsh-session-1',
             startedBy: 'terminal',
             startingMode: 'remote',
@@ -715,8 +715,8 @@ describe('runDsh', () => {
                 },
                 relay: { token: TOKEN, sources: ['src_bbbbbbbb'] },
             })])
-            process.env[HAPI_HUB_ENTRY_ENV] = 'https://hub.example.com/'
-            process.env[HAPI_HUB_ENTRIES_ENV] = JSON.stringify(['https://hub.example.com/', 'https://hub2.example.com'])
+            process.env[BERRY_HUB_ENTRY_ENV] = 'https://hub.example.com/'
+            process.env[BERRY_HUB_ENTRIES_ENV] = JSON.stringify(['https://hub.example.com/', 'https://hub2.example.com'])
 
             let resolveLaunch!: () => void
             harness.launcherLaunch.mockImplementationOnce(() => new Promise<void>((resolve) => {
@@ -725,7 +725,7 @@ describe('runDsh', () => {
             harness.bootstrapSession.mockResolvedValue({
                 api: {},
                 session: harness.session,
-                sessionInfo: { id: 'hapi-session-dsh', metadata: {} },
+                sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} },
                 metadata: {},
             })
             const runPromise = runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project' })
@@ -758,13 +758,13 @@ describe('runDsh', () => {
             expect(overlay).not.toContain('hub.example.com')
             expect(overlay).not.toContain(TOKEN)
             const routeKey = process.env.HAPI_DSH_KEY_bbbbbbbb
-            expect(routeKey).toMatch(/^hapi-proxy-[a-f0-9]{48}$/)
+            expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
             expect(routeKey).not.toBe(TOKEN)
             // The plan and the mark are gone from the environment; the entry (no secret) stays for later plans; the table was read once and is gone.
-            expect(HAPI_MODEL_LAUNCH_ENV in process.env).toBe(false)
-            expect(HAPI_MODEL_LAUNCH_VIA_STDIN_ENV in process.env).toBe(false)
-            expect(process.env[HAPI_HUB_ENTRY_ENV]).toBe('https://hub.example.com/')
-            expect(HAPI_HUB_ENTRIES_ENV in process.env).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_ENV in process.env).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_VIA_STDIN_ENV in process.env).toBe(false)
+            expect(process.env[BERRY_HUB_ENTRY_ENV]).toBe('https://hub.example.com/')
+            expect(BERRY_HUB_ENTRIES_ENV in process.env).toBe(false)
 
             resolveLaunch()
             await runPromise
@@ -792,8 +792,8 @@ describe('runDsh', () => {
         await new Promise<void>((resolve) => liveServer.listen(0, '127.0.0.1', () => resolve()))
         const live = `http://127.0.0.1:${(liveServer.address() as AddressInfo).port}`
         // The runner named its entry and the whole table when it started this wrapper — with no plan to hand over.
-        process.env[HAPI_HUB_ENTRY_ENV] = dead
-        process.env[HAPI_HUB_ENTRIES_ENV] = JSON.stringify([dead, live])
+        process.env[BERRY_HUB_ENTRY_ENV] = dead
+        process.env[BERRY_HUB_ENTRIES_ENV] = JSON.stringify([dead, live])
         const proxies: SessionModelProxy[] = []
         const startCalls: SessionModelProxyOptions[] = []
         const realStart = SessionModelProxy.start.bind(SessionModelProxy)
@@ -852,7 +852,7 @@ describe('runDsh', () => {
             })
         })
         await new Promise<void>((resolve) => entry.listen(0, '127.0.0.1', () => resolve()))
-        process.env[HAPI_HUB_ENTRY_ENV] = `http://127.0.0.1:${(entry.address() as AddressInfo).port}`
+        process.env[BERRY_HUB_ENTRY_ENV] = `http://127.0.0.1:${(entry.address() as AddressInfo).port}`
         const plan = (token: string) => ({
             catalogRevision: 1,
             dsh: {
@@ -884,7 +884,7 @@ describe('runDsh', () => {
             harness.bootstrapSession.mockResolvedValue({
                 api: {},
                 session: harness.session,
-                sessionInfo: { id: 'hapi-session-dsh', metadata: {} },
+                sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} },
                 metadata: {},
             })
             const runPromise = runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project' })
@@ -930,7 +930,7 @@ describe('runDsh', () => {
                 },
                 relay: { token: TOKEN, sources: ['src_aaaaaaaa'] },
             })])
-            process.env[HAPI_HUB_ENTRY_ENV] = 'https://hub.example.com'
+            process.env[BERRY_HUB_ENTRY_ENV] = 'https://hub.example.com'
 
             let resolveLaunch!: () => void
             harness.launcherLaunch.mockImplementationOnce(() => new Promise<void>((resolve) => {
@@ -939,7 +939,7 @@ describe('runDsh', () => {
             harness.bootstrapSession.mockResolvedValue({
                 api: {},
                 session: harness.session,
-                sessionInfo: { id: 'hapi-session-dsh', metadata: {} },
+                sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} },
                 metadata: {},
             })
             const runPromise = runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project' })
@@ -965,7 +965,7 @@ describe('runDsh', () => {
             expect(overlay).not.toContain(TOKEN)
             // The key of the pointed route, as dsh reads it: the proxy's one-off token.
             const routeKey = process.env.HAPI_DSH_KEY_FIXED
-            expect(routeKey).toMatch(/^hapi-proxy-[a-f0-9]{48}$/)
+            expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
             expect(routeKey).not.toBe(TOKEN)
 
             // Before anything was pointed: the machine's own route and the way back, for the machine's owner only.
@@ -974,7 +974,7 @@ describe('runDsh', () => {
             expect(statSync(recordPath).mode & 0o777).toBe(0o600)
             const recordText = readFileSync(recordPath, 'utf8')
             const record = JSON.parse(recordText) as { sessionId: string; original: unknown; pointedAt: { models: Array<{ sourceId: string; modelId: string }> }; rollback: string[] }
-            expect(record.sessionId).toBe('hapi-session-dsh')
+            expect(record.sessionId).toBe('berry-bot-session-dsh')
             expect(record.original).toEqual({ maxTokens: 128000, models: [{ id: 'deepseek-v4-flash' }] })
             expect(record.pointedAt.models).toEqual([{ sourceId: 'src_aaaaaaaa', modelId: 'glm-5.4' }])
             expect(record.rollback).toHaveLength(3)
@@ -982,7 +982,7 @@ describe('runDsh', () => {
             expect(recordText).not.toContain(routeKey!)
             expect(recordText).not.toContain('hub.example.com')
             // The plan is gone from the environment.
-            expect(HAPI_MODEL_LAUNCH_ENV in process.env).toBe(false)
+            expect(BERRY_MODEL_LAUNCH_ENV in process.env).toBe(false)
 
             resolveLaunch()
             await runPromise

@@ -1,11 +1,12 @@
+import { readHubEnv } from '../config/environment'
 import type { Database } from 'bun:sqlite'
-import { APP_VERSION } from '@hapi/protocol'
+import { APP_VERSION } from '@berry/protocol'
 import {
     normalizeApiPath,
     validateTelemetryEvent,
     type TelemetryBatch,
     type TelemetryLevel
-} from '@hapi/protocol/telemetry'
+} from '@berry/protocol/telemetry'
 import { prepareCached } from './statementCache'
 
 /**
@@ -195,29 +196,29 @@ const DIRTY_BUCKET_CAP = 10_000
 const DEFAULT_PERF_RAW_WINDOW_HOURS = 24
 
 function positiveIntEnv(name: string, fallback: number): number {
-    const raw = Number(process.env[name])
+    const raw = Number(readHubEnv(name))
     if (!Number.isFinite(raw) || raw <= 0) return fallback
     return Math.floor(raw)
 }
 
-/** Server-stamped hub build label (deploy pipeline writes HAPI_BUILD_LABEL). */
+/** Server-stamped hub build label (deploy pipeline writes BERRY_BUILD_TAG). */
 export function resolveHubVersion(): string {
-    return process.env.HAPI_BUILD_LABEL || APP_VERSION
+    return readHubEnv('BERRY_BUILD_TAG') || readHubEnv('BERRY_BUILD_LABEL') || APP_VERSION
 }
 
-/** Hard row cap for perf_samples; env HAPI_PERF_ROW_CAP tunes it. */
+/** Hard row cap for perf_samples; env BERRY_PERF_ROW_CAP tunes it. */
 export function perfRowCap(): number {
-    return positiveIntEnv('HAPI_PERF_ROW_CAP', DEFAULT_PERF_ROW_CAP)
+    return positiveIntEnv('BERRY_PERF_ROW_CAP', DEFAULT_PERF_ROW_CAP)
 }
 
-/** Hard row cap for telemetry_events; env HAPI_TELEMETRY_EVENTS_ROW_CAP tunes it. */
+/** Hard row cap for telemetry_events; env BERRY_TELEMETRY_EVENTS_ROW_CAP tunes it. */
 export function telemetryEventsRowCap(): number {
-    return positiveIntEnv('HAPI_TELEMETRY_EVENTS_ROW_CAP', DEFAULT_EVENTS_ROW_CAP)
+    return positiveIntEnv('BERRY_TELEMETRY_EVENTS_ROW_CAP', DEFAULT_EVENTS_ROW_CAP)
 }
 
-/** Raw perf retention window (hours); env HAPI_PERF_RAW_WINDOW_HOURS tunes it. */
+/** Raw perf retention window (hours); env BERRY_PERF_RAW_WINDOW_HOURS tunes it. */
 export function perfRawWindowHours(): number {
-    const raw = Number(process.env.HAPI_PERF_RAW_WINDOW_HOURS)
+    const raw = Number(readHubEnv('BERRY_PERF_RAW_WINDOW_HOURS'))
     if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_PERF_RAW_WINDOW_HOURS
     return Math.min(raw, 24 * 14)
 }

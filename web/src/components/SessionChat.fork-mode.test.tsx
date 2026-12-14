@@ -8,7 +8,7 @@ import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider } from '@/lib/toast-context'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage, Session } from '@/types/api'
-import type { ForkPreviewResponse } from '@hapi/protocol/forkBoundary'
+import type { ForkPreviewResponse } from '@berry/protocol/forkBoundary'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),

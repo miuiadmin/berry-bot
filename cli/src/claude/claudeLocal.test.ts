@@ -25,7 +25,7 @@ vi.mock('./utils/mcpConfig', () => ({
 }))
 
 vi.mock('./utils/systemPrompt', () => ({
-    getSystemPrompt: () => 'HAPI system prompt'
+    getSystemPrompt: () => 'Berry Bot system prompt'
 }))
 
 vi.mock('@/utils/bunRuntime', () => ({
@@ -37,7 +37,7 @@ vi.mock('@/utils/spawnWithTerminalGuard', () => ({
 }))
 
 vi.mock('@/constants/uploadPaths', () => ({
-    getHapiBlobsDir: () => '/tmp/hapi-blobs'
+    getBerryBlobsDir: () => '/tmp/berry-blobs'
 }))
 
 vi.mock('@/utils/shellEscape', () => ({
@@ -72,10 +72,10 @@ describe('claudeLocal model arguments', () => {
         })
 
         expect(getSpawnArgs()).toEqual([
-            '--append-system-prompt', 'HAPI system prompt',
+            '--append-system-prompt', 'Berry Bot system prompt',
             '--model', 'claude-opus-4-1',
             '--settings', '/tmp/hooks.json',
-            '--add-dir', '/tmp/hapi-blobs'
+            '--add-dir', '/tmp/berry-blobs'
         ])
     })
 
@@ -116,15 +116,15 @@ describe('claudeLocal model arguments', () => {
 })
 
 describe('claudeLocal peer-tools child env (#2056)', () => {
-    const original = process.env.HAPI_DISABLE_PEER_TOOLS
+    const original = process.env.BERRY_DISABLE_PEER_TOOLS
 
     beforeEach(() => {
         harness.spawn.mockClear()
     })
 
     afterEach(() => {
-        if (original === undefined) delete process.env.HAPI_DISABLE_PEER_TOOLS
-        else process.env.HAPI_DISABLE_PEER_TOOLS = original
+        if (original === undefined) delete process.env.BERRY_DISABLE_PEER_TOOLS
+        else process.env.BERRY_DISABLE_PEER_TOOLS = original
         resetPeerToolsForTests()
     })
 
@@ -142,19 +142,19 @@ describe('claudeLocal peer-tools child env (#2056)', () => {
     }
 
     it('pins a disabled session snapshot as an explicit env value', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
-        expect((await spawnEnv(true)).HAPI_DISABLE_PEER_TOOLS).toBe('1')
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
+        expect((await spawnEnv(true)).BERRY_DISABLE_PEER_TOOLS).toBe('1')
     })
 
     it('pins an enabled session explicitly so a later hub flip cannot rewrite the child', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
-        expect((await spawnEnv(false)).HAPI_DISABLE_PEER_TOOLS).toBe('0')
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
+        expect((await spawnEnv(false)).BERRY_DISABLE_PEER_TOOLS).toBe('0')
     })
 
     it('keeps a machine-level override authoritative (no session overlay)', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1'
         const env = await spawnEnv(false)
-        expect(env.HAPI_DISABLE_PEER_TOOLS).toBe('1')
+        expect(env.BERRY_DISABLE_PEER_TOOLS).toBe('1')
     })
 })
 

@@ -1,11 +1,12 @@
+import { VOICE_LANGUAGE_KEY } from '@/lib/storageKeys'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import { clearDraft, getDraft, getDraftRevision, saveDraft } from '@/lib/composer-drafts'
 import { transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { sendVoiceMessage } from '@/lib/dictationSend'
 import type { ConversationStatus } from '@/realtime/types'
-import type { MessageDeliveryMode } from '@hapi/protocol'
-import type { TranscriptionMode, TranscriptionProvider } from '@hapi/protocol/voice'
+import type { MessageDeliveryMode } from '@berry/protocol'
+import type { TranscriptionMode, TranscriptionProvider } from '@berry/protocol/voice'
 import { useRealtimeDictation } from './useRealtimeDictation'
 import { getLiveComposerDraft } from './useComposerDraft'
 
@@ -279,7 +280,7 @@ export function useDictation(config: {
                     }
                     transcribingRef.current = true
                     try {
-                        const savedLanguage = (typeof localStorage !== 'undefined' && localStorage.getItem('hapi-voice-lang')) || undefined
+                        const savedLanguage = (typeof localStorage !== 'undefined' && localStorage.getItem(VOICE_LANGUAGE_KEY)) || undefined
                         const result = await config.api!.transcribeVoice({
                             file: new File([blob], `speech.${recordingExtension(type)}`, { type }),
                             provider: config.provider!,

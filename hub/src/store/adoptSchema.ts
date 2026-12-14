@@ -18,7 +18,7 @@ import { PASSKEY_CREDENTIALS_TABLE_SQL } from './passkeyStore'
  *
  * The number is not ours to move: it is the rollback door. A database stamped
  * above an older build's `SCHEMA_VERSION` is one that build refuses to open, and
- * the `hapi.bak.pre-*` builds left on the host are exactly that. So the repair
+ * the `berry-bot.bak.pre-*` builds left on the host are exactly that. So the repair
  * happens on the fast path instead, before `assertRequiredTablesPresent()`: the
  * tables this build owns are created if absent, the columns a table predates are
  * added, and nothing is written to `user_version`. The check after it stays the

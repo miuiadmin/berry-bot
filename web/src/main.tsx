@@ -1,5 +1,5 @@
 import { completePasskeyCallback } from '@/lib/passkey'
-import { PASSKEY_CALLBACK_PATH } from '@hapi/protocol/passkey'
+import { PASSKEY_CALLBACK_PATH } from '@berry/protocol/passkey'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'

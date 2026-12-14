@@ -5,7 +5,7 @@ import { fetchVoiceBackend } from '@/api/voice'
 import { resolveSelectedVoiceBackend } from '@/lib/voicePickerPreferences'
 import { VOICE_BACKEND_MOUNT_REQUEST_EVENT, VOICE_BACKEND_READY_EVENT } from './voiceBackendEvents'
 import type { ApiClient } from '@/api/client'
-import type { VoiceBackendType } from '@hapi/protocol/voice'
+import type { VoiceBackendType } from '@berry/protocol/voice'
 
 // Lazy-load every backend so its SDK chunk only downloads when voice is
 // actually used; ElevenLabs used to be a static import (and an eager ~128KB
@@ -28,7 +28,7 @@ export type VoiceBackendSessionProps = RealtimeVoiceSessionProps & {
 /**
  * Selects voice session from user preference (when multiple backends configured) or hub default.
  * Re-resolves on mount and whenever Settings changes the backend preference
- * (`hapi-voice-backends-refresh`), so preview selection cannot disagree with the registered
+ * (`berry-voice-backends-refresh`), so preview selection cannot disagree with the registered
  * realtime session.
  * Signals readiness as soon as a backend is detected (the voice affordance must not wait for a
  * chunk download); the backend component itself mounts lazily on the first voice request and
@@ -51,8 +51,8 @@ export function VoiceBackendSession(props: VoiceBackendSessionProps) {
 
     useEffect(() => {
         const onRefresh = () => setResolveEpoch((n) => n + 1)
-        window.addEventListener('hapi-voice-backends-refresh', onRefresh)
-        return () => window.removeEventListener('hapi-voice-backends-refresh', onRefresh)
+        window.addEventListener('berry-voice-backends-refresh', onRefresh)
+        return () => window.removeEventListener('berry-voice-backends-refresh', onRefresh)
     }, [])
 
     useEffect(() => {

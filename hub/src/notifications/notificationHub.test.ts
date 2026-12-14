@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 import type { Session, SyncEvent, SyncEventListener, SyncEngine } from '../sync/syncEngine'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type {
     ModelErrorNotification,
     ModelErrorSendOutcome,

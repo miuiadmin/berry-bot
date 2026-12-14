@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import type { ApiClient } from '@/api/client'
-import type { ReopenSessionResponse } from '@hapi/protocol/apiTypes'
+import type { ReopenSessionResponse } from '@berry/protocol/apiTypes'
 import { SessionChat } from './SessionChat'
 import { SessionActionErrorDialog } from './SessionActionErrorDialog'
 import { I18nProvider } from '@/lib/i18n-context'

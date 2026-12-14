@@ -4,8 +4,8 @@ import {
     getPermissionModeLabel,
     getPermissionModeTone,
     isPermissionModeAllowedForFlavor
-} from '@hapi/protocol'
-import type { PermissionModeTone } from '@hapi/protocol'
+} from '@berry/protocol'
+import type { PermissionModeTone } from '@berry/protocol'
 import * as Popover from '@radix-ui/react-popover'
 import { useMemo, useState } from 'react'
 import type { AgentState, CodexCollaborationMode, PermissionMode } from '@/types/api'
@@ -290,7 +290,7 @@ export function StatusBar(props: {
     serviceTier?: string | null
     permissionMode?: PermissionMode
     collaborationMode?: CodexCollaborationMode
-    copilotAgentMode?: import('@hapi/protocol').CopilotAgentMode
+    copilotAgentMode?: import('@berry/protocol').CopilotAgentMode
     agentFlavor?: string | null
     voiceStatus?: ConversationStatus
     onPendingRequestClick?: (requestId: string) => void

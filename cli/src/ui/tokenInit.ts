@@ -3,14 +3,14 @@
  *
  * Handles CLI_API_TOKEN initialization with priority:
  * 1. Environment variable (highest - allows temporary override)
- * 2. Settings file (~/.hapi/settings.json)
+ * 2. Settings file (~/.berry-bot/settings.json)
  * 3. Interactive prompt (only when both above are missing)
  */
 
 import * as readline from 'node:readline/promises'
 import { stdin as input, stdout as output } from 'node:process'
 import chalk from 'chalk'
-import { exportHapiHubAuthEnv } from '@/agent/hapiSessionEnv'
+import { exportBerryHubAuthEnv } from '@/agent/berrySessionEnv'
 import { configuration } from '@/configuration'
 import { readSettings, updateSettings } from '@/persistence'
 import { initializeApiUrl } from '@/ui/apiUrlInit'
@@ -28,7 +28,7 @@ export async function initializeToken(): Promise<void> {
 
     // 1. Environment variable has highest priority (allows temporary override)
     if (configuration.cliApiToken) {
-        exportHapiHubAuthEnv({ exportApiUrl })
+        exportBerryHubAuthEnv({ exportApiUrl })
         return
     }
 
@@ -36,13 +36,13 @@ export async function initializeToken(): Promise<void> {
     const settings = await readSettings()
     if (settings.cliApiToken) {
         configuration._setCliApiToken(settings.cliApiToken)
-        exportHapiHubAuthEnv({ exportApiUrl })
+        exportBerryHubAuthEnv({ exportApiUrl })
         return
     }
 
     // 3. Non-TTY environment cannot prompt, fail with clear error
     if (!process.stdin.isTTY) {
-        throw new Error('CLI_API_TOKEN is required. Set it via environment variable or run `hapi auth login`.')
+        throw new Error('CLI_API_TOKEN is required. Set it via environment variable or run `berry-bot auth login`.')
     }
 
     // 4. Interactive prompt
@@ -54,7 +54,7 @@ export async function initializeToken(): Promise<void> {
         cliApiToken: token
     }))
     configuration._setCliApiToken(token)
-    exportHapiHubAuthEnv({ exportApiUrl })
+    exportBerryHubAuthEnv({ exportApiUrl })
 }
 
 async function promptForToken(): Promise<string> {
@@ -63,7 +63,7 @@ async function promptForToken(): Promise<string> {
     console.log(chalk.yellow('\nNo CLI_API_TOKEN found.'))
     console.log(chalk.gray('Where to find the token:'))
     console.log(chalk.gray('  1. Check the server startup logs (first run shows generated token)'))
-    console.log(chalk.gray('  2. Read ~/.hapi/settings.json on the server'))
+    console.log(chalk.gray('  2. Read ~/.berry-bot/settings.json on the server'))
     console.log(chalk.gray('  3. Ask your server administrator (if token is set via env var)\n'))
 
     try {

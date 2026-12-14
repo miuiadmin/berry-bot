@@ -1,5 +1,5 @@
-import { VOICE_PERSONALITY_STORAGE_KEY } from '@hapi/protocol/voice-personality'
-import { LEGACY_ELEVENLABS_VOICE_STORAGE_KEY, VOICE_BACKEND_PREFERENCE_STORAGE_KEY, VOICE_PICKER_STORAGE_KEYS } from '@hapi/protocol/voicePickerCatalog'
+import { VOICE_PERSONALITY_STORAGE_KEY } from '@berry/protocol/voice-personality'
+import { LEGACY_ELEVENLABS_VOICE_STORAGE_KEY, VOICE_BACKEND_PREFERENCE_STORAGE_KEY, VOICE_PICKER_STORAGE_KEYS } from '@berry/protocol/voicePickerCatalog'
 import { CHAT_SHORTCUTS_STORAGE_KEY } from './chatShortcuts'
 
 /**
@@ -104,7 +104,7 @@ export function importSettings(text: string, storage: Storage = localStorage): n
         || file.format !== FORMAT || file.version !== 1
         || typeof file.settings !== 'object' || file.settings === null || Array.isArray(file.settings)
     ) {
-        throw new Error('Not a HAPI settings file')
+        throw new Error('Not a Berry Bot settings file')
     }
     const settings = file.settings
     let applied = 0

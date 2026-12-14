@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import { Store } from './index'
 
 function makeStore(): Store {

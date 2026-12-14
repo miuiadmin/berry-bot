@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { open, rename, rm } from 'node:fs/promises'
-import type { DeleteMessagesRpcErrorCode, DeleteMessagesRpcRequest, DeleteMessagesRpcResponse, NativeDeleteTarget } from '@hapi/protocol/schemas'
+import type { DeleteMessagesRpcErrorCode, DeleteMessagesRpcRequest, DeleteMessagesRpcResponse, NativeDeleteTarget } from '@berry/protocol/schemas'
 import { isExternalUserMessage } from '@/api/apiSession'
 import type { RawJSONLines } from '@/claude/types'
 import { getProjectPath } from './utils/path'

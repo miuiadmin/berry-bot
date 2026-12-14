@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }))
@@ -22,7 +22,7 @@ class FakeChild extends EventEmitter {
     kill = vi.fn()
 }
 
-/** Real `kimi provider list --json` shape, including fields HAPI must strip. */
+/** Real `kimi provider list --json` shape, including fields Berry Bot must strip. */
 const PROVIDER_PAYLOAD = JSON.stringify({
     providers: {
         thehive: {

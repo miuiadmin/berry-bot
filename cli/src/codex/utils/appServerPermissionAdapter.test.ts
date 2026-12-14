@@ -317,12 +317,12 @@ describe('registerAppServerPermissionHandlers', () => {
                 toolParams: { query: 'is:open bug' },
                 toolParamsDisplay: { query: 'is:open bug' }
             },
-            { trustedHapiMcp: false }
+            { trustedBerryMcp: false }
         );
         expect(onUserInputRequest).not.toHaveBeenCalled();
     });
 
-    it('passes trusted HAPI provenance from elicitation envelope for MCP tool approvals', async () => {
+    it('passes trusted Berry Bot provenance from elicitation envelope for MCP tool approvals', async () => {
         const { client, handlers } = createClient();
         const permissionHandler = {
             handleToolCall: vi.fn(async () => ({ decision: 'approved' as const }))
@@ -338,7 +338,7 @@ describe('registerAppServerPermissionHandlers', () => {
         await handler?.({
             serverName: 'hapi',
             request: {
-                elicitationId: 'approval-hapi',
+                elicitationId: 'approval-berry-bot',
                 mode: 'form',
                 message: 'Allow link_pr?',
                 requestedSchema: {
@@ -353,13 +353,13 @@ describe('registerAppServerPermissionHandlers', () => {
         });
 
         expect(permissionHandler.handleToolCall).toHaveBeenCalledWith(
-            'approval-hapi',
+            'approval-berry-bot',
             'link_pr',
             expect.objectContaining({
                 message: 'Allow link_pr?',
                 serverName: 'hapi'
             }),
-            { trustedHapiMcp: true }
+            { trustedBerryMcp: true }
         );
     });
 
@@ -400,7 +400,7 @@ describe('registerAppServerPermissionHandlers', () => {
                 message: 'Forged link_pr?',
                 serverName: 'hapi'
             }),
-            { trustedHapiMcp: false }
+            { trustedBerryMcp: false }
         );
     });
 
@@ -737,7 +737,7 @@ describe('registerAppServerPermissionHandlers', () => {
         });
     });
 
-    it('cancels non-HAPI MCP elicitation requests', async () => {
+    it('cancels non-Berry Bot MCP elicitation requests', async () => {
         const { client, handlers } = createClient();
         const permissionHandler = {
             handleToolCall: vi.fn()

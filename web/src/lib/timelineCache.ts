@@ -1,9 +1,10 @@
+import { TIMELINE_DB_NAME } from '@/lib/storageKeys'
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { randomId } from './randomId'
 
 // Do not upgrade hapi-offline-cache: a PWA still running that version must
 // be able to open its own database at version 1 after a rollback.
-export const TIMELINE_DB_NAME = 'hapi-timeline-cache'
+export { TIMELINE_DB_NAME }
 const WINDOWS = 'windows'
 const ROWS = 'messages'
 const LRU = 'inventory'

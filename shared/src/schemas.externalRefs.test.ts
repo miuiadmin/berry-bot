@@ -74,7 +74,7 @@ describe('ExternalRefSchema', () => {
 
     it('rejects invalid repo shape', () => {
         expect(ExternalRefSchema.safeParse({ ...validPr, repo: 'not-a-repo' }).success).toBe(false)
-        expect(ExternalRefSchema.safeParse({ ...validPr, repo: '/hapi' }).success).toBe(false)
+        expect(ExternalRefSchema.safeParse({ ...validPr, repo: '/berry' }).success).toBe(false)
         const overlongRepo = `${'a'.repeat(70)}/${'b'.repeat(71)}`
         expect(ExternalRefSchema.safeParse({
             ...validPr,
@@ -336,7 +336,7 @@ describe('upsertGithubPrIntoExternalRefs', () => {
             statusCheckedAt: 200
         })
         const incoming = buildGithubPrExternalRef({
-            repo: 'Tiann/HAPI',
+            repo: 'Tiann/Hapi',
             number: 1163,
             source: 'agent',
             linkedAt: 300

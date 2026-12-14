@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildChildExitNotices } from './childExitNotice'
 
 describe('buildChildExitNotices', () => {
-    it('reports every HAPI root owned by one runner child exactly once', () => {
+    it('reports every Berry Bot root owned by one runner child exactly once', () => {
         const notices = buildChildExitNotices({
             pid: 4321,
             processStartMarker: 'Mon Jan  1 00:00:00 2024',
@@ -59,7 +59,7 @@ describe('buildChildExitNotices', () => {
         }, { time: 1, intentional: true })).toEqual([])
     })
 
-    it('returns no notice when the child never reported a HAPI session', () => {
+    it('returns no notice when the child never reported a Berry Bot session', () => {
         expect(buildChildExitNotices({
             pid: 10,
             processStartMarker: 'marker',

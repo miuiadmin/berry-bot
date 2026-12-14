@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentBackend, FormElicitationRequest, FormElicitationResponse } from '@/agent/types';
-import type { PermissionModeOf, Flavors } from '@hapi/protocol/types';
+import type { PermissionModeOf, Flavors } from '@berry/protocol/types';
 import { OpencodePermissionHandler } from './permissionHandler';
 
 vi.mock('@/ui/logger', () => ({

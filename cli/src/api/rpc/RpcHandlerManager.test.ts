@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Socket } from 'socket.io-client'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { RpcHandlerManager } from './RpcHandlerManager'
 
 describe('RpcHandlerManager (OPT-15)', () => {

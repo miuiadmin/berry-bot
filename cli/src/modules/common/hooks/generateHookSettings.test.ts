@@ -117,7 +117,7 @@ describe('hook settings env and permissions', () => {
     })
 
     it('throws a generic error without leaking secrets when rewriteHookSettingsEnv cannot read the file', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-hook-err-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-hook-err-'))
         dirs.push(dir)
         const secret = 'sk-must-not-leak-in-error'
         expect(() => rewriteHookSettingsEnv(join(dir, 'missing.json'), { ANTHROPIC_AUTH_TOKEN: secret }))

@@ -89,16 +89,16 @@ describe('conversation outline', () => {
         ])
     })
 
-    it('finds rendered block anchors for raw HAPI message ids', () => {
+    it('finds rendered block anchors for raw Berry Bot message ids', () => {
         const direct = document.createElement('div')
-        direct.id = 'hapi-message-user-text:direct'
+        direct.id = 'berry-message-user-text:direct'
         const rendered = document.createElement('div')
-        rendered.id = 'hapi-message-agent-text:raw-message:0'
+        rendered.id = 'berry-message-agent-text:raw-message:0'
         const joined = document.createElement('div')
-        joined.id = 'hapi-message-tool-call:tool-1'
-        joined.setAttribute('data-hapi-source-message-ids', 'tool-source raw-message-2')
+        joined.id = 'berry-message-tool-call:tool-1'
+        joined.setAttribute('data-berry-source-message-ids', 'tool-source raw-message-2')
         const fragment = document.createElement('div')
-        fragment.setAttribute('data-hapi-source-message-id', 'raw-message-3')
+        fragment.setAttribute('data-berry-source-message-id', 'raw-message-3')
         joined.append(fragment)
         document.body.append(direct, rendered, joined)
 
@@ -118,16 +118,16 @@ describe('conversation outline', () => {
         // terminal row must land on that part, not on the group marker (which
         // would select the first occurrence in the whole reply).
         const group = document.createElement('div')
-        group.setAttribute('data-hapi-source-message-ids', 'live-1 terminal-1 live-2 terminal-2')
+        group.setAttribute('data-berry-source-message-ids', 'live-1 terminal-1 live-2 terminal-2')
 
         const firstPart = document.createElement('div')
-        firstPart.setAttribute('data-hapi-source-message-id', 'live-1')
-        firstPart.setAttribute('data-hapi-source-part-message-ids', 'live-1 terminal-1')
+        firstPart.setAttribute('data-berry-source-message-id', 'live-1')
+        firstPart.setAttribute('data-berry-source-part-message-ids', 'live-1 terminal-1')
         firstPart.textContent = 'The shared phrase appears here first'
 
         const secondPart = document.createElement('div')
-        secondPart.setAttribute('data-hapi-source-message-id', 'live-2')
-        secondPart.setAttribute('data-hapi-source-part-message-ids', 'live-2 terminal-2')
+        secondPart.setAttribute('data-berry-source-message-id', 'live-2')
+        secondPart.setAttribute('data-berry-source-part-message-ids', 'live-2 terminal-2')
         secondPart.textContent = 'The shared phrase appears here again'
 
         group.append(firstPart, secondPart)
@@ -144,10 +144,10 @@ describe('conversation outline', () => {
 
     it('selects the rendered block containing the search query when a message is split', () => {
         const first = document.createElement('div')
-        first.setAttribute('data-hapi-source-message-id', 'raw-message')
+        first.setAttribute('data-berry-source-message-id', 'raw-message')
         first.textContent = 'Earlier block'
         const second = document.createElement('div')
-        second.setAttribute('data-hapi-source-message-id', 'raw-message')
+        second.setAttribute('data-berry-source-message-id', 'raw-message')
         second.textContent = 'The matching phrase is here'
         document.body.append(first, second)
 

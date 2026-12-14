@@ -1,4 +1,4 @@
-import { isObject, safeStringify } from '@hapi/protocol'
+import { isObject, safeStringify } from '@berry/protocol'
 import { getInputStringAny, truncate } from '@/lib/toolInputUtils'
 import { formatReasoningLabel } from '@/lib/codexStatusLabels'
 

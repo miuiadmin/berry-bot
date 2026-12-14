@@ -8,7 +8,7 @@ import { getUsageSummary } from '../sync/usageService'
 
 describe('Store V19->current migration: usage re-index', () => {
     it('clears stale derived usage rows and scan state', () => {
-        const directory = mkdtempSync(join(tmpdir(), 'hapi-migration-v19-to-v20-'))
+        const directory = mkdtempSync(join(tmpdir(), 'berry-migration-v19-to-v20-'))
         const dbPath = join(directory, 'test.db')
         let store: Store | undefined
         try {
@@ -47,7 +47,7 @@ describe('Store V19->current migration: usage re-index', () => {
     })
 
     it('re-indexes legacy unknown-model events with the session model fallback', () => {
-        const directory = mkdtempSync(join(tmpdir(), 'hapi-migration-v19-to-v20-reindex-'))
+        const directory = mkdtempSync(join(tmpdir(), 'berry-migration-v19-to-v20-reindex-'))
         const dbPath = join(directory, 'test.db')
         let store: Store | undefined
         try {

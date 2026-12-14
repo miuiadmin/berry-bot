@@ -10,8 +10,8 @@ import type { CopilotMode, PermissionMode } from './types';
 import { bootstrapExistingSession, bootstrapSession } from '@/agent/sessionFactory';
 import { registerLocalHandoffHandler } from '@/agent/localHandoff';
 import { createModeChangeHandler, createRunnerLifecycle, setControlledByUser } from '@/agent/runnerLifecycle';
-import { isCopilotAgentMode, isPermissionModeAllowedForFlavor } from '@hapi/protocol';
-import { PermissionModeSchema } from '@hapi/protocol/schemas';
+import { isCopilotAgentMode, isPermissionModeAllowedForFlavor } from '@berry/protocol';
+import { PermissionModeSchema } from '@berry/protocol/schemas';
 import { formatMessageWithAttachments } from '@/utils/attachmentFormatter';
 import { getInvokedCwd } from '@/utils/invokedCwd';
 import { resolveCopilotRuntimeConfig } from './utils/config';
@@ -19,10 +19,10 @@ import { listSlashCommands } from '@/modules/common/slashCommands';
 import { resolveCopilotSlashCommand } from './utils/slashCommands';
 
 export async function applyCopilotSlashAgentMode(
-    currentAgentMode: import('@hapi/protocol').CopilotAgentMode,
-    nextAgentMode: import('@hapi/protocol').CopilotAgentMode | undefined,
+    currentAgentMode: import('@berry/protocol').CopilotAgentMode,
+    nextAgentMode: import('@berry/protocol').CopilotAgentMode | undefined,
     activeSession: CopilotSession | null
-): Promise<import('@hapi/protocol').CopilotAgentMode> {
+): Promise<import('@berry/protocol').CopilotAgentMode> {
     if (nextAgentMode === undefined || nextAgentMode === currentAgentMode) {
         return currentAgentMode;
     }
@@ -43,10 +43,10 @@ export async function runCopilot(opts: {
     permissionMode?: PermissionMode;
     model?: string;
     effort?: string;
-    copilotAgentMode?: import('@hapi/protocol').CopilotAgentMode;
+    copilotAgentMode?: import('@berry/protocol').CopilotAgentMode;
     resumeSessionId?: string;
     existingSessionId?: string;
-    /** Fresh-spawn reserved hub id from `--hapi-session-id` (create/getOrCreate). */
+    /** Fresh-spawn reserved hub id from `--berry-session-id` (create/getOrCreate). */
     reservedSessionId?: string;
     workingDirectory?: string;
 } = {}): Promise<void> {

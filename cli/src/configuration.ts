@@ -1,12 +1,12 @@
 /**
- * Global configuration for HAPI CLI
+ * Global configuration for Berry Bot CLI
  *
  * Centralizes all configuration including environment variables and paths
  * Environment files should be loaded using Node's --env-file flag
  */
 
 import { existsSync, mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { resolveBerryHomeDir } from './runtime/compatibility'
 import { join } from 'node:path'
 import packageJson from '../package.json'
 import { getCliArgs } from '@/utils/cliArgs'
@@ -40,27 +40,14 @@ export function parseExtraHeaders(raw: string | undefined, warn: (message: strin
 
     try {
         const parsed = JSON.parse(raw) as unknown
-        return normalizeExtraHeaders(parsed, 'HAPI_EXTRA_HEADERS_JSON', warn)
+        return normalizeExtraHeaders(parsed, 'BERRY_EXTRA_HEADERS_JSON', warn)
     } catch {
-        warn('[WARN] Failed to parse HAPI_EXTRA_HEADERS_JSON. Ignoring value.')
+        warn('[WARN] Failed to parse BERRY_EXTRA_HEADERS_JSON. Ignoring value.')
         return {}
     }
 }
 
-/**
- * Resolves HAPI's home directory: the `HAPI_HOME` env override (with a
- * leading `~` expanded to the current user's home) takes priority, else
- * `~/.hapi`. Takes an explicit env object (defaulting to `process.env`) so
- * callers that need a fresh read on every call — rather than the cached
- * `Configuration.happyHomeDir` singleton value, which is fixed at process
- * startup — can reuse this instead of re-deriving the same priority logic.
- */
-export function resolveHapiHomeDir(env: NodeJS.ProcessEnv = process.env): string {
-    if (env.HAPI_HOME) {
-        return env.HAPI_HOME.replace(/^~/, homedir())
-    }
-    return join(homedir(), '.hapi')
-}
+export { resolveBerryHomeDir }
 
 class Configuration {
     private _apiUrl: string
@@ -81,16 +68,16 @@ class Configuration {
 
     constructor() {
         // Server configuration
-        this._apiUrl = process.env.HAPI_API_URL || 'http://localhost:3006'
+        this._apiUrl = process.env.BERRY_API_URL || 'http://localhost:3006'
         this._cliApiToken = process.env.CLI_API_TOKEN || ''
-        this._extraHeaders = parseExtraHeaders(process.env.HAPI_EXTRA_HEADERS_JSON)
+        this._extraHeaders = parseExtraHeaders(process.env.BERRY_EXTRA_HEADERS_JSON)
 
         // Check if we're running as runner based on process args
         const args = getCliArgs()
         this.isRunnerProcess = args.length >= 2 && args[0] === 'runner' && (args[1] === 'start-sync')
 
-        // Directory configuration - Priority: HAPI_HOME env > default home dir
-        this.happyHomeDir = resolveHapiHomeDir()
+        // Directory configuration - Priority: BERRY_HOME env > default home dir
+        this.happyHomeDir = resolveBerryHomeDir()
 
         this.logsDir = join(this.happyHomeDir, 'logs')
         this.settingsFile = join(this.happyHomeDir, 'settings.json')
@@ -98,7 +85,7 @@ class Configuration {
         this.runnerStateFile = join(this.happyHomeDir, 'runner.state.json')
         this.runnerLockFile = join(this.happyHomeDir, 'runner.state.json.lock')
 
-        this.isExperimentalEnabled = ['true', '1', 'yes'].includes(process.env.HAPI_EXPERIMENTAL?.toLowerCase() || '')
+        this.isExperimentalEnabled = ['true', '1', 'yes'].includes(process.env.BERRY_EXPERIMENTAL?.toLowerCase() || '')
 
         this.currentCliVersion = packageJson.version
 

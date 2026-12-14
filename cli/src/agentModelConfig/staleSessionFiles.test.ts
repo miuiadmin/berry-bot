@@ -19,7 +19,7 @@ describe('the files a killed wrapper leaves behind', () => {
     const homes: string[] = []
 
     function home(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-stale-session-files-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-stale-session-files-'))
         homes.push(dir)
         return dir
     }

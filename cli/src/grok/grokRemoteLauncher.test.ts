@@ -1,11 +1,11 @@
 import * as shutdown from '@/modules/common/remote/settleAcpLauncherShutdown'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGrokBackend } from './utils/grokBackend'
 import { expectAcpKill } from '@/test/expectAcpKill'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import type { GrokMode } from './types'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 
 const harness = vi.hoisted(() => ({
     setModels: [] as Array<{ sessionId: string; modelId: string; flavor?: string }>,
@@ -88,8 +88,8 @@ vi.mock('./utils/grokBackend', () => ({
     )
 }))
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({ server: { stop: () => {} }, mcpServers: {} }))
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({ server: { stop: () => {} }, mcpServers: {} }))
 }))
 vi.mock('./utils/permissionHandler', () => ({
     GrokPermissionHandler: class { async cancelAll(): Promise<void> {} }
@@ -192,8 +192,8 @@ describe('grokRemoteLauncher runtime config', () => {
 
     it('does not start the backend after a kill during bridge setup', async () => {
         const { session } = createSession(true)
-        const bridge = Promise.withResolvers<Awaited<ReturnType<typeof buildHapiMcpBridge>>>()
-        vi.mocked(buildHapiMcpBridge).mockReturnValueOnce(bridge.promise)
+        const bridge = Promise.withResolvers<Awaited<ReturnType<typeof buildBerryMcpBridge>>>()
+        vi.mocked(buildBerryMcpBridge).mockReturnValueOnce(bridge.promise)
         const before = vi.mocked(createGrokBackend).mock.calls.length
         const running = grokRemoteLauncher(session as never, {})
         const stop = vi.fn()

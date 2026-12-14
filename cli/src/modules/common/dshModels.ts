@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { DshModelsResponse, DshReasoningEffortOption } from '@hapi/protocol/apiTypes'
+import type { DshModelsResponse, DshReasoningEffortOption } from '@berry/protocol/apiTypes'
 import { createDshBackend } from '@/dsh/utils/dshBackend'
 import { managedDshOverlayPath, withDshManagedModelConfigEnv } from '@/agentModelConfig/dshEnv'
 import { configuration } from '@/configuration'

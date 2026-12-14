@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { CursorModelsResponse } from '@hapi/protocol/apiTypes';
-import { resolveHapiHomeDir } from '@/configuration';
+import type { CursorModelsResponse } from '@berry/protocol/apiTypes';
+import { resolveBerryHomeDir } from '@/configuration';
 
-function getHapiHomeDir(): string {
-    return resolveHapiHomeDir();
+function getBerryHomeDir(): string {
+    return resolveBerryHomeDir();
 }
 
 function getSharedCachePath(): string {
-    return join(getHapiHomeDir(), 'cache', 'cursor-models.json');
+    return join(getBerryHomeDir(), 'cache', 'cursor-models.json');
 }
 
 function isUsableModelsResponse(response: CursorModelsResponse | null): response is CursorModelsResponse {

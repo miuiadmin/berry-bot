@@ -48,17 +48,17 @@ describe('protectSpans / restoreSpans', () => {
 describe('readTranslationProviderConfig', () => {
     it('prefers dedicated settings and falls back to the title provider', () => {
         expect(readTranslationProviderConfig({
-            HAPI_TRANSLATION_PROVIDER_BASE_URL: 'https://t.example/v1',
-            HAPI_TRANSLATION_PROVIDER_API_KEY: 'tk',
-            HAPI_TRANSLATION_PROVIDER_MODEL: 'tm',
-            HAPI_TITLE_PROVIDER_BASE_URL: 'https://title.example/v1',
-            HAPI_TITLE_PROVIDER_API_KEY: 'k',
-            HAPI_TITLE_PROVIDER_MODEL: 'm'
+            BERRY_TRANSLATION_PROVIDER_BASE_URL: 'https://t.example/v1',
+            BERRY_TRANSLATION_PROVIDER_API_KEY: 'tk',
+            BERRY_TRANSLATION_PROVIDER_MODEL: 'tm',
+            BERRY_TITLE_PROVIDER_BASE_URL: 'https://title.example/v1',
+            BERRY_TITLE_PROVIDER_API_KEY: 'k',
+            BERRY_TITLE_PROVIDER_MODEL: 'm'
         })).toMatchObject({ baseUrl: 'https://t.example/v1', model: 'tm' })
         expect(readTranslationProviderConfig({
-            HAPI_TITLE_PROVIDER_BASE_URL: 'https://title.example/v1',
-            HAPI_TITLE_PROVIDER_API_KEY: 'k',
-            HAPI_TITLE_PROVIDER_MODEL: 'm'
+            BERRY_TITLE_PROVIDER_BASE_URL: 'https://title.example/v1',
+            BERRY_TITLE_PROVIDER_API_KEY: 'k',
+            BERRY_TITLE_PROVIDER_MODEL: 'm'
         })).toMatchObject({ baseUrl: 'https://title.example/v1', model: 'm' })
         expect(readTranslationProviderConfig({})).toBeNull()
     })

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import type { ApiSessionClient } from '@/api/apiSession';
@@ -12,10 +12,10 @@ import { createAgyAcpBackend } from './utils/agyAcpBackend';
 
 vi.mock('@/ui/ink/RemoteModeDisplay', () => ({ RemoteModeDisplay: () => null }));
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
-        mcpServers: { hapi: { command: 'hapi', args: ['mcp', '--url', 'http://127.0.0.1:0/mcp'] } }
+        mcpServers: { hapi: { command: 'berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:0/mcp'] } }
     }))
 }));
 
@@ -75,7 +75,7 @@ class ReplayTransport {
 function makeClient() {
     const handlers = new Map<string, (payload?: unknown) => Promise<unknown>>();
     return {
-        sessionId: 'hapi-session',
+        sessionId: 'berry-bot-session',
         rpcHandlerManager: {
             handlers,
             registerHandler: vi.fn((method: string, handler: (payload?: unknown) => Promise<unknown>) => {
@@ -130,7 +130,7 @@ describe('AgyAcpRemoteLauncher replaying a recorded agy 1.5.3 question', () => {
         const launcher = new AgyAcpRemoteLauncher(session, { createBackend: createAgyAcpBackend });
         const run = launcher.launch();
 
-        // HAPI shows agy's call_q under that call's lifetime id.
+        // Berry Bot shows agy's call_q under that call's lifetime id.
         const questionId = (): string => Object.keys(agentRequests(client)).find((id) => id.startsWith('call_q#')) ?? 'missing';
         await vi.waitFor(() => expect(agentRequests(client)[questionId()]).toMatchObject({
             tool: 'AskUserQuestion',

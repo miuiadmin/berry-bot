@@ -3,7 +3,7 @@ import type {
     ModelCatalogStatusResponse,
     UpdateModelCatalogModelRequest,
     UpdateModelCatalogSourceRequest,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import type { ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 

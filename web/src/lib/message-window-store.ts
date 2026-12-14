@@ -1,9 +1,9 @@
 import { fitsTimelineBudget, readingSlice } from './timelineReading'
 import { readWarmSessionPage } from './warmSessionCache'
 import { holdSessionWarmup } from '@/lib/sessionPageWarmup'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import { sanitizeTelemetryText } from '@hapi/protocol/telemetry'
-import { getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId, unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import { sanitizeTelemetryText } from '@berry/protocol/telemetry'
+import { getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId, unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
 import { SupersededRequestError, type ApiClient } from '@/api/client'
 import { normalizeDecryptedMessage } from '@/chat/normalize'
 import { reduceChatBlocks } from '@/chat/reducer'
@@ -3061,6 +3061,62 @@ export function syncTailMessages(
     return waitForTailSyncDrain(sessionId, controller, observed)
 }
 
+// A connection's hint is not proof that the window has applied it. Keep the
+// acknowledgement local to this subscription and this mounted window only.
+const timelineRecoveries = new WeakMap<() => boolean, {
+    subscribers: Set<() => void>
+    scope: number
+    confirmed?: string
+    controller?: TailSyncController
+    latest: string
+    running: boolean
+}>()
+
+export async function observeTimelineStamp(api: ApiClient, sessionId: string, stamp: unknown, current: () => boolean): Promise<void> {
+    const subscribers = listeners.get(sessionId)
+    if (!subscribers || !states.has(sessionId) || typeof stamp !== 'string') return
+    const scope = scopeGeneration
+    const active = () => current() && scope === scopeGeneration && listeners.get(sessionId) === subscribers
+        && !messageWindowTargetLocks.has(sessionId) && states.has(sessionId)
+    const { TimelineStampSchema } = await import('@berry/protocol/timeline')
+    if (!active() || !TimelineStampSchema.safeParse(stamp).success) return
+    let recovery = timelineRecoveries.get(current)
+    if (!recovery || recovery.subscribers !== subscribers || recovery.scope !== scope) {
+        recovery = { subscribers, scope, latest: stamp, running: false }
+        timelineRecoveries.set(current, recovery)
+    }
+    recovery.latest = stamp
+    if (recovery.running) return
+    // Clearing or rewinding a mounted window retires its controller.
+    if (recovery.controller !== tailSyncControllers.get(sessionId)) recovery.confirmed = undefined
+    if (recovery.confirmed === stamp) return
+    recovery.running = true
+    try {
+        while (active() && recovery.latest !== recovery.confirmed) {
+            // An older read may predate the hint. Drain it rather than accepting
+            // its result for this stamp or cutting a slow open short.
+            const running = tailSyncControllers.get(sessionId)?.running
+            if (running) {
+                await running
+                continue
+            }
+            const requested = recovery.latest
+            const sync = recoverWindowAfterGapResume(api, sessionId)
+            const generation = states.get(sessionId)?.syncGeneration
+            await sync
+            // The store resolves even on failure, cancellation or a target lock.
+            const state = states.get(sessionId)
+            if (!active() || !state || state.syncGeneration !== generation || state.isSyncingTail
+                || state.warning !== null || state.pendingGapRecovery || state.requiresLatestReset
+                || state.preferLatestOnActivation || state.epoch === null) return
+            recovery.controller = tailSyncControllers.get(sessionId)
+            recovery.confirmed = requested
+        }
+    } finally {
+        recovery.running = false
+    }
+}
+
 /**
  * One gap-recovery step for a session message window.
  *
@@ -4389,6 +4445,7 @@ registerMessageWindowBridge({
     markMessagesIndeterminate,
     markMessagesRequeued,
     noteSessionTap,
+    observeTimelineStamp,
     recoverWindowAfterGapResume,
     removeOptimisticMessage,
     rewindMessageWindow,

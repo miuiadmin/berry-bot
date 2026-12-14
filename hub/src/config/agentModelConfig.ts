@@ -6,7 +6,7 @@ import {
     type AgentModelProfile,
     type HubAgentModelConfig,
     type UpdateAgentModelConfigRequest,
-} from '@hapi/protocol/agentModelConfig'
+} from '@berry/protocol/agentModelConfig'
 import { catalogWasUsed } from './modelCatalog'
 import {
     getSettingsFile,

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
-import type { CodexCollaborationMode, Metadata, PermissionMode } from '@hapi/protocol/types'
-import { isPermissionModeAllowedForFlavor } from '@hapi/protocol/modes'
-import type { LocalTranscript } from '@hapi/protocol/localTranscript'
+import type { CodexCollaborationMode, Metadata, PermissionMode } from '@berry/protocol/types'
+import { isPermissionModeAllowedForFlavor } from '@berry/protocol/modes'
+import type { LocalTranscript } from '@berry/protocol/localTranscript'
 import type { Machine, SyncEngine } from '../../../sync/syncEngine'
 import type { Store, StoredMessage, StoredSession } from '../../../store'
 import { ImportedMessageConflictError } from '../../../store/messages'
@@ -92,7 +92,7 @@ function buildImportMetadata(options: {
         path: transcript.cwd ?? (typeof existing.path === 'string' ? existing.path : dirname(transcript.file)),
         host: typeof existing.host === 'string' ? existing.host : (machine.metadata?.host ?? machine.id),
         os: typeof existing.os === 'string' ? existing.os : (machine.metadata?.platform ?? process.platform),
-        // Preserve a HAPI-side rename; only a fresh import names the session.
+        // Preserve a Berry Bot-side rename; only a fresh import names the session.
         name: typeof existing.name === 'string' ? existing.name : transcript.title,
         summary: summaryText
             ? { text: summaryText, updatedAt: Date.now() }
@@ -140,7 +140,7 @@ function updateMetadataWithRetry(
 ): Metadata {
     for (let attempt = 0; attempt < 5; attempt += 1) {
         const current = store.sessions.getSessionByNamespace(sessionId, namespace)
-        if (!current) throw new Error('Imported HAPI session disappeared')
+        if (!current) throw new Error('Imported Berry Bot session disappeared')
         const next = transform(storedMetadata(current))
         const result = store.sessions.updateSessionMetadata(
             sessionId,
@@ -297,7 +297,7 @@ export function runLocalImportSync(options: {
             // and a vanished session fails closed with import_failed.
             if (target) {
                 const current = store.sessions.getSessionByNamespace(target.id, namespace)
-                if (!current) throw new Error('Imported HAPI session disappeared')
+                if (!current) throw new Error('Imported Berry Bot session disappeared')
                 target = current
             }
 
@@ -321,7 +321,7 @@ export function runLocalImportSync(options: {
                 }
                 if (result.targetSessionId) {
                     const resolved = store.sessions.getSessionByNamespace(result.targetSessionId, namespace)
-                    if (!resolved) throw new Error('Imported HAPI session disappeared')
+                    if (!resolved) throw new Error('Imported Berry Bot session disappeared')
                     target = resolved
                     touchedSessionId = resolved.id
                 } else {
@@ -359,7 +359,7 @@ export function runLocalImportSync(options: {
                     appended: 0,
                     error: {
                         code: 'session_active',
-                        message: `The HAPI ${source.displayName} session is active; stop it before importing native history changes`
+                        message: `The Berry Bot ${source.displayName} session is active; stop it before importing native history changes`
                     }
                 }, 'failed')
             }
@@ -369,7 +369,7 @@ export function runLocalImportSync(options: {
                 let stored: StoredSession
                 if (target) {
                     const current = store.sessions.getSessionByNamespace(target.id, namespace)
-                    if (!current) throw new Error('Imported HAPI session disappeared')
+                    if (!current) throw new Error('Imported Berry Bot session disappeared')
                     stored = current
                 } else {
                     const requestModel = request.launch?.model
@@ -427,7 +427,7 @@ export function runLocalImportSync(options: {
                             ? { importState: buildImportState(source, transcript, machine.id, 'complete', startedAt) }
                             : {})
                     })
-                    // Merge, never replace: live HAPI turns keep their own
+                    // Merge, never replace: live Berry Bot turns keep their own
                     // local-id locators (fork/rewind controls) next to the
                     // imported native ones.
                     const locators = buildHistoryLocators(transcript, persistedLocalIds)
@@ -448,38 +448,38 @@ export function runLocalImportSync(options: {
                 })
 
                 return {
-                    hapiSessionId: stored.id,
+                    berrySessionId: stored.id,
                     appended,
                     action: created ? 'created' as const : appended.length > 0 ? 'updated' as const : 'unchanged' as const
                 }
             })
 
             // --- post-commit ----------------------------------------------
-            const hapiSessionId = committed.hapiSessionId
+            const berrySessionId = committed.berrySessionId
             // Transcript launch hints land on the session only when the import
             // created it: getOrCreateSession already applied them at creation,
-            // and reapplying them on a re-import would clobber a HAPI-side
+            // and reapplying them on a re-import would clobber a Berry Bot-side
             // model/effort change. Request keys win afterwards through
             // applySessionConfig in the async envelope.
             if (committed.action === 'created') {
                 if (transcript.launch?.model !== undefined) {
-                    store.sessions.setSessionModel(hapiSessionId, transcript.launch.model, namespace, { touchUpdatedAt: false })
+                    store.sessions.setSessionModel(berrySessionId, transcript.launch.model, namespace, { touchUpdatedAt: false })
                 }
                 if (transcript.launch?.effort !== undefined) {
-                    store.sessions.setSessionEffort(hapiSessionId, transcript.launch.effort, namespace, { touchUpdatedAt: false })
+                    store.sessions.setSessionEffort(berrySessionId, transcript.launch.effort, namespace, { touchUpdatedAt: false })
                 }
             }
             const outcome: LocalImportOutcome = {
                 sessionId: transcript.id,
-                hapiSessionId,
+                hapiSessionId: berrySessionId,
                 action: committed.action,
                 appended: committed.appended.length
             }
 
             const activityAt = committed.appended.at(-1)?.createdAt ?? transcript.modifiedAt
-            engine.recordSessionActivity(hapiSessionId, activityAt)
-            emitImportedMessages(engine, hapiSessionId, committed.appended)
-            engine.handleRealtimeEvent({ type: 'session-updated', sessionId: hapiSessionId })
+            engine.recordSessionActivity(berrySessionId, activityAt)
+            emitImportedMessages(engine, berrySessionId, committed.appended)
+            engine.handleRealtimeEvent({ type: 'session-updated', sessionId: berrySessionId })
             return outcome
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to persist imported local history'

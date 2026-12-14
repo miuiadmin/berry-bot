@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import type { LocalTranscript, LocalTranscriptSummary } from '@hapi/protocol/localTranscript'
+import type { LocalTranscript, LocalTranscriptSummary } from '@berry/protocol/localTranscript'
 import type { CliLocalSessionSource, LocalSessionSourceListItem } from '../types'
 import type { CursorImportableSessionSummary } from '../../cursorImportSessions'
 

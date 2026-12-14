@@ -145,9 +145,9 @@ describe('cursorLegacyRemoteLauncher', () => {
     });
 
     it('pins the session peer-tools preference into the legacy agent env (#2056)', async () => {
-        const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+        const original = process.env.BERRY_DISABLE_PEER_TOOLS;
         try {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS;
+            delete process.env.BERRY_DISABLE_PEER_TOOLS;
             const child = makeChild();
             spawnMock.mockReturnValue(child);
 
@@ -162,20 +162,20 @@ describe('cursorLegacyRemoteLauncher', () => {
             await cursorLegacyRemoteLauncher(session);
 
             expect(spawnMock).toHaveBeenCalledTimes(1);
-            expect((spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+            expect((spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
         } finally {
             if (original === undefined) {
-                delete process.env.HAPI_DISABLE_PEER_TOOLS;
+                delete process.env.BERRY_DISABLE_PEER_TOOLS;
             } else {
-                process.env.HAPI_DISABLE_PEER_TOOLS = original;
+                process.env.BERRY_DISABLE_PEER_TOOLS = original;
             }
         }
     });
 
     it('keeps a machine-level deploy override authoritative over the snapshot (#2056)', async () => {
-        const original = process.env.HAPI_DISABLE_PEER_TOOLS;
+        const original = process.env.BERRY_DISABLE_PEER_TOOLS;
         try {
-            process.env.HAPI_DISABLE_PEER_TOOLS = '1';
+            process.env.BERRY_DISABLE_PEER_TOOLS = '1';
             const child = makeChild();
             spawnMock.mockReturnValue(child);
 
@@ -189,12 +189,12 @@ describe('cursorLegacyRemoteLauncher', () => {
             const { cursorLegacyRemoteLauncher } = await import('./cursorLegacyRemoteLauncher');
             await cursorLegacyRemoteLauncher(session);
 
-            expect((spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env.HAPI_DISABLE_PEER_TOOLS).toBe('1');
+            expect((spawnMock.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
         } finally {
             if (original === undefined) {
-                delete process.env.HAPI_DISABLE_PEER_TOOLS;
+                delete process.env.BERRY_DISABLE_PEER_TOOLS;
             } else {
-                process.env.HAPI_DISABLE_PEER_TOOLS = original;
+                process.env.BERRY_DISABLE_PEER_TOOLS = original;
             }
         }
     });

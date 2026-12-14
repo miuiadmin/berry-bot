@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as tokenInit from '@/ui/tokenInit'
 import * as itemsModule from '@/modules/bot/items'
 import { BotClientError } from '@/modules/bot/botClient'
-import { HAPI_BOT_ID_ENV, HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_BOT_ID_ENV, BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 import { handleItemCommand, handleItemHelpOrUsage, parseItemArgs } from './item'
 
 describe('parseItemArgs', () => {
@@ -41,21 +41,21 @@ describe('parseItemArgs', () => {
     })
 
     it.each([
-        [['set'], /hapi item set <n>/],
+        [['set'], /berry-bot item set <n>/],
         [['ask', '3'], /--question/],
         [['comment', '3'], /comment <n> <text>/],
         [['set', '3'], /at least one/],
         [['set', '3', '--status', 'needs_you'], /needs_you is set by/],
         [['set', '3', '--status', 'bogus'], /--status must be/],
-        [['add'], /hapi item add <title>/],
+        [['add'], /berry-bot item add <title>/],
         [['add', 'x', '--status', 'done'], /planned or working/],
         [['show', '3', 'extra'], /unexpected arg/],
         [['list', '3'], /takes no item/],
         [['bogus'], /unknown action/],
-        [['done', '3', '--question', 'q'], /only valid with hapi item ask/],
+        [['done', '3', '--question', 'q'], /only valid with berry-bot item ask/],
         [['show', '3', '--worker', ''], /takes a session id, or none/],
         [['show', '3', '--snooze-until', ''], /takes a time/],
-        [['show', '3', '--snooze-until', 'none'], /only valid with hapi item set/],
+        [['show', '3', '--snooze-until', 'none'], /only valid with berry-bot item set/],
         [['ask', '3', '--question', 'q', '--recommended='], /zero-based option index/],
         [['ask', '3', '--question', 'q', '--option='], /requires an option text/],
         [['add', 'x', '--worker', 'none'], /--worker none detaches a worker; a new item has none/],
@@ -70,8 +70,8 @@ describe('parseItemArgs', () => {
 describe('handleItemCommand', () => {
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env.HAPI_BOT_ID
-        delete process.env.HAPI_SESSION_ID
+        delete process.env.BERRY_BOT_ID
+        delete process.env.BERRY_SESSION_ID
     })
 
     it('refuses without a bot identity', async () => {
@@ -79,9 +79,9 @@ describe('handleItemCommand', () => {
         await expect(handleItemCommand(['list'])).rejects.toMatchObject({ code: 'bad_args', message: expect.stringMatching(/--bot/) })
     })
 
-    it('takes the bot from HAPI_BOT_ID and the caller from HAPI_SESSION_ID', async () => {
-        process.env.HAPI_BOT_ID = 'bot-env'
-        process.env.HAPI_SESSION_ID = 'home-1'
+    it('takes the bot from BERRY_BOT_ID and the caller from BERRY_SESSION_ID', async () => {
+        process.env.BERRY_BOT_ID = 'bot-env'
+        process.env.BERRY_SESSION_ID = 'home-1'
         const list = vi.spyOn(itemsModule, 'listItems').mockResolvedValue([])
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
         await handleItemCommand(['list'])
@@ -154,7 +154,7 @@ describe('handleItemCommand', () => {
     })
 })
 
-describe('hapi item help', () => {
+describe('berry-bot item help', () => {
     afterEach(() => { vi.restoreAllMocks() })
 
     it('--help prints the help and needs no hub credential', () => {
@@ -163,13 +163,13 @@ describe('hapi item help', () => {
         expect(handleItemHelpOrUsage(['--help'])).toBe('handled')
         expect(log).toHaveBeenCalledTimes(1)
         expect(log).toHaveBeenCalledWith(expect.stringContaining('Usage:'))
-        expect(log).toHaveBeenCalledWith(expect.stringContaining('hapi item list [--all]'))
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('berry-bot item list [--all]'))
         expect(token).not.toHaveBeenCalled()
     })
 
-    it('a bare `hapi item` prints the help and fails with the usage line', () => {
+    it('a bare `berry-bot item` prints the help and fails with the usage line', () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-        expect(() => handleItemHelpOrUsage([])).toThrow(/missing action; usage: hapi item add\|set/)
+        expect(() => handleItemHelpOrUsage([])).toThrow(/missing action; usage: berry-bot item add\|set/)
         expect(log).toHaveBeenCalledTimes(1)
         expect(() => handleItemHelpOrUsage([])).toThrow(BotClientError)
     })
@@ -179,16 +179,16 @@ describe('hapi item help', () => {
     })
 })
 
-describe('hapi item inside a bot session', () => {
+describe('berry-bot item inside a bot session', () => {
     afterEach(() => {
         vi.restoreAllMocks()
-        delete process.env[HAPI_SESSION_ID_ENV]
-        delete process.env[HAPI_BOT_ID_ENV]
+        delete process.env[BERRY_SESSION_ID_ENV]
+        delete process.env[BERRY_BOT_ID_ENV]
     })
 
     it('every write names this session as the actor, so --bot <other> is refused by the hub, not taken as the owner', async () => {
-        process.env[HAPI_SESSION_ID_ENV] = 'home-1'
-        delete process.env[HAPI_BOT_ID_ENV]
+        process.env[BERRY_SESSION_ID_ENV] = 'home-1'
+        delete process.env[BERRY_BOT_ID_ENV]
         const create = vi.spyOn(itemsModule, 'createItem').mockResolvedValue({ number: 1, status: 'planned', title: 't', workerSessionId: null, snoozedUntil: null } as never)
         const comment = vi.spyOn(itemsModule, 'commentItem').mockResolvedValue({ item: null, event: null })
         vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -198,9 +198,9 @@ describe('hapi item inside a bot session', () => {
         expect(comment).toHaveBeenCalledWith(expect.objectContaining({ botId: 'other-bot', fromSessionId: 'home-1', body: { text: 'note' } }))
     })
 
-    it('a bot session without HAPI_SESSION_ID refuses to write rather than being taken as the owner', async () => {
-        delete process.env[HAPI_SESSION_ID_ENV]
-        process.env[HAPI_BOT_ID_ENV] = 'bot-1'
+    it('a bot session without BERRY_SESSION_ID refuses to write rather than being taken as the owner', async () => {
+        delete process.env[BERRY_SESSION_ID_ENV]
+        process.env[BERRY_BOT_ID_ENV] = 'bot-1'
         const create = vi.spyOn(itemsModule, 'createItem')
         const update = vi.spyOn(itemsModule, 'updateItem')
         vi.spyOn(console, 'log').mockImplementation(() => {})

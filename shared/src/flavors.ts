@@ -173,7 +173,7 @@ const dsh = defineFlavor({
     // arrive with the model catalog; until they do, the fixed presets stand in.
     effort: { wireField: 'modelReasoningEffort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'modelReasoningEffort', defaultWhenUnset: false, withModelChange: false },
     permissionReplyStyle: 'generic',
-    // DSH permission requests surface through the one-shot ACP permission bridge (same as Kimi); HAPI-side modes
+    // DSH permission requests surface through the one-shot ACP permission bridge (same as Kimi); Berry Bot-side modes
     // map onto auto-approval there.
     permissionModes: ['default', 'read-only', 'safe-yolo', 'yolo'],
     decisionToolNamePrefix: null,
@@ -298,7 +298,7 @@ const hermes = defineFlavor({
     effort: { wireField: 'modelReasoningEffort', valueSource: 'runtime-first', field: null, displayWireField: 'modelReasoningEffort', defaultWhenUnset: false, withModelChange: false },
     permissionReplyStyle: 'generic',
     // Hermes's ACP mode axis only covers edit approval; dangerous-command approvals always surface as
-    // session/request_permission, which HAPI's permission bridge auto-approves per the selected mode. There is
+    // session/request_permission, which Berry Bot's permission bridge auto-approves per the selected mode. There is
     // no read-only equivalent (the axis is default / accept_edits / dont_ask), so it is not offered.
     permissionModes: ['default', 'safe-yolo', 'yolo'],
     decisionToolNamePrefix: null,
@@ -314,7 +314,7 @@ const berryWithModelChange = defineFlavor({
     settingsFields: [],
     effort: null,
     permissionReplyStyle: 'generic',
-    // Berry has no agent-side mode RPC (no session/set_mode): nothing is pushed to the agent. The HAPI
+    // Berry has no agent-side mode RPC (no session/set_mode): nothing is pushed to the agent. The Berry Bot
     // permission bridge is the only enforcement — read-only turns are still sent and writes are denied by the
     // classifier, yolo auto-approves. That is why all four modes are offered: the bridge, not the agent,
     // realizes read-only.
@@ -340,7 +340,7 @@ const zcode = defineFlavor({
     // Models are per-variant, so there is no thought/effort axis to pick.
     effort: null,
     permissionReplyStyle: 'generic',
-    // HAPI modes map onto the bridge's ZCODE_ACP_MODE axis (set at spawn, re-asserted through backend.setMode
+    // Berry Bot modes map onto the bridge's ZCODE_ACP_MODE axis (set at spawn, re-asserted through backend.setMode
     // at runtime / respawn / foreign change): default→build, read-only→plan, safe-yolo→guarded, yolo→yolo.
     permissionModes: ['default', 'read-only', 'safe-yolo', 'yolo'],
     decisionToolNamePrefix: null,
@@ -480,7 +480,7 @@ export function getYoloToggleMigrationMode(flavor: string | null | undefined): P
     return traitsOf(flavor).yoloToggleMigrationMode
 }
 
-export function resolveHapiYoloPermissionMode(flavor: string | null | undefined): PermissionMode | null {
+export function resolveBerryYoloPermissionMode(flavor: string | null | undefined): PermissionMode | null {
     return traitsOf(flavor).yoloPermissionMode
 }
 

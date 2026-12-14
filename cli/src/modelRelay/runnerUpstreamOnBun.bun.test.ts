@@ -22,7 +22,7 @@ interface Report {
 
 /** The relay on Bun, with the runtime's idle timer made two seconds; what it reported. */
 async function runOnBun(): Promise<Report> {
-    const home = mkdtempSync(join(tmpdir(), 'hapi-runner-upstream-on-bun-'))
+    const home = mkdtempSync(join(tmpdir(), 'berry-bot-runner-upstream-on-bun-'))
     try {
         const child = spawn(process.env.BUN ?? 'bun', ['run', join(here, 'runnerUpstreamOnBun.fixture.ts')], {
             cwd: cliRoot,
@@ -49,7 +49,7 @@ async function runOnBun(): Promise<Report> {
 }
 
 /**
- * The runner relay as it runs for real: on Bun, where hapi's runners run (its
+ * The runner relay as it runs for real: on Bun, where berry-bot's runners run (its
  * other tests run on Node with a stand-in `fetch`). Bun keeps an idle timer on
  * the socket of a request, and a gateway that has begun to answer and then
  * says nothing trips it — as "could not reach it: timed out" — before the

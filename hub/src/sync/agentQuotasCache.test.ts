@@ -4,7 +4,7 @@ import { Store } from '../store'
 import { SyncEngine } from './syncEngine'
 import { SessionEnumerationCache } from './sessionEnumerationCache'
 import type { RpcGateway } from './rpcGateway'
-import type { AgentQuotasResponse } from '@hapi/protocol/apiTypes'
+import type { AgentQuotasResponse } from '@berry/protocol/apiTypes'
 
 /**
  * Engine-level wiring tests for the agent-quota snapshot cache. The backing

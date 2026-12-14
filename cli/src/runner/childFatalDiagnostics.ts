@@ -42,7 +42,7 @@ export function describeChildFatalContext(context: ChildFatalContext): string | 
                 `compiled binaries and this runner runs in dev mode, so also consider other ` +
                 `pre-init causes such as other resource limits or a corrupted executable.`
             : `This matches Bun's pre-init fatal crash (the process died before any JS ran). ` +
-                `The runner's RLIMIT_NOFILE soft limit is ${softLimit}, which compiled HAPI ` +
+                `The runner's RLIMIT_NOFILE soft limit is ${softLimit}, which compiled Berry Bot ` +
                 `binaries do not survive; children inherit it from the runner's process ` +
                 `lineage (e.g. launchd or systemd). Raise the limit for the runner process ` +
                 `(wrap its launch in 'ulimit -n 1048576' or configure the service manager) ` +

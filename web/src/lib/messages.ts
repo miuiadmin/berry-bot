@@ -1,4 +1,4 @@
-import { getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId } from '@hapi/protocol/messages'
+import { getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId } from '@berry/protocol/messages'
 import type { DecryptedMessage } from '@/types/api'
 import { randomId } from '@/lib/randomId'
 

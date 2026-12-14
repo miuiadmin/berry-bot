@@ -5,13 +5,13 @@ import { join } from 'node:path'
 import { loadServerSettings } from './serverSettings'
 
 function makeTempDir(): string {
-    return mkdtempSync(join(tmpdir(), 'hapi-server-settings-test-'))
+    return mkdtempSync(join(tmpdir(), 'berry-server-settings-test-'))
 }
 
 const PUSH_ENV_KEYS = [
     'FCM_SERVICE_ACCOUNT_PATH',
-    'HAPI_IOS_PUSH',
-    'HAPI_PUSH_RELAY_URL',
+    'BERRY_IOS_PUSH',
+    'BERRY_PUSH_RELAY_URL',
     'APNS_KEY_P8_PATH',
     'APNS_KEY_ID',
     'APNS_TEAM_ID',
@@ -70,19 +70,19 @@ describe('loadServerSettings', () => {
         expect(result.sources.githubPrAwareness).toBe('default')
     })
 
-    it('honors HAPI_GITHUB_PR_AWARENESS env override', async () => {
+    it('honors BERRY_GITHUB_PR_AWARENESS env override', async () => {
         dir = makeTempDir()
-        const previous = process.env.HAPI_GITHUB_PR_AWARENESS
-        process.env.HAPI_GITHUB_PR_AWARENESS = '1'
+        const previous = process.env.BERRY_GITHUB_PR_AWARENESS
+        process.env.BERRY_GITHUB_PR_AWARENESS = '1'
         try {
             const result = await loadServerSettings(dir)
             expect(result.settings.githubPrAwareness).toBe(true)
             expect(result.sources.githubPrAwareness).toBe('env')
         } finally {
             if (previous === undefined) {
-                delete process.env.HAPI_GITHUB_PR_AWARENESS
+                delete process.env.BERRY_GITHUB_PR_AWARENESS
             } else {
-                process.env.HAPI_GITHUB_PR_AWARENESS = previous
+                process.env.BERRY_GITHUB_PR_AWARENESS = previous
             }
         }
     })
@@ -98,22 +98,22 @@ describe('loadServerSettings', () => {
 
     it('persists Android push mode and honors env over file without replacing the file value', async () => {
         dir = makeTempDir()
-        const original = process.env.HAPI_ANDROID_PUSH
+        const original = process.env.BERRY_ANDROID_PUSH
         try {
-            process.env.HAPI_ANDROID_PUSH = 'relay'
+            process.env.BERRY_ANDROID_PUSH = 'relay'
             expect((await loadServerSettings(dir)).settings.androidPushMode).toBe('relay')
             expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).androidPushMode).toBe('relay')
-            process.env.HAPI_ANDROID_PUSH = 'off'
+            process.env.BERRY_ANDROID_PUSH = 'off'
             const overridden = await loadServerSettings(dir)
             expect(overridden.settings.androidPushMode).toBe('off')
             expect(overridden.sources.androidPushMode).toBe('env')
-            delete process.env.HAPI_ANDROID_PUSH
+            delete process.env.BERRY_ANDROID_PUSH
             const restored = await loadServerSettings(dir)
             expect(restored.settings.androidPushMode).toBe('relay')
             expect(restored.sources.androidPushMode).toBe('file')
         } finally {
-            if (original === undefined) delete process.env.HAPI_ANDROID_PUSH
-            else process.env.HAPI_ANDROID_PUSH = original
+            if (original === undefined) delete process.env.BERRY_ANDROID_PUSH
+            else process.env.BERRY_ANDROID_PUSH = original
         }
     })
 
@@ -190,13 +190,13 @@ describe('loadServerSettings', () => {
     it('loads push settings from settings.json when the env is unset', async () => {
         dir = makeTempDir()
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({
-            fcmServiceAccountPath: '~/.hapi/sa.json',
+            fcmServiceAccountPath: '~/.berry-bot/sa.json',
             iosPushMode: 'off'
         }))
 
         const result = await loadServerSettings(dir)
 
-        expect(result.settings.fcmServiceAccountPath).toBe('~/.hapi/sa.json')
+        expect(result.settings.fcmServiceAccountPath).toBe('~/.berry-bot/sa.json')
         expect(result.sources.fcmServiceAccountPath).toBe('file')
         expect(result.settings.iosPushMode).toBe('off')
         expect(result.sources.iosPushMode).toBe('file')

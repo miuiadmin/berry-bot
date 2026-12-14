@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
 import type { WebAppEnv } from '../middleware/auth'
 import { createBootstrapRoutes } from './bootstrap'
+import { HUB_CLOCK_HEADER } from '../listJobState'
 import type { SyncEngine, Session } from '../../sync/syncEngine'
 
 function makeEngine(overrides: Partial<SyncEngine> = {}): SyncEngine {
@@ -169,6 +170,130 @@ describe('bootstrap routes', () => {
             expect(opted.serverTime).toBe(heartbeat + 120_000)
         } finally {
             Date.now = realNow
+        }
+    })
+})
+
+describe('timeline staged rollout on the bootstrap payload', () => {
+    const flags = ['TIMELINE_READ', 'TIMELINE_RANGE', 'CHANGE_CHECK', 'PREVIEW_BATCH', 'COMMAND_LEDGER', 'SESSION_COMMANDS', 'PREVIEW_PLANNER', 'AGENT_DIRECTORY', 'TOOL_SEMANTICS']
+        .flatMap(key => [`BERRY_${key}`, `HAPI_${key}`])
+    const saved: Record<string, string | undefined> = {}
+    beforeAll(() => {
+        for (const name of flags) {
+            saved[name] = process.env[name]
+            delete process.env[name]
+        }
+    })
+    afterAll(() => {
+        for (const name of flags) {
+            if (saved[name] === undefined) delete process.env[name]
+            else process.env[name] = saved[name]
+        }
+    })
+
+    it('omits clientCapabilities entirely while the rollout flag is off', async () => {
+        const app = createApp(makeEngine())
+        const text = await (await app.request('/api/bootstrap')).text()
+        expect(text).not.toContain('clientCapabilities')
+        expect('clientCapabilities' in JSON.parse(text)).toBe(false)
+    })
+
+    it('revalidates cached tool rules both when activated and when withdrawn', async () => {
+        const app = createApp(makeEngine())
+        const request = (etag: string) => app.request('/api/bootstrap', { headers: { 'If-None-Match': etag } })
+        const old = (await app.request('/api/bootstrap')).headers.get('ETag')!
+        try {
+            process.env.BERRY_TOOL_SEMANTICS = '1'
+            const enabled = await request(old)
+            expect(enabled.status).toBe(200)
+            expect(await enabled.json()).toMatchObject({ features: { toolSemantics: { version: 1 } } })
+            const tag = enabled.headers.get('ETag')!
+            expect((await request(tag)).status).toBe(304)
+            process.env.BERRY_TOOL_SEMANTICS = '0'
+            const disabled = await request(tag)
+            expect(disabled.status).toBe(200)
+            expect(await disabled.text()).not.toContain('toolSemantics')
+        } finally { delete process.env.BERRY_TOOL_SEMANTICS }
+    })
+
+    it('seeds clientCapabilities.timelineRead with the contract version when the flag is on', async () => {
+        process.env.BERRY_TIMELINE_READ = '1'
+        try {
+            const app = createApp(makeEngine())
+            const response = await app.request('/api/bootstrap')
+            expect(response.status).toBe(200)
+            const body = await response.json() as { clientCapabilities?: { timelineRead?: number } }
+            expect(body.clientCapabilities).toEqual({ timelineRead: 1 })
+        } finally {
+            delete process.env.BERRY_TIMELINE_READ
+        }
+    })
+
+    it('revalidates each newly advertised version, not a dormant changeCheck flag', async () => {
+        const app = createApp(makeEngine())
+        const request = (etag: string) => app.request('/api/bootstrap', { headers: { 'If-None-Match': etag } })
+        let etag = (await app.request('/api/bootstrap')).headers.get('ETag')!
+        expect(etag).toBeTruthy()
+        const expected: Record<string, number> = {}
+        try {
+            process.env.BERRY_CHANGE_CHECK = '1'
+            expect((await request(etag)).status).toBe(304)
+            delete process.env.BERRY_CHANGE_CHECK
+            for (const [flag, key] of [
+                ['BERRY_AGENT_DIRECTORY', 'agentDirectory'],
+                ['BERRY_SESSION_COMMANDS', 'sessionCommands'],
+                ['BERRY_TIMELINE_RANGE', 'timelineRange'],
+                ['BERRY_PREVIEW_BATCH', 'previewBatch'],
+                ['BERRY_TIMELINE_READ', 'timelineRead'],
+                ['BERRY_CHANGE_CHECK', 'changeCheck']
+            ] as const) {
+                process.env[flag] = '1'
+                expected[key] = 1
+                const response = await request(etag)
+                expect(response.status).toBe(200)
+                const body = await response.json() as { clientCapabilities: Record<string, number> }
+                expect(body.clientCapabilities).toEqual(expected)
+                expect(response.headers.get('ETag')).not.toBe(etag)
+                etag = response.headers.get('ETag')!
+                expect(etag).toBeTruthy()
+                expect((await request(etag)).status).toBe(304)
+            }
+        } finally {
+            for (const name of flags) delete process.env[name]
+        }
+    })
+
+    it('flips the ETag with the flag, so a cached 304 cannot hide the opened surface', async () => {
+        const app = createApp(makeEngine())
+
+        // Flag off: a 200 with a validator, and a clean conditional hit on it.
+        const off = await app.request('/api/bootstrap')
+        expect(off.status).toBe(200)
+        const etagOff = off.headers.get('ETag')
+        expect(etagOff).toBeTruthy()
+        // The existing headers stay: the hub clock rides the 200 and the 304.
+        expect(off.headers.get(HUB_CLOCK_HEADER)).toBeTruthy()
+        const revalidate = await app.request('/api/bootstrap', { headers: { 'If-None-Match': etagOff! } })
+        expect(revalidate.status).toBe(304)
+        expect(revalidate.headers.get(HUB_CLOCK_HEADER)).toBeTruthy()
+
+        process.env.BERRY_TIMELINE_READ = '1'
+        try {
+            // The same validator must not match anymore: the capability rides
+            // the ETag source, so the flip is a content change, not a silent one.
+            const opened = await app.request('/api/bootstrap', { headers: { 'If-None-Match': etagOff! } })
+            expect(opened.status).toBe(200)
+            const openedBody = await opened.json() as { clientCapabilities?: { timelineRead?: number } }
+            expect(openedBody.clientCapabilities).toEqual({ timelineRead: 1 })
+            const etagOn = opened.headers.get('ETag')
+            expect(etagOn).toBeTruthy()
+            expect(etagOn).not.toBe(etagOff)
+
+            // And the new validator still behaves like one while the flag holds.
+            const stillOpen = await app.request('/api/bootstrap', { headers: { 'If-None-Match': etagOn! } })
+            expect(stillOpen.status).toBe(304)
+        } finally {
+            delete process.env.BERRY_TIMELINE_READ
         }
     })
 })

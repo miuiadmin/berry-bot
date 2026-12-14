@@ -13,7 +13,7 @@ describe('titleInstruction', () => {
 
     it('is disabled by default (upstream sparing steer stays)', () => {
         expect(isAutoTitlePerTurnEnabled({})).toBe(false)
-        expect(isAutoTitlePerTurnEnabled({ HAPI_AUTO_TITLE_PER_TURN: '' })).toBe(false)
+        expect(isAutoTitlePerTurnEnabled({ BERRY_AUTO_TITLE_PER_TURN: '' })).toBe(false)
     })
 
     it('enables when hub preference is applied', () => {
@@ -26,15 +26,15 @@ describe('titleInstruction', () => {
 
     it('lets explicit env override hub preference', () => {
         applyHubAutoTitlePerTurn(true)
-        expect(isAutoTitlePerTurnEnabled({ HAPI_AUTO_TITLE_PER_TURN: '0' })).toBe(false)
+        expect(isAutoTitlePerTurnEnabled({ BERRY_AUTO_TITLE_PER_TURN: '0' })).toBe(false)
         applyHubAutoTitlePerTurn(false)
-        expect(isAutoTitlePerTurnEnabled({ HAPI_AUTO_TITLE_PER_TURN: '1' })).toBe(true)
-        expect(isAutoTitlePerTurnEnabled({ HAPI_AUTO_TITLE_PER_TURN: 'true' })).toBe(true)
+        expect(isAutoTitlePerTurnEnabled({ BERRY_AUTO_TITLE_PER_TURN: '1' })).toBe(true)
+        expect(isAutoTitlePerTurnEnabled({ BERRY_AUTO_TITLE_PER_TURN: 'true' })).toBe(true)
     })
 
     it('treats common falsy env spellings as off', () => {
         for (const value of ['0', 'false', 'off', 'no', 'FALSE', ' Off ']) {
-            expect(isAutoTitlePerTurnEnabled({ HAPI_AUTO_TITLE_PER_TURN: value })).toBe(false)
+            expect(isAutoTitlePerTurnEnabled({ BERRY_AUTO_TITLE_PER_TURN: value })).toBe(false)
         }
     })
 
@@ -53,7 +53,7 @@ describe('titleInstruction', () => {
 describe('claude system prompt title steer', () => {
     afterEach(() => {
         resetAutoTitlePerTurnForTests()
-        delete process.env.HAPI_AUTO_TITLE_PER_TURN
+        delete process.env.BERRY_AUTO_TITLE_PER_TURN
     })
 
     it('keeps the stock pointer when off; the rule itself lives in the tool description', async () => {

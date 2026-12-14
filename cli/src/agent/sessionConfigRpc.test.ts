@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { configuration } from '@/configuration'
-import { HAPI_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch'
+import { BERRY_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch'
 import {
     registerSessionConfigRpc,
     resolveNullableSessionModel,
@@ -213,11 +213,11 @@ describe('sessionConfigRpc', () => {
 
     describe('a launch plan of this build (no key in it)', () => {
         const TOKEN = 'sess-token-0123456789abcdef'
-        const previousEntry = process.env[HAPI_HUB_ENTRY_ENV]
+        const previousEntry = process.env[BERRY_HUB_ENTRY_ENV]
 
         afterEach(() => {
-            delete process.env[HAPI_HUB_ENTRY_ENV]
-            if (previousEntry !== undefined) process.env[HAPI_HUB_ENTRY_ENV] = previousEntry
+            delete process.env[BERRY_HUB_ENTRY_ENV]
+            if (previousEntry !== undefined) process.env[BERRY_HUB_ENTRY_ENV] = previousEntry
             machine.claudeKey = null
             machine.reads = 0
         })
@@ -234,7 +234,7 @@ describe('sessionConfigRpc', () => {
         })
 
         it('is resolved before it is applied: a gateway elsewhere becomes the hub\'s entry with the session token as the key, marked framed, and the plan is applied locally, never echoed', async () => {
-            process.env[HAPI_HUB_ENTRY_ENV] = 'https://hub.example.com/'
+            process.env[BERRY_HUB_ENTRY_ENV] = 'https://hub.example.com/'
             const harness = createRpcHarness()
             const onApply = vi.fn()
             registerSessionConfigRpc({ rpcHandlerManager: harness.rpcHandlerManager, flavor: 'claude', modelMode: 'nullable', onApply })
@@ -274,7 +274,7 @@ describe('sessionConfigRpc', () => {
         })
 
         it('without the entry in the environment, the hub the CLI is configured with is the entry', async () => {
-            delete process.env[HAPI_HUB_ENTRY_ENV]
+            delete process.env[BERRY_HUB_ENTRY_ENV]
             const harness = createRpcHarness()
             const onApply = vi.fn()
             registerSessionConfigRpc({ rpcHandlerManager: harness.rpcHandlerManager, flavor: 'claude', modelMode: 'nullable', onApply })

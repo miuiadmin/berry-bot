@@ -1,5 +1,6 @@
 /** Real Chromium WebAuthn + production Hub/bridge, entirely intercepted locally.
  * No DNS, requests to production, signed app, or central account service needed. */
+import { readHubEnv } from '../src/config/environment'
 import { chromium, type Page, type CDPSession } from '@playwright/test'
 import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -7,8 +8,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
-import { createPasskeyNativeLoginChallenge, PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyUserHandleHub } from '@hapi/protocol/passkey'
+import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@berry/protocol'
+import { createPasskeyNativeLoginChallenge, PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyUserHandleHub } from '@berry/protocol/passkey'
 import { createConfiguration } from '../src/configuration'
 import { Store } from '../src/store'
 import { signWebJwt } from '../src/web/authTokens'
@@ -20,9 +21,9 @@ const hub = 'https://hub.test'
 const webOrigin = 'https://app.test'
 const androidOrigin = 'android:apk-key-hash:browser-integration-test'
 const secret = randomBytes(32)
-const home = await mkdtemp(join(tmpdir(), 'hapi-passkey-browser-'))
-const previousHome = process.env.HAPI_HOME
-process.env.HAPI_HOME = home
+const home = await mkdtemp(join(tmpdir(), 'berry-passkey-browser-'))
+const previousHome = readHubEnv('BERRY_HOME')
+readHubEnv('BERRY_HOME') = home
 await createConfiguration()
 const store = new Store(':memory:')
 const deps = {
@@ -159,7 +160,7 @@ try {
 } finally {
     await browser?.close()
     store.close()
-    if (previousHome === undefined) delete process.env.HAPI_HOME
-    else process.env.HAPI_HOME = previousHome
+    if (previousHome === undefined) delete readHubEnv('BERRY_HOME')
+    else readHubEnv('BERRY_HOME') = previousHome
     await rm(home, { recursive: true, force: true })
 }

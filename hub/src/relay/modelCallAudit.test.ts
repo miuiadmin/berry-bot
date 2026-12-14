@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MODEL_RELAY_AUDIT_DAYS, ModelCallAuditRowSchema, type ModelCallAuditRow } from '@hapi/protocol/modelCatalog'
+import { MODEL_RELAY_AUDIT_DAYS, ModelCallAuditRowSchema, type ModelCallAuditRow } from '@berry/protocol/modelCatalog'
 import { ModelCallAudit } from './modelCallAudit'
 
 const DAY = 24 * 60 * 60_000
@@ -19,7 +19,7 @@ describe('the hub\'s record of the calls that went through its entry', () => {
     })
 
     const file = (): string => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-model-call-audit-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-model-call-audit-'))
         dirs.push(dir)
         return join(dir, 'model-call-audit.jsonl')
     }
@@ -119,7 +119,7 @@ describe('the hub\'s record of the calls that went through its entry', () => {
         const spy = spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warnings.push(args.map(String).join(' ')) })
         try {
             let now = 1
-            const dir = mkdtempSync(join(tmpdir(), 'hapi-model-call-audit-'))
+            const dir = mkdtempSync(join(tmpdir(), 'berry-model-call-audit-'))
             dirs.push(dir)
             const path = join(dir, 'no-such-dir', 'model-call-audit.jsonl')
             const audit = new ModelCallAudit(path, () => now)

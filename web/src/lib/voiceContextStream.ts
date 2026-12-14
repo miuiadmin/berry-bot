@@ -1,4 +1,5 @@
-import { VOICE_CONTEXT_NOTICE_STORAGE_KEY } from '@hapi/protocol/voice-personality'
+import { VOICE_PROACTIVE_KEY } from '@/lib/storageKeys'
+import { VOICE_CONTEXT_NOTICE_STORAGE_KEY } from '@berry/protocol/voice-personality'
 
 export function storeVoiceContextNotice(notice: string | null | undefined): void {
     if (!notice?.trim()) {
@@ -56,5 +57,5 @@ export async function deliverVoiceSessionContextAfterConnect(options: {
 }
 
 export function isVoiceProactiveSummaryEnabled(): boolean {
-    return localStorage.getItem('hapi-voice-proactive') === 'true'
+    return localStorage.getItem(VOICE_PROACTIVE_KEY) === 'true'
 }

@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { encodePasskeyChallenge, encodePasskeyUserHandle, passkeyBase64url, PASSKEY_RP_ID } from '@hapi/protocol/passkey'
+import { encodePasskeyChallenge, encodePasskeyUserHandle, passkeyBase64url, PASSKEY_RP_ID } from '@berry/protocol/passkey'
 import { parseCeremonyRequest } from './request'
 
 beforeAll(() => { vi.stubGlobal('crypto', webcrypto) })
@@ -37,7 +37,7 @@ describe('static passkey bridge', () => {
             }
         }
         const result = await parseCeremonyRequest(fragment(input))
-        expect(result.options).toMatchObject({ rp: { id: PASSKEY_RP_ID, name: 'HAPI' }, attestation: 'none' })
+        expect(result.options).toMatchObject({ rp: { id: PASSKEY_RP_ID, name: 'Berry Bot' }, attestation: 'none' })
         await expect(parseCeremonyRequest(fragment({ ...input, options: { ...input.options, user: { ...input.options.user, id: 'YQ' } } }))).rejects.toThrow()
     })
     it('rejects malformed or oversized input and non-HTTPS Hub identities', async () => {

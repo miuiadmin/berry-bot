@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, ApiTimeoutError, type ApiClient } from '@/api/client'
-import type { ForceStopOutcome } from '@hapi/protocol/schemas'
+import type { ForceStopOutcome } from '@berry/protocol/schemas'
 import { stopNoticeFor } from '@/components/StopNotice'
 import { useStreamsLive } from '@/lib/streamLive'
 import { useOptionalToast } from '@/lib/toast-context'

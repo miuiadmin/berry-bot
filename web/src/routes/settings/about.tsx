@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { API_VERSION, PROTOCOL_VERSION } from '@hapi/protocol'
+import { API_VERSION, PROTOCOL_VERSION } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import { useAppContext } from '@/lib/app-context'
 import { usePwaUpdateContext } from '@/lib/pwa-update-context'
@@ -46,7 +46,7 @@ export default function SettingsAboutPage() {
     const handleExport = () => {
         const file = exportSettings()
         const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })
-        downloadBlob(`hapi-settings-${file.exportedAt.slice(0, 10)}.json`, blob)
+        downloadBlob(`berry-settings-${file.exportedAt.slice(0, 10)}.json`, blob)
     }
 
     const handleImport = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -67,7 +67,7 @@ export default function SettingsAboutPage() {
         <SettingsPageContent description={t('settings.about.description')}>
             <SettingsSection>
                 <SettingsRow label={t('settings.about.website')} trailing={
-                    <a href="https://hapi.run" target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">hapi.run</a>
+                    <a href="https://github.com/miuiadmin/berry-bot" target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">miuiadmin/berry-bot</a>
                 } />
                 <SettingsRow label={t('settings.about.appVersion')} trailing={<span className="text-[var(--app-hint)]">{__APP_VERSION__}</span>} />
                 <SettingsRow label={t('settings.about.hubBuild')} trailing={

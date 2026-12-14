@@ -185,10 +185,10 @@ describe('remarkFilePathLinks — explicit markdown links', () => {
     })
 
     it('does not rewrite POSIX absolute file links (containment needs session cwd in <A>)', () => {
-        const nodes = transformNodes([linkNode('/home/ada/coding/hapi/docs/a.md')])
+        const nodes = transformNodes([linkNode('/home/ada/coding/berry/docs/a.md')])
         const link = nodes.find((n) => n.type === 'link')!
         expect(decodeFilePathHref(link.url as string)).toBeNull()
-        expect(link.url).toBe('/home/ada/coding/hapi/docs/a.md')
+        expect(link.url).toBe('/home/ada/coding/berry/docs/a.md')
     })
 
     it.each([

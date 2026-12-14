@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { MACHINE_CAPABILITIES, RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES, RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol'
 import { __resetSettingsReadCacheForTests } from '../../config/settings'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
 import { AgentModelConfigNotConfiguredError } from '../../sync/agentModelConfigCoordinator'
@@ -29,7 +29,7 @@ describe('agentModelConfig routes', () => {
     const dirs: string[] = []
 
     function createTempDir(): string {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-agent-model-routes-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-agent-model-routes-'))
         dirs.push(dir)
         return dir
     }

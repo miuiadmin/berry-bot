@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { onTurnAborted } from '@/agentModelConfig/turnAbort'
 import type { ReactElement } from 'react'
 import { RemoteLauncherBase, type LaunchOutcome } from './RemoteLauncherBase'

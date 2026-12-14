@@ -11,14 +11,14 @@ import { describe, expect, it, setSystemTime } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@berry/protocol'
 import { CANCEL_PROBE_DEFAULT_MS, CANCELLED_BEFORE_ARRIVAL_TTL_MS, MessageService } from './messageService'
 import type { EventPublisher } from './eventPublisher'
 import { JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX } from './sessionJobWake'
 import { Store } from '../store'
 import type { Server } from 'socket.io'
-import { SESSION_EXPORT_MESSAGE_LIMIT } from '@hapi/protocol/sessionExport'
-import type { Session, SyncEvent } from '@hapi/protocol/types'
+import { SESSION_EXPORT_MESSAGE_LIMIT } from '@berry/protocol/sessionExport'
+import type { Session, SyncEvent } from '@berry/protocol/types'
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -363,6 +363,7 @@ describe('MessageService goal status filtering', () => {
         store.messages.addMessage(session.id, redundantGoalStatusContent('Goal active · 8016 tokens'))
 
         const service = new MessageService(store, makeIo(() => {}), makePublisher() as any)
+        expect(service.getBackgroundTail(session.id, 1)).toBe('deferred')
         const latest = service.getMessagesPage(session.id, { limit: 1, before: null })
 
         expect(latest.messages).toHaveLength(1)
@@ -2025,7 +2026,7 @@ describe('MessageService.releaseMatureScheduledMessages', () => {
     // #10: true cold-start restart simulation — new Store + new MessageService
     // share the same SQLite file, replicating what hub restart actually does.
     it('#10 hub cold-start restart: mature message is re-emitted by new Store+Service (true restart sim)', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-restart-test-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-restart-test-'))
         const dbPath = join(dir, 'test.db')
         let store1: Store | undefined
         let store2: Store | undefined
@@ -2077,7 +2078,7 @@ describe('MessageService.releaseMatureScheduledMessages', () => {
 })
 
 // ---------------------------------------------------------------------------
-// HAPI Bot R4: session-end sweep must not stamp mature scheduled rows
+// Berry Bot R4: session-end sweep must not stamp mature scheduled rows
 // ---------------------------------------------------------------------------
 
 describe('MessageService queued-message preservation and replay', () => {

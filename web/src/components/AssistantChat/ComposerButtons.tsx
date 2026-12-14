@@ -1,6 +1,6 @@
 import { ComposerPrimitive, useAui } from '@assistant-ui/react'
 import type { ConversationStatus } from '@/realtime/types'
-import type { CreateSessionTaskRequest, PermissionMode } from '@hapi/protocol'
+import type { CreateSessionTaskRequest, PermissionMode } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import { ScheduleIcon } from '@/components/icons'
 import { AttachmentPicker } from './AttachmentPicker'

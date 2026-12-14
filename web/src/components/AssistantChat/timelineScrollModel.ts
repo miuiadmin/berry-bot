@@ -207,10 +207,10 @@ export function nextLatencyEma(previousMs: number, sampleMs: number): number {
     return Math.round(previous * 0.7 + clamped * 0.3)
 }
 
-const ROW_ID_PREFIX = /^hapi-message-(.+)$/
+const ROW_ID_PREFIX = /^berry-message-(.+)$/
 
 /**
- * The raw message id behind a rendered row id (`hapi-message-<kind>:<rawId>`),
+ * The raw message id behind a rendered row id (`berry-message-<kind>:<rawId>`),
  * mirroring how `anchorMessageIdFromAnchor` parses the DOM id.
  */
 export function rawMessageIdFromRowId(rowId: string): string | null {
@@ -248,9 +248,9 @@ export function resolveScrollAnchorTarget(
     if (!rawId) return null
     const escaped = cssEscapeValue(rawId)
     const hit = viewport.querySelector<HTMLElement>(
-        `[data-hapi-source-message-id="${escaped}"],`
-        + ` [data-hapi-source-message-ids~="${escaped}"],`
-        + ` [data-hapi-source-part-message-ids~="${escaped}"]`
+        `[data-berry-source-message-id="${escaped}"],`
+        + ` [data-berry-source-message-ids~="${escaped}"],`
+        + ` [data-berry-source-part-message-ids~="${escaped}"]`
     )
     if (!hit) return null
     const row = hit.closest<HTMLElement>('.happy-thread-messages > [id]')

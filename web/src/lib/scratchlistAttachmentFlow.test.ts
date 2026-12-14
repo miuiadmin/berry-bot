@@ -8,7 +8,7 @@ import {
     type ParkAttachmentMetadata,
 } from './scratchlistAttachmentFlow'
 
-function chatAttachment(path = '/tmp/hapi-blobs/a.png'): AttachmentMetadata {
+function chatAttachment(path = '/tmp/berry-blobs/a.png'): AttachmentMetadata {
     return {
         id: 'att-1',
         filename: 'a.png',
@@ -155,7 +155,7 @@ describe('prepareScratchlistParkAttachments (#1226)', () => {
                 name: 'chat.png',
                 contentType: 'image/png',
                 file: chatFile,
-                path: '/tmp/hapi-blobs/chat.png',
+                path: '/tmp/berry-blobs/chat.png',
                 previewUrl: 'data:image/png;base64,chat',
             },
         ])
@@ -167,7 +167,7 @@ describe('prepareScratchlistParkAttachments (#1226)', () => {
             {
                 ...migrated,
                 previewUrl: 'data:image/png;base64,chat',
-                migratedFromPath: '/tmp/hapi-blobs/chat.png',
+                migratedFromPath: '/tmp/berry-blobs/chat.png',
             },
         ])
     })
@@ -228,7 +228,7 @@ describe('prepareScratchlistParkAttachments (#1226)', () => {
 
 describe('finalizeMigratedScratchlistParkCleanup (#1226)', () => {
     const hubPath = 'hapi-hub:scratchlist/default/session-1/hub-1-a.png'
-    const chatPath = '/tmp/hapi-blobs/a.png'
+    const chatPath = '/tmp/berry-blobs/a.png'
 
     it('deletes chat uploads after accepted park', async () => {
         const deleteUploadFile = vi.fn().mockResolvedValue(undefined)

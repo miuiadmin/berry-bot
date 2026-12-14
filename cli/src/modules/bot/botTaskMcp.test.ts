@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
-import { SessionTaskSchema, type SessionTask } from '@hapi/protocol'
+import { SessionTaskSchema, type SessionTask } from '@berry/protocol'
 import { handleBotTaskTool } from './botTaskMcp'
 
 type MockResponse = { status: number; data: unknown }

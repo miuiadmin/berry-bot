@@ -58,7 +58,7 @@ import {
 } from './timelineScrollModel'
 import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
-import { matchesSearchQuery } from '@hapi/protocol'
+import { matchesSearchQuery } from '@berry/protocol'
 import { playUserBubbleEntrance } from '@/lib/userBubbleEntrance'
 import { PendingUserMessages } from '@/components/AssistantChat/PendingUserMessages'
 import {
@@ -121,7 +121,7 @@ export function isNestedScrollEvent(event: Event): boolean {
         : typeof Node !== 'undefined' && target instanceof Node
             ? target.parentElement
             : null
-    return element?.closest('[data-hapi-nested-scroll="true"]') != null
+    return element?.closest('[data-berry-nested-scroll="true"]') != null
 }
 
 function findNearestMessageElement(content: HTMLElement, clientY?: number): HTMLElement | null {
@@ -154,7 +154,7 @@ export function prependMissingUserSnapshot(
     fallbackSnapshot?: ShareTurnSnapshot
 ): ShareTurnSnapshot[] {
     const hasUser = snapshots.some((snapshot) =>
-        snapshot.role === 'user' || snapshot.html.includes('data-hapi-message-role="user"')
+        snapshot.role === 'user' || snapshot.html.includes('data-berry-message-role="user"')
     )
     if (hasUser || fallbackSnapshot?.role !== 'user' || fallbackSnapshot.text.trim().length === 0) {
         return snapshots
@@ -171,9 +171,9 @@ function prefersReducedMotion(): boolean {
         return false
     }
 }
-const SEARCH_TARGET_HIGHLIGHT_CLASS = 'hapi-message-search-target'
-const PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS = 'hapi-message-pending-target'
-const SEARCH_TARGET_MATCH_ATTRIBUTE = 'data-hapi-source-search-match'
+const SEARCH_TARGET_HIGHLIGHT_CLASS = 'berry-message-search-target'
+const PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS = 'berry-message-pending-target'
+const SEARCH_TARGET_MATCH_ATTRIBUTE = 'data-berry-source-search-match'
 const SEARCH_TARGET_QUERY_RETRY_DELAY_MS = 75
 const MAX_SEARCH_TARGET_QUERY_RETRIES = 80
 const MAX_SEARCH_TARGET_CONTEXT_RETRIES = 3
@@ -293,18 +293,18 @@ export function anchorMessageIdFromAnchor(anchor: ScrollAnchor | null): string |
     const element = document.getElementById(anchor.id)
     if (element) {
         const own = element
-            .closest('[data-hapi-source-message-id]')
-            ?.getAttribute('data-hapi-source-message-id')
+            .closest('[data-berry-source-message-id]')
+            ?.getAttribute('data-berry-source-message-id')
         if (own) return own
 
-        for (const attribute of ['data-hapi-source-part-message-ids', 'data-hapi-source-message-ids']) {
+        for (const attribute of ['data-berry-source-part-message-ids', 'data-berry-source-message-ids']) {
             const ids = element.closest(`[${attribute}]`)?.getAttribute(attribute)
             const first = ids?.split(/\s+/).filter(Boolean)[0]
             if (first) return first
         }
     }
 
-    const withoutPrefix = anchor.id.replace(/^hapi-message-/, '')
+    const withoutPrefix = anchor.id.replace(/^berry-message-/, '')
     const parts = withoutPrefix.split(':')
     return parts.length > 1 ? parts[1]! : null
 }
@@ -364,13 +364,13 @@ export function restoreScrollAnchor(viewport: HTMLElement, anchor: ScrollAnchor)
  * scrollbars are auto-hidden, so the toggle is not visible.
  */
 export function cancelResidualScrollMomentum(viewport: HTMLElement): void {
-    if (viewport.dataset.hapiMomentumKill === '1') return
-    viewport.dataset.hapiMomentumKill = '1'
+    if (viewport.dataset.berryMomentumKill === '1') return
+    viewport.dataset.berryMomentumKill = '1'
     const previous = viewport.style.overflow
     viewport.style.overflow = 'hidden'
     requestAnimationFrame(() => {
         viewport.style.overflow = previous
-        delete viewport.dataset.hapiMomentumKill
+        delete viewport.dataset.berryMomentumKill
     })
 }
 
@@ -399,7 +399,7 @@ function createSearchMatchMarkerElement(sourceMessageId: string | null): HTMLEle
     marker.className = SEARCH_TARGET_HIGHLIGHT_CLASS
     marker.setAttribute(SEARCH_TARGET_MATCH_ATTRIBUTE, 'true')
     if (sourceMessageId) {
-        marker.setAttribute('data-hapi-source-message-id', sourceMessageId)
+        marker.setAttribute('data-berry-source-message-id', sourceMessageId)
     }
     return marker
 }
@@ -1539,10 +1539,10 @@ export const HappyThread = memo(function HappyThread(props: {
                 until = initialScrollDeadlineRef.current
             }
             if (until <= now) {
-                delete viewport.dataset.hapiGestureParked
+                delete viewport.dataset.berryGestureParked
                 return
             }
-            viewport.dataset.hapiGestureParked = '1'
+            viewport.dataset.berryGestureParked = '1'
             if (!Number.isFinite(until)) {
                 // A finger that is still down: the touch end (or the commit,
                 // which caps the park) re-evaluates.
@@ -2007,7 +2007,7 @@ export const HappyThread = memo(function HappyThread(props: {
                 window.clearTimeout(parkTimer)
                 parkTimer = null
             }
-            delete viewport.dataset.hapiGestureParked
+            delete viewport.dataset.berryGestureParked
             syncGestureParkRef.current = () => {}
         }
     }, []) // Stable: no dependencies, reads from refs
@@ -3239,7 +3239,7 @@ export const HappyThread = memo(function HappyThread(props: {
         const list = messageListRef.current
         const row = list?.lastElementChild
         if (!list || !(row instanceof HTMLElement)) return
-        if (row.dataset.hapiLocalSend !== 'true' || arrivalsPlayed.current.has(row)) return
+        if (row.dataset.berryLocalSend !== 'true' || arrivalsPlayed.current.has(row)) return
         arrivalsPlayed.current.add(row)
         playUserBubbleEntrance({
             row,
@@ -3266,7 +3266,7 @@ export const HappyThread = memo(function HappyThread(props: {
             scrollToBottomInstant()
         }
         const list = messageListRef.current
-        if (!list || row.dataset.hapiLocalSend !== 'true' || arrivalsPlayed.current.has(row)) return
+        if (!list || row.dataset.berryLocalSend !== 'true' || arrivalsPlayed.current.has(row)) return
         arrivalsPlayed.current.add(row)
         playUserBubbleEntrance({
             row,
@@ -3308,10 +3308,10 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         let start: Element | null = target
-        while (start?.previousElementSibling && start.getAttribute('data-hapi-message-role') !== 'user') {
+        while (start?.previousElementSibling && start.getAttribute('data-berry-message-role') !== 'user') {
             start = start.previousElementSibling
         }
-        if (!start || start.getAttribute('data-hapi-message-role') !== 'user') {
+        if (!start || start.getAttribute('data-berry-message-role') !== 'user') {
             start = target
         }
 
@@ -3321,14 +3321,14 @@ export const HappyThread = memo(function HappyThread(props: {
             const rows: Element[] = []
             let current: Element | null = from
             while (current instanceof HTMLElement) {
-                if (current !== from && current.getAttribute('data-hapi-message-role') === 'user') break
+                if (current !== from && current.getAttribute('data-berry-message-role') === 'user') break
                 rows.push(current)
                 current = current.nextElementSibling
             }
             return rows
         }
         const readSnapshots = (rows: Element[]): ShareTurnSnapshot[] => rows
-            .map((row) => ({ role: row.getAttribute('data-hapi-message-role'), row }))
+            .map((row) => ({ role: row.getAttribute('data-berry-message-role'), row }))
             .filter(({ role }) => role === 'user' || role === 'assistant')
             .map(({ row }) => ({
                 html: row.outerHTML,
@@ -3548,8 +3548,8 @@ export const HappyThread = memo(function HappyThread(props: {
                 >
                     <div
                         ref={viewportRef}
-                        data-hapi-thread-viewport="true"
-                        data-hapi-awaiting-tail={showSkeleton ? 'true' : undefined}
+                        data-berry-thread-viewport="true"
+                        data-berry-awaiting-tail={showSkeleton ? 'true' : undefined}
                         className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >

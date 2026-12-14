@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { convertAgentMessage } from './messageConverter';
 
 describe('convertAgentMessage round summary', () => {
-    it('converts the generic carrier into the HAPI-owned round-summary wire contract', () => {
+    it('converts the generic carrier into the Berry Bot-owned round-summary wire contract', () => {
         const converted = convertAgentMessage({
             type: 'round_summary',
             summary: {

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@hapi/protocol'
+import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX } from '@berry/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage } from '@/types/api'
@@ -83,7 +83,7 @@ function setup(messages: DecryptedMessage[], options: { sessionOffline?: boolean
 
 /** The panel (the drawer), named so the row's own open menu (also a dialog) is not it. */
 const panel = () => screen.getByRole('dialog', { name: 'pendingPanel.title' })
-const threadRow = () => document.querySelector('[data-hapi-pending-row="true"]') as HTMLElement
+const threadRow = () => document.querySelector('[data-berry-pending-row="true"]') as HTMLElement
 /** The thread's row keeps its actions behind its menu: open it, and its buttons are read there. */
 const threadMenu = () => {
     fireEvent.click(within(threadRow()).getByTestId('pending-row-menu'))

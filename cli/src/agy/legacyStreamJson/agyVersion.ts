@@ -67,7 +67,7 @@ function isBefore(version: AgyVersion, floor: readonly number[]): boolean {
 }
 
 /**
- * An unreadable version means stream-json: it works on every agy release HAPI
+ * An unreadable version means stream-json: it works on every agy release Berry Bot
  * supports, `agy acp` only on 1.5.0 and newer.
  */
 export async function needsStreamJson(probe: AgyVersionProbe = () => probeAgyVersion()): Promise<{ streamJson: boolean; reason: string }> {

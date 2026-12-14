@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const binModulePath = path.resolve(process.cwd(), 'bin/hapi.cjs');
+const binModulePath = path.resolve(process.cwd(), 'bin/berry-bot.cjs');
 const packageVersion = require(path.resolve(process.cwd(), 'package.json')).version;
 const {
     formatCommand,
@@ -18,9 +18,9 @@ const {
     reportUnsupportedPlatform,
 } = require(binModulePath);
 
-describe('hapi binary launcher package versions', () => {
+describe('berry-bot binary launcher package versions', () => {
     const version = '1.2.3';
-    const platformPackage = `@twsxtd/hapi-${process.platform}-${process.arch}`;
+    const platformPackage = `@berry/cli-${process.platform}-${process.arch}`;
     let root: string;
     let mainDir: string;
     let launcherPath: string;
@@ -32,17 +32,17 @@ describe('hapi binary launcher package versions', () => {
             name: platformPackage,
             version: installedVersion,
         }));
-        return path.join(packageDir, 'bin', process.platform === 'win32' ? 'hapi.exe' : 'hapi');
+        return path.join(packageDir, 'bin', process.platform === 'win32' ? 'berry-bot.exe' : 'berry-bot');
     }
 
     beforeEach(() => {
-        root = realpathSync(mkdtempSync(path.join(tmpdir(), 'hapi-launcher-')));
-        mainDir = path.join(root, 'node_modules', '@twsxtd', 'hapi');
-        launcherPath = path.join(mainDir, 'bin', 'hapi.cjs');
+        root = realpathSync(mkdtempSync(path.join(tmpdir(), 'berry-bot-launcher-')));
+        mainDir = path.join(root, 'node_modules', '@berry', 'cli');
+        launcherPath = path.join(mainDir, 'bin', 'berry-bot.cjs');
         mkdirSync(path.dirname(launcherPath), { recursive: true });
         copyFileSync(binModulePath, launcherPath);
         writeFileSync(path.join(mainDir, 'package.json'), JSON.stringify({
-            name: '@twsxtd/hapi',
+            name: '@berry/cli',
             version,
             optionalDependencies: { [platformPackage]: version },
         }));
@@ -78,19 +78,19 @@ describe('hapi binary launcher package versions', () => {
         expect(result.stderr).toContain(`Platform package version mismatch: ${platformPackage}`);
         expect(result.stderr).toContain(`Expected ${version}, but found ${installedVersion}.`);
         expect(result.stderr).toContain(
-            `bun remove -g @twsxtd/hapi && bun add -g @twsxtd/hapi@${version} --registry=https://registry.npmjs.org`
+            `bun remove -g @berry/cli && bun add -g @berry/cli@${version} --registry=https://registry.npmjs.org`
         );
         expect(result.stderr).not.toContain('Failed to execute:');
     });
 
-    it.skipIf(process.platform === 'win32')('passes its own pid to the platform binary as HAPI_LAUNCHER_PID', () => {
+    it.skipIf(process.platform === 'win32')('passes its own pid to the platform binary as BERRY_LAUNCHER_PID', () => {
         const binaryPath = installPlatformPackage(version);
         mkdirSync(path.dirname(binaryPath), { recursive: true });
-        writeFileSync(binaryPath, '#!/bin/sh\necho "$HAPI_LAUNCHER_PID $PPID $*"\n', { mode: 0o755 });
+        writeFileSync(binaryPath, '#!/bin/sh\necho "$BERRY_LAUNCHER_PID $PPID $*"\n', { mode: 0o755 });
 
         const result = spawnSync(process.execPath, [launcherPath, 'runner', 'start-sync'], {
             encoding: 'utf-8',
-            env: { ...process.env, HAPI_LAUNCHER_PID: 'stale' },
+            env: { ...process.env, BERRY_LAUNCHER_PID: 'stale' },
         });
 
         expect(result.status, result.stderr).toBe(0);
@@ -111,23 +111,23 @@ describe('hapi binary launcher package versions', () => {
     });
 });
 
-describe('hapi binary launcher error reporting', () => {
+describe('berry-bot binary launcher error reporting', () => {
     it('formats command with shell-safe JSON quoting', () => {
-        const command = formatCommand('/tmp/hapi', ['serve', '--name', 'my agent']);
-        expect(command).toBe('"/tmp/hapi" "serve" "--name" "my agent"');
+        const command = formatCommand('/tmp/berry-bot', ['serve', '--name', 'my agent']);
+        expect(command).toBe('"/tmp/berry-bot" "serve" "--name" "my agent"');
     });
 
     it('normalizes child process execution errors', () => {
         const normalized = normalizeExecError({
             status: 132,
             signal: 'SIGILL',
-            message: 'Command failed: /tmp/hapi',
+            message: 'Command failed: /tmp/berry-bot',
         });
 
         expect(normalized).toEqual({
             status: 132,
             signal: 'SIGILL',
-            message: 'Command failed: /tmp/hapi',
+            message: 'Command failed: /tmp/berry-bot',
         });
     });
 
@@ -141,14 +141,14 @@ describe('hapi binary launcher error reporting', () => {
                 signal: 'SIGILL',
                 message: 'Illegal instruction (core dumped)',
             },
-            '/tmp/hapi',
+            '/tmp/berry-bot',
             ['serve', '--port', '3000'],
             log,
         );
 
         expect(result).toEqual({ status: 132, signal: 'SIGILL' });
         expect(lines).toEqual([
-            'Failed to execute: "/tmp/hapi" "serve" "--port" "3000"',
+            'Failed to execute: "/tmp/berry-bot" "serve" "--port" "3000"',
             'Binary terminated by signal SIGILL.',
             'Binary exited with status 132.',
             'Illegal instruction (core dumped)',
@@ -158,12 +158,12 @@ describe('hapi binary launcher error reporting', () => {
     it('handles unknown failures with generic output', () => {
         const lines: string[] = [];
 
-        const result = reportExecutionFailure({}, '/tmp/hapi', [], (line: string) => {
+        const result = reportExecutionFailure({}, '/tmp/berry-bot', [], (line: string) => {
             lines.push(line);
         });
 
         expect(result).toEqual({ status: null, signal: null });
-        expect(lines).toEqual(['Failed to execute: "/tmp/hapi"']);
+        expect(lines).toEqual(['Failed to execute: "/tmp/berry-bot"']);
     });
 
     it('distinguishes supported and unsupported platforms', () => {
@@ -188,13 +188,13 @@ describe('hapi binary launcher error reporting', () => {
             lines.push(line);
         });
 
-        expect(lines).toContain('Missing platform package: @twsxtd/hapi-linux-x64');
+        expect(lines).toContain('Missing platform package: @berry/cli-linux-x64');
         expect(lines).toContain('Try reinstalling with the official npm registry:');
-        expect(lines).toContain(`  npm install -g @twsxtd/hapi@${packageVersion} --registry=https://registry.npmjs.org`);
+        expect(lines).toContain(`  npm install -g @berry/cli@${packageVersion} --registry=https://registry.npmjs.org`);
         expect(lines).toContain(
-            `  bun remove -g @twsxtd/hapi && bun add -g @twsxtd/hapi@${packageVersion} --registry=https://registry.npmjs.org`
+            `  bun remove -g @berry/cli && bun add -g @berry/cli@${packageVersion} --registry=https://registry.npmjs.org`
         );
         expect(lines).toContain('Or download the binary manually from:');
-        expect(lines).toContain('  https://github.com/tiann/hapi/releases');
+        expect(lines).toContain('  https://github.com/miuiadmin/berry-bot/releases');
     });
 });

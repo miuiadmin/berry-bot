@@ -381,9 +381,9 @@ describe('getOrCreateSession: requested identity', () => {
                 ...(created.metadata as object),
                 externalRefs: [{
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 1163,
-                    url: 'https://github.com/tiann/hapi/pull/1163',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/1163',
                     role: 'primary',
                     source: 'user',
                     linkedAt: 1,
@@ -591,9 +591,9 @@ describe('updateSessionMetadata: protocol resume token preservation', () => {
         const store = makeStore()
         const externalRefs = [{
             kind: 'github_pr',
-            repo: 'tiann/hapi',
+            repo: 'miuiadmin/berry-bot',
             number: 1160,
-            url: 'https://github.com/tiann/hapi/pull/1160',
+            url: 'https://github.com/miuiadmin/berry-bot/pull/1160',
             role: 'primary'
         }]
         const session = store.sessions.getOrCreateSession(
@@ -634,9 +634,9 @@ describe('updateSessionMetadata: protocol resume token preservation', () => {
                 flavor: 'cursor',
                 externalRefs: [{
                     kind: 'github_pr',
-                    repo: 'tiann/hapi',
+                    repo: 'miuiadmin/berry-bot',
                     number: 1160,
-                    url: 'https://github.com/tiann/hapi/pull/1160',
+                    url: 'https://github.com/miuiadmin/berry-bot/pull/1160',
                     role: 'primary'
                 }]
             },

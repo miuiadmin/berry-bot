@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { parse } from 'yaml'
-import { parseDshModelValue, sourceIdOfCatalogRoute } from '@hapi/protocol/modelCatalog'
+import { parseDshModelValue, sourceIdOfCatalogRoute } from '@berry/protocol/modelCatalog'
 import { DSH_PLUGIN_IDS } from '@/agentModelConfig/dshConfig'
 
 export interface CatalogOverlayInfo {
@@ -90,7 +90,7 @@ export type ActiveRouteKind = 'catalog' | 'own'
  * route that table decides about, the route must still be in it.
  *
  * What the table decides about a route:
- * - one of the catalog's (`hapi-…`, by its name): this wrapper gives the dsh
+ * - one of the catalog's (`berry-bot-…`, by its name): this wrapper gives the dsh
  *   child its key, in the variable the table names — that variable must be set
  *   when the table names one;
  * - one of the machine's own routes (another tool wrote it, the launched table

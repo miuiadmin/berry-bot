@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import type { TelemetryEvent } from '@hapi/protocol/telemetry'
+import type { TelemetryEvent } from '@berry/protocol/telemetry'
 import { captureEvent, queuedEventsForTest } from './queue'
 import { appendOutbox, readOutbox } from './outbox'
 import { probeCapability } from './negotiate'

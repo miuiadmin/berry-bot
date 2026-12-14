@@ -1,7 +1,7 @@
+import { HUB_URL_KEY } from '@/lib/storageKeys'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getConfiguredEndpointPool, type EndpointPool } from '@/lib/endpointPool'
 
-const HUB_URL_KEY = 'hapi_hub_url'
 
 export type ServerUrlResult =
     | { ok: true; value: string }

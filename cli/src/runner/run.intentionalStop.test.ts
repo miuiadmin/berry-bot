@@ -36,9 +36,9 @@ vi.mock('@/persistence', async importOriginal => ({
 vi.mock('@/ui/auth', () => ({ authAndSetupMachineIfNeeded: async () => ({ machineId: 'machine' }) }))
 vi.mock('@/ui/logger', () => ({
     logger: {
-        debug: (...args: unknown[]) => { if (process.env.HAPI_TEST_VERBOSE) console.log('[runner]', ...args) },
-        debugLargeJson: (...args: unknown[]) => { if (process.env.HAPI_TEST_VERBOSE) console.log('[runner:json]', ...args) },
-        warn: (...args: unknown[]) => { if (process.env.HAPI_TEST_VERBOSE) console.log('[runner:warn]', ...args) },
+        debug: (...args: unknown[]) => { if (process.env.BERRY_TEST_VERBOSE) console.log('[runner]', ...args) },
+        debugLargeJson: (...args: unknown[]) => { if (process.env.BERRY_TEST_VERBOSE) console.log('[runner:json]', ...args) },
+        warn: (...args: unknown[]) => { if (process.env.BERRY_TEST_VERBOSE) console.log('[runner:warn]', ...args) },
     },
 }))
 vi.mock('@/ui/doctor', () => ({ getEnvironmentInfo: () => ({}) }))
@@ -105,7 +105,7 @@ describe('runner intentional-stop marker cleanup', () => {
     let captured: Error
 
     beforeAll(async () => {
-        home = mkdtempSync(join(tmpdir(), 'hapi-intentional-stop-'))
+        home = mkdtempSync(join(tmpdir(), 'berry-bot-intentional-stop-'))
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -114,9 +114,9 @@ describe('runner intentional-stop marker cleanup', () => {
         })
         vi.spyOn(process, 'on').mockReturnValue(process)
         vi.spyOn(process, 'exit').mockImplementation(() => { throw captured })
-        vi.stubEnv('HAPI_RUNNER_HANDOFF_FROM_PID', '')
-        vi.stubEnv('HAPI_RUNNER_HEARTBEAT_INTERVAL', '3600000')
-        vi.stubEnv('HAPI_DISABLE_VERSION_HANDOFF', '1')
+        vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
+        vi.stubEnv('BERRY_RUNNER_HEARTBEAT_INTERVAL', '3600000')
+        vi.stubEnv('BERRY_DISABLE_VERSION_HANDOFF', '1')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         // A runner restart recovers this durable record: PID_GONE once hosted
         // 'sess-gone' and the generation probe verifies it as alive.

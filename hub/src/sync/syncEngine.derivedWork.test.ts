@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
-import type { SyncEvent, SessionPatch } from '@hapi/protocol/types'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import type { SyncEvent, SessionPatch } from '@berry/protocol/types'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'

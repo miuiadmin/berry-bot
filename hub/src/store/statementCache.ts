@@ -38,6 +38,12 @@ export function prepareCached(db: Database, sql: string): Statement {
     return statement
 }
 
+/** Bun's run().changes includes trigger writes. Call immediately after DML
+ * when reporting only the affected base rows, not timeline index updates. */
+export function directChanges(db: Database): number {
+    return (prepareCached(db, 'SELECT changes() AS n').get() as { n: number }).n
+}
+
 /** Finalize cached statements before closing a file-backed database. */
 export function clearCachedStatements(db: Database): void {
     const bySql = statementsByDb.get(db)

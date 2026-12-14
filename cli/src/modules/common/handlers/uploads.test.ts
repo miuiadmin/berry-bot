@@ -1,16 +1,16 @@
 import { basename, dirname, join } from 'node:path';
 import { readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { getHapiBlobsDir } from '@/constants/uploadPaths';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { getBerryBlobsDir } from '@/constants/uploadPaths';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { readBoundedAttachmentFile } from '../attachmentFile';
 import { cleanupUploadDir, isAuthorizedUploadFile, isPathWithinUploadDir, registerUploadHandlers } from './uploads';
 
 describe('isPathWithinUploadDir', () => {
     it('accepts only paths under the matching session upload directory', () => {
         const sessionId = 'session-allowed';
-        const ownUpload = join(getHapiBlobsDir(), `${sessionId}-random`, 'image.png');
-        const otherUpload = join(getHapiBlobsDir(), 'session-other-random', 'image.png');
+        const ownUpload = join(getBerryBlobsDir(), `${sessionId}-random`, 'image.png');
+        const otherUpload = join(getBerryBlobsDir(), 'session-other-random', 'image.png');
 
         expect(isPathWithinUploadDir(ownUpload, sessionId)).toBe(true);
         expect(isPathWithinUploadDir(otherUpload, sessionId)).toBe(false);
@@ -221,12 +221,12 @@ describe('chunked upload handlers', () => {
         }
     });
 
-    it('enforces default and HAPI_MAX_UPLOAD_BYTES limits', async () => {
+    it('enforces default and BERRY_MAX_UPLOAD_BYTES limits', async () => {
         const { init, abort } = setupHandlers();
         const sessionId = `session-limit-${Date.now()}`;
-        const previous = process.env.HAPI_MAX_UPLOAD_BYTES;
+        const previous = process.env.BERRY_MAX_UPLOAD_BYTES;
         try {
-            delete process.env.HAPI_MAX_UPLOAD_BYTES;
+            delete process.env.BERRY_MAX_UPLOAD_BYTES;
             const defaultOver = await init({
                 sessionId,
                 filename: 'huge.bin',
@@ -235,7 +235,7 @@ describe('chunked upload handlers', () => {
             });
             expect(defaultOver).toMatchObject({ success: false, code: 'upload_too_large' });
 
-            process.env.HAPI_MAX_UPLOAD_BYTES = '1024';
+            process.env.BERRY_MAX_UPLOAD_BYTES = '1024';
             const customOver = await init({
                 sessionId,
                 filename: 'over.bin',
@@ -254,9 +254,9 @@ describe('chunked upload handlers', () => {
             await abort({ sessionId, uploadId: customExact.uploadId });
         } finally {
             if (previous === undefined) {
-                delete process.env.HAPI_MAX_UPLOAD_BYTES;
+                delete process.env.BERRY_MAX_UPLOAD_BYTES;
             } else {
-                process.env.HAPI_MAX_UPLOAD_BYTES = previous;
+                process.env.BERRY_MAX_UPLOAD_BYTES = previous;
             }
             await cleanupUploadDir(sessionId);
         }
@@ -405,7 +405,7 @@ describe('chunked upload handlers', () => {
                 mimeType: 'application/octet-stream',
             });
             expect(activeRes.success).toBe(true);
-            const dir = join(getHapiBlobsDir());
+            const dir = join(getBerryBlobsDir());
             expect(activeRes.uploadId).toBeDefined();
             expect(await chunk({
                 sessionId,
@@ -440,7 +440,7 @@ describe('chunked upload handlers', () => {
             expect(initRes.success).toBe(true);
             const fin = await finalize({ sessionId, uploadId: initRes.uploadId });
             expect(fin).toMatchObject({ success: false, code: 'upload_incomplete' });
-            const sessionDir = dirname(join(getHapiBlobsDir(), 'placeholder'));
+            const sessionDir = dirname(join(getBerryBlobsDir(), 'placeholder'));
             expect(typeof sessionDir).toBe('string');
         } finally {
             await cleanupUploadDir(sessionId);

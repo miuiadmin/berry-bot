@@ -4,10 +4,10 @@ import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
 
 /**
- * #1911 Major: fresh machine spawns must preallocate a HAPI row id and pass it
+ * #1911 Major: fresh machine spawns must preallocate a Berry Bot row id and pass it
  * to the runner so buildCliArgs can stamp argv before the first webhook.
  */
-describe('SyncEngine.spawnSession preallocates HAPI id for fresh machine spawns', () => {
+describe('SyncEngine.spawnSession preallocates Berry Bot id for fresh machine spawns', () => {
     it('creates a hub row and forwards that id as reservedSessionId', async () => {
         const store = new Store(':memory:')
         const engine = new SyncEngine(

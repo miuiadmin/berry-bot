@@ -1,11 +1,11 @@
-import type { TelemetryDomain } from '@hapi/protocol/telemetry'
+import type { TelemetryDomain } from '@berry/protocol/telemetry'
 
 /**
  * Zero-Zod runtime mirror of the web-used constants and pure helpers from
- * `@hapi/protocol/telemetry`. Importing runtime values directly from
- * `@hapi/protocol/telemetry` evaluates its top-level Zod schemas and pulls
+ * `@berry/protocol/telemetry`. Importing runtime values directly from
+ * `@berry/protocol/telemetry` evaluates its top-level Zod schemas and pulls
  * ~90 KiB of Zod into the initial entry chunk. Parity with
- * `@hapi/protocol/telemetry` is verified by `protocolLite.test.ts`.
+ * `@berry/protocol/telemetry` is verified by `protocolLite.test.ts`.
  */
 
 export const TELEMETRY_MAX_EVENTS_PER_BATCH = 64

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 import type { FetchLike } from './opencodeCompactBridge';
 
 export type OpencodeSteerCancelResult = boolean | 'in-flight' | 'indeterminate' | 'consumed';
@@ -20,13 +20,13 @@ export type OpencodeV2Cancellation = 'cancelled' | 'delivered' | 'unknown';
 
 /** Preserve one native identity across response loss/retry without matching text receipts. */
 export function opencodeV2InputId(scope: {
-    hapiSessionId: string;
+    berrySessionId: string;
     sessionId: string;
     localId: string;
     text: string;
 }): string {
     return 'msg_' + createHash('sha256').update(JSON.stringify([
-        scope.hapiSessionId, scope.sessionId, scope.localId, scope.text
+        scope.berrySessionId, scope.sessionId, scope.localId, scope.text
     ])).digest('hex');
 }
 

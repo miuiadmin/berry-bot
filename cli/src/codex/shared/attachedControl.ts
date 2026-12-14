@@ -25,7 +25,7 @@ export async function startAttachedControl(sessionId: string, detach: () => void
 }
 
 export async function attachedRuntimeControl(runtime: CodexRuntimeRecord, method: string, sessionId: string): Promise<unknown> {
-    if (!['hapi/stopSession', 'hapi/detach'].includes(method)) throw new Error('Attached workers only support detach, not native terminal attachment');
+    if (!['berry-bot/stopSession', 'berry-bot/detach'].includes(method)) throw new Error('Attached workers only support detach, not native terminal attachment');
     if (runtime.kind !== 'attached' || !runtime.sessions[sessionId]?.active || !runtime.token) throw new Error('No active attached binding');
     const url = new URL(runtime.endpoint);
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {

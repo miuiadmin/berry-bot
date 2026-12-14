@@ -7,8 +7,8 @@
 // pins to what Chrome paints.
 //
 // `bun run gen:tokens` (repo root) writes two files from one model:
-//   shared/tokens/hapi-tokens.json                      every theme, tool-readable
-//   android/.../ui/theme/HapiTokens.kt                  the built-in themes and the palette, as Compose colors
+//   shared/tokens/berry-tokens.json                      every theme, tool-readable
+//   android/.../ui/theme/BerryTokens.kt                  the built-in themes and the palette, as Compose colors
 // `bun run gen:tokens --check` only compares them with what is on disk.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -66,7 +66,7 @@ export function stylesheetPath(): string {
 export function tokenPaths(): { json: string; kotlin: string } {
     const root = resolve(webDir(), '..')
     return {
-        json: join(root, 'shared/tokens/hapi-tokens.json'),
+        json: join(root, 'shared/tokens/berry-tokens.json'),
         kotlin: join(root, 'android/app/src/main/kotlin/app/berry/companion/ui/theme/BerryTokens.kt'),
     }
 }
@@ -413,7 +413,7 @@ export function renderTokensJson(model: TokenModel): string {
         }
     }
     return JSON.stringify({
-        $description: 'hapi design tokens, generated from the web client. Do not edit: run `bun run gen:tokens` (web/scripts/generate-tokens.ts).',
+        $description: 'Berry Bot design tokens, generated from the web client. Do not edit: run `bun run gen:tokens` (web/scripts/generate-tokens.ts).',
         default: {
             $type: 'color',
             $description: 'The built-in themes. A token is the web client\'s CSS custom property without its --app- prefix; a value is what a browser resolves outside Telegram. Alpha is the last hex pair.',
@@ -456,7 +456,7 @@ function tokenSetCall(model: TokenModel, scheme: Scheme): string {
     return ['BerryTokenSet(', `    isDark = ${scheme !== 'light'},`, ...fields, ')'].join('\n')
 }
 
-/** The palette as the properties of `HapiPalette`, a blank line between two. */
+/** The palette as the properties of `BerryPalette`, a blank line between two. */
 function paletteProperties(model: TokenModel): string[] {
     const entries = Object.entries(model.palette).map(([name, hex]) => {
         const where = PALETTE_ENTRIES[name as keyof typeof PALETTE_ENTRIES]!
@@ -465,7 +465,7 @@ function paletteProperties(model: TokenModel): string[] {
     return entries.join('\n\n').split('\n')
 }
 
-/** The built-in themes as Compose `Color` constants for `HapiTokenSet`. */
+/** The built-in themes as Compose `Color` constants for `BerryTokenSet`. */
 export function renderKotlin(model: TokenModel): string {
     return [
         '// GENERATED FILE — DO NOT EDIT.',
@@ -475,7 +475,7 @@ export function renderKotlin(model: TokenModel): string {
         '// `bun run gen:tokens`, which also appends the palette colors of the installed',
         '// Tailwind. Two suites go red when this file drifts from the web:',
         '// web `src/hooks/designTokens.test.ts`, and `BerryTokensParityTest`, which checks',
-        '// every value below against shared/tokens/hapi-tokens.json. Where the web',
+        '// every value below against shared/tokens/berry-tokens.json. Where the web',
         '// uses each palette color is in the comment above it.',
         '//',
         '// Each property is the CSS custom property without its --app- prefix, in camel',

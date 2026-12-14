@@ -1,4 +1,4 @@
-import { showsDefaultEffortLabel, supportsEffort, usesSessionModelReasoningEffort } from '@hapi/protocol'
+import { showsDefaultEffortLabel, supportsEffort, usesSessionModelReasoningEffort } from '@berry/protocol'
 
 /** Labels shared by SessionHeader and composer StatusBar for supported reasoning providers. */
 

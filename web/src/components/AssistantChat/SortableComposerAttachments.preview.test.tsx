@@ -74,7 +74,7 @@ describe('sortable composer image preview with the real attachment runtime', () 
         expect(screen.getAllByTestId('attachment-drag-handle')).toHaveLength(2)
         expect(screen.getAllByRole('button', { name: 'Remove attachment' })).toHaveLength(2)
 
-        const second = container.querySelector('[data-hapi-composer-attachment-id="second.txt"]')!
+        const second = container.querySelector('[data-berry-composer-attachment-id="second.txt"]')!
         await act(async () => fireEvent.click(within(second as HTMLElement).getByRole('button', { name: 'Remove attachment' })))
         expect(screen.queryByTestId('attachment-drag-handle')).not.toBeInTheDocument()
         expect(composer.getState().attachments.map((attachment) => attachment.name)).toEqual([name])
@@ -94,7 +94,7 @@ describe('sortable composer image preview with the real attachment runtime', () 
         await act(async () => composer.addAttachment(new File(['second'], 'second.txt', { type: 'text/plain' })))
         expect(screen.getByRole('dialog', { name: 'first.png' })).toBe(dialog)
         expect(within(dialog).getByTitle('Reset zoom')).toHaveTextContent('125%')
-        const second = container.querySelector('[data-hapi-composer-attachment-id="second.txt"]')!
+        const second = container.querySelector('[data-berry-composer-attachment-id="second.txt"]')!
         await act(async () => fireEvent.click(within(second as HTMLElement).getByRole('button', { name: 'Remove attachment', hidden: true })))
         expect(screen.getByRole('dialog', { name: 'first.png' })).toBe(dialog)
         expect(within(dialog).getByTitle('Reset zoom')).toHaveTextContent('125%')
@@ -132,7 +132,7 @@ describe('sortable composer image preview with the real attachment runtime', () 
         fireEvent.keyDown(window, { key: 'Escape' })
         fireEvent.keyDown(screen.getByRole('button', { name: 'Reorder attachment first.png' }), { key: 'ArrowLeft' })
         expect(onReorder).toHaveBeenCalledWith('first.png', 'second.png', 'before')
-        expect(Array.from(container.querySelectorAll<HTMLElement>('[data-hapi-composer-attachment-id]')).map((el) => el.dataset.hapiComposerAttachmentId)).toEqual(['second.png', 'first.png'])
+        expect(Array.from(container.querySelectorAll<HTMLElement>('[data-berry-composer-attachment-id]')).map((el) => el.dataset.berryComposerAttachmentId)).toEqual(['second.png', 'first.png'])
     })
 
     it('still closes explicitly and removes an attachment through the real runtime', async () => {
@@ -142,6 +142,6 @@ describe('sortable composer image preview with the real attachment runtime', () 
         fireEvent.click(screen.getAllByTitle('Click to zoom')[0]!)
         await act(async () => runtimeRef.current!.thread.composer.clearAttachments())
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(container.querySelector('[data-hapi-composer-attachment-id]')).toBeNull()
+        expect(container.querySelector('[data-berry-composer-attachment-id]')).toBeNull()
     })
 })

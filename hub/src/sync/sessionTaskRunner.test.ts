@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { buildSessionTaskMessageLocalId, SESSION_TASK_RUN_PREVIEW_LENGTH } from '@hapi/protocol'
+import { buildSessionTaskMessageLocalId, SESSION_TASK_RUN_PREVIEW_LENGTH } from '@berry/protocol'
 import { Store } from '../store'
 import { SESSION_TASK_RUN_RETENTION_MS, type StoredSessionTask, type StoredSessionTaskRun } from '../store/sessionTasks'
 import { SessionTaskRunner, SESSION_TASK_MAX_PENDING_WAKE_ATTEMPTS } from './sessionTaskRunner'

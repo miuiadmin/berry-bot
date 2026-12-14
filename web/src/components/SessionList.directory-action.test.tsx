@@ -395,7 +395,7 @@ describe('SessionList time filter', () => {
         const session = makeSession({
             id: 'session-1',
             updatedAt: Date.now(),
-            metadata: { path: '/work/hapi', name: 'Session' }
+            metadata: { path: '/work/berry', name: 'Session' }
         })
 
         renderWithProviders(
@@ -429,7 +429,7 @@ describe('SessionList time filter', () => {
         const session = makeSession({
             id: 'session-1',
             updatedAt: Date.now(),
-            metadata: { path: '/work/hapi', name: 'Session' }
+            metadata: { path: '/work/berry', name: 'Session' }
         })
 
         renderWithProviders(
@@ -469,7 +469,7 @@ describe('SessionList collapsed search', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: Date.now(),
-                    metadata: { path: '/work/hapi', name: 'Session' }
+                    metadata: { path: '/work/berry', name: 'Session' }
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -817,14 +817,14 @@ describe('SessionList selection', () => {
             active: true,
             updatedAt: 200,
             lastUserMessageAt: 200,
-            metadata: { path: '/work/hapi', name: 'First session', flavor: 'codex' }
+            metadata: { path: '/work/berry', name: 'First session', flavor: 'codex' }
         })
         const second = makeSession({
             id: 'session-second',
             active: true,
             updatedAt: 100,
             lastUserMessageAt: 100,
-            metadata: { path: '/work/hapi', name: 'Second session', flavor: 'codex' }
+            metadata: { path: '/work/berry', name: 'Second session', flavor: 'codex' }
         })
 
         const renderList = (sessions: SessionSummary[]) => (
@@ -893,7 +893,7 @@ describe('SessionList collapse behavior', () => {
     }
 
     function getProjectPanel(): Element {
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         const panel = header.nextElementSibling
         if (!panel) {
             throw new Error('Expected project collapse panel')
@@ -910,12 +910,12 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 pendingRequestsCount: 1,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-old',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Older task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Older task', flavor: 'codex' },
             })
         ]
         const { rerender } = render(renderSessionList(baseSessions))
@@ -947,7 +947,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
@@ -958,10 +958,10 @@ describe('SessionList collapse behavior', () => {
         render(renderSessionList(sessions, null))
 
         expect(screen.queryByTitle('In progress')).toBeNull()
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Running task/ })).toBeInTheDocument()
         // Active group stays expanded by default so the project glance is immediate.
-        expect(screen.getByTitle('/work/hapi').nextElementSibling?.getAttribute('data-open')).toBe('true')
+        expect(screen.getByTitle('/work/berry').nextElementSibling?.getAttribute('data-open')).toBe('true')
     })
 
     it('pins active sessions into In progress when mode is all activity', () => {
@@ -972,12 +972,12 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -997,12 +997,12 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 pinned: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Pinned running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Pinned running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1072,7 +1072,7 @@ describe('SessionList collapse behavior', () => {
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1082,8 +1082,8 @@ describe('SessionList collapse behavior', () => {
 
         render(renderSessionList(sessions, null, { 'machine-1': 'NUC' }))
 
-        expect(screen.getByTitle('work/hapi')).toBeInTheDocument()
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(screen.getByTitle('work/berry')).toBeInTheDocument()
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
     })
 
     it('keeps machine labels on global pinned rows with multiple machines', () => {
@@ -1093,7 +1093,7 @@ describe('SessionList collapse behavior', () => {
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1117,7 +1117,7 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(screen.getByText('work/hapi · NUC')).toHaveAttribute('title', 'work/hapi · NUC')
+        expect(screen.getByText('work/berry · NUC')).toHaveAttribute('title', 'work/berry · NUC')
         expect(screen.getByText('work/docs · Laptop')).toHaveAttribute('title', 'work/docs · Laptop')
     })
 
@@ -1129,7 +1129,7 @@ describe('SessionList collapse behavior', () => {
                 globalPinned: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Global pinned task',
                     flavor: 'codex',
@@ -1153,8 +1153,8 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(screen.getByTitle('work/hapi')).toBeInTheDocument()
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(screen.getByTitle('work/berry')).toBeInTheDocument()
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
         expect(screen.queryByRole('button', { name: /Other global pinned task/ })).toBeNull()
     })
 
@@ -1167,7 +1167,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1177,8 +1177,8 @@ describe('SessionList collapse behavior', () => {
 
         render(renderSessionList(sessions, null, { 'machine-1': 'NUC' }))
 
-        expect(getSessionPath('work/hapi')).toHaveAttribute('title', 'work/hapi')
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(getSessionPath('work/berry')).toHaveAttribute('title', 'work/berry')
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
     })
 
     it('keeps machine labels on pinned rows with multiple machines', () => {
@@ -1190,7 +1190,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1215,7 +1215,7 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(getSessionPath('work/hapi · NUC')).toHaveAttribute('title', 'work/hapi · NUC')
+        expect(getSessionPath('work/berry · NUC')).toHaveAttribute('title', 'work/berry · NUC')
         expect(getSessionPath('work/docs · Laptop')).toHaveAttribute('title', 'work/docs · Laptop')
     })
 
@@ -1229,7 +1229,7 @@ describe('SessionList collapse behavior', () => {
                 thinking: true,
                 updatedAt: 100,
                 metadata: {
-                    path: '/work/hapi',
+                    path: '/work/berry',
                     machineId: 'machine-1',
                     name: 'Running task',
                     flavor: 'codex',
@@ -1254,8 +1254,8 @@ describe('SessionList collapse behavior', () => {
             'machine-2': 'Laptop',
         }))
 
-        expect(getSessionPath('work/hapi')).toHaveAttribute('title', 'work/hapi')
-        expect(screen.queryByText('work/hapi · NUC')).toBeNull()
+        expect(getSessionPath('work/berry')).toHaveAttribute('title', 'work/berry')
+        expect(screen.queryByText('work/berry · NUC')).toBeNull()
         expect(screen.queryByRole('button', { name: /Other machine task/ })).toBeNull()
     })
 
@@ -1282,7 +1282,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Thinking agent', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Thinking agent', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1291,7 +1291,7 @@ describe('SessionList collapse behavior', () => {
         expect(screen.getByText(/Jobs \(1\)/)).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Music drain/ })).toBeInTheDocument()
         // Thinking agent is not a long-running job — stays in directory under jobs mode.
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Thinking agent/ })).toBeInTheDocument()
     })
 
@@ -1318,7 +1318,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Thinking agent', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Thinking agent', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1329,7 +1329,7 @@ describe('SessionList collapse behavior', () => {
         expect(screen.queryByTitle('In progress')).toBeNull()
         fireEvent.click(screen.getByTitle('/music'))
         expect(screen.getByRole('button', { name: /Music drain/ })).toBeInTheDocument()
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Thinking agent/ })).toBeInTheDocument()
     })
 
@@ -1343,7 +1343,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-pending',
@@ -1357,7 +1357,7 @@ describe('SessionList collapse behavior', () => {
 
         expect(screen.queryByTitle('In progress')).toBeNull()
         expect(localStorage.getItem('hapi-pin-in-progress-sessions')).toBe('off')
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Running task/ })).toBeInTheDocument()
         expect(screen.getByTitle('/work/other')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Pending task/ })).toBeInTheDocument()
@@ -1448,7 +1448,7 @@ describe('SessionList collapse behavior', () => {
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1466,13 +1466,13 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-pending',
@@ -1489,7 +1489,7 @@ describe('SessionList collapse behavior', () => {
         expect(screen.getByText(/pending \(1\)/)).toBeInTheDocument()
         expect(screen.queryByText(/Idle \(/)).toBeNull()
         // Quiet active stays under its project directory, not an Idle pin bucket.
-        expect(screen.getByTitle('/work/hapi')).toBeInTheDocument()
+        expect(screen.getByTitle('/work/berry')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: /Quiet task/ })).toBeInTheDocument()
         expect(getProjectPanel().getAttribute('data-open')).toBe('true')
     })
@@ -1503,7 +1503,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', machineId: 'machine-1', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', machineId: 'machine-1', name: 'Running task', flavor: 'codex' },
             }),
         ]
         renderWithProviders(
@@ -1522,23 +1522,23 @@ describe('SessionList collapse behavior', () => {
 
         expect(screen.getByTitle('In progress')).toBeInTheDocument()
         // The project header survives as an action-only header.
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         expect(header.nextElementSibling).toBeNull()
 
         fireEvent.click(screen.getByRole('button', { name: 'New session in this directory' }))
         expect(onNewSessionInDirectory).toHaveBeenCalledWith({
             machineId: 'machine-1',
-            directory: '/work/hapi',
+            directory: '/work/berry',
         })
     })
 
     it('keeps an explicit fold when a selected job expires and moves back into its project', async () => {
         localStorage.setItem('hapi-pin-in-progress-sessions', 'all')
-        const idle = makeSession({ id: 'idle', active: true, metadata: { path: '/work/hapi', name: 'Idle' } })
-        const job = makeSession({ id: 'job', active: false, metadata: { path: '/work/hapi', name: 'Batch' },
+        const idle = makeSession({ id: 'idle', active: true, metadata: { path: '/work/berry', name: 'Idle' } })
+        const job = makeSession({ id: 'job', active: false, metadata: { path: '/work/berry', name: 'Batch' },
             attachedJob: { key: 'batch', label: 'Batch', status: 'running', startedAt: 1, updatedAt: 1, heartbeatAt: Date.now() } })
         const { rerender } = render(renderSessionList([idle, job], null))
-        fireEvent.click(screen.getByTitle('/work/hapi'))
+        fireEvent.click(screen.getByTitle('/work/berry'))
         expect(getProjectPanel().getAttribute('data-open')).toBeNull()
         rerender(renderSessionList([idle, job], 'job'))
         rerender(renderSessionList([idle, { ...job, attachedJob: { ...job.attachedJob!, heartbeatAt: 1 } }], 'job'))
@@ -1551,12 +1551,12 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-first',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-next',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Next task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Next task', flavor: 'codex' },
             })
         ]
         const { rerender } = render(renderSessionList(sessions))
@@ -1572,7 +1572,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 110,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
         ], 'session-next'))
 
@@ -1587,12 +1587,12 @@ describe('SessionList collapse behavior', () => {
                 id: 'session-pinned',
                 pinned: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Pinned task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Pinned task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1612,13 +1612,13 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-quiet',
                 active: true,
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Quiet task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Quiet task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
@@ -1639,12 +1639,12 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-idle',
                 updatedAt: 50,
-                metadata: { path: '/work/hapi', name: 'Idle task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Idle task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions))
@@ -1674,17 +1674,17 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, null))
 
-        const projectHeader = screen.getByTitle('/work/hapi')
+        const projectHeader = screen.getByTitle('/work/berry')
         const projectPanel = projectHeader.nextElementSibling
         expect(projectPanel?.getAttribute('data-open')).toBeNull()
 
@@ -1717,17 +1717,17 @@ describe('SessionList collapse behavior', () => {
             makeSession({
                 id: 'session-selected',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Selected task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Selected task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-match',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions, 'session-selected'))
 
-        const projectHeader = screen.getByTitle('/work/hapi')
+        const projectHeader = screen.getByTitle('/work/berry')
         const projectPanel = projectHeader.nextElementSibling
         await waitFor(() => {
             expect(projectPanel?.getAttribute('data-open')).toBe('true')
@@ -1756,7 +1756,7 @@ describe('SessionList collapse behavior', () => {
                 active: true,
                 thinking: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Running task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Running task', flavor: 'codex' },
             }),
         ]
         render(renderSessionList(sessions))
@@ -1802,7 +1802,7 @@ describe('SessionList collapse behavior', () => {
             id: `matching-${index + 1}`,
             updatedAt: 100 - index,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Matching task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1829,11 +1829,11 @@ describe('SessionList collapse behavior', () => {
         const sessions = [makeSession({
             id: 'session-closed',
             updatedAt: 100,
-            metadata: { path: '/work/hapi', name: 'Closed task', flavor: 'codex' },
+            metadata: { path: '/work/berry', name: 'Closed task', flavor: 'codex' },
         })]
         render(renderSessionList(sessions, null))
 
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         expect(screen.queryByRole('button', { name: /Closed task/ })).toBeNull()
 
         fireEvent.click(header)
@@ -1852,11 +1852,11 @@ describe('SessionList collapse behavior', () => {
         const sessions = [makeSession({
             id: 'session-closed',
             updatedAt: 100,
-            metadata: { path: '/work/hapi', name: 'Closed task', flavor: 'codex' },
+            metadata: { path: '/work/berry', name: 'Closed task', flavor: 'codex' },
         })]
         render(renderSessionList(sessions, null))
 
-        const header = screen.getByTitle('/work/hapi')
+        const header = screen.getByTitle('/work/berry')
         fireEvent.click(header)
         const row = screen.getByRole('button', { name: /Closed task/ })
         fireEvent.contextMenu(row)
@@ -1879,14 +1879,14 @@ describe('SessionList collapse behavior', () => {
             id: `session-${index + 1}`,
             updatedAt: 100 - index,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
         }))
 
         render(renderSessionList(sessions, null))
-        fireEvent.click(screen.getByTitle('/work/hapi'))
+        fireEvent.click(screen.getByTitle('/work/berry'))
 
         expect(screen.getByRole('button', { name: 'Expand 2' })).toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Collapse 2' })).toBeNull()
@@ -1925,7 +1925,7 @@ describe('SessionList collapse behavior', () => {
             active: index > 0,
             pendingRequestsCount: index > 0 ? 1 : 0,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1956,7 +1956,7 @@ describe('SessionList collapse behavior', () => {
             active: index < 5,
             pendingRequestsCount: index < 5 ? 1 : 0,
             metadata: {
-                path: '/work/hapi',
+                path: '/work/berry',
                 name: `Task ${index + 1}`,
                 flavor: 'codex',
             },
@@ -1983,12 +1983,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2030,7 +2030,7 @@ describe('SessionList search toggle', () => {
             const matchingSession = makeSession({
                 id: 'content-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2088,7 +2088,7 @@ describe('SessionList search toggle', () => {
             const inactiveMatch = makeSession({
                 id: 'inactive-content-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Inactive content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Inactive content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2143,12 +2143,12 @@ describe('SessionList search toggle', () => {
                 id: 'active-content-match',
                 active: true,
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Active content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Active content match', flavor: 'codex' },
             })
             const inactiveMatch = makeSession({
                 id: 'inactive-content-match',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Inactive content match', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Inactive content match', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({ results: [] }),
@@ -2195,7 +2195,7 @@ describe('SessionList search toggle', () => {
             const session = makeSession({
                 id: 'content-truncated',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content truncated', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content truncated', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2239,7 +2239,7 @@ describe('SessionList search toggle', () => {
             const session = makeSession({
                 id: 'content-partial',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Content partial', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Content partial', flavor: 'codex' },
             })
             const api = {
                 searchSessionContent: vi.fn().mockResolvedValue({
@@ -2300,7 +2300,7 @@ describe('SessionList search toggle', () => {
                     sessions={[makeSession({
                         id: 'short-query-session',
                         updatedAt: 100,
-                        metadata: { path: '/work/hapi', name: 'Short query session', flavor: 'codex' },
+                        metadata: { path: '/work/berry', name: 'Short query session', flavor: 'codex' },
                     })]}
                     selectedSessionId={null}
                     onSelect={vi.fn()}
@@ -2332,12 +2332,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-jelly',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'jellybot task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'jellybot task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2377,12 +2377,12 @@ describe('SessionList search toggle', () => {
             makeSession({
                 id: 'session-match',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
             }),
             makeSession({
                 id: 'session-other',
                 updatedAt: 90,
-                metadata: { path: '/work/hapi', name: 'Other task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Other task', flavor: 'codex' },
             }),
         ]
 
@@ -2411,7 +2411,7 @@ describe('SessionList search toggle', () => {
         expect(screen.queryByPlaceholderText(SEARCH_PLACEHOLDER)).toBeNull()
         expect(screen.getByRole('button', { name: SEARCH_LABEL })).toHaveFocus()
         // The filter no longer narrows the (collapsed again) project group.
-        expect(within(screen.getByTitle('/work/hapi')).getByText('(2)')).toBeInTheDocument()
+        expect(within(screen.getByTitle('/work/berry')).getByText('(2)')).toBeInTheDocument()
     })
 
     it('keeps collapsed search chrome from sharing a shrink row with header actions (tiann/hapi#2039)', () => {
@@ -2420,7 +2420,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2484,7 +2484,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Matching task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Matching task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2542,7 +2542,7 @@ describe('SessionList search toggle', () => {
                         id: 'session-a',
                         updatedAt: now,
                         metadata: {
-                            path: '/work/hapi',
+                            path: '/work/berry',
                             name: 'Machine A task',
                             flavor: 'codex',
                             machineId: 'machine-a',
@@ -2614,7 +2614,7 @@ describe('SessionList search toggle', () => {
                         id: 'session-a',
                         updatedAt: now,
                         metadata: {
-                            path: '/work/hapi',
+                            path: '/work/berry',
                             name: 'Machine A task',
                             flavor: 'codex',
                             machineId: 'machine-a',
@@ -2679,7 +2679,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: Date.now(),
-                    metadata: { path: '/work/hapi', name: 'Quest width', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Quest width', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2731,7 +2731,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Wide header', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Wide header', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2765,7 +2765,7 @@ describe('SessionList search toggle', () => {
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Idle search', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Idle search', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2792,7 +2792,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2851,7 +2851,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
                 sessions={[makeSession({
                     id: 'session-1',
                     updatedAt: 100,
-                    metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                    metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
                 })]}
                 selectedSessionId={null}
                 onSelect={vi.fn()}
@@ -2905,7 +2905,7 @@ expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocumen
             makeSession({
                 id: 'session-1',
                 updatedAt: 100,
-                metadata: { path: '/work/hapi', name: 'Task', flavor: 'codex' },
+                metadata: { path: '/work/berry', name: 'Task', flavor: 'codex' },
             }),
         ]))
 

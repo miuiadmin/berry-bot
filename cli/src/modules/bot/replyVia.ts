@@ -8,14 +8,14 @@
  * - `'caller'` this CLI process watches the peer and posts the reply (the
  *             historical `waitForReply`; nine flavors only).
  *
- * A bot knows itself through `botId` (MCP) or `HAPI_BOT_ID` (shell). Workers a
+ * A bot knows itself through `botId` (MCP) or `BERRY_BOT_ID` (shell). Workers a
  * bot opens get the worker contract appended to their remit so they report
  * properly and stop before irreversible actions.
  */
 
-import { HAPI_BOT_ID_ENV, HAPI_BOT_NAME_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_BOT_ID_ENV, BERRY_BOT_NAME_ENV } from '@/agent/berrySessionEnv'
 import { BotClientError, isHubRejection } from './botClient'
-import { HAPI_SESSION_ID_ENV } from '@/agent/hapiSessionEnv'
+import { BERRY_SESSION_ID_ENV } from '@/agent/berrySessionEnv'
 
 export type PeerReplyVia = 'caller' | 'hub'
 
@@ -25,15 +25,15 @@ export const PEER_REPLY_VIA_VALUES: readonly PeerReplyVia[] = ['caller', 'hub']
 export const PEER_REPLY_VIA_PARAM_DESCRIPTION =
     'Where the peer\'s reply is awaited when it finishes its turn. ' +
     '"hub": register a receipt; the hub posts the reply into this session (default for bots; works for every agent flavor; survives restarts). ' +
-    '"caller": this session\'s hapi process watches the peer and posts the reply (same as waitForReply; Claude, Codex, Cursor, OpenCode, Copilot, Kimi, Grok, DSH, Antigravity only). ' +
+    '"caller": this session\'s berry-bot process watches the peer and posts the reply (same as waitForReply; Claude, Codex, Cursor, OpenCode, Copilot, Kimi, Grok, DSH, Antigravity only). ' +
     'Overrides waitForReply. End your turn after calling; do not poll.'
 
 /** Help text for the shell `--receipt` flag (ping-peer / spawn-peer). */
 export const PEER_RECEIPT_FLAG_HELP =
     '--receipt hub|caller   Where the peer\'s reply is awaited. hub: the hub posts it into this session when the ' +
-    'peer\'s turn ends (any agent flavor; survives restarts; needs HAPI_SESSION_ID). caller: this process waits for the ' +
+    'peer\'s turn ends (any agent flavor; survives restarts; needs BERRY_SESSION_ID). caller: this process waits for the ' +
     'peer and posts the reply itself (may block for hours; Claude, Codex, Cursor, OpenCode, Copilot, Kimi, Grok, DSH, ' +
-    'Antigravity only). Default in a bot session (HAPI_BOT_ID): hub; otherwise no reply is posted.';
+    'Antigravity only). Default in a bot session (BERRY_BOT_ID): hub; otherwise no reply is posted.';
 
 export function parseReplyVia(value: string | undefined): PeerReplyVia | undefined {
     const trimmed = (value ?? '').trim().toLowerCase()
@@ -45,12 +45,12 @@ export function parseReplyVia(value: string | undefined): PeerReplyVia | undefin
 // ── Bot identity ─────────────────────────────────────────────────────────
 
 export function botIdFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-    const id = (env[HAPI_BOT_ID_ENV] ?? '').trim()
+    const id = (env[BERRY_BOT_ID_ENV] ?? '').trim()
     return id || undefined
 }
 
 export function botNameFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
-    const name = (env[HAPI_BOT_NAME_ENV] ?? '').trim()
+    const name = (env[BERRY_BOT_NAME_ENV] ?? '').trim()
     return name || null
 }
 
@@ -70,28 +70,28 @@ export function isBotSession(botId: string | undefined, env: NodeJS.ProcessEnv =
  * would count as the owner's instead of the bot's.
  */
 export function requireWriteFromSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
-    const sessionId = (env[HAPI_SESSION_ID_ENV] ?? '').trim() || undefined
+    const sessionId = (env[BERRY_SESSION_ID_ENV] ?? '').trim() || undefined
     if (!sessionId && isBotSession(undefined, env)) {
         throw new BotClientError(
             'bad_args',
-            'this bot session has no HAPI_SESSION_ID, so it cannot write the ledger as the bot (a write without it would count as the owner\'s)'
+            'this bot session has no BERRY_SESSION_ID, so it cannot write the ledger as the bot (a write without it would count as the owner\'s)'
         )
     }
     return sessionId
 }
 
 /**
- * The session a bot may act on with `hapi task`: only its own home chat.
+ * The session a bot may act on with `berry-bot task`: only its own home chat.
  * Outside a bot session any session is allowed (the command is everyone's).
  */
 export function assertTaskSessionAllowed(explicitSessionId: string | undefined, env: NodeJS.ProcessEnv = process.env): void {
     const explicit = (explicitSessionId ?? '').trim()
     if (!explicit || !isBotSession(undefined, env)) return
-    const own = (env[HAPI_SESSION_ID_ENV] ?? '').trim()
+    const own = (env[BERRY_SESSION_ID_ENV] ?? '').trim()
     if (explicit !== own) {
         throw new BotClientError(
             'forbidden',
-            'a bot schedules only itself: --session must be this session (HAPI_SESSION_ID); to run something in another session, open or message it with the peer tools'
+            'a bot schedules only itself: --session must be this session (BERRY_SESSION_ID); to run something in another session, open or message it with the peer tools'
         )
     }
 }
@@ -164,7 +164,7 @@ export async function settlePeerReply(options: SettlePeerReplyOptions): Promise<
     }
     const callerSessionId = (options.callerSessionId ?? '').trim()
     if (!callerSessionId) {
-        return { mode: 'unavailable', forwarded: false, note: '; the calling session id is unknown (HAPI_SESSION_ID), so the reply cannot be posted back; check it with inspect_peer' }
+        return { mode: 'unavailable', forwarded: false, note: '; the calling session id is unknown (BERRY_SESSION_ID), so the reply cannot be posted back; check it with inspect_peer' }
     }
 
     if (options.via === 'hub') {
@@ -209,7 +209,7 @@ export async function settlePeerReply(options: SettlePeerReplyOptions): Promise<
         const fallback = await settlePeerReply({ ...options, via: 'caller' })
         return {
             ...fallback,
-            note: `; hub receipt registration failed (${reason}) — falling back to this session's hapi process${fallback.note.replace(/^; /, ': ')}`
+            note: `; hub receipt registration failed (${reason}) — falling back to this session's berry-bot process${fallback.note.replace(/^; /, ': ')}`
         }
     }
 
@@ -235,8 +235,8 @@ export type WorkerContractIdentity = { botId: string; botName: string | null }
  */
 export function formatWorkerContract(identity: WorkerContractIdentity): string {
     const who = identity.botName
-        ? `the HAPI bot "${identity.botName}" (id ${identity.botId})`
-        : `HAPI bot ${identity.botId}`
+        ? `Berry Bot coordinator "${identity.botName}" (id ${identity.botId})`
+        : `Berry Bot coordinator ${identity.botId}`
     return [
         '## Worker contract',
         '',

@@ -4,7 +4,7 @@ import type {
     ModelCatalogMachineStatus,
     ModelCatalogSourceView,
     UpdateModelCatalogSourceRequest,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { apiErrorMessage } from '@/api/client'
 import { catalogChangeErrorMessage, machineActionOutcome, machineLastTriedAt } from '@/lib/modelCatalogLabels'
 import { SettingsSwitch } from '@/components/settings/SettingsPrimitives'

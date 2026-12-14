@@ -1,3 +1,4 @@
+import { enrolled } from '../apiRollout'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +9,23 @@ import type { VisibilityState } from '../../visibility/visibilityTracker'
 import type { VisibilityTracker } from '../../visibility/visibilityTracker'
 import type { WebAppEnv } from '../middleware/auth'
 import { compressSseResponse } from '../sseCompression'
+import { timelineRecoveryEnabled } from '../timelinePolicy'
 import { requireSession } from './guards'
+
+function heartbeatTimeline(getSyncEngine: () => SyncEngine | null, sessionId: string | null, namespace: string) {
+    if (!sessionId) return undefined
+    try {
+        if (!timelineRecoveryEnabled()) return undefined
+        // Recheck persisted namespace ownership on every beat, never reuse an earlier stamp.
+        const stamp = getSyncEngine()?.getTimelineStamp(sessionId, namespace)
+        if (typeof stamp === 'string' && /^[0-9a-f]{32}$/.test(stamp)) {
+            return { contract: 1, sessionId, stamp }
+        }
+    } catch {
+        // Recovery is optional; a failed lookup must not break the keepalive.
+    }
+    return undefined
+}
 
 function parseOptionalId(value: string | undefined): string | null {
     if (!value) {
@@ -87,6 +104,7 @@ export function createEventsRoutes(
             }
         }
 
+        const timelineSessionId = all || summaryOnly || machineId || !enrolled(c) ? null : resolvedSessionId
         c.header('X-Accel-Buffering', 'no')
         const response = streamSSE(c, async (stream) => {
             // Reconnects supply the last SSE id they saw; when the manager
@@ -115,7 +133,8 @@ export function createEventsRoutes(
                             type: 'heartbeat',
                             namespace,
                             data: {
-                                timestamp: Date.now()
+                                timestamp: Date.now(),
+                                timeline: heartbeatTimeline(getSyncEngine, timelineSessionId, namespace)
                             }
                         })
                     })

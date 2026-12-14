@@ -1,11 +1,11 @@
-import { extractNotifySummary } from '@hapi/protocol/messages'
+import { extractNotifySummary } from '@berry/protocol/messages'
 import type { AgentMessage } from '@/agent/types'
 
 /**
  * #2267 — after a turn closes with `AGENT_NOTIFY_SUMMARY` `status:"done"`,
  * Cursor's finished-shell / `notify_on_output` wake injects *"Briefly inform
  * the user…"* and forces another assistant turn. Exhortation loses to that
- * system prompt; HAPI must drop the harness-resume *speech* instead.
+ * system prompt; Berry Bot must drop the harness-resume *speech* instead.
  *
  * Scope: Cursor ACP launcher only. Soft-steer still in flight stays exempt.
  * Once `closedWithDone`, speech stays suppressed through prompt() drain windows
@@ -20,7 +20,7 @@ export function createPostCloseHarnessGate(): PostCloseHarnessGate {
     return { closedWithDone: false }
 }
 
-/** Reset when the next HAPI prompt's message handler is installed (post-swap). */
+/** Reset when the next Berry Bot prompt's message handler is installed (post-swap). */
 export function clearPostCloseGateForNewUserPrompt(gate: PostCloseHarnessGate): void {
     gate.closedWithDone = false
 }

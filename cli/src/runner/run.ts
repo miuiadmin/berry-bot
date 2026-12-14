@@ -40,8 +40,8 @@ import {
     trackedSharedWrapperPidsWithSiblings,
     wrapperHasActiveSiblingRoots,
 } from '@/runner/sharedSessionStop';
-import { PERMISSION_MODES } from '@hapi/protocol/modes';
-import { RUNNER_CAPABILITIES } from '@hapi/protocol';
+import { PERMISSION_MODES } from '@berry/protocol/modes';
+import { RUNNER_CAPABILITIES } from '@berry/protocol';
 import { monotonicTimeMs, withRetry } from '@/utils/time';
 import { isRetryableConnectionError } from '@/utils/errorUtils';
 
@@ -60,9 +60,9 @@ import { scheduleCursorModelsPrewarm } from '@/modules/common/cursorModelsPrewar
 import { isLinkedGitWorktree } from '@/utils/isLinkedGitWorktree';
 import { agentUnavailableMessage, getAgentAvailability } from '@/agent/agentAvailability';
 import { copyCodexConfigFile, resolveCodexHome } from '@/codex/utils/codexHome';
-import { HAPI_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch';
+import { BERRY_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch';
 import { handLaunchPlanToWrapper, hubEntriesForSession, launchPlanMark, launchPlanStdio, waitForLaunchHandovers } from '@/agentModelConfig/launchHandover';
-import { HAPI_HUB_ENTRIES_ENV } from '@/agentModelConfig/launchResolution';
+import { BERRY_HUB_ENTRIES_ENV } from '@/agentModelConfig/launchResolution';
 
 /**
  * Build hub-entry environment overrides for a newly spawned session child so it
@@ -79,13 +79,13 @@ export function buildSpawnHubEntryEnv(
     ? normalizeHubEntryUrl(activeHubEntry)
     : hubEntryManager?.getActiveBaseUrl();
   if (resolvedActive) {
-    env[HAPI_HUB_ENTRY_ENV] = resolvedActive;
+    env[BERRY_HUB_ENTRY_ENV] = resolvedActive;
   }
   const fallbacks = hubEntryManager?.getFallbackUrls() ?? [];
   if (fallbacks.length > 0) {
-    env.HAPI_API_FALLBACK_URLS = fallbacks.join(',');
-  } else if (typeof baseEnv.HAPI_API_FALLBACK_URLS === 'string' && baseEnv.HAPI_API_FALLBACK_URLS.trim()) {
-    env.HAPI_API_FALLBACK_URLS = baseEnv.HAPI_API_FALLBACK_URLS;
+    env.BERRY_API_FALLBACK_URLS = fallbacks.join(',');
+  } else if (typeof baseEnv.BERRY_API_FALLBACK_URLS === 'string' && baseEnv.BERRY_API_FALLBACK_URLS.trim()) {
+    env.BERRY_API_FALLBACK_URLS = baseEnv.BERRY_API_FALLBACK_URLS;
   }
   return env;
 }
@@ -118,9 +118,9 @@ export function redactSpawnOptionsForLog(options: SpawnSessionOptions): Record<s
 }
 
 /**
- * Deduplicates a preallocated HAPI-row spawn only while its child is alive.
+ * Deduplicates a preallocated Berry Bot-row spawn only while its child is alive.
  * A lost acknowledgement can retry safely, but a later resume after that
- * child exits must be allowed to start a new child for the same HAPI row.
+ * child exits must be allowed to start a new child for the same Berry Bot row.
  */
 export type SpawnDeduplicator = ((options: SpawnSessionOptions) => Promise<SpawnSessionResult>) & {
   recoverChild: (existingSessionId: string, result: SpawnSessionResult) => void
@@ -232,9 +232,9 @@ export function releaseRecoveredSpawnDedupe(
 export type AliveSessionSources = {
   /** PID -> runner-tracked session (primary id plus shared concurrent sessions). */
   trackedByPid: Map<number, TrackedSession>;
-  /** PID -> HAPI row id this child generation was spawned for. */
+  /** PID -> Berry Bot row id this child generation was spawned for. */
   sessionIdByChildPid: Map<number, string>;
-  /** PID -> webhook-confirmed HAPI session id. */
+  /** PID -> webhook-confirmed Berry Bot session id. */
   confirmedSessionIdByPid: Map<number, string>;
   isChildStopping: (sessionId: string) => boolean;
   /** OS-level liveness check; injectable for tests. */
@@ -280,7 +280,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   //
   // In case the setup malfunctions - our signal handlers will not properly
   // shut down. We will force exit the process with code 1.
-  let requestShutdown: (source: 'hapi-app' | 'hapi-cli' | 'os-signal' | 'exception', errorMessage?: string) => void;
+  let requestShutdown: (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => void;
   /**
    * The fallback armed by the latest shutdown request: a forced exit with
    * code 1 a second on, for a start that malfunctions before the cleanup can
@@ -292,7 +292,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   let shutdownFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Whether the cleanup has begun: the fallback's line says which it found — a start that never got that far, or a cleanup still waiting. */
   let cleanupStarted = false;
-  let resolvesWhenShutdownRequested = new Promise<({ source: 'hapi-app' | 'hapi-cli' | 'os-signal' | 'exception', errorMessage?: string })>((resolve) => {
+  let resolvesWhenShutdownRequested = new Promise<({ source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string })>((resolve) => {
     requestShutdown = (source, errorMessage) => {
       logger.debug(`[RUNNER RUN] Requesting shutdown (source: ${source}, errorMessage: ${errorMessage})`);
 
@@ -361,7 +361,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
 
   // Detect authorized handoff from a parent runner doing the
   // mtime-drift self-restart (see heartbeat block below). The parent sets
-  // HAPI_RUNNER_HANDOFF_FROM_PID=<parent_pid> on the spawned child's env;
+  // BERRY_RUNNER_HANDOFF_FROM_PID=<parent_pid> on the spawned child's env;
   // if it matches the live state pid, we are the explicit replacement and
   // must NOT trigger `stopRunner()` (parent will voluntarily release the
   // lock and exit once it sees our pid in state).
@@ -375,14 +375,14 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   // machine went offline with no runner at all.
   //
   // New protocol:
-  //   - Parent: spawn child with HAPI_RUNNER_HANDOFF_FROM_PID env, then
+  //   - Parent: spawn child with BERRY_RUNNER_HANDOFF_FROM_PID env, then
   //     release lock, then wait for state.pid to change to a different
   //     live pid. On wait-timeout the parent re-acquires the lock and
   //     defers retry; on wait-success the parent clearInterval + exit.
   //   - Child: detect env, skip stopRunner(), skip the version-match
   //     early-exit, acquire the lock with a longer retry window (parent
   //     releases asynchronously, so we may need to wait).
-  const handoffFromPidRaw = process.env.HAPI_RUNNER_HANDOFF_FROM_PID;
+  const handoffFromPidRaw = process.env.BERRY_RUNNER_HANDOFF_FROM_PID;
   const handoffFromPid = handoffFromPidRaw ? Number(handoffFromPidRaw) : NaN;
   let isAuthorizedHandoff = false;
   if (Number.isFinite(handoffFromPid) && handoffFromPid > 0) {
@@ -391,7 +391,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       isAuthorizedHandoff = true;
       logger.debug(`[RUNNER RUN] Authorized handoff from parent runner PID ${handoffFromPid}; skipping stopRunner() and version-match short-circuit`);
     } else {
-      logger.debug(`[RUNNER RUN] HAPI_RUNNER_HANDOFF_FROM_PID=${handoffFromPidRaw} set but no matching live parent in state (state.pid=${existingState?.pid ?? 'none'}); ignoring handoff signal`);
+      logger.debug(`[RUNNER RUN] BERRY_RUNNER_HANDOFF_FROM_PID=${handoffFromPidRaw} set but no matching live parent in state (state.pid=${existingState?.pid ?? 'none'}); ignoring handoff signal`);
     }
   }
 
@@ -439,7 +439,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // Setup state - key by PID
     const pidToTrackedSession = new Map<number, TrackedSession>();
     // Retained until actual child exit even if webhook timeout removes normal
-    // tracking, so confirmed exit can be attributed to the requested HAPI row.
+    // tracking, so confirmed exit can be attributed to the requested Berry Bot row.
     const pidToRequestedSessionId = new Map<number, string>();
     const pidToConfirmedSessionId = new Map<number, string>();
     // Generation-local: PIDs whose TrackedSession was dropped by webhook timeout.
@@ -563,7 +563,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // Session spawning awaiter system
     const pidToAwaiter = new Map<number, (session: TrackedSession) => void>();
     const pidToErrorAwaiter = new Map<number, (errorMessage: string) => void>();
-    // existingSessionId identifies the HAPI row, not a permanent spawn request.
+    // existingSessionId identifies the Berry Bot row, not a permanent spawn request.
     // Keep the dedupe entry only while this runner still owns the child PID.
     const existingSessionIdByChildPid = new Map<number, string>();
     // PIDs the runner is deliberately killing (archive/stop/switch), consumed
@@ -594,7 +594,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       ? Object.entries(session.sharedSessions).map(([happySessionId, metadata]) => ({ ...session, happySessionId, happySessionMetadataFromLocalWebhook: metadata }))
       : [session]);
 
-    // Handle webhook from HAPI session reporting itself
+    // Handle webhook from Berry Bot session reporting itself
     const onHappySessionWebhook = (sessionId: string, sessionMetadata: Metadata) => {
       logger.debugLargeJson(`[RUNNER RUN] Session reported`, sessionMetadata);
 
@@ -642,7 +642,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           persisted.flavor = sessionMetadata.flavor ?? persisted.flavor;
           persistResumeProcesses();
         } else {
-          // Fresh Claude/etc. spawns often have no reserved HAPI id at spawn
+          // Fresh Claude/etc. spawns often have no reserved Berry Bot id at spawn
           // time, so nothing was persisted then. Once the webhook names the
           // row, keep a durable PID mapping so stopSession can still reap
           // after in-memory tracking is dropped (#1910).
@@ -686,7 +686,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           // spawn out, or the runner restarted before the webhook (no stamp).
           // Shared Codex must never be killed here (siblings). Nonshared
           // post-restart CLIs must be adopted so StopSession can find them —
-          // Claude often has no HAPI id on argv yet (#1910 / #1911).
+          // Claude often has no Berry Bot id on argv yet (#1910 / #1911).
           const timedOutByThisRunner = webhookTimeoutOrphanPids.has(pid);
           // Adoption persists this marker as the generation a later stopSession
           // may tree-kill, so the webhook must prove it still owns the PID
@@ -756,7 +756,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         // New session started externally (terminal)
         const trackedSession: TrackedSession = {
           ...(sessionMetadata.capabilities?.concurrentClients ? { sharedSessions: { [sessionId]: sessionMetadata } } : {}),
-          startedBy: 'hapi directly - likely by user from terminal',
+          startedBy: 'berry-bot directly - likely by user from terminal',
           happySessionId: sessionId,
           happySessionMetadataFromLocalWebhook: sessionMetadata,
           pid
@@ -877,8 +877,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
 
       if (sessionType === 'worktree') {
         // Cursor Agent has native `--worktree` under ~/.cursor/worktrees/. Prefer that
-        // over HAPI's sibling-directory worktree so Cursor sandbox/skills see the same layout.
-        // Exception: if `directory` is already a linked git worktree (e.g. HAPI feature
+        // over Berry Bot's sibling-directory worktree so Cursor sandbox/skills see the same layout.
+        // Exception: if `directory` is already a linked git worktree (e.g. Berry Bot feature
         // worktree or driver/), nesting `--cursor-worktree` hangs ACP initialize (#1085).
         if (agent === 'cursor') {
           spawnDirectory = directory;
@@ -943,7 +943,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           if (options.agent === 'codex') {
 
             // Create a temporary directory for Codex
-            const codexHomeDir = await fs.mkdtemp(join(os.tmpdir(), 'hapi-codex-'));
+            const codexHomeDir = await fs.mkdtemp(join(os.tmpdir(), 'berry-bot-codex-'));
 
             // Preserve user MCP/config settings while keeping token auth isolated.
             copiedCodexConfigPath = await copyCodexConfigFile(resolveCodexHome(), codexHomeDir);
@@ -965,11 +965,11 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         if (worktreeInfo) {
           extraEnv = {
             ...extraEnv,
-            HAPI_WORKTREE_BASE_PATH: worktreeInfo.basePath,
-            HAPI_WORKTREE_BRANCH: worktreeInfo.branch,
-            HAPI_WORKTREE_NAME: worktreeInfo.name,
-            HAPI_WORKTREE_PATH: worktreeInfo.worktreePath,
-            HAPI_WORKTREE_CREATED_AT: String(worktreeInfo.createdAt)
+            BERRY_WORKTREE_BASE_PATH: worktreeInfo.basePath,
+            BERRY_WORKTREE_BRANCH: worktreeInfo.branch,
+            BERRY_WORKTREE_NAME: worktreeInfo.name,
+            BERRY_WORKTREE_PATH: worktreeInfo.worktreePath,
+            BERRY_WORKTREE_CREATED_AT: String(worktreeInfo.createdAt)
           };
         }
 
@@ -992,14 +992,14 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         // is built on this. The table is named only when there is more than one: with the primary alone,
         // nothing changes.
         const hubEntries = hubEntriesForSession({
-          hubEntry: spawnHubEnv[HAPI_HUB_ENTRY_ENV],
+          hubEntry: spawnHubEnv[BERRY_HUB_ENTRY_ENV],
           primaryUrl: configuration.apiUrl,
-          fallbackUrlsEnv: spawnHubEnv.HAPI_API_FALLBACK_URLS ?? process.env.HAPI_API_FALLBACK_URLS
+          fallbackUrlsEnv: spawnHubEnv.BERRY_API_FALLBACK_URLS ?? process.env.BERRY_API_FALLBACK_URLS
         });
         extraEnv = {
           ...extraEnv,
           // Hub addresses, no secret: the session's proxy tries them in this order.
-          ...(hubEntries ? { [HAPI_HUB_ENTRIES_ENV]: JSON.stringify(hubEntries) } : {}),
+          ...(hubEntries ? { [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(hubEntries) } : {}),
           // No secret either, and only with a plan: it says the plan is on the child's standard
           // input, and only then does the child read it. The plan itself is never in here — it
           // carries the session's token, and a process's initial environment stays readable (ps -E)
@@ -1069,7 +1069,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           if (spawnErrorBeforePidCheck) {
             details.push(formatSpawnError(spawnErrorBeforePidCheck));
           }
-          const errorMessage = `Failed to spawn HAPI process - no PID returned (${details.join('; ')})`;
+          const errorMessage = `Failed to spawn Berry Bot process - no PID returned (${details.join('; ')})`;
           logger.debug('[RUNNER RUN] Failed to spawn process - no PID returned', spawnErrorBeforePidCheck ?? null);
           reportSpawnOutcomeToHub?.({
             type: 'error',
@@ -1093,7 +1093,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         }
 
         // The OS process now exists, so this is the point where a new generation
-        // invalidates exit evidence left by an older child with the same HAPI ID.
+        // invalidates exit evidence left by an older child with the same Berry Bot ID.
         for (const id of [options.sessionId, options.existingSessionId, options.reservedSessionId]) {
           if (id) invalidateVerifiedExit(id);
         }
@@ -1106,7 +1106,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         }
         invalidateVerifiedExit(`PID-${pid}`);
         logger.debug(`[RUNNER RUN] Spawned process with PID ${pid}`);
-        const webhookTimeoutMs = sessionStartupTimeout(options.agent, process.env.HAPI_RUNNER_WEBHOOK_TIMEOUT_MS);
+        const webhookTimeoutMs = sessionStartupTimeout(options.agent, process.env.BERRY_RUNNER_WEBHOOK_TIMEOUT_MS);
         let observedExitCode: number | null = null;
         let observedExitSignal: NodeJS.Signals | null = null;
         const buildWebhookFailureMessage = (reason: 'timeout' | 'exit-before-webhook' | 'process-error-before-webhook'): string => {
@@ -1143,7 +1143,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           }
 
           if (reason === 'timeout') {
-            message += '. Adjust HAPI_RUNNER_WEBHOOK_TIMEOUT_MS on the runner host and restart the runner to change this wait';
+            message += '. Adjust BERRY_RUNNER_WEBHOOK_TIMEOUT_MS on the runner host and restart the runner to change this wait';
           }
 
           const trimmedTail = stderrTail.trim();
@@ -1245,7 +1245,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         }
         const spawnResult = recoverableStartup ? await recoverableStartup.result : await new Promise<SpawnSessionResult>((resolve) => {
           // Set timeout for webhook. Default is 15s but can be raised via
-          // HAPI_RUNNER_WEBHOOK_TIMEOUT_MS for users on slow models
+          // BERRY_RUNNER_WEBHOOK_TIMEOUT_MS for users on slow models
           // (e.g. opus[1m] --resume).
           const timeout = setTimeout(() => {
             void (async () => {
@@ -1438,7 +1438,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       };
 
       // After a mapped/persisted PID path succeeds, still scan argv for other
-      // generations of the same HAPI id (untracked orphans from an earlier
+      // generations of the same Berry Bot id (untracked orphans from an earlier
       // runner) before reporting stopped/already_gone (#1910). Skip only PIDs
       // that still host active shared siblings — never skip the whole scan.
       // Protect tracked wrappers even when the durable runtime registry is
@@ -1548,7 +1548,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       if (sharedRuntime) {
         try {
           const { runtimeControl } = await import('@/codex/shared/frontend');
-          await runtimeControl(sharedRuntime, 'hapi/stopSession', sessionId);
+          await runtimeControl(sharedRuntime, 'berry-bot/stopSession', sessionId);
           const tracked = pidToTrackedSession.get(sharedRuntime.pid);
           if (tracked) {
             const detach = detachSharedRootFromWrapper(tracked, sessionId);
@@ -1762,7 +1762,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           }
 
           // A stop request starts termination but does not prove that a detached
-          // child is gone. Keep its HAPI-row dedupe key until exit/stale detection.
+          // child is gone. Keep its Berry Bot-row dedupe key until exit/stale detection.
           const existingSessionId = existingSessionIdByChildPid.get(pid);
           if (existingSessionId) {
             spawnSession.markChildStopping(existingSessionId);
@@ -1790,8 +1790,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       }
 
       // Webhook timeout can remove the normal TrackedSession before the process
-      // actually exits. Retain the requested HAPI ID -> PID relation so Hub can
-      // still terminate that exact generation by HAPI ID.
+      // actually exits. Retain the requested Berry Bot ID -> PID relation so Hub can
+      // still terminate that exact generation by Berry Bot ID.
       const fallbackPids = new Set([
         ...pidToRequestedSessionId.keys(),
         ...pidToConfirmedSessionId.keys(),
@@ -1808,7 +1808,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           if (generation === 'quarantined') return 'still_alive';
           if (generation === 'exited') {
             // PID reuse: drop the stale mapping, but do NOT claim already_gone
-            // or write a verified-exit tombstone — the HAPI CLI for this session
+            // or write a verified-exit tombstone — the Berry Bot CLI for this session
             // may still be alive under a different PID (#1910). Continue so
             // other fallback PIDs / argv orphan scan can still reap it.
             discardStaleProcess(pid);
@@ -1857,7 +1857,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       }
 
       // Maps missed (or marker-mismatch cleared a stale row). Scan live argv for
-      // `--started-by runner` + this HAPI session id and tree-kill matches —
+      // `--started-by runner` + this Berry Bot session id and tree-kill matches —
       // excluding PIDs that still host active shared sibling roots (registry
       // and/or in-memory tracked wrappers).
       {
@@ -1992,7 +1992,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       getChildren: getCurrentChildren,
       stopSession,
       spawnSession,
-      requestShutdown: () => requestShutdown('hapi-cli'),
+      requestShutdown: () => requestShutdown('berry-bot-cli'),
       onHappySessionWebhook
     });
 
@@ -2010,8 +2010,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     //
     // Codex review #814 [Major]: previously `process.argv.slice(2)` was used,
     // but in compiled binary mode (`bun build --compile`) the raw argv shape is
-    // `[hapi, runner, start-sync, ...]` so slice(2) produced `['start-sync', ...]`.
-    // The replacement then spawned `hapi start-sync ...`, which `resolveCommand`
+    // `[berry-bot, runner, start-sync, ...]` so slice(2) produced `['start-sync', ...]`.
+    // The replacement then spawned `berry-bot start-sync ...`, which `resolveCommand`
     // now rejects as an unknown top-level command (previously it fell back to
     // Claude). `getCliArgs()` strips runtime + entrypoint
     // correctly in all execution modes.
@@ -2025,10 +2025,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       ? rawStartedWithArgv
       : ['runner', 'start-sync'];
     // Snapshot at start: did this runner opt out of version handoff via env?
-    // Persisted to runner.state.json so a later `hapi runner start` from a
+    // Persisted to runner.state.json so a later `berry-bot runner start` from a
     // shell where the env var is NOT set can still honour the opt-out
     // (Codex review #814 [Major] - controlClient.ts:192 fix).
-    const startedWithVersionHandoffDisabled = process.env.HAPI_DISABLE_VERSION_HANDOFF === '1';
+    const startedWithVersionHandoffDisabled = process.env.BERRY_DISABLE_VERSION_HANDOFF === '1';
 
     // Write initial runner state (no lock needed for state file)
     const fileState: RunnerLocallyPersistedState = {
@@ -2085,8 +2085,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // model relay, and active-entry broadcast to live/newly-spawned sessions.
     runnerHubEntryManager = new HubEntryManager({
       primaryUrl: configuration.apiUrl,
-      fallbackUrlsEnv: process.env.HAPI_API_FALLBACK_URLS,
-      failoverAfter: resolveFailoverThreshold(process.env.HAPI_API_FAILOVER_AFTER),
+      fallbackUrlsEnv: process.env.BERRY_API_FALLBACK_URLS,
+      failoverAfter: resolveFailoverThreshold(process.env.BERRY_API_FAILOVER_AFTER),
       enablePrimaryProbe: true,
       stateFilePath: activeHubEntryFilePath(),
       persistState: true,
@@ -2095,7 +2095,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     setSharedHubEntryManager(runnerHubEntryManager);
 
     // Create API client bound to runner's HubEntryManager so startup registration
-    // automatically fails over across HAPI_API_FALLBACK_URLS when primary is down.
+    // automatically fails over across BERRY_API_FALLBACK_URLS when primary is down.
     const api = await ApiClient.create({ hubEntryManager: runnerHubEntryManager });
 
     const workspaceRoots = resolveWorkspaceRoots(options.workspaceRoots);
@@ -2227,7 +2227,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     apiMachine.setRPCHandlers({
       spawnSession,
       stopSession,
-      requestShutdown: () => requestShutdown('hapi-app')
+      requestShutdown: () => requestShutdown('berry-bot-app')
     });
 
     // Connect to server
@@ -2239,7 +2239,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // Visible startup banner. Use console.log so it always appears on stdout,
     // regardless of the verbose/quiet logger setting.
     console.log('');
-    console.log('Hapi runner started.');
+    console.log('Berry Bot runner started.');
     console.log(`  Workspace roots: ${workspaceRoots?.join(', ') ?? '(not set — browsing and spawning are unrestricted)'}`);
     console.log(`  Hub URL:        ${runnerHubEntryManager.getActiveBaseUrl()}${runnerHubEntryManager.isOnFallback() ? ` (fallback; primary: ${runnerHubEntryManager.getPrimaryBaseUrl()})` : ''}`);
     console.log(`  Machine ID:     ${machine.id}`);
@@ -2290,7 +2290,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // 2. Check if runner needs update
     // 3. If outdated, restart with latest version
     // 4. Write heartbeat
-    const heartbeatIntervalMs = parseInt(process.env.HAPI_RUNNER_HEARTBEAT_INTERVAL || '60000');
+    const heartbeatIntervalMs = parseInt(process.env.BERRY_RUNNER_HEARTBEAT_INTERVAL || '60000');
     let heartbeatRunning = false
     // Timestamp (ms) gate for handoff retries after a failed spawn or timed-out
     // handoff. Per Codex review #814 [Major], we previously mutated
@@ -2360,12 +2360,12 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // Check if runner needs update.
       // Skip entirely when the operator owns process supervision (systemd, tmux,
       // custom rebuild pipelines, etc.) and source mtimes change for reasons
-      // unrelated to an actual npm upgrade. HAPI_DISABLE_VERSION_HANDOFF=1
+      // unrelated to an actual npm upgrade. BERRY_DISABLE_VERSION_HANDOFF=1
       // keeps the rest of the heartbeat (session pruning, state file
       // persistence) intact.
-      if (process.env.HAPI_DISABLE_VERSION_HANDOFF === '1') {
+      if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') {
         if (process.env.DEBUG) {
-          logger.debug('[RUNNER RUN] HAPI_DISABLE_VERSION_HANDOFF=1 set, skipping mtime/version drift self-restart');
+          logger.debug('[RUNNER RUN] BERRY_DISABLE_VERSION_HANDOFF=1 set, skipping mtime/version drift self-restart');
         }
       } else {
         const installedCliMtimeMs = getInstalledCliMtimeMs();
@@ -2410,7 +2410,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             heartbeatRunning = false;
           };
 
-          // Spawn the replacement with HAPI_RUNNER_HANDOFF_FROM_PID set so
+          // Spawn the replacement with BERRY_RUNNER_HANDOFF_FROM_PID set so
           // the child knows it is an authorized handoff and must NOT call
           // stopRunner() against us before writing its own state.
           // Codex review #814 [Major] on run.ts:892.
@@ -2420,7 +2420,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
               stdio: 'ignore',
               env: {
                 ...process.env,
-                HAPI_RUNNER_HANDOFF_FROM_PID: String(process.pid)
+                BERRY_RUNNER_HANDOFF_FROM_PID: String(process.pid)
               }
             });
           } catch (error) {
@@ -2431,7 +2431,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
 
           // Release the lock so the child can acquire it. The child is
           // configured (above, in its startRunner() entry) with a longer
-          // lock-retry window when HAPI_RUNNER_HANDOFF_FROM_PID is set, so
+          // lock-retry window when BERRY_RUNNER_HANDOFF_FROM_PID is set, so
           // it will wait through this release. We deliberately release
           // BEFORE waitForRunnerHandoff to break the original deadlock:
           // child cannot write state (and thus cannot signal handoff
@@ -2505,7 +2505,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     }, heartbeatIntervalMs); // Every 60 seconds in production
 
     // Setup signal handlers
-    const cleanupAndShutdown = async (source: 'hapi-app' | 'hapi-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
+    const cleanupAndShutdown = async (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
       cleanupStarted = true;
       logger.debug(`[RUNNER RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
 
@@ -2694,21 +2694,21 @@ export function buildCliArgs(
   }
   const startingMode = options.startingMode || 'remote';
   // Codex shares one engine; Runner owns the wrapper, not a remote mode.
-  if (agent !== 'codex') args.push('--hapi-starting-mode', startingMode);
+  if (agent !== 'codex') args.push('--berry-starting-mode', startingMode);
   args.push('--started-by', 'runner');
-  // Stamp the HAPI row id on argv for orphan reap after tracking loss (#1910).
-  // Adopt-stub (`--hapi-session-id`) vs reopen (`--existing-session-id`) are
+  // Stamp the Berry Bot row id on argv for orphan reap after tracking loss (#1910).
+  // Adopt-stub (`--berry-session-id`) vs reopen (`--existing-session-id`) are
   // different operations — never collapse them (#1911 Opus Critical + Codex Major).
-  // Local HTTP non-UUID sessionId stays on --hapi-session-id (reap-only; create
+  // Local HTTP non-UUID sessionId stays on --berry-session-id (reap-only; create
   // ignores non-UUID reserved ids). A UUID sessionId must NOT stamp adopt — that
   // would 404/409 against a non-stub row (#1911 Opus Major @ 09141964c).
   const hubUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (options.existingSessionId) {
     args.push('--existing-session-id', options.existingSessionId);
   } else if (options.reservedSessionId) {
-    args.push('--hapi-session-id', options.reservedSessionId);
+    args.push('--berry-session-id', options.reservedSessionId);
   } else if (options.sessionId && !hubUuid.test(options.sessionId)) {
-    args.push('--hapi-session-id', options.sessionId);
+    args.push('--berry-session-id', options.sessionId);
   }
   if (options.model) {
     args.push('--model', options.model);

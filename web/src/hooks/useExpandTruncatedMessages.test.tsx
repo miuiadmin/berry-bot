@@ -190,12 +190,12 @@ describe('R3-12 truncatedContent on-demand full expansion', () => {
             expect(loadFullMessageMock).toHaveBeenCalledWith(fakeApi, 'sess-trunc', 'msg-tool-res-1')
         })
         // Loading indicator is shown without blocking existing preview
-        expect(document.querySelector('[data-hapi-loading-full-content="true"]')).toBeTruthy()
+        expect(document.querySelector('[data-berry-loading-full-content="true"]')).toBeTruthy()
         expect(screen.getAllByText(/preview output snippet/).length).toBeGreaterThan(0)
 
         resolveLoad(null)
         await waitFor(() => {
-            expect(document.querySelector('[data-hapi-loading-full-content="true"]')).toBeNull()
+            expect(document.querySelector('[data-berry-loading-full-content="true"]')).toBeNull()
         })
     })
 
@@ -230,12 +230,12 @@ describe('R3-12 truncatedContent on-demand full expansion', () => {
                 'msg-reason-1',
             )
         })
-        expect(document.querySelector('[data-hapi-loading-full-content="true"]')).toBeTruthy()
+        expect(document.querySelector('[data-berry-loading-full-content="true"]')).toBeTruthy()
         expect(screen.getByTestId('reasoning-preview')).toHaveTextContent('Preview thinking text')
 
         resolveLoad(null)
         await waitFor(() => {
-            expect(document.querySelector('[data-hapi-loading-full-content="true"]')).toBeNull()
+            expect(document.querySelector('[data-berry-loading-full-content="true"]')).toBeNull()
         })
     })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { ModelLaunchPlanSchema, catalogRouteName, claudeCatalogValue, dshModelValue, type ModelCatalog, type ModelCatalogModel, type ModelCatalogSource } from '@hapi/protocol/modelCatalog'
+import { ModelLaunchPlanSchema, catalogRouteName, claudeCatalogValue, dshModelValue, type ModelCatalog, type ModelCatalogModel, type ModelCatalogSource } from '@berry/protocol/modelCatalog'
 import {
     accessTo,
     buildModelLaunchPlan,

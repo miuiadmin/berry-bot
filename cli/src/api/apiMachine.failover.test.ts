@@ -168,26 +168,26 @@ function fireConnectError(entry: CreatedSocket, message = 'websocket error'): vo
 }
 
 describe('ApiMachineClient hub entry failover', () => {
-    const originalFallbackEnv = process.env.HAPI_API_FALLBACK_URLS
-    const originalFailoverAfterEnv = process.env.HAPI_API_FAILOVER_AFTER
+    const originalFallbackEnv = process.env.BERRY_API_FALLBACK_URLS
+    const originalFailoverAfterEnv = process.env.BERRY_API_FAILOVER_AFTER
     let debugSpy: ReturnType<typeof vi.spyOn>
 
     beforeEach(() => {
         vi.useFakeTimers()
         ioMock.mockReset()
         debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {})
-        delete process.env.HAPI_API_FALLBACK_URLS
-        delete process.env.HAPI_API_FAILOVER_AFTER
+        delete process.env.BERRY_API_FALLBACK_URLS
+        delete process.env.BERRY_API_FAILOVER_AFTER
     })
 
     afterEach(() => {
         vi.clearAllTimers()
         vi.useRealTimers()
         vi.restoreAllMocks()
-        if (originalFallbackEnv === undefined) delete process.env.HAPI_API_FALLBACK_URLS
-        else process.env.HAPI_API_FALLBACK_URLS = originalFallbackEnv
-        if (originalFailoverAfterEnv === undefined) delete process.env.HAPI_API_FAILOVER_AFTER
-        else process.env.HAPI_API_FAILOVER_AFTER = originalFailoverAfterEnv
+        if (originalFallbackEnv === undefined) delete process.env.BERRY_API_FALLBACK_URLS
+        else process.env.BERRY_API_FALLBACK_URLS = originalFallbackEnv
+        if (originalFailoverAfterEnv === undefined) delete process.env.BERRY_API_FAILOVER_AFTER
+        else process.env.BERRY_API_FAILOVER_AFTER = originalFailoverAfterEnv
     })
 
     it('never rotates when no fallback entries are configured', () => {
@@ -211,7 +211,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('treats an all-blank fallback env exactly like unset (zero rotation)', () => {
-        process.env.HAPI_API_FALLBACK_URLS = '  , , '
+        process.env.BERRY_API_FALLBACK_URLS = '  , , '
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-blank'))
 
@@ -227,7 +227,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('rebuilds the socket on the fallback origin after 3 consecutive connect failures with 8s connect timeout', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
         const created = trackSockets()
         const machine = makeMachine('failover-rotate')
         const client = new ApiMachineClient('cli-token', machine)
@@ -263,7 +263,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('rotates around the ring and wraps back to primary after 3 failures per entry', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-ring'))
 
@@ -283,9 +283,9 @@ describe('ApiMachineClient hub entry failover', () => {
         }
     })
 
-    it('honors HAPI_API_FAILOVER_AFTER when set', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
-        process.env.HAPI_API_FAILOVER_AFTER = '2'
+    it('honors BERRY_API_FAILOVER_AFTER when set', () => {
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FAILOVER_AFTER = '2'
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-threshold'))
 
@@ -302,7 +302,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('resets connect failure streak on connect but still fails over on repeated short-lived disconnect flaps', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-flap'))
 
@@ -336,7 +336,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('probes primary /health out-of-band on fallback and only fails back after 2 consecutive healthy checks', async () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
         const created = trackSockets()
         const probeStatuses = [503, 200, 500, 200, 200]
         const probeFetch = vi.fn(async () => {
@@ -397,7 +397,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('clears the pending primary probe timer on rotation and on shutdown', async () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
         const created = trackSockets()
         const probeFetch = vi.fn(async () => new Response('{}', { status: 503 }))
         const client = new ApiMachineClient('cli-token', makeMachine('failover-timer-cleanup'), undefined, undefined, undefined, {
@@ -430,7 +430,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('configures machine sockets with 8s connect timeout, 30s reconnect ceiling, explicit 0.5 jitter, and 1s base delay', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-reconnect-opts'))
 
@@ -453,7 +453,7 @@ describe('ApiMachineClient hub entry failover', () => {
     })
 
     it('pauses failover streak accumulation during the 12s sleep/wake grace window and resumes afterwards (R3-06)', () => {
-        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example'
+        process.env.BERRY_API_FALLBACK_URLS = 'https://fallback-a.example'
         const created = trackSockets()
         const client = new ApiMachineClient('cli-token', makeMachine('failover-wake-grace'))
 

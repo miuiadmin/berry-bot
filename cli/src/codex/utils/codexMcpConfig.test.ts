@@ -10,7 +10,7 @@ describe('codexMcpConfig', () => {
         it('builds config args for a single MCP server', () => {
             const mcpServers = {
                 hapi: {
-                    command: 'hapi',
+                    command: 'berry-bot',
                     args: ['mcp', '--url', 'http://localhost:3000']
                 }
             };
@@ -18,7 +18,7 @@ describe('codexMcpConfig', () => {
             const args = buildMcpServerConfigArgs(mcpServers);
 
             expect(args).toEqual([
-                '-c', 'mcp_servers.hapi.command="hapi"',
+                '-c', 'mcp_servers.hapi.command="berry-bot"',
                 '-c', "mcp_servers.hapi.args=['mcp','--url','http://localhost:3000']"
             ]);
         });
@@ -26,7 +26,7 @@ describe('codexMcpConfig', () => {
         it('builds per-tool approval mode config', () => {
             const mcpServers = {
                 hapi: {
-                    command: 'hapi',
+                    command: 'berry-bot',
                     args: ['mcp'],
                     tools: {
                         change_title: {
@@ -55,14 +55,14 @@ describe('codexMcpConfig', () => {
 
         it('builds config args for multiple MCP servers', () => {
             const mcpServers = {
-                hapi: { command: 'hapi', args: ['mcp'] },
+                hapi: { command: 'berry-bot', args: ['mcp'] },
                 other: { command: 'node', args: ['server.js'] }
             };
 
             const args = buildMcpServerConfigArgs(mcpServers);
 
             expect(args).toContain('-c');
-            expect(args).toContain('mcp_servers.hapi.command="hapi"');
+            expect(args).toContain('mcp_servers.hapi.command="berry-bot"');
             expect(args).toContain('mcp_servers.other.command="node"');
         });
 

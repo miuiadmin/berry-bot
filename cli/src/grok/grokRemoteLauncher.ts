@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { settleAcpLauncherShutdown } from '@/modules/common/remote/settleAcpLauncherShutdown'
 import React from 'react'
 import { logger } from '@/ui/logger'
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge'
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { convertAgentMessage } from '@/agent/messageConverter'
 import type { AgentMessage, McpServerStdio, PromptContent } from '@/agent/types'
 import {
@@ -19,10 +19,10 @@ import {
     isGrokBuildAuxiliaryQuotaError
 } from './utils/grokBackend'
 import { GrokPermissionHandler } from './utils/permissionHandler'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { getGrokTitleInstruction } from './utils/systemPrompt'
 import { GrokConversationHistory } from './conversationHistory'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
 
 const PLAN_MODE_INSTRUCTION =
@@ -95,7 +95,7 @@ export class GrokRemoteLauncher extends RemoteLauncherBase {
 
     protected async runMainLoop(): Promise<void> {
         const session = this.session
-        const { server, mcpServers } = await buildHapiMcpBridge(session.client, {
+        const { server, mcpServers } = await buildBerryMcpBridge(session.client, {
             skillLookup: { workingDirectory: session.path, flavor: 'grok' }
         })
         this.happyServer = server
@@ -134,7 +134,7 @@ export class GrokRemoteLauncher extends RemoteLauncherBase {
 
         const acpMcpServers = toAcpMcpServers(mcpServers)
         // Fork children must load the exact native id hub forked. Falling back to
-        // newSession() would leave hydrated HAPI history without matching model context.
+        // newSession() would leave hydrated Berry Bot history without matching model context.
         const strictForkResume = session.client.getMetadata()?.forkedFrom != null
         let acpSessionId: string
         try {

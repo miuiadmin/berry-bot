@@ -230,9 +230,9 @@ function FixtureThread() {
     useEffect(() => {
         window.__probe.boundaryId = latestCompletedBoundaryId
         window.__probe.viewMode = viewMode
-        window.__probe.userCount = document.querySelectorAll('[data-hapi-message-role="user"]').length
+        window.__probe.userCount = document.querySelectorAll('[data-berry-message-role="user"]').length
         window.__probe.forkCountPerUser = Array.from(
-            document.querySelectorAll('[data-hapi-message-role="user"]'),
+            document.querySelectorAll('[data-berry-message-role="user"]'),
         ).map((card) => card.querySelectorAll('[data-testid="message-fork"]').length)
     })
 

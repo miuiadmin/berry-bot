@@ -7,7 +7,7 @@ import {
 } from './TerminalManager'
 
 const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
-const originalTerminalShell = process.env.HAPI_TERMINAL_SHELL
+const originalTerminalShell = process.env.BERRY_TERMINAL_SHELL
 const originalComSpec = process.env.ComSpec
 const globalWithBun = globalThis as unknown as {
     Bun?: {
@@ -25,12 +25,12 @@ function setPlatform(value: NodeJS.Platform): void {
 }
 
 describe('buildFilteredEnv web Terminal PTY', () => {
-    it('strips secrets and agent-context markers and sets HAPI_USER_TERMINAL', () => {
+    it('strips secrets and agent-context markers and sets BERRY_USER_TERMINAL', () => {
         const env = buildFilteredEnv({
             PATH: '/usr/bin',
             HOME: '/home/op',
-            HAPI_SESSION_ID: 'hub-session-1',
-            HAPI_AGENT_CONTEXT: '1',
+            BERRY_SESSION_ID: 'hub-session-1',
+            BERRY_AGENT_CONTEXT: '1',
             CURSOR_AGENT: '1',
             CURSOR_AGENT_SESSION_ID: 'cursor-sess',
             CLAUDECODE: '1',
@@ -39,10 +39,10 @@ describe('buildFilteredEnv web Terminal PTY', () => {
             TERM: 'xterm-256color',
         })
 
-        expect(env.HAPI_USER_TERMINAL).toBe('1')
-        expect(env.HAPI_SESSION_ID).toBe('hub-session-1')
+        expect(env.BERRY_USER_TERMINAL).toBe('1')
+        expect(env.BERRY_SESSION_ID).toBe('hub-session-1')
         expect(env.PATH).toBe('/usr/bin')
-        expect(env.HAPI_AGENT_CONTEXT).toBeUndefined()
+        expect(env.BERRY_AGENT_CONTEXT).toBeUndefined()
         expect(env.CURSOR_AGENT).toBeUndefined()
         expect(env.CURSOR_AGENT_SESSION_ID).toBeUndefined()
         expect(env.CLAUDECODE).toBeUndefined()
@@ -51,9 +51,9 @@ describe('buildFilteredEnv web Terminal PTY', () => {
     })
 
     it('passes filtered env into Bun.spawn for a new terminal', () => {
-        const previousAgentContext = process.env.HAPI_AGENT_CONTEXT
+        const previousAgentContext = process.env.BERRY_AGENT_CONTEXT
         const previousCursorAgent = process.env.CURSOR_AGENT
-        process.env.HAPI_AGENT_CONTEXT = '1'
+        process.env.BERRY_AGENT_CONTEXT = '1'
         process.env.CURSOR_AGENT = '1'
 
         const terminal = {
@@ -86,15 +86,15 @@ describe('buildFilteredEnv web Terminal PTY', () => {
 
             expect(spawnMock).toHaveBeenCalled()
             const spawnEnv = spawnMock.mock.calls[0]?.[1]?.env
-            expect(spawnEnv?.HAPI_USER_TERMINAL).toBe('1')
-            expect(spawnEnv?.HAPI_AGENT_CONTEXT).toBeUndefined()
+            expect(spawnEnv?.BERRY_USER_TERMINAL).toBe('1')
+            expect(spawnEnv?.BERRY_AGENT_CONTEXT).toBeUndefined()
             expect(spawnEnv?.CURSOR_AGENT).toBeUndefined()
         } finally {
             globalWithBun.Bun = previousBun
             if (previousAgentContext === undefined) {
-                delete process.env.HAPI_AGENT_CONTEXT
+                delete process.env.BERRY_AGENT_CONTEXT
             } else {
-                process.env.HAPI_AGENT_CONTEXT = previousAgentContext
+                process.env.BERRY_AGENT_CONTEXT = previousAgentContext
             }
             if (previousCursorAgent === undefined) {
                 delete process.env.CURSOR_AGENT
@@ -115,7 +115,7 @@ describe('TerminalManager Windows support', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         process.env.ComSpec = 'C:\\Windows\\System32\\cmd.exe'
-        process.env.HAPI_TERMINAL_SHELL = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
+        process.env.BERRY_TERMINAL_SHELL = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
         setPlatform('win32')
     })
 
@@ -129,9 +129,9 @@ describe('TerminalManager Windows support', () => {
             globalWithBun.Bun = originalBun
         }
         if (originalTerminalShell === undefined) {
-            delete process.env.HAPI_TERMINAL_SHELL
+            delete process.env.BERRY_TERMINAL_SHELL
         } else {
-            process.env.HAPI_TERMINAL_SHELL = originalTerminalShell
+            process.env.BERRY_TERMINAL_SHELL = originalTerminalShell
         }
         if (originalComSpec === undefined) {
             delete process.env.ComSpec

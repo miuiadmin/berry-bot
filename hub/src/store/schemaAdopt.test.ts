@@ -24,9 +24,9 @@ afterEach(() => {
 })
 
 function tempDatabasePath(tag: string): string {
-    const dir = mkdtempSync(join(tmpdir(), `hapi-adopt-${tag}-`))
+    const dir = mkdtempSync(join(tmpdir(), `berry-adopt-${tag}-`))
     tempDirs.push(dir)
-    return join(dir, 'hapi.db')
+    return join(dir, 'berry.db')
 }
 
 function withDatabase<T>(path: string, fn: (db: Database) => T): T {

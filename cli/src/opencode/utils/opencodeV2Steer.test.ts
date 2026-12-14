@@ -7,7 +7,7 @@ const message = { id: context.inputId, sessionID: context.sessionId, type: 'user
 
 describe('OpenCode v2 steer receipts', () => {
     it('uses a stable input identity scoped to both sessions, local id and text', () => {
-        const scope = { hapiSessionId: 'hapi', sessionId: 'ses_native', localId: 'local', text: 'correction' };
+        const scope = { berrySessionId: 'berry-bot', sessionId: 'ses_native', localId: 'local', text: 'correction' };
         const id = opencodeV2InputId(scope);
         expect(id).toMatch(/^msg_/);
         expect(opencodeV2InputId(scope)).toBe(id);

@@ -16,7 +16,7 @@ describe('Logger (R3-03)', () => {
     const originalDebug = process.env.DEBUG
 
     beforeEach(() => {
-        tempDir = mkdtempSync(join(tmpdir(), 'hapi-logger-test-'))
+        tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-logger-test-'))
         delete process.env.DEBUG
     })
 

@@ -1,6 +1,6 @@
-import { classifyKind, toSessionSummaryMetadata } from '@hapi/protocol'
-import type { AgentActivityResponse, AgentActivitySession, AgentActivityWait } from '@hapi/protocol/apiTypes'
-import { AgentStateSchema, MachineMetadataSchema, MetadataSchema } from '@hapi/protocol/schemas'
+import { classifyKind, toSessionSummaryMetadata } from '@berry/protocol'
+import type { AgentActivityResponse, AgentActivitySession, AgentActivityWait } from '@berry/protocol/apiTypes'
+import { AgentStateSchema, MachineMetadataSchema, MetadataSchema } from '@berry/protocol/schemas'
 import type { SessionTurn, Store } from '../store'
 
 export const ACTIVITY_DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000

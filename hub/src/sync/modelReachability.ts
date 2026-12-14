@@ -1,4 +1,4 @@
-import type { ProbeModelSourceResult, ProbeModelSourcesResponse } from '@hapi/protocol/modelCatalog'
+import type { ProbeModelSourceResult, ProbeModelSourcesResponse } from '@berry/protocol/modelCatalog'
 import type { GatewayProbe } from './modelCatalogPlans'
 
 /**

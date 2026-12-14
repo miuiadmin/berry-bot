@@ -33,7 +33,7 @@ it('creates the telemetry tables on a fresh database', () => {
 })
 
 it('adds the telemetry family when upgrading a v38 database', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hapi-telemetry-v39-migration-'))
+    const dir = mkdtempSync(join(tmpdir(), 'berry-telemetry-v39-migration-'))
     try {
         const path = join(dir, 'hub.db')
         new Store(path).close()

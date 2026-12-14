@@ -13,8 +13,8 @@ import { SDKToLogConverter } from "./utils/sdkToLogConverter";
 import { PLAN_FAKE_REJECT } from "./sdk/prompts";
 import { claudeProcessModeKey, claudeBatchModeHash, EnhancedMode } from "./loop";
 import { OutgoingMessageQueue } from "./utils/OutgoingMessageQueue";
-import type { PermissionModeOf, Flavors } from "@hapi/protocol/types";
-import { RPC_METHODS } from "@hapi/protocol/rpcMethods";
+import type { PermissionModeOf, Flavors } from "@berry/protocol/types";
+import { RPC_METHODS } from "@berry/protocol/rpcMethods";
 import { getClaudeNativeSlashCommand, parseSpecialCommand } from "@/parsers/specialCommands";
 import { deriveSpawnArgs, isSessionMaterialized } from './conversationHistory';
 import { ClaudeToolResultImages } from './utils/toolResultImages';
@@ -386,7 +386,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 // settled line supersedes them (hub sweep + web in-place swap).
                 const markers = streamSnapshots.takeSettledMarkers(message as SDKAssistantMessage);
                 if (markers) {
-                    msg = { ...(msg as SDKAssistantMessage), hapi_stream_markers: markers };
+                    msg = { ...(msg as SDKAssistantMessage), berry_stream_markers: markers };
                 }
             }
 
@@ -824,7 +824,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             // (AGENT_MESSAGE_PAYLOAD_TYPE inside
                             // sendAgentMessage) with a fresh id for dedup.
                             // thread_id is null only when no Claude session id
-                            // was known at frame time — fall back to the hapi
+                            // was known at frame time — fall back to the berry-bot
                             // session id so the event stays attributable.
                             const threadId = event.thread_id ?? session.sessionId ?? session.client.sessionId;
                             const scoped = event.type === 'thread_goal_updated'

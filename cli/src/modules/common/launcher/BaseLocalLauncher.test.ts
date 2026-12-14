@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { BaseLocalLauncher, type LocalLauncherOptions } from './BaseLocalLauncher'
 
 function createLauncher(queue: MessageQueue2<string>) {

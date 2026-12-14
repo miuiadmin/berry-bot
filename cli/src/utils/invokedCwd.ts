@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 
 export function getInvokedCwd(): string {
-    const invokedCwd = process.env.HAPI_INVOKED_CWD?.trim();
+    const invokedCwd = process.env.BERRY_INVOKED_CWD?.trim();
     if (invokedCwd && isAbsolute(invokedCwd)) {
         return invokedCwd;
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AttachedJob } from '@hapi/protocol'
+import type { AttachedJob } from '@berry/protocol'
 import {
     ATTACHED_JOB_STALE_MS,
     attachedJobFraction,

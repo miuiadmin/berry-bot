@@ -12,13 +12,13 @@ import {
 
 /**
  * The liveness verdict has two hand-written implementations — this module and
- * Swift `AttachedJob.swift` (iOS `HapiProtocol`) — and until now nothing
+ * Swift `AttachedJob.swift` (iOS `BerryProtocol`) — and until now nothing
  * compared them. `shared/src/sessionJobs.fixtures.json` is the single file both
  * suites read, so a change to one side and not the other turns one of them red
  * instead of letting iOS and the web describe the same row two ways
  * (2026-12-11 audit, B).
  *
- * The Swift half is `ios/Packages/HapiKit/Tests/HapiProtocolTests/
+ * The Swift half is `ios/Packages/BerryKit/Tests/BerryProtocolTests/
  * SessionJobLivenessFixtureTests.swift`; the runnable-anywhere harness (the
  * repo's `swift test` cannot run — Command Line Tools ships no `Testing`
  * module) is `ios/scripts/session-jobs-fixture.sh`.

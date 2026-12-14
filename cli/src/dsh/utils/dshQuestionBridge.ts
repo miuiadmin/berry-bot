@@ -2,10 +2,10 @@ import { createServer } from 'node:http'
 import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import type { AcpAskUserOutcome } from '@/modules/common/permission/AcpPermissionHandler'
 
-// Loaded by Cordis in the DSH child, not in HAPI. Keep this adapter on the
+// Loaded by Cordis in the DSH child, not in Berry Bot. Keep this adapter on the
 // public user-questions waterfall: the stock tool supplies validation, exact
 // agent ownership, answer shape, and the turn's cancellation signal.
 const answerer = String.raw`
@@ -23,7 +23,7 @@ function ask(url, token, input, signal) {
         }, response => {
             if (response.statusCode !== 200) {
                 response.resume()
-                reject(new Error('HAPI could not deliver this interactive question'))
+                reject(new Error('Berry Bot could not deliver this interactive question'))
                 return
             }
             response.once('error', reject)
@@ -39,7 +39,7 @@ function ask(url, token, input, signal) {
     })
 }
 
-export const name = 'hapi-user-questions'
+export const name = 'berry-user-questions'
 export const inject = ['userQuestions', 'tools']
 export function apply(ctx) {
     const callContext = new AsyncLocalStorage()
@@ -51,11 +51,11 @@ export function apply(ctx) {
             : undefined,
         next,
     ))
-    const url = process.env.HAPI_DSH_QUESTIONS_URL
-    const token = process.env.HAPI_DSH_QUESTIONS_TOKEN
-    delete process.env.HAPI_DSH_QUESTIONS_TOKEN
-    delete process.env.HAPI_DSH_QUESTIONS_URL
-    if (!url || !token) throw new Error('Missing HAPI question bridge configuration')
+    const url = process.env.BERRY_DSH_QUESTIONS_URL
+    const token = process.env.BERRY_DSH_QUESTIONS_TOKEN
+    delete process.env.BERRY_DSH_QUESTIONS_TOKEN
+    delete process.env.BERRY_DSH_QUESTIONS_URL
+    if (!url || !token) throw new Error('Missing Berry Bot question bridge configuration')
     ctx.on('user-questions/request', async (request, next) => {
         // This adapter owns ordinary interactive questions, not native plan
         // reviews, permission decisions, or another provider's timed waits.
@@ -69,7 +69,7 @@ export function apply(ctx) {
         // Cancellation is not a human answer. A real Stop also aborts the
         // stock tool through the DSH execution signal.
         request.signal?.throwIfAborted()
-        throw new Error('HAPI cancelled the interactive question')
+        throw new Error('Berry Bot cancelled the interactive question')
     })
 }
 `
@@ -81,11 +81,11 @@ export interface DshQuestionBridge {
 }
 
 export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
-    const preference = env.HAPI_DSH_NATIVE_QUESTIONS?.trim()
+    const preference = env.BERRY_DSH_NATIVE_QUESTIONS?.trim()
     if (preference === '1') return true
     if (preference === '0') return false
-    const command = env.HAPI_DSH_ACP_COMMAND?.trim()
-    const args = env.HAPI_DSH_ACP_ARGS_JSON?.trim()
+    const command = env.BERRY_DSH_ACP_COMMAND?.trim()
+    const args = env.BERRY_DSH_ACP_ARGS_JSON?.trim()
     if (!command && !args) return true
     // Only recognize documented official profile/overlay flags. An arbitrary
     // adapter (or an alternate profile) must explicitly opt in.
@@ -116,7 +116,7 @@ export async function startDshQuestionBridge(handlers: {
     authorize(token: string, sessionId?: string): boolean
     ask(input: unknown, signal: AbortSignal, toolCallId?: string): Promise<AcpAskUserOutcome>
 }): Promise<DshQuestionBridge> {
-    const directory = await mkdtemp(join(tmpdir(), 'hapi-dsh-questions-'))
+    const directory = await mkdtemp(join(tmpdir(), 'berry-bot-dsh-questions-'))
     const patchPath = join(directory, 'patch.yml')
     const modulePath = join(directory, 'answerer.mjs')
     const stopSignal = new AbortController()
@@ -161,7 +161,7 @@ export async function startDshQuestionBridge(handlers: {
             '    - id: tool-ask-user',
             "      name: '@deepseek-ai/dsh-tool-ask-user'",
             '      config: { mode: legacy }',
-            '    - id: hapi-user-questions',
+            '    - id: berry-user-questions',
             `      name: ${JSON.stringify(modulePath)}`,
             '',
         ].join('\n'), { mode: 0o600 })

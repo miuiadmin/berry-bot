@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol'
+import { isObject } from '@berry/protocol'
 import type { ChecklistStatus } from '@/components/ToolCard/checklist'
 
 /**
@@ -32,7 +32,7 @@ export type WorkflowPlan = {
     phases: WorkflowPhase[]
     /** Agent labels with no phase sibling (rendered outside the checklist). */
     strayAgents: string[]
-    /** True when the script carried a `[hapi: truncated N chars]` marker. */
+    /** True when the script carried a `[berry: truncated N chars]` marker. */
     truncated: boolean
 }
 
@@ -42,7 +42,7 @@ export type WorkflowOutcome =
     | { kind: 'error'; message: string }
 
 /** Truncation markers injected when the runner clips oversized payloads. */
-const TRUNCATION_MARKER_RE = /\[hapi:\s*truncated\s+\d+\s+chars?\s*\]/gi
+const TRUNCATION_MARKER_RE = /\[(?:berry|hapi):\s*truncated\s+\d+\s+chars?\s*\]/gi
 
 export function stripWorkflowTruncationMarkers(script: string): { script: string; truncated: boolean } {
     const markers = script.match(TRUNCATION_MARKER_RE)

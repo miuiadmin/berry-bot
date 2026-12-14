@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { logger } from '@/ui/logger';
 import { AsyncLock } from '@/utils/lock';
-import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge';
+import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 import { convertAgentMessage } from '@/agent/messageConverter';
 import { PermissionAdapter } from '@/agent/permissionAdapter';
@@ -34,7 +34,7 @@ import {
     resolveCursorModeAfterPlanApproval,
     wireIdForCursorSessionState
 } from './utils/cursorModeConfig';
-import { CURSOR_AUTO_MODEL_ID, cursorSpawnModelId, isCursorAutoModelId } from '@hapi/protocol';
+import { CURSOR_AUTO_MODEL_ID, cursorSpawnModelId, isCursorAutoModelId } from '@berry/protocol';
 import { CURSOR_PLAN_CONTINUE } from './utils/cursorPlanContinue';
 import { cursorPassThroughStatusMessage, parseCursorSpecialCommand } from './cursorSpecialCommands';
 import { buildCursorModelsSeedPayload, seedCursorModelsCache } from '@/modules/common/cursorModels';
@@ -43,9 +43,9 @@ import type { AcpSdkBackend } from '@/agent/backends/acp';
 import type { AcpStderrError } from '@/agent/backends/acp/AcpStdioTransport';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
 import { createAcpSessionTitleSync, registerAcpSessionTitleSync } from '@/agent/acpSessionTitle';
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import {
-    cursorHapiMcpServerId,
+    cursorBerryMcpServerId,
     installCursorMcpOverlay,
     type CursorMcpOverlayHandle,
 } from './utils/cursorMcpOverlay';
@@ -173,7 +173,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
     private userAbortRequested = false;
     /**
      * #2267: after `AGENT_NOTIFY_SUMMARY` status:"done", drop Cursor harness
-     * resume ("Briefly inform…") user-visible traffic until the next HAPI prompt.
+     * resume ("Briefly inform…") user-visible traffic until the next Berry Bot prompt.
      */
     private readonly postCloseHarnessGate = createPostCloseHarnessGate();
     /**
@@ -255,7 +255,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
         session.client.updateAgentState?.((state) => ({ ...state, steeringActive: false }));
 
         const titleSync = this.titleSync;
-        const { server: happyServer, mcpServers } = await buildHapiMcpBridge(session.client, {
+        const { server: happyServer, mcpServers } = await buildBerryMcpBridge(session.client, {
             onChangeTitle: () => titleSync.markManualTitle(),
             skillLookup: { workingDirectory: session.path, flavor: 'cursor' }
         });
@@ -274,18 +274,18 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
             });
         }
 
-        const hapiBridge = mcpServers.hapi;
-        if (hapiBridge) {
+        const berryBridge = mcpServers.hapi;
+        if (berryBridge) {
             try {
                 this.cursorMcpOverlay = installCursorMcpOverlay(session.path, {
-                    command: hapiBridge.command,
-                    args: hapiBridge.args,
+                    command: berryBridge.command,
+                    args: berryBridge.args,
                 }, {
-                    serverId: cursorHapiMcpServerId(session.client.sessionId),
+                    serverId: cursorBerryMcpServerId(session.client.sessionId),
                 });
             } catch (error) {
                 logger.warn(
-                    '[cursor-acp] failed to install HAPI MCP overlay; continuing without inline media',
+                    '[cursor-acp] failed to install Berry Bot MCP overlay; continuing without inline media',
                     error,
                 );
                 this.cursorMcpOverlay = { cleanup: () => {} };
@@ -325,7 +325,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
 
             backend.setUsageUpdateListener((message) => this.handleAgentMessage(message));
             // Harness resume (notify_on_output / mid-idle ACP activity) may not
-            // go through HAPI's prompt() window — bump thinking so the hub list
+            // go through Berry Bot's prompt() window — bump thinking so the hub list
             // matches reality (#1470).
             this.wireAgentActivityThinking(backend, session);
 
@@ -966,7 +966,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
 
             // Internal Auto-review toggle already dequeued, then held across an
             // in-place relaunch that spawned with --auto-review: prompting would
-            // toggle Auto-review off while HAPI still displays it.
+            // toggle Auto-review off while Berry Bot still displays it.
             if (
                 this.spawnedWithAutoReview
                 && batch.items.length > 0
@@ -1118,7 +1118,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                     } else if (
                         this.lastRecordedModelError
                         && !this.lastRecordedModelError.supersededByUserTurn
-                        // Only a user-authored item supersedes. HAPI-enqueued control
+                        // Only a user-authored item supersedes. Berry Bot-enqueued control
                         // commands (e.g. the `/auto-review` toggle slash) carry queue-owned
                         // `internal` provenance and are not a newer task instruction —
                         // treating them as one durably kills Bridge & retry for an error
@@ -1642,7 +1642,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
 
     /**
      * #1470 / #1502 / #1553: ACP foreground state → hub thinking via keepalive.
-     * Ignore ambient Cursor `state_update_running` when no HAPI prompt is in
+     * Ignore ambient Cursor `state_update_running` when no Berry Bot prompt is in
      * flight — that chatter otherwise floats quiet sessions into Working and
      * hides an attached job from the Jobs bucket. Prompt-owned running,
      * permission, and requires_action still bump thinking.

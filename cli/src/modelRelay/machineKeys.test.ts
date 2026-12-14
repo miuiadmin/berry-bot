@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DSH_BASE_DUMP, fakeDsh, type FakeDsh } from '@/test/fakeDsh'
 import { DshUnavailableError } from '@/agentModelConfig/dshConfig'
 import type { ClaudeSetup, DshSetup, MachineSetup, OwnRoute } from '@/agentModelConfig/collect'
-import { normalizeGatewayUrl } from '@hapi/protocol/modelCatalog'
+import { normalizeGatewayUrl } from '@berry/protocol/modelCatalog'
 import { MachineKeyStore, heldKeysOf, keyFor, setupFilesStamp } from './machineKeys'
 
 const managedClaude = (over: Partial<ClaudeSetup> = {}): ClaudeSetup => ({
@@ -201,7 +201,7 @@ describe('keyFor', () => {
 describe('setupFilesStamp', () => {
     const dirs: string[] = []
     const createTempDir = (): string => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-machine-keys-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-machine-keys-'))
         dirs.push(dir)
         return dir
     }
@@ -242,7 +242,7 @@ describe('setupFilesStamp', () => {
 
     it('says nothing of a home it is not told of', async () => {
         // Neither a settings path nor a dsh home resolves: an empty stamp, and no error.
-        const stamp = await setupFilesStamp({ claudeSettingsPath: '/nonexistent/hapi-machine-keys/settings.json', dshHome: '/nonexistent/hapi-machine-keys/dsh', env: {} })
+        const stamp = await setupFilesStamp({ claudeSettingsPath: '/nonexistent/berry-bot-machine-keys/settings.json', dshHome: '/nonexistent/berry-bot-machine-keys/dsh', env: {} })
         expect(stamp).toBe('absent|absent|absent|absent|absent|absent')
     })
 })
@@ -255,7 +255,7 @@ describe('MachineKeyStore', () => {
 
     /** A machine whose Claude Code and dsh each read a key, and whose dsh has a route of its own over another protocol. */
     function machine() {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-machine-keys-store-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-bot-machine-keys-store-'))
         dirs.push(dir)
         const claudeSettingsPath = join(dir, 'settings.json')
         writeFileSync(claudeSettingsPath, JSON.stringify({

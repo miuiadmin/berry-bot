@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CreateSessionTaskRequest, PermissionMode } from '@hapi/protocol'
+import type { CreateSessionTaskRequest, PermissionMode } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import {
     buildQueueRequest,

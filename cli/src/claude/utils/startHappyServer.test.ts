@@ -15,7 +15,7 @@ import * as botItemMcp from '@/modules/bot/botItemMcp'
 import * as botTaskMcp from '@/modules/bot/botTaskMcp'
 import * as githubPrAwareness from '@/api/fetchGithubPrAwareness'
 import { BotClientError } from '@/modules/bot/botClient'
-import { DEFAULT_AWARENESS_POLL_MS, startHappyServer, toClaudeAllowedHapiMcpTools } from './startHappyServer'
+import { DEFAULT_AWARENESS_POLL_MS, startHappyServer, toClaudeAllowedBerryMcpTools } from './startHappyServer'
 
 // The ping_peer core is stubbed so the cross-flip regression can observe the
 // snapshot handed to the handler without network access.
@@ -38,7 +38,7 @@ describe('startHappyServer skill_lookup', () => {
     let sendAgentMessage: ReturnType<typeof vi.fn>
 
     beforeEach(async () => {
-        sandboxDir = await mkdtemp(join(tmpdir(), 'hapi-skill-mcp-'))
+        sandboxDir = await mkdtemp(join(tmpdir(), 'berry-bot-skill-mcp-'))
         workingDirectory = join(sandboxDir, 'repo')
         process.env.HOME = join(sandboxDir, 'home')
         await mkdir(join(workingDirectory, '.git'), { recursive: true })
@@ -78,7 +78,7 @@ describe('startHappyServer skill_lookup', () => {
         stopServer = server.stop
 
         client = new Client(
-            { name: 'hapi-skill-lookup-test', version: '1.0.0' },
+            { name: 'berry-bot-skill-lookup-test', version: '1.0.0' },
             { capabilities: {} }
         )
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -153,7 +153,7 @@ describe('startHappyServer skill_lookup', () => {
         const onChangeTitle = vi.fn()
         const server = await startHappyServer(sessionClient, { onChangeTitle })
         stopServer = server.stop
-        const mcp = new Client({ name: 'hapi-test', version: '1.0.0' })
+        const mcp = new Client({ name: 'berry-bot-test', version: '1.0.0' })
         client = mcp
         await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
 
@@ -180,7 +180,7 @@ describe('startHappyServer skill_lookup', () => {
         const onChangeTitle = vi.fn()
         const server = await startHappyServer(sessionClient, { onChangeTitle })
         stopServer = server.stop
-        const mcp = new Client({ name: 'hapi-test', version: '1.0.0' })
+        const mcp = new Client({ name: 'berry-bot-test', version: '1.0.0' })
         client = mcp
         await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
 
@@ -210,7 +210,7 @@ describe('startHappyServer skill_lookup', () => {
         const onChangeTitle = vi.fn()
         const server = await startHappyServer(sessionClient, { ...options, onChangeTitle })
         stopServer = server.stop
-        client = new Client({ name: 'hapi-title-test', version: '1.0.0' })
+        client = new Client({ name: 'berry-bot-title-test', version: '1.0.0' })
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
 
         updateMetadata.mockClear()
@@ -479,7 +479,7 @@ describe('startHappyServer skill_lookup', () => {
         } as unknown as ApiSessionClient
         const server = await startHappyServer(sessionClient, { enableChangeTitle: false })
         stopServer = server.stop
-        const mcp = new Client({ name: 'hapi-test', version: '1.0.0' })
+        const mcp = new Client({ name: 'berry-bot-test', version: '1.0.0' })
         client = mcp
 
         await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -532,7 +532,7 @@ describe('startHappyServer ask_user_question', () => {
         const server = await startHappyServer(sessionClient, options)
         stopServer = server.stop
         client = new Client(
-            { name: 'hapi-ask-user-test', version: '1.0.0' },
+            { name: 'berry-bot-ask-user-test', version: '1.0.0' },
             { capabilities: {} }
         )
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -659,7 +659,7 @@ describe('startHappyServer change_title', () => {
         const server = await startHappyServer(sessionClient, options)
         stopServer = server.stop
         client = new Client(
-            { name: 'hapi-change-title-test', version: '1.0.0' },
+            { name: 'berry-bot-change-title-test', version: '1.0.0' },
             { capabilities: {} }
         )
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -878,9 +878,9 @@ describe('startHappyServer change_title', () => {
         expect(sendClaudeSessionMessage).not.toHaveBeenCalled()
     })
 })
-describe('toClaudeAllowedHapiMcpTools', () => {
+describe('toClaudeAllowedBerryMcpTools', () => {
     it('keeps local-path and peer tools registered but out of Claude --allowedTools', () => {
-        expect(toClaudeAllowedHapiMcpTools([
+        expect(toClaudeAllowedBerryMcpTools([
             'change_title',
             'display_image',
             'display_video',
@@ -900,8 +900,8 @@ describe('toClaudeAllowedHapiMcpTools', () => {
             'mcp__hapi__session_waiting',
             'mcp__hapi__skill_lookup'
         ])
-        expect(toClaudeAllowedHapiMcpTools(['display_video'])).not.toContain('mcp__hapi__display_video')
-        expect(toClaudeAllowedHapiMcpTools(['display_media'])).not.toContain('mcp__hapi__display_media')
+        expect(toClaudeAllowedBerryMcpTools(['display_video'])).not.toContain('mcp__hapi__display_video')
+        expect(toClaudeAllowedBerryMcpTools(['display_media'])).not.toContain('mcp__hapi__display_media')
     })
 })
 
@@ -942,7 +942,7 @@ describe('resolveMcpSpawnPeerCwd', () => {
 })
 
 describe('startHappyServer peer tools kill switch', () => {
-    const originalFlag = process.env.HAPI_DISABLE_PEER_TOOLS
+    const originalFlag = process.env.BERRY_DISABLE_PEER_TOOLS
     let client: Client | null
     let stopServer: (() => void) | null
 
@@ -950,9 +950,9 @@ describe('startHappyServer peer tools kill switch', () => {
         await client?.close()
         stopServer?.()
         if (originalFlag === undefined) {
-            delete process.env.HAPI_DISABLE_PEER_TOOLS
+            delete process.env.BERRY_DISABLE_PEER_TOOLS
         } else {
-            process.env.HAPI_DISABLE_PEER_TOOLS = originalFlag
+            process.env.BERRY_DISABLE_PEER_TOOLS = originalFlag
         }
         resetPeerToolsForTests()
     })
@@ -966,7 +966,7 @@ describe('startHappyServer peer tools kill switch', () => {
         const server = await startHappyServer(sessionClient, options)
         stopServer = server.stop
         client = new Client(
-            { name: 'hapi-peer-tools-test', version: '1.0.0' },
+            { name: 'berry-bot-peer-tools-test', version: '1.0.0' },
             { capabilities: {} }
         )
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -975,7 +975,7 @@ describe('startHappyServer peer tools kill switch', () => {
 
 
     it('supports a peer-only explicit tool allowlist', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         const { toolNames } = await startServer({
             enableChangeTitle: false,
             enabledTools: ['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer'],
@@ -985,15 +985,15 @@ describe('startHappyServer peer tools kill switch', () => {
         expect(tools.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer']))
     })
 
-    it('does not let the allowlist bypass HAPI_DISABLE_PEER_TOOLS', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+    it('does not let the allowlist bypass BERRY_DISABLE_PEER_TOOLS', async () => {
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1'
         await expect(startServer({
             enableChangeTitle: false,
             enabledTools: ['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer'],
         })).rejects.toThrow('startHappyServer requires at least one enabled tool')
     })
     it('registers peer tools by default', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         const { toolNames } = await startServer()
         expect(toolNames).toEqual(expect.arrayContaining(['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer']))
         const tools = await client!.listTools()
@@ -1001,8 +1001,8 @@ describe('startHappyServer peer tools kill switch', () => {
         expect(names).toEqual(expect.arrayContaining(['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer']))
     })
 
-    it('omits peer tools from registration and toolNames when HAPI_DISABLE_PEER_TOOLS is set', async () => {
-        process.env.HAPI_DISABLE_PEER_TOOLS = '1'
+    it('omits peer tools from registration and toolNames when BERRY_DISABLE_PEER_TOOLS is set', async () => {
+        process.env.BERRY_DISABLE_PEER_TOOLS = '1'
         const { toolNames } = await startServer()
         // session_job is own-session (not peer) — stays available when peer tools are off.
         expect(toolNames).toEqual([
@@ -1030,7 +1030,7 @@ describe('startHappyServer peer tools kill switch', () => {
     })
 
     it('omits peer tools from registration and toolNames when the hub preference disables them', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         applyHubPeerToolsDisabled(true)
         const { toolNames } = await startServer()
         expect(toolNames).toEqual(['change_title', 'link_pr', 'display_image', 'display_video', 'display_media', 'session_job', 'session_waiting'])
@@ -1042,7 +1042,7 @@ describe('startHappyServer peer tools kill switch', () => {
     })
 
     it('keeps handlers registered by an enabled session working after a later session flips the global switch (#2056)', async () => {
-        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        delete process.env.BERRY_DISABLE_PEER_TOOLS
         const { pingPeer } = await import('@/modules/pingPeer/pingPeer')
         vi.mocked(pingPeer).mockRejectedValueOnce(new Error('offline in test'))
 
@@ -1056,7 +1056,7 @@ describe('startHappyServer peer tools kill switch', () => {
         const server = await startHappyServer(sessionClient, {})
         stopServer = server.stop
         client = new Client(
-            { name: 'hapi-peer-flip-test', version: '1.0.0' },
+            { name: 'berry-bot-peer-flip-test', version: '1.0.0' },
             { capabilities: {} }
         )
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
@@ -1092,7 +1092,7 @@ describe('startHappyServer bot tools and replyVia', () => {
         return {
             sessionId: HOME,
             peerToolsDisabled: false,
-            getMetadata: () => ({ name: 'Ops', path: '/home/ops/.hapi/bots/ops', flavor: 'claude' }),
+            getMetadata: () => ({ name: 'Ops', path: '/home/ops/.berry-bot/bots/ops', flavor: 'claude' }),
             updateMetadata: vi.fn(),
             sendAgentMessage: vi.fn(),
             sendClaudeSessionMessage: vi.fn(),
@@ -1102,7 +1102,7 @@ describe('startHappyServer bot tools and replyVia', () => {
 
     async function connect(client: ApiSessionClient) {
         const server = await startHappyServer(client, {})
-        const mcp = new Client({ name: 'hapi-bot-test', version: '1.0.0' }, { capabilities: {} })
+        const mcp = new Client({ name: 'berry-bot-test', version: '1.0.0' }, { capabilities: {} })
         await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
         return { mcp, server }
     }
@@ -1126,7 +1126,7 @@ describe('startHappyServer bot tools and replyVia', () => {
             enum: ['add', 'list', 'pause', 'resume', 'delete']
         })
         // Hub REST on the bot's own records: auto-approved like session_job.
-        expect(toClaudeAllowedHapiMcpTools(bot.server.toolNames)).toEqual(expect.arrayContaining(['mcp__hapi__bot_item', 'mcp__hapi__bot_task']))
+        expect(toClaudeAllowedBerryMcpTools(bot.server.toolNames)).toEqual(expect.arrayContaining(['mcp__hapi__bot_item', 'mcp__hapi__bot_task']))
         await bot.mcp.close()
         bot.server.stop()
     })
@@ -1195,7 +1195,7 @@ describe('startHappyServer bot tools and replyVia', () => {
         try {
             const result = await mcp.callTool({ name: 'ping_peer', arguments: { sessionIdPrefix: CHILD, message: 'a' } }) as ToolResult
             expect(forward).toHaveBeenCalledWith({ peerSessionId: CHILD, taskLocalId: 'ping-peer-1', callerSessionId: HOME })
-            expect(result.content?.[0]?.text).toContain('; hub receipt registration failed (register reply receipt failed: HTTP 404) — falling back to this session\'s hapi process: its reply will be posted here')
+            expect(result.content?.[0]?.text).toContain('; hub receipt registration failed (register reply receipt failed: HTTP 404) — falling back to this session\'s berry-bot process: its reply will be posted here')
         } finally {
             await mcp.close()
             server.stop()
@@ -1296,7 +1296,7 @@ describe('startHappyServer link_pr awareness polling & non-blocking sync (OPT-02
         )
 
         const server = await startHappyServer(makeSessionClient(), { awarenessPollMs: 60_000 })
-        const mcp = new Client({ name: 'hapi-awareness-nonblocking', version: '1.0.0' })
+        const mcp = new Client({ name: 'berry-bot-awareness-nonblocking', version: '1.0.0' })
         try {
             // Startup kicked off an initial async fetch without blocking startHappyServer.
             expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -1333,7 +1333,7 @@ describe('startHappyServer link_pr awareness polling & non-blocking sync (OPT-02
             awarenessPollMs: 40,
             syncLinkPrOnRequest: false
         })
-        const mcp = new Client({ name: 'hapi-awareness-poll', version: '1.0.0' })
+        const mcp = new Client({ name: 'berry-bot-awareness-poll', version: '1.0.0' })
         try {
             await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
             expect((await mcp.listTools()).tools.map((t) => t.name)).not.toContain('link_pr')

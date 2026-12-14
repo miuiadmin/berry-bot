@@ -18,7 +18,7 @@ import { applyAgySessionTitleFallback } from '../agySessionTitle';
 import { resolveAgyTurnModels } from './agyConversationModel';
 import { AgyStreamProcess } from './agyStreamProcess';
 import { sendAgyTranscriptEntry } from './agyTranscript';
-import { AGY_EFFORT_LEVELS, AGY_MODEL_LABELS, splitAgyModelSelection, type AgyEffortLevel } from '@hapi/protocol';
+import { AGY_EFFORT_LEVELS, AGY_MODEL_LABELS, splitAgyModelSelection, type AgyEffortLevel } from '@berry/protocol';
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 
@@ -74,8 +74,8 @@ export function buildAgyHeadlessArgs(opts: {
  * SSH_AGENT_PID are kept for tool subprocesses.
  *
  * The session's peer-tools preference is pinned on top (#2056) so an agy agent
- * shelling `hapi ping-peer` resolves it in the fresh child process; a non-empty
- * machine-level HAPI_DISABLE_PEER_TOOLS stays authoritative (no overlay).
+ * shelling `berry-bot ping-peer` resolves it in the fresh child process; a non-empty
+ * machine-level BERRY_DISABLE_PEER_TOOLS stays authoritative (no overlay).
  */
 export function buildAgySpawnEnv(peerToolsDisabled?: boolean): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env, GEMINI_FORCE_FILE_STORAGE: 'true' }

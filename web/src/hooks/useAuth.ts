@@ -1,3 +1,4 @@
+import { ACCESS_TOKEN_PREFIX } from '@/lib/storageKeys'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthProxyRedirectError } from '@/api/authProxy'
 import { ApiClient, ApiError } from '@/api/client'
@@ -95,7 +96,6 @@ function getTransientRetryDelayMs(attempt: number, hasToken: boolean): number {
     return Math.min(15_000, 3_000 * (2 ** Math.min(attempt - 1, 3)))
 }
 
-const ACCESS_TOKEN_PREFIX = 'hapi_access_token::'
 
 function rememberAccessToken(baseUrl: string, accessToken: string): void {
     try {

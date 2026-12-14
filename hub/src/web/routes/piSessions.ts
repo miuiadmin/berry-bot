@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
-import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@hapi/protocol/apiTypes'
-import { piToTranscript } from '@hapi/protocol/localTranscript'
+import type { PiLocalSessionSummary, PiLocalSessionWithMessages } from '@berry/protocol/apiTypes'
+import { piToTranscript } from '@berry/protocol/localTranscript'
 import type { Store, StoredSession } from '../../store'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'

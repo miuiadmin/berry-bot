@@ -1,14 +1,14 @@
 /**
- * WebSocket client for machine/runner communication with hapi-hub
+ * WebSocket client for machine/runner communication with berry-hub
  */
 
 import { io, type Socket } from 'socket.io-client'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { logger } from '@/ui/logger'
-import { DshHistoricalForkRequestSchema, ForkArchivedCodexRequestSchema } from '@hapi/protocol/apiTypes'
+import { DshHistoricalForkRequestSchema, ForkArchivedCodexRequestSchema } from '@berry/protocol/apiTypes'
 import { configuration } from '@/configuration'
-import { DeleteNativeMessagesRpcRequestSchema, type ClientToServerEvents, type DeleteMessagesRpcResponse, type ServerToClientEvents, type Update, type UpdateMachineBody } from '@hapi/protocol'
+import { DeleteNativeMessagesRpcRequestSchema, type ClientToServerEvents, type DeleteMessagesRpcResponse, type ServerToClientEvents, type Update, type UpdateMachineBody } from '@berry/protocol'
 import {
     ArchiveCodexSessionRpcRequestSchema,
     ListCodexSessionsRpcRequestSchema,
@@ -26,8 +26,8 @@ import {
     type MachineListDirectoryResponse,
     type PathExistsResponse,
     type PrepareCursorImportRpcResponse
-} from '@hapi/protocol/apiTypes'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
+} from '@berry/protocol/apiTypes'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { machineSocketReconnectOptions } from './socketReconnect'
 import {
     HubEntryManager,
@@ -41,7 +41,7 @@ import {
     normalizeHubEntryUrl,
     resolveFailoverThreshold,
 } from './hubEntryManager'
-import { RUNNER_CAPABILITIES } from '@hapi/protocol'
+import { RUNNER_CAPABILITIES } from '@berry/protocol'
 import type { RunnerState, Machine, MachineMetadata } from './types'
 import { RunnerStateSchema, MachineMetadataSchema } from './types'
 import { getInstalledCliMtimeMs } from '@/runner/controlClient'
@@ -101,7 +101,7 @@ import { buildSocketIoExtraHeaderOptions } from './hubExtraHeaders'
 import { collectMachineHealth } from '@/utils/machineHealth'
 import { inspectCursorChatStore } from '@/cursor/cursorChatStoreStatus'
 import { homedir } from 'node:os'
-import type { CursorChatStoreStatus } from '@hapi/protocol/apiTypes'
+import type { CursorChatStoreStatus } from '@berry/protocol/apiTypes'
 import { MachinePathPolicy } from './machinePathPolicy'
 import { getAgentAvailabilityResponse } from '@/agent/agentAvailability'
 import {
@@ -109,7 +109,7 @@ import {
     SaveUsageQuerySettingsRequestSchema,
     TestUsageQueryRequestSchema,
     UsageQueryAgentRequestSchema
-} from '@hapi/protocol/usageQuery'
+} from '@berry/protocol/usageQuery'
 import { UsageQueryService } from '@/usageQuery/service'
 import { AgentModelConfigService } from '@/agentModelConfig/service'
 import { collectModelSetup } from '@/agentModelConfig/collect'
@@ -118,7 +118,7 @@ import { currentSetupFingerprint, setupFiles, startSetupFingerprintWatcher } fro
 import { startRunnerRelay, type RunnerRelay } from '@/modelRelay/runnerRelay'
 import { MachineKeyStore } from '@/modelRelay/machineKeys'
 import { isLaunchPlan } from '@/agentModelConfig/launchResolution'
-import type { InspectAgentModelConfigResponse, MachineAgentModelConfigReport } from '@hapi/protocol/agentModelConfig'
+import type { InspectAgentModelConfigResponse, MachineAgentModelConfigReport } from '@berry/protocol/agentModelConfig'
 import {
     type CollectModelSetupRequest,
     type CollectModelSetupResponse,
@@ -126,7 +126,7 @@ import {
     type CollectModelSetupV3Response,
     type ProbeModelSourcesRequest,
     type ProbeModelSourcesResponse,
-} from '@hapi/protocol/modelCatalog'
+} from '@berry/protocol/modelCatalog'
 import { getAgentQuotasResponse } from '@/agent/agentQuotas'
 
 export { normalizeWindowsDriveRoot } from './machinePathPolicy'
@@ -1134,8 +1134,8 @@ export class ApiMachineClient {
         } else {
             this.hubEntryManager = new HubEntryManager({
                 primaryUrl: configuration.apiUrl,
-                fallbackUrlsEnv: process.env.HAPI_API_FALLBACK_URLS,
-                failoverAfter: resolveFailoverThreshold(process.env.HAPI_API_FAILOVER_AFTER),
+                fallbackUrlsEnv: process.env.BERRY_API_FALLBACK_URLS,
+                failoverAfter: resolveFailoverThreshold(process.env.BERRY_API_FAILOVER_AFTER),
                 enablePrimaryProbe: true,
                 fetchImpl: this.primaryProbeFetch,
                 persistState: this.persistActiveHubEntry,
@@ -1204,9 +1204,9 @@ export class ApiMachineClient {
             const desiredWorkspaceRoots = this.workspaceRoots
             if (!workspaceRootsEqual(desiredWorkspaceRoots, hubWorkspaceRoots)) {
                 if (desiredWorkspaceRoots?.length) {
-                    console.log(`[HAPI] Syncing workspace roots to hub: ${formatWorkspaceRoots(desiredWorkspaceRoots)} (current hub value: ${formatWorkspaceRoots(hubWorkspaceRoots)})`)
+                    console.log(`[Berry Bot] Syncing workspace roots to hub: ${formatWorkspaceRoots(desiredWorkspaceRoots)} (current hub value: ${formatWorkspaceRoots(hubWorkspaceRoots)})`)
                 } else {
-                    console.log(`[HAPI] Clearing workspace roots on hub (was: ${formatWorkspaceRoots(hubWorkspaceRoots)})`)
+                    console.log(`[Berry Bot] Clearing workspace roots on hub (was: ${formatWorkspaceRoots(hubWorkspaceRoots)})`)
                 }
                 this.updateMachineMetadata((current) => {
                     const base = current ?? this.machine.metadata
@@ -1219,12 +1219,12 @@ export class ApiMachineClient {
                     const { workspaceRoots: _workspaceRoots, ...rest } = base
                     return rest as MachineMetadata
                 }).then(() => {
-                    console.log(`[HAPI] Workspace roots synced: ${formatWorkspaceRoots(this.machine.metadata?.workspaceRoots)}`)
+                    console.log(`[Berry Bot] Workspace roots synced: ${formatWorkspaceRoots(this.machine.metadata?.workspaceRoots)}`)
                 }).catch((error) => {
-                    console.error('[HAPI] Failed to sync workspace roots:', error instanceof Error ? error.message : error)
+                    console.error('[Berry Bot] Failed to sync workspace roots:', error instanceof Error ? error.message : error)
                 })
             } else if (desiredWorkspaceRoots?.length) {
-                console.log(`[HAPI] Workspace roots already up to date on hub: ${formatWorkspaceRoots(desiredWorkspaceRoots)}`)
+                console.log(`[Berry Bot] Workspace roots already up to date on hub: ${formatWorkspaceRoots(desiredWorkspaceRoots)}`)
             }
 
             this.startKeepAlive()
@@ -1359,7 +1359,7 @@ export class ApiMachineClient {
     }
 
     /**
-     * Looks for drift in the files hapi applied. When the answer differs from
+     * Looks for drift in the files berry-bot applied. When the answer differs from
      * what the last heartbeat said, a fresh heartbeat goes out at once instead
      * of waiting for the next tick.
      */

@@ -666,7 +666,7 @@ export default function FilesPage() {
 
             <div
                 ref={scrollRef}
-                data-hapi-session-files-scroll="true"
+                data-berry-session-files-scroll="true"
                 className="app-scroll-y flex-1 min-h-0"
             >
                 <div className="mx-auto w-full max-w-content">

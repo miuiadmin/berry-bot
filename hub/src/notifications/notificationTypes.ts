@@ -1,10 +1,10 @@
 import type { Session } from '../sync/syncEngine'
-import type { SessionEndReason } from '@hapi/protocol'
+import type { SessionEndReason } from '@berry/protocol'
 import type { NotificationSendContext } from './notificationSendContext'
 
 /**
  * Model error notification: fires when cursor-agent (or another flavor's
- * runtime) hits an internal model-side failure that HAPI detects either
+ * runtime) hits an internal model-side failure that Berry Bot detects either
  * structurally (typed AcpStderrError, RPC rejection, transport close) or
  * via the text-classifier fallback for stringified-into-prose errors.
  *

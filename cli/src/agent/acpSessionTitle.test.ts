@@ -22,7 +22,7 @@ function makeClient(metadata: Partial<Metadata> = {}) {
 }
 
 describe('registerAcpSessionTitleSync', () => {
-    it('forwards normalized unique ACP titles as HAPI summaries', () => {
+    it('forwards normalized unique ACP titles as Berry Bot summaries', () => {
         let listener: ((update: AcpSessionInfoUpdate) => void) | null = null;
         const backend = {
             setSessionInfoUpdateListener(next: ((update: AcpSessionInfoUpdate) => void) | null) {

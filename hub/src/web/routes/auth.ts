@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
-import { PASSKEY_RP_ID } from '@hapi/protocol/passkey'
-import { AuthRequestSchema } from '@hapi/protocol'
+import { PASSKEY_RP_ID } from '@berry/protocol/passkey'
+import { AuthRequestSchema } from '@berry/protocol'
 import { getConfiguration } from '../../configuration'
 import { constantTimeEquals } from '../../utils/crypto'
 import { parseAccessToken } from '../../utils/accessToken'

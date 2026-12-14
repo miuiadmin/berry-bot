@@ -6,7 +6,7 @@ import type {
     SessionTaskDeleteResponse,
     SessionTaskRun,
     UpdateSessionTaskRequest
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
 import { applySessionTaskEdit } from '@/lib/sessionTasks'

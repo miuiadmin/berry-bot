@@ -8,7 +8,7 @@ import { electSessionWarmup, isSessionWarmupHeld, recentSessionTaps, sessionWarm
 import { INITIAL_PAGE_SIZE } from '@/lib/windowStoreBridge'
 import { estimateStructuredBytes, getActiveOfflineCacheScope, isIndexedDbAvailable } from '@/lib/offlineCache'
 import { listTimeline, warmScope } from '@/lib/timelineCache'
-import { hasWarmSessionPage, saveWarmSessionPage } from '@/lib/warmSessionCache'
+import { hasWarmSessionPage, saveSessionPreview, saveWarmSessionPage, sessionPreviewBase } from '@/lib/warmSessionCache'
 import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { SESSION_DETAIL_STALE_TIME_MS } from './useSession'
 
@@ -19,6 +19,10 @@ export const MAX_PREFETCH_IN_FLIGHT = 2
 export const SLOW_MAX_PREFETCH_IN_FLIGHT = 1
 export const PREFETCH_FAILURE_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000] as const
 const PREFETCH_SLOT_TIMEOUT_MS = 20_000
+// Read through a call so a re-check after an await sees the value as it is
+// now, not as control-flow narrowing decided it was a screenful earlier.
+const tabHidden = () => document.visibilityState === 'hidden'
+const browserOffline = () => navigator.onLine === false
 
 export function prefetchBackoffMs(failureCount: number): number {
     const index = Math.min(Math.max(failureCount, 1), PREFETCH_FAILURE_BACKOFF_MS.length) - 1
@@ -84,6 +88,9 @@ function fitsWarmPrefix(versions: ReadonlyMap<string, string>, sizes: ReadonlyMa
 
 // One scheduler for both kinds of work; one speculative message request at
 // most. The latest plan replaces pending demand, never a foreground request.
+// A preview batch is that one request for up to PREVIEW_BATCH_MAX_ITEMS of
+// the queue's page work at a time (see ApiClient.fetchSessionPreviews).
+const PREVIEW_BATCH_MAX_ITEMS = 8
 function createScheduler(api: ApiClient, client: QueryClient, scope: string | null) {
     let plan: Plan = { jobs: [], versions: new Map(), slots: 0, sseConnected: false }
     let detailTargets = ''
@@ -95,6 +102,12 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
     let pausedUntil = 0
     let nextSlotAt = 0
     const pending = new Map<string, AbortController>()
+    // In-flight speculative *requests* by kind. Preemption tracks sessions
+    // (`pending`); concurrency tracks requests — a preview batch is one
+    // request whose members are several sessions, so it may not be counted
+    // once per session or details could never run beside it.
+    let pageRequests = 0
+    let detailRequests = 0
     // The dispatch ledger outlives the transport TTL. Expiry alone is never
     // demand to download the same bytes again, including after list reorders.
     const attempted = new Map<string, { version: string; at: number }>()
@@ -105,6 +118,16 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
     }
     let inventoryScope: string | undefined
     const sizes = new Map<string, number>()
+    const stillRelevant = (id: string, version: string) => {
+        const list = client.getQueryData<SessionsResponse>(queryKeys.sessions)
+        if (!list) return true
+        const row = list.sessions.find(s => s.id === id)
+        return !!row && row.metadata?.lifecycleState !== 'archived' && sessionWarmVersion(row) === version
+    }
+    // The legacy warm path: one per-session request for one 20-row first
+    // page (`warmMessages`), used whenever the preview batch contract is not
+    // negotiated — an old hub, a revoked feature, or no IndexedDB to keep the
+    // batch's provisional rows in — and for a job the batch path requeued.
     const run = async (job: Job, signal: AbortSignal) => {
         if (job.kind === 'page') {
             const diskScope = getActiveOfflineCacheScope()
@@ -130,15 +153,10 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
                 plan.jobs.unshift(job)
                 return
             }
-            const stillRelevant = () => {
-                const list = client.getQueryData<SessionsResponse>(queryKeys.sessions)
-                if (!list) return true
-                const row = list.sessions.find(s => s.id === job.id)
-                return !!row && row.metadata?.lifecycleState !== 'archived' && sessionWarmVersion(row) === job.version
-            }
-            if (!stillRelevant()) return
-            const page = await api.warmMessages(job.id, { limit: INITIAL_PAGE_SIZE }, job.version, signal, stillRelevant)
-            if (page && valid() && stillRelevant()) {
+            if (!stillRelevant(job.id, job.version)) return
+            const page = await api.warmMessages(job.id, { limit: INITIAL_PAGE_SIZE }, job.version, signal,
+                () => stillRelevant(job.id, job.version))
+            if (page && valid() && stillRelevant(job.id, job.version)) {
                 sizes.set(job.id, estimateStructuredBytes(page, WARM_PAGE_LIMIT + 1))
                 await saveWarmSessionPage(diskScope, job.id, job.version, page).catch(() => {})
             }
@@ -154,9 +172,90 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
             client.setQueryData(key, result)
         }
     }
+    // One preview batch request: the page work of several queued jobs in one
+    // POST. The rows it stores are provisional paint (see ApiClient), never a
+    // complete read, so they only ever seed the warm cache the open paints
+    // from while its own first page loads. Requires IndexedDB: without it
+    // there is nowhere to keep the rows, and the batch would be a request
+    // whose answer is dropped — `pump` then leaves the work to the legacy
+    // per-session warm path below.
+    const requeue = (jobs: Job[]) => {
+        // Back at the head, in the order they were queued.
+        for (const job of [...jobs].reverse()) {
+            attempted.delete(job.id)
+            plan.jobs.unshift(job)
+        }
+    }
+    const runPreviewBatch = async (jobs: Job[], signal: AbortSignal) => {
+        const diskScope = getActiveOfflineCacheScope()
+        const valid = () => !stopped && leader && !signal.aborted && currentScope()
+            && diskScope === getActiveOfflineCacheScope()
+        // The same inventory discipline as the single warm path: loaded once
+        // per scope, never scanned per session.
+        if (plan.versions.size * WARM_PAGE_LIMIT > WARM_BYTE_LIMIT && inventoryScope !== diskScope) {
+            const inventory = isIndexedDbAvailable() ? await listTimeline(warmScope(diskScope)) : []
+            if (!valid()) return
+            inventoryScope = diskScope
+            sizes.clear()
+            for (const entry of inventory) sizes.set(entry.sessionId, entry.bytes)
+        }
+        const members: Job[] = []
+        for (const job of jobs) {
+            if (!valid() || plan.versions.get(job.id) !== job.version) continue
+            if (!fitsWarmPrefix(plan.versions, sizes, job.id)) {
+                // A future plan may promote this chat to first place.
+                attempted.delete(job.id)
+                continue
+            }
+            if (await hasWarmSessionPage(diskScope, job.id, job.version).catch(() => false)) continue
+            if (stillRelevant(job.id, job.version)) members.push(job)
+        }
+        if (!valid() || !members.length) return
+        if (isSessionWarmupHeld(api) || client.isMutating() || tabHidden() || browserOffline()) {
+            // A click while IndexedDB was answering wins the network slot.
+            requeue(members)
+            return
+        }
+        // The base a stored preview would present, so an unchanged tail
+        // answers `hit` and costs no rows.
+        const items: Array<{ sessionId: string; base?: string }> = []
+        for (const job of members) {
+            const base = await sessionPreviewBase(diskScope, job.id).catch(() => undefined)
+            if (!valid()) return
+            items.push(base === undefined ? { sessionId: job.id } : { sessionId: job.id, base })
+        }
+        // IndexedDB answered twice since the guards above ran: the foreground,
+        // the tab and the plan may all have moved. Send nothing on a stale
+        // demand — the work goes back, not the request.
+        const current = members.filter(job => plan.versions.get(job.id) === job.version
+            && stillRelevant(job.id, job.version))
+        if (!current.length) return
+        if (!valid() || isSessionWarmupHeld(api) || client.isMutating() || tabHidden() || browserOffline()) {
+            requeue(current)
+            return
+        }
+        const response = await api.fetchSessionPreviews?.(
+            items.filter(item => current.some(job => job.id === item.sessionId)), { signal }
+        )
+        if (response === null || response === undefined) {
+            // The contract left between the plan and the dispatch (revoked, or
+            // credentials moved): put the work back — the next pump takes the
+            // per-session warm path, which is the one that is still negotiated.
+            requeue(current)
+            return
+        }
+        for (const item of response.items) {
+            const job = current.find(member => member.id === item.sessionId)
+            if (!job || item.status !== 'changed') continue
+            if (!valid() || plan.versions.get(job.id) !== job.version || !stillRelevant(job.id, job.version)) continue
+            sizes.set(job.id, estimateStructuredBytes(item.data, WARM_PAGE_LIMIT + 1))
+            await saveSessionPreview(diskScope, job.id, job.version, item.data, item.next).catch(() => {})
+        }
+    }
     function pump() {
         timer = undefined
-        if (stopped || !plan.slots || !plan.jobs.length || pending.size >= plan.slots || !currentScope()) return
+        if (stopped || !plan.slots || !plan.jobs.length
+            || pageRequests + detailRequests >= plan.slots || !currentScope()) return
         if (document.visibilityState === 'hidden' || navigator.onLine === false) return
         const now = Date.now()
         if (now < pausedUntil || now < nextSlotAt) { schedule(); return }
@@ -179,31 +278,71 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
             if (Number.isFinite(earliest)) schedule(earliest - now)
             return
         }
-        const job = plan.jobs.splice(index, 1)[0]!
-        if (job.kind === 'page') {
-            attempted.delete(job.id)
-            attempted.set(job.id, { version: job.version, at: now })
-            if (attempted.size > MAX_WARM_PAGES * 4) {
-                const oldest = attempted.keys().next().value!
-                attempted.delete(oldest)
-                sizes.delete(oldest)
+        // One POST carries the queue's front of page work when the contract
+        // and a place to keep its rows are both there; otherwise each job
+        // stays one per-session warm request.
+        if (plan.jobs[index]!.kind === 'page' && api.previewBatchAvailable?.() && isIndexedDbAvailable()) {
+            const batch: Job[] = []
+            for (let i = index; i < plan.jobs.length && batch.length < PREVIEW_BATCH_MAX_ITEMS; i++) {
+                const job = plan.jobs[i]!
+                if (job.kind !== 'page' || pending.has(job.id)) continue
+                const last = attempted.get(job.id)
+                if (last?.version === job.version) continue
+                if (sizes.size && !fitsWarmPrefix(plan.versions, sizes, job.id)) continue
+                if (last && now < last.at + PAGE_COOLDOWN_MS) continue
+                batch.push(job)
+            }
+            if (batch.length) {
+                dispatch(batch, now, true)
+                return
             }
         }
+        const job = plan.jobs[index]!
+        dispatch([job], now, false)
+    }
+    /** Send one speculative request — a single job, or one preview batch covering several. */
+    function dispatch(jobs: Job[], now: number, batched: boolean) {
+        const isPage = jobs[0]!.kind === 'page'
+        const dispatched = new Set(jobs)
+        plan.jobs = plan.jobs.filter(job => !dispatched.has(job))
+        for (const job of jobs) {
+            if (job.kind !== 'page') continue
+            attempted.delete(job.id)
+            attempted.set(job.id, { version: job.version, at: now })
+        }
+        while (attempted.size > MAX_WARM_PAGES * 4) {
+            const oldest = attempted.keys().next().value!
+            attempted.delete(oldest)
+            sizes.delete(oldest)
+        }
         const controller = new AbortController()
-        pending.set(job.id, controller)
+        for (const job of jobs) pending.set(job.id, controller)
+        if (isPage) pageRequests += 1
+        else detailRequests += 1
         nextSlotAt = now + PREFETCH_STAGGER_MS
+        let settled = false
         const done = (failed: boolean) => {
-            if (pending.get(job.id) !== controller) return
-            pending.delete(job.id)
+            if (settled) return
+            settled = true
+            // A dispatch the scheduler cut itself (leadership lost, stopped)
+            // clears `pending` first; the slot still comes back either way.
+            const ours = jobs.some(job => pending.get(job.id) === controller)
+            for (const job of jobs) {
+                if (pending.get(job.id) === controller) pending.delete(job.id)
+            }
+            if (isPage) pageRequests -= 1
+            else detailRequests -= 1
             clearTimeout(watchdog)
-            if (failed) {
-                // Only successes suppress work across unchanged summaries.
-                // A later plan can retry this page after the existing backoff.
-                if (job.kind === 'page') attempted.delete(job.id)
-                pausedUntil = Date.now() + prefetchBackoffMs(++failures)
-            } else {
-                failures = 0
-                pausedUntil = 0
+            if (ours) {
+                if (failed) {
+                    // Only successes suppress work across unchanged summaries.
+                    // A later plan can retry this page after the existing backoff.
+                    for (const job of jobs) if (job.kind === 'page') attempted.delete(job.id)
+                    pausedUntil = Date.now() + prefetchBackoffMs(++failures)
+                } else {
+                    failures = 0
+                    pausedUntil = 0
+                }
             }
             schedule(PREFETCH_STAGGER_MS)
         }
@@ -212,7 +351,10 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
             done(true)
         }, PREFETCH_SLOT_TIMEOUT_MS)
         controller.signal.addEventListener('abort', () => clearTimeout(watchdog), { once: true })
-        void run(job, controller.signal).then(() => done(false), () => done(true))
+        const runJobs = batched
+            ? runPreviewBatch(jobs, controller.signal)
+            : run(jobs[0]!, controller.signal)
+        void runJobs.then(() => done(false), () => done(true))
         schedule()
     }
     const resume = () => schedule()

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MACHINE_CAPABILITIES, type AgentFlavor } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES, type AgentFlavor } from '@berry/protocol'
 import {
     MODEL_CATALOG_READ_VERSION,
     MODEL_RELAY_AUDIT_DAYS,
@@ -29,8 +29,8 @@ import {
     type SetModelCatalogModelsShownRequest,
     type UpdateModelCatalogModelRequest,
     type UpdateModelCatalogSourceRequest,
-} from '@hapi/protocol/modelCatalog'
-import type { ClaudeModelsResponse, DshModelsResponse } from '@hapi/protocol/apiTypes'
+} from '@berry/protocol/modelCatalog'
+import type { ClaudeModelsResponse, DshModelsResponse } from '@berry/protocol/apiTypes'
 import {
     acknowledgeUnreadableCatalog,
     canonicalGatewayId,

@@ -4,7 +4,7 @@ import type { ZcodeMode } from './types'
 
 const GLM = 'zhipu\\glm-5.3'
 const GLM_AIR = 'zhipu\\glm-5.3-air'
-const HAPI_ROW_ID = 'hapi-zcode-row-1'
+const BERRY_ROW_ID = 'berry-bot-zcode-row-1'
 
 const harness = vi.hoisted(() => ({
     // Latest created backend; `backends` records every creation in order so
@@ -172,8 +172,8 @@ const mcpBridgeMock = vi.hoisted(() => ({
     mcpServers: {} as Record<string, { command: string; args: string[] }>
 }))
 
-vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
-    buildHapiMcpBridge: vi.fn(async () => ({
+vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
+    buildBerryMcpBridge: vi.fn(async () => ({
         server: { url: 'http://127.0.0.1:0/mcp', stop: vi.fn() },
         mcpServers: mcpBridgeMock.mcpServers
     }))
@@ -207,10 +207,10 @@ async function settlesQuickly(promise: Promise<unknown>): Promise<boolean> {
 function createSessionFromQueue(queue: MessageQueue2<ZcodeMode>, sessionId: string | null = null) {
     const session = {
         path: '/tmp/zcode-test',
-        logPath: '/tmp/zcode-test/hapi.log',
+        logPath: '/tmp/zcode-test/berry-bot.log',
         client: {
             rpcHandlerManager: { registerHandler: vi.fn() },
-            sessionId: HAPI_ROW_ID,
+            sessionId: BERRY_ROW_ID,
             getMetadata: vi.fn(() => ({})),
             updateMetadata: vi.fn(),
             sendClaudeSessionMessage: vi.fn(),
@@ -252,7 +252,7 @@ function catalogHandler(session: ReturnType<typeof createSession>): ((params?: u
 }
 
 describe('ZCODE_ACP_MODE_BY_PERMISSION', () => {
-    it('maps every HAPI permission mode onto the zcode mode axis', () => {
+    it('maps every Berry Bot permission mode onto the zcode mode axis', () => {
         // THE mode map — verified from the zcode-acp-server bridge source:
         // applied at spawn (ZCODE_ACP_MODE) and at runtime (set_mode).
         expect(ZCODE_ACP_MODE_BY_PERMISSION).toEqual({
@@ -322,7 +322,7 @@ describe('ZcodeRemoteLauncher', () => {
         await launcher.launch()
 
         // The bridge's own default for a missing ZCODE_ACP_MODE is "yolo";
-        // HAPI must always pin the mapped mode of the live permission
+        // Berry Bot must always pin the mapped mode of the live permission
         // setting ('default' → build).
         expect(harness.createCalls).toEqual([{ env: expect.anything(), opts: { acpMode: 'build' } }])
     })
@@ -376,7 +376,7 @@ describe('ZcodeRemoteLauncher', () => {
         }
     })
 
-    it('still sends read-only turns — the HAPI permission bridge decides', async () => {
+    it('still sends read-only turns — the Berry Bot permission bridge decides', async () => {
         const session = createSessionWithBatches([['first', { permissionMode: 'read-only' }]])
         const launcher = new ZcodeRemoteLauncher(session as never)
 
@@ -473,10 +473,10 @@ describe('ZcodeRemoteLauncher', () => {
         )
     })
 
-    it('re-asserts the HAPI mode after a foreign current_mode_update', async () => {
+    it('re-asserts the Berry Bot mode after a foreign current_mode_update', async () => {
         // Another surface (the ZCode app / another editor) switched the
         // mode: the launcher says so, drops the apply dedupe, and the NEXT
-        // batch re-issues session/set_mode with the HAPI-side preference.
+        // batch re-issues session/set_mode with the Berry Bot-side preference.
         // The first prompt parks so the change demonstrably lands BETWEEN
         // the two batches (distinct modes keep them separate).
         let releaseFirst!: () => void
@@ -690,7 +690,7 @@ describe('ZcodeRemoteLauncher', () => {
         expect(harness.promptContentInputs).toEqual([{
             text: 'look at this',
             images,
-            sessionId: HAPI_ROW_ID
+            sessionId: BERRY_ROW_ID
         }])
         expect(harness.prompts).toEqual([[
             { type: 'text', text: 'look at this' },

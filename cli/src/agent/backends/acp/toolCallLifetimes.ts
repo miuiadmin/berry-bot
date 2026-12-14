@@ -24,7 +24,7 @@ const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const LIFETIME_ID_PATTERN = new RegExp(`^(.+)${LIFETIME_SEPARATOR}(${UUID_PATTERN})$`, 'i');
 
 /**
- * The id HAPI uses for one lifetime of an agent tool call. The agent id stays
+ * The id Berry Bot uses for one lifetime of an agent tool call. The agent id stays
  * as the prefix so logs and the tool-id auto-approval hints still see it; the
  * UUID makes it unique even when the agent reuses its id (for example,
  * `question:0`, `shell:0`) and across process restarts.
@@ -84,7 +84,7 @@ function lifetimeKey(scope: ToolCallScope, agentToolCallId: string): string {
 }
 
 /**
- * Maps agent tool call ids to HAPI tool call lifetime ids for one ACP session.
+ * Maps agent tool call ids to Berry Bot tool call lifetime ids for one ACP session.
  *
  * Lifetimes are keyed by scope (the prompted session or an OpenCode child
  * session) and agent id, so a child reusing its parent's ids never touches

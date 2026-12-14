@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
-import { BOT_HOME_CLAUDE_MD, BOT_HOME_RULES_FILE, PrepareBotHomeResponseSchema, botHomeAgentsMd } from '@hapi/protocol'
+import { RPC_METHODS } from '@berry/protocol/rpcMethods'
+import { BOT_HOME_CLAUDE_MD, BOT_HOME_RULES_FILE, PrepareBotHomeResponseSchema, botHomeAgentsMd } from '@berry/protocol'
 import { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { MachinePathPolicy } from '@/api/machinePathPolicy'
 import { BOT_HOME_MARKER_FILES, expandBotHomePath, isSameOrAncestor, prepareBotHome, registerBotHomeHandlers } from './botHomeHandlers'
@@ -12,7 +12,7 @@ import { defaultBotHomeRoots } from '@/api/botHomeRoots'
 describe('expandBotHomePath', () => {
     it('expands a leading ~ against the given home and resolves relative paths', () => {
         expect(expandBotHomePath('~', '/home/ops')).toBe('/home/ops')
-        expect(expandBotHomePath('~/.hapi/bots/ops-bot', '/home/ops')).toBe('/home/ops/.hapi/bots/ops-bot')
+        expect(expandBotHomePath('~/.berry-bot/bots/ops-bot', '/home/ops')).toBe('/home/ops/.berry-bot/bots/ops-bot')
         expect(expandBotHomePath(' ~/bots/x ', '/home/ops')).toBe('/home/ops/bots/x')
         expect(expandBotHomePath('/srv/bots/../ops', '/home/ops')).toBe('/srv/ops')
     })
@@ -28,7 +28,7 @@ describe('isSameOrAncestor', () => {
         expect(isSameOrAncestor('/home/ops', '/home/ops')).toBe(true)
         expect(isSameOrAncestor('/home', '/home/ops')).toBe(true)
         expect(isSameOrAncestor('/', '/home/ops')).toBe(true)
-        expect(isSameOrAncestor('/home/ops/.hapi', '/home/ops')).toBe(false)
+        expect(isSameOrAncestor('/home/ops/.berry-bot', '/home/ops')).toBe(false)
         expect(isSameOrAncestor('/srv', '/home/ops')).toBe(false)
         expect(isSameOrAncestor('/home/opsx', '/home/ops')).toBe(false)
     })
@@ -41,7 +41,7 @@ describe('prepare-bot-home handler', () => {
     let outside: string
 
     beforeEach(async () => {
-        sandbox = await mkdtemp(join(tmpdir(), 'hapi-bot-home-'))
+        sandbox = await mkdtemp(join(tmpdir(), 'berry-bot-home-'))
         home = join(sandbox, 'home')
         root = join(sandbox, 'root')
         outside = join(sandbox, 'outside')
@@ -57,10 +57,10 @@ describe('prepare-bot-home handler', () => {
     const refused = (code: string) => ({ success: false, code })
 
     it('creates the folder and seeds AGENTS.md and CLAUDE.md on first use', async () => {
-        const result = await run('~/.hapi/bots/ops-bot')
-        expect(PrepareBotHomeResponseSchema.parse(result)).toEqual({ path: join(home, '.hapi', 'bots', 'ops-bot'), seeded: true })
-        expect(await readFile(join(home, '.hapi', 'bots', 'ops-bot', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops Bot'))
-        expect(await readFile(join(home, '.hapi', 'bots', 'ops-bot', 'CLAUDE.md'), 'utf8')).toBe(BOT_HOME_CLAUDE_MD)
+        const result = await run('~/.berry-bot/bots/ops-bot')
+        expect(PrepareBotHomeResponseSchema.parse(result)).toEqual({ path: join(home, '.berry-bot', 'bots', 'ops-bot'), seeded: true })
+        expect(await readFile(join(home, '.berry-bot', 'bots', 'ops-bot', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops Bot'))
+        expect(await readFile(join(home, '.berry-bot', 'bots', 'ops-bot', 'CLAUDE.md'), 'utf8')).toBe(BOT_HOME_CLAUDE_MD)
     })
 
     it('the same bot again: identical rules pass with seeded=false and SOUL / MEMORY / CLAUDE.md are left alone', async () => {
@@ -156,60 +156,60 @@ describe('prepare-bot-home handler', () => {
             policy = new MachinePathPolicy({ workspaceRoots: [realRoot], botHomeRoots: defaultBotHomeRoots(realHome) })
         })
 
-        it('the default home ~/.hapi/bots/<name> is allowed, and is created and seeded', async () => {
-            const result = await prepareBotHome({ path: '~/.hapi/bots/ops', name: 'Ops' }, { pathPolicy: policy, home: realHome })
-            expect(result).toEqual({ path: join(realHome, '.hapi', 'bots', 'ops'), seeded: true })
-            expect(await readFile(join(realHome, '.hapi', 'bots', 'ops', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops'))
+        it('the default home ~/.berry-bot/bots/<name> is allowed, and is created and seeded', async () => {
+            const result = await prepareBotHome({ path: '~/.berry-bot/bots/ops', name: 'Ops' }, { pathPolicy: policy, home: realHome })
+            expect(result).toEqual({ path: join(realHome, '.berry-bot', 'bots', 'ops'), seeded: true })
+            expect(await readFile(join(realHome, '.berry-bot', 'bots', 'ops', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops'))
         })
 
         it('a folder of the owner\'s choosing outside the roots and outside the default homes is still refused', async () => {
             expect(await prepareBotHome({ path: join(realOutside, 'ops'), name: 'Ops' }, { pathPolicy: policy, home: realHome })).toMatchObject(refused('outside_workspace_roots'))
             expect(await readdir(realOutside)).toEqual([])
             // Nor the neighbours of the default homes.
-            for (const path of ['~/.hapi/bots-evil/ops', '~/.hapi/ops', '~/.hapi/bots/../ops', '~/.hapi', '~']) {
+            for (const path of ['~/.berry-bot/bots-evil/ops', '~/.berry-bot/ops', '~/.berry-bot/bots/../ops', '~/.berry-bot', '~']) {
                 expect(await prepareBotHome({ path, name: 'Ops' }, { pathPolicy: policy, home: realHome })).toMatchObject(refused('outside_workspace_roots'))
             }
             // Nothing was created anywhere.
-            expect(await readdir(join(realHome, '.hapi')).catch(() => [])).toEqual([])
+            expect(await readdir(join(realHome, '.berry-bot')).catch(() => [])).toEqual([])
         })
 
         it('a link from inside the default homes to a folder elsewhere does not make that folder a home', async () => {
-            await mkdir(join(realHome, '.hapi', 'bots'), { recursive: true })
-            await symlink(realOutside, join(realHome, '.hapi', 'bots', 'elsewhere'))
-            const result = await prepareBotHome({ path: '~/.hapi/bots/elsewhere/ops', name: 'Ops' }, { pathPolicy: policy, home: realHome })
+            await mkdir(join(realHome, '.berry-bot', 'bots'), { recursive: true })
+            await symlink(realOutside, join(realHome, '.berry-bot', 'bots', 'elsewhere'))
+            const result = await prepareBotHome({ path: '~/.berry-bot/bots/elsewhere/ops', name: 'Ops' }, { pathPolicy: policy, home: realHome })
             expect(result).toMatchObject(refused('outside_workspace_roots'))
             expect(await readdir(realOutside)).toEqual([])
         })
 
         it('the policy decides: a link from a folder outside everything into the default homes is followed, as for the workspace', async () => {
-            await mkdir(join(realHome, '.hapi', 'bots'), { recursive: true })
-            await symlink(join(realHome, '.hapi', 'bots'), join(realOutside, 'to-bots'))
+            await mkdir(join(realHome, '.berry-bot', 'bots'), { recursive: true })
+            await symlink(join(realHome, '.berry-bot', 'bots'), join(realOutside, 'to-bots'))
             const result = await prepareBotHome({ path: join(realOutside, 'to-bots', 'ops'), name: 'Ops' }, { pathPolicy: policy, home: realHome })
             expect(result).toEqual({ path: join(realOutside, 'to-bots', 'ops'), seeded: true })
-            expect(await readFile(join(realHome, '.hapi', 'bots', 'ops', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops'))
+            expect(await readFile(join(realHome, '.berry-bot', 'bots', 'ops', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops'))
         })
 
         it('a link from inside the workspace to the default homes is followed: the home is a default one', async () => {
-            await mkdir(join(realHome, '.hapi', 'bots'), { recursive: true })
-            await symlink(join(realHome, '.hapi', 'bots'), join(realRoot, 'bots'))
+            await mkdir(join(realHome, '.berry-bot', 'bots'), { recursive: true })
+            await symlink(join(realHome, '.berry-bot', 'bots'), join(realRoot, 'bots'))
             const result = await prepareBotHome({ path: join(realRoot, 'bots', 'ops'), name: 'Ops' }, { pathPolicy: policy, home: realHome })
             expect(result).toEqual({ path: join(realRoot, 'bots', 'ops'), seeded: true })
         })
 
-        it('a runner started with another HAPI_HOME keeps the default homes under that folder too', async () => {
+        it('a runner started with another BERRY_HOME keeps the default homes under that folder too', async () => {
             const ownHome = join(await realpath(sandbox), 'own-home')
-            const before = process.env.HAPI_HOME
-            process.env.HAPI_HOME = ownHome
+            const before = process.env.BERRY_HOME
+            process.env.BERRY_HOME = ownHome
             try {
-                // A runner reads its HAPI_HOME when it builds its policy.
+                // A runner reads its BERRY_HOME when it builds its policy.
                 const ownPolicy = new MachinePathPolicy({ workspaceRoots: [realRoot], botHomeRoots: defaultBotHomeRoots(realHome) })
-                expect(defaultBotHomeRoots(realHome)).toEqual([join(realHome, '.hapi', 'bots'), join(ownHome, 'bots')])
+                expect(defaultBotHomeRoots(realHome)).toEqual([join(realHome, '.berry-bot', 'bots'), join(ownHome, 'bots')])
                 const result = await prepareBotHome({ path: join(ownHome, 'bots', 'ops'), name: 'Ops' }, { pathPolicy: ownPolicy, home: realHome })
                 expect(result).toEqual({ path: join(ownHome, 'bots', 'ops'), seeded: true })
                 expect(await readFile(join(ownHome, 'bots', 'ops', BOT_HOME_RULES_FILE), 'utf8')).toBe(botHomeAgentsMd('Ops'))
             } finally {
-                if (before === undefined) delete process.env.HAPI_HOME
-                else process.env.HAPI_HOME = before
+                if (before === undefined) delete process.env.BERRY_HOME
+                else process.env.BERRY_HOME = before
             }
         })
     })

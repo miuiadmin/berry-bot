@@ -130,8 +130,8 @@ export function MessageAttachments(props: { attachments: AttachmentMetadata[]; m
         <div className="mt-2 flex flex-col gap-2">
             {media.length > 0 && (
                 <div
-                    className="hapi-share-media-grid flex flex-wrap gap-2"
-                    data-hapi-image-count={media.length}
+                    className="berry-share-media-grid flex flex-wrap gap-2"
+                    data-berry-image-count={media.length}
                 >
                     {media.map(attachment => (
                         isInlineImage(attachment)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SessionTask, UpdateSessionTaskRequest } from '@hapi/protocol'
+import type { SessionTask, UpdateSessionTaskRequest } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import {
     buildQueueEditRequest,

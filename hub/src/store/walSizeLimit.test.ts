@@ -14,7 +14,7 @@ import { Store } from './index'
  */
 describe('WAL journal size limit', () => {
     it('truncates the -wal sidecar to zero after a passive checkpoint', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-wal-limit-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-wal-limit-'))
         try {
             const dbPath = join(dir, 'wal-limit.db')
             const store = new Store(dbPath)

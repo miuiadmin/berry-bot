@@ -8,11 +8,11 @@ describe('formatTerminalCommandTitle', () => {
         ['bun run test --watch', 'bun run test'],
         ['git status --short', 'git status'],
         ['rg -n "foo" web/src', 'rg'],
-        ['sudo systemctl restart hapi', 'systemctl restart'],
+        ['sudo systemctl restart berry-bot', 'systemctl restart'],
         ['CI=1 env NODE_ENV=test npm run lint -- --fix', 'npm run lint'],
         ['/usr/bin/docker compose up -d', 'docker compose up'],
         ['git -C /tmp/repo status', 'git'],
-        ['sudo -u root systemctl restart hapi', null],
+        ['sudo -u root systemctl restart berry-bot', null],
         ['bun test && bun typecheck', null],
         ['', null],
     ])('formats %j as %j', (command, expected) => {

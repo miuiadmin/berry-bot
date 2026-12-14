@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MessageDeliveryModeSchema } from '@hapi/protocol'
+import { MessageDeliveryModeSchema } from '@berry/protocol'
 
 // Auto is a peer-sender policy, not a hub/wire delivery mode. Resolve it before
 // submission so ordinary chat sends and persisted queue semantics stay unchanged.

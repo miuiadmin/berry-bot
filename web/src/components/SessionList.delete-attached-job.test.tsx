@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type ApiClient } from '@/api/client'
-import type { AttachedJob, AttachedJobPrimaryState } from '@hapi/protocol'
+import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
 import { isAttachedJobStale } from '@/lib/attachedJob'
 import type { SessionSummary } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'

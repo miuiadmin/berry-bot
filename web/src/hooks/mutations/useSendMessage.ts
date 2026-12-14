@@ -20,7 +20,7 @@ import { rehydrateAttachmentPreviews } from '@/lib/attachmentPreviews'
 import { telemetryClient } from '@/lib/telemetryClient'
 import { noteSendSettled } from '@/chat/turnLatency'
 import { isQueuedOperationPending } from '@/lib/queued-edit-recovery'
-import type { MessageDeliveryMode } from '@hapi/protocol'
+import type { MessageDeliveryMode } from '@berry/protocol'
 import { getRetryDeliveryMode } from '@/lib/messageDelivery'
 
 export type SendMessageInput = {

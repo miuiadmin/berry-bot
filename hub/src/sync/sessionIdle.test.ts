@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Session, SyncEvent } from '@hapi/protocol/types'
+import type { Session, SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
 import { registerSessionHandlers } from '../socket/handlers/cli/sessionHandlers'
 import type { EventPublisher } from './eventPublisher'
@@ -48,14 +48,14 @@ function session(overrides: Partial<Session> = {}): Session {
 describe('resolveSessionIdleTimeoutMs', () => {
     it('defaults when unset or unparseable', () => {
         expect(resolveSessionIdleTimeoutMs({})).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
-        expect(resolveSessionIdleTimeoutMs({ HAPI_SESSION_IDLE_TIMEOUT_MS: '  ' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
-        expect(resolveSessionIdleTimeoutMs({ HAPI_SESSION_IDLE_TIMEOUT_MS: 'soon' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
-        expect(resolveSessionIdleTimeoutMs({ HAPI_SESSION_IDLE_TIMEOUT_MS: '-1' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
+        expect(resolveSessionIdleTimeoutMs({ BERRY_SESSION_IDLE_TIMEOUT_MS: '  ' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
+        expect(resolveSessionIdleTimeoutMs({ BERRY_SESSION_IDLE_TIMEOUT_MS: 'soon' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
+        expect(resolveSessionIdleTimeoutMs({ BERRY_SESSION_IDLE_TIMEOUT_MS: '-1' })).toBe(DEFAULT_SESSION_IDLE_TIMEOUT_MS)
     })
 
     it('honours an explicit window, and 0 disables', () => {
-        expect(resolveSessionIdleTimeoutMs({ HAPI_SESSION_IDLE_TIMEOUT_MS: '3600000' })).toBe(3_600_000)
-        expect(resolveSessionIdleTimeoutMs({ HAPI_SESSION_IDLE_TIMEOUT_MS: '0' })).toBe(0)
+        expect(resolveSessionIdleTimeoutMs({ BERRY_SESSION_IDLE_TIMEOUT_MS: '3600000' })).toBe(3_600_000)
+        expect(resolveSessionIdleTimeoutMs({ BERRY_SESSION_IDLE_TIMEOUT_MS: '0' })).toBe(0)
     })
 })
 
@@ -199,10 +199,10 @@ describe('SessionCache.reconcileKeepaliveIdle', () => {
     it('survives a hub restart: recent assistant output is not read as idle', () => {
         // Needs a file-backed store so the human-turn clock can be backdated
         // directly; `touchSessionUpdatedAt` is forward-only by design.
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-1820-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-1820-'))
         let store: Store | undefined
         try {
-            const dbPath = join(dir, 'hapi.db')
+            const dbPath = join(dir, 'berry.db')
             store = new Store(dbPath)
             const cache = new SessionCache(store, createPublisher([]))
             const sessionId = cache.getOrCreateSession(

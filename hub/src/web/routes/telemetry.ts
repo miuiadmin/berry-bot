@@ -4,7 +4,7 @@ import {
     TELEMETRY_BODY_LIMIT_BYTES,
     TelemetryBatchSchema,
     type TelemetryLevel
-} from '@hapi/protocol/telemetry'
+} from '@berry/protocol/telemetry'
 import { readTelemetryLevelState } from '../../config/telemetryLevel'
 import { perfRawWindowHours, type Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'

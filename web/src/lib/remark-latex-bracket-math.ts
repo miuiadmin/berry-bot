@@ -514,8 +514,8 @@ export default function remarkLatexBracketMath(this: Processor) {
         // Replace each bracket-delimited formula with private-use tokens, parse
         // the safe source, then restore the formula as an AST math node. A
         // token on empty formula lines keeps Markdown from splitting a match.
-        const cachedRepaired = typeof file.data?.__hapiRepairedTablesSource === 'string'
-            ? file.data.__hapiRepairedTablesSource
+        const cachedRepaired = typeof file.data?.__berryRepairedTablesSource === 'string'
+            ? file.data.__berryRepairedTablesSource
             : null
         const source = cachedRepaired ?? repairMarkdownTables(file.value)
         const sourceTree = cachedRepaired !== null || source === file.value

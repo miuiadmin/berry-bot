@@ -5,7 +5,7 @@ import type {
     TerminalExitPayload,
     TerminalOutputPayload,
     TerminalReadyPayload
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import type { TerminalSession } from './types'
 
 type TerminalRuntime = TerminalSession & {
@@ -42,8 +42,8 @@ export const DEFAULT_TERMINAL_MAX_FRAME_BYTES = 32 * 1024
 export const DEFAULT_TERMINAL_MAX_PENDING_BYTES = 512 * 1024
 const SENSITIVE_ENV_KEYS = new Set([
     'CLI_API_TOKEN',
-    'HAPI_API_URL',
-    'HAPI_HTTP_MCP_URL',
+    'BERRY_API_URL',
+    'BERRY_HTTP_MCP_URL',
     'TELEGRAM_BOT_TOKEN',
     'OPENAI_API_KEY',
     'ANTHROPIC_API_KEY',
@@ -55,10 +55,10 @@ const SENSITIVE_ENV_KEYS = new Set([
  * Runner-injected / agent-harness markers. The web Terminal button opens a
  * human-facing PTY (not an agent tool shell); inheriting these would make
  * operator tools (lane B auth, stack-switch guards) refuse a real person.
- * Keep HAPI_SESSION_ID so session-scoped CLI helpers still work.
+ * Keep BERRY_SESSION_ID so session-scoped CLI helpers still work.
  */
 const AGENT_CONTEXT_ENV_KEYS = new Set([
-    'HAPI_AGENT_CONTEXT',
+    'BERRY_AGENT_CONTEXT',
     'CURSOR_AGENT',
     'CURSOR_AGENT_SESSION_ID',
     'CLAUDECODE',
@@ -78,7 +78,7 @@ function resolveEnvNumber(name: string, fallback: number): number {
 }
 
 function resolveWindowsShellCommand(): string[] {
-    const configuredShell = process.env.HAPI_TERMINAL_SHELL?.trim()
+    const configuredShell = process.env.BERRY_TERMINAL_SHELL?.trim()
     if (configuredShell) {
         return [configuredShell]
     }
@@ -142,7 +142,7 @@ export function buildFilteredEnv(source: NodeJS.ProcessEnv = process.env): NodeJ
         env[key] = value
     }
     // Positive signal for tooling that wants "web Terminal", not agent context.
-    env.HAPI_USER_TERMINAL = '1'
+    env.BERRY_USER_TERMINAL = '1'
     if (!env.TERM) {
         env.TERM = 'xterm-256color'
     }
@@ -181,8 +181,8 @@ export class TerminalManager {
         this.onExit = options.onExit
         this.onError = options.onError
         this.isSocketConnected = options.isSocketConnected
-        this.idleTimeoutMs = options.idleTimeoutMs ?? resolveEnvNumber('HAPI_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
-        this.maxTerminals = options.maxTerminals ?? resolveEnvNumber('HAPI_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
+        this.idleTimeoutMs = options.idleTimeoutMs ?? resolveEnvNumber('BERRY_TERMINAL_IDLE_TIMEOUT_MS', DEFAULT_IDLE_TIMEOUT_MS)
+        this.maxTerminals = options.maxTerminals ?? resolveEnvNumber('BERRY_TERMINAL_MAX_TERMINALS', DEFAULT_MAX_TERMINALS)
         this.disconnectGraceMs = options.disconnectGraceMs ?? DEFAULT_TERMINAL_DISCONNECT_GRACE_MS
         this.coalesceMs = options.coalesceMs ?? DEFAULT_TERMINAL_COALESCE_MS
         this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_TERMINAL_MAX_FRAME_BYTES

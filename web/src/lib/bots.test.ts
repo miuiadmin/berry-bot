@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BotItem, BotSummary, NeedsYouResponse } from '@hapi/protocol'
+import type { BotItem, BotSummary, NeedsYouResponse } from '@berry/protocol'
 import {
     botDisplayStatus,
     botItemEventHead,
@@ -26,7 +26,7 @@ function bot(overrides: Partial<BotSummary> = {}): BotSummary {
         name: 'Release manager',
         purpose: '',
         machineId: 'm1',
-        homeDir: '~/.hapi/bots/release-manager',
+        homeDir: '~/.berry-bot/bots/release-manager',
         agent: 'claude',
         model: null,
         permissionMode: 'default',
@@ -169,8 +169,8 @@ describe('buildCreateBotRequest', () => {
     })
 
     it('previews the default folder from the contract slug', () => {
-        expect(previewBotHomeDir('Release  manager')).toBe('~/.hapi/bots/release-manager')
-        expect(previewBotHomeDir('发布管家')).toBe('~/.hapi/bots/发布管家')
+        expect(previewBotHomeDir('Release  manager')).toBe('~/.berry-bot/bots/release-manager')
+        expect(previewBotHomeDir('发布管家')).toBe('~/.berry-bot/bots/发布管家')
         expect(previewBotHomeDir('')).toBeNull()
     })
 })

@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
-import type { MessageDeliveryMode } from '@hapi/protocol'
+import type { MessageDeliveryMode } from '@berry/protocol'
 import { lazyWithRetry } from '@/lib/lazyWithRetry'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { LoadingState } from '@/components/LoadingState'
@@ -479,7 +479,7 @@ export default function SessionPage() {
         // newer than the message and stays: `sent` tells the clear where the message ends.
         onSuccess: (sentSessionId, sent) => {
             clearDraftsAfterSend(sentSessionId, sessionId, sent)
-            // 中文注释：一旦用户已经在 Hapi 内继续这个 Codex 会话，就清除"刚从 Codex 导入"的标记。
+            // 中文注释：一旦用户已经在 Berry Bot 内继续这个 Codex 会话，就清除"刚从 Codex 导入"的标记。
             clearCodexImportedSession(session?.metadata?.codexSessionId)
             // A successful send supersedes any previously-rendered error
             // for that session.  Other sessions' errors stay put.

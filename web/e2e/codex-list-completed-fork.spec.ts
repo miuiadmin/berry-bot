@@ -3,23 +3,23 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { getHapiBaseUrl, installHapiAuth } from './helpers/hapi-live'
+import { berryEnv, getBerryBaseUrl, installBerryAuth } from './helpers/berry-live'
 
-// The task Runner must inherit CODEX_HOME=<HAPI_FORK_TEST_DIR>/codex-home.
+// The task Runner must inherit CODEX_HOME=<BERRY_FORK_TEST_DIR>/codex-home.
 // Uses the installed Codex binary and a deterministic local Responses server,
 // with a real isolated Hub, Runner, machine and browser. Never use production.
 test.use({ serviceWorkers: 'block' })
 
-const enabled = process.env.HAPI_LIVE === '1' && process.env.HAPI_FORK_LIVE === '1'
-    && Boolean(process.env.HAPI_FORK_TEST_DIR) && Boolean(process.env.HAPI_ACCESS_TOKEN)
+const enabled = berryEnv('LIVE') === '1' && berryEnv('FORK_LIVE') === '1'
+    && Boolean(berryEnv('FORK_TEST_DIR')) && Boolean(berryEnv('ACCESS_TOKEN'))
 
 for (const mobile of [false, true]) {
     test(`latest completed list fork preserves a running source (${mobile ? 'mobile' : 'desktop'})`, async ({ page, request }, testInfo) => {
-        test.skip(!enabled, 'Requires an isolated Full environment and explicit HAPI_FORK_LIVE opt-in')
+        test.skip(!enabled, 'Requires an isolated Full environment and explicit BERRY_FORK_LIVE opt-in')
         test.setTimeout(300_000)
-        const base = process.env.HAPI_FORK_LOCAL_URL ?? getHapiBaseUrl()
-        const directory = process.env.HAPI_FORK_TEST_DIR!
-        const accessToken = process.env.HAPI_ACCESS_TOKEN!
+        const base = berryEnv('FORK_LOCAL_URL') ?? getBerryBaseUrl()
+        const directory = berryEnv('FORK_TEST_DIR')!
+        const accessToken = berryEnv('ACCESS_TOKEN')!
         const auth = await request.post(`${base}/api/auth`, { data: { accessToken } })
         expect(auth.ok()).toBe(true)
         const headers = { Authorization: `Bearer ${(await auth.json()).token}` }
@@ -104,7 +104,7 @@ for (const mobile of [false, true]) {
                 headers, data: { messageLocalId: running }
             })
             expect(activeBoundary.status()).toBe(409)
-            await installHapiAuth(page, base, accessToken)
+            await installBerryAuth(page, base, accessToken)
             await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 })
             await page.goto(`${base}/sessions/${source}`)
             expect((await request.patch(`${base}/api/sessions/${source}`, { headers, data: { name: `Completed fork ${run}` } })).ok()).toBe(true)
@@ -129,8 +129,8 @@ for (const mobile of [false, true]) {
             expect(childHistory).toContain(retained)
             expect(childHistory).toContain(secondCompleted)
             expect(childHistory).not.toContain(running)
-            await expect(page.locator('[data-hapi-message-role="user"]').getByText(retained, { exact: true })).toBeVisible()
-            await expect(page.locator('[data-hapi-message-role="user"]').getByText(secondCompleted, { exact: true })).toBeVisible()
+            await expect(page.locator('[data-berry-message-role="user"]').getByText(retained, { exact: true })).toBeVisible()
+            await expect(page.locator('[data-berry-message-role="user"]').getByText(secondCompleted, { exact: true })).toBeVisible()
             for (const button of await page.getByRole('button', { name: 'Got it', exact: true }).all()) {
                 if (await button.isVisible()) await button.click()
             }

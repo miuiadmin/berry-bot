@@ -227,7 +227,7 @@ describe('OnlineMessagePruner (R3-15)', () => {
         memStore.close()
 
         // File-backed DB configured with auto_vacuum = INCREMENTAL (2).
-        const dir = mkdtempSync(join(tmpdir(), 'hapi-pruner-av-'))
+        const dir = mkdtempSync(join(tmpdir(), 'berry-pruner-av-'))
         try {
             const dbPath = join(dir, 'incremental.db')
             const store = new Store(dbPath)
@@ -248,24 +248,24 @@ describe('OnlineMessagePruner (R3-15)', () => {
     })
 
     it('gates automatic scheduling via env vars and stops cleanly mid-pass', async () => {
-        // Default: disabled so host hapi-db-trim.timer never conflicts.
+        // Default: disabled so host berry-db-trim.timer never conflicts.
         const def = resolveOnlinePruneConfig({})
         expect(def.enabled).toBe(false)
         expect(def.batchSize).toBe(DEFAULT_PRUNE_BATCH_SIZE)
         expect(def.yieldMs).toBe(DEFAULT_PRUNE_YIELD_MS)
         expect(def.maxMessagesPerSession).toBe(DEFAULT_MAX_MESSAGES_PER_SESSION)
 
-        // Explicitly enabled via HAPI_ONLINE_PRUNE_ENABLED=1.
-        expect(resolveOnlinePruneConfig({ HAPI_ONLINE_PRUNE_ENABLED: '1' }).enabled).toBe(true)
+        // Explicitly enabled via BERRY_ONLINE_PRUNE_ENABLED=1.
+        expect(resolveOnlinePruneConfig({ BERRY_ONLINE_PRUNE_ENABLED: '1' }).enabled).toBe(true)
 
         // Enabled via explicit interval unless explicitly disabled with 0.
-        const byInterval = resolveOnlinePruneConfig({ HAPI_ONLINE_PRUNE_INTERVAL_MS: '60000' })
+        const byInterval = resolveOnlinePruneConfig({ BERRY_ONLINE_PRUNE_INTERVAL_MS: '60000' })
         expect(byInterval.enabled).toBe(true)
         expect(byInterval.intervalMs).toBe(60_000)
 
         const explicitlyOff = resolveOnlinePruneConfig({
-            HAPI_ONLINE_PRUNE_ENABLED: '0',
-            HAPI_ONLINE_PRUNE_INTERVAL_MS: '60000'
+            BERRY_ONLINE_PRUNE_ENABLED: '0',
+            BERRY_ONLINE_PRUNE_INTERVAL_MS: '60000'
         })
         expect(explicitlyOff.enabled).toBe(false)
 

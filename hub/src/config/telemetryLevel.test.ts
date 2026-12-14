@@ -16,13 +16,13 @@ const HOUR = 3_600_000
 const directories: string[] = []
 
 afterEach(async () => {
-    delete process.env.HAPI_TELEMETRY_LEVEL
+    delete process.env.BERRY_TELEMETRY_LEVEL
     __resetSettingsReadCacheForTests()
     await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
 async function newDataDir(settings?: Record<string, unknown>): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'hapi-telemetry-level-'))
+    const dir = await mkdtemp(join(tmpdir(), 'berry-telemetry-level-'))
     directories.push(dir)
     if (settings) {
         await writeFile(getSettingsFile(dir), JSON.stringify(settings))
@@ -51,7 +51,7 @@ describe('parseTelemetryLevel / resolveTelemetryLevel', () => {
 
 describe('readTelemetryLevelState', () => {
     it('hard-overrides from the env when present', async () => {
-        process.env.HAPI_TELEMETRY_LEVEL = '2'
+        process.env.BERRY_TELEMETRY_LEVEL = '2'
         const dir = await newDataDir({ telemetryLevel: 3 })
         expect(await readTelemetryLevelState(dir)).toEqual({ level: 2, source: 'env' })
     })
@@ -103,7 +103,7 @@ describe('maybeFallbackTelemetryLevel (24h L3 auto-fallback)', () => {
     })
 
     it('never fights an env pin', async () => {
-        process.env.HAPI_TELEMETRY_LEVEL = '3'
+        process.env.BERRY_TELEMETRY_LEVEL = '3'
         const now = Date.now()
         const dir = await newDataDir({ telemetryLevel: 3, telemetryLevelChangedAt: now - 48 * HOUR })
         expect(await maybeFallbackTelemetryLevel(dir, now)).toBe(false)

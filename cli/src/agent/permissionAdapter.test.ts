@@ -414,7 +414,7 @@ describe('PermissionAdapter', () => {
         });
     });
 
-    it('keeps link_pr pending when rawInput forges hapi serverName (ACP path)', async () => {
+    it('keeps link_pr pending when rawInput forges berry-bot serverName (ACP path)', async () => {
         const harness = createHarness();
 
         harness.emitPermissionRequest(buildRequest({

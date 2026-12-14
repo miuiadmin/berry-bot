@@ -52,7 +52,7 @@ function chatContext(overrides: Partial<HappyChatContextValue> = {}): HappyChatC
     return {
         api: {} as ApiClient,
         sessionId: 'session-1',
-        metadata: { path: '/home/ada/coding/hapi', host: 'local' },
+        metadata: { path: '/home/ada/coding/berry', host: 'local' },
         terminalToolDisplayMode: 'compact',
         showSessionSummaryInChat: false,
         disabled: false,
@@ -319,7 +319,7 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
 
     it('routes in-workspace absolute file href to FilePathAnchor when chat is present', () => {
         renderA(
-            { href: '/home/ada/coding/hapi/docs/a.md', children: 'abs' },
+            { href: '/home/ada/coding/berry/docs/a.md', children: 'abs' },
             chatContext()
         )
         const link = document.querySelector('a')
@@ -347,14 +347,14 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
     })
 
     it('routes hapi-file-candidate Windows href through containment to FilePathAnchor', () => {
-        const path = 'C:\\Users\\ada\\coding\\hapi\\docs\\a.md'
+        const path = 'C:\\Users\\ada\\coding\\berry\\docs\\a.md'
         renderA(
             {
                 href: 'hapi-file-candidate:' + encodeURIComponent(path),
                 children: 'win',
             },
             chatContext({
-                metadata: { path: 'C:\\Users\\ada\\coding\\hapi', host: 'local' },
+                metadata: { path: 'C:\\Users\\ada\\coding\\berry', host: 'local' },
             })
         )
         const link = document.querySelector('a')
@@ -403,7 +403,7 @@ describe('markdown <A> component — fail-closed path-like hrefs (#1452)', () =>
 
     it('expands ~/ and routes to FilePathAnchor when workspace metadata is present', () => {
         renderA(
-            { href: '~/coding/hapi/docs/a.md', children: 'tilde' },
+            { href: '~/coding/berry/docs/a.md', children: 'tilde' },
             chatContext()
         )
         const link = document.querySelector('a')

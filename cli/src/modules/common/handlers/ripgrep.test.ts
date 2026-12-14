@@ -25,8 +25,8 @@ describe('ripgrep RPC handler path containment', () => {
     beforeEach(async () => {
         if (rootDir) await rm(rootDir, { recursive: true, force: true })
         if (outsideDir) await rm(outsideDir, { recursive: true, force: true })
-        rootDir = await createTempDir('hapi-ripgrep-handler')
-        outsideDir = await createTempDir('hapi-ripgrep-handler-outside')
+        rootDir = await createTempDir('berry-bot-ripgrep-handler')
+        outsideDir = await createTempDir('berry-bot-ripgrep-handler-outside')
         await writeFile(join(outsideDir, 'secret.txt'), 'secret')
         runFileSearchMock.mockReset()
         runFileSearchMock.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })

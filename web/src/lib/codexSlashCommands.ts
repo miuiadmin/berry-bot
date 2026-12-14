@@ -1,5 +1,5 @@
 import {
     getBuiltinSlashCommands,
     mergeSlashCommands
-} from '@hapi/protocol/slashCommands'
+} from '@berry/protocol/slashCommands'
 export { getBuiltinSlashCommands, mergeSlashCommands }

@@ -91,7 +91,7 @@ export const GithubRepoSlugSchema = z.string()
     )
 
 /**
- * Structured link from a HAPI session to an external contribution surface.
+ * Structured link from a Berry Bot session to an external contribution surface.
  * v1: GitHub pull requests only. Do not parse session titles for this identity.
  * tiann/hapi#1160 / #1163.
  *
@@ -219,11 +219,11 @@ export const MetadataSchema = z.object({
     translateInput: z.boolean().optional(),
     machineId: z.string().optional(),
     claudeSessionId: z.string().optional(),
-    // Earlier Claude session ids of this HAPI session (Claude rotates the id on
+    // Earlier Claude session ids of this Berry Bot session (Claude rotates the id on
     // some resumes / local↔remote switches). Lets a resume by an older Claude
-    // id find the same HAPI session instead of minting a duplicate.
+    // id find the same Berry Bot session instead of minting a duplicate.
     claudeSessionIdHistory: z.array(z.string()).optional(),
-    // Parent HAPI session id when this session was created by message-level fork
+    // Parent Berry Bot session id when this session was created by message-level fork
     // (`claude --resume <id> --fork-session`). Lets the web list mark the new
     // session as a branch of `<id>` instead of an unrelated duplicate.
     forkedFrom: z.string().optional(),
@@ -247,7 +247,7 @@ export const MetadataSchema = z.object({
         bindingId: z.string().uuid(),
         state: z.enum(['attached', 'detached', 'unavailable', 'history-changed'])
     }).optional(),
-    // 原始 Codex thread id。导入 Codex 历史后，HAPI 会 fork 出自己的续写 thread；
+    // 原始 Codex thread id。导入 Codex 历史后，Berry Bot 会 fork 出自己的续写 thread；
     // codexSessionId 保存 fork 后的 thread，codexSourceSessionId 保留来源 thread 便于同步/展示。
     codexSourceSessionId: z.string().optional(),
     codexImportedAt: z.number().nullable().optional(),
@@ -345,7 +345,7 @@ export const MetadataSchema = z.object({
     supersededBySessionId: z.string().optional(),
     // After session merge/dedup transfers session_jobs: the target remembers
     // which source ids it absorbed (so job REST can follow a deleted
-    // pre-merge $HAPI_SESSION_ID), and a kept-alive source points at the
+    // pre-merge $BERRY_SESSION_ID), and a kept-alive source points at the
     // post-merge owner. Must be declared here — SessionCache.refreshSession
     // parses via MetadataSchema and strips unknown keys (tiann/hapi#1404).
     // Hub-owned: CLI update-metadata cannot forge/erase (HUB_OWNED_METADATA_KEYS).
@@ -422,7 +422,7 @@ export const MetadataSchema = z.object({
         // on intents written by an older CLI or hub, which cut unbounded.
         discardedThroughSeq: z.number().int().nonnegative().optional()
     }).optional().catch(undefined),
-    // Latest Pi append-log entry observed by HAPI. Import uses it as the
+    // Latest Pi append-log entry observed by Berry Bot. Import uses it as the
     // incremental cursor so native history already streamed live is not copied twice.
     piHistoryLeafEntryId: z.string().optional(),
     piImportState: z.object({
@@ -435,7 +435,7 @@ export const MetadataSchema = z.object({
         leafEntryId: z.string().nullable().optional(),
         error: z.string().optional()
     }).optional(),
-    // Set when native rewind succeeded but HAPI truncate/hydrate failed.
+    // Set when native rewind succeeded but Berry Bot truncate/hydrate failed.
     conversationHistoryDiverged: z.boolean().optional(),
     // Durable cold-fork reservation: retries reuse the same native/Hub child.
     codexArchivedFork: z.object({
@@ -964,7 +964,7 @@ export const MachineMetadataSchema = z.object({
     /** Current on-disk CLI binary/package mtime (may differ after upgrade). */
     installedCliMtimeMs: z.number().optional(),
     /**
-     * Runner is under systemd/pm2 (HAPI_RUNNER_SUPERVISED=1). Banner Restart
+     * Runner is under systemd/pm2 (BERRY_RUNNER_SUPERVISED=1). Banner Restart
      * may stop-runner; unsupervised detached runners must not use that path.
      */
     supervisedRestart: z.boolean().optional(),
@@ -1052,6 +1052,12 @@ const SessionChangedSchema = SessionEventBaseSchema.extend({
 
 const MachineChangedSchema = SessionEventBaseSchema.extend({
     machineId: z.string()
+})
+
+/** An opaque equality hint, never an SSE replay id or a read receipt. */
+export const TimelineStampSchema = z.string().regex(/^[0-9a-f]{32}$/)
+export const TimelineHeartbeatSchema = z.object({
+    contract: z.literal(1), sessionId: z.string().min(1), stamp: TimelineStampSchema
 })
 
 export const SyncEventSchema = z.discriminatedUnion('type', [
@@ -1147,7 +1153,8 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
     SessionEventBaseSchema.extend({
         type: z.literal('heartbeat'),
         data: z.object({
-            timestamp: z.number()
+            timestamp: z.number(),
+            timeline: TimelineHeartbeatSchema.optional().catch(undefined)
         }).optional()
     }),
     SessionEventBaseSchema.extend({

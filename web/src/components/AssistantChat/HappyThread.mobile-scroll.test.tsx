@@ -595,11 +595,11 @@ describe('gesture that began on the loading skeleton', () => {
     it('keeps the loading viewport out of the scroll chain until the rows land', () => {
         const { viewport, landRows } = renderColdOpenThread()
 
-        expect(viewport.getAttribute('data-hapi-awaiting-tail')).toBe('true')
+        expect(viewport.getAttribute('data-berry-awaiting-tail')).toBe('true')
 
         landRows()
 
-        expect(viewport.getAttribute('data-hapi-awaiting-tail')).toBeNull()
+        expect(viewport.getAttribute('data-berry-awaiting-tail')).toBeNull()
     })
 
     it('re-pins a touch swipe that began on the skeleton once the rows land', () => {
@@ -666,15 +666,15 @@ describe('gesture that began on the loading skeleton', () => {
         fireEvent.wheel(viewport, { deltaY: -120 })
 
         landRows()
-        expect(viewport.hasAttribute('data-hapi-awaiting-tail')).toBe(false)
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-awaiting-tail')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
 
         // The burst ended: the continuation gap passes and the viewport is
         // handed back to the user.
         act(() => {
             vi.advanceTimersByTime(600)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(false)
     })
 
     it('keeps the park through the gap between the first rows and the initial tail commit', () => {
@@ -683,26 +683,26 @@ describe('gesture that began on the loading skeleton', () => {
         fireEvent.wheel(viewport, { deltaY: -120 })
         // Rows are on screen but the tail sync has not settled yet.
         rerenderThread({ rawMessagesCount: 1, messagesVersion: 1 })
-        expect(viewport.hasAttribute('data-hapi-awaiting-tail')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-awaiting-tail')).toBe(false)
 
         // Ticks of the same swipe keep the viewport parked through that gap.
         act(() => {
             vi.advanceTimersByTime(100)
         })
         fireEvent.wheel(viewport, { deltaY: -60 })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
         act(() => {
             vi.advanceTimersByTime(500)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
 
         // The commit caps the park by the initial settle window.
         landRows()
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
         act(() => {
             vi.advanceTimersByTime(1_800)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(false)
     })
 
     it('does not park for a burst that ended before the rows landed', () => {
@@ -715,7 +715,7 @@ describe('gesture that began on the loading skeleton', () => {
 
         landRows()
 
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(false)
     })
 
     it('parks a touch that is still down when the rows land until it lifts and settles', () => {
@@ -723,23 +723,23 @@ describe('gesture that began on the loading skeleton', () => {
 
         fireEvent.touchStart(viewport, { target: viewport })
         landRows()
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
 
         // A parked gesture never outlives the initial settle window.
         act(() => {
             vi.advanceTimersByTime(1_000)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
 
         fireEvent.touchEnd(viewport, { target: viewport })
         act(() => {
             vi.advanceTimersByTime(400)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(true)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(true)
         act(() => {
             vi.advanceTimersByTime(400)
         })
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(false)
     })
 
     it('never keeps a parked touch past the initial settle window', () => {
@@ -751,7 +751,7 @@ describe('gesture that began on the loading skeleton', () => {
             vi.advanceTimersByTime(1_800)
         })
 
-        expect(viewport.hasAttribute('data-hapi-gesture-parked')).toBe(false)
+        expect(viewport.hasAttribute('data-berry-gesture-parked')).toBe(false)
     })
 
     it('still follows a new upward gesture that begins after the rows land', () => {
@@ -861,8 +861,8 @@ describe('width reflow', () => {
     it('keeps the first visible message in place when the chat width changes', () => {
         searchTargetTestState.renderMessages = () => (
             <>
-                <div id="hapi-message-session:a">a</div>
-                <div id="hapi-message-session:b">b</div>
+                <div id="berry-message-session:a">a</div>
+                <div id="berry-message-session:b">b</div>
             </>
         )
         const { viewport, container } = renderThread()
@@ -870,8 +870,8 @@ describe('width reflow', () => {
             vi.advanceTimersByTime(1_800)
         })
         const content = container.querySelector<HTMLElement>('.chat-scroll-content')!
-        const first = container.querySelector<HTMLElement>('[id="hapi-message-session:a"]')!
-        const second = container.querySelector<HTMLElement>('[id="hapi-message-session:b"]')!
+        const first = container.querySelector<HTMLElement>('[id="berry-message-session:a"]')!
+        const second = container.querySelector<HTMLElement>('[id="berry-message-session:b"]')!
         // Narrow layouts wrap message "a" onto more lines, pushing "b" down.
         let width = 800
         const firstHeight = () => (width === 800 ? 300 : 500)
@@ -906,8 +906,8 @@ describe('width reflow inside a long message', () => {
     it('keeps the same relative spot when the anchored message itself shrinks', () => {
         searchTargetTestState.renderMessages = () => (
             <>
-                <div id="hapi-message-session:a">a</div>
-                <div id="hapi-message-session:b">b</div>
+                <div id="berry-message-session:a">a</div>
+                <div id="berry-message-session:b">b</div>
             </>
         )
         const { viewport, container } = renderThread()
@@ -915,8 +915,8 @@ describe('width reflow inside a long message', () => {
             vi.advanceTimersByTime(1_800)
         })
         const content = container.querySelector<HTMLElement>('.chat-scroll-content')!
-        const first = container.querySelector<HTMLElement>('[id="hapi-message-session:a"]')!
-        const second = container.querySelector<HTMLElement>('[id="hapi-message-session:b"]')!
+        const first = container.querySelector<HTMLElement>('[id="berry-message-session:a"]')!
+        const second = container.querySelector<HTMLElement>('[id="berry-message-session:b"]')!
         // Closing the panel widens the chat: the long reply "a" shrinks from 1000px to 500px.
         let width = 500
         const firstHeight = () => (width === 500 ? 1_000 : 500)
@@ -949,8 +949,8 @@ describe('width reflow inside a long message', () => {
     it('keeps the pre-reflow anchor when a drag changes the width again before the scroll frame runs', () => {
         searchTargetTestState.renderMessages = () => (
             <>
-                <div id="hapi-message-session:a">a</div>
-                <div id="hapi-message-session:b">b</div>
+                <div id="berry-message-session:a">a</div>
+                <div id="berry-message-session:b">b</div>
             </>
         )
         const { viewport, container } = renderThread()
@@ -958,8 +958,8 @@ describe('width reflow inside a long message', () => {
             vi.advanceTimersByTime(1_800)
         })
         const content = container.querySelector<HTMLElement>('.chat-scroll-content')!
-        const first = container.querySelector<HTMLElement>('[id="hapi-message-session:a"]')!
-        const second = container.querySelector<HTMLElement>('[id="hapi-message-session:b"]')!
+        const first = container.querySelector<HTMLElement>('[id="berry-message-session:a"]')!
+        const second = container.querySelector<HTMLElement>('[id="berry-message-session:b"]')!
         let width = 800
         const heights: Record<number, number> = { 800: 300, 650: 400, 500: 500 }
         const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: width, width, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
@@ -1001,7 +1001,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">target</div>
+            <div data-berry-source-message-id="target-message">target</div>
         )
 
         const { queryClient, renderHappyThread } = renderSearchThread({
@@ -1057,7 +1057,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">stale target</div>
+            <div data-berry-source-message-id="target-message">stale target</div>
         )
 
         const options = {
@@ -1097,7 +1097,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">cached target</div>
+            <div data-berry-source-message-id="target-message">cached target</div>
         )
 
         const { renderHappyThread } = renderSearchThread({
@@ -1135,7 +1135,7 @@ describe('search target loading', () => {
         searchTargetTestState.renderMessages = () => (
             <details>
                 <summary>Collapsed details</summary>
-                <div id="hapi-message-tool-call:call-1" data-hapi-source-message-id="tool-call:call-1">tool card</div>
+                <div id="berry-message-tool-call:call-1" data-berry-source-message-id="tool-call:call-1">tool card</div>
             </details>
         )
 
@@ -1163,12 +1163,12 @@ describe('search target loading', () => {
             for (const callback of resizeCallbacks) callback()
         })
         expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }))
-        const target = result.container.querySelector<HTMLElement>('[data-hapi-source-message-id="tool-call:call-1"]')
+        const target = result.container.querySelector<HTMLElement>('[data-berry-source-message-id="tool-call:call-1"]')
         expect(result.container.querySelector('details')).toHaveProperty('open', true)
-        expect(target).toHaveClass('hapi-message-pending-target')
-        expect(target).not.toHaveClass('hapi-message-search-target')
+        expect(target).toHaveClass('berry-message-pending-target')
+        expect(target).not.toHaveClass('berry-message-search-target')
         act(() => { vi.advanceTimersByTime(1_800) })
-        expect(target).not.toHaveClass('hapi-message-pending-target')
+        expect(target).not.toHaveClass('berry-message-pending-target')
     })
 
     it('navigates a synthesized pending card without loading transcript context', async () => {
@@ -1176,7 +1176,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="tool-call:cursor-question">synthesized question</div>
+            <div data-berry-source-message-id="tool-call:cursor-question">synthesized question</div>
         )
 
         const { renderHappyThread } = renderSearchThread({
@@ -1195,8 +1195,8 @@ describe('search target loading', () => {
             await Promise.resolve()
         })
 
-        const target = result.container.querySelector<HTMLElement>('[data-hapi-source-message-id="tool-call:cursor-question"]')
-        expect(target).toHaveClass('hapi-message-pending-target')
+        const target = result.container.querySelector<HTMLElement>('[data-berry-source-message-id="tool-call:cursor-question"]')
+        expect(target).toHaveClass('berry-message-pending-target')
         expect(onLoadMessageContext).not.toHaveBeenCalled()
         expect(onInitialTargetConsumed).toHaveBeenCalledOnce()
     })
@@ -1205,7 +1205,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">target card</div>
+            <div data-berry-source-message-id="target-message">target card</div>
         )
 
         const options = {
@@ -1223,8 +1223,8 @@ describe('search target loading', () => {
             await Promise.resolve()
         })
 
-        const target = result.container.querySelector<HTMLElement>('[data-hapi-source-message-id="target-message"]')
-        expect(target).toHaveClass('hapi-message-search-target')
+        const target = result.container.querySelector<HTMLElement>('[data-berry-source-message-id="target-message"]')
+        expect(target).toHaveClass('berry-message-search-target')
         expect(onInitialTargetConsumed).toHaveBeenCalledTimes(1)
 
         options.initialTargetMessageId = undefined
@@ -1234,7 +1234,7 @@ describe('search target loading', () => {
             result.rerender(renderHappyThread())
         })
 
-        expect(target).not.toHaveClass('hapi-message-search-target')
+        expect(target).not.toHaveClass('berry-message-search-target')
     })
 
     it('visibly highlights a markdown match spanning rendered text nodes', async () => {
@@ -1242,7 +1242,7 @@ describe('search target loading', () => {
         const onInitialTargetConsumed = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">
+            <div data-berry-source-message-id="target-message">
                 KV <strong>Cache</strong>
             </div>
         )
@@ -1263,12 +1263,12 @@ describe('search target loading', () => {
         })
 
         const markers = result.container.querySelectorAll<HTMLElement>(
-            '[data-hapi-source-search-match="true"]'
+            '[data-berry-source-search-match="true"]'
         )
         expect(markers.length).toBeGreaterThan(1)
         expect(Array.from(markers).map((marker) => marker.textContent).join(''))
             .toContain('KV Cache')
-        expect(result.container.querySelector('strong [data-hapi-source-search-match="true"]'))
+        expect(result.container.querySelector('strong [data-berry-source-search-match="true"]'))
             .toBeInTheDocument()
         expect(onInitialTargetConsumed).toHaveBeenCalledTimes(1)
     })
@@ -1335,7 +1335,7 @@ describe('search target loading', () => {
         expect(onInitialTargetConsumed).not.toHaveBeenCalled()
 
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">cache hit</div>
+            <div data-berry-source-message-id="target-message">cache hit</div>
         )
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 1 }
         options.messagesVersion = 2
@@ -1347,7 +1347,7 @@ describe('search target loading', () => {
 
         expect(onLoadMessageContext).toHaveBeenCalledTimes(1)
         expect(onInitialTargetConsumed).toHaveBeenCalledTimes(1)
-        expect(result.container.querySelector('[data-hapi-source-search-match="true"]')).toBeInTheDocument()
+        expect(result.container.querySelector('[data-berry-source-search-match="true"]')).toBeInTheDocument()
     })
 
     it('does not let a later initial render reset a consumed historical jump to tail', async () => {
@@ -1373,7 +1373,7 @@ describe('search target loading', () => {
             await Promise.resolve()
         })
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">target</div>
+            <div data-berry-source-message-id="target-message">target</div>
         )
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 1 }
         options.messagesVersion = 2
@@ -1429,7 +1429,7 @@ describe('search target loading', () => {
         expect(onInitialTargetConsumed).not.toHaveBeenCalled()
 
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">target</div>
+            <div data-berry-source-message-id="target-message">target</div>
         )
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 1 }
         options.messagesVersion = 2
@@ -1505,7 +1505,7 @@ describe('search target loading', () => {
         expect(onLoadMessageContext).toHaveBeenCalledTimes(1)
 
         searchTargetTestState.renderMessages = () => (
-            <div data-hapi-source-message-id="target-message">target</div>
+            <div data-berry-source-message-id="target-message">target</div>
         )
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 1 }
         options.messagesVersion = 2
@@ -1893,7 +1893,7 @@ describe('session switch tail anchoring', () => {
         const onViewModeChange = vi.fn()
         searchTargetTestState.extras = { messagesVersion: 1, historyVersion: 0 }
         searchTargetTestState.renderMessages = () => (
-            <div id="hapi-message-tool-group:tg-1">merged tools</div>
+            <div id="berry-message-tool-group:tg-1">merged tools</div>
         )
 
         const props: SwitchThreadProps = {
@@ -1926,7 +1926,7 @@ describe('session switch tail anchoring', () => {
             top: -viewport.scrollTop,
             bottom: 1 - viewport.scrollTop
         } as DOMRect))
-        const card = container.querySelector<HTMLElement>('#hapi-message-tool-group\\:tg-1')!
+        const card = container.querySelector<HTMLElement>('#berry-message-tool-group\\:tg-1')!
         vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() => ({
             top: cardDocTop - viewport.scrollTop,
             bottom: cardDocTop + cardHeight - viewport.scrollTop,
@@ -2187,22 +2187,22 @@ describe('cached re-entry tail-sync indicator', () => {
     // that is empty — are told apart by the window's load status (getMessageWindowLoadStatus).
     describe('what the load of the messages looks like', () => {
         const notice = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-testid="messages-load-failed"]')
-        const viewport = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-hapi-thread-viewport]')!
+        const viewport = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-berry-thread-viewport]')!
         const restOfPage = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-testid="tail-loading-status"]')
 
         it('waits with the skeleton for the first page alone: an empty conversation is drawn as soon as its page has landed', () => {
             const loading = renderCatchUpThread({ isCatchingUpFromCache: false, rawMessagesCount: 0, isSyncingTail: true, loadStatus: 'loading' })
-            expect(viewport(loading.container)).toHaveAttribute('data-hapi-awaiting-tail', 'true')
+            expect(viewport(loading.container)).toHaveAttribute('data-berry-awaiting-tail', 'true')
 
             const empty = renderCatchUpThread({ isCatchingUpFromCache: false, rawMessagesCount: 0, isSyncingTail: true, loadStatus: 'empty' })
-            expect(viewport(empty.container)).not.toHaveAttribute('data-hapi-awaiting-tail')
+            expect(viewport(empty.container)).not.toHaveAttribute('data-berry-awaiting-tail')
             expect(empty.container.querySelector('.animate-pulse')).toBeNull()
             expect(notice(empty.container)).toBeNull()
         })
 
         it('without the status, waits with the skeleton while the tail sync runs and nothing is drawn', () => {
             const { container } = renderCatchUpThread({ isCatchingUpFromCache: false, rawMessagesCount: 0, isSyncingTail: true })
-            expect(viewport(container)).toHaveAttribute('data-hapi-awaiting-tail', 'true')
+            expect(viewport(container)).toHaveAttribute('data-berry-awaiting-tail', 'true')
         })
 
         it('says a load that failed in the app\'s words with the way to try again, not as an empty conversation with the error\'s own line', () => {
@@ -2220,7 +2220,7 @@ describe('cached re-entry tail-sync indicator', () => {
             expect(card.getAttribute('role')).toBe('alert')
             expect(card.textContent).toContain('Messages could not be loaded')
             expect(container.textContent).not.toContain('Failed to fetch')
-            expect(viewport(container)).not.toHaveAttribute('data-hapi-awaiting-tail')
+            expect(viewport(container)).not.toHaveAttribute('data-berry-awaiting-tail')
 
             fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
             expect(onRetryLoad).toHaveBeenCalledTimes(1)
@@ -2235,7 +2235,7 @@ describe('cached re-entry tail-sync indicator', () => {
             const button = within(notice(container)!).getByRole('button')
             expect(button).toBeDisabled()
             expect(button).toHaveTextContent('Retrying…')
-            expect(viewport(container)).not.toHaveAttribute('data-hapi-awaiting-tail')
+            expect(viewport(container)).not.toHaveAttribute('data-berry-awaiting-tail')
         })
 
         it('says a failed load over the rows that are on screen, floating where the list cannot scroll it away, with the way to try again', () => {
@@ -2253,7 +2253,7 @@ describe('cached re-entry tail-sync indicator', () => {
             expect(pill.getAttribute('role')).toBe('status')
             expect(pill.textContent).toContain('Latest messages could not be loaded')
             // Over the list, not in it: the list scrolls, the pill stays.
-            expect(pill.closest('[data-hapi-thread-viewport]')).toBeNull()
+            expect(pill.closest('[data-berry-thread-viewport]')).toBeNull()
             expect(pill.className).toContain('absolute')
             expect(container.querySelector('.chat-scroll-content')!.textContent).not.toContain('Failed to fetch')
 
@@ -2273,7 +2273,7 @@ describe('cached re-entry tail-sync indicator', () => {
             expect(pill).not.toBeNull()
             expect(pill.getAttribute('role')).toBe('status')
             expect(pill.textContent).toContain('Loading more messages…')
-            expect(viewport(container)).not.toHaveAttribute('data-hapi-awaiting-tail')
+            expect(viewport(container)).not.toHaveAttribute('data-berry-awaiting-tail')
         })
 
         it('says nothing while a window that is current is synced again', () => {
@@ -2383,8 +2383,8 @@ describe('arrival of a message just sent', () => {
         act(() => { sendNow('local-new', 2_000) })
         const list = view.container.querySelector('.happy-thread-messages')!
         const row = list.lastElementChild as HTMLElement
-        expect(row).toHaveAttribute('data-hapi-local-send', 'true')
-        expect(row).toHaveAttribute('data-hapi-send-phase', 'sending')
+        expect(row).toHaveAttribute('data-berry-local-send', 'true')
+        expect(row).toHaveAttribute('data-berry-send-phase', 'sending')
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 0 }
         view.rerenderThread(0)
 
@@ -2409,7 +2409,7 @@ describe('arrival of a message just sent', () => {
         sendNow('local-second', 2_000)
         const view = renderThread()
         const list = view.container.querySelector('.happy-thread-messages')!
-        expect(list.lastElementChild).not.toHaveAttribute('data-hapi-local-send')
+        expect(list.lastElementChild).not.toHaveAttribute('data-berry-local-send')
         expect(played).toHaveLength(0)
 
         // The agent takes the first: the second leaves the panel and takes its place. That is its arrival.
@@ -2427,7 +2427,7 @@ describe('arrival of a message just sent', () => {
         sendNow('local-waiting', 1_000)
         renderThread()
         const list = document.querySelector('.happy-thread-messages')!
-        expect(list.lastElementChild).not.toHaveAttribute('data-hapi-local-send')
+        expect(list.lastElementChild).not.toHaveAttribute('data-berry-local-send')
         expect(played).toHaveLength(0)
     })
 
@@ -2437,7 +2437,7 @@ describe('arrival of a message just sent', () => {
         act(() => { sendNow('local-new', 2_000) })
         searchTargetTestState.extras = { messagesVersion: 2, historyVersion: 0 }
         view.rerenderThread(0)
-        expect(view.container.querySelector('.happy-thread-messages')!.lastElementChild).toHaveAttribute('data-hapi-local-send', 'true')
+        expect(view.container.querySelector('.happy-thread-messages')!.lastElementChild).toHaveAttribute('data-berry-local-send', 'true')
         expect(played).toHaveLength(0)
     })
 })

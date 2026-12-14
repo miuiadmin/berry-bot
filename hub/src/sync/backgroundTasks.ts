@@ -1,6 +1,6 @@
-import { isObject } from '@hapi/protocol'
-import { unwrapRoleWrappedRecordEnvelope } from '@hapi/protocol/messages'
-import type { BackgroundTask } from '@hapi/protocol/types'
+import { isObject } from '@berry/protocol'
+import { unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
+import type { BackgroundTask } from '@berry/protocol/types'
 
 /**
  * Read the running background tasks from Claude's

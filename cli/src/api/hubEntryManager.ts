@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher, type Stats } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { MODEL_CALL_PREFIX } from '@hapi/protocol/modelCatalog'
+import { MODEL_CALL_PREFIX } from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { logger } from '@/ui/logger'
 import { buildHubRequestHeaders } from './hubExtraHeaders'
@@ -55,11 +55,11 @@ export const WAKE_DETECTOR_JUMP_THRESHOLD_MS = 10_000
 /** Grace window (ms) after host wake during which failover failure streaks pause and reconnects stagger. */
 export const WAKE_GRACE_WINDOW_MS = 12_000
 
-/** Filename under `~/.hapi/` (or `HAPI_HOME`) where the runner atomically publishes its active hub entry. */
+/** Filename under `~/.berry-bot/` (or `BERRY_HOME`) where the runner atomically publishes its active hub entry. */
 export const ACTIVE_HUB_ENTRY_FILENAME = 'active-hub-entry.json'
 
 /** Environment variable carrying the runner's active hub entry into spawned session children. */
-export const HUB_ENTRY_ENV_VAR = 'HAPI_HUB_ENTRY'
+export const HUB_ENTRY_ENV_VAR = 'BERRY_HUB_ENTRY'
 
 export type HubEntryChangeReason =
     | 'connect-failure'
@@ -89,7 +89,7 @@ export interface PersistedActiveHubEntry {
 export interface HubEntryManagerOptions {
     primaryUrl: string
     fallbackUrlsEnv?: string
-    /** Preferred initial active entry if it belongs to the configured ring (e.g. from HAPI_HUB_ENTRY). */
+    /** Preferred initial active entry if it belongs to the configured ring (e.g. from BERRY_HUB_ENTRY). */
     initialActiveUrl?: string
     /** Consecutive connect failures before rotating to the next entry (default 3). */
     failoverAfter?: number
@@ -227,7 +227,7 @@ export function buildHubEntryRotation(primaryUrl: string, fallbackUrlsEnv: strin
 }
 
 /**
- * Parses `HAPI_API_FAILOVER_AFTER` (minimum 1). Unset, non-numeric or
+ * Parses `BERRY_API_FAILOVER_AFTER` (minimum 1). Unset, non-numeric or
  * non-positive values fall back to `DEFAULT_FAILOVER_AFTER` (3).
  */
 export function resolveFailoverThreshold(envValue: string | undefined): number {
@@ -586,7 +586,7 @@ export class HubEntryManager {
 
         // Resolve initial active entry:
         // 1. If reading from runner's state file (non-runner role) and a matching entry exists, adopt it.
-        // 2. Otherwise, honor initialActiveUrl (e.g. HAPI_HUB_ENTRY passed at spawn) if it's in our ring.
+        // 2. Otherwise, honor initialActiveUrl (e.g. BERRY_HUB_ENTRY passed at spawn) if it's in our ring.
         let adoptedFromState = false
         if (this.stateFilePath && !this.persistState) {
             const persisted = readActiveHubEntryFile(this.stateFilePath)
@@ -1293,7 +1293,7 @@ let defaultSharedManager: HubEntryManager | null = null
 let defaultSharedConfigKey: string | null = null
 
 function currentDefaultConfigKey(): string {
-    return `${configuration.apiUrl}\0${process.env.HAPI_API_FALLBACK_URLS ?? ''}\0${process.env[HUB_ENTRY_ENV_VAR] ?? ''}\0${process.env.HAPI_API_FAILOVER_AFTER ?? ''}`
+    return `${configuration.apiUrl}\0${process.env.BERRY_API_FALLBACK_URLS ?? ''}\0${process.env[HUB_ENTRY_ENV_VAR] ?? ''}\0${process.env.BERRY_API_FAILOVER_AFTER ?? ''}`
 }
 
 /**
@@ -1315,12 +1315,12 @@ export function getSharedHubEntryManager(): HubEntryManager {
     const key = currentDefaultConfigKey()
     if (!defaultSharedManager || defaultSharedConfigKey !== key) {
         defaultSharedManager?.dispose()
-        const ring = buildHubEntryRotation(configuration.apiUrl, process.env.HAPI_API_FALLBACK_URLS)
+        const ring = buildHubEntryRotation(configuration.apiUrl, process.env.BERRY_API_FALLBACK_URLS)
         defaultSharedManager = new HubEntryManager({
             primaryUrl: configuration.apiUrl,
-            fallbackUrlsEnv: process.env.HAPI_API_FALLBACK_URLS,
+            fallbackUrlsEnv: process.env.BERRY_API_FALLBACK_URLS,
             initialActiveUrl: process.env[HUB_ENTRY_ENV_VAR],
-            failoverAfter: resolveFailoverThreshold(process.env.HAPI_API_FAILOVER_AFTER),
+            failoverAfter: resolveFailoverThreshold(process.env.BERRY_API_FAILOVER_AFTER),
             enablePrimaryProbe: false,
             stateFilePath: ring.length > 1 ? activeHubEntryFilePath() : null,
             persistState: false,

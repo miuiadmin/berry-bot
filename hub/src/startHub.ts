@@ -1,3 +1,4 @@
+import { readHubEnv } from './config/environment'
 import { createConfiguration, type ConfigSource } from './configuration'
 import { Store, resolveOnlinePruneConfig, type OnlineMessagePruner } from './store'
 import { installLockSafetyNet } from './store/lockSafetyNet'
@@ -113,7 +114,7 @@ export interface StartHubOptions {
 }
 
 export async function startHub(options: StartHubOptions = {}): Promise<HubInstance> {
-    console.log('HAPI Hub starting...')
+    console.log('Berry Bot Hub starting...')
 
     // A hub that was killed while writing its settings leaves the lock on settings.json behind, and it only counts as
     // stale after the lock's threshold; the first thing a start does with the settings is take that lock. Wait such a
@@ -130,9 +131,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     let onlineMessagePruner: OnlineMessagePruner | null = null
 
     // Load configuration (async - loads from env/file with persistence)
-    const relayApiDomain = process.env.HAPI_RELAY_API || 'relay.hapi.run'
+    const relayApiDomain = readHubEnv('BERRY_RELAY_API') || 'relay.hapi.run'
     const relayFlag = resolveRelayFlag(options.args ?? process.argv)
-    const officialWebUrl = process.env.HAPI_OFFICIAL_WEB_URL || 'https://app.hapi.run'
+    const officialWebUrl = readHubEnv('BERRY_OFFICIAL_WEB_URL') || 'https://app.hapi.run'
     let config: Awaited<ReturnType<typeof createConfiguration>>
     try {
         config = await createConfiguration()
@@ -167,9 +168,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
 
     // Display other configuration sources
-    console.log(`[Hub] HAPI_LISTEN_HOST: ${config.listenHost} (${formatSource(config.sources.listenHost)})`)
-    console.log(`[Hub] HAPI_LISTEN_PORT: ${config.listenPort} (${formatSource(config.sources.listenPort)})`)
-    console.log(`[Hub] HAPI_PUBLIC_URL: ${config.publicUrl} (${formatSource(config.sources.publicUrl)})`)
+    console.log(`[Hub] BERRY_LISTEN_HOST: ${config.listenHost} (${formatSource(config.sources.listenHost)})`)
+    console.log(`[Hub] BERRY_LISTEN_PORT: ${config.listenPort} (${formatSource(config.sources.listenPort)})`)
+    console.log(`[Hub] BERRY_PUBLIC_URL: ${config.publicUrl} (${formatSource(config.sources.publicUrl)})`)
 
     if (!config.telegramEnabled) {
         console.log('[Hub] Telegram: disabled (no TELEGRAM_BOT_TOKEN)')
@@ -326,7 +327,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         isKnownMachine: (machineId) => Boolean(syncEngine?.getMachine(machineId)),
         ...(config.dataDir ? { dataDir: config.dataDir } : {}),
         // What the relay wants said out loud (calls failing in numbers, a machine online without
-        // its relay socket) goes out as the hub's other notifications do; `HAPI_MODEL_RELAY_ALERTS`
+        // its relay socket) goes out as the hub's other notifications do; `BERRY_MODEL_RELAY_ALERTS`
         // turns it off, and a hub with no channel for it hears it on the console only.
         ...(notificationHub ? { notify: (message: string) => notificationHub.sendHubAlert(message) } : {}),
     })
@@ -375,7 +376,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
                     config.settingsFile,
                     rejectedKey
                 ),
-                useRelay: process.env.HAPI_RELAY_FORCE_TCP === 'true' || process.env.HAPI_RELAY_FORCE_TCP === '1'
+                useRelay: readHubEnv('BERRY_RELAY_FORCE_TCP') === 'true' || readHubEnv('BERRY_RELAY_FORCE_TCP') === '1'
             })
             tunnelUrl = await tunnelManager.start()
         } catch (error) {
@@ -427,9 +428,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
                 hub: tunnelUrl,
                 code: config.cliApiToken
             })
-            const companionDeeplink = `hapicompanion://bind?${companionParams.toString()}`
+            const companionDeeplink = `berrybot://bind?${companionParams.toString()}`
             console.log('')
-            console.log('Or pair the HAPI companion app (iOS / Android / Wear OS):')
+            console.log('Or pair the Berry Bot companion app (iOS / Android / Wear OS):')
             console.log(`  ${companionDeeplink}`)
             try {
                 const companionQrString = await QRCode.toString(companionDeeplink, {
@@ -448,13 +449,13 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         void announceTunnelAccess()
     }
     console.log('')
-    console.log('HAPI Hub is ready!')
+    console.log('Berry Bot Hub is ready!')
 
     // One-time transcript backfill (stale live text snapshot rows from before
     // the runtime sweep): async, batched, and marked done in the DB so it
-    // never reruns. Disable with HAPI_TEXT_SNAPSHOT_BACKFILL=0|false.
-    const backfillDisabled = process.env.HAPI_TEXT_SNAPSHOT_BACKFILL === '0'
-        || process.env.HAPI_TEXT_SNAPSHOT_BACKFILL === 'false'
+    // never reruns. Disable with BERRY_TEXT_SNAPSHOT_BACKFILL=0|false.
+    const backfillDisabled = readHubEnv('BERRY_TEXT_SNAPSHOT_BACKFILL') === '0'
+        || readHubEnv('BERRY_TEXT_SNAPSHOT_BACKFILL') === 'false'
     if (!backfillDisabled) {
         const startedAt = Date.now()
         void store.runTextSnapshotBackfill().then(stats => {
@@ -470,8 +471,8 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
 
     // R3-15: Built-in gentle online message + FTS + events pruner.
-    // Disabled by default to avoid conflicting with host timers (`hapi-db-trim.timer`);
-    // activates only when `HAPI_ONLINE_PRUNE_ENABLED=1` or `HAPI_ONLINE_PRUNE_INTERVAL_MS` is set.
+    // Disabled by default to avoid conflicting with host timers (`berry-db-trim.timer`);
+    // activates only when `BERRY_ONLINE_PRUNE_ENABLED=1` or `BERRY_ONLINE_PRUNE_INTERVAL_MS` is set.
     const onlinePruneConfig = resolveOnlinePruneConfig(process.env)
     if (onlinePruneConfig.enabled) {
         onlineMessagePruner = store.createOnlineMessagePruner({

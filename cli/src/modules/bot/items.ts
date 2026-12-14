@@ -31,7 +31,7 @@ import {
     type BotItemStatus,
     type CreateBotItemRequest,
     type UpdateBotItemRequest
-} from '@hapi/protocol'
+} from '@berry/protocol'
 import { BotClientError, botAuthHeaders, botRequest, type BotClientOptions } from './botClient'
 import { formatWhen } from './time'
 

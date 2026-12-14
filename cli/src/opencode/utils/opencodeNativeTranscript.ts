@@ -1,4 +1,4 @@
-import { isObject } from '@hapi/protocol';
+import { isObject } from '@berry/protocol';
 import type { FetchLike } from './opencodeCompactBridge';
 import { logger } from '@/ui/logger';
 import { OpencodeCompactionProjector, type OpencodeNativeText, type OpencodeCompactionTrigger } from './opencodeCompactionProjector';
