@@ -179,10 +179,10 @@ describe('sessionConfigRpc', () => {
             catalogRevision: 2,
             dsh: {
                 routes: [{
-                    route: 'hapi-aaaaaaaa',
+                    route: 'berry-aaaaaaaa',
                     displayName: 'Gateway A',
                     baseUrl: 'https://gw-a.example.com',
-                    apiKeyEnv: 'HAPI_DSH_KEY_aaaaaaaa',
+                    apiKeyEnv: 'BERRY_DSH_KEY_aaaaaaaa',
                     apiKey: 'sk-secret-never-echoed',
                     models: [{ id: 'm1' }],
                 }],
@@ -197,17 +197,17 @@ describe('sessionConfigRpc', () => {
         })
 
         const result = await harness.getHandler()({
-            model: '["hapi-aaaaaaaa","m1"]',
+            model: '["berry-aaaaaaaa","m1"]',
             launch,
             respawn: true,
         }) as { applied: Record<string, unknown> }
 
         expect(onApply).toHaveBeenCalledWith({
-            model: '["hapi-aaaaaaaa","m1"]',
+            model: '["berry-aaaaaaaa","m1"]',
             launch,
             respawn: true,
         })
-        expect(result.applied).toEqual({ model: '["hapi-aaaaaaaa","m1"]' })
+        expect(result.applied).toEqual({ model: '["berry-aaaaaaaa","m1"]' })
         expect(JSON.stringify(result)).not.toContain('sk-secret-never-echoed')
     })
 
@@ -227,7 +227,7 @@ describe('sessionConfigRpc', () => {
             catalogRevision: 6,
             claude: { sourceId: 'src_aaaaaaaa', baseUrl: 'https://gw-a.example.com', env: { ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: 'glm-5.4[1m]' }, keyHere: claude.keyHere },
             dsh: {
-                routes: [{ route: 'hapi-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com/v1', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false }],
+                routes: [{ route: 'berry-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com/v1', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false }],
             },
             // The dsh route is elsewhere, so the hub always gives a token; it is used for Claude Code only when that gateway is elsewhere too.
             relay: { token: TOKEN, sources: ['src_aaaaaaaa', 'src_bbbbbbbb'] },
@@ -256,10 +256,10 @@ describe('sessionConfigRpc', () => {
                     },
                     dsh: {
                         routes: [{
-                            route: 'hapi-bbbbbbbb',
+                            route: 'berry-bbbbbbbb',
                             displayName: 'Gateway B',
                             baseUrl: 'https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb',
-                            apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                            apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                             apiKey: TOKEN,
                             models: [{ id: 'm1' }],
                             framed: true,
@@ -317,7 +317,7 @@ describe('sessionConfigRpc', () => {
 
             // A dsh route to a gateway this machine holds the key for is not a catalog route.
             await expect(harness.getHandler()({
-                launch: { catalogRevision: 6, dsh: { routes: [{ route: 'hapi-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] } },
+                launch: { catalogRevision: 6, dsh: { routes: [{ route: 'berry-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] } },
             })).rejects.toThrow('The gateway "Gateway B" is one of this machine\'s own dsh gateways: it is reached through dsh\'s own route, not through a route of the catalog')
 
             // A gateway the relay does not cover.

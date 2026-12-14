@@ -21,7 +21,7 @@ function parseArgs(argv) {
         }
     }
     if (!positional[0]) {
-        throw new Error('usage: read-hapi-web.mjs <url> [--expect TEXT] [--out FILE] [--screenshot FILE] [--timeout MS]')
+        throw new Error('usage: read-berry-web.mjs <url> [--expect TEXT] [--out FILE] [--screenshot FILE] [--timeout MS]')
     }
     return { ...args, url: positional[0] }
 }

@@ -76,7 +76,9 @@ export function runDisclaimExec(
         return
     }
     // The exec'd image must not see the request again, or it would re-exec forever.
-    if (!native.unsetenv(DISCLAIM_RESPONSIBILITY_ENV)) {
+    // Bun's JS environment can diverge from libc environ. A legacy parent
+    // supplies HAPI_*; re-exec would otherwise re-import that request forever.
+    if (!native.unsetenv(DISCLAIM_RESPONSIBILITY_ENV) || !native.unsetenv('HAPI_DISCLAIM_RESPONSIBILITY')) {
         log(`macOS responsibility disclaim: could not clear ${DISCLAIM_RESPONSIBILITY_ENV}; continuing without it`)
         return
     }

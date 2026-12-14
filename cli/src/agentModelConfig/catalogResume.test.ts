@@ -8,7 +8,7 @@ describe('a stored model value that names a model of the hub\'s catalog', () => 
     })
 
     it('dsh: the pair whose route is one of the catalog\'s', () => {
-        expect(catalogModelValue('dsh', '["hapi-bbbbbbbb","m1"]')).toEqual({ agent: 'dsh', sourceId: 'src_bbbbbbbb', model: 'm1', stored: '["hapi-bbbbbbbb","m1"]' })
+        expect(catalogModelValue('dsh', '["berry-bbbbbbbb","m1"]')).toEqual({ agent: 'dsh', sourceId: 'src_bbbbbbbb', model: 'm1', stored: '["berry-bbbbbbbb","m1"]' })
     })
 
     it('anything else is this machine\'s own or nothing to resume on', () => {

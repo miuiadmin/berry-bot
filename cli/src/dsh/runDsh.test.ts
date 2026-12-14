@@ -142,9 +142,9 @@ describe('runDsh', () => {
         harness.warns.length = 0
         harness.bootstrapOptions.length = 0
         delete process.env[BERRY_HUB_ENTRY_ENV]
-        delete process.env.HAPI_DSH_KEY_bbbbbbbb
-        delete process.env.HAPI_DSH_KEY_cccccccc
-        delete process.env.HAPI_DSH_KEY_FIXED
+        delete process.env.BERRY_DSH_KEY_bbbbbbbb
+        delete process.env.BERRY_DSH_KEY_cccccccc
+        delete process.env.BERRY_DSH_KEY_FIXED
         delete process.env[BERRY_HUB_ENTRIES_ENV]
         harness.bootstrapExistingSession.mockResolvedValue({
             api: {},
@@ -197,8 +197,8 @@ describe('runDsh', () => {
     }
 
     describe('the model the backend reports when the first turn starts it', () => {
-        const PICKED = '["hapi-bbbbbbbb","sonnet-x"]'
-        const LATER_PICK = '["hapi-cccccccc","claude-x"]'
+        const PICKED = '["berry-bbbbbbbb","sonnet-x"]'
+        const LATER_PICK = '["berry-cccccccc","claude-x"]'
         const OWN_DEFAULT = '["deepseek-official","deepseek-v4-flash"]'
 
         /** What the registered config RPC does with a `set-session-config` from the hub. */
@@ -310,8 +310,8 @@ describe('runDsh', () => {
         Object.defineProperty(process, 'stdin', originalStdin!)
         delete process.env[BERRY_MODEL_LAUNCH_VIA_STDIN_ENV]
         delete process.env[BERRY_HUB_ENTRY_ENV]
-        delete process.env.HAPI_DSH_KEY_bbbbbbbb
-        delete process.env.HAPI_DSH_KEY_cccccccc
+        delete process.env.BERRY_DSH_KEY_bbbbbbbb
+        delete process.env.BERRY_DSH_KEY_cccccccc
     })
 
     it('reads the plan from its standard input at startup, starts the per-session proxy, writes a per-session 0600 route table without keys, and handles launch updates in set-session-config', async () => {
@@ -319,10 +319,10 @@ describe('runDsh', () => {
             catalogRevision: 1,
             dsh: {
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Gateway B',
                     baseUrl: 'https://gw-b.example.com',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     apiKey: 'sk-dsh-b-secret',
                     models: [{ id: 'm1' }],
                 }],
@@ -360,14 +360,14 @@ describe('runDsh', () => {
             expect(statSync(launcherOpts.catalogOverlayPath!).mode & 0o777).toBe(0o600)
         }
         const initialOverlay = readFileSync(launcherOpts.catalogOverlayPath!, 'utf8')
-        expect(initialOverlay).toContain('hapi-bbbbbbbb')
+        expect(initialOverlay).toContain('berry-bbbbbbbb')
         // The route table names this session's loopback proxy, never the gateway's real address or key.
-        expect(initialOverlay).toMatch(/baseURL: '?http:\/\/127\.0\.0\.1:\d+\/dsh\/hapi-bbbbbbbb'?/)
+        expect(initialOverlay).toMatch(/baseURL: '?http:\/\/127\.0\.0\.1:\d+\/dsh\/berry-bbbbbbbb'?/)
         expect(initialOverlay).not.toContain('https://gw-b.example.com')
         expect(initialOverlay).not.toContain('sk-dsh-b-secret')
         // The child's environment carries the proxy's one-off token under the route's key name, never the real key:
         // the real key lives only in the wrapper's memory.
-        const routeKey = process.env.HAPI_DSH_KEY_bbbbbbbb
+        const routeKey = process.env.BERRY_DSH_KEY_bbbbbbbb
         expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
         expect(routeKey).not.toBe('sk-dsh-b-secret')
         expect(JSON.stringify(process.env)).not.toContain('sk-dsh-b-secret')
@@ -380,15 +380,15 @@ describe('runDsh', () => {
             onApply: (config: Record<string, unknown>) => Promise<void>
         }
         await rpcOpts.onApply({
-            model: '["hapi-cccccccc","m2"]',
+            model: '["berry-cccccccc","m2"]',
             launch: {
                 catalogRevision: 2,
                 dsh: {
                     routes: [{
-                        route: 'hapi-cccccccc',
+                        route: 'berry-cccccccc',
                         displayName: 'Gateway C',
                         baseUrl: 'https://gw-c.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_cccccccc',
+                        apiKeyEnv: 'BERRY_DSH_KEY_cccccccc',
                         apiKey: 'sk-dsh-c-secret',
                         models: [{ id: 'm2' }],
                     }],
@@ -397,7 +397,7 @@ describe('runDsh', () => {
         })
 
         // Same one-off token for the new route (one proxy per session); the real key C never leaves the wrapper.
-        expect(process.env.HAPI_DSH_KEY_cccccccc).toBe(routeKey)
+        expect(process.env.BERRY_DSH_KEY_cccccccc).toBe(routeKey)
         expect(JSON.stringify(process.env)).not.toContain('sk-dsh-c-secret')
         expect(harness.launcherUpdateCatalogLaunch).toHaveBeenCalledWith({
             overlayPath: launcherOpts.catalogOverlayPath,
@@ -405,8 +405,8 @@ describe('runDsh', () => {
             fixedProxy: false,
         })
         const updatedOverlay = readFileSync(launcherOpts.catalogOverlayPath!, 'utf8')
-        expect(updatedOverlay).toContain('hapi-cccccccc')
-        expect(updatedOverlay).toMatch(/127\.0\.0\.1:\d+\/dsh\/hapi-cccccccc/)
+        expect(updatedOverlay).toContain('berry-cccccccc')
+        expect(updatedOverlay).toMatch(/127\.0\.0\.1:\d+\/dsh\/berry-cccccccc/)
         expect(updatedOverlay).not.toContain('https://gw-c.example.com')
         expect(updatedOverlay).not.toContain('sk-dsh-c-secret')
 
@@ -418,8 +418,8 @@ describe('runDsh', () => {
 
         resolveLaunch()
         await runPromise
-        delete process.env.HAPI_DSH_KEY_bbbbbbbb
-        delete process.env.HAPI_DSH_KEY_cccccccc
+        delete process.env.BERRY_DSH_KEY_bbbbbbbb
+        delete process.env.BERRY_DSH_KEY_cccccccc
     })
 
     describe('a session opened again, whose last provider the route table does not have', () => {
@@ -440,10 +440,10 @@ describe('runDsh', () => {
             dsh: { routes },
         })
         const routeB = {
-            route: 'hapi-bbbbbbbb',
+            route: 'berry-bbbbbbbb',
             displayName: 'Gateway B',
             baseUrl: 'https://gw-b.example.com',
-            apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+            apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
             apiKey: 'sk-dsh-b-secret',
             models: [{ id: 'm1' }],
         }
@@ -480,26 +480,26 @@ describe('runDsh', () => {
         }
 
         it('is defined on the table under that name, as the first of the catalog\'s routes, for the one model the session last ran', async () => {
-            lastUsed('hapi-8a1cdb8b', 'deepseek-v4-flash-aipm')
+            lastUsed('berry-8a1cdb8b', 'deepseek-v4-flash-aipm')
             const providers = await openAgain(plan([routeB]))
-            expect(Object.keys(providers)).toEqual(['hapi-bbbbbbbb', 'hapi-8a1cdb8b'])
-            expect(providers['hapi-8a1cdb8b']).toMatchObject({
+            expect(Object.keys(providers)).toEqual(['berry-bbbbbbbb', 'berry-8a1cdb8b'])
+            expect(providers['berry-8a1cdb8b']).toMatchObject({
                 api: 'anthropic-messages',
-                apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                 // Through this session's proxy, as the route it is defined as; never the gateway's address.
                 models: [{ id: 'deepseek-v4-flash-aipm' }],
             })
-            expect(providers['hapi-8a1cdb8b']!.baseURL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/dsh\/hapi-bbbbbbbb$/)
+            expect(providers['berry-8a1cdb8b']!.baseURL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/dsh\/berry-bbbbbbbb$/)
         })
 
         it('as the route that has that model when one does, with the model as that route defines it', async () => {
-            lastUsed('hapi-222e0223', 'm2')
-            const providers = await openAgain(plan([routeB, { ...routeB, route: 'hapi-cccccccc', displayName: 'Gateway C', apiKeyEnv: 'HAPI_DSH_KEY_cccccccc', models: [{ id: 'm2', name: 'Model Two', maxTokens: 4096 }] }]))
-            expect(providers['hapi-222e0223']).toMatchObject({
-                apiKeyEnv: 'HAPI_DSH_KEY_cccccccc',
+            lastUsed('berry-222e0223', 'm2')
+            const providers = await openAgain(plan([routeB, { ...routeB, route: 'berry-cccccccc', displayName: 'Gateway C', apiKeyEnv: 'BERRY_DSH_KEY_cccccccc', models: [{ id: 'm2', name: 'Model Two', maxTokens: 4096 }] }]))
+            expect(providers['berry-222e0223']).toMatchObject({
+                apiKeyEnv: 'BERRY_DSH_KEY_cccccccc',
                 models: [{ id: 'm2', name: 'Model Two' }],
             })
-            expect(providers['hapi-222e0223']!.baseURL).toMatch(/\/dsh\/hapi-cccccccc$/)
+            expect(providers['berry-222e0223']!.baseURL).toMatch(/\/dsh\/berry-cccccccc$/)
         })
 
         it('also for the selection dsh has made and not run on yet, which outranks the one it last ran', async () => {
@@ -507,57 +507,57 @@ describe('runDsh', () => {
             mkdirSync(join(dshHome, 'storages', 'session_projcache', 'sessions'), { recursive: true })
             writeFileSync(join(dshHome, 'storages', 'session_projcache', 'sessions', `${DSH_SESSION}.json`), JSON.stringify({
                 version: 7,
-                record: { rows: { modelSelection: { ver: 3, seq: 294, val: { lastUsed: { provider: 'hapi-bbbbbbbb', model: 'm1' }, pending: { provider: 'hapi-8a1cdb8b', model: 'deepseek-v4-flash-aipm' } } } } },
+                record: { rows: { modelSelection: { ver: 3, seq: 294, val: { lastUsed: { provider: 'berry-bbbbbbbb', model: 'm1' }, pending: { provider: 'berry-8a1cdb8b', model: 'deepseek-v4-flash-aipm' } } } } },
             }))
             const providers = await openAgain(plan([routeB]))
             // The route it last ran is in the table; the one it would open on is defined for it.
-            expect(Object.keys(providers).sort()).toEqual(['hapi-8a1cdb8b', 'hapi-bbbbbbbb'])
-            expect(providers['hapi-8a1cdb8b']).toMatchObject({ models: [{ id: 'deepseek-v4-flash-aipm' }] })
+            expect(Object.keys(providers).sort()).toEqual(['berry-8a1cdb8b', 'berry-bbbbbbbb'])
+            expect(providers['berry-8a1cdb8b']).toMatchObject({ models: [{ id: 'deepseek-v4-flash-aipm' }] })
         })
 
         it('and it stays in the table when a later plan is written to the same session (a handoff starts the next dsh from it)', async () => {
-            lastUsed('hapi-8a1cdb8b', 'deepseek-v4-flash-aipm')
+            lastUsed('berry-8a1cdb8b', 'deepseek-v4-flash-aipm')
             const opened = await openAgainWithPath(plan([routeB]))
-            expect(Object.keys(opened.providers)).toContain('hapi-8a1cdb8b')
+            expect(Object.keys(opened.providers)).toContain('berry-8a1cdb8b')
             const rpcOpts = harness.registerSessionConfigRpc.mock.calls.at(-1)![0] as { onApply: (config: Record<string, unknown>) => Promise<void> }
             await rpcOpts.onApply({
-                model: '["hapi-cccccccc","m2"]',
-                launch: { catalogRevision: 2, dsh: { routes: [{ ...routeB, route: 'hapi-cccccccc', displayName: 'Gateway C', apiKeyEnv: 'HAPI_DSH_KEY_cccccccc', models: [{ id: 'm2' }] }] } },
+                model: '["berry-cccccccc","m2"]',
+                launch: { catalogRevision: 2, dsh: { routes: [{ ...routeB, route: 'berry-cccccccc', displayName: 'Gateway C', apiKeyEnv: 'BERRY_DSH_KEY_cccccccc', models: [{ id: 'm2' }] }] } },
             })
             const rewritten = providersOf(opened.path)
-            expect(Object.keys(rewritten).sort()).toEqual(['hapi-8a1cdb8b', 'hapi-cccccccc'])
+            expect(Object.keys(rewritten).sort()).toEqual(['berry-8a1cdb8b', 'berry-cccccccc'])
             // Still defined as the route that has the model the session was opened on… as the first of the table, here.
-            expect(rewritten['hapi-8a1cdb8b']).toMatchObject({ apiKeyEnv: 'HAPI_DSH_KEY_cccccccc', models: [{ id: 'deepseek-v4-flash-aipm' }] })
+            expect(rewritten['berry-8a1cdb8b']).toMatchObject({ apiKeyEnv: 'BERRY_DSH_KEY_cccccccc', models: [{ id: 'deepseek-v4-flash-aipm' }] })
         })
 
         it('and in a table of its own when the plan carries no route at all (a machine the hub fills)', async () => {
-            lastUsed('hapi-8a1cdb8b', 'deepseek-v4-flash-aipm')
+            lastUsed('berry-8a1cdb8b', 'deepseek-v4-flash-aipm')
             const providers = await openAgain(JSON.stringify({
                 catalogRevision: 1,
                 dsh: { own: { config: { api: 'openai-completions', baseURL: 'https://own.example.com/v1' }, models: [{ id: 'own-model' }] }, routes: [] },
             }))
-            expect(Object.keys(providers)).toEqual(['hapi-8a1cdb8b'])
+            expect(Object.keys(providers)).toEqual(['berry-8a1cdb8b'])
             // As the machine's own route is, which is the only address the plan has here.
-            expect(providers['hapi-8a1cdb8b']).toMatchObject({ baseURL: 'https://own.example.com/v1', models: [{ id: 'deepseek-v4-flash-aipm' }] })
+            expect(providers['berry-8a1cdb8b']).toMatchObject({ baseURL: 'https://own.example.com/v1', models: [{ id: 'deepseek-v4-flash-aipm' }] })
         })
 
         it('and not when the table has the name already', async () => {
-            lastUsed('hapi-bbbbbbbb', 'm1')
-            expect(Object.keys(await openAgain(plan([routeB])))).toEqual(['hapi-bbbbbbbb'])
+            lastUsed('berry-bbbbbbbb', 'm1')
+            expect(Object.keys(await openAgain(plan([routeB])))).toEqual(['berry-bbbbbbbb'])
         })
 
         it('nor when dsh says nothing of what the session last ran on', async () => {
-            expect(Object.keys(await openAgain(plan([routeB])))).toEqual(['hapi-bbbbbbbb'])
+            expect(Object.keys(await openAgain(plan([routeB])))).toEqual(['berry-bbbbbbbb'])
         })
 
         it('nor for a session that is new: it has run on nothing yet', async () => {
-            lastUsed('hapi-8a1cdb8b', 'deepseek-v4-flash-aipm')
+            lastUsed('berry-8a1cdb8b', 'deepseek-v4-flash-aipm')
             stubStdin([plan([routeB])])
             harness.bootstrapSession.mockResolvedValue({ api: {}, session: harness.session, sessionInfo: { id: 'berry-bot-session-dsh', metadata: {} }, metadata: {} })
             await runDsh({ startedBy: 'runner', workingDirectory: '/tmp/project' })
             const launcherOpts = harness.launcherConstructor.mock.calls.at(-1)![1] as { catalogOverlayPath?: string }
             const rows = parseYaml(readFileSync(launcherOpts.catalogOverlayPath!, 'utf8')) as Array<{ id: string; config?: { providers?: Record<string, Provider> } }>
-            expect(Object.keys(rows.find((row) => row.id === 'llm-pi-ai')!.config!.providers!)).toEqual(['hapi-bbbbbbbb'])
+            expect(Object.keys(rows.find((row) => row.id === 'llm-pi-ai')!.config!.providers!)).toEqual(['berry-bbbbbbbb'])
         })
     })
 
@@ -703,11 +703,11 @@ describe('runDsh', () => {
                 catalogRevision: 1,
                 dsh: {
                     routes: [{
-                        route: 'hapi-bbbbbbbb',
+                        route: 'berry-bbbbbbbb',
                         displayName: 'Gateway B',
                         sourceId: 'src_bbbbbbbb',
                         baseUrl: 'https://gw-b.example.com/v1',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         api: 'openai-responses',
                         models: [{ id: 'm1' }],
                         keyHere: false,
@@ -738,10 +738,10 @@ describe('runDsh', () => {
             // …and the hub's entries as the runner named them, the one this plan is built on first.
             expect(startCalls[0].hubEntries).toEqual(['https://hub.example.com', 'https://hub2.example.com'])
             expect(startCalls[0].dshRoutes).toEqual([{
-                route: 'hapi-bbbbbbbb',
+                route: 'berry-bbbbbbbb',
                 displayName: 'Gateway B',
                 baseUrl: 'https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb',
-                apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                 apiKey: TOKEN,
                 api: 'openai-responses',
                 models: [{ id: 'm1' }],
@@ -753,11 +753,11 @@ describe('runDsh', () => {
             const launcherOpts = harness.launcherConstructor.mock.calls.at(-1)![1] as { catalogOverlayPath?: string; catalogRevision?: number }
             expect(launcherOpts.catalogRevision).toBe(1)
             const overlay = readFileSync(launcherOpts.catalogOverlayPath!, 'utf8')
-            expect(overlay).toMatch(/baseURL: '?http:\/\/127\.0\.0\.1:\d+\/dsh\/hapi-bbbbbbbb'?/)
+            expect(overlay).toMatch(/baseURL: '?http:\/\/127\.0\.0\.1:\d+\/dsh\/berry-bbbbbbbb'?/)
             expect(overlay).toContain('api: openai-responses')
             expect(overlay).not.toContain('hub.example.com')
             expect(overlay).not.toContain(TOKEN)
-            const routeKey = process.env.HAPI_DSH_KEY_bbbbbbbb
+            const routeKey = process.env.BERRY_DSH_KEY_bbbbbbbb
             expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
             expect(routeKey).not.toBe(TOKEN)
             // The plan and the mark are gone from the environment; the entry (no secret) stays for later plans; the table was read once and is gone.
@@ -770,7 +770,7 @@ describe('runDsh', () => {
             await runPromise
         } finally {
             startSpy.mockRestore()
-            delete process.env.HAPI_DSH_KEY_bbbbbbbb
+            delete process.env.BERRY_DSH_KEY_bbbbbbbb
         }
     })
 
@@ -811,10 +811,10 @@ describe('runDsh', () => {
             // Later: the hub switches the session to a model on another machine's gateway. The config RPC (mocked here) resolves the plan first, as the real one does.
             const rpcOpts = harness.registerSessionConfigRpc.mock.calls.at(-1)![0] as { onApply: (config: Record<string, unknown>) => Promise<void> }
             await rpcOpts.onApply({
-                model: '["hapi-bbbbbbbb","m1"]',
+                model: '["berry-bbbbbbbb","m1"]',
                 launch: await resolveLaunchForThisWrapper({
                     catalogRevision: 2,
-                    dsh: { routes: [{ route: 'hapi-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com/v1', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false }] },
+                    dsh: { routes: [{ route: 'berry-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com/v1', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false }] },
                     relay: { token: TOKEN, sources: ['src_bbbbbbbb'] },
                 }),
             })
@@ -823,7 +823,7 @@ describe('runDsh', () => {
             expect(startCalls[0].dshRoutes![0]!.baseUrl).toBe(`${dead}/cli/model-call/dsh/src_bbbbbbbb`)
             expect(startCalls[0].hubEntries).toEqual([dead, live])
             const proxy = proxies[0]!
-            const response = await fetch(`${proxy.dshRouteBaseUrl('hapi-bbbbbbbb')}/v1/messages`, {
+            const response = await fetch(`${proxy.dshRouteBaseUrl('berry-bbbbbbbb')}/v1/messages`, {
                 method: 'POST',
                 headers: { 'x-api-key': proxy.token, 'content-type': 'application/json' },
                 body: '{"model":"m1"}',
@@ -857,11 +857,11 @@ describe('runDsh', () => {
             catalogRevision: 1,
             dsh: {
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Gateway B',
                     sourceId: 'src_bbbbbbbb',
                     baseUrl: 'https://gw-b.example.com/v1',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     models: [{ id: 'm1' }],
                     keyHere: false,
                 }],
@@ -893,7 +893,7 @@ describe('runDsh', () => {
             })
             const proxy = proxies[0]!
             // What dsh sends: a call to the session's proxy on the route, with the proxy's own token.
-            const through = () => fetch(`${proxy.dshRouteBaseUrl('hapi-bbbbbbbb')}/v1/messages`, {
+            const through = () => fetch(`${proxy.dshRouteBaseUrl('berry-bbbbbbbb')}/v1/messages`, {
                 method: 'POST',
                 headers: { 'x-api-key': proxy.token, 'content-type': 'application/json' },
                 body: '{"model":"m1"}',
@@ -958,13 +958,13 @@ describe('runDsh', () => {
             expect(entries[0]?.config).toEqual({
                 maxTokens: 128000,
                 baseURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/fixed$/),
-                apiKeyEnv: 'HAPI_DSH_KEY_FIXED',
+                apiKeyEnv: 'BERRY_DSH_KEY_FIXED',
                 models: [{ id: 'glm-5.4', name: 'GLM 5.4', maxTokens: 131072 }],
             })
             expect(overlay).not.toContain('hub.example.com')
             expect(overlay).not.toContain(TOKEN)
             // The key of the pointed route, as dsh reads it: the proxy's one-off token.
-            const routeKey = process.env.HAPI_DSH_KEY_FIXED
+            const routeKey = process.env.BERRY_DSH_KEY_FIXED
             expect(routeKey).toMatch(/^berry-proxy-[a-f0-9]{48}$/)
             expect(routeKey).not.toBe(TOKEN)
 
@@ -987,7 +987,7 @@ describe('runDsh', () => {
             resolveLaunch()
             await runPromise
         } finally {
-            delete process.env.HAPI_DSH_KEY_FIXED
+            delete process.env.BERRY_DSH_KEY_FIXED
             rmSync(recordPath, { force: true })
         }
     })

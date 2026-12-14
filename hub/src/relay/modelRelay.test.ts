@@ -2198,7 +2198,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
         expect(response.status).toBe(200)
         expect(response.headers.get(MODEL_RELAY_CAPS_HEADER)).toBe('req-zstd,down-zstd')
 
-        // Open frame carries bodyEncoding, rawBodyBytes, model, acceptDownZstd and strips x-hapi-relay-* headers.
+        // Open frame carries bodyEncoding, rawBodyBytes, model, acceptDownZstd and strips x-berry-relay-* headers.
         const openFrame = said(work).find((frame) => frame.t === 'open')
         expect(openFrame).toMatchObject({
             t: 'open',
@@ -2209,7 +2209,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
             model: 'qwen4-max',
             acceptDownZstd: true,
         })
-        expect(Object.keys((openFrame as unknown as { headers: Record<string, string> }).headers).some((k) => k.startsWith('x-hapi-relay-'))).toBe(false)
+        expect(Object.keys((openFrame as unknown as { headers: Record<string, string> }).headers).some((k) => k.startsWith('x-berry-relay-'))).toBe(false)
 
         // Binary body sent to Runner is the exact compressed bytes verbatim (zero decompression on Hub).
         expect(sent(work)).toEqual([binaryFrame(1, compressedReq)])

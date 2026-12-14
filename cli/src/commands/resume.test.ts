@@ -787,10 +787,10 @@ describe('resumeCommand', () => {
 
         it('a dsh session on a route of the catalog is said so too, and not resumed without one saying so', async () => {
             stubStdin(false)
-            getLocalResumeTargetMock.mockResolvedValue({ ...onCatalog, sessionId: 'berry-bot-session-dsh-catalog', flavor: 'dsh', model: '["hapi-bbbbbbbb","m1"]' })
+            getLocalResumeTargetMock.mockResolvedValue({ ...onCatalog, sessionId: 'berry-bot-session-dsh-catalog', flavor: 'dsh', model: '["berry-bbbbbbbb","m1"]' })
             await expect(resumeCommand.run(createContext(['berry-bot-session-dsh-catalog']))).rejects.toThrow('process.exit:1')
             expect(runDshMock).not.toHaveBeenCalled()
-            expect(whatWasSaid().out).toContain('hapi-bbbbbbbb')
+            expect(whatWasSaid().out).toContain('berry-bbbbbbbb')
         })
     })
 })

@@ -16,9 +16,6 @@
  * - BERRY_LISTEN_PORT: Port for HTTP service (default: 3006)
  * - BERRY_PUBLIC_URL: Public URL for external access (e.g., Telegram Mini App)
  * - CORS_ORIGINS: Comma-separated CORS origins
- * - BERRY_RELAY_API: Relay API domain for tunwg (default: relay.hapi.run)
- * - BERRY_RELAY_AUTH: Relay auth key override (default: per-hub key issued by the relay)
- * - BERRY_RELAY_FORCE_TCP: Force TCP relay mode when UDP is unavailable (true/1)
  * - VAPID_SUBJECT: Contact email or URL for Web Push (defaults to mailto:admin@hapi.run)
  * - FCM_SERVICE_ACCOUNT_PATH: Firebase service-account JSON for Android push (settings: fcmServiceAccountPath;
  *   the project id comes from the JSON itself)

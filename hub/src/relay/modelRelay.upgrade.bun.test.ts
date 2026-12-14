@@ -552,7 +552,7 @@ describe('a handover on one machine: the new runner starts while the old one, of
             expect(seenUpstream[0]!.body).toBe(bigPrompt)
             expect(seenUpstream[1]!.body).toBe(bigPrompt)
             expect(seenUpstream[1]!.headers['authorization']).toBe('Bearer sk-e2e-test-key')
-            expect(Object.keys(seenUpstream[1]!.headers).some((k) => k.startsWith('x-hapi-relay-'))).toBe(false)
+            expect(Object.keys(seenUpstream[1]!.headers).some((k) => k.startsWith('x-berry-relay-'))).toBe(false)
 
             // Hub audit rows (newest first): Call 2 used reqEncoding='zstd' (wireBytesIn << bytesIn) and downCompressed=true; Call 1 was plaintext.
             const auditRows = relay.recentCalls()

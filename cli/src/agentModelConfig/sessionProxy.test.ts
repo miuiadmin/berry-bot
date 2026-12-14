@@ -189,8 +189,8 @@ describe('SessionModelProxy', () => {
         })
 
         const rawRoutes = [
-            { route: 'hapi-11111111', displayName: 'One', baseUrl: gw1, apiKeyEnv: 'HAPI_DSH_KEY_11111111', apiKey: 'sk-dsh-real-1', models: [{ id: 'm1' }] },
-            { route: 'hapi-22222222', displayName: 'Two', baseUrl: gw2, apiKeyEnv: 'HAPI_DSH_KEY_22222222', apiKey: 'sk-dsh-real-2', models: [{ id: 'm2' }] },
+            { route: 'berry-11111111', displayName: 'One', baseUrl: gw1, apiKeyEnv: 'BERRY_DSH_KEY_11111111', apiKey: 'sk-dsh-real-1', models: [{ id: 'm1' }] },
+            { route: 'berry-22222222', displayName: 'Two', baseUrl: gw2, apiKeyEnv: 'BERRY_DSH_KEY_22222222', apiKey: 'sk-dsh-real-2', models: [{ id: 'm2' }] },
         ]
         const proxy = await SessionModelProxy.start({ dshRoutes: rawRoutes })
         proxies.push(proxy)
@@ -199,7 +199,7 @@ describe('SessionModelProxy', () => {
         expect(JSON.stringify(rewritten)).not.toContain('sk-dsh-real-1')
         expect(JSON.stringify(rewritten)).not.toContain('sk-dsh-real-2')
         expect(rewritten[0].apiKey).toBe(proxy.token)
-        expect(rewritten[0].baseUrl).toBe(`http://127.0.0.1:${proxy.port}/dsh/hapi-11111111`)
+        expect(rewritten[0].baseUrl).toBe(`http://127.0.0.1:${proxy.port}/dsh/berry-11111111`)
 
         // Route 1 with x-api-key -> upstream gets x-api-key: sk-dsh-real-1.
         const r1 = await fetch(`${rewritten[0].baseUrl}/v1/messages`, {
@@ -218,7 +218,7 @@ describe('SessionModelProxy', () => {
         expect(r2.status).toBe(200)
 
         // Unknown route -> 404.
-        const r3 = await fetch(`http://127.0.0.1:${proxy.port}/dsh/hapi-99999999/v1/messages`, {
+        const r3 = await fetch(`http://127.0.0.1:${proxy.port}/dsh/berry-99999999/v1/messages`, {
             method: 'POST',
             headers: { 'x-api-key': proxy.token },
             body: '{}',
@@ -239,8 +239,8 @@ describe('SessionModelProxy', () => {
             res.end('{}')
         })
         const rawRoutes = [
-            { route: 'hapi-33333333', displayName: 'Gemini protocol', baseUrl: gw, apiKeyEnv: 'HAPI_DSH_KEY_33333333', apiKey: 'sk-goog-real-key', api: 'google-generative-ai' as const, models: [{ id: 'gemini-4-neon' }] },
-            { route: 'hapi-44444444', displayName: 'Completions', baseUrl: gw, apiKeyEnv: 'HAPI_DSH_KEY_44444444', apiKey: 'sk-openai-real-key', api: 'openai-completions' as const, models: [{ id: 'vendor-m-1' }] },
+            { route: 'berry-33333333', displayName: 'Gemini protocol', baseUrl: gw, apiKeyEnv: 'BERRY_DSH_KEY_33333333', apiKey: 'sk-goog-real-key', api: 'google-generative-ai' as const, models: [{ id: 'gemini-4-neon' }] },
+            { route: 'berry-44444444', displayName: 'Completions', baseUrl: gw, apiKeyEnv: 'BERRY_DSH_KEY_44444444', apiKey: 'sk-openai-real-key', api: 'openai-completions' as const, models: [{ id: 'vendor-m-1' }] },
         ]
         const proxy = await SessionModelProxy.start({ dshRoutes: rawRoutes })
         proxies.push(proxy)
@@ -284,7 +284,7 @@ describe('SessionModelProxy', () => {
         // Claude Code's gateway is not on this machine: the plan gave the hub's entry and a session token.
         const proxy = await SessionModelProxy.start({
             claude: { baseUrl: `${hub}/cli/model-call/claude/src_aaaaaaaa`, authEnvName: 'ANTHROPIC_AUTH_TOKEN', apiKey: 'sess-token-0123456789abcdef' },
-            dshRoutes: [{ route: 'hapi-11111111', displayName: 'Elsewhere', baseUrl: `${hub}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'HAPI_DSH_KEY_11111111', apiKey: 'sess-token-fedcba9876543210', models: [{ id: 'm1' }] }],
+            dshRoutes: [{ route: 'berry-11111111', displayName: 'Elsewhere', baseUrl: `${hub}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'BERRY_DSH_KEY_11111111', apiKey: 'sess-token-fedcba9876543210', models: [{ id: 'm1' }] }],
         })
         proxies.push(proxy)
 
@@ -303,7 +303,7 @@ describe('SessionModelProxy', () => {
         expect(text).not.toContain(FRAMED)
 
         // A dsh route through the entry, asked with x-api-key: the token travels in the same place.
-        const [route] = proxy.dshProxyRoutes([{ route: 'hapi-11111111', displayName: 'Elsewhere', baseUrl: `${hub}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'HAPI_DSH_KEY_11111111', apiKey: 'sess-token-fedcba9876543210', models: [{ id: 'm1' }] }])
+        const [route] = proxy.dshProxyRoutes([{ route: 'berry-11111111', displayName: 'Elsewhere', baseUrl: `${hub}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'BERRY_DSH_KEY_11111111', apiKey: 'sess-token-fedcba9876543210', models: [{ id: 'm1' }] }])
         const dsh = await fetch(`${route.baseUrl}/v1/messages`, {
             method: 'POST',
             headers: { 'x-api-key': route.apiKey, 'content-type': 'application/json' },
@@ -602,7 +602,7 @@ describe('SessionModelProxy', () => {
                     displayName: 'Direct',
                     api: 'openai-completions',
                     baseUrl: directGateway,
-                    apiKeyEnv: 'HAPI_DSH_KEY_direct',
+                    apiKeyEnv: 'BERRY_DSH_KEY_direct',
                     apiKey: 'sk-direct',
                     models: [],
                 },
@@ -859,14 +859,14 @@ describe('the hub has more than one entry', () => {
         const live = await startEntry(framedOk)
         const { fetch: noted, asked } = notingFetch()
         const proxy = await SessionModelProxy.start({
-            dshRoutes: [{ route: 'hapi-11111111', displayName: 'Elsewhere', baseUrl: `${dead}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'HAPI_DSH_KEY_11111111', apiKey: TOKEN, models: [{ id: 'm1' }] }],
+            dshRoutes: [{ route: 'berry-11111111', displayName: 'Elsewhere', baseUrl: `${dead}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'BERRY_DSH_KEY_11111111', apiKey: TOKEN, models: [{ id: 'm1' }] }],
             hubEntries: [dead, live.url],
             fetch: noted,
         })
         proxies.push(proxy)
         proxy.setFixedRoute(new Map([['made-up-model', { baseUrl: `${dead}/cli/model-call/dsh/src_cccccccc`, apiKey: TOKEN }]]))
 
-        const [route] = proxy.dshProxyRoutes([{ route: 'hapi-11111111', displayName: 'Elsewhere', baseUrl: `${dead}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'HAPI_DSH_KEY_11111111', apiKey: TOKEN, models: [{ id: 'm1' }] }])
+        const [route] = proxy.dshProxyRoutes([{ route: 'berry-11111111', displayName: 'Elsewhere', baseUrl: `${dead}/cli/model-call/dsh/src_bbbbbbbb`, apiKeyEnv: 'BERRY_DSH_KEY_11111111', apiKey: TOKEN, models: [{ id: 'm1' }] }])
         const dsh = await fetch(`${route.baseUrl}/v1/messages`, { method: 'POST', headers: { 'x-api-key': route.apiKey }, body: '{"model":"m1"}' })
         expect(dsh.status).toBe(200)
         expect(live.seen.map((row) => row.url)).toEqual(['/cli/model-call/dsh/src_bbbbbbbb/v1/messages'])

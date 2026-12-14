@@ -1,29 +1,32 @@
 #!/usr/bin/env bun
 /**
- * Post a local file to a HAPI session via display_image / display_video / display_media MCP.
+ * Post a local file to a Berry Bot session via display_image / display_video / display_media MCP.
  *
  * Uses session.metadata.hapiMcpUrl (published at MCP server start) so we hit the MCP
  * endpoint, not the session hook server on another loopback port in the same process.
  *
  * Usage:
- *   # inside a wrapped session (self-targets via $HAPI_SESSION_ID — no list):
- *   bun scripts/tooling/hapi-display-image.mjs <media-path> [title]
+ *   # inside a wrapped session (self-targets via $BERRY_SESSION_ID — no list):
+ *   bun scripts/tooling/berry-bot-display-image.mjs <media-path> [title]
  *   # explicit self:
- *   bun scripts/tooling/hapi-display-image.mjs self <media-path> [title]
+ *   bun scripts/tooling/berry-bot-display-image.mjs self <media-path> [title]
  *   # explicit other session:
- *   bun scripts/tooling/hapi-display-image.mjs <session-id-prefix> <media-path> [title]
+ *   bun scripts/tooling/berry-bot-display-image.mjs <session-id-prefix> <media-path> [title]
  *
- * Self-resolution (tiann/hapi#1119): $HAPI_SESSION_ID → GET /api/sessions/:id directly.
+ * Self-resolution (tiann/hapi#1119): $BERRY_SESSION_ID → GET /api/sessions/:id directly.
  * Picks the strict image/video tool when recognized, else display_media.
  * Prefer the MCP tools when available; this script is the shell fallback.
  */
 
-import { closeSync, openSync, readSync, readFileSync, lstatSync } from 'node:fs'
+import { existsSync, closeSync, openSync, readSync, readFileSync, lstatSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-const HAPI_HOST = process.env.HAPI_HOST ?? 'http://localhost:3006'
-const SETTINGS = process.env.HAPI_SETTINGS ?? `${process.env.HOME}/.hapi/settings.json`
+const BERRY_HOST = process.env.BERRY_HOST ?? process.env.HAPI_HOST ?? 'http://localhost:3006'
+const currentHome = `${process.env.HOME}/.berry-bot`
+const legacyHome = `${process.env.HOME}/.hapi`
+const dataHome = process.env.BERRY_HOME ?? process.env.HAPI_HOME ?? (!existsSync(currentHome) && existsSync(legacyHome) ? legacyHome : currentHome)
+const SETTINGS = process.env.BERRY_SETTINGS ?? process.env.HAPI_SETTINGS ?? `${dataHome}/settings.json`
 
 const SELF_TOKENS = new Set(['self', '@self', '@me', 'current', '-'])
 
@@ -112,8 +115,8 @@ if (args.length > 0 && isFile(args[0]) && !SELF_TOKENS.has(args[0])) {
 }
 
 if (!imagePath) {
-    console.error('usage: hapi-display-image.mjs [<session-id-prefix>|self] <media-path> [title]')
-    console.error('  or: HAPI_SESSION_ID=<uuid> hapi-display-image.mjs <media-path> [title]')
+    console.error('usage: berry-bot-display-image.mjs [<session-id-prefix>|self] <media-path> [title]')
+    console.error('  or: BERRY_SESSION_ID=<uuid> berry-bot-display-image.mjs <media-path> [title]')
     process.exit(2)
 }
 
@@ -127,7 +130,7 @@ if (!token) {
     console.error('missing CLI_API_TOKEN env and no cliApiToken in settings')
     process.exit(2)
 }
-const authRes = await fetch(`${HAPI_HOST}/api/auth`, {
+const authRes = await fetch(`${BERRY_HOST}/api/auth`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ accessToken: token }),
@@ -140,7 +143,7 @@ const { token: jwt } = await authRes.json()
 const authHeaders = { Authorization: `Bearer ${jwt}` }
 
 async function fetchSessionDetail(sessionId) {
-    const detailRes = await fetch(`${HAPI_HOST}/api/sessions/${encodeURIComponent(sessionId)}`, {
+    const detailRes = await fetch(`${BERRY_HOST}/api/sessions/${encodeURIComponent(sessionId)}`, {
         headers: authHeaders,
     })
     if (!detailRes.ok) {
@@ -151,7 +154,7 @@ async function fetchSessionDetail(sessionId) {
 }
 
 async function listSessions() {
-    const sessionsRes = await fetch(`${HAPI_HOST}/api/sessions?limit=500`, {
+    const sessionsRes = await fetch(`${BERRY_HOST}/api/sessions?limit=500`, {
         headers: authHeaders,
     })
     const sessionsBody = await sessionsRes.json()
@@ -160,25 +163,25 @@ async function listSessions() {
 
 let session
 const wantsSelf = !sessionArg || SELF_TOKENS.has(sessionArg)
-const hapiSessionId = process.env.HAPI_SESSION_ID?.trim()
+const berrySessionId = (process.env.BERRY_SESSION_ID ?? process.env.HAPI_SESSION_ID)?.trim()
 
 if (wantsSelf) {
-    if (!hapiSessionId) {
+    if (!berrySessionId) {
         console.error(
-            'cannot self-resolve session: $HAPI_SESSION_ID is not set. '
-            + 'Pass an explicit <session-id-prefix>, or run inside a HAPI-wrapped agent session.',
+            'cannot self-resolve session: $BERRY_SESSION_ID is not set. '
+            + 'Pass an explicit <session-id-prefix>, or run inside a Berry Bot-wrapped agent session.',
         )
         process.exit(4)
     }
     // Preferred path (#1119): direct GET, no /api/sessions list.
-    session = await fetchSessionDetail(hapiSessionId)
+    session = await fetchSessionDetail(berrySessionId)
     if (!session) {
-        console.error(`GET /api/sessions/${hapiSessionId} failed (HAPI_SESSION_ID set but hub has no such row)`)
+        console.error(`GET /api/sessions/${berrySessionId} failed (BERRY_SESSION_ID set but hub has no such row)`)
         process.exit(4)
     }
 } else {
     // Explicit id/prefix: full uuid → direct GET; otherwise list + prefix match
-    // (HAPI id or agent session ids such as cursorSessionId).
+    // (Berry Bot id or agent session ids such as cursorSessionId).
     const looksFull = /^[0-9a-f-]{36}$/i.test(sessionArg)
     if (looksFull) {
         session = await fetchSessionDetail(sessionArg)
@@ -189,8 +192,8 @@ if (wantsSelf) {
         if (matches.length !== 1) {
             console.error(
                 matches.length === 0
-                    ? `no session for prefix ${sessionArg} (use HAPI session id from /sessions/<uuid>, not cursorSessionId alone)`
-                    : `ambiguous session prefix ${sessionArg} (${matches.length} matches); use a full HAPI session id`,
+                    ? `no session for prefix ${sessionArg} (use Berry Bot session id from /sessions/<uuid>, not cursorSessionId alone)`
+                    : `ambiguous session prefix ${sessionArg} (${matches.length} matches); use a full Berry Bot session id`,
             )
             process.exit(4)
         }
@@ -206,10 +209,10 @@ if (!mcpUrl) {
     process.exit(5)
 }
 
-console.error(`hapi-display-image: session=${session.id} mcp=${mcpUrl}`)
+console.error(`berry-bot-display-image: session=${session.id} mcp=${mcpUrl}`)
 
 const mediaTool = detectMediaTool(imagePath)
-const client = new Client({ name: 'hapi-display-image', version: '1.0.0' }, { capabilities: {} })
+const client = new Client({ name: 'berry-bot-display-image', version: '1.0.0' }, { capabilities: {} })
 const transport = new StreamableHTTPClientTransport(new URL(mcpUrl))
 await client.connect(transport)
 const result = await client.callTool({

@@ -79,10 +79,10 @@ describe('sessionLaunch', () => {
         },
         dsh: {
             routes: [{
-                route: 'hapi-bbbbbbbb',
+                route: 'berry-bbbbbbbb',
                 displayName: 'Other Gateway',
                 baseUrl: 'https://other.example.com',
-                apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                 apiKey: 'sk-dsh-secret-never-on-disk',
                 models: [{ id: 'm1', name: 'Model 1', contextWindow: 1000000 }],
             }],
@@ -367,11 +367,11 @@ describe('sessionLaunch', () => {
             dsh: {
                 own: { config: { baseURL: 'https://home.example.com', maxTokens: 256000 }, models: [{ id: 'own-1' }] },
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Other Gateway',
                     sourceId: 'src_bbbbbbbb',
                     baseUrl: 'https://other.example.com/v1',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     api: 'openai-responses',
                     models: [{ id: 'm1' }],
                     keyHere: false,
@@ -384,10 +384,10 @@ describe('sessionLaunch', () => {
             dsh: {
                 own: { config: { baseURL: 'https://home.example.com', maxTokens: 256000 }, models: [{ id: 'own-1' }] },
                 routes: [{
-                    route: 'hapi-bbbbbbbb',
+                    route: 'berry-bbbbbbbb',
                     displayName: 'Other Gateway',
                     baseUrl: 'https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb',
-                    apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                    apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                     apiKey: TOKEN,
                     api: 'openai-responses',
                     models: [{ id: 'm1' }],
@@ -399,11 +399,11 @@ describe('sessionLaunch', () => {
         // What is written for dsh names the entry and the variable, never the token.
         const yaml = buildCatalogDshOverlayYaml(plan!.dsh!.routes, plan!.dsh!.own)
         expect(yaml).toContain('baseURL: https://hub.example.com/cli/model-call/dsh/src_bbbbbbbb')
-        expect(yaml).toContain('apiKeyEnv: HAPI_DSH_KEY_bbbbbbbb')
+        expect(yaml).toContain('apiKeyEnv: BERRY_DSH_KEY_bbbbbbbb')
         expect(yaml).not.toContain(TOKEN)
         const childEnv: NodeJS.ProcessEnv = {}
         applyCatalogRouteKeysToEnv(plan!.dsh!.routes, childEnv)
-        expect(childEnv).toEqual({ HAPI_DSH_KEY_bbbbbbbb: TOKEN })
+        expect(childEnv).toEqual({ BERRY_DSH_KEY_bbbbbbbb: TOKEN })
     })
 
     it('a plan this machine cannot start as asked means no plan: a warning says why, naming no key or token', async () => {
@@ -427,7 +427,7 @@ describe('sessionLaunch', () => {
             // A dsh route to a gateway this machine holds the key for.
             ['an own dsh gateway as a catalog route', 'sk-read-on-this-machine', {
                 catalogRevision: 7,
-                dsh: { routes: [{ route: 'hapi-bbbbbbbb', displayName: 'Other Gateway', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] },
+                dsh: { routes: [{ route: 'berry-bbbbbbbb', displayName: 'Other Gateway', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: true }] },
                 relay: { token: TOKEN, sources: ['src_bbbbbbbb'] },
             }, /"Other Gateway" is one of this machine's own dsh gateways/],
         ]
@@ -479,11 +479,11 @@ describe('sessionLaunch', () => {
             id: 'llm-pi-ai',
             config: {
                 providers: {
-                    'hapi-bbbbbbbb': {
+                    'berry-bbbbbbbb': {
                         displayName: 'Other Gateway',
                         api: 'anthropic-messages',
                         baseURL: 'https://other.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         models: [{ id: 'm1', name: 'Model 1', contextWindow: 1000000, maxTokens: 131072 }],
                     },
                 },
@@ -505,7 +505,7 @@ describe('sessionLaunch', () => {
         expect(third).toEqual({ path: overlayPath, changed: true })
         const parsedThird = parseYaml(readFileSync(overlayPath, 'utf8')) as Array<{ id: string; config: { providers: Record<string, { models: Array<Record<string, unknown>> }> } }>
         // llm-pi-ai only accepts text/image under `input`; pdf is stripped so the block stays valid.
-        expect(parsedThird[0].config.providers['hapi-bbbbbbbb'].models[0]).toEqual({ id: 'm1', input: ['text', 'image'], maxTokens: 131072 })
+        expect(parsedThird[0].config.providers['berry-bbbbbbbb'].models[0]).toEqual({ id: 'm1', input: ['text', 'image'], maxTokens: 131072 })
     })
 
     it('applies route keys to env and wires withCatalogDshOverlayEnv (machine overlay first, then the catalog one)', async () => {
@@ -518,7 +518,7 @@ describe('sessionLaunch', () => {
 
         const env: NodeJS.ProcessEnv = {}
         applyCatalogRouteKeysToEnv(routes, env)
-        expect(env.HAPI_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
+        expect(env.BERRY_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
 
         // Both overlays present: the machine's own first, the catalog's after it.
         const withBoth = withCatalogDshOverlayEnv(env, overlayPath, machineOverlayPath)
@@ -546,10 +546,10 @@ describe('sessionLaunch', () => {
 
 describe('catalog DSH overlay: the machine\'s own route', () => {
     const route = {
-        route: 'hapi-bbbbbbbb',
+        route: 'berry-bbbbbbbb',
         displayName: 'Company',
         baseUrl: 'https://work.example.com',
-        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
         apiKey: 'sk-route-key-never-on-disk',
         models: [{ id: 'b-m1' }],
     }
@@ -575,7 +575,7 @@ describe('catalog DSH overlay: the machine\'s own route', () => {
             models: [{ id: 'old-only', name: 'Old', contextWindow: 1000000, maxTokens: 131072 }, { id: 'newly-ticked', maxTokens: 131072 }],
         })
         // The extra routes are unchanged by it.
-        expect(Object.keys((entries[1]?.config.providers as Record<string, unknown>) ?? {})).toEqual(['hapi-bbbbbbbb'])
+        expect(Object.keys((entries[1]?.config.providers as Record<string, unknown>) ?? {})).toEqual(['berry-bbbbbbbb'])
     })
 
     it('without an own route the file holds the extra routes only', () => {
@@ -638,10 +638,10 @@ describe('catalog DSH overlay: every model row carries an output cap', () => {
 
     it('caps a route\'s rows too, whether the route defined them or they were read from a gateway\'s list', () => {
         const route = {
-            route: 'hapi-bbbbbbbb',
+            route: 'berry-bbbbbbbb',
             displayName: 'Company',
             baseUrl: 'https://work.example.com',
-            apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+            apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
             apiKey: TOKEN,
             models: [{ id: 'listed' }, { id: 'defined' }, { id: 'defined-capped' }],
             rawModels: {
@@ -650,7 +650,7 @@ describe('catalog DSH overlay: every model row carries an output cap', () => {
             },
         }
         const entries = parseYaml(buildCatalogDshOverlayYaml([route])) as Array<{ id: string; config: { providers: Record<string, { models: Array<Record<string, unknown>> }> } }>
-        const rows = entries[0]?.config.providers['hapi-bbbbbbbb']?.models
+        const rows = entries[0]?.config.providers['berry-bbbbbbbb']?.models
         expect(rows?.map((row) => [row.id, row.maxTokens])).toEqual([
             ['listed', 131072],
             ['defined', 131072],
@@ -686,7 +686,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
             maxTokens: 128000,
             thinking: 'enabled',
             baseURL: PROXY,
-            apiKeyEnv: 'HAPI_DSH_KEY_FIXED',
+            apiKeyEnv: 'BERRY_DSH_KEY_FIXED',
             models: [{ id: 'glm-5.4', name: 'GLM 5.4', contextWindow: 200000, maxTokens: 131072 }, { id: 'claude-x', maxTokens: 131072 }],
         })
         // The token and the hub's address are in the proxy's memory only.
@@ -701,18 +701,18 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
         // The machine's own route speaks the Anthropic protocol: the name is defined under it, at the address that protocol asks for.
         const anthropic = providersOf(buildCatalogDshOverlayYaml([], undefined,
             { original: { ...original, api: 'anthropic-messages' }, baseURL: 'https://gw.example.com/v1', models: [] },
-            undefined, [{ provider: 'hapi-0ldname1', modelId: 'glm-5.4' }]))!
-        expect(anthropic['hapi-0ldname1']).toEqual({
+            undefined, [{ provider: 'berry-0ldname1', modelId: 'glm-5.4' }]))!
+        expect(anthropic['berry-0ldname1']).toEqual({
             api: 'anthropic-messages',
             baseURL: 'https://gw.example.com',
-            apiKeyEnv: 'HAPI_DSH_KEY_FIXED',
+            apiKeyEnv: 'BERRY_DSH_KEY_FIXED',
             models: [{ id: 'glm-5.4', maxTokens: 131072 }],
         })
         // An own route that speaks another protocol: that one, and its address as written.
         const openai = providersOf(buildCatalogDshOverlayYaml([], undefined,
             { original: { ...original, api: 'openai-completions' }, baseURL: 'https://gw.example.com/v1', models: [] },
-            undefined, [{ provider: 'hapi-0ldname2', modelId: 'glm-5.4' }]))!
-        expect(openai['hapi-0ldname2']).toMatchObject({ api: 'openai-completions', baseURL: 'https://gw.example.com/v1' })
+            undefined, [{ provider: 'berry-0ldname2', modelId: 'glm-5.4' }]))!
+        expect(openai['berry-0ldname2']).toMatchObject({ api: 'openai-completions', baseURL: 'https://gw.example.com/v1' })
     })
 
     it('still writes the `llm-pi-ai` row for a machine whose dsh the hub fills, and none at all for one with a fixed route', () => {
@@ -721,7 +721,7 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
         expect(ids(buildCatalogDshOverlayYaml([]))).toEqual(['llm-pi-ai'])
         // A machine whose own fixed route is repeated: its `llm-pi-ai` row is empty to begin with, so none is written.
         expect(ids(buildCatalogDshOverlayYaml([], { config: {}, models: [] }))).toEqual(['llm-deepseek'])
-        expect(ids(buildCatalogDshOverlayYaml([{ route: 'hapi-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }]))).toEqual(['llm-pi-ai'])
+        expect(ids(buildCatalogDshOverlayYaml([{ route: 'berry-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }]))).toEqual(['llm-pi-ai'])
         // With nowhere to point it at, the fixed route is left out — and the machine's own row is still not written.
         expect(ids(buildCatalogDshOverlayYaml([], undefined, { original, models: [] }))).toEqual([])
     })
@@ -738,11 +738,11 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
                 { model: { id: 'gpt-6.2-astra', name: 'GPT 6.2 Astra' } },
             ],
         }]
-        const catalogRoute = { route: 'hapi-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }
+        const catalogRoute = { route: 'berry-bbbbbbbb', displayName: 'B', baseUrl: 'https://b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', apiKey: TOKEN, models: [] }
         const providersOf = (yaml: string) => (parseYaml(yaml) as Array<{ id: string; config: { providers?: Record<string, Record<string, unknown>> } }>).find((entry) => entry.id === 'llm-pi-ai')?.config.providers
         // Beside a route of the catalog: the machine's own first, as it defines it (everything it said kept), then the catalog's.
         const beside = providersOf(buildCatalogDshOverlayYaml([catalogRoute], undefined, undefined, ownRoutes))!
-        expect(Object.keys(beside)).toEqual(['gateway', 'hapi-bbbbbbbb'])
+        expect(Object.keys(beside)).toEqual(['gateway', 'berry-bbbbbbbb'])
         expect(beside.gateway).toEqual({
             displayName: 'Gateway A', apiKeyEnv: 'GW_A_DSH_KEY', api: 'openai-responses', baseURL: 'https://gw-a.example.com/v1', reasoning: 'high',
             models: [
@@ -828,7 +828,11 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
     it('the pointed route reads its key from its own variable, which holds the session proxy\'s token', () => {
         const env: NodeJS.ProcessEnv = {}
         applyFixedRouteKeyToEnv('berry-proxy-0123456789abcdef', env)
-        expect(env).toEqual({ HAPI_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef' })
-        expect(CATALOG_FIXED_ROUTE_KEY_ENV).toBe('HAPI_DSH_KEY_FIXED')
+        // The name this build writes, plus the one an overlay of an earlier build still names.
+        expect(env).toEqual({
+            BERRY_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
+            HAPI_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
+        })
+        expect(CATALOG_FIXED_ROUTE_KEY_ENV).toBe('BERRY_DSH_KEY_FIXED')
     })
 })

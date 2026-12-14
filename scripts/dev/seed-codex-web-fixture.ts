@@ -12,7 +12,7 @@ function argValue(name: string, fallback?: string): string | undefined {
     return direct ? direct.slice(prefix.length) : fallback
 }
 
-const dbPath = resolve(argValue('--db', process.env.DB_PATH ?? '/tmp/hapi-dev-codex-web/hapi.db')!)
+const dbPath = resolve(argValue('--db', process.env.DB_PATH ?? '/tmp/berry-dev-codex-web/berry.db')!)
 const reset = process.argv.includes('--reset')
 const namespace = argValue('--namespace', 'default')!
 const tag = argValue('--tag', 'codex-web-fixture')!
@@ -27,8 +27,8 @@ if (reset) {
 
 const store = new Store(dbPath)
 const session = store.sessions.getOrCreateSession(tag, {
-    path: '/tmp/hapi-fixture-workspace',
-    host: 'hapi-dev-fixture',
+    path: '/tmp/berry-fixture-workspace',
+    host: 'berry-dev-fixture',
     version: 'dev',
     flavor: 'codex',
     codexSessionId: 'codex-fixture-session',
@@ -56,7 +56,7 @@ const messages = [
                 type: 'codex',
                 data: {
                     type: 'message',
-                    message: 'Codex fixture response visible in HAPI Web.',
+                    message: 'Codex fixture response visible in Berry Bot Web.',
                     id: 'fixture-msg-1'
                 }
             },

@@ -24,10 +24,10 @@ describe('redactSpawnOptionsForLog', () => {
                 },
                 dsh: {
                     routes: [{
-                        route: 'hapi-bbbbbbbb',
+                        route: 'berry-bbbbbbbb',
                         displayName: 'Gateway B',
                         baseUrl: 'https://gw-b.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         apiKey: dshSecret,
                         models: [{ id: 'm1' }],
                     }],
@@ -67,7 +67,7 @@ describe('redactSpawnOptionsForLog', () => {
         const options: SpawnSessionOptions = {
             directory: '/tmp/project',
             agent: 'dsh',
-            model: '["hapi-bbbbbbbb","m1"]',
+            model: '["berry-bbbbbbbb","m1"]',
             token: secretToken,
             hubEntry: 'https://hub.example.com',
             launch: {
@@ -80,8 +80,8 @@ describe('redactSpawnOptionsForLog', () => {
                 },
                 dsh: {
                     routes: [
-                        { route: 'hapi-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com', apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false },
-                        { route: 'hapi-cccccccc', displayName: 'Gateway C', sourceId: 'src_cccccccc', baseUrl: 'https://gw-c.example.com', apiKeyEnv: 'HAPI_DSH_KEY_cccccccc', models: [{ id: 'm2' }], keyHere: false },
+                        { route: 'berry-bbbbbbbb', displayName: 'Gateway B', sourceId: 'src_bbbbbbbb', baseUrl: 'https://gw-b.example.com', apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb', models: [{ id: 'm1' }], keyHere: false },
+                        { route: 'berry-cccccccc', displayName: 'Gateway C', sourceId: 'src_cccccccc', baseUrl: 'https://gw-c.example.com', apiKeyEnv: 'BERRY_DSH_KEY_cccccccc', models: [{ id: 'm2' }], keyHere: false },
                     ],
                 },
                 relay: { token: sessionToken, sources: ['src_bbbbbbbb', 'src_cccccccc'] },

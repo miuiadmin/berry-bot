@@ -657,7 +657,7 @@ describe('collectModelSetup', () => {
             ['an anchor', '- id: llm-pi-ai\n  config:\n    providers:\n      a:\n        baseURL: &u https://a.example.com\n        apiKeyEnv: A_KEY\n      b:\n        baseURL: *u\n        apiKeyEnv: B_KEY\n', /anchor or alias/],
             ['a credential written into a route', '- id: llm-pi-ai\n  config:\n    providers:\n      r:\n        apiKey: sk-inline-route-secret\n        baseURL: https://r.example.com\n', /credential/],
             ['a route that is not a mapping', '- id: llm-pi-ai\n  config:\n    providers:\n      r: https://r.example.com\n', /not a mapping/],
-            ['a route under a name the hub gives its own routes', '- id: llm-pi-ai\n  config:\n    providers:\n      hapi-abcdefgh:\n        baseURL: https://r.example.com\n', /name the hub gives/],
+            ['a route under a name the hub gives its own routes', '- id: llm-pi-ai\n  config:\n    providers:\n      berry-abcdefgh:\n        baseURL: https://r.example.com\n', /name the hub gives/],
         ]
         for (const [what, row, why] of cases) {
             const deps = { dshHome: dir, runDsh: rawDsh(`${DSH_BASE_DUMP}\n${row}`), env: { DEEPSEEK_API_KEY: 'sk-dsh-key' } }

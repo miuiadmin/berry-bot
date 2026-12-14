@@ -191,7 +191,7 @@ describe('SyncEngine with the model catalog', () => {
 
         // The same for dsh: a route whose key holder is offline is refused, and the runner is told nothing.
         const dshActive = session('catalog-refused-dsh', 'm-home', 'dsh', WRAPPER_OF_THIS_BUILD)
-        const pick = dshModelValue(`hapi-${workId.slice(4)}`, 'qwen4-max')
+        const pick = dshModelValue(`berry-${workId.slice(4)}`, 'qwen4-max')
         await expect(engine.applySessionConfig(dshActive.id, { model: pick })).rejects.toBeInstanceOf(ModelUnavailableError)
         expect(calls.configured).toHaveLength(0)
 

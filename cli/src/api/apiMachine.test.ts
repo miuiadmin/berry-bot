@@ -1348,10 +1348,10 @@ describe('ApiMachineClient model catalog RPCs', () => {
                 },
                 dsh: {
                     routes: [{
-                        route: 'hapi-bbbbbbbb',
+                        route: 'berry-bbbbbbbb',
                         displayName: 'Gateway B',
                         baseUrl: 'https://gw-b.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         apiKey: 'sk-dsh-spawn-secret',
                         models: [{ id: 'm1' }],
                     }],
@@ -1382,11 +1382,11 @@ describe('ApiMachineClient model catalog RPCs', () => {
                 },
                 dsh: {
                     routes: [{
-                        route: 'hapi-bbbbbbbb',
+                        route: 'berry-bbbbbbbb',
                         displayName: 'Gateway B',
                         sourceId: 'src_bbbbbbbb',
                         baseUrl: 'https://gw-b.example.com',
-                        apiKeyEnv: 'HAPI_DSH_KEY_bbbbbbbb',
+                        apiKeyEnv: 'BERRY_DSH_KEY_bbbbbbbb',
                         models: [{ id: 'm1' }],
                         keyHere: false,
                     }],

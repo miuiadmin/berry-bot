@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把上游 tiann/hapi 的改动同步进 Berry Bot —— 除了 android/。
 #
-# 安卓客户端是本仓库自己的实现（com.berry.hapi，Berry Design），不是上游 android/ 的补丁：
+# 安卓客户端是本仓库自己的实现（com.berry.bot，Berry Design），不是上游 android/ 的补丁：
 # 从上游合并 android/ 会把它整个覆盖掉（docs/UPSTREAM.md §3 规则 1）。所以这里只取其余目录，
 # android/ 始终由我们自己维护。
 #

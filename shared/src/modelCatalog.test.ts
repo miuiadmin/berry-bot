@@ -43,6 +43,8 @@ import {
     UpdateModelCatalogSourceRequestSchema,
     catalogKeyEnvName,
     catalogRouteName,
+    canonicalCatalogKeyEnv,
+    canonicalCatalogRoute,
     claudeCatalogValue,
     claudeModelString,
     dshModelValue,
@@ -66,13 +68,18 @@ const OLD_KEY = 'k-not-a-real-key-0001'
 
 describe('model catalog contract', () => {
     it('names the dsh route and the key variable of a source, and finds the source again', () => {
-        expect(catalogRouteName(SOURCE_ID)).toBe('hapi-1a2b3c4d')
+        expect(catalogRouteName(SOURCE_ID)).toBe('berry-1a2b3c4d')
         expect(CATALOG_DSH_ROUTE_PATTERN.test(catalogRouteName(SOURCE_ID))).toBe(true)
-        expect(catalogKeyEnvName(SOURCE_ID)).toBe('HAPI_DSH_KEY_1a2b3c4d')
+        expect(catalogKeyEnvName(SOURCE_ID)).toBe('BERRY_DSH_KEY_1a2b3c4d')
         expect(CATALOG_DSH_KEY_ENV_PATTERN.test(catalogKeyEnvName(SOURCE_ID))).toBe(true)
+        expect(sourceIdOfCatalogRoute('berry-1a2b3c4d')).toBe(SOURCE_ID)
         expect(sourceIdOfCatalogRoute('hapi-1a2b3c4d')).toBe(SOURCE_ID)
+        expect(canonicalCatalogRoute('hapi-1a2b3c4d')).toBe('berry-1a2b3c4d')
+        expect(canonicalCatalogKeyEnv('HAPI_DSH_KEY_1a2b3c4d')).toBe('BERRY_DSH_KEY_1a2b3c4d')
+        expect(CATALOG_DSH_KEY_ENV_PATTERN.test('HAPI_DSH_KEY_1a2b3c4d')).toBe(true)
         expect(sourceIdOfCatalogRoute('deepseek-official')).toBeNull()
         expect(sourceIdOfCatalogRoute('hapi-1A2B3C4D')).toBeNull()
+        expect(sourceIdOfCatalogRoute('berry-1A2B3C4D')).toBeNull()
     })
 
     it('encodes and decodes the values the pickers hand back', () => {

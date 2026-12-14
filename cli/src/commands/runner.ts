@@ -127,6 +127,23 @@ export const runnerCommand: CommandDefinition = {
             return
         }
 
+        if (runnerSubcommand === 'upgrade') {
+            const flags = new Set(mutableArgs.slice(1).filter((arg) => arg.startsWith('--')))
+            const option = (name: string): string | undefined => {
+                const index = mutableArgs.indexOf(name)
+                return index >= 0 ? mutableArgs[index + 1] : undefined
+            }
+            const { runRunnerUpgrade } = await import('@/runner/upgrade')
+            await runRunnerUpgrade({
+                check: flags.has('--check'),
+                force: flags.has('--force'),
+                restart: !flags.has('--no-restart'),
+                asset: option('--asset'),
+                version: option('--version'),
+            })
+            return
+        }
+
         if (runnerSubcommand === 'start') {
             if (await checkIfRunnerRunningAndCleanupStaleState()) {
                 console.log('Existing runner detected, stopping it before starting a new one...')
@@ -202,6 +219,7 @@ ${chalk.bold('Usage:')}
   berry-bot runner start              Start the runner (replaces existing runner)
   berry-bot runner stop               Stop the runner (sessions stay alive)
   berry-bot runner status             Show runner status
+  berry-bot runner upgrade            Install the latest published runner (--check, --asset <file>, --version <x.y.z>, --force, --no-restart)
   berry-bot runner list               List active sessions
 
 ${chalk.bold('Options:')}

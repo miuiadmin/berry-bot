@@ -2625,7 +2625,7 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('switches live without respawning when the requested model is already known to the live backend', async () => {
-        const ROUTE_B_M1 = '["hapi-bbbbbbbb","m1"]'
+        const ROUTE_B_M1 = '["berry-bbbbbbbb","m1"]'
         harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
         harness.modelsMetadata = {
             availableModels: [{ modelId: FLASH }, { modelId: ROUTE_B_M1 }],
@@ -2651,7 +2651,7 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('respawns and resumes before switching when the requested model is unknown to the live backend and a new launch arrived', async () => {
-        const ROUTE_C_M2 = '["hapi-cccccccc","m2"]'
+        const ROUTE_C_M2 = '["berry-cccccccc","m2"]'
         const tempDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-catalog-respawn-'))
         const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
         writeFileSync(catalogOverlay, '- id: llm-pi-ai\n  config:\n    providers: {}\n', { mode: 0o600 })
@@ -3141,7 +3141,7 @@ describe('DshRemoteLauncher', () => {
             profileDirs.push(profileDir)
             process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
-            const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
+            const ACTIVE_ROUTE = 'berry-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
             const NEW_MODEL = JSON.stringify(['super', 'glm-5.4'])
 
@@ -3180,7 +3180,7 @@ describe('DshRemoteLauncher', () => {
 
                 await vi.waitFor(() => expect(ready).toBe(true), { timeout: 3000 })
 
-                // Simulate a broken overlay update that omits the active provider `hapi-8a1cdb8b`,
+                // Simulate a broken overlay update that omits the active provider `berry-8a1cdb8b`,
                 // paired with a fixed-route toggle that forces handoffBackend() before dispatch.
                 writeFileSync(catalogOverlay, [
                     '- id: llm-pi-ai',
@@ -3197,7 +3197,7 @@ describe('DshRemoteLauncher', () => {
                 const eventsBefore = sessionEventMessages(session).length
                 queue.push('toggle turn', {})
                 await vi.waitFor(() => expect(
-                    sessionEventMessages(session).some((msg) => msg.includes('DSH reload for fixed route failed: Updated DSH route table omits active provider "hapi-8a1cdb8b". Continuing on the previous DSH process.'))
+                    sessionEventMessages(session).some((msg) => msg.includes('DSH reload for fixed route failed: Updated DSH route table omits active provider "berry-8a1cdb8b". Continuing on the previous DSH process.'))
                 ).toBe(true), { timeout: 3000 })
                 await vi.waitFor(() => expect(harness.prompts).toHaveLength(1), { timeout: 3000 })
                 expect(harness.prompts[0]).toEqual([{ type: 'text', text: 'toggle turn' }])
@@ -3258,7 +3258,7 @@ describe('DshRemoteLauncher', () => {
             profileDirs.push(profileDir)
             process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
-            const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
+            const ACTIVE_ROUTE = 'berry-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
 
             writeFileSync(catalogOverlay, [
@@ -3330,7 +3330,7 @@ describe('DshRemoteLauncher', () => {
             profileDirs.push(profileDir)
             process.env.BERRY_DSH_PROFILE_DIR = profileDir
             const catalogOverlay = join(tempDir, 'catalog-dsh-overlay.yml')
-            const ACTIVE_ROUTE = 'hapi-8a1cdb8b'
+            const ACTIVE_ROUTE = 'berry-8a1cdb8b'
             const ACTIVE_MODEL = JSON.stringify([ACTIVE_ROUTE, 'deepseek-v4-flash-aipm'])
             const NEW_MODEL = JSON.stringify(['super', 'glm-5.4'])
             const tableWith = (...routes: string[]) => [
@@ -3377,7 +3377,7 @@ describe('DshRemoteLauncher', () => {
 
                 queue.push('ask for the new model', { model: NEW_MODEL })
                 await vi.waitFor(() => expect(
-                    sessionEventMessages(session).some((msg) => msg.includes('DSH model reload failed: Updated DSH route table omits active provider "hapi-8a1cdb8b". Continuing on the previous DSH process.'))
+                    sessionEventMessages(session).some((msg) => msg.includes('DSH model reload failed: Updated DSH route table omits active provider "berry-8a1cdb8b". Continuing on the previous DSH process.'))
                 ).toBe(true), { timeout: 3000 })
                 await vi.waitFor(() => expect(harness.prompts).toHaveLength(1), { timeout: 3000 })
 
