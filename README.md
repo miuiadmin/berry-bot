@@ -1,6 +1,6 @@
 # Berry Bot
 
-> 一个工作空间，多个 AI Agent。换设备接着聊，任务仍在原来的电脑上执行。
+> 一个工作空间，多个 AI Agent。手机可以直接新建对话，电脑可以接着聊；换端不改变任务的执行设备。
 
 **产品纲领**：[架构宪法](docs/ARCHITECTURE_CONSTITUTION.md)要求对话独立于窗口，消息可核验，断线和升级后可恢复。[规划中的桌面工作台](docs/ARCHITECTURE_RFC_003.md)将聚合本机多个 AI Agent，与手机、Web 接续同一会话。桌面应用尚未发布。
 

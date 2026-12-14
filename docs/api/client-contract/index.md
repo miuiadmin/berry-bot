@@ -4,7 +4,7 @@ description: "Overview of the client API contract that native Berry Bot clients 
 
 # Native client contract
 
-**Design requirement, not a new endpoint:** Under [C1–C6](../../ARCHITECTURE_CONSTITUTION.md), joining an existing session must not spawn another run. A client subscription is not a device lease. Clients reconcile committed facts by identity and revision; a delayed approval must not override a settled decision. The [planned desktop client](../../ARCHITECTURE_RFC_003.md) uses user credentials for chat, not the co-installed device service’s credentials.
+**Design requirement, not a new endpoint:** Under [C1–C6](../../ARCHITECTURE_CONSTITUTION.md), mobile clients must be able to create a conversation without a desktop UI or previous session. Correlate creation independently of the returned session ID; bind the first send to the confirmed ID. Joining an existing session must not spawn another run. A client subscription is not a device lease. Clients reconcile committed facts by identity and revision; a delayed approval must not override a settled decision. The [planned desktop client](../../ARCHITECTURE_RFC_003.md) uses user credentials for chat, not the co-installed device service’s credentials.
 
 **Audience:** Implementers of native Berry Bot clients — the iOS app (`ios/`), the Android app (`android/`), and any other non-web client that talks to a hub's client API. These pages are the primary spec for that work: every claim is grounded in hub/web source, and each section names its source file so implementers (human or AI agent) can verify against code.
 

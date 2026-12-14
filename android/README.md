@@ -1,6 +1,6 @@
 # Berry Bot Android
 
-**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Opening a notification resumes the same conversation on its original execution device. Recheck approvals handled elsewhere, preserve local drafts and reconcile gaps after wake.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Test starting a new chat from an empty list with only the background device agent online. Bind the first message to the confirmed new session even if the user switches screens. Opening a notification resumes the same conversation on its original execution device. Recheck approvals handled elsewhere, preserve local drafts and reconcile gaps after wake.
 
 The native Android client (Kotlin + Jetpack Compose): app name
 **Berry Bot**, `applicationId` `com.berry.bot`, visual language

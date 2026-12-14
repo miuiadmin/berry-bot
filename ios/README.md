@@ -1,6 +1,6 @@
 # Berry Bot iOS
 
-**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** On foreground return, reconcile the original session and pending approvals before retrying writes. Preserve the local reading position; a decoded heartbeat is not proof that missing messages were recovered.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Test starting a new chat from an empty list with only the background device agent online. Bind the first message to the confirmed new session even if the user switches screens. On foreground return, reconcile the original session and pending approvals before retrying writes. Preserve the local reading position; a decoded heartbeat is not proof that missing messages were recovered.
 
 Native SwiftUI/UIKit client for Berry Bot, independent of `web/` at the code level.
 It shares the [client protocol](../docs/api/client-contract/index.md) and
