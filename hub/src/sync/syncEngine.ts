@@ -1,12 +1,13 @@
 /**
- * Sync Engine for HAPI Telegram Bot (Direct Connect)
+ * Sync Engine for Berry Bot Telegram Bot (Direct Connect)
  *
  * In the direct-connect architecture:
- * - hapi-hub is the hub (Socket.IO + REST)
- * - hapi CLI connects directly to the hub (no relay)
+ * - berry-hub is the hub (Socket.IO + REST)
+ * - Berry Bot CLI connects directly to the hub (no relay)
  * - No E2E encryption; data is stored as JSON in SQLite
  */
 
+import { readHubEnv } from '../config/environment'
 import {
     isBotHubMessageLocalId, type SessionReadStateRequest, isKnownFlavor, matchesClaudeSessionId, isLiveLifecycleState, isSteeringSupportedForSession, MACHINE_CAPABILITIES, type LocalResumeTarget, type ResumableSession, type SessionEndReason } from '@hapi/protocol'
 import {
@@ -1483,6 +1484,73 @@ export class SyncEngine {
         return this.machineCache.renameMachine(machineId, displayName)
     }
 
+    canReadMachineDirectory(machineId: string, namespace: string): boolean {
+        return this.store.machines.getMachineByNamespace(machineId, namespace) !== null
+    }
+
+    isTimelineWriteBusy(): boolean {
+        return this.store.writeGate.isHolding() || this.store.writeGate.waiting > 0
+    }
+
+    peekTimelineSession(sessionId: string, namespace: string) {
+        return this.sessionCache.getSessionByNamespace(sessionId, namespace)
+    }
+
+    /** Batches use the supplied id, not a redirect or a possibly stale cache entry. */
+    canReadTimeline(sessionId: string, namespace: string): boolean {
+        return this.store.sessions.hasSessionInNamespace(sessionId, namespace)
+    }
+
+    getTimelineStamp(sessionId: string, namespace: string): string | null {
+        return this.store.getTimelineStamp(sessionId, namespace)
+    }
+
+    // The hint must cover exactly the page it certifies, never a later commit.
+    readStampedTail(sessionId: string, namespace: string, limit: number, background: boolean) {
+        return this.store.runInTransaction(() => {
+            const stamp = this.getTimelineStamp(sessionId, namespace)
+            if (!stamp && !this.canReadTimeline(sessionId, namespace)) return null
+            const snapshot = background ? this.messageService.getBackgroundTail(sessionId, limit)
+                : this.getMessagesPage(sessionId, { limit, rowHashes: { kind: 'label' } })
+            return { stamp, snapshot }
+        })
+    }
+
+    /** Authorize and materialize in the same short SQLite snapshot. No network or projection work here. */
+    private readTimelineSnapshot<T>(sessionId: string, namespace: string, read: () => T): T | null {
+        return this.store.runInTransaction(() => {
+            if (!this.canReadTimeline(sessionId, namespace)) return null
+            return read()
+        })
+    }
+
+    readTimelineTail(sessionId: string, namespace: string, limit: number): MessagesResponse | null {
+        return this.readTimelineSnapshot(sessionId, namespace, () =>
+            this.getMessagesPage(sessionId, { limit, rowHashes: { kind: 'label' } }))
+    }
+
+    readBackgroundTail(sessionId: string, namespace: string, limit: number) {
+        return this.readTimelineSnapshot(sessionId, namespace, () => this.messageService.getBackgroundTail(sessionId, limit))
+    }
+
+    readTimelineRange(
+        sessionId: string,
+        namespace: string,
+        intent: import('@hapi/protocol/timeline').TimelineRangeQuery['intent']
+    ) {
+        return this.readTimelineSnapshot(sessionId, namespace, () => {
+            if (intent.kind === 'around') {
+                return { kind: intent.kind, data: this.getMessageContext(sessionId, intent.messageId) }
+            }
+            const bounds = intent.kind === 'before'
+                ? { before: intent.cursor }
+                : { after: intent.cursor, epoch: intent.epoch, until: intent.until }
+            return { kind: intent.kind, data: this.getMessagesPage(sessionId, {
+                limit: intent.limit, ...bounds, rowHashes: { kind: 'label' }
+            }) }
+        })
+    }
+
     getMessagesPage(
         sessionId: string,
         options: {
@@ -2471,7 +2539,7 @@ export class SyncEngine {
      * `failed`, because the process that would have written their terminal
      * status is the one that just ended.
      *
-     * `hapi job run` is spawned by the agent's shell, so it goes down with the
+     * `berry-bot job run` is spawned by the agent's shell, so it goes down with the
      * session's process (a stop, the runner's tree-kill, the machine going to
      * sleep) and its terminal PATCH is never sent. The row then says `running`
      * for the rest of the hub's run: the list shows a meter that never moves,
@@ -4147,8 +4215,8 @@ export class SyncEngine {
 
     /**
      * Manual stop-runner for supervised hosts only (banner Restart).
-     * Detached `hapi runner start` has no supervisor — stop would leave the
-     * host offline. Require `metadata.supervisedRestart` (HAPI_RUNNER_SUPERVISED=1).
+     * Detached `berry-bot runner start` has no supervisor — stop would leave the
+     * host offline. Require `metadata.supervisedRestart` (BERRY_RUNNER_SUPERVISED=1).
      */
     async restartMachineRunner(machineId: string, namespace: string): Promise<
         | { type: 'success'; message: string }
@@ -4165,7 +4233,7 @@ export class SyncEngine {
         if (machine.metadata?.supervisedRestart !== true) {
             return {
                 type: 'error',
-                message: 'Restart requires a supervised runner (HAPI_RUNNER_SUPERVISED=1); unsupervised stop would leave the host offline',
+                message: 'Restart requires a supervised runner (BERRY_RUNNER_SUPERVISED=1); unsupervised stop would leave the host offline',
                 code: 'restart_unsupported',
             }
         }
@@ -4213,13 +4281,13 @@ export class SyncEngine {
         if (this.idleDshRecycleConfig === undefined || this.stopped) return
         // What restarts and recycles of sessions that are gone left behind is dropped on this tick as well, before
         // either switch is read: the sweep of idle dsh sessions used to be the only place that did it, and both
-        // `HAPI_DSH_IDLE_RECYCLE=off` and the sweep standing back for a run return before it — a hub run either way kept
+        // `BERRY_DSH_IDLE_RECYCLE=off` and the sweep standing back for a run return before it — a hub run either way kept
         // an entry for every session ever restarted, and a stale `endedProcesses` entry judges the next end of a row
         // with nothing to compare against (2026-12-11 audit, R-14).
         this.forgetRestartStateFromTick()
-        // Off by the hub's environment (`HAPI_DSH_IDLE_RECYCLE=off`): the way to stop this without a build — the
+        // Off by the hub's environment (`BERRY_DSH_IDLE_RECYCLE=off`): the way to stop this without a build — the
         // sessions then move to the installed build as before this sweep, before the message they are given.
-        if (process.env.HAPI_DSH_IDLE_RECYCLE === 'off') return
+        if (readHubEnv('BERRY_DSH_IDLE_RECYCLE') === 'off') return
         void this.startWhenWritable('idleDshRecycles', async () => {
             await this.sweepIdleDshRecycles()
         })
@@ -5389,12 +5457,12 @@ export class SyncEngine {
     // ---------------------------------------------------------------------
 
     /**
-     * The switch the hub's environment holds (`HAPI_SESSION_RESTART=off`): the way to stop this without a build. The
-     * sweep of idle dsh sessions is another matter, and keeps its own (`HAPI_DSH_IDLE_RECYCLE`).
+     * The switch the hub's environment holds (`BERRY_SESSION_RESTART=off`): the way to stop this without a build. The
+     * sweep of idle dsh sessions is another matter, and keeps its own (`BERRY_DSH_IDLE_RECYCLE`).
      */
     private assertSessionRestartEnabled(): void {
-        if (process.env.HAPI_SESSION_RESTART !== 'off') return
-        throw new SessionRestartRefused('restart_disabled', 'Restarting sessions is switched off on this hub (HAPI_SESSION_RESTART=off)')
+        if (readHubEnv('BERRY_SESSION_RESTART') !== 'off') return
+        throw new SessionRestartRefused('restart_disabled', 'Restarting sessions is switched off on this hub (BERRY_SESSION_RESTART=off)')
     }
 
     /** The session as the plan reads it (`restartPlan.ts`): the gates' fields, and nothing else. */
@@ -6281,7 +6349,7 @@ export class SyncEngine {
      * `forgetRestartStateOfGoneSessions` from a path that runs whether or not
      * the sweep does (the inactivity tick, and every run of restarts). The one
      * caller it had was inside the sweep, so a hub started with
-     * `HAPI_DSH_IDLE_RECYCLE=off` — or one whose sweep stood back for a run for
+     * `BERRY_DSH_IDLE_RECYCLE=off` — or one whose sweep stood back for a run for
      * long enough — never dropped anything (2026-12-11 audit, R-14).
      *
      * The runs a page no longer asks about are pruned here too
@@ -7145,7 +7213,7 @@ export class SyncEngine {
     } {
         const metadata = source.metadata
         // An attached runtime is the desktop's own thread: fork it there,
-        // not through HAPI.
+        // not through Berry Bot.
         if (metadata?.codexRuntime?.kind === 'attached') {
             throw new Error('Fork external threads in the owning desktop, then use hapi attach')
         }
@@ -7574,7 +7642,7 @@ export class SyncEngine {
                         return { type: 'success', sessionId: existing.id }
                     }
                     if (!sameChild || existing.metadata?.dshForkPending !== result.nativeSessionId) {
-                        throw new Error('The existing HAPI session is not the pending DSH fork child')
+                        throw new Error('The existing Berry Bot session is not the pending DSH fork child')
                     }
                     if (this.commitDshFork(existing.id, namespace, result.nativeSessionId)) {
                         return { type: 'success', sessionId: existing.id }
@@ -7726,7 +7794,7 @@ export class SyncEngine {
             )
             childCreated = true
 
-            // Native fork keeps agent context, but the new HAPI row starts empty.
+            // Native fork keeps agent context, but the new Berry Bot row starts empty.
             // Hydrate the transcript prefix so web navigation is not a blank thread.
             this.store.messages.copyMessagesToSession(
                 childId,
@@ -7848,7 +7916,7 @@ export class SyncEngine {
         }
     }
 
-    /** Kill an active fork child (if any) then delete the HAPI row. */
+    /** Kill an active fork child (if any) then delete the Berry Bot row. */
     private async cleanupFailedForkChild(
         childId: string,
         machineId: string,
@@ -8612,7 +8680,7 @@ export class SyncEngine {
             // Missing Runner acknowledgement leaves cleanup unconfirmed.
             let status = await stopRunner(machineId, sessionId)
             // KillSession acknowledges before cleanupAndExit finishes, and socket
-            // loss is not exit proof. When the runner cannot find the HAPI id,
+            // loss is not exit proof. When the runner cannot find the Berry Bot id,
             // confirm the KillSession-reported OS pid + start marker.
             const killPidConfirmable = (
                 typeof killPid === 'number'
@@ -8711,7 +8779,7 @@ export class SyncEngine {
     }
 
     /**
-     * Apply the post-migration metadata flip in hapi.db:
+     * Apply the post-migration metadata flip in berry.db:
      *   - metadata.cursorSessionProtocol = 'acp'
      *   - session.model = lastUsedModel (if provided)
      *
@@ -8720,7 +8788,7 @@ export class SyncEngine {
      * is gone.
      *
      * Used by CursorLegacyMigrator after the on-disk transplant + verify
-     * succeeds. Kept on the engine (not on the migrator) so that all hapi.db
+     * succeeds. Kept on the engine (not on the migrator) so that all berry.db
      * writes funnel through the existing cache-refresh path.
      */
     flipCursorSessionProtocolToAcp(
@@ -8857,7 +8925,7 @@ export class SyncEngine {
                 if (result.result === 'session-active') return { ok: false, reason: 'session_active' as const }
                 return { ok: false, reason: 'version_mismatch_or_missing' as const }
             },
-            // tiann/hapi#872: size sanity check needs to compare HAPI's known
+            // tiann/hapi#872: size sanity check needs to compare Berry Bot's known
             // message history against the candidate legacy store's blob
             // count. The store-handle stays on the engine; we only thread
             // the count through so the migrator stays free of a direct
@@ -9514,7 +9582,7 @@ export class SyncEngine {
         const capabilities = (await this.sessionCapabilities(session))?.capabilities
         if (capabilities?.modelRelay !== true) {
             // Why the process cannot. One the hub started from a plan and that did not say, within the wait, that
-            // it can use one: the runner that started it is of a build that hands no plan over (the machine's hapi
+            // it can use one: the runner that started it is of a build that hands no plan over (the machine's berry-bot
             // needs an update) — the hub gave it one, so it is not "from before the catalog". One the hub gave no
             // plan: a runner's from before the catalog could give it such a plan, or a terminal's, started without one.
             const planned = this.plannedProcesses.has(sessionId)
@@ -9556,7 +9624,7 @@ export class SyncEngine {
         collaborationMode?: CodexCollaborationMode,
         copilotAgentMode?: CopilotAgentMode,
         startingMode?: 'remote' | 'pty',
-        // Required for fresh machine spawns so the runner stamps the HAPI id on
+        // Required for fresh machine spawns so the runner stamps the Berry Bot id on
         // argv before the first webhook (#1911 Major: unreapable window).
         namespace?: string,
         /** Claude: resume the spawned child truncated to this entry uuid. */
@@ -9570,7 +9638,7 @@ export class SyncEngine {
         opts?: { reservedSessionId?: string; name?: string }
     ): ReturnType<RpcGateway['spawnSession']> {
         // Fresh machine spawns historically omitted existingSessionId, so
-        // buildCliArgs could not stamp --hapi-session-id / --existing-session-id.
+        // buildCliArgs could not stamp --berry-session-id / --existing-session-id.
         // A runner restart before the first webhook then left no persisted PID
         // map and no argv id — StopSession returned unknown. Preallocate the
         // hub row (same pattern as fork / OpenCode clear) and pass that id.
@@ -9781,7 +9849,7 @@ export class SyncEngine {
     }
 
     /**
-     * Spawn a fresh OpenCode HAPI session from a source that its own CLI has
+     * Spawn a fresh OpenCode Berry Bot session from a source that its own CLI has
      * already archived with the `cleared` lifecycle. Deliberately accepts only
      * that post-cleanup state: a target must never become active while the
      * source still owns an in-flight OpenCode turn or native compaction.
@@ -9957,7 +10025,7 @@ export class SyncEngine {
 
         // Persist the replacement identity *before* asking a runner to create
         // a process. A retry after a lost RPC response therefore uses this same
-        // HAPI id rather than accidentally spawning a second fresh session.
+        // Berry Bot id rather than accidentally spawning a second fresh session.
         let operation = metadata.opencodeClearOperation
         if (!operation) {
             operation = {
@@ -10025,7 +10093,7 @@ export class SyncEngine {
         }
 
         // Do not supply a native OpenCode resume id. existingSessionId is only
-        // the preallocated HAPI row; OpenCode starts a brand-new native thread.
+        // the preallocated Berry Bot row; OpenCode starts a brand-new native thread.
         const spawned = await this.spawnSession(
             metadata.machineId,
             metadata.path,
@@ -10240,7 +10308,7 @@ export class SyncEngine {
         // stored id never fall through to a stale Claude id and advertise a
         // false resume path.
         if (flavor === 'dsh') return metadata.dshSessionId ?? null
-        // Hermes persists gateway sessions in its own state store; HAPI resumes
+        // Hermes persists gateway sessions in its own state store; Berry Bot resumes
         // through ACP `session/resume`. Never fall through to a stale cross-flavor id.
         if (flavor === 'hermes') return metadata.hermesSessionId ?? null
 
@@ -10278,7 +10346,7 @@ export class SyncEngine {
         const session = access.session
         const metadata = session.metadata
         if (metadata?.codexRuntime?.kind === 'attached') {
-            return { type: 'error', message: 'Open this Codex session on the owning desktop to sync it, or use hapi attach for a manual bridge. HAPI cannot cold-resume it.', code: 'resume_unavailable' }
+            return { type: 'error', message: 'Open this Codex session on the owning desktop to sync it, or use hapi attach for a manual bridge. Berry Bot cannot cold-resume it.', code: 'resume_unavailable' }
         }
         if (!metadata || typeof metadata.path !== 'string' || metadata.path.length === 0) {
             return { type: 'error', message: 'Session metadata missing path', code: 'resume_unavailable' }
@@ -10349,8 +10417,8 @@ export class SyncEngine {
     }
 
     /**
-     * Intentional terminal revive of an inactive session (`hapi resume`,
-     * `hapi claude --resume`): clear a hub-authored archive before the CLI
+     * Intentional terminal revive of an inactive session (`berry-bot resume`,
+     * `berry-bot claude --resume`): clear a hub-authored archive before the CLI
      * reopens the row with `--existing-session-id`, the same way hub reopen
      * does before spawning. The #1911 guard still rejects CLI metadata writes
      * that try to un-archive on their own.
@@ -10374,10 +10442,10 @@ export class SyncEngine {
     }
 
     /**
-     * Find the HAPI session that owns a native Claude session id (current or
-     * rotated-away), so a terminal `hapi claude --resume <id>` reopens that
-     * session instead of minting a duplicate HAPI id. `target: null` means no
-     * HAPI session owns the id yet.
+     * Find the Berry Bot session that owns a native Claude session id (current or
+     * rotated-away), so a terminal `berry-bot claude --resume <id>` reopens that
+     * session instead of minting a duplicate Berry Bot id. `target: null` means no
+     * Berry Bot session owns the id yet.
      */
     resolveLocalResumeTargetByAgentSessionId(
         agentSessionId: string,
@@ -10430,7 +10498,7 @@ export class SyncEngine {
      * Cursor session AND the env flag is on, attempts a transplant migration
      * synchronously before the caller spawns the runner.
      *
-     * The migrator's verify probe runs in an isolated HAPI_HOME (see
+     * The migrator's verify probe runs in an isolated BERRY_HOME (see
      * verifyInTempHome), so this method is safe to call even when other ACP
      * transports are alive on the host: per tiann/hapi#832, two `agent acp`
      * processes coexist on the same host without conflict, and swear01's
@@ -10444,7 +10512,7 @@ export class SyncEngine {
      */
     private async maybeAutoMigrateLegacyCursorSession(session: Session, namespace: string): Promise<Session> {
         const md = session.metadata
-        const flagRaw = process.env.HAPI_CURSOR_LEGACY_AUTO_MIGRATE?.trim().toLowerCase() ?? ''
+        const flagRaw = readHubEnv('BERRY_CURSOR_LEGACY_AUTO_MIGRATE')?.trim().toLowerCase() ?? ''
         console.info('[auto-migrate] considering', {
             sessionId: session.id,
             flavor: md?.flavor ?? null,

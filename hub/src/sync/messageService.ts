@@ -69,7 +69,7 @@ const MESSAGE_CONTEXT_BEFORE_LIMIT = 20
 const MESSAGE_CONTEXT_AFTER_LIMIT = 20
 const TOOL_CALL_TARGET_PREFIX = 'tool-call:'
 /**
- * localId prefix for peer submissions (`hapi ping-peer` / MCP `ping_peer`).
+ * localId prefix for peer submissions (`berry-bot ping-peer` / MCP `ping_peer`).
  * Shared with the CLI sender.
  */
 export const PEER_MESSAGE_LOCAL_ID_PREFIX = 'ping-peer-'
@@ -102,18 +102,6 @@ function contentContainsToolCallId(value: unknown, targetId: string, depth = 0):
     }
 
     return Object.values(value).some((entry) => contentContainsToolCallId(entry, targetId, depth + 1))
-}
-
-function findMessageByToolCallTarget(
-    messages: ReturnType<Store['messages']['getAllMessages']>,
-    targetId: string
-): (typeof messages)[number] | null {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index]!
-        const record = unwrapRoleWrappedRecordEnvelope(message.content)
-        if (record && contentContainsToolCallId(record.content, targetId)) return message
-    }
-    return null
 }
 
 function isWebVisibleStoredMessage(message: StoredMessageForDelivery): boolean {
@@ -486,7 +474,10 @@ export class MessageService {
             : null
         const directTarget = this.store.messages.getMessageById(sessionId, messageId)
         const target = directTarget ?? (toolCallTarget
-            ? findMessageByToolCallTarget(this.store.messages.getAllMessages(sessionId), toolCallTarget)
+            ? this.store.messages.findNewestMessage(sessionId, message => {
+                const record = unwrapRoleWrappedRecordEnvelope(message.content)
+                return !!record && contentContainsToolCallId(record.content, toolCallTarget)
+            })
             : null)
         if (!target) {
             return null
@@ -651,7 +642,7 @@ export class MessageService {
             )
         }
         const before = options.before ?? null
-        const pageRowHashes = before === null ? requested : undefined
+        const pageRowHashes = before === null ? requested : label
         const page = this.getLatestOrBeforeMessagesPage(sessionId, options.limit, before, epoch, false, pageRowHashes)
         if (
             options.minConversation !== undefined
@@ -682,14 +673,31 @@ export class MessageService {
         return page
     }
 
+    /** Never report a partial background scan as an authoritative range. */
+    getBackgroundTail(sessionId: string, limit: number): MessagesResponse | 'deferred' {
+        const epoch = this.store.messages.getMessageEpoch(sessionId)
+        const queued = this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash: true, limit: limit + 1 })
+        if (queued.length > limit) return 'deferred'
+        return this.getLatestOrBeforeMessagesPage(sessionId, limit, null, epoch, false, { kind: 'label' }, queued)
+    }
+
+    private getLatestOrBeforeMessagesPage(
+        sessionId: string, limit: number, requestedBefore: MessagePosition | null, epoch: number,
+        reset: boolean, rowHashes?: MessagePageRowHashes
+    ): MessagesResponse
+    private getLatestOrBeforeMessagesPage(
+        sessionId: string, limit: number, requestedBefore: null, epoch: number,
+        reset: false, rowHashes: MessagePageRowHashes, backgroundQueue: StoredMessageForDelivery[]
+    ): MessagesResponse | 'deferred'
     private getLatestOrBeforeMessagesPage(
         sessionId: string,
         limit: number,
         requestedBefore: MessagePosition | null,
         epoch: number,
         reset: boolean,
-        rowHashes?: MessagePageRowHashes
-    ): MessagesResponse {
+        rowHashes?: MessagePageRowHashes,
+        backgroundQueue?: StoredMessageForDelivery[]
+    ): MessagesResponse | 'deferred' {
         const direction = requestedBefore ? 'before' as const : 'latest' as const
         const withRowHash = rowHashes !== undefined
         const snapshotHead = this.store.messages.getNewestMessagePosition(sessionId)
@@ -702,7 +710,7 @@ export class MessageService {
         // The cursor stays anchored to pageRows so out-of-band rows don't affect
         // pagination of older pages.
         let queuedRows = requestedBefore === null
-            ? this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash })
+            ? backgroundQueue ?? this.store.messages.getUninvokedLocalMessages(sessionId, { withRowHash })
             : []
 
         let byId = new Map<string, typeof pageRows[number]>()
@@ -733,6 +741,7 @@ export class MessageService {
             ).length > 0
 
         while (messages.length === 0 && hasMore && oldestSeq !== null && oldestPositionAt !== null) {
+            if (backgroundQueue) return 'deferred' // no unbounded hidden-page walking in a batch
             before = { at: oldestPositionAt, seq: oldestSeq }
             pageRows = this.store.messages.getMessagesByPosition(sessionId, limit, before, { withRowHash })
             queuedRows = []

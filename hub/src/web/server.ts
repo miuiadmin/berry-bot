@@ -1,3 +1,6 @@
+import { createUnifiedUsage } from './unifiedUsage'
+import { enrolled, rolloutPercent } from './apiRollout'
+import { readHubEnv } from '../config/environment'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { compress } from 'hono/compress'
 import { cors } from 'hono/cors'
@@ -29,6 +32,8 @@ import { createFeaturesRoutes } from './routes/features'
 import { createBootstrapRoutes } from './routes/bootstrap'
 import { createSessionsRoutes } from './routes/sessions'
 import { createMessagesRoutes } from './routes/messages'
+import { createAgentProfileRoutes } from './agentDirectory'
+import { createCommandRoutes } from './routes/commands'
 import { createSessionTaskRoutes } from './routes/sessionTasks'
 import { createBotRoutes } from './routes/bots'
 import { createPermissionsRoutes } from './routes/permissions'
@@ -55,6 +60,7 @@ import { MODEL_RELAY_MAX_BODY_BYTES, MODEL_RELAY_RUNNER_PATH } from '@hapi/proto
 import type { ModelRelayService } from '../relay/modelRelay'
 import { createWorkGraphRoutes } from './routes/workGraph'
 import { createTelemetryRoutes } from './routes/telemetry'
+import { isReadOnlyPost, timelineCapabilities } from './timelinePolicy'
 import {
     createPerfTimingMiddleware,
     isLowValueEndpointPath,
@@ -501,7 +507,7 @@ export function createWebApp(options: {
         // the hub clock of the answer, which is the only place a `304` can
         // carry it (no body) and the only clock a client may age
         // `attachedJobLiveUntil` against (see `HUB_CLOCK_HEADER`).
-        exposeHeaders: ['ETag', HUB_CLOCK_HEADER],
+        exposeHeaders: ['ETag', HUB_CLOCK_HEADER, API_VERSION_HEADER],
         // Cache preflight responses for 24h so cross-origin fallback entries
         // don't pay an extra OPTIONS RTT every 5 seconds (OPT-26).
         maxAge: 86400
@@ -556,7 +562,11 @@ export function createWebApp(options: {
     app.use('*', async (c, next) => {
         const path = c.req.path
         if (!path.startsWith('/api/')) return next()
-        if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS') writeGate.canWrite()
+        if (
+            c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS' &&
+            // Skip BEGIN IMMEDIATE only for explicitly listed pure reads.
+            !isReadOnlyPost(c.req.method, path)
+        ) writeGate.canWrite()
         await next()
         const own = c.res
         if (own.status < 400 || !writeGate.isHolding() || !own.body) return
@@ -593,20 +603,24 @@ export function createWebApp(options: {
     // Health check endpoint (no auth required).
     // Capabilities are additive so older clients can ignore unknown fields.
     app.get('/health', (c) => {
+        const percent = rolloutPercent()
+        c.header('Cache-Control', 'no-store')
         c.header(API_VERSION_HEADER, String(API_VERSION))
         return c.json({
             status: 'ok',
             apiVersion: API_VERSION,
             protocolVersion: PROTOCOL_VERSION,
             // What build this is, when the one who installed it said: a hub's binary and the page it serves are one file
-            // (the web assets are embedded), so this is also the page's version. Null when nothing set HAPI_BUILD_TAG —
+            // (the web assets are embedded), so this is also the page's version. Null when nothing set BERRY_BUILD_TAG —
             // the answer to "which build is live" then still needs the file's hash (2026-12-11 audit, D8).
-            version: process.env.HAPI_BUILD_TAG ?? null,
+            version: readHubEnv('BERRY_BUILD_TAG') ?? null,
             capabilities: {
                 workGraph: true,
                 titleSuggestion: readTitleProviderConfig() !== null,
                 // Calls between runners: a runner of a build that opens a relay socket looks here before it does.
                 modelRelay: options.modelRelay !== null && options.modelRelay !== undefined,
+                // A separate opt-in: API version alone never implies support.
+                ...(percent === 100 ? timelineCapabilities() : percent > 0 ? { scopedCapabilities: 1 } : {})
             }
         })
     })
@@ -633,12 +647,26 @@ export function createWebApp(options: {
     app.route('/api', createPasskeyLoginRoutes(passkeyDeps))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret))
+    const usage = createUnifiedUsage()
+    app.use('/api/*', usage.middleware)
+    app.get('/api/client-capabilities', c => {
+        c.header('Cache-Control', 'private, no-store')
+        return c.json({ contract: 1, capabilities: enrolled(c) ? timelineCapabilities() : {} })
+    })
+    app.get('/api/diagnostics/unified-usage', c => {
+        c.header('Cache-Control', 'private, no-store')
+        if (c.get('namespace') !== 'default') return c.json({ error: 'Owner only' }, 403)
+        if (readHubEnv('BERRY_API_OBSERVE') !== '1') return c.json({ error: 'Diagnostics disabled' }, 404)
+        return c.json({ contract: 1, percent: rolloutPercent(), ...usage.snapshot() })
+    })
     app.route('/api', createFeaturesRoutes())
     app.route('/api', createBootstrapRoutes(options.getSyncEngine))
     app.route('/api', createPasskeyManagementRoutes(passkeyDeps))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
     app.route('/api', createSessionsRoutes(options.getSyncEngine, { blobRendezvous }))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
+    app.route('/api', createAgentProfileRoutes(options.getSyncEngine))
+    app.route('/api', createCommandRoutes(options.getSyncEngine, options.store))
     app.route('/api', createSessionTaskRoutes(options.getSyncEngine))
     app.route('/api', createBotRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
@@ -655,7 +683,7 @@ export function createWebApp(options: {
     app.route('/api', createUsageRoutes(options.store, options.getSyncEngine, configuration.dataDir))
     app.route('/api', createActivityRoutes(options.store))
     app.route('/api', createGitRoutes(options.getSyncEngine, { blobRendezvous }))
-    // 中文注释：这里提供两类 Codex 辅助能力：扫描本地 transcript 以导入到 Hapi，以及按需重启 Codex Desktop 客户端。
+    // 中文注释：这里提供两类 Codex 辅助能力：扫描本地 transcript 以导入到 Berry Bot，以及按需重启 Codex Desktop 客户端。
     app.route('/api', createCodexDesktopRoutes({
         store: options.store,
         getSyncEngine: options.getSyncEngine
@@ -670,7 +698,7 @@ export function createWebApp(options: {
         sources: [PI_LOCAL_SESSION_SOURCE, OPENCODE_LOCAL_SESSION_SOURCE, CLAUDE_LOCAL_SESSION_SOURCE, DSH_LOCAL_SESSION_SOURCE]
     }))
     // Cursor: same REST pair as the registry flavors, but import runs ACP
-    // prepare/verify then attaches an empty-message HAPI row (resume owns scrollback).
+    // prepare/verify then attaches an empty-message Berry Bot row (resume owns scrollback).
     app.route('/api', createCursorLocalSessionRoutes({
         store: options.store,
         getSyncEngine: options.getSyncEngine
@@ -689,9 +717,9 @@ export function createWebApp(options: {
         app.get('/', (c) => {
             return c.html(`<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>HAPI Hub</title></head>
+<head><meta charset="utf-8"><title>Berry Bot Hub</title></head>
 <body style="font-family: system-ui; padding: 2rem; max-width: 600px;">
-<h1>HAPI Hub</h1>
+<h1>Berry Bot Hub</h1>
 <p>This hub is running in relay mode. Please use the official web app:</p>
 <p><a href="${officialUrl}">${officialUrl}</a></p>
 <details>

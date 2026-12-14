@@ -1,9 +1,17 @@
+import { markWithdrawal } from '../unifiedUsage'
+import { enrolled } from '../apiRollout'
 import { createHash } from 'node:crypto'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { TimelineReadQuerySchema } from '@hapi/protocol/timeline'
+import { timelineIndexEnabled, timelinePatchEnabled, timelineReadEnabled, timelineRangeEnabled } from '../timelinePolicy'
+import { createTimelineBatchRoutes } from './timelineBatch'
+import { TimelineViews } from '../timelineViews'
 import { AGENT_MESSAGE_PAYLOAD_TYPE, DeleteMessageRequestSchema, isObject, MessagesQuerySchema, QueuedStateRequestSchema, SendMessageRequestSchema } from '@hapi/protocol'
-import type { MessagesQuery } from '@hapi/protocol/apiTypes'
+import type { MessagesQuery, MessagesResponse } from '@hapi/protocol/apiTypes'
 import type { MessagePageRowHashes } from '../../sync/messageService'
-import { isTranscriptHeldError, type SyncEngine } from '../../sync/syncEngine'
+import type { SyncEngine } from '../../sync/syncEngine'
+import { sendSessionMessage } from './sessionWrites'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
 import { stripLargeInlineImagePreviews } from '../../sync/attachmentPreviews'
@@ -330,8 +338,87 @@ function rowHashesOf(query: MessagesQuery): MessagePageRowHashes | undefined {
     return query.withRowHashes === '1' ? { kind: 'label' } : undefined
 }
 
+function projectMessages(rows: MessagesResponse['messages'], previewMode: boolean) {
+    let messages = stripLargeInlineImagePreviews(rows)
+    if (previewMode) {
+        messages = messages.map((message) => {
+            const projected = projectPreviewMessageContent(message.content)
+            return projected.truncatedContent
+                ? { ...message, content: projected.content, truncatedContent: projected.truncatedContent }
+                : message
+        })
+    }
+    return messages
+}
+
 export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
+
+    // Scope view handles to the engine lifetime, including replacement after a restore.
+    const timelines = new WeakMap<SyncEngine, TimelineViews>()
+    const viewsFor = (engine: SyncEngine) => {
+        let views = timelines.get(engine)
+        if (!views) {
+            views = new TimelineViews()
+            timelines.set(engine, views)
+        }
+        return views
+    }
+    app.route('/', createTimelineBatchRoutes(getSyncEngine, viewsFor, projectMessages))
+    app.post('/sessions/:id/timeline/query', bodyLimit({
+        maxSize: 4096,
+        onError: c => c.json({ code: 'timeline_query_too_large', error: 'Query too large' }, 413)
+    }), async c => {
+        c.header('Cache-Control', 'private, no-store')
+        const body = await c.req.json().catch((error: unknown) => {
+            if (error instanceof SyntaxError) return null
+            throw error // Preserve the body-limit middleware’s 413 for streamed requests.
+        })
+        const parsed = TimelineReadQuerySchema.safeParse(body)
+        if (!parsed.success) return c.json({ code: 'invalid_timeline_query', error: 'Invalid timeline query' }, 400)
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine)
+        if (access instanceof Response) return access
+        const query = parsed.data
+        const namespace = c.get('namespace')
+        const sessionId = access.sessionId
+        const projection = query.projection
+        if (query.intent.kind !== 'tail') {
+            if (!timelineRangeEnabled() || !enrolled(c)) {
+                markWithdrawal(c)
+                return c.json({ code: 'timeline_unavailable', error: 'Ranges disabled' }, 409)
+            }
+            const snapshot = engine.readTimelineRange(sessionId, namespace, query.intent)
+            if (!snapshot) return c.json({ code: 'session_not_found', error: 'Session not found' }, 404)
+            const preview = projection === 'messages.preview.v1'
+            const data = snapshot.data
+            if (data) {
+                data.messages = projectMessages(data.messages, preview)
+                if (preview && 'readThroughRevision' in data.page) delete data.page.readThroughRevision
+            }
+            return c.json({ contract: 1, sessionId, projection, kind: snapshot.kind, data })
+        }
+        if (!timelineReadEnabled() || !enrolled(c)) {
+            markWithdrawal(c)
+            return c.json({ code: 'timeline_unavailable', error: 'Timeline query disabled' }, 409)
+        }
+        const views = viewsFor(engine)
+        const principal = { namespace, userId: c.get('userId') }
+        const tail = { ...query, intent: query.intent }
+        const indexed = timelineIndexEnabled()
+        const patch = timelinePatchEnabled()
+        if (indexed && patch && 'base' in query && query.base) {
+            const hit = views.unchanged(principal, sessionId, tail, engine.getTimelineStamp(sessionId, namespace))
+            if (hit) return c.json(hit)
+        }
+        const result = indexed ? engine.readStampedTail(sessionId, namespace, query.intent.limit, false)
+            : { stamp: null, snapshot: engine.readTimelineTail(sessionId, namespace, query.intent.limit) }
+        const snapshot = result?.snapshot
+        if (!snapshot || snapshot === 'deferred') return c.json({ code: 'session_not_found', error: 'Session not found' }, 404)
+        const messages = projectMessages(snapshot.messages, projection === 'messages.preview.v1')
+        return c.json(views.respond(principal, sessionId, tail, { page: snapshot.page, messages }, patch, result.stamp))
+    })
 
     app.get('/sessions/:id/messages', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)
@@ -372,15 +459,7 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
         // Large inline image previews do not ride along on pages; the web
         // fetches them on demand from the attachment preview route below.
         const previewMode = c.req.query('previewMode') === '1'
-        let messages = stripLargeInlineImagePreviews(page.messages)
-        if (previewMode) {
-            messages = messages.map((message) => {
-                const projected = projectPreviewMessageContent(message.content)
-                return projected.truncatedContent
-                    ? { ...message, content: projected.content, truncatedContent: projected.truncatedContent }
-                    : message
-            })
-        }
+        const messages = projectMessages(page.messages, previewMode)
         return c.json({ ...page, messages })
     })
 
@@ -639,32 +718,8 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             return c.json({ error: 'Invalid body', issues: parsed.error.flatten() }, 400)
         }
 
-        // Require text or attachments
-        if (!parsed.data.text && (!parsed.data.attachments || parsed.data.attachments.length === 0)) {
-            return c.json({ error: 'Message requires text or attachments' }, 400)
-        }
-
-        let taken: Awaited<ReturnType<SyncEngine['sendMessage']>>
-        try {
-            taken = await engine.sendMessage(sessionId, {
-                text: parsed.data.text,
-                localId: parsed.data.localId,
-                attachments: parsed.data.attachments,
-                sentFrom: 'webapp',
-                scheduledAt: parsed.data.scheduledAt,
-                deliveryMode: parsed.data.deliveryMode
-            })
-        } catch (error) {
-            // A fork, a rewind or a resume holds the session's transcript for a moment. That is "come back in a
-            // second", not a server fault — and the client can say which one it is (2026-12-11 audit: it read as a 500).
-            if (isTranscriptHeldError(error)) {
-                return c.json({ error: 'The session is busy with a history action; retry in a moment', code: 'transcript_busy' }, 409)
-            }
-            throw error
-        }
-        // `cancelledBeforeArrival`: nothing was taken in. The hub had been told of a cancel for a
-        // message of this local id before this request arrived, and the message is the user's to drop.
-        return c.json(taken?.cancelledBeforeArrival === true ? { ok: true, cancelledBeforeArrival: true } : { ok: true })
+        const outcome = await sendSessionMessage(engine, sessionId, parsed.data)
+        return c.json(outcome.body, outcome.status)
     })
 
     return app

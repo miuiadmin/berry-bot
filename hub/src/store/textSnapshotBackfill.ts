@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 
 import { getTextSnapshotStreamId } from '@hapi/protocol/messages'
 
-import { prepareCached } from './statementCache'
+import { directChanges, prepareCached } from './statementCache'
 import { decodeMessageContent } from './contentCodec'
 
 /**
@@ -141,9 +141,10 @@ export async function runTextSnapshotBackfill(db: Database): Promise<TextSnapsho
             const bytes = batch.reduce((sum, id) => sum + (contentSize.get(id) ?? 0), 0)
             const changes = db.transaction(() => {
                 const placeholders = batch.map(() => '?').join(', ')
-                return prepareCached(db,
+                prepareCached(db,
                     `DELETE FROM messages WHERE session_id = ? AND id IN (${placeholders})`
-                ).run(group.sessionId, ...batch).changes
+                ).run(group.sessionId, ...batch)
+                return directChanges(db)
             })()
             stats.deletedRows += changes
             stats.deletedBytes += changes === batch.length ? bytes : 0
