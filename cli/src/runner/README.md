@@ -1,6 +1,6 @@
 # Berry Bot CLI Runner: Control Flow and Lifecycle
 
-**[Continuity requirements](../../../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Keep the device service usable without a UI. A future desktop window must reuse the existing device registration, not spawn a second manager. On handover, verify process ownership before recovery and respect explicit stops.
+**[Continuity requirements](../../../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C8.** Headless installs the agent independently; Desktop must bundle the same runtime. Keep a single update owner per management scope and preserve headless operation. A future desktop window must reuse the existing device registration, not spawn a second manager. On handover, verify process ownership before recovery and respect explicit stops.
 
 The runner is a persistent background process that starts and manages Berry Bot
 sessions from web/phone. It supports atomic OTA upgrades (`berry-bot runner upgrade`,

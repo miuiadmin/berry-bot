@@ -50,9 +50,12 @@ private val VIBING_WORDS = listOf(
     "wibbling", "wizarding", "working", "wrangling",
 )
 
-/** The word for this composition, picked once so a streaming revision does not reshuffle it under the reader. */
+/**
+ * The word for this composition, picked once so a streaming revision does not reshuffle it under the reader. The word
+ * alone: the breathing dot is what says "still going", so the text does not trail off.
+ */
 @Composable
-internal fun rememberVibingLabel(): String = remember { VIBING_WORDS.random() + "…" }
+internal fun rememberVibingLabel(): String = remember { VIBING_WORDS.random() }
 
 /** The blue breathing light itself: a pulsing dot and the word it stands for. */
 @Composable

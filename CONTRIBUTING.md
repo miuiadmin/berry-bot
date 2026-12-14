@@ -15,7 +15,7 @@ If you used AI tools to generate code ("Vibe Coding"), please disclose the model
 
 ## Pull Request Guidelines
 
-For changes to session ownership, delivery, approvals, or upgrades, cite the applicable [architecture principles](docs/ARCHITECTURE_CONSTITUTION.md) (C1–C6). Identify the authoritative writer, recovery owner, and stop condition. Report which clients were tested and how you counted actual executions. A simulated second replica is not a [desktop](docs/ARCHITECTURE_RFC_003.md) release test.
+For changes to session ownership, delivery, approvals, or upgrades, cite the applicable [architecture principles](docs/ARCHITECTURE_CONSTITUTION.md) (C1–C8). Identify the authoritative writer, recovery owner, and stop condition. Report which clients were tested and how you counted actual executions. A simulated second replica is not a [desktop](docs/ARCHITECTURE_RFC_003.md) release test.
 
 ### No Mega PRs
 

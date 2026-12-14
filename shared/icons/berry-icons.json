@@ -938,7 +938,7 @@
       ]
     },
     "outline": {
-      "$source": "components/SessionHeader.tsx OutlineIcon",
+      "$source": "components/SessionActionMenu.tsx OutlineIcon",
       "viewBox": [
         0,
         0,

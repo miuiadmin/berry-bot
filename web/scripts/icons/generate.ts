@@ -83,6 +83,8 @@ const SHARED = 'components/icons.tsx'
 const LIST = 'components/SessionList.tsx'
 const COMPOSER = 'components/AssistantChat/ComposerButtons.tsx'
 const HEADER = 'components/SessionHeader.tsx'
+/** The session's overflow menu: the header's icons that moved into it (the outline, the field picker). */
+const HEADER_MENU = 'components/SessionActionMenu.tsx'
 const PICKER = 'components/AssistantChat/AttachmentPicker.tsx'
 
 function shared(names: string[]): IconSource[] {
@@ -130,7 +132,8 @@ export const ICONS: readonly IconSource[] = [
     { id: 'session-back', file: HEADER, component: 'SessionHeader' },
     { id: 'files', file: HEADER, component: 'FilesIcon' },
     { id: 'concise-view', file: HEADER, component: 'ConciseViewIcon' },
-    { id: 'outline', file: HEADER, component: 'OutlineIcon' },
+    // The outline's switch left the header's icon row for the overflow menu; the glyph is the same one, so the id stays.
+    { id: 'outline', file: HEADER_MENU, component: 'OutlineIcon' },
     { id: 'ledger', file: HEADER, component: 'LedgerIcon' },
     { id: 'terminal', file: HEADER, component: 'TerminalIcon' },
     { id: 'more-vertical', file: HEADER, component: 'MoreVerticalIcon' },

@@ -27,6 +27,7 @@ import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { isFastServiceTier } from '@/components/AssistantChat/codexFastMode'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { SessionPresenceIndicator } from '@/components/SessionPresenceIndicator'
+import { SessionHeaderFieldsButton } from '@/components/SessionHeaderFieldsButton'
 import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { useToast } from '@/lib/toast-context'
 import { queryKeys } from '@/lib/query-keys'
@@ -84,30 +85,6 @@ function FilesIcon(props: { className?: string }) {
         >
             <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
             <path d="M14 2v6h6" />
-        </svg>
-    )
-}
-
-function OutlineIcon(props: { className?: string }) {
-    return (
-        <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={props.className}
-        >
-            <path d="M8 6h13" />
-            <path d="M8 12h13" />
-            <path d="M8 18h13" />
-            <path d="M3 6h.01" />
-            <path d="M3 12h.01" />
-            <path d="M3 18h.01" />
         </svg>
     )
 }
@@ -557,9 +534,6 @@ export function SessionHeader(props: {
                         page's h1 (the shell's other panes carry their own) and the
                         focus target of a narrow-screen entry into the conversation. */}
                     <div className="min-w-0 flex-1">
-                        {/* The connection light sits above the title: it is about the session, not about the
-                            composer, and it stays put while the conversation scrolls. */}
-                        <SessionPresenceIndicator active={session.active} />
                         <h1
                             ref={titleHeadingRef}
                             tabIndex={-1}
@@ -568,68 +542,76 @@ export function SessionHeader(props: {
                         >
                             {title}
                         </h1>
-                        {showMobileMetadata ? (
-                            <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden text-xs text-[var(--app-hint)] sm:hidden">
+                        {/* One line under the title: the connection light, then the fields, then the picker that
+                            says which fields are worth the room. */}
+                        <div className="flex min-w-0 items-center gap-2">
+                            <SessionPresenceIndicator active={session.active} />
+                            <div className="min-w-0 flex-1">
+                            {showMobileMetadata ? (
+                                <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden text-xs text-[var(--app-hint)] sm:hidden">
+                                    {headerMetadata.agent && agentLabel ? (
+                                        <span className="inline-flex shrink-0 items-center gap-1">
+                                            <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0 -translate-y-px" />
+                                            {agentLabel}
+                                        </span>
+                                    ) : null}
+                                    {mobileSecondary === 'project' && projectLabel ? <span className="truncate" title={projectPath ?? undefined}>{headerMetadata.showLabels ? `${t('session.item.project')}: ` : ''}{projectLabel}</span> : null}
+                                    {mobileSecondary === 'model' && modelLabel ? <span className="inline-flex truncate items-center gap-1.5">{headerMetadata.showLabels ? `${t(modelLabel.key)}: ` : ''}{modelLabel.value}{isModelChanging ? <ModelChangingStatus /> : null}</span> : null}
+                                    {mobileSecondary === 'reasoning' && reasoningLabel ? <span className="truncate">{reasoningLabel}</span> : null}
+                                    {mobileSecondary === 'machine' && machineLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}</span> : null}
+                                    {mobileSecondary === 'lastActive' && ageLabel ? <span className="truncate" title={ageAbsolute ?? undefined}>{ageLabel}</span> : null}
+                                    {mobileSecondary === 'updatedAt' && updatedAtLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.header.updatedAt')}: ` : ''}{updatedAtLabel}</span> : null}
+                                    {mobileSecondary === 'createdAt' && createdAtLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.header.createdAt')}: ` : ''}{createdAtLabel}</span> : null}
+                                    {mobileSecondary === 'worktree' && worktreeBranch ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.item.worktree')}: ` : ''}{worktreeBranch}</span> : null}
+                                    {mobileSecondary === 'fastMode' ? <span className="truncate text-[#34C759]">fast</span> : null}
+                                </div>
+                            ) : null}
+                            <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
                                 {headerMetadata.agent && agentLabel ? (
-                                    <span className="inline-flex shrink-0 items-center gap-1">
+                                    <span className="inline-flex items-center gap-1">
                                         <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0 -translate-y-px" />
                                         {agentLabel}
                                     </span>
                                 ) : null}
-                                {mobileSecondary === 'project' && projectLabel ? <span className="truncate" title={projectPath ?? undefined}>{headerMetadata.showLabels ? `${t('session.item.project')}: ` : ''}{projectLabel}</span> : null}
-                                {mobileSecondary === 'model' && modelLabel ? <span className="inline-flex truncate items-center gap-1.5">{headerMetadata.showLabels ? `${t(modelLabel.key)}: ` : ''}{modelLabel.value}{isModelChanging ? <ModelChangingStatus /> : null}</span> : null}
-                                {mobileSecondary === 'reasoning' && reasoningLabel ? <span className="truncate">{reasoningLabel}</span> : null}
-                                {mobileSecondary === 'machine' && machineLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}</span> : null}
-                                {mobileSecondary === 'lastActive' && ageLabel ? <span className="truncate" title={ageAbsolute ?? undefined}>{ageLabel}</span> : null}
-                                {mobileSecondary === 'updatedAt' && updatedAtLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.header.updatedAt')}: ` : ''}{updatedAtLabel}</span> : null}
-                                {mobileSecondary === 'createdAt' && createdAtLabel ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.header.createdAt')}: ` : ''}{createdAtLabel}</span> : null}
-                                {mobileSecondary === 'worktree' && worktreeBranch ? <span className="truncate">{headerMetadata.showLabels ? `${t('session.item.worktree')}: ` : ''}{worktreeBranch}</span> : null}
-                                {mobileSecondary === 'fastMode' ? <span className="truncate text-[#34C759]">fast</span> : null}
+                                {headerMetadata.project && projectLabel ? (
+                                    <span data-testid="session-header-project" className="max-w-[12rem] truncate" title={projectPath ?? undefined}>
+                                        {headerMetadata.showLabels ? `${t('session.item.project')}: ` : ''}{projectLabel}
+                                    </span>
+                                ) : null}
+                                {headerMetadata.machine && machineLabel ? (
+                                    <span data-testid="session-header-machine" className="max-w-[12rem] truncate" title={machineLabel}>
+                                        {headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}
+                                    </span>
+                                ) : null}
+                                {ageLabel ? (
+                                    <span data-testid="session-header-age" title={ageAbsolute ?? undefined}>
+                                        {ageLabel}
+                                    </span>
+                                ) : null}
+                                {headerMetadata.model && modelLabel ? (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span>{headerMetadata.showLabels ? `${t(modelLabel.key)}: ` : ''}{modelLabel.value}</span>
+                                        {isModelChanging ? <ModelChangingStatus /> : null}
+                                    </span>
+                                ) : null}
+                                {headerMetadata.reasoning && reasoningLabel ? (
+                                    <span data-testid="session-header-reasoning">
+                                        {reasoningLabel}
+                                    </span>
+                                ) : null}
+                                {headerMetadata.fastMode && showFastBadge ? (
+                                    <span data-testid="session-header-fast" className="text-[#34C759]">
+                                        fast
+                                    </span>
+                                ) : null}
+                                {createdAtLabel ? <span>{headerMetadata.showLabels ? `${t('session.header.createdAt')}: ` : ''}{createdAtLabel}</span> : null}
+                                {updatedAtLabel ? <span>{headerMetadata.showLabels ? `${t('session.header.updatedAt')}: ` : ''}{updatedAtLabel}</span> : null}
+                                {headerMetadata.worktree && worktreeBranch ? (
+                                    <span>{headerMetadata.showLabels ? `${t('session.item.worktree')}: ` : ''}{worktreeBranch}</span>
+                                ) : null}
                             </div>
-                        ) : null}
-                        <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
-                            {headerMetadata.agent && agentLabel ? (
-                                <span className="inline-flex items-center gap-1">
-                                    <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0 -translate-y-px" />
-                                    {agentLabel}
-                                </span>
-                            ) : null}
-                            {headerMetadata.project && projectLabel ? (
-                                <span data-testid="session-header-project" className="max-w-[12rem] truncate" title={projectPath ?? undefined}>
-                                    {headerMetadata.showLabels ? `${t('session.item.project')}: ` : ''}{projectLabel}
-                                </span>
-                            ) : null}
-                            {headerMetadata.machine && machineLabel ? (
-                                <span data-testid="session-header-machine" className="max-w-[12rem] truncate" title={machineLabel}>
-                                    {headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}
-                                </span>
-                            ) : null}
-                            {ageLabel ? (
-                                <span data-testid="session-header-age" title={ageAbsolute ?? undefined}>
-                                    {ageLabel}
-                                </span>
-                            ) : null}
-                            {headerMetadata.model && modelLabel ? (
-                                <span className="inline-flex items-center gap-1.5">
-                                    <span>{headerMetadata.showLabels ? `${t(modelLabel.key)}: ` : ''}{modelLabel.value}</span>
-                                    {isModelChanging ? <ModelChangingStatus /> : null}
-                                </span>
-                            ) : null}
-                            {headerMetadata.reasoning && reasoningLabel ? (
-                                <span data-testid="session-header-reasoning">
-                                    {reasoningLabel}
-                                </span>
-                            ) : null}
-                            {headerMetadata.fastMode && showFastBadge ? (
-                                <span data-testid="session-header-fast" className="text-[#34C759]">
-                                    fast
-                                </span>
-                            ) : null}
-                            {createdAtLabel ? <span>{headerMetadata.showLabels ? `${t('session.header.createdAt')}: ` : ''}{createdAtLabel}</span> : null}
-                            {updatedAtLabel ? <span>{headerMetadata.showLabels ? `${t('session.header.updatedAt')}: ` : ''}{updatedAtLabel}</span> : null}
-                            {headerMetadata.worktree && worktreeBranch ? (
-                                <span>{headerMetadata.showLabels ? `${t('session.item.worktree')}: ` : ''}{worktreeBranch}</span>
-                            ) : null}
+                            </div>
+                            <SessionHeaderFieldsButton />
                         </div>
                     </div>
 
@@ -656,19 +638,6 @@ export function SessionHeader(props: {
                             aria-pressed={props.conciseViewActive ?? false}
                         >
                             <ConciseViewIcon />
-                        </button>
-                    ) : null}
-
-                    {props.onToggleOutline ? (
-                        <button
-                            type="button"
-                            onClick={props.onToggleOutline}
-                            className={headerToggleClass(props.outlineActive ?? false)}
-                            title={props.outlineActive ? t('session.outline.close') : t('session.outline.open')}
-                            aria-label={props.outlineActive ? t('session.outline.close') : t('session.outline.open')}
-                            aria-pressed={props.outlineActive ?? false}
-                        >
-                            <OutlineIcon />
                         </button>
                     ) : null}
 
@@ -755,6 +724,8 @@ export function SessionHeader(props: {
                 onSyncCodex={api && codexSessionId && !session.active ? handleSyncCodex : undefined}
                 onSyncPi={api && piSessionId && !session.active ? handleSyncPi : undefined}
                 onShowOpenTrace={showOpenTrace ? () => setOpenTraceOpen(true) : undefined}
+                onToggleOutline={props.onToggleOutline}
+                outlineActive={props.outlineActive ?? false}
                 onArchive={() => setArchiveOpen(true)}
                 onRestartSession={session.active ? restart.ask : undefined}
                 restartDisabledReason={restart.stage === 'starting' ? t('dialog.sessionRestart.confirming') : undefined}

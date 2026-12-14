@@ -547,7 +547,7 @@ object BerryIcons {
             ),
         )
 
-        /** `OutlineIcon` — `components/SessionHeader.tsx`. */
+        /** `OutlineIcon` — `components/SessionActionMenu.tsx`. */
         val Outline = spec(
             "Outline", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(

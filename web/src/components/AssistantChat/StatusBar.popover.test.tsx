@@ -34,7 +34,7 @@ describe('StatusBar context details popover', () => {
             </I18nProvider>
         )
         // The vibing word is gone from here too: it belongs beside the message's share button.
-        expect(screen.queryByText(/…$/)).toBeNull()
+        expect(screen.queryByTestId('thinking-indicator')).toBeNull()
     })
 
     it('uses an effort-only reasoning label on mobile and the full label on desktop', () => {

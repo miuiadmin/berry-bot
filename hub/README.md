@@ -1,6 +1,6 @@
 # berry-hub
 
-**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Keep user subscriptions separate from device ownership. Reopening a conversation must not launch another run. Serialize competing decisions, preserve receipts, and account for every managed session after upgrades.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C8.** Keep user subscriptions separate from device ownership. Reopening a conversation must not launch another run. Serialize competing decisions, preserve receipts, and account for every managed session after upgrades.
 
 Telegram bot + HTTP API + realtime updates for the Berry Bot hub.
 

@@ -468,6 +468,7 @@ export default {
   'session.restoring': '正在恢复会话…',
 
   // Session header
+  'session.headerFields': '只显示',
   'session.title': '文件',
   'session.view.returnToChat': '返回会话',
   'session.more': '更多操作',

@@ -1,6 +1,6 @@
 # Berry Bot Web (`berry-web`)
 
-**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C6.** Keep message reconciliation and command receipts independent of React and browser lifecycle. Closing a tab releases its subscription, not the remote run. Test competing approvals with two independently stored replicas.
+**[Continuity requirements](../docs/ARCHITECTURE_CONSTITUTION.md) · C1–C8.** Keep message reconciliation and command receipts independent of React and browser lifecycle. Closing a tab releases its subscription, not the remote run. Test competing approvals with two independently stored replicas.
 
 React Mini App / PWA for monitoring and controlling Berry Bot sessions.
 

@@ -4,10 +4,10 @@ Berry Bot 独立仓库（`miuiadmin/berry-bot`）的开发与架构文档索引�
 
 | 文档 | 内容 |
 |---|---|
-| [架构宪法](ARCHITECTURE_CONSTITUTION.md) | 产品纲领、十条铁律、跨端连续性条款 C1–C6、双向接力验收与发布阻断条件。 |
+| [架构宪法](ARCHITECTURE_CONSTITUTION.md) | 产品纲领、十条铁律、跨端连续性条款 C1–C8、双向接力验收与发布阻断条件。 |
 | [架构重塑 · RFC 001](ARCHITECTURE_RFC_001.md) | Berry Core 与多 Agent 协作提案：模块边界、数据归属、可靠投递与迁移顺序。 |
 | [自愈与升级连续性 · RFC 002](ARCHITECTURE_RFC_002.md) | 网络恢复、版本协商、升级后会话续接、任务核对与回滚验收。 |
-| [桌面工作台 · RFC 003](ARCHITECTURE_RFC_003.md) | 预留桌面多 Agent 聚合、手机双向续聊、独立后台与升级边界。 |
+| [桌面工作台 · RFC 003](ARCHITECTURE_RFC_003.md) | 桌面多 Agent 聚合、手机双向续聊、Headless / Desktop 双形态及安装、升级与卸载交接。 |
 | [../AGENTS.md](../AGENTS.md) | **AI Agent 与贡献者协作总纲**：仓库定位、Android/Web 设计分叉与功能同步原则、跨模块不变量与验证门禁。 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | **开发者总手册**：Monorepo 架构分工、Web 与 Android 协作规范、本地开发/测试/构建与线上部署 SOP。 |
 | [VERSIONING.md](VERSIONING.md) | 统一应用版本号（`0.1.0`）与独立 `API 版本`（`v1` / `X-Berry-Api-Version`）契约规范。 |

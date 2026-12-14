@@ -310,6 +310,21 @@ describe('StatusStack', () => {
         // second card is not rendered beside the first, it replaces it.
         expect(stackChildren()).toHaveLength(EXPECTED_TESTIDS.length - 1)
     })
+    it('floats with no background of its own, so the page is never cut by a band', () => {
+        render(
+            <StatusStack slots={{ offline: true }}>
+                <div data-testid="page">page</div>
+            </StatusStack>
+        )
+        const stack = screen.getByTestId('status-stack')
+        // Each strip carries its own surface; the column between and behind them must stay transparent.
+        expect(stack.className).not.toContain('bg-[var(--app-bg)]')
+        expect(stack.className).toContain('fixed')
+        // The empty inset band passes clicks through to the page; the strips themselves stay interactive.
+        expect(stack.className).toContain('pointer-events-none')
+        expect(stack.className).toContain('[&>*]:pointer-events-auto')
+    })
+
 })
 
 describe('orderStatusSlots', () => {

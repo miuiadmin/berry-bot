@@ -1102,6 +1102,7 @@
     <string name="team_roster_messages_section">最近のメッセージ</string>
 
     <!-- Conversation outline -->
+    <string name="chat_header_fields">表示項目</string>
     <string name="outline_open">会話のアウトライン</string>
     <string name="outline_close">アウトラインを閉じる</string>
     <string name="outline_title">アウトライン</string>

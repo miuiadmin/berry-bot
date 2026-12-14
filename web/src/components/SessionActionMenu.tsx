@@ -84,6 +84,12 @@ type SessionActionMenuProps = {
     forkDisabledReason?: string
     onSyncCodex?: () => void
     onSyncPi?: () => void
+    /**
+     * The outline toggle, moved out of the header's icon row: one icon fewer keeps the title and its metadata from
+     * being squeezed on a narrow window, and the outline is a reading aid, not a per-message control.
+     */
+    onToggleOutline?: () => void
+    outlineActive?: boolean
     /** Developer mode: how this session's open went (timing of the first row and of the requests). */
     onShowOpenTrace?: () => void
     onArchive: () => void
@@ -161,6 +167,30 @@ function PinIcon(props: { className?: string; filled?: boolean }) {
             <path d="M12 17v5" />
             <path d="M5 17h14" />
             <path d="M7 4V2h10v2l-2 5v4l2 2H7l2-2V9Z" />
+        </svg>
+    )
+}
+
+function OutlineIcon(props: { className?: string }) {
+    return (
+        <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={props.className}
+        >
+            <path d="M8 6h13" />
+            <path d="M8 12h13" />
+            <path d="M8 18h13" />
+            <path d="M3 6h.01" />
+            <path d="M3 12h.01" />
+            <path d="M3 18h.01" />
         </svg>
     )
 }
@@ -316,6 +346,8 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onSyncCodex,
         onSyncPi,
         onShowOpenTrace,
+        onToggleOutline,
+        outlineActive = false,
         onArchive,
         onReopen,
         reopenDisabledReason,
@@ -399,6 +431,11 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
     const handleShowOpenTrace = () => {
         onClose()
         onShowOpenTrace?.()
+    }
+
+    const handleToggleOutline = () => {
+        onClose()
+        onToggleOutline?.()
     }
 
     const handleDelete = () => {
@@ -519,6 +556,19 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         <OpenWindowIcon className="text-[var(--app-hint)]" />
                         {t('session.action.openSeparateWindow')}
                     </a>
+                ) : null}
+
+                {onToggleOutline ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={outlineActive}
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleToggleOutline}
+                    >
+                        <OutlineIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
+                        {outlineActive ? t('session.outline.close') : t('session.outline.open')}
+                    </button>
                 ) : null}
 
                 {readTarget ? <ReadAction session={readTarget} onClose={onClose}

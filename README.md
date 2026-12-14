@@ -4,6 +4,8 @@
 
 **产品纲领**：[架构宪法](docs/ARCHITECTURE_CONSTITUTION.md)要求对话独立于窗口，消息可核验，断线和升级后可恢复。[规划中的桌面工作台](docs/ARCHITECTURE_RFC_003.md)将聚合本机多个 AI Agent，与手机、Web 接续同一会话。桌面应用尚未发布。
 
+**电脑端规划：一套 Berry Agent 内核，两种安装方式。** 服务器或无人值守设备独立安装 Berry Agent（Headless）；日常电脑只需安装 Berry Bot 桌面版（Desktop），安装包内置同一后台代理。是否启用本机服务、是否允许远程管理由用户决定。即使停用本机代理，桌面仍可操作其他已授权的在线设备。
+
 [![Release](https://img.shields.io/github/v/release/miuiadmin/berry-bot?display_name=tag)](https://github.com/miuiadmin/berry-bot/releases/latest)
 [![API Version](https://img.shields.io/badge/API-v1-2ea44f)](docs/VERSIONING.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)

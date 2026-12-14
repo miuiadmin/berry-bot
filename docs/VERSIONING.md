@@ -25,7 +25,7 @@ Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的�
 
 ## 2. API 版本（API Version）
 
-**统一发版不要求同时安装。** 按[架构宪法](ARCHITECTURE_CONSTITUTION.md) C5–C6 与 [RFC 002](ARCHITECTURE_RFC_002.md)，分别核验客户端、Core、Berry Agent 运行构建和存量会话能力。桌面与后台即使同包交付，也不得由窗口版本推断后台版本。按共同能力开放操作，缺可靠写入保障时保留未决项，禁止换接口盲发。
+**统一发版不要求同时安装。** 按[架构宪法](ARCHITECTURE_CONSTITUTION.md) C5–C8 与 [RFC 002](ARCHITECTURE_RFC_002.md)，分别核验客户端、Core、Berry Agent 运行构建和存量会话能力。Desktop 内置与 Headless 同源的 Berry Agent，由桌面更新协调器统一管理。分别记录安装包、窗口、磁盘代理和运行代理的版本与构建摘要；不由窗口版本推断后台版本。按共同能力开放操作，缺可靠写入保障时保留未决项，禁止换接口盲发。
 
 **API 版本（`API_VERSION`）** 是独立于应用发布版本的**兼容契约编号**，目前为 **`v1`**（整数 `1`）：
 

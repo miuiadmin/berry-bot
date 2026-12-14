@@ -49,12 +49,13 @@ export function StatusStack({
             className="h-full min-h-0 flex flex-col"
             style={{ '--route-safe-area-top': 'env(safe-area-inset-top)' } as CSSProperties}
         >
-            {/* `bg-[var(--app-bg)]` so the inset band is the same colour whether or not a strip is in it. `z-40` keeps
-                it under the app's modals and menus (`z-50`), which are the layers that are allowed to cover a status
-                line. */}
+            {/* No background of its own: the column floats over the page, and anything painted behind it would read as
+                a band the page is pushed out of — the one thing floating was supposed to stop. Each strip carries its
+                own surface, so the gap between them stays the page showing through. `z-40` keeps the column under the
+                app's modals and menus (`z-50`), which are the layers allowed to cover a status line. */}
             <div
                 data-testid="status-stack"
-                className="fixed inset-x-0 top-0 z-40 flex flex-col bg-[var(--app-bg)] pt-[env(safe-area-inset-top)]"
+                className="pointer-events-none fixed inset-x-0 top-0 z-40 flex flex-col pt-[env(safe-area-inset-top)] [&>*]:pointer-events-auto"
             >
                 {ordered.map(({ kind, node }) => (
                     <Fragment key={kind}>{node}</Fragment>

@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 
 /**
- * The agent is working: a blue breathing dot and one word saying so.
+ * The agent is working: a blue breathing dot and one word saying so — the word alone, no trailing ellipsis: the
+ * breathing dot is what says "still going".
  *
  * It used to sit beside the composer, sharing one control with the green "online" light — two unrelated facts (is the
  * machine reachable, is the agent busy) stacked behind one dot whose colour changed meaning. It now belongs to the
@@ -29,7 +30,7 @@ const VIBING_MESSAGES = [
 /** The word for this mount, picked once so a re-render does not reshuffle the sentence under the reader. */
 export function useVibingLabel(): string {
     return useMemo(
-        () => `${VIBING_MESSAGES[Math.floor(Math.random() * VIBING_MESSAGES.length)]!.toLowerCase()}…`,
+        () => VIBING_MESSAGES[Math.floor(Math.random() * VIBING_MESSAGES.length)]!.toLowerCase(),
         []
     )
 }

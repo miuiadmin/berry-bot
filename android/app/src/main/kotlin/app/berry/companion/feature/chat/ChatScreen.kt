@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import app.berry.companion.Routes
 import app.berry.companion.R
 import app.berry.companion.feature.agentterminal.AgentTerminalPanel
 import app.berry.companion.feature.agentterminal.AgentTerminalViewModel
@@ -1131,6 +1132,7 @@ internal fun ChatScreen(
                             null
                         },
                         // The two panels open over the same conversation: opening one closes the other, as on the web.
+                        onOpenHeaderFields = { onOpenSpaRoute(Routes.SETTINGS_DISPLAY) },
                         onOpenOutline = {
                             pendingOpen = false
                             outlineSheetOpen = true
@@ -2185,6 +2187,11 @@ internal fun SessionOverflowMenu(
     onToggleAgentTerminal: (() -> Unit)? = null,
     /** null ⇒ outline row hidden (tests / previews). */
     onOpenOutline: (() -> Unit)? = null,
+    /**
+     * "Show only …" (web `SessionHeaderFieldsButton`): which fields the line under the title carries. Android keeps
+     * the switches on the Display settings page, so the row is a way there rather than a second copy of them.
+     */
+    onOpenHeaderFields: (() -> Unit)? = null,
     /** null ⇒ no concise-view row (tests / previews). The web has it as a header button. */
     onToggleConciseView: (() -> Unit)? = null,
     conciseViewEnabled: Boolean = false,
@@ -2355,6 +2362,18 @@ internal fun SessionOverflowMenu(
                 onClick = {
                     open = false
                     onToggleConciseView()
+                },
+            )
+            BerryActionMenuGap()
+        }
+        if (onOpenHeaderFields != null) {
+            BerryActionMenuItem(
+                text = stringResource(R.string.chat_header_fields),
+                icon = BerryIcons.Settings,
+                modifier = Modifier.testTag("chat-menu-header-fields"),
+                onClick = {
+                    open = false
+                    onOpenHeaderFields()
                 },
             )
             BerryActionMenuGap()
@@ -2689,7 +2708,6 @@ internal fun ChatTitle(
         // phone it is also where the page's focus lands (see above), so the
         // heading and the focus ring are the same node: one stop, one name.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (sessionStatus != null) ChatTitleStatusLight(sessionStatus)
             Text(
                 header.title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -2723,11 +2741,13 @@ internal fun ChatTitle(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 16.dp)
-                .padding(start = if (sessionStatus == null) 0.dp else 18.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // The connection light leads the line the agent's name leads: the title keeps a full line for itself, and
+            // the light answers the question the metadata is about — is this session's machine reachable.
+            if (sessionStatus != null) ChatTitleStatusLight(sessionStatus)
             val hint = MaterialTheme.berry.hint
             header.agentLabel?.let { agent ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

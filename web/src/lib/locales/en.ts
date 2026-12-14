@@ -468,6 +468,7 @@ export default {
   'session.restoring': 'Restoring session…',
 
   // Session header
+  'session.headerFields': 'Show only',
   'session.title': 'Files',
   'session.view.returnToChat': 'Return to conversation',
   'session.more': 'More actions',

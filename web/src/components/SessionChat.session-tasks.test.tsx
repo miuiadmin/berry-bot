@@ -191,21 +191,26 @@ describe('session tasks in the chat', () => {
         ingestIncomingMessages('ses-1', [scheduledRow()])
         const view = render(shell(api, 'default', {}, { messages: answered }))
         const tab = await screen.findByRole('button', { name: /^Pending: 1/ })
-        /** The header's outline switch, named for what a press does. (The scrim over the thread, which closes the
-         *  outline too, goes by the same name while it is open; the switch is the one that says whether it is open.) */
-        const outlineToggle = () => screen.getAllByRole('button', { name: /^(Conversation outline|Close outline)$/ })
-            .find((button) => button.hasAttribute('aria-pressed'))!
+        /**
+         * The outline's switch now lives in the session menu (it left the header's icon row so the title keeps its
+         * room): open the menu, press the row, and read back whether it says the outline is open.
+         */
+        const outlineToggle = async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+            const item = await screen.findByRole('menuitemcheckbox', { name: /^(Conversation outline|Close outline)$/ })
+            const name = item.textContent ?? ''
+            fireEvent.click(item)
+            return name
+        }
 
-        // The outline is open; opening the panel closes it.
-        fireEvent.click(outlineToggle())
-        expect(outlineToggle()).toHaveAccessibleName('Close outline')
+        // The outline is closed; pressing its row opens it, and opening the panel closes it again.
+        expect(await outlineToggle()).toContain('Conversation outline')
         fireEvent.click(tab)
         await screen.findByRole('dialog', { name: 'Pending' })
-        expect(outlineToggle()).toHaveAccessibleName('Conversation outline')
+        expect(await outlineToggle()).toContain('Conversation outline')
 
-        // And the other way round.
-        fireEvent.click(outlineToggle())
-        expect(outlineToggle()).toHaveAccessibleName('Close outline')
+        // And the other way round: opening the outline drops the panel.
+        expect(await outlineToggle()).toContain('Close outline')
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pending' })).toBeNull())
 
         // Or by a link that opens the outline: the session list's, for the session that is already open.
@@ -213,7 +218,8 @@ describe('session tasks in the chat', () => {
         await screen.findByRole('dialog', { name: 'Pending' })
         view.rerender(shell(api, 'default', {}, { messages: answered, initialOutlineOpen: true, onInitialOutlineConsumed: () => {} }))
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pending' })).toBeNull())
-        expect(outlineToggle()).toHaveAccessibleName('Close outline')
+        // The link opened it: the row now offers to close it.
+        expect(await outlineToggle()).toContain('Close outline')
     })
 
     it('keeps the tab when the terminal replaces the thread, and opens the panel over it', async () => {

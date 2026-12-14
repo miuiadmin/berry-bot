@@ -10,7 +10,13 @@ describe('ThinkingIndicator', () => {
         const dot = indicator.firstElementChild as HTMLElement
         expect(dot.className).toContain('bg-[#007AFF]')
         expect(dot.className).toContain('animate-pulse')
-        expect(indicator.textContent).toMatch(/…$/)
+        // The word alone: the dot breathes, the text does not trail off.
+        expect(indicator.textContent).toMatch(/^[a-z]+$/)
+    })
+
+    it('carries no trailing ellipsis', () => {
+        render(<ThinkingIndicator />)
+        expect(screen.getByTestId('thinking-indicator').textContent).not.toContain('…')
     })
 
     it('keeps its word across re-renders, so a streaming reply does not reshuffle it', () => {
