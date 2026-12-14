@@ -83,6 +83,7 @@ case "${1:-}" in
             *) prop="MainPID" ;;
         esac
         case "$prop" in
+            LoadState) if [ "$FAULT" = missing-unit ]; then echo not-found; else echo loaded; fi ;;
             MainPID) cat "$state/pid" ;;
             ActiveState) if [ "$(cat "$state/pid")" = 0 ]; then echo inactive; else echo active; fi ;;
             *) echo timestamp ;;
@@ -111,7 +112,7 @@ case "${1:-}" in
         echo "$pid" > "$state/pid" ;;
     daemon-reload)
         if [ "$FAULT" = reload ] && [ ! -f "$state/reloaded" ]; then touch "$state/reloaded"; exit 1; fi ;;
-    reset-failed) ;;
+    reset-failed) case "$FAULT" in unloaded|missing-unit) exit 1 ;; esac ;;
     *) exit 1 ;;
 esac
 exit 0
@@ -201,6 +202,20 @@ status=$?
 [ "$status" -eq 3 ] && pass "exits 3 on a sha256 mismatch" || fail "exit $status (expected 3)"
 stopped && fail "stopped the service for an asset it had not verified" || pass "does not stop the service"
 [ "$(sha256_of "$FIX/bin/berry-bot")" != "$(sha256_of "$FIX/asset")" ] && pass "installs nothing" || fail "installed an unverified asset"
+teardown_fixture
+
+setup_fixture
+FAULT=unloaded
+run_swap
+status=$?
+[ "$status" -eq 0 ] && pass "accepts inactive unit unloaded by daemon-reload after verifying its definition" || fail "unloaded exit $status"
+teardown_fixture
+
+setup_fixture
+FAULT=missing-unit
+run_swap
+status=$?
+[ "$status" -eq 8 ] && pass "missing unit definition is never a verified restart" || fail "missing-unit exit $status"
 teardown_fixture
 
 # ---- 3. settings.json that does not parse --------------------------------------

@@ -196,6 +196,16 @@ fi
 log "sha256 ok: $ACTUAL_SHA"
 
 # ---- 3. what is running now, before anything changes --------------------------
+# A cleanly stopped, unreferenced unit can be garbage-collected during daemon-reload.
+# In that case reset-failed alone returns "Unit not loaded". Re-resolve the unit and
+# require a loaded definition, an inactive state and no PID before allowing start.
+reset_before_start() {
+    if systemctl reset-failed "$SERVICE"; then return 0; fi
+    [ "$(property LoadState)" = loaded ] && [ "$(property ActiveState)" = inactive ] &&
+        [ "$(property MainPID)" = 0 ] || return 1
+    log 'unit was unloaded after a clean stop; verified inactive before starting'
+}
+
 property() { systemctl show -p "$1" --value "$SERVICE"; }
 # The CLI embeds package.json; /health.version is only an operator-supplied label.
 app_version() {
@@ -369,7 +379,7 @@ recover() {
         [ "$failed" = 0 ] || return 1
     fi
     if [ "$PREV_STATE" = inactive ]; then stopped; return $?; fi
-    systemctl reset-failed "$SERVICE" && systemctl start "$SERVICE" &&
+    reset_before_start && systemctl start "$SERVICE" &&
         verify_running "$PREV_SHA" "$PREV_APP" "$PREV_VERSION" || return 1
     if [ "$phase" != stop ]; then
         if [ -n "$SETTINGS_BACKUP" ]; then cmp -s "$SETTINGS_BACKUP" "$SETTINGS"; else [ ! -e "$SETTINGS" ]; fi
@@ -417,7 +427,7 @@ phase=installed-sha
 INSTALLED_SHA="$(sha256_of "$BIN")"
 [ "$INSTALLED_SHA" = "$SHA256" ]
 phase=start
-systemctl reset-failed "$SERVICE"
+reset_before_start
 systemctl start "$SERVICE"
 phase=verify-running
 verify_running "$SHA256" "$EXPECT_APP" "$EXPECT_VERSION"
