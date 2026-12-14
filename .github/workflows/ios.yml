@@ -91,6 +91,14 @@ jobs:
             - name: Hub clock header (real store, scripted transport)
               timeout-minutes: 10
               run: bash ios/scripts/hub-clock-header.sh
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - name: Swift first message and Web continuation against isolated Berry Core
+              timeout-minutes: 10
+              run: |
+                  bun install --frozen-lockfile
+                  bash ios/scripts/continuity-device.sh
 
     ios-simulator:
         runs-on: xcode-27
