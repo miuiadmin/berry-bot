@@ -699,7 +699,7 @@ describe('responsive settings pages', () => {
         expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument()
         const input = container.querySelector('input[type="file"]') as HTMLInputElement
         fireEvent.change(input, { target: { files: [new File(['{}'], 'other.json', { type: 'application/json' })] } })
-        expect(await screen.findByRole('alert')).toHaveTextContent('not a HAPI settings export')
+        expect(await screen.findByRole('alert')).toHaveTextContent('not a Berry Bot settings export')
         expect(localStorage.getItem('hapi-appearance')).toBe('dark')
     })
 

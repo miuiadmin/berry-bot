@@ -420,7 +420,7 @@
     <string name="settings_voice_preset_direct">Прямой</string>
     <string name="settings_voice_preset_custom">Свой</string>
     <string name="settings_voice_identity_title">Промпт личности</string>
-    <string name="settings_voice_identity_hint">Оставьте пустым для стандартного описания Hapi.</string>
+    <string name="settings_voice_identity_hint">Оставьте пустым для стандартного описания Berry Bot.</string>
     <string name="settings_voice_character_title">Характер и подача</string>
     <string name="settings_voice_character_hint">Оставьте пустым для стандартного тона.</string>
     <string name="settings_voice_reset">Сбросить</string>
@@ -1891,7 +1891,7 @@
     <!-- Codex session import -->
     <string name="codex_sync_cancel">Отмена</string>
     <string name="codex_sync_title">Импорт сессий Codex</string>
-    <string name="codex_sync_description">Выберите сессии Codex для импорта в Hapi</string>
+    <string name="codex_sync_description">Выберите сессии Codex для импорта в Berry Bot</string>
     <string name="codex_sync_selected_count_one">Выбрана 1 сессия</string>
     <string name="codex_sync_selected_count_many">Выбрано сессий: %1$d</string>
     <string name="codex_sync_clear_all">Очистить все</string>
@@ -1965,7 +1965,7 @@
     <string name="pi_import_failed_body">Не удалось импортировать историю Pi.</string>
     <string name="pi_import_failed_partial">Не удалось импортировать сессий: %1$d. Причина: %2$s</string>
     <string name="pi_import_error_diverged">Локальная ветка Pi изменилась после предыдущего импорта. Проверьте сессию перед продолжением.</string>
-    <string name="pi_import_error_active">Остановите активную сессию Hapi Pi перед импортом более новой нативной истории.</string>
+    <string name="pi_import_error_active">Остановите активную сессию Berry Bot Pi перед импортом более новой нативной истории.</string>
     <!-- Incoming Android shares. -->
     <string name="share_title">Поделиться в Berry Bot</string>
     <string name="share_choose_session">Выберите сессию</string>
@@ -2132,7 +2132,7 @@
     <string name="claude_import_failed_partial">Не удалось импортировать сессий: %1$d. Причина: %2$s</string>
     <string name="claude_import_error_diverged">Локальный транскрипт Claude изменился после предыдущего импорта. Проверьте сессию перед продолжением.</string>
     <string name="claude_import_error_already_imported">Эта сессия Claude уже импортирована в Berry Bot и не содержит новых сообщений.</string>
-    <string name="claude_import_error_active">Остановите активную сессию Hapi Claude перед импортом более новой нативной истории.</string>
+    <string name="claude_import_error_active">Остановите активную сессию Berry Bot Claude перед импортом более новой нативной истории.</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
     <string name="cursor_import_inline_title">Import Cursor history</string>
@@ -2217,7 +2217,7 @@
     <string name="dsh_import_failed_partial">Не удалось импортировать сеансы (%1$d): %2$s</string>
     <string name="dsh_import_error_diverged">Сеанс DSH изменился после предыдущего импорта. Проверьте сеанс, прежде чем продолжать.</string>
     <string name="dsh_import_error_already_imported">Этот сеанс DSH уже импортирован в Berry Bot, новых сообщений нет.</string>
-    <string name="dsh_import_error_active">Остановите запущенный сеанс Hapi DSH, прежде чем импортировать новую нативную историю.</string>
+    <string name="dsh_import_error_active">Остановите запущенный сеанс Berry Bot DSH, прежде чем импортировать новую нативную историю.</string>
     <string name="dsh_import_error_too_large">Сеанс DSH слишком велик для импорта за один раз (%1$s).</string>
     <string name="dsh_import_error_unreadable">Не удалось прочитать журнал сеанса DSH (%1$s).</string>
 

@@ -1,4 +1,4 @@
-# 设计规范（Berry Hapi Android）
+# 设计规范（Berry Bot Android 客户端）
 
 ## 定位
 

@@ -60,12 +60,15 @@ fun apkVersionCode(fileName: String): Int? {
 /** Whether [candidate] is the later build. An install never moves backwards. */
 fun isNewerVersion(candidate: Int, current: Int): Boolean = candidate > current
 
-/** The apk asset of a release whose name yielded the version code, or null. */
-internal fun LatestRelease.installableApk(): Pair<ReleaseAsset, Int>? =
-    assets
+/** The apk asset of a release whose name yielded the version code, preferring `berry-bot-android-*`. */
+internal fun LatestRelease.installableApk(): Pair<ReleaseAsset, Int>? {
+    val candidates = assets
         .mapNotNull { asset -> apkVersionCode(asset.name)?.let { code -> asset to code } }
-        // Two assets naming the same code (a re-upload) must not make the answer order-dependent.
-        .maxByOrNull { it.second }
+    val nativeCandidates = candidates.filter { (asset, _) ->
+        asset.name.trim().startsWith("berry-bot-android-", ignoreCase = true)
+    }
+    return (nativeCandidates.ifEmpty { candidates }).maxByOrNull { it.second }
+}
 
 /** The release's checksums asset, if the release published one. */
 internal fun LatestRelease.checksumsAsset(): ReleaseAsset? =

@@ -426,7 +426,7 @@
     <string name="settings_voice_preset_direct">干脆</string>
     <string name="settings_voice_preset_custom">自定义</string>
     <string name="settings_voice_identity_title">身份提示词</string>
-    <string name="settings_voice_identity_hint">留空则使用默认 Hapi 身份设定。</string>
+    <string name="settings_voice_identity_hint">留空则使用默认 Berry Bot 身份设定。</string>
     <string name="settings_voice_character_title">性格与表达提示词</string>
     <string name="settings_voice_character_hint">留空则使用默认表达风格。</string>
     <string name="settings_voice_reset">重置</string>
@@ -1870,7 +1870,7 @@
     <!-- Codex session import -->
     <string name="codex_sync_cancel">取消</string>
     <string name="codex_sync_title">导入 Codex 会话</string>
-    <string name="codex_sync_description">选择需要导入到 Hapi 的 Codex 会话</string>
+    <string name="codex_sync_description">选择需要导入到 Berry Bot 的 Codex 会话</string>
     <string name="codex_sync_selected_count_one">已选择 1 个会话</string>
     <string name="codex_sync_selected_count_many">已选择 %1$d 个会话</string>
     <string name="codex_sync_clear_all">全取消</string>
@@ -1944,7 +1944,7 @@
     <string name="pi_import_failed_body">导入 Pi 历史失败。</string>
     <string name="pi_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="pi_import_error_diverged">本机 Pi 分支在上次导入后发生变化，请先检查会话再继续。</string>
-    <string name="pi_import_error_active">请先停止正在运行的 Hapi Pi session，再导入新增的原生历史。</string>
+    <string name="pi_import_error_active">请先停止正在运行的 Berry Bot Pi session，再导入新增的原生历史。</string>
     <!-- Incoming Android shares. -->
     <string name="share_title">分享到 Berry Bot</string>
     <string name="share_choose_session">选择会话</string>
@@ -2111,7 +2111,7 @@
     <string name="claude_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="claude_import_error_diverged">本机 Claude 记录在上次导入后发生变化，请先检查会话再继续。</string>
     <string name="claude_import_error_already_imported">该 Claude session 已导入 Berry Bot，没有可新增的消息。</string>
-    <string name="claude_import_error_active">请先停止正在运行的 Hapi Claude session，再导入新增的原生历史。</string>
+    <string name="claude_import_error_active">请先停止正在运行的 Berry Bot Claude session，再导入新增的原生历史。</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
     <string name="cursor_import_inline_title">导入 Cursor 历史</string>
@@ -2170,7 +2170,7 @@
     <string name="opencode_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="opencode_import_error_diverged">本机 OpenCode 分支在上次导入后发生变化，请先检查会话再继续。</string>
     <string name="opencode_import_error_already_imported">该 OpenCode session 已导入 Berry Bot，没有可新增的消息。</string>
-    <string name="opencode_import_error_active">请先停止正在运行的 Hapi OpenCode session，再导入新增的原生历史。</string>
+    <string name="opencode_import_error_active">请先停止正在运行的 Berry Bot OpenCode session，再导入新增的原生历史。</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
     <string name="dsh_import_inline_title">导入 DSH 历史</string>
@@ -2196,7 +2196,7 @@
     <string name="dsh_import_failed_partial">%1$d 个 session 导入失败：%2$s</string>
     <string name="dsh_import_error_diverged">该 DSH 会话在上次导入后发生了变化，请先检查会话再继续。</string>
     <string name="dsh_import_error_already_imported">该 DSH session 已导入 Berry Bot，没有可新增的消息。</string>
-    <string name="dsh_import_error_active">请先停止正在运行的 Hapi DSH session，再导入新增的原生历史。</string>
+    <string name="dsh_import_error_active">请先停止正在运行的 Berry Bot DSH session，再导入新增的原生历史。</string>
     <string name="dsh_import_error_too_large">该 DSH 会话太大，无法一次导入（%1$s）。</string>
     <string name="dsh_import_error_unreadable">无法读取该 DSH 会话的日志（%1$s）。</string>
 

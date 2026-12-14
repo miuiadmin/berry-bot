@@ -217,7 +217,7 @@ export function iconPaths(): { json: string; kotlin: string } {
     const root = resolve(webDir(), '..')
     return {
         json: join(root, 'shared/icons/hapi-icons.json'),
-        kotlin: join(root, 'android/app/src/main/kotlin/app/hapi/companion/ui/components/HapiIcons.kt'),
+        kotlin: join(root, 'android/app/src/main/kotlin/app/berry/companion/ui/components/BerryIcons.kt'),
     }
 }
 
@@ -700,24 +700,24 @@ export function renderKotlin(model: IconModel): string {
         '// components/icons.tsx and the glyphs of the surfaces a phone shows. Regenerate',
         '// from the repo root with `bun run gen:icons`. Two suites go red when this file',
         '// drifts from the web: web `src/hooks/designIcons.test.ts`, and',
-        '// `HapiIconsParityTest`, which checks every spec below against',
+        '// `BerryIconsParityTest`, which checks every spec below against',
         '// shared/icons/hapi-icons.json.',
         '//',
         '// An icon is its viewBox (24 units square unless it says otherwise) with the',
         "// SVG's shapes as paths, stroked or filled the way the SVG paints them. Every",
         '// paint is black: the Icon that draws it supplies the color (currentColor).',
-        'package app.hapi.companion.ui.components',
+        'package app.berry.companion.ui.components',
         '',
         'import androidx.compose.ui.graphics.StrokeCap',
         'import androidx.compose.ui.graphics.StrokeJoin',
         'import androidx.compose.ui.graphics.vector.ImageVector',
         '',
         "/** The web client's icons, in its own outlines. `shared/icons/README.md` says where each comes from. */",
-        'object HapiIcons {',
+        'object BerryIcons {',
         '',
         ...model.icons.map((icon) => `    val ${kotlinName(icon.id)}: ImageVector by lazy { webIcon(Specs.${kotlinName(icon.id)}) }`),
         '',
-        '    /** Every spec by the icon\'s name in `shared/icons/hapi-icons.json`; `HapiIconsParityTest` reads it. */',
+        '    /** Every spec by the icon\'s name in `shared/icons/hapi-icons.json`; `BerryIconsParityTest` reads it. */',
         '    internal val specs: Map<String, WebIconSpec> = mapOf(',
         ...model.icons.map((icon) => `        "${icon.id}" to Specs.${kotlinName(icon.id)},`),
         '    )',

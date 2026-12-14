@@ -2109,7 +2109,7 @@
     <string name="claude_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="claude_import_error_diverged">前回のインポート後にローカルの Claude トランスクリプトが変更されました。続行する前にセッションを確認してください。</string>
     <string name="claude_import_error_already_imported">この Claude セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
-    <string name="claude_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi Claude セッションを停止してください。</string>
+    <string name="claude_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Berry Bot Claude セッションを停止してください。</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
     <string name="cursor_import_inline_title">Import Cursor history</string>
@@ -2168,7 +2168,7 @@
     <string name="opencode_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="opencode_import_error_diverged">前回のインポート後にローカルの OpenCode ブランチが変更されました。続行する前にセッションを確認してください。</string>
     <string name="opencode_import_error_already_imported">この OpenCode セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
-    <string name="opencode_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi OpenCode セッションを停止してください。</string>
+    <string name="opencode_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Berry Bot OpenCode セッションを停止してください。</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
     <string name="dsh_import_inline_title">DSH の履歴をインポート</string>
@@ -2194,7 +2194,7 @@
     <string name="dsh_import_failed_partial">%1$d 件のセッションが失敗しました：%2$s</string>
     <string name="dsh_import_error_diverged">前回のインポート後に DSH セッションが変更されました。続行する前にセッションを確認してください。</string>
     <string name="dsh_import_error_already_imported">この DSH セッションはすでに Berry Bot にインポートされており、追加する新しいメッセージはありません。</string>
-    <string name="dsh_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Hapi DSH セッションを停止してください。</string>
+    <string name="dsh_import_error_active">より新しいネイティブ履歴をインポートする前に、アクティブな Berry Bot DSH セッションを停止してください。</string>
     <string name="dsh_import_error_too_large">この DSH セッションは大きすぎて一度にインポートできません（%1$s）。</string>
     <string name="dsh_import_error_unreadable">DSH セッションのログを読み取れませんでした（%1$s）。</string>
 

@@ -377,7 +377,7 @@ describe('CreateBotDialog', () => {
 
     it('says so when the runner needs an upgrade before it can report agents (中 7 ②)', async () => {
         const { dialog } = await openDialog({ agentError: new ApiError('HTTP 400 Bad Request: {"error":"upgrade","code":"runner_upgrade_required"}', 400, 'runner_upgrade_required') })
-        expect(await within(dialog).findByRole('alert')).toHaveTextContent("Upgrade and restart this machine's HAPI runner before creating sessions.")
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent("Upgrade and restart this machine's Berry Bot runner before creating sessions.")
         expect(within(dialog).queryByRole('button', { name: 'Retry' })).toBeNull()
         await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Create bot' })).toBeDisabled())
     })

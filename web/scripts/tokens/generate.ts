@@ -67,7 +67,7 @@ export function tokenPaths(): { json: string; kotlin: string } {
     const root = resolve(webDir(), '..')
     return {
         json: join(root, 'shared/tokens/hapi-tokens.json'),
-        kotlin: join(root, 'android/app/src/main/kotlin/app/hapi/companion/ui/theme/HapiTokens.kt'),
+        kotlin: join(root, 'android/app/src/main/kotlin/app/berry/companion/ui/theme/BerryTokens.kt'),
     }
 }
 
@@ -450,10 +450,10 @@ function argbLiteral(hex: string): string {
     return '0x' + (digits.length === 8 ? digits.slice(6) + digits.slice(0, 6) : 'ff' + digits).toUpperCase()
 }
 
-/** One built-in theme as a `HapiTokenSet(...)` call, continuation lines indented. */
+/** One built-in theme as a `BerryTokenSet(...)` call, continuation lines indented. */
 function tokenSetCall(model: TokenModel, scheme: Scheme): string {
     const fields = Object.keys(model.default.light).map((token) => `    ${kotlinName(token)} = Color(${argbLiteral(model.default[scheme][token]!)}),`)
-    return ['HapiTokenSet(', `    isDark = ${scheme !== 'light'},`, ...fields, ')'].join('\n')
+    return ['BerryTokenSet(', `    isDark = ${scheme !== 'light'},`, ...fields, ')'].join('\n')
 }
 
 /** The palette as the properties of `HapiPalette`, a blank line between two. */
@@ -474,31 +474,31 @@ export function renderKotlin(model: TokenModel): string {
         '// [data-theme="dark"], [data-theme="oled"]). Regenerate from the repo root with',
         '// `bun run gen:tokens`, which also appends the palette colors of the installed',
         '// Tailwind. Two suites go red when this file drifts from the web:',
-        '// web `src/hooks/designTokens.test.ts`, and `HapiTokensParityTest`, which checks',
+        '// web `src/hooks/designTokens.test.ts`, and `BerryTokensParityTest`, which checks',
         '// every value below against shared/tokens/hapi-tokens.json. Where the web',
         '// uses each palette color is in the comment above it.',
         '//',
         '// Each property is the CSS custom property without its --app- prefix, in camel',
         '// case: --app-chat-user-bg is `chatUserBg`. Values are what a browser resolves',
         '// outside Telegram (a --tg-theme-* reference falls back to its second argument).',
-        'package app.hapi.companion.ui.theme',
+        'package app.berry.companion.ui.theme',
         '',
         'import androidx.compose.ui.graphics.Color',
         '',
         '/** `:root` — the light theme. */',
-        `internal val HapiTokensLight: HapiTokenSet = ${tokenSetCall(model, 'light')}`,
+        `internal val BerryTokensLight: BerryTokenSet = ${tokenSetCall(model, 'light')}`,
         '',
         '/** `[data-theme="dark"]`. */',
-        `internal val HapiTokensDark: HapiTokenSet = ${tokenSetCall(model, 'dark')}`,
+        `internal val BerryTokensDark: BerryTokenSet = ${tokenSetCall(model, 'dark')}`,
         '',
         '/** `[data-theme="oled"]` — the pure-black canvas. */',
-        `internal val HapiTokensOled: HapiTokenSet = ${tokenSetCall(model, 'oled')}`,
+        `internal val BerryTokensOled: BerryTokenSet = ${tokenSetCall(model, 'oled')}`,
         '',
         '/**',
         ' * Tailwind palette colors the web names by utility (`bg-amber-500`), the same',
         ' * in every theme: --color-<name> of the installed Tailwind\'s theme.css, as sRGB.',
         ' */',
-        'internal object HapiPalette {',
+        'internal object BerryPalette {',
         ...paletteProperties(model),
         '}',
         '',

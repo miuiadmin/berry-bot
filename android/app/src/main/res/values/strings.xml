@@ -420,7 +420,7 @@
     <string name="settings_voice_preset_direct">Direct</string>
     <string name="settings_voice_preset_custom">Custom</string>
     <string name="settings_voice_identity_title">Identity prompt</string>
-    <string name="settings_voice_identity_hint">Leave blank to use the default Hapi identity.</string>
+    <string name="settings_voice_identity_hint">Leave blank to use the default Berry Bot identity.</string>
     <string name="settings_voice_character_title">Character &amp; delivery prompt</string>
     <string name="settings_voice_character_hint">Leave blank to use the default speaking character.</string>
     <string name="settings_voice_reset">Reset</string>
@@ -1889,7 +1889,7 @@
     <!-- Codex session import -->
     <string name="codex_sync_cancel">Cancel</string>
     <string name="codex_sync_title">Import Codex sessions</string>
-    <string name="codex_sync_description">Choose Codex sessions to import into Hapi</string>
+    <string name="codex_sync_description">Choose Codex sessions to import into Berry Bot</string>
     <string name="codex_sync_selected_count_one">1 session selected</string>
     <string name="codex_sync_selected_count_many">%1$d sessions selected</string>
     <string name="codex_sync_clear_all">Clear all</string>
@@ -1963,7 +1963,7 @@
     <string name="pi_import_failed_body">Failed to import Pi history.</string>
     <string name="pi_import_failed_partial">%1$d sessions failed: %2$s</string>
     <string name="pi_import_error_diverged">The local Pi branch changed after the previous import. Review the session before continuing.</string>
-    <string name="pi_import_error_active">Stop the active Hapi Pi session before importing newer native history.</string>
+    <string name="pi_import_error_active">Stop the active Berry Bot Pi session before importing newer native history.</string>
     <!-- Incoming Android shares. -->
     <string name="share_title">Share to Berry Bot</string>
     <string name="share_choose_session">Choose a session</string>
@@ -2130,7 +2130,7 @@
     <string name="claude_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed: %2$s</string>
     <string name="claude_import_error_diverged">The local Claude transcript changed after the previous import. Review the session before continuing.</string>
     <string name="claude_import_error_already_imported">This Claude session is already imported into Berry Bot and has no new messages to add.</string>
-    <string name="claude_import_error_active">Stop the active Hapi Claude session before importing newer native history.</string>
+    <string name="claude_import_error_active">Stop the active Berry Bot Claude session before importing newer native history.</string>
 
     <!-- cursor history import (batch 45; web cursorImport.*). -->
     <string name="cursor_import_inline_title">Import Cursor history</string>
@@ -2189,7 +2189,7 @@
     <string name="opencode_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed: %2$s</string>
     <string name="opencode_import_error_diverged">The local OpenCode branch changed after the previous import. Review the session before continuing.</string>
     <string name="opencode_import_error_already_imported">This OpenCode session is already imported into Berry Bot and has no new messages to add.</string>
-    <string name="opencode_import_error_active">Stop the active Hapi OpenCode session before importing newer native history.</string>
+    <string name="opencode_import_error_active">Stop the active Berry Bot OpenCode session before importing newer native history.</string>
 
     <!-- dsh history import (batch 45; web dshSync.*). -->
     <string name="dsh_import_inline_title">Import DSH history</string>
@@ -2215,7 +2215,7 @@
     <string name="dsh_import_failed_partial" tools:ignore="PluralsCandidate">%1$d sessions failed to import: %2$s</string>
     <string name="dsh_import_error_diverged">The DSH session changed after the previous import. Review the session before continuing.</string>
     <string name="dsh_import_error_already_imported">This DSH session is already imported into Berry Bot with no new messages.</string>
-    <string name="dsh_import_error_active">Stop the running Hapi DSH session first, then import the new native history.</string>
+    <string name="dsh_import_error_active">Stop the running Berry Bot DSH session first, then import the new native history.</string>
     <string name="dsh_import_error_too_large">This DSH session is too large to import in one go (%1$s).</string>
     <string name="dsh_import_error_unreadable">The DSH session log could not be read (%1$s).</string>
 
