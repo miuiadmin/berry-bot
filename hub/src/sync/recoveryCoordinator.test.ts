@@ -332,3 +332,29 @@ it('restores a manual stop after Core exits under a real competing SQLite writer
         } finally { after.close() }
     } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+it('fails closed before a planned restart or upgrade if the recovery list cannot be saved', () => {
+    const f = fixture()
+    f.store.close()
+    expect(() => f.coordinator.record([f.session], 'runner_restart')).toThrow()
+    expect(() => f.coordinator.record([f.session], 'upgrade', 'v0.2.0')).toThrow()
+    f.coordinator.stop()
+})
+
+it('accepts the installed version for a v-prefixed release but requires a new runner generation', async () => {
+    const f = fixture()
+    try {
+        f.machine.metadata = { host: 'fixture', platform: 'darwin', happyCliVersion: '0.2.0' }
+        f.coordinator.record([f.session], 'upgrade', 'v0.2.0')
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await f.coordinator.tick()
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.item().status).not.toBe('recovered')
+        f.machine.runnerState!.startedAt = 20
+        f.advance(5000)
+        f.coordinator.heartbeat(f.machine, ['s'], true)
+        await f.coordinator.tick()
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(f.item().status).toBe('recovered')
+    } finally { f.coordinator.stop(); f.store.close() }
+})

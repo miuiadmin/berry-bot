@@ -782,7 +782,7 @@ export class RpcGateway {
     }
 
     async stopRunner(machineId: string): Promise<void> {
-        await this.machineRpc(machineId, RPC_METHODS.StopRunner, {})
+        await this.machineRpc(machineId, RPC_METHODS.StopRunner, { intent: 'restart' })
     }
 
     async upgradeRunner(

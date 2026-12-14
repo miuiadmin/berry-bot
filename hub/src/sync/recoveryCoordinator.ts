@@ -128,6 +128,12 @@ export class RecoveryCoordinator {
 
     record(sessions: Session[], cause: RecoveryCause, version?: string): void {
         const targets = sessions.map(s => this.snapshot(s)).filter((t): t is RecoveryTarget => t !== null)
+        if (cause === 'upgrade' || cause === 'runner_restart') {
+            // Unlike a lost connection, planned maintenance can still be stopped before the RPC.
+            for (const key of this.waitingStops.keys()) this.flushStop(key)
+            this.store.record(targets, cause, this.now(), version?.replace(/^v(?=\d)/, ''))
+            return
+        }
         this.guard(() => this.store.record(targets, cause, this.now(), version))
     }
 

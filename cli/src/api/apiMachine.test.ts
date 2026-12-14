@@ -817,6 +817,22 @@ describe('ApiMachineClient SpawnHappySession handler', () => {
         return JSON.parse(raw) as unknown
     }
 
+    it.each([
+        [{ intent: 'restart' }, 'restart'], [{}, 'restart'], [{ intent: 'stop' }, undefined]
+    ] as const)('distinguishes supervised restart from an explicit stop: %j', async (params, expected) => {
+        const machine = makeMachine('supervised-restart')
+        const client = new ApiMachineClient('cli-token', machine, [workspaceRoot])
+        const requestShutdown = vi.fn()
+        vi.stubEnv('BERRY_RUNNER_SUPERVISED', '1')
+        try {
+            client.setRPCHandlers({ spawnSession: vi.fn(), stopSession: vi.fn(), requestShutdown })
+            const rpc = (client as unknown as { rpcHandlerManager: { handleRequest: (req: { method: string; params: string }) => Promise<string> } }).rpcHandlerManager
+            await rpc.handleRequest({ method: `${machine.id}:stop-runner`, params: JSON.stringify(params) })
+            await vi.waitFor(() => expect(requestShutdown).toHaveBeenCalledWith(expected))
+            expect(requestShutdown).toHaveBeenCalledTimes(1)
+        } finally { client.shutdown(); vi.unstubAllEnvs() }
+    })
+
     it('forwards collaborationMode and serviceTier to spawnSession', async () => {
         const machine = makeMachine('machine-spawn-1')
         const client = new ApiMachineClient('cli-token', machine, [workspaceRoot])

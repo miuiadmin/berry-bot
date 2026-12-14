@@ -141,7 +141,7 @@ type MachineRpcHandlers = {
         sessionId: string,
         opts?: { processStartMarker?: string }
     ) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>
-    requestShutdown: (reason?: 'upgrade') => void
+    requestShutdown: (reason?: 'upgrade' | 'restart') => void
     requestHandoff?: () => Promise<'started' | 'already_current' | 'disabled' | 'busy'>
 }
 
@@ -897,8 +897,17 @@ export class ApiMachineClient {
             return { status }
         })
 
-        this.rpcHandlerManager.registerHandler(RPC_METHODS.StopRunner, () => {
-            setTimeout(() => requestShutdown(), 100)
+        this.rpcHandlerManager.registerHandler(RPC_METHODS.StopRunner, (raw: unknown) => {
+            // Old Core used {} for restart-runner. Manual service stops use the local
+            // management socket and must keep the durable stop marker.
+            const params = raw as { intent?: unknown } | null
+            if (params?.intent !== undefined && params.intent !== 'restart' && params.intent !== 'stop') {
+                throw new Error('Invalid runner shutdown intent')
+            }
+            const supervised = process.env.BERRY_RUNNER_SUPERVISED === '1'
+            if (params?.intent === 'restart' && !supervised) throw new Error('Supervisor not available')
+            const restart = supervised && params?.intent !== 'stop'
+            setTimeout(() => requestShutdown(restart ? 'restart' : undefined), 100)
             return { message: 'Runner stop request acknowledged' }
         })
 

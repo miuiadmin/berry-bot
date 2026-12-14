@@ -291,7 +291,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   //
   // In case the setup malfunctions - our signal handlers will not properly
   // shut down. We will force exit the process with code 1.
-  let requestShutdown: (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => void;
+  let requestShutdown: (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string) => void;
   /**
    * The fallback armed by the latest shutdown request: a forced exit with
    * code 1 a second on, for a start that malfunctions before the cleanup can
@@ -303,7 +303,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   let shutdownFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Whether the cleanup has begun: the fallback's line says which it found — a start that never got that far, or a cleanup still waiting. */
   let cleanupStarted = false;
-  let resolvesWhenShutdownRequested = new Promise<({ source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string })>((resolve) => {
+  let resolvesWhenShutdownRequested = new Promise<({ source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string })>((resolve) => {
     requestShutdown = (source, errorMessage) => {
       if (source === 'berry-bot-cli' || source === 'berry-bot-app') markRunnerStopped();
       logger.debug(`[RUNNER RUN] Requesting shutdown (source: ${source}, errorMessage: ${errorMessage})`);
@@ -2313,7 +2313,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       apiMachine.setRPCHandlers({
         spawnSession: managed(spawnSession),
         stopSession: managed(stopSession),
-        requestShutdown: (reason?: 'upgrade') => requestShutdown(reason === 'upgrade' ? 'os-signal' : 'berry-bot-app'),
+        requestShutdown: (reason?: 'upgrade' | 'restart') => requestShutdown(reason ?? 'berry-bot-app'),
         requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('rpc') : Promise.resolve('disabled'),
       });
       apiMachine.connect();
@@ -2629,7 +2629,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     handoffTimer = restartOnStaleVersionAndHeartbeat;
 
     // Setup signal handlers
-    const cleanupAndShutdown = async (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
+    const cleanupAndShutdown = async (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string) => {
       cleanupStarted = true;
       if (!ownsService) process.exit(0);
       logger.debug(`[RUNNER RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
@@ -2681,7 +2681,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       await waitForLaunchHandovers();
 
       logger.debug('[RUNNER RUN] Cleanup completed, exiting process');
-      process.exit(0);
+      // launchd KeepAlive.SuccessfulExit=false and on-failure supervisors require
+      // a nonzero exit for a requested replacement. Never relaunch after a later stop.
+      const replacing = (source === 'restart' || source === 'upgrade') && !runnerManuallyStopped();
+      process.exit(replacing ? 75 : 0);
     };
 
     logger.debug('[RUNNER RUN] Runner started successfully, waiting for shutdown request');

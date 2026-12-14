@@ -13,6 +13,7 @@ const root = resolve(import.meta.dirname, '../..')
 const legacy = process.env.BERRY_CONTINUITY_BASE ? realpathSync(process.env.BERRY_CONTINUITY_BASE) : null
 let useOldAgent = Boolean(legacy)
 let useOldCore = false
+const supervise = process.env.BERRY_CONTINUITY_SUPERVISOR === '1'
 const host = '127.0.0.1'
 const token = randomBytes(32).toString('hex')
 const home = realpathSync(mkdtempSync('/tmp/berry-continuity-'))
@@ -113,7 +114,7 @@ async function startCore() {
 }
 
 async function startAgent() {
-    agent = launch('cli', ['runner', 'start-sync', '--workspace-root', work], { BERRY_HOME: agentHome })
+    agent = launch('cli', ['runner', 'start-sync', '--workspace-root', work], { BERRY_HOME: agentHome, BERRY_RUNNER_SUPERVISED: supervise ? '1' : '0' })
     return until('runner registered', async () => {
         const state = `${agentHome}/runner.state.json`
         if (!existsSync(state)) return
@@ -292,6 +293,19 @@ async function run() {
         await until('new Core reattachment', async () => (await b(session)).session.active)
         assert.equal((await a(receipt)).sessionId, sid)
         await turn(b, a, 'after-upgrade')
+    }
+    if (supervise) {
+        const exited = once(agent, 'exit', { signal: AbortSignal.timeout(15_000) })
+        const since = Date.now()
+        const result = await b(`${machine}/restart-runner`, {})
+        assert(result.message, 'missing restart acknowledgement')
+        const [code, signal] = await exited
+        assert.equal(signal, null)
+        assert.equal(code, 75, 'the supervisor needs an explicit restart exit')
+        assert(!existsSync(`${agentHome}/runner.state.json.stopped`), 'restart became a manual stop')
+        assert.equal(await startAgent(), id)
+        await checkRecovery(since)
+        await turn(b, a, 'after-supervised-restart')
     }
     await Promise.all([a.close(), b.close()])
     console.log(`PASS: ${inputs.length} turns, one wrapper, one adapter; both clients closed`)
