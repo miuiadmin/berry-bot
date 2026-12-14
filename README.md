@@ -13,8 +13,8 @@ Berry Bot 让你在手机、平板与浏览器中随时随地操控运行在自�
 ## 核心特性
 
 ### 1. 统一版本与独立 API 契约（Unified Versioning & API Version）
-- **四端统一版本号**：Hub、Runner/CLI、Web、Berry Bot Android（含 Web Shell / iOS）共享同一套语义化版本号（从 **`v0.1.0`** 重新出发），一次发版同步产出全平台可执行文件与签名 APK。
-- **独立 `API 版本`（当前 `v1`）**：将应用演进版本与 Hub ↔ Runner ↔ Client 的通信契约解耦。`/health` 响应体、HTTP 响应头 `X-Berry-Api-Version`、`hapi --version` 以及 Web / Android「关于」页均明确展示 `API Version`。详见 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
+- **各端统一版本号**：Hub、Runner/CLI、Web、Berry Bot Android 和 iOS 共享同一套语义化版本号（从 **`v0.1.0`** 重新出发），一次发版同步产出全平台可执行文件与签名 APK。
+- **独立 `API 版本`（当前 `v1`）**：将应用演进版本与 Hub ↔ Runner ↔ Client 的通信契约解耦。`/health` 响应体、HTTP 响应头 `X-Berry-Api-Version`、`berry-bot --version` 以及 Web / Android「关于」页均明确展示 `API Version`。详见 [`docs/VERSIONING.md`](docs/VERSIONING.md)。
 
 ### 2. Berry Bot 原生 Android 客户端（`com.berry.bot`）
 - **进入会话零闪烁**：LRU 详情保活、首帧同步快照与跨会话共享 Markdown 缓存、视口收缩同帧锚底，杜绝进入对话时的标题空态、骨架闪屏、裸 Markdown 闪烁与列表回弹。
@@ -34,12 +34,11 @@ Berry Bot 让你在手机、平板与浏览器中随时随地操控运行在自�
 
 ```text
 berry-bot/
-├── shared/        # @hapi/protocol — 统一版本号、API_VERSION、协议 Schema 与共享类型
+├── shared/        # @berry/protocol — 统一版本号、API_VERSION、协议 Schema 与共享类型
 ├── hub/           # 自托管 Hub 服务（HTTP API、SSE、SQLite 持久化、RPC 网关与同步引擎）
 ├── cli/           # Runner 与 CLI（DSH / Claude Code / Codex / OpenCode / Gemini 等代理适配）
 ├── web/           # React + Vite Web / PWA 前端（内嵌进 Hub 单二进制）
 ├── android/       # Berry Bot 原生 Android 客户端（Kotlin + Jetpack Compose）
-├── android-web/   # Android WebView 轻量外壳（run.hapi.web）
 ├── ios/           # 原生 iOS / macOS Catalyst 客户端
 ├── deploy/        # 生产 Hub 原子换装（swap-hub.sh）与六步验收脚本（acceptance-restart.sh）
 └── docs/          # 协议契约、版本规范与架构设计文档
@@ -51,23 +50,23 @@ berry-bot/
 
 ### 1. 下载正式发行版
 前往 [**Releases**](https://github.com/miuiadmin/berry-bot/releases/latest) 获取对应平台的二进制与签名 APK：
-- `hapi-linux-x64-baseline` / `hapi-linux-arm64` — Linux Hub & Runner
-- `hapi-darwin-arm64` / `hapi-darwin-x64` — macOS Runner & CLI
-- `hapi-windows-x64.exe` — Windows CLI
+- `berry-bot-linux-x64-baseline` / `berry-bot-linux-arm64` — Linux Hub & Runner
+- `berry-bot-darwin-arm64` / `berry-bot-darwin-x64` — macOS Runner & CLI
+- `berry-bot-windows-x64.exe` — Windows CLI
 - `berry-bot-android-<version>-<versionCode>.apk` — Berry Bot 原生 Android 客户端
 - `checksums.sha256` — 全量产物的 SHA-256 校验清单
 
 ### 2. 启动 Hub 与 Runner
 ```bash
 # 查看统一版本与 API 版本
-hapi --version
-# -> hapi version: 0.1.0 (api v1)
+berry-bot --version
+# -> berry-bot version: 0.1.0 (api v1)
 
 # 在服务器启动 Hub（默认端口 3006）
-hapi hub
+berry-bot hub
 
 # 在开发机启动常驻 Runner
-hapi runner start --workspace-root ~/code
+berry-bot runner start --workspace-root ~/code
 ```
 
 ### 3. 本地开发与测试
@@ -88,6 +87,20 @@ bun run test:web
 cd android
 ./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
+
+---
+
+## 开发文档与 Agent 协作规范
+
+本仓库已建立完整的开发者与 AI Coding Agent 协作文档体系：
+
+- [**AGENTS.md**](AGENTS.md) — AI Agent 与贡献者协作总纲、仓库不变量与验证门禁
+- [**docs/DEVELOPMENT.md**](docs/DEVELOPMENT.md) — 开发者总手册（模块架构、测试命令、打包与原子部署 SOP）
+- [**docs/VERSIONING.md**](docs/VERSIONING.md) — 四端统一版本号（`0.1.0`）与独立 `API 版本`（`v1`）契约规范
+- [**docs/DESIGN.md**](docs/DESIGN.md) & [**android/docs/BERRY_DESIGN_SPEC.md**](android/docs/BERRY_DESIGN_SPEC.md) — Android 原生 Berry Design 设计规范
+- [**docs/RELEASE.md**](docs/RELEASE.md) & [**docs/README.md**](docs/README.md) — 发版签名规范与完整文档索引
+
+> **跨端协作原则**：**Berry Bot Android 客户端（`com.berry.bot`）与 Web 客户端的设计语言已经正式分叉**，各自服务移动端原生体验与桌面浏览器工作台，**没有必要同步视觉设计**；但**所有业务功能、交互能力与底层 API/SSE 协议必须在两端保持同步**。
 
 ---
 

@@ -1,19 +1,18 @@
 # 文档索引（Berry Bot）
 
-上游 HAPI 的文档仍在各自位置（`docs/guide/`、`docs/api/`、`android/README.md` 等）。下面只列
-本分叉自己会变的那部分。
+Berry Bot 独立仓库（`miuiadmin/berry-bot`）的开发与架构文档索引。用户使用指南与接口参考位于 `docs/guide/`、`docs/api/` 及各子包 `README.md`；以下为核心工程与协作规范文档：
 
 | 文档 | 内容 |
 |---|---|
-| [UPSTREAM.md](UPSTREAM.md) | 与 `tiann/hapi` 的关系：怎么同步、什么留在这里、什么值得提 PR 回上游、发布与签名身份。 |
-| [VERSIONING.md](VERSIONING.md) | API v1 的版本与兼容约定。 |
-| [DESIGN.md](DESIGN.md) | 设计定位与交互总则（手机优先：能力对齐、交互不照搬）。 |
-| [../android/docs/BERRY_DESIGN_SPEC.md](../android/docs/BERRY_DESIGN_SPEC.md) | **Berry Design 正式规范**：圆角/色彩/动效/组件分层与右对齐不变量。DESIGN.md 是它的总则版。 |
-| [RELEASE.md](RELEASE.md) | 版本号、签名、GitHub Release 与更新检查、门禁命令。 |
-| [ROADMAP.md](ROADMAP.md) | 做什么、明确不做什么、后续候选。 |
-| [android-chat-render-pipeline-v2.md](android-chat-render-pipeline-v2.md) | 安卓聊天渲染与同步管线的 RFC（源码复核 + 实施设计）。 |
+| [../AGENTS.md](../AGENTS.md) | **AI Agent 与贡献者协作总纲**：仓库定位、Android/Web 设计分叉与功能同步原则、跨模块不变量与验证门禁。 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | **开发者总手册**：Monorepo 架构分工、Web 与 Android 协作规范、本地开发/测试/构建与线上部署 SOP。 |
+| [VERSIONING.md](VERSIONING.md) | 统一应用版本号（`0.1.0`）与独立 `API 版本`（`v1` / `X-Berry-Api-Version`）契约规范。 |
+| [DESIGN.md](DESIGN.md) | Android 客户端设计定位与交互总则（明确 **Android 与 Web 设计语言分叉不同步，但功能必须同步**）。 |
+| [../android/docs/BERRY_DESIGN_SPEC.md](../android/docs/BERRY_DESIGN_SPEC.md) | **Berry Design 正式规范（Android 专属）**：圆角/色彩/动效/组件分层与右对齐不变量。 |
+| [RELEASE.md](RELEASE.md) | 统一发版、签名身份、GitHub Release 产物与构建门禁。 |
+| [ROADMAP.md](ROADMAP.md) | 当前阶段目标、明确边界与后续候选方向。 |
+| [android-chat-render-pipeline-v2.md](android-chat-render-pipeline-v2.md) | Android 聊天渲染与双游标同步管线 RFC 与实施设计。 |
 
-## 一条分支
+## 主分支模型
 
-`main` 同时承载 hub / CLI / relay / shared / web / iOS 与我们的安卓客户端；发布从它出，
-上游同步也合进它（`scripts/sync-upstream.sh`，`android/` 永远取我们自己的）。
+`main` 为唯一主开发与发布分支，统一承载 `shared` / `hub` / `cli` / `web` / `android` / `android-web` / `ios` / `relay` 与 `docs`；正式版本统一从 `main` 打语义化标签 `vX.Y.Z` 发布。
