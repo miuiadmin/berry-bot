@@ -296,9 +296,12 @@ if [ "$SKIP_DB_BACKUP" -eq 0 ] && [ -f "$DB" ]; then
         DB_BACKUP="${DB}.bak.pre-${TAG}-${STAMP}"
         # `.backup` and not `cp`: the hub holds the database in WAL mode.
         sqlite3 "$DB" ".backup '$DB_BACKUP'" || die "$EX_BACKUP" "could not back up $DB"
-        log "database backed up: $DB_BACKUP"
+        [ -s "$DB_BACKUP" ] && [ "$(sqlite3 -readonly "$DB_BACKUP" 'PRAGMA quick_check')" = ok ] \
+            || die "$EX_BACKUP" "database backup failed verification (service unchanged)"
+        chmod 600 "$DB_BACKUP" || die "$EX_BACKUP" "cannot secure database backup"
+        log "database backed up and checked: $DB_BACKUP"
     else
-        log "WARN: sqlite3 is not here; $DB was not backed up"
+        die "$EX_BACKUP" "sqlite3 missing; cannot back up $DB (service unchanged)"
     fi
 fi
 
@@ -440,8 +443,10 @@ phase=receipt
     printf 'previousPid=%s\npid=%s\npreviousActiveEnter=%s\n' "$PREV_PID" "$NEW_PID" "$PREV_ACTIVE_ENTER"
     printf 'health=%s\n' "$(python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)))' <<< "$HEALTH_BODY")"
     if [ -n "$BACKUP_BIN" ]; then
-        printf 'rollback=sudo %s --tag %s --expect-app-version %s --asset %s --sha256 %s\n' \
-            "$0" "${PREV_VERSION:-<previous-tag>}" "${PREV_APP:-<previous-app-version>}" "$BACKUP_BIN" "$PREV_SHA"
+        # Pin all instance selectors: a rollback must never fall back to a different service.
+        printf 'rollback=sudo env DB_PATH=%q SWAP_DROPIN_DIR=%q bash %q --service %q --bin %q --data-dir %q --health-url %q --stage-dir %q --tag %q --expect-app-version %q --asset %q --sha256 %q\n' \
+            "$DB" "$DROPIN_DIR" "$(realpath "$0")" "$SERVICE" "$BIN" "$DATA_DIR" "$HEALTH_URL" \
+            "$STAGE_DIR/rollback-$STAMP" "${PREV_VERSION:-<previous-tag>}" "${PREV_APP:-<previous-app-version>}" "$BACKUP_BIN" "$PREV_SHA"
     fi
     printf 'result=installed\n'
 } >> "$RECEIPT"

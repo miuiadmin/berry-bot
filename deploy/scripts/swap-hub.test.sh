@@ -141,6 +141,13 @@ STUB
     cat > "$FIX/stub/sqlite3" <<'STUB'
 #!/usr/bin/env bash
 # sqlite3 <db> ".backup '<path>'"
+if [ "$1" = '-readonly' ]; then
+    if [ "$FAULT" = corrupt-backup ]; then echo corrupt; else echo ok; fi
+    exit 0
+fi
+backup=${2#*.backup \'}
+backup=${backup%\'}
+printf 'fixture database\n' > "$backup"
 printf 'backed up\n' > "${FAKE_DB_BACKUP_LOG:-/dev/null}"
 exit 0
 STUB
@@ -192,6 +199,18 @@ grep -q "^previousSha256=" "$FIX/stage/RECEIPT.txt" 2>/dev/null && pass "the rec
 ls "$FIX/data/settings.json.bak.pre-$TAG-"* >/dev/null 2>&1 && pass "backs up settings.json" || fail "settings.json was not backed up"
 [ -f "$FIX/bin/berry-bot.bak.pre-$TAG-prev" ] && pass "keeps the previous binary for a rollback" || fail "no rollback binary"
 [ ! -d "$FIX/state/swap.lock.d" ] && pass "releases the lock" || fail "the lock was left behind"
+for pin in "--service berry-hub" "--bin $FIX/bin/berry-bot" "--health-url http://fixture.invalid/health" "--data-dir $FIX/data" "DB_PATH=$FIX/data/berry.db"; do
+    grep -Fq -- "$pin" "$FIX/stage/RECEIPT.txt" && pass "rollback pins $pin" || fail "missing $pin"
+done
+teardown_fixture
+
+setup_fixture
+printf 'fixture' > "$FIX/data/berry.db"
+FAULT=corrupt-backup
+run_swap
+status=$?
+[ "$status" -eq 4 ] && pass "rejects unreadable backup" || fail "bad backup exit $status"
+stopped && fail "stopped before a usable backup" || pass "preserves service when backup check fails"
 teardown_fixture
 
 # ---- 2. a build that is not the one on the checksums ---------------------------
