@@ -48,6 +48,7 @@ CLI wraps agents → Hub (Socket.IO) → Web / Berry Bot Android / iOS clients (
 详见 [docs/VERSIONING.md](docs/VERSIONING.md)：
 
 - **统一应用版本号（Unified App Version）**：`shared`、`hub`、`cli`、`web`、`android`、`android-web`、`ios` 共享同一语义化版本号（当前起自 `0.1.0`）。发版时通过 Git Tag `vX.Y.Z` 统一产出全平台单二进制与签名 APK。
+- **发版固定为 `0.2.x`**：常规发版只将补丁号加 1，最高 `0.2.9999`。版本与 OTA 按整数分段比较（`0.2.9` → `0.2.10`）。到达上限后暂停，除非用户明确要求，否则不得切换版本系列。详见 [0.2.x 发布规则](docs/VERSIONING.md#02x-发布规则)。
 - **独立 API 版本（`API_VERSION`）**：定义于 `shared/src/version.ts`（当前 `API_VERSION = 1`，HTTP 响应头 `X-Berry-Api-Version: 1`）与 `android/core/protocol/.../ProtocolVersion.kt`（`SUPPORTED_API_VERSION = 1`）。`GET /health`、`berry-bot --version`、Web 与 Android「设置 → 关于」均独立展示应用版本与 API 版本。
 
 ---
