@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import app.berry.companion.CrashLogStore
 import androidx.annotation.RequiresApi
+import app.berry.companion.feature.agentupgrade.AgentUpgradeCoordinator
 import app.berry.companion.feature.chat.ChatUiSnapshotCache
 import app.berry.companion.feature.chat.composer.AttachmentDrafts
 import app.berry.companion.ui.markdown.MarkdownRenderCache
@@ -579,6 +580,20 @@ class HubGraph(
         )
 
     /**
+     * The hub's one agent-OTA upgrade owner (web `useAgentUpgrade` hoisted):
+     * every surface — the home version banner, the machines page — starts
+     * upgrades through it, reads the live `runnerState.upgrade` record it
+     * folds, and shares the elastic device-list re-read while an upgrade is
+     * in flight. One guarded request per machine, never a resend.
+     */
+    val agentUpgrade: AgentUpgradeCoordinator = AgentUpgradeCoordinator(
+        machines = machineStore.machines,
+        upgradeRunner = { machineId -> session.api.upgradeMachineRunner(machineId) },
+        scope = scope,
+        refreshMachines = machineStore::scheduleRefresh,
+    )
+
+    /**
      * Runner version-skew banner state (slice C-②): machines missing required
      * capabilities + the manual restart exit.
      */
@@ -587,7 +602,7 @@ class HubGraph(
             machines = machineStore.machines,
             restartRunner = { machineId -> session.api.restartMachineRunner(machineId) },
             scope = scope,
-            upgradeRunner = { machineId -> session.api.upgradeMachineRunner(machineId) },
+            upgrade = agentUpgrade,
         )
 
     /**
@@ -829,7 +844,14 @@ class HubGraph(
                 }
             }
         }
-        if (foreground) configureReadState()
+        if (foreground) {
+            // Web `visibilitychange` parity for watched agent upgrades: coming
+            // back re-reads the device list while one is in flight (the polls
+            // slept in the background) and recomputes the rows' wording for
+            // the time that passed there. Read-only — never a resend.
+            agentUpgrade.onAppForeground()
+            configureReadState()
+        }
     }
 
     /**

@@ -2454,6 +2454,25 @@
     <string name="machines_upgrade_phase_pending">Installed — verification pending</string>
     <string name="machines_upgrade_phase_pending_detail">Sessions are still being restored and verified; the upgrade is not complete yet.</string>
     <string name="machines_upgrade_phase_verified">Verified — sessions restored and checked</string>
+    <!-- Agent OTA upgrade notes (web `settings.machines.ota.*`): the live manager record
+         `machine.runnerState.upgrade` in words. Only a same-pid active manager is trusted;
+         four minutes without an update turn the wait into verification, never a failure. -->
+    <string name="agent_upgrade_note_sending">Requesting an Agent update. Waiting for the device to respond…</string>
+    <string name="agent_upgrade_note_checking">Checking for an Agent update…</string>
+    <string name="agent_upgrade_note_installing">The device is installing the update. No further action is needed.</string>
+    <string name="agent_upgrade_note_waiting_idle">Let the model finish its current work. The Agent will switch automatically.</string>
+    <string name="agent_upgrade_note_switching">Switching versions. Waiting for the new Agent to reconnect…</string>
+    <string name="agent_upgrade_note_manual">Check the Agent on the device and switch versions manually.</string>
+    <string name="agent_upgrade_note_unknown">No confirmation yet. Refresh the device status before trying again.</string>
+    <string name="agent_upgrade_note_pending">Update acknowledged. Waiting for the device to reconnect and confirm its version.</string>
+    <string name="agent_upgrade_note_checked">Checked. No newer release found.</string>
+    <string name="agent_upgrade_note_available">An update is available. Review the release before upgrading.</string>
+    <string name="agent_upgrade_note_running">Agent %1$s is now running.</string>
+    <string name="agent_upgrade_fail_certificate">The device could not verify the update server certificate. Check its network or contact your administrator. No session restart is needed.</string>
+    <string name="agent_upgrade_fail_offline">Device offline. Check the version after it reconnects.</string>
+    <string name="agent_upgrade_fail_integrity">Package verification failed. Check the release source before retrying.</string>
+    <string name="agent_upgrade_recheck">Check again</string>
+    <string name="agent_upgrade_dismiss">Dismiss</string>
     <string name="machines_recovery_title">Recovery report</string>
     <string name="machines_recovery_check">Check recovery</string>
     <string name="machines_recovery_checking">Checking…</string>

@@ -2435,6 +2435,25 @@
     <string name="machines_upgrade_phase_pending">已安装 — 待核验</string>
     <string name="machines_upgrade_phase_pending_detail">会话仍在恢复与核验，升级尚未完成。</string>
     <string name="machines_upgrade_phase_verified">已核验 — 会话已恢复并核验</string>
+    <!-- Agent OTA 升级提示（对应 web `settings.machines.ota.*`）：实时管理器记录
+         `machine.runnerState.upgrade` 的文字版。仅同 PID 的活动管理器可信；
+         四分钟无更新转为核验，绝不谎称失败或重发。 -->
+    <string name="agent_upgrade_note_sending">正在请求升级 Agent，等待设备响应…</string>
+    <string name="agent_upgrade_note_checking">正在检查 Agent 更新…</string>
+    <string name="agent_upgrade_note_installing">设备正在安装更新，无需重复操作。</string>
+    <string name="agent_upgrade_note_waiting_idle">请让模型完成当前运行，结束后 Agent 会自动切换到新版本。</string>
+    <string name="agent_upgrade_note_switching">正在切换版本，等待新版 Agent 重新连接…</string>
+    <string name="agent_upgrade_note_manual">请在设备上核对 Agent 状态并手动切换版本。</string>
+    <string name="agent_upgrade_note_unknown">暂时未收到确认。请刷新设备状态，核对版本后再操作。</string>
+    <string name="agent_upgrade_note_pending">已收到升级回执，正在等待设备重新连接并确认版本。</string>
+    <string name="agent_upgrade_note_checked">已检查，当前没有新版本。</string>
+    <string name="agent_upgrade_note_available">发现新版本，请确认后再升级。</string>
+    <string name="agent_upgrade_note_running">Agent %1$s 已在运行。</string>
+    <string name="agent_upgrade_fail_certificate">设备校验更新源证书失败。请检查设备网络或联系管理员，无需重启会话。</string>
+    <string name="agent_upgrade_fail_offline">设备离线，请等它重新连接后再检查版本。</string>
+    <string name="agent_upgrade_fail_integrity">安装包或签名未通过校验。请核对发布来源，暂勿重试安装。</string>
+    <string name="agent_upgrade_recheck">重新检查</string>
+    <string name="agent_upgrade_dismiss">关闭</string>
     <string name="machines_recovery_title">恢复报告</string>
     <string name="machines_recovery_check">检查恢复</string>
     <string name="machines_recovery_checking">检查中…</string>

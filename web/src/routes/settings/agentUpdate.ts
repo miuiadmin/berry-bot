@@ -31,6 +31,6 @@ export function upgradeFailureKey(error: unknown) {
     if (/certificate|CERT_|unable to verify|\bTLS\b|\bSSL\b/i.test(message)) return 'settings.machines.ota.certificate'
     if (/offline|machine_not_found|disconnected/i.test(message)) return 'settings.machines.ota.offline'
     if (/sha-?256|digest|checksum|signature|signed manifest/i.test(message)) return 'settings.machines.ota.integrity'
-    if (/timeout|timed out|no answer|network|fetch failed|HTTP (408|502|503|504)/i.test(message)) return 'settings.machines.ota.unknown'
+    if (/unknown_outcome|receipt unknown|timeout|timed out|no answer|network|fetch failed|HTTP (408|502|503|504)/i.test(message)) return 'settings.machines.ota.unknown'
     return 'settings.machines.upgradeRunnerFailed'
 }

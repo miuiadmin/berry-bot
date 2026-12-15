@@ -1,0 +1,79 @@
+import type { UpgradeRunnerRequest, UpgradeRunnerResponse } from '@berry/protocol'
+import type { RunnerState } from '@berry/protocol/schemas'
+
+export type UpgradeOutcome =
+    | { type: 'success'; result: UpgradeRunnerResponse }
+    | { type: 'error'; message: string; code: 'machine_not_found' | 'machine_offline' | 'upgrade_unsupported' | 'upgrade_failed' | 'unknown_outcome' }
+
+type Entry = {
+    pid: number
+    start: number
+    target?: string
+    force: boolean
+    operation: Promise<UpgradeOutcome>
+    dispatched: boolean
+    settled: boolean
+}
+
+/** One install per authenticated machine generation, shared by fleet automation,
+ * Web and mobile. The RPC request completing is NOT a handoff receipt. */
+export class AgentUpgradeGate {
+    private readonly entries = new Map<string, Entry>()
+
+    run(namespace: string, id: string, state: RunnerState, current: string | undefined,
+        request: UpgradeRunnerRequest, start: (dispatching: (target: string) => void) => Promise<UpgradeOutcome>): Promise<UpgradeOutcome> {
+        const key = JSON.stringify([namespace, id])
+        const target = request.version?.replace(/^v/, '')
+        const {pid, startedAt, upgrade} = state
+        const conflict = (message: string): Promise<UpgradeOutcome> => Promise.resolve({type:'error',code:'upgrade_failed',message})
+        if (!pid || !startedAt) return conflict('Agent identity is not ready; verify the running process')
+        const prior = this.entries.get(key)
+        if (prior && prior.pid === pid && prior.start === startedAt) {
+            if ((target && target !== prior.target) || prior.force !== Boolean(request.force)) {
+                return conflict('Another Agent update is pending; verify its outcome before requesting a different update')
+            }
+            return prior.operation
+        }
+        if (prior) this.entries.delete(key)
+        // After Core restarts, rely on live, process-bound evidence. A matching
+        // version on disk is not permission to reinstall over the rollback copy.
+        if (upgrade?.pid === pid && state.status === 'running' && upgrade.phase !== 'failed') {
+            if (upgrade.targetVersion && current && ['waiting_idle','switching','manual'].includes(upgrade.phase)
+                && (!target || target === upgrade.targetVersion)) {
+                return Promise.resolve({type:'success',result:{status:'upgraded',phase:'pending',currentVersion:current,
+                    targetVersion:upgrade.targetVersion, handoffTriggered:upgrade.phase==='switching',
+                    message:'Agent installed; waiting for process handoff'}})
+            }
+            if (upgrade.phase === 'unknown' || Date.now() - upgrade.updatedAt < 240_000) {
+                return conflict('Agent update pending; verify the running version before retrying')
+            }
+        }
+        // Reserve before any await. A different generation can replace the slot
+        // while the old reply is on the wire; cleanup is fenced by object identity.
+        const entry: Entry = { pid,start:startedAt,target,force:Boolean(request.force),dispatched:false,settled:false,
+            operation: Promise.resolve().then(() => start(version => {
+                entry.target = version
+                entry.dispatched = true
+            })).then(outcome => {
+                entry.settled = true
+                if (outcome.type === 'success' && outcome.result.status === 'upgraded') return outcome
+                // A lost post-dispatch receipt stays unknown. An explicit failure or
+                // failed read-only discovery is safe to retry at the caller's option.
+                if (outcome.type === 'error' && entry.dispatched && outcome.code === 'unknown_outcome') return outcome
+                if (this.entries.get(key) === entry) this.entries.delete(key)
+                return outcome
+            }) }
+        this.entries.set(key,entry)
+        return entry.operation
+    }
+
+    registered(namespace: string, id: string, state: RunnerState | null): void {
+        const key = JSON.stringify([namespace,id])
+        const entry = this.entries.get(key)
+        if (entry?.settled && state?.pid && state.startedAt && (state.pid !== entry.pid || state.startedAt !== entry.start)) {
+            this.entries.delete(key)
+        }
+    }
+}
+
+export const UNKNOWN_INSTALL = 'Agent install receipt unknown; check the device before retrying'

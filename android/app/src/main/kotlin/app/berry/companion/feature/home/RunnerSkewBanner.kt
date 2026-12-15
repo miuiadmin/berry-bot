@@ -29,10 +29,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
+import app.berry.companion.feature.agentupgrade.AgentUpgradeSession
+import app.berry.companion.feature.agentupgrade.AgentUpgradeView
+import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
+import app.berry.companion.feature.agentupgrade.res
 import app.berry.protocol.wire.BerryJson
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.RunnerSkew
-import app.berry.protocol.wire.UpgradeRunnerResponse
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -83,14 +86,12 @@ data class RunnerSkewRowUi(
     val restarting: Boolean,
     /** Runner supports remote OTA upgrade via `POST /api/machines/:id/upgrade-runner`. */
     val canUpgradeOta: Boolean = false,
-    val upgrading: Boolean = false,
     /**
-     * RFC 002 `phase` of this machine's last OTA upgrade: `pending` /
-     * `installed` mean the upgrade is still owed its verification (sessions
-     * not yet handed back), `verified` means checked. Null before any upgrade
-     * or on an older runner — never read as verified.
+     * The agent-OTA upgrade this row sees (`runnerState.upgrade` + this app's
+     * own request, folded): live phase wording, the button's gate, and the
+     * four-minute verification verdict. Null with no upgrade session.
      */
-    val upgradePhase: String? = null,
+    val upgrade: AgentUpgradeView? = null,
     /**
      * Why Restart waits while it is disabled (web `restartTitle`): no newer
      * CLI on disk, or no supervisor; null while the button is live.
@@ -117,29 +118,36 @@ data class RunnerSkewUiState(
  * `machine.active &&` on its side of the same contract). Minimize/snooze are
  * process-lifetime memory, matching the web's sessionStorage scope; the
  * snooze un-dismisses itself via a delayed clear.
+ *
+ * Agent-OTA upgrades go through the shared [upgrade] session (web
+ * `useAgentUpgrade`): the live `runnerState.upgrade` record and this app's
+ * own request state fold into every row, so a long wait shows its real
+ * phase, a second tap never sends twice, and a device another manager (the
+ * Core's auto loop, another client, a person at the terminal) is already
+ * upgrading is watched, not re-asked.
  */
 class RunnerSkewChrome(
     machines: StateFlow<List<Machine>>,
     private val restartRunner: suspend (machineId: String) -> Unit,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
-    private val upgradeRunner: (suspend (machineId: String) -> UpgradeRunnerResponse)? = null,
+    private val upgrade: AgentUpgradeSession? = null,
 ) {
     private val minimized = MutableStateFlow(false)
     private val dismissedUntilMs = MutableStateFlow(0L)
     private val restartingId = MutableStateFlow<String?>(null)
-    private val upgradingId = MutableStateFlow<String?>(null)
     private val restartError = MutableStateFlow<String?>(null)
 
-    /** RFC 002: the last upgrade answer's phase per machine, so a row can say an upgrade is not done yet. */
-    private val upgradePhases = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** The shared session's folded upgrade views (empty when there is no session). */
+    private val upgradeViews: StateFlow<Map<String, AgentUpgradeView>> =
+        upgrade?.views ?: MutableStateFlow(emptyMap())
 
     val state: StateFlow<RunnerSkewUiState> =
         combine(
             combine(machines, minimized, dismissedUntilMs) { list, isMin, until -> Triple(list, isMin, until) },
-            combine(restartingId, upgradingId, restartError) { restarting, upgrading, error -> Triple(restarting, upgrading, error) },
-            upgradePhases,
-        ) { (list, isMin, until), (restarting, upgrading, error), phases ->
+            combine(restartingId, restartError) { restarting, error -> restarting to error },
+            upgradeViews,
+        ) { (list, isMin, until), (restarting, error), views ->
                 RunnerSkewUiState(
                     rows = list
                         .filter { RunnerSkew.isMachineCapabilitySkewed(it.metadata?.capabilities) }
@@ -147,7 +155,7 @@ class RunnerSkewChrome(
                             val metadata = machine.metadata
                             val newerOnDisk = RunnerSkew.cliBinaryUpdatedOnDisk(metadata)
                             val supervised = metadata?.supervisedRestart == true
-                            val supportsOta = upgradeRunner != null
+                            val supportsOta = upgrade != null
                                 && !newerOnDisk
                                 && RunnerSkew.CAPABILITY_UPGRADE_RUNNER in (metadata?.capabilities ?: emptyList())
                             RunnerSkewRowUi(
@@ -158,8 +166,7 @@ class RunnerSkewChrome(
                                 canRestart = newerOnDisk && supervised,
                                 restarting = restarting == machine.id,
                                 canUpgradeOta = supportsOta,
-                                upgrading = upgrading == machine.id,
-                                upgradePhase = phases[machine.id],
+                                upgrade = views[machine.id],
                                 restartBlock = if (supportsOta) null else RunnerSkewRestartBlock.of(newerOnDisk, supervised),
                             )
                         },
@@ -206,40 +213,13 @@ class RunnerSkewChrome(
         }
     }
 
-    /** `POST /api/machines/:id/upgrade-runner` via [upgradeRunner]. */
+    /**
+     * `POST /api/machines/:id/upgrade-runner` through the shared session: one
+     * guarded request per machine (synchronous lock, live-manager guard), with
+     * the live record — not a spinner — carrying the wait.
+     */
     fun upgrade(machineId: String) {
-        val gateway = upgradeRunner ?: return
-        if (upgradingId.value != null || restartingId.value != null) return
-        scope.launch {
-            upgradingId.value = machineId
-            restartError.value = null
-            try {
-                val res = gateway(machineId)
-                if (res.status == "error") {
-                    restartError.value = res.message
-                } else {
-                    // RFC 002: the phase is the upgrade's honest progress — kept
-                    // so the row can say an `upgraded` answer still owes its
-                    // verification (sessions not yet handed back). Only
-                    // `verified` retires the note; an absent phase (an older
-                    // runner) never does, because silence is unverified.
-                    val phase = res.phase
-                    upgradePhases.value = when (phase) {
-                        UpgradeRunnerResponse.PHASE_PENDING,
-                        UpgradeRunnerResponse.PHASE_INSTALLED,
-                        UpgradeRunnerResponse.PHASE_VERIFIED,
-                        -> upgradePhases.value + (machineId to phase)
-                        else -> upgradePhases.value
-                    }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                restartError.value = friendlyRestartError(error.message)
-            } finally {
-                if (upgradingId.value == machineId) upgradingId.value = null
-            }
-        }
+        upgrade?.start(machineId)
     }
 
     private companion object {
@@ -373,6 +353,11 @@ fun RunnerSkewBanner(chrome: RunnerSkewChrome, modifier: Modifier = Modifier) {
 
 @Composable
 private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit, onUpgrade: () -> Unit = {}) {
+    // Web `upgrade.text ? … : newerOnDisk ? … : upgradeCliFirst`: while an
+    // upgrade says something, that sentence replaces the disk hint — it is
+    // the row's own state now, not background advice.
+    val upgradeBlocked = row.upgrade?.blocked == true
+    val upgradeVerify = row.upgrade?.verify == true
     Surface(
         color = SkewAmber.copy(alpha = 0.08f),
         contentColor = skewAmberText(),
@@ -396,26 +381,41 @@ private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit, onUpg
                             )
                         }
                     }
-                    Text(
-                        text = stringResource(
-                            if (row.newerBinaryOnDisk) R.string.runner_skew_binary_updated_hint
-                            else R.string.runner_skew_upgrade_cli_first,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = skewAmberHint(),
-                    )
-                }
-                if (row.canUpgradeOta) {
-                    TextButton(onClick = onUpgrade, enabled = !row.upgrading && !row.restarting) {
+                    // Web `upgrade.text ? … : newerOnDisk ? … : upgradeCliFirst`:
+                    // while an upgrade has something to say, that sentence
+                    // replaces the disk hint — it is the row's own state now.
+                    if (row.upgrade?.note == null) {
                         Text(
                             text = stringResource(
-                                if (row.upgrading) R.string.machines_upgrading_runner else R.string.machines_upgrade_runner,
+                                if (row.newerBinaryOnDisk) R.string.runner_skew_binary_updated_hint
+                                else R.string.runner_skew_upgrade_cli_first,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = skewAmberHint(),
+                        )
+                    }
+                }
+                if (row.canUpgradeOta) {
+                    // Web: disabled while anything owns the upgrade (a live
+                    // manager, this app's own request, an unconfirmed note);
+                    // the label only says "Upgrading…" while it is truly busy
+                    // — a verification prompt keeps the honest label.
+                    TextButton(
+                        onClick = onUpgrade,
+                        enabled = !upgradeBlocked && !row.restarting,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (upgradeBlocked && !upgradeVerify) R.string.machines_upgrading_runner
+                                else R.string.machines_upgrade_runner,
                             ),
                             maxLines = 1,
                         )
                     }
                 } else {
-                    TextButton(onClick = onRestart, enabled = row.canRestart && !row.restarting) {
+                    // A restart during an upgrade would tear down the very
+                    // handoff it is waiting for: the button waits too.
+                    TextButton(onClick = onRestart, enabled = row.canRestart && !row.restarting && !upgradeBlocked) {
                         Text(
                             text = stringResource(
                                 when {
@@ -442,35 +442,35 @@ private fun RunnerSkewRowCard(row: RunnerSkewRowUi, onRestart: () -> Unit, onUpg
                         .testTag("runner-skew-restart-reason"),
                 )
             }
-            // RFC 002 `phase`: an upgrade the runner answered `upgraded` for is
-            // still owed its session verification — the row says that in its own
-            // words instead of letting the button's disappearance read as done.
-            row.upgradePhase?.let { phase ->
-                val words = when (phase) {
-                    UpgradeRunnerResponse.PHASE_PENDING -> R.string.machines_upgrade_phase_pending
-                    UpgradeRunnerResponse.PHASE_INSTALLED -> R.string.machines_upgrade_phase_installed
-                    else -> null
-                }
-                if (words != null) {
-                    Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
-                        Text(
-                            text = stringResource(words),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = skewAmberHint(),
-                            modifier = Modifier.testTag("runner-skew-upgrade-phase"),
-                        )
-                        if (phase == UpgradeRunnerResponse.PHASE_PENDING) {
-                            Text(
-                                text = stringResource(R.string.machines_upgrade_phase_pending_detail),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = skewAmberHint(),
-                            )
-                        }
-                    }
+            // The upgrade's own sentence (web `upgrade.text` as a status
+            // span): the live record's phase, this app's request state, or
+            // the four-minute verification prompt — polite, so progress is
+            // heard without cutting a sentence.
+            row.upgrade?.note?.let { note ->
+                Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
+                    Text(
+                        text = noteText(note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (row.upgrade.failed == true) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            skewAmberHint()
+                        },
+                        modifier = Modifier
+                            .testTag("runner-skew-upgrade-note")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
         }
     }
+}
+
+/** The note in words, with its version where it carries one. */
+@Composable
+private fun noteText(note: AgentUpgradeNote): String = when (note) {
+    is AgentUpgradeNote.Running -> stringResource(note.res(), note.version)
+    else -> stringResource(note.res())
 }
 
 /** Tailwind amber-500 border, the web banner's `border-amber-500`. */

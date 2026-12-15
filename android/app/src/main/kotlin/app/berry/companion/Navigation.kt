@@ -3122,7 +3122,7 @@ private class MachinesViewModelHolder(hubGraph: HubGraph) : ViewModel() {
                 hubGraph.session.api.clearRestartStaleJob(meter.sessionId, meter)
             }
         },
-        upgradeRunnerGateway = { machineId -> hubGraph.session.api.upgradeMachineRunner(machineId) },
+        upgradeSession = hubGraph.agentUpgrade,
         // RFC 002's read-only device report: one GET, namespace-scoped by the
         // hub; a 404 stays an answer ("no report from this Core"), never a
         // clean one.

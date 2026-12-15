@@ -980,7 +980,20 @@ export const MachineMetadataSchema = z.object({
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
 
+/** An install is not a running version. This snapshot belongs to a single
+ * Runner process, and is cleared on verified generation change. */
+export const RunnerUpgradeProgressSchema = z.object({
+    phase: z.enum(['checking', 'installing', 'waiting_idle', 'switching', 'manual', 'unknown', 'failed']),
+    targetVersion: z.string().regex(/^\d+\.\d+\.\d+$/).max(64).optional(),
+    startedAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+    pid: z.number().int().positive(),
+}).refine(value => value.updatedAt >= value.startedAt)
+export type RunnerUpgradeProgress = z.infer<typeof RunnerUpgradeProgressSchema>
+
 export const RunnerStateSchema = z.object({
+    // Malformed diagnostics must never drop an otherwise usable machine.
+    upgrade: RunnerUpgradeProgressSchema.optional().catch(undefined),
     status: z.union([z.enum(['running', 'shutting-down']), z.string()]),
     pid: z.number().optional(),
     httpPort: z.number().optional(),

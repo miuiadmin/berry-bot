@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import app.berry.companion.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,13 +43,15 @@ import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
+import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
+import app.berry.companion.feature.agentupgrade.AgentUpgradeView
+import app.berry.companion.feature.agentupgrade.res
 import app.berry.protocol.wire.MACHINE_DISPLAY_NAME_MAX_LENGTH
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.MachineRecoveryItem
 import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.RunnerSkew
 import app.berry.protocol.wire.SessionRestartStaleJob
-import app.berry.protocol.wire.UpgradeRunnerResponse
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -84,7 +87,7 @@ fun MachinesScreen(
     val machines by viewModel.machines.collectAsState()
     val online by viewModel.online.collectAsState()
     val restart by viewModel.restart.state.collectAsState()
-    val upgradeStates by viewModel.upgradeStates.collectAsState()
+    val upgradeViews by viewModel.upgradeViews.collectAsState()
     val recoveryStates by viewModel.recoveryStates.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -108,8 +111,10 @@ fun MachinesScreen(
         onPreviewPlan = viewModel.restart::previewPlan,
         onClearStaleMeter = { meter -> scope.launch { viewModel.restart.clearStaleMeter(meter) } },
         onDismiss = viewModel.restart::dismiss,
-        upgradeStates = upgradeStates,
+        upgradeViews = upgradeViews,
         onUpgradeRunner = viewModel::upgradeRunner,
+        onRecheckUpgrade = viewModel::recheckUpgrade,
+        onDismissUpgrade = viewModel::dismissUpgrade,
         recoveryStates = recoveryStates,
         onCheckRecovery = viewModel::checkRecovery,
     )
@@ -144,8 +149,12 @@ internal fun MachinesScreenContent(
     /** Removes one stale background-job record the plan named (P6s). */
     onClearStaleMeter: (SessionRestartStaleJob) -> Unit = {},
     onDismiss: () -> Unit = {},
-    upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
+    upgradeViews: Map<String, AgentUpgradeView> = emptyMap(),
     onUpgradeRunner: ((String) -> Unit)? = null,
+    /** The four-minute note's exit: re-reads the device list, never resends an install. */
+    onRecheckUpgrade: ((String) -> Unit)? = null,
+    /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
+    onDismissUpgrade: ((String) -> Unit)? = null,
     /** RFC 002's read-only recovery report per machine, by machine id. */
     recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
     /** Asks the hub for one machine's report again (a probe, never a rerun); null hides the check. */
@@ -176,8 +185,10 @@ internal fun MachinesScreenContent(
             // row and takes the focus with it (web `restartDisabled`, 2026-12-11 audit; ported in P6t).
             onRestartMachine = if (isOwner) onAskMachine else null,
             restartEnabled = idle,
-            upgradeStates = upgradeStates,
+            upgradeViews = upgradeViews,
             onUpgradeRunner = if (isOwner) onUpgradeRunner else null,
+            onRecheckUpgrade = if (isOwner) onRecheckUpgrade else null,
+            onDismissUpgrade = if (isOwner) onDismissUpgrade else null,
             recoveryStates = recoveryStates,
             onCheckRecovery = onCheckRecovery,
             sessionName = sessionName,
@@ -247,8 +258,12 @@ internal fun MachineListContent(
     onRestartMachine: ((String) -> Unit)? = null,
     /** Whether that button may be pressed now: false while a run (or a confirm) of this page's own is open. */
     restartEnabled: Boolean = true,
-    upgradeStates: Map<String, RunnerUpgradeUiState> = emptyMap(),
+    upgradeViews: Map<String, AgentUpgradeView> = emptyMap(),
     onUpgradeRunner: ((String) -> Unit)? = null,
+    /** The four-minute note's exit: re-reads the device list, never resends an install. */
+    onRecheckUpgrade: ((String) -> Unit)? = null,
+    /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
+    onDismissUpgrade: ((String) -> Unit)? = null,
     recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
     onCheckRecovery: ((String) -> Unit)? = null,
     /** A session's name for the recovery report's rows, when the list still holds it. */
@@ -275,7 +290,7 @@ internal fun MachineListContent(
                         onlineCount = onlineOf(machine.id),
                         onRestart = onRestartMachine?.let { ask -> { ask(machine.id) } },
                         restartEnabled = restartEnabled,
-                        upgradeState = upgradeStates[machine.id],
+                        upgradeView = upgradeViews[machine.id],
                         onUpgradeRunner = if (
                             onUpgradeRunner != null
                             && machine.active
@@ -285,6 +300,8 @@ internal fun MachineListContent(
                         } else {
                             null
                         },
+                        onRecheckUpgrade = onRecheckUpgrade?.let { recheck -> { recheck(machine.id) } },
+                        onDismissUpgrade = onDismissUpgrade?.let { dismiss -> { dismiss(machine.id) } },
                         recoveryState = recoveryStates[machine.id],
                         onCheckRecovery = onCheckRecovery?.let { check -> { check(machine.id) } },
                         sessionName = sessionName,
@@ -323,8 +340,13 @@ internal fun MachineRow(
     onRestart: (() -> Unit)? = null,
     /** False while a run of the page's own is open: the button stays where it is, and waits. */
     restartEnabled: Boolean = true,
-    upgradeState: RunnerUpgradeUiState? = null,
+    /** The folded upgrade view (live `runnerState.upgrade` + this app's request); null when nothing is known. */
+    upgradeView: AgentUpgradeView? = null,
     onUpgradeRunner: (() -> Unit)? = null,
+    /** The four-minute note's exit: re-reads the device list, never resends; null hides the control. */
+    onRecheckUpgrade: (() -> Unit)? = null,
+    /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
+    onDismissUpgrade: (() -> Unit)? = null,
     /** This machine's read-only recovery report state (RFC 002); null = never asked. */
     recoveryState: MachineRecoveryUiState? = null,
     /** Asks the hub for the report again; null hides the check entirely. */
@@ -457,16 +479,22 @@ internal fun MachineRow(
             // One machine's sessions only: the same dialog, asked about this machine (web `MachineRow`).
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onUpgradeRunner != null) {
-                    val upgrading = upgradeState?.upgrading == true
+                    // Web: disabled while anything owns the upgrade (a live
+                    // manager on the device — another client's or the Core's
+                    // auto loop — or this app's own unconfirmed request). The
+                    // label only says "Upgrading…" while it is truly busy; a
+                    // verification prompt keeps the honest label.
+                    val blocked = upgradeView?.blocked == true
+                    val verify = upgradeView?.verify == true
                     val ver = machine.metadata?.happyCliVersion?.takeIf { it.isNotBlank() }
                     BerryButton(
-                        label = if (upgrading) {
+                        label = if (blocked && !verify) {
                             stringResource(R.string.machines_upgrading_runner)
                         } else {
                             stringResource(R.string.machines_upgrade_runner) + (ver?.let { " ($it)" } ?: "")
                         },
                         onClick = onUpgradeRunner,
-                        enabled = !saving && !upgrading,
+                        enabled = !saving && !blocked,
                         variant = BerryButtonVariant.Outline,
                         size = BerryButtonSize.Small,
                         modifier = Modifier.testTag("upgrade-runner-button"),
@@ -487,35 +515,50 @@ internal fun MachineRow(
                 }
             }
         }
-        upgradeState?.takeIf { !it.upgrading }?.let { state ->
+        upgradeView?.note?.let { note ->
             val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
-            // RFC 002 `phase`: only `verified` is a finished upgrade. `pending`
-            // (or `installed`) says so in its own words — the hub's "upgraded"
-            // status alone is never read here as permission to call it done.
-            val phaseWords = when (state.phase) {
-                UpgradeRunnerResponse.PHASE_PENDING -> stringResource(R.string.machines_upgrade_phase_pending)
-                UpgradeRunnerResponse.PHASE_INSTALLED -> stringResource(R.string.machines_upgrade_phase_installed)
-                UpgradeRunnerResponse.PHASE_VERIFIED -> stringResource(R.string.machines_upgrade_phase_verified)
-                else -> null
+            Text(
+                text = when (note) {
+                    is AgentUpgradeNote.Running -> stringResource(note.res(), note.version)
+                    else -> stringResource(note.res())
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (upgradeView.failed) red else MaterialTheme.berry.hint,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .testTag("machine-upgrade-note")
+                    // Progress is heard politely; a failure interrupts (web `role`).
+                    .semantics { liveRegion = if (upgradeView.failed) LiveRegionMode.Assertive else LiveRegionMode.Polite },
+            )
+            // The four-minute verification prompt keeps its honest label and
+            // gains the read-only exit: re-check the device, never resend.
+            if (upgradeView.verify && onRecheckUpgrade != null) {
+                TextButton(
+                    onClick = onRecheckUpgrade,
+                    modifier = Modifier.padding(start = 4.dp).testTag("machine-upgrade-recheck"),
+                ) {
+                    Text(stringResource(R.string.agent_upgrade_recheck), style = MaterialTheme.typography.labelMedium)
+                }
             }
-            if (phaseWords != null) {
-                Text(
-                    text = phaseWords,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.isError) red else MaterialTheme.berry.hint,
-                    modifier = Modifier.padding(top = 4.dp).testTag("machine-upgrade-phase"),
-                )
+            if (!upgradeView.blocked && upgradeView.progress == null && onDismissUpgrade != null) {
+                TextButton(
+                    onClick = onDismissUpgrade,
+                    modifier = Modifier.padding(start = 4.dp).testTag("machine-upgrade-dismiss"),
+                ) {
+                    Text(stringResource(R.string.agent_upgrade_dismiss), style = MaterialTheme.typography.labelMedium)
+                }
             }
-            val msg = state.message?.takeIf { it.isNotBlank() }
-                ?: if (state.isError) stringResource(R.string.machines_upgrade_runner_failed) else null
-            if (msg != null) {
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.isError) red else MaterialTheme.berry.hint,
-                    modifier = Modifier.padding(top = 4.dp).testTag("machine-upgrade-status"),
-                )
-            }
+        }
+        // The hub's own sentence from this app's last answer, under the note
+        // (its words, never a raw body).
+        upgradeView?.message?.takeIf { it.isNotBlank() }?.let { message ->
+            val red = if (MaterialTheme.berryTokens.isDark) BerryPalette.red400 else BerryPalette.red600
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (upgradeView.isError) red else MaterialTheme.berry.hint,
+                modifier = Modifier.padding(top = 4.dp).testTag("machine-upgrade-status"),
+            )
         }
         MachineRecoverySection(
             state = recoveryState,

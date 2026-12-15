@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render as renderTree, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 import { StatusStack } from '@/components/StatusStack'
@@ -12,6 +14,12 @@ import { RunnerVersionSkewBanner } from '@/components/RunnerVersionSkewBanner'
 import { PwaUpdateBanner } from '@/components/PwaUpdateBanner'
 import { STATUS_STACK_ORDER, orderStatusSlots } from '@/lib/statusStack'
 import { resetRunnerSkewBannerMemoryForTests } from '@/lib/runnerSkewBannerState'
+
+function render(tree: ReactElement) {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: 0}}})
+    return renderTree(tree, {wrapper: ({children}) => <QueryClientProvider client={client}>{children}</QueryClientProvider>})
+}
+
 
 // Every source is made to be up at once: the stack's job is to lay six sources out in one column without any of them
 // positioning itself. The sources' own visibility rules are tested beside each banner; here they are all on so the

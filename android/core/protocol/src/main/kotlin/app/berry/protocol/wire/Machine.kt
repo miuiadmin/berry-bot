@@ -55,6 +55,13 @@ data class RunnerState(
     val pid: Int? = null,
     val httpPort: Int? = null,
     val startedAt: Long? = null,
+    /**
+     * `RunnerStateSchema.upgrade`: the runner's own live record of the OTA
+     * upgrade manager it is running — phase, target version, and the manager
+     * process. Absent on an older runner (and on an older Core): null, never
+     * a fabricated phase.
+     */
+    val upgrade: RunnerUpgradeState? = null,
     val capabilities: JsonElement? = null,
     val shutdownRequestedAt: Long? = null,
     val shutdownSource: String? = null,

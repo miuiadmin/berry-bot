@@ -1,6 +1,11 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package app.berry.companion.feature.settings
 
+import app.berry.companion.feature.agentupgrade.AgentUpgradeCoordinator
+import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
 import app.berry.companion.feature.home.RunnerSkewChrome
+import app.berry.companion.feature.home.RunnerSkewRowUi
 import app.berry.data.sse.SseSubscriptionKey
 import app.berry.data.store.MachineListStore
 import app.berry.data.store.SessionListStore
@@ -8,6 +13,7 @@ import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.MachineMetadata
 import app.berry.protocol.wire.ReopenSessionResponse
 import app.berry.protocol.wire.RunnerSkew
+import app.berry.protocol.wire.RunnerUpgradeState
 import app.berry.protocol.wire.SessionRestartAllRequest
 import app.berry.protocol.wire.SessionRestartCancelResponse
 import app.berry.protocol.wire.SessionRestartPlanCounts
@@ -27,8 +33,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
+/**
+ * The agent-OTA upgrade as the machines page and the home version banner
+ * share it: one request per tap through the hub-wide session, the live
+ * `runnerState.upgrade` record replacing a blind spinner, and the guards
+ * that keep a second client (or the Core's auto loop) from stacking on a
+ * machine that is already being upgraded.
+ */
 class MachinesUpgradeTest {
 
     private fun sampleMachine(capabilities: List<String>?): Machine = Machine(
@@ -84,18 +98,15 @@ class MachinesUpgradeTest {
     }
 
     @Test
-    fun `upgradeRunner records hub message and refreshes machine store`() = runTest {
+    fun `upgradeRunner records the hub's own sentence and re-reads the machine store`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
+            var refreshes = 0
             val machineStore = FakeMachineStore(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
             val sessionStore = FakeSessionStore()
-            val vm = MachinesViewModel(
-                machineStore = machineStore,
-                renameGateway = RenameMachineGateway { _, _ -> },
-                scope = scope,
-                sessionStore = sessionStore,
-                restartGateway = noopRestart,
-                upgradeRunnerGateway = {
+            val session = AgentUpgradeCoordinator(
+                machines = machineStore.machines,
+                upgradeRunner = {
                     UpgradeRunnerResponse(
                         status = "upgraded",
                         currentVersion = "0.1.7",
@@ -104,12 +115,24 @@ class MachinesUpgradeTest {
                         handoffTriggered = true,
                     )
                 },
+                scope = scope,
+                refreshMachines = { refreshes += 1 },
+            )
+            val vm = MachinesViewModel(
+                machineStore = machineStore,
+                renameGateway = RenameMachineGateway { _, _ -> },
+                scope = scope,
+                sessionStore = sessionStore,
+                restartGateway = noopRestart,
+                upgradeSession = session,
             )
             vm.upgradeRunner("m-1")
-            val state = vm.upgradeStates.value["m-1"]!!
-            assertFalse(state.upgrading)
+            val state = vm.upgradeViews.value["m-1"]!!
+            assertFalse(state.busy)
             assertFalse(state.isError)
+            assertEquals(AgentUpgradeNote.PendingAck, state.note)
             assertEquals("Runner upgraded to 0.1.8; handing over cleanly", state.message)
+            assertTrue(refreshes > 0, "an answered request re-reads the device list")
         } finally {
             scope.cancel()
         }
@@ -121,19 +144,113 @@ class MachinesUpgradeTest {
         try {
             val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
             var calledWith: String? = null
-            val chrome = RunnerSkewChrome(
+            val session = AgentUpgradeCoordinator(
                 machines = machines,
-                restartRunner = {},
-                scope = scope,
                 upgradeRunner = { id ->
                     calledWith = id
                     UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
                 },
+                scope = scope,
+            )
+            val chrome = RunnerSkewChrome(
+                machines = machines,
+                restartRunner = {},
+                scope = scope,
+                upgrade = session,
             )
             val row = chrome.state.value.rows.single()
             assertTrue(row.canUpgradeOta)
             chrome.upgrade("m-1")
             assertEquals("m-1", calledWith)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `the banner row reads the live record another manager started and keeps its button gated`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val machines = MutableStateFlow(
+                listOf(
+                    sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER)).let { machine ->
+                        machine.copy(
+                            runnerState = app.berry.protocol.wire.RunnerState(
+                                status = "running",
+                                pid = 4242,
+                                httpPort = 8080,
+                                startedAt = 100,
+                                upgrade = RunnerUpgradeState(
+                                    phase = "waiting_idle",
+                                    targetVersion = "0.1.8",
+                                    startedAt = 100,
+                                    updatedAt = 100,
+                                    pid = 4242,
+                                ),
+                            ),
+                        )
+                    },
+                ),
+            )
+            var posted = 0
+            val session = AgentUpgradeCoordinator(
+                machines = machines,
+                upgradeRunner = {
+                    posted += 1
+                    UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
+                },
+                scope = scope,
+            )
+            val chrome = RunnerSkewChrome(
+                machines = machines,
+                restartRunner = {},
+                scope = scope,
+                upgrade = session,
+            )
+            val row: RunnerSkewRowUi = chrome.state.value.rows.single()
+            assertEquals(AgentUpgradeNote.WaitingIdle, row.upgrade?.note)
+            assertTrue(row.upgrade?.blocked == true, "the manager owns the upgrade; a tap is watched, not sent")
+
+            chrome.upgrade("m-1")
+            assertEquals(0, posted, "a live manager's record blocks the manual request")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a banner upgrade and a machines-page upgrade are one request`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
+            var posted = 0
+            val session = AgentUpgradeCoordinator(
+                machines = machines,
+                upgradeRunner = {
+                    posted += 1
+                    UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
+                },
+                scope = scope,
+            )
+            val chrome = RunnerSkewChrome(
+                machines = machines,
+                restartRunner = {},
+                scope = scope,
+                upgrade = session,
+            )
+            val vm = MachinesViewModel(
+                machineStore = FakeMachineStore(machines.value),
+                renameGateway = RenameMachineGateway { _, _ -> },
+                scope = scope,
+                sessionStore = FakeSessionStore(),
+                restartGateway = noopRestart,
+                upgradeSession = session,
+            )
+
+            chrome.upgrade("m-1")
+            vm.upgradeRunner("m-1") // the same frame, the other surface: one request
+            runCurrent()
+            assertEquals(1, posted)
         } finally {
             scope.cancel()
         }

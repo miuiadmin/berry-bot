@@ -47,3 +47,41 @@ describe('upgrade discovery precedes recovery mutations', () => {
         expect(rpc).toHaveBeenCalledTimes(2)
     })
 })
+
+describe('manual and automatic update coordination', () => {
+    it('shares a 3-click burst with automation, including the gap between installation and registration', async () => {
+        const {engine,rpc,plan,device}=setup()
+        const results = await Promise.all([
+            engine.upgradeMachineRunner('m','n',{version:'0.2.2'}),
+            ...Array.from({length:3},()=>engine.upgradeMachineRunner('m','n')),
+        ])
+        expect(results.every(x=>x.type==='success' && x.result.phase==='pending')).toBe(true)
+        expect(plan).toHaveBeenCalledTimes(1)
+        expect(rpc).toHaveBeenCalledTimes(2)
+        expect(await engine.upgradeMachineRunner('m','n')).toMatchObject({type:'success',result:{phase:'pending'}})
+        expect((await engine.upgradeMachineRunner('m','n',{version:'0.2.3'})).type).toBe('error')
+        expect((await engine.upgradeMachineRunner('m','other')).type).toBe('error')
+        expect(rpc).toHaveBeenCalledTimes(2)
+        device.runnerState={pid:2,startedAt:200}
+        await engine.upgradeMachineRunner('m','n')
+        expect(plan).toHaveBeenCalledTimes(2)
+    })
+    it('keeps an ambiguous post-dispatch outcome instead of retrying on a second click',async()=>{
+        const {engine,rpc,discover,plan}=setup()
+        rpc.mockResolvedValueOnce(discover).mockRejectedValueOnce(new Error('timeout'))
+        expect(await engine.upgradeMachineRunner('m','n')).toMatchObject({type:'error',code:'unknown_outcome'})
+        expect((await engine.upgradeMachineRunner('m','n')).type).toBe('error')
+        expect(rpc).toHaveBeenCalledTimes(2)
+        expect((await engine.upgradeMachineRunner('m','n',{check:true})).type).toBe('success')
+        expect(rpc).toHaveBeenCalledTimes(3)
+        expect(plan).toHaveBeenCalledTimes(1)
+    })
+    it('recognizes an installed-but-busy device after Core replacement without another install',async()=>{
+        const {engine,device,rpc,plan}=setup()
+        Object.assign(device.metadata,{happyCliVersion:'0.2.1'})
+        Object.assign(device.runnerState,{status:'running',upgrade:{pid:1,phase:'waiting_idle',targetVersion:'0.2.2',startedAt:200,updatedAt:201}})
+        expect(await engine.upgradeMachineRunner('m','n')).toMatchObject({type:'success',result:{phase:'pending',handoffTriggered:false}})
+        expect(rpc).not.toHaveBeenCalled()
+        expect(plan).not.toHaveBeenCalled()
+    })
+})

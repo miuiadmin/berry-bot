@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { isMachineCapabilitySkewed, cliBinaryUpdatedOnDisk } from '@/lib/protocolLite'
 import type { Machine } from '@/types/api'
+import { useAgentUpgrade } from '@/hooks/useAgentUpgrade'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useTranslation } from '@/lib/use-translation'
 import { useAppContext } from '@/lib/app-context'
@@ -42,13 +43,7 @@ export function RunnerVersionSkewBanner() {
     const [minimized, setMinimized] = useState(() => isRunnerSkewMinimized())
     const [dismissed, setDismissed] = useState(() => isRunnerSkewTempDismissed())
     const [restartingId, setRestartingId] = useState<string | null>(null)
-    const [upgradingId, setUpgradingId] = useState<string | null>(null)
     const [restartError, setRestartError] = useState<string | null>(null)
-    // The runner answered an upgrade with `phase: 'pending'` / `'installed'`: the build is in
-    // place but the sessions on it are not verified, and neither is a completed upgrade
-    // (RFC 002 §5). A notice, amber like the banner — not an error, not a success line.
-    const [upgradePending, setUpgradePending] = useState<string | null>(null)
-
     useEffect(() => {
         if (!dismissed) {
             return
@@ -98,30 +93,6 @@ export function RunnerVersionSkewBanner() {
             setRestartError(error instanceof Error ? error.message : t('runner.skew.restartFailed'))
         } finally {
             setRestartingId(null)
-        }
-    }, [api, haptic, t])
-
-    const onUpgrade = useCallback(async (machine: Machine) => {
-        if (!api) {
-            return
-        }
-        haptic.impact('medium')
-        setRestartError(null)
-        setUpgradePending(null)
-        setUpgradingId(machine.id)
-        try {
-            const res = await api.upgradeMachineRunner(machine.id)
-            if (res.status === 'error') {
-                setRestartError(res.message)
-            } else if (res.phase === 'pending' || res.phase === 'installed') {
-                // "Installed, verification pending": said as that, so the banner does not read as
-                // an upgrade that is done (不误报升级完成). An older runner answers no `phase`.
-                setUpgradePending(t('settings.machines.upgradeRunnerPending', { message: res.message }))
-            }
-        } catch (error) {
-            setRestartError(error instanceof Error ? error.message : t('settings.machines.upgradeRunnerFailed'))
-        } finally {
-            setUpgradingId(null)
         }
     }, [api, haptic, t])
 
@@ -192,82 +163,11 @@ export function RunnerVersionSkewBanner() {
             </div>
 
             <ul className="mt-2 space-y-2">
-                {skewed.map((machine) => {
-                    const host = machineDisplayHost(machine)
-                    const version = machine.metadata?.happyCliVersion
-                    const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)
-                    const supervised = machine.metadata?.supervisedRestart === true
-                    const canUpgradeOta = !newerOnDisk && machine.metadata?.capabilities?.includes('upgrade-runner') === true
-                    const canRestart = newerOnDisk && supervised
-                    const restartBusy = restartingId === machine.id
-                    const upgradeBusy = upgradingId === machine.id
-                    const restartTitle = !newerOnDisk
-                        ? t('runner.skew.banner.restartNeedsNewerBinary')
-                        : !supervised
-                            ? t('runner.skew.banner.restartNeedsSupervisor')
-                            : undefined
-                    return (
-                        <li
-                            key={machine.id}
-                            className="rounded border border-amber-400/60 bg-amber-100/40 p-2 dark:bg-amber-900/40"
-                            data-testid={`runner-version-skew-banner-${machine.id}`}
-                        >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="min-w-0 text-xs text-amber-950 dark:text-amber-50">
-                                    <span className="font-medium">{host}</span>
-                                    {version ? ` · CLI ${version}` : null}
-                                    {newerOnDisk ? (
-                                        <span className="ml-1 text-amber-800 dark:text-amber-200">
-                                            {t('runner.skew.banner.binaryUpdatedHint')}
-                                        </span>
-                                    ) : (
-                                        <span className="ml-1 text-amber-800 dark:text-amber-200">
-                                            {t('runner.skew.banner.upgradeCliFirst')}
-                                        </span>
-                                    )}
-                                </div>
-                                {canUpgradeOta ? (
-                                    <button
-                                        type="button"
-                                        data-testid={`runner-version-skew-upgrade-${machine.id}`}
-                                        disabled={upgradeBusy || restartBusy}
-                                        onClick={() => void onUpgrade(machine)}
-                                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
-                                    >
-                                        {upgradeBusy
-                                            ? t('settings.machines.upgradingRunner')
-                                            : t('settings.machines.upgradeRunner')}
-                                    </button>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        data-testid={`runner-version-skew-restart-${machine.id}`}
-                                        disabled={!canRestart || restartBusy}
-                                        title={restartTitle}
-                                        onClick={() => void onRestart(machine)}
-                                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
-                                    >
-                                        {restartBusy
-                                            ? t('runner.skew.banner.restarting')
-                                            : canRestart
-                                                ? t('runner.skew.banner.restart')
-                                                : t('runner.skew.banner.restartUnavailable')}
-                                    </button>
-                                )}
-                            </div>
-                        </li>
-                    )
-                })}
+                {skewed.map(machine => (
+                    <SkewRow key={machine.id} machine={machine} restartBusy={restartingId === machine.id}
+                        onRestart={onRestart} clearError={() => setRestartError(null)} />
+                ))}
             </ul>
-
-            {upgradePending ? (
-                <p
-                    className="mt-2 text-xs font-medium text-amber-900 dark:text-amber-100"
-                    data-testid="runner-version-skew-upgrade-pending"
-                >
-                    {upgradePending}
-                </p>
-            ) : null}
 
             {restartError ? (
                 <p className="mt-2 text-xs text-red-700 dark:text-red-300" data-testid="runner-version-skew-restart-error">
@@ -279,5 +179,84 @@ export function RunnerVersionSkewBanner() {
                 {t('runner.skew.banner.handoffHint')}
             </p>
         </div>
+    )
+}
+
+function SkewRow({ machine, restartBusy, onRestart, clearError }: {
+    machine: Machine
+    restartBusy: boolean
+    onRestart: (machine: Machine) => Promise<void>
+    clearError: () => void
+}) {
+    const { api } = useAppContext()
+    const { t } = useTranslation()
+    const { haptic } = usePlatform()
+    const upgrade = useAgentUpgrade(api, machine)
+    const host = machineDisplayHost(machine)
+    const version = machine.metadata?.happyCliVersion
+    const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)
+    const supervised = machine.metadata?.supervisedRestart === true
+    const canUpgradeOta = !newerOnDisk && machine.metadata?.capabilities?.includes('upgrade-runner') === true
+    const canRestart = newerOnDisk && supervised
+    const restartTitle = !newerOnDisk
+        ? t('runner.skew.banner.restartNeedsNewerBinary')
+        : !supervised
+            ? t('runner.skew.banner.restartNeedsSupervisor')
+            : undefined
+    return (
+        <li
+            className="rounded border border-amber-400/60 bg-amber-100/40 p-2 dark:bg-amber-900/40"
+            data-testid={`runner-version-skew-banner-${machine.id}`}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 text-xs text-amber-950 dark:text-amber-50">
+                    <span className="font-medium">{host}</span>
+                    {version ? ` · CLI ${version}` : null}
+                    {upgrade.text ? (
+                        <span role="status" className="ml-1" data-testid="runner-version-skew-upgrade-pending">{upgrade.text}</span>
+                    ) : newerOnDisk ? (
+                        <span className="ml-1 text-amber-800 dark:text-amber-200">
+                            {t('runner.skew.banner.binaryUpdatedHint')}
+                        </span>
+                    ) : (
+                        <span className="ml-1 text-amber-800 dark:text-amber-200">
+                            {t('runner.skew.banner.upgradeCliFirst')}
+                        </span>
+                    )}
+                </div>
+                {canUpgradeOta ? (
+                    <button
+                        type="button"
+                        data-testid={`runner-version-skew-upgrade-${machine.id}`}
+                        disabled={upgrade.blocked || restartBusy}
+                        onClick={() => {
+                            haptic.impact('medium')
+                            clearError()
+                            void upgrade.start()
+                        }}
+                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
+                    >
+                        {upgrade.blocked && !upgrade.verify
+                            ? t('settings.machines.upgradingRunner')
+                            : t('settings.machines.upgradeRunner')}
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        data-testid={`runner-version-skew-restart-${machine.id}`}
+                        disabled={!canRestart || restartBusy || upgrade.blocked}
+                        title={restartTitle}
+                        onClick={() => void onRestart(machine)}
+                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
+                    >
+                        {restartBusy
+                            ? t('runner.skew.banner.restarting')
+                            : canRestart
+                                ? t('runner.skew.banner.restart')
+                                : t('runner.skew.banner.restartUnavailable')}
+                    </button>
+                )}
+            </div>
+        </li>
     )
 }

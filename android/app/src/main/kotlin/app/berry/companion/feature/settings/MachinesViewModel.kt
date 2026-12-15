@@ -1,6 +1,8 @@
 package app.berry.companion.feature.settings
 
 import app.berry.data.api.ApiError
+import app.berry.companion.feature.agentupgrade.AgentUpgradeSession
+import app.berry.companion.feature.agentupgrade.AgentUpgradeView
 import app.berry.data.store.MachineListStore
 import app.berry.data.store.SessionListStore
 import app.berry.protocol.wire.Machine
@@ -8,7 +10,6 @@ import app.berry.protocol.wire.MachineRecoveryItem
 import app.berry.protocol.wire.MachineRecoveryResponse
 import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.SessionSummary
-import app.berry.protocol.wire.UpgradeRunnerResponse
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,18 +128,12 @@ sealed interface RenameOutcome {
  * its sessions, and the run those clicks start ([restart]) — the same list the
  * session page holds is what a restart of everything takes, as on the web.
  */
-/** Per-machine OTA upgrade UI state. */
-data class RunnerUpgradeUiState(
-    val upgrading: Boolean = false,
-    val message: String? = null,
-    val isError: Boolean = false,
-    /**
-     * RFC 002 `phase` from the hub: `pending`/`installed` mean the upgrade is
-     * not done (sessions still owed); only `verified` is. Null on an older
-     * runner — the hub's message is shown as-is and never read as verified.
-     */
-    val phase: String? = null,
-)
+/**
+ * Per-machine OTA upgrade UI state — the shared upgrade session's folded
+ * view (`AgentUpgradeView`): the live `runnerState.upgrade` record plus this
+ * app's own request, in the one shape both the machines page and the home
+ * banner render.
+ */
 
 /**
  * One device's recovery report as the page reads it (RFC 002 §6): the tickets
@@ -219,35 +214,38 @@ class MachinesViewModel(
     sessionStore: SessionListStore,
     /** The five restart endpoints (web `useSessionRestartAll`'s `api`). */
     restartGateway: SessionRestartGateway,
-    private val upgradeRunnerGateway: (suspend (machineId: String) -> UpgradeRunnerResponse)? = null,
+    /**
+     * The shared agent-upgrade session (web `useAgentUpgrade` hoisted): both
+     * this page and the home banner go through it, so one guarded request
+     * per machine and a live record shown instead of a blind spinner.
+     */
+    private val upgradeSession: AgentUpgradeSession? = null,
     private val recoveryGateway: MachineRecoveryGateway? = null,
 ) {
 
     val machines = machineStore.machines
 
-    private val _upgradeStates = MutableStateFlow<Map<String, RunnerUpgradeUiState>>(emptyMap())
-    val upgradeStates: StateFlow<Map<String, RunnerUpgradeUiState>> = _upgradeStates
+    /** The upgrade state each machine row renders (live record + own request). */
+    val upgradeViews: StateFlow<Map<String, AgentUpgradeView>> =
+        upgradeSession?.views ?: MutableStateFlow(emptyMap())
 
+    /**
+     * One guarded upgrade request for [machineId] — the session's synchronous
+     * per-device lock and live-manager guard decide whether a request leaves
+     * at all; a device another manager is already upgrading is never re-asked.
+     */
     fun upgradeRunner(machineId: String) {
-        val gateway = upgradeRunnerGateway ?: return
-        if (_upgradeStates.value[machineId]?.upgrading == true) return
-        _upgradeStates.update { it + (machineId to RunnerUpgradeUiState(upgrading = true)) }
-        scope.launch {
-            try {
-                val res = gateway(machineId)
-                val failed = res.status == "error"
-                _upgradeStates.update {
-                    it + (machineId to RunnerUpgradeUiState(upgrading = false, message = res.message, isError = failed, phase = res.phase))
-                }
-                if (!failed) runCatching { machineStore.refresh() }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                _upgradeStates.update {
-                    it + (machineId to RunnerUpgradeUiState(upgrading = false, message = error.message, isError = true))
-                }
-            }
-        }
+        upgradeSession?.start(machineId)
+    }
+
+    /** Verification only (the four-minute note's "recheck"): re-reads the device list, never resends. */
+    fun recheckUpgrade(machineId: String) {
+        upgradeSession?.recheck(machineId)
+    }
+
+    /** Drops this app's own upgrade note when nothing blocks it. */
+    fun dismissUpgrade(machineId: String) {
+        upgradeSession?.dismiss(machineId)
     }
 
     private val _recoveryStates = MutableStateFlow<Map<String, MachineRecoveryUiState>>(emptyMap())

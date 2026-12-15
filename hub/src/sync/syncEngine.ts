@@ -95,6 +95,7 @@ import {
     type SessionTaskRun,
     type UpdateSessionTaskRequest
 } from '@berry/protocol'
+import { AgentUpgradeGate, UNKNOWN_INSTALL, type UpgradeOutcome } from './agentUpgradeGate'
 import { coreObservation } from '../store/observations'
 import type { ObservationEvent } from '@berry/protocol/observation'
 import { SessionTaskRunner, taskErrorCodeFor } from './sessionTaskRunner'
@@ -4361,6 +4362,7 @@ export class SyncEngine {
             this.sessionCache.noteRunnerDeclaredSessions(payload.machineId, payload.aliveSessions)
         }
         if (machine) {
+            this.upgradeGate?.registered(machine.namespace, machine.id, machine.runnerState)
             this.recovery?.heartbeat(machine, payload.aliveSessions, !wasActive && nowActive)
             this.agentModelConfig.handleMachineAlive(
                 payload.machineId,
@@ -4407,14 +4409,13 @@ export class SyncEngine {
         }
     }
 
+    private upgradeGate?: AgentUpgradeGate
+
     async upgradeMachineRunner(
         machineId: string,
         namespace: string,
         request: UpgradeRunnerRequest = {}
-    ): Promise<
-        | { type: 'success'; result: UpgradeRunnerResponse }
-        | { type: 'error'; message: string; code: 'machine_not_found' | 'machine_offline' | 'upgrade_unsupported' | 'upgrade_failed' }
-    > {
+    ): Promise<UpgradeOutcome> {
         const machine = this.machineCache.getMachineByNamespace(machineId, namespace)
             ?? this.machineCache.refreshMachine(machineId)
         if (!machine || machine.namespace !== namespace) {
@@ -4431,6 +4432,17 @@ export class SyncEngine {
                 code: 'upgrade_unsupported',
             }
         }
+        const run = (dispatching: (target: string) => void) => this.upgradeCurrentRunner(
+            machineId, namespace, request, machine, dispatching)
+        if (request.check) return run(() => {})
+        if (!machine.runnerState) return {type:'error',code:'upgrade_failed',message:'Missing running Agent identity'}
+        return (this.upgradeGate ??= new AgentUpgradeGate()).run(namespace, machineId, machine.runnerState,
+            machine.metadata?.happyCliVersion, request, run)
+    }
+
+    private async upgradeCurrentRunner(machineId:string, namespace:string, request:UpgradeRunnerRequest,
+        machine: Machine, dispatching: (target:string) => void): Promise<UpgradeOutcome> {
+        let sent = false
         try {
             // Discovery does not install anything. A TLS failure here must not
             // supersede the live recovery plan or start a replacement Agent.
@@ -4456,6 +4468,10 @@ export class SyncEngine {
                 pinned = { ...request, version: target }
             }
             const plans = request.check ? [] : this.recordMachineRecovery(machineId, namespace, 'upgrade', pinned.version)
+            if (!request.check && pinned.version) {
+                dispatching(pinned.version)
+                sent = true
+            }
             const result = await this.rpcGateway.upgradeRunner(machineId, pinned)
             if (result.status === 'up-to-date' || result.status === 'upgraded') {
                 this.recovery.noteUpgradeReply(plans, result.status === 'up-to-date', result.targetVersion)
@@ -4476,8 +4492,8 @@ export class SyncEngine {
         } catch (error) {
             return {
                 type: 'error',
-                message: error instanceof Error ? error.message : 'Failed to upgrade runner',
-                code: 'upgrade_failed',
+                message: sent ? UNKNOWN_INSTALL : error instanceof Error ? error.message : 'Failed to upgrade runner',
+                code: sent ? 'unknown_outcome' : 'upgrade_failed',
             }
         }
     }

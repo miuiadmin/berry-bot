@@ -807,7 +807,7 @@ describe('stale background-job meter copy', () => {
 describe('machine recovery report copy (RFC 002)', () => {
     const english: Record<string, string> = en
     const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()
-    const keys = Object.keys(english).filter((key) => key.startsWith('settings.machines.recovery.'))
+    const keys = Object.keys(english).filter((key) => key.startsWith('settings.machines.recovery.') || key.startsWith('settings.machines.ota.'))
         .concat('settings.machines.upgradeRunnerPending')
 
     it('ships every recovery key in every locale, with the same placeholders, translated rather than copied', () => {

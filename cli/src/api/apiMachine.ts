@@ -362,6 +362,7 @@ export class ApiMachineClient {
         this.relay = startRunnerRelay({
             machineId: this.machine.id,
             keys: this.keyStore,
+            onIdle: () => this.relayIdleListener?.(),
             hubEntry: () => this.currentHubEntry(),
             // The hub's /health, asked plainly: a hub from before calls between runners is left alone until it says otherwise.
             healthFetch: (url, signal) => fetch(url, { signal }),
@@ -775,6 +776,48 @@ export class ApiMachineClient {
         return this.pathPolicy.isWithinSpawnRoots(resolvedCwd)
     }
 
+    private relayIdleListener?: () => void
+
+    onRelayIdle(listener: () => void): void {
+        this.relayIdleListener = listener
+    }
+
+    private upgradeProgress?: NonNullable<RunnerState['upgrade']>
+    private progressWrite: Promise<void> = Promise.resolve()
+
+    private publishUpgrade(phase: NonNullable<RunnerState['upgrade']>['phase'], version?: string): void {
+        const previous = this.upgradeProgress
+        const target = version?.replace(/^v/, '')
+        const targetVersion = target && /^\d+\.\d+\.\d+$/.test(target) ? target : undefined
+        if (phase === previous?.phase && previous.targetVersion === targetVersion) return
+        const now = Date.now()
+        const startedAt = !previous || phase === 'checking' ? now : previous.startedAt
+        const progress = { phase, pid: process.pid, startedAt, updatedAt: Math.max(now, startedAt), targetVersion }
+        this.upgradeProgress = progress
+        // Never put the network on the critical path of installation. A queued
+        // publish must not race a later phase or write over a new management PID.
+        this.progressWrite = this.progressWrite.then(async () => {
+            if (this.upgradeProgress !== progress || !this.socket?.connected) return
+            const controller = new AbortController()
+            await this.updateRunnerState(state => {
+                if (!state || state.status !== 'running' || state.pid !== process.pid ||
+                    state.startedAt !== this.processStartedAt || this.upgradeProgress !== progress) {
+                    controller.abort()
+                    throw new Error('Stale upgrade progress')
+                }
+                return { ...state, upgrade: progress }
+            }, { timeoutMs: 2000, signal: controller.signal })
+        }).catch(() => { logger.debug('[API MACHINE] Upgrade progress pending reconnect') })
+    }
+
+    reportHandoff(phase: 'waiting_idle' | 'switching' | 'manual' | 'unknown', reason?: 'busy' | 'other'): void {
+        const before = this.upgradeProgress
+        if (!before || before.phase === phase || before.phase === 'failed') return
+        this.publishUpgrade(phase, before.targetVersion)
+        this.observer.record({ kind:'agent_handoff', outcome:phase === 'unknown' ? 'unknown' : 'waiting',
+            durationMs: Math.max(0, Date.now() - before.startedAt), ...(reason ? { reason } : {}) })
+    }
+
     setRPCHandlers({ spawnSession, stopSession, requestShutdown, requestHandoff }: MachineRpcHandlers): void {
         this.rpcHandlerManager.registerHandler(RPC_METHODS.DshHistoricalFork, async (raw: unknown) => {
             const parsed = DshHistoricalForkRequestSchema.safeParse(raw)
@@ -926,10 +969,17 @@ export class ApiMachineClient {
             }
             const { performRunnerUpgrade } = await import('@/runner/upgrade')
             const upgradeStarted = Date.now()
+            const isInstall = !parsed.data.check
+            const prior = this.upgradeProgress
+            const ownsProgress = isInstall && (!prior || prior.phase === 'failed' || prior.phase === 'unknown')
+            if (ownsProgress) this.publishUpgrade('checking', parsed.data.version)
             const result = await performRunnerUpgrade({
                 version: parsed.data.version,
                 force: parsed.data.force === true,
                 check: parsed.data.check === true,
+                onProgress: (phase, version) => {
+                    if (isInstall) this.publishUpgrade(phase, version)
+                },
                 restart: false,
                 quiet: true,
             })
@@ -937,11 +987,27 @@ export class ApiMachineClient {
                 outcome: result.status === 'error' ? 'failed' : result.status === 'upgraded' ? 'waiting' : 'ok',
                 ...(result.status === 'error' ? {reason: /certificate|TLS/i.test(result.message) ? 'tls' : 'other'} : {})})
             if (result.status !== 'upgraded') {
+                if (ownsProgress && result.status === 'error') this.publishUpgrade('failed', parsed.data.version)
+                if (ownsProgress && (result.status === 'up-to-date' || result.status === 'check')) {
+                    this.upgradeProgress = undefined
+                    void this.updateRunnerState(state => {
+                        if (!state || state.pid !== process.pid || state.startedAt !== this.processStartedAt || this.upgradeProgress) {
+                            throw new Error('Stale upgrade completion')
+                        }
+                        return {...state, upgrade: undefined}
+                    }, {timeoutMs: 2000}).catch(() => {})
+                }
                 return result
             }
             if (process.env.BERRY_DISABLE_VERSION_HANDOFF !== '1' && requestHandoff) {
+                this.publishUpgrade('switching', result.targetVersion)
                 setTimeout(() => {
-                    void requestHandoff().catch((error) => {
+                    void requestHandoff().then(status => {
+                        if (status === 'busy') this.reportHandoff('waiting_idle', 'busy')
+                        if (status === 'disabled') this.reportHandoff('manual')
+                        if (status === 'already_current') this.reportHandoff('unknown')
+                    }).catch((error) => {
+                        this.reportHandoff('unknown', 'other')
                         logger.debug('[API MACHINE] Post-upgrade handoff failed:', error)
                     })
                 }, 150)
@@ -953,6 +1019,7 @@ export class ApiMachineClient {
                 }
             }
             if (process.env.BERRY_RUNNER_SUPERVISED === '1') {
+                this.publishUpgrade('switching', result.targetVersion)
                 setTimeout(() => requestShutdown('upgrade'), 150)
                 return {
                     ...result,
@@ -961,6 +1028,7 @@ export class ApiMachineClient {
                     message: `Runner installed ${result.targetVersion}; restarting via supervisor`,
                 }
             }
+            this.publishUpgrade('manual', result.targetVersion)
             return {
                 ...result,
                 handoffTriggered: false,
@@ -1285,6 +1353,7 @@ export class ApiMachineClient {
                 pid: process.pid,
                 httpPort: this.machine.runnerState?.httpPort,
                 startedAt: this.processStartedAt,
+                upgrade: this.upgradeProgress,
                 capabilities: { ...RUNNER_CAPABILITIES }
             })).catch((error) => {
                 logger.debug('[API MACHINE] Failed to update runner state on connect', error)
