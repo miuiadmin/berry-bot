@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
 import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
-import { publishedAgentVersion, upgradeFailureKey } from './agentUpdate'
+import { useAgentUpgrade } from '@/hooks/useAgentUpgrade'
+import { publishedAgentVersion } from './agentUpdate'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { useAppContext } from '@/lib/app-context'
@@ -300,7 +301,16 @@ function MachineRow(props: {
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | null>(null)
-    const [upgradeNotice, setUpgradeNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+    const upgrade = useAgentUpgrade(props.api, props.machine)
+    const [rechecking, setRechecking] = useState(false)
+    async function recheckDevice() {
+        setRechecking(true)
+        try {
+            await queryClient.invalidateQueries({ queryKey: queryKeys.machines }, { cancelRefetch: false })
+        } finally {
+            setRechecking(false)
+        }
+    }
     const savingRef = useRef(false)
 
     const label = getMachineTitle(props.machine)
@@ -320,49 +330,14 @@ function MachineRow(props: {
     })
     const atPublishedVersion = officialSite && !release.isError && Boolean(cliVersion && release.data === cliVersion)
     const checkOnly = officialSite && (atPublishedVersion || !release.data || release.isError)
-    const generation = `${props.machine.id}:${cliVersion}:${props.machine.runnerState?.startedAt}`
-    const latestGeneration = useRef(generation)
-    latestGeneration.current = generation
-    useEffect(() => { setUpgradeNotice(null) }, [generation, atPublishedVersion])
-    const busy = useRef(false)
-    const upgradeMutation = useMutation({
-        retry: false,
-        mutationFn: async (_generation: string) => {
-            if (!props.api) throw new Error('API unavailable')
-            if (officialSite) {
-                const index = await release.refetch({ cancelRefetch: false })
-                if (latestGeneration.current !== _generation || index.isError) throw new Error('Network unavailable')
-                // An explicit version recheck never turns into an install, even
-                // when a release was published while this page was open.
-                if (index.data === cliVersion || checkOnly || index.data !== release.data) return null
-            }
-            return await props.api.upgradeMachineRunner(props.machine.id)
-        },
-        onMutate: () => setUpgradeNotice(null),
-        onSuccess: (result, sentGeneration) => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
-            if (latestGeneration.current !== sentGeneration) return
-            if (!result) {
-                if (atPublishedVersion && release.data === cliVersion) {
-                    setUpgradeNotice({ tone: 'ok', text: t('settings.machines.ota.checked') })
-                }
-                return
-            }
-            const failed = result.status === 'error'
-            const pending = result.phase === 'pending' || result.phase === 'installed'
-            const text = failed ? t(upgradeFailureKey(result.message))
-                : result.status === 'up-to-date' ? t('settings.machines.ota.current')
-                : pending || result.status === 'upgraded' ? t('settings.machines.ota.pending')
-                : t('settings.machines.ota.unknown')
-            setUpgradeNotice({ tone: failed ? 'error' : 'ok', text })
-        },
-        onError: (err, sentGeneration) => {
-            if (latestGeneration.current !== sentGeneration) return
-            setUpgradeNotice({ tone: 'error', text: t(upgradeFailureKey(err)) })
-            void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
-        },
-        onSettled: () => { busy.current = false },
-    })
+    async function checkRelease() {
+        const index = await release.refetch({ cancelRefetch: false })
+        if (index.isError || !index.data) throw new Error('Network unavailable')
+        if (index.data === cliVersion) return 'checked' as const
+        // A check never turns into an install, including if the release changed during the request.
+        if (checkOnly || index.data !== release.data) return 'available' as const
+        return 'install' as const
+    }
 
     const renameMutation = useMutation({
         mutationFn: async (displayName: string) => {
@@ -452,7 +427,7 @@ function MachineRow(props: {
                     {props.modelConfig ? <ModelConfigBadge status={props.modelConfig} /> : null}
                     {cliVersion ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-medium tabular-nums">Berry Agent · {cliVersion}</span>
-                        {atPublishedVersion ? <span className="text-[var(--app-hint)]">{t('settings.machines.ota.current')}</span> : null}
+                        {atPublishedVersion && !upgrade.blocked ? <span className="text-[var(--app-hint)]">{t('settings.machines.ota.current')}</span> : null}
                     </div> : null}
                 </div>
                 {/* One machine's sessions only: the same dialog, asked about this machine. The button is here whatever
@@ -465,15 +440,11 @@ function MachineRow(props: {
                             variant="outline"
                             size="sm"
                             className="min-w-0 max-w-full flex-1 sm:flex-none"
-                            disabled={upgradeMutation.isPending || (officialSite && release.isLoading)}
+                            disabled={upgrade.blocked || (officialSite && release.isLoading)}
                             aria-label={`${t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}: ${label}`}
-                            onClick={() => {
-                                if (busy.current) return
-                                busy.current = true
-                                upgradeMutation.mutate(generation)
-                            }}
+                            onClick={() => void upgrade.start(officialSite ? checkRelease : undefined)}
                         >
-                            {upgradeMutation.isPending
+                            {upgrade.blocked && !upgrade.verify
                                 ? t(checkOnly ? 'settings.machines.recovery.checking' : 'settings.machines.upgradingRunner')
                                 : t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}
                         </Button>
@@ -496,17 +467,24 @@ function MachineRow(props: {
                     ) : null}
                 </div>
             </div>
-            {upgradeNotice ? (
+            {upgrade.text ? (
                 <div
-                    role={upgradeNotice.tone === 'error' ? 'alert' : 'status'}
-                    className={upgradeNotice.tone === 'error'
+                    role={upgrade.error ? 'alert' : 'status'}
+                    className={upgrade.error
                         ? 'mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300'
                         : 'mt-1 text-xs text-[var(--app-hint)]'}
                 >
-                    {upgradeNotice.text}
-                    <button type="button" className="ml-2 underline" onClick={() => setUpgradeNotice(null)}>
-                        {t('settings.machines.ota.dismiss')}
-                    </button>
+                    {upgrade.text}
+                    {upgrade.verify ? (
+                        <button type="button" className="ml-2 underline" disabled={rechecking} onClick={recheckDevice}>
+                            {t(rechecking ? 'settings.machines.recovery.checking' : 'settings.machines.recovery.recheck')}
+                        </button>
+                    ) : null}
+                    {upgrade.dismiss ? (
+                        <button type="button" className="ml-2 underline" onClick={upgrade.dismiss}>
+                            {t('settings.machines.ota.dismiss')}
+                        </button>
+                    ) : null}
                 </div>
             ) : null}
             <MachineRecoveryReport

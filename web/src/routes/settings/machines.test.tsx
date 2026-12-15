@@ -294,13 +294,39 @@ describe('SettingsMachinesPage', () => {
         renderPage()
         const button = screen.getByRole('button', { name: 'Upgrade runner: office' })
         fireEvent.click(button)
+        expect(screen.getByRole('status')).toHaveTextContent('Waiting for the device to respond')
+        expect(button).toBeDisabled()
         fireEvent.click(button)
         const alert = await screen.findByRole('alert')
         expect(alert).toHaveTextContent('update server certificate')
         expect(alert).not.toHaveTextContent(/503|upgrade_failed|unable to verify/)
         expect(upgradeMachineRunnerMock).toHaveBeenCalledTimes(1)
         fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}))
-        expect(screen.queryByRole('alert')).toBeNull()
+        await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    })
+
+    it('explains automatic switching instead of offering a second install or claiming the device is current', async () => {
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        const now = Date.now()
+        machinesMock.mockReturnValue([makeMachine({
+            metadata: { host: 'office', platform: 'darwin', happyCliVersion: '0.2.1', capabilities: ['upgrade-runner'] },
+            runnerState: {
+                status: 'running', pid: 1,
+                upgrade: { phase: 'waiting_idle', pid: 1, targetVersion: '0.2.2', startedAt: now, updatedAt: now },
+            },
+        })])
+        const payload = JSON.stringify({ version: '0.2.1', assets: { a: {}, b: {}, c: {}, d: {}, e: {} } })
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({ payload })))
+        vi.stubGlobal('location', new URL('https://berry.ucyy.cn/settings/machines'))
+        try {
+            renderPage()
+            expect(screen.getByRole('status')).toHaveTextContent('Let the model finish')
+            const check = await screen.findByRole('button', { name: 'Check for updates: office' })
+            expect(check).toBeDisabled()
+            expect(screen.queryByText('Matches published version')).toBeNull()
+            fireEvent.click(check)
+            expect(upgradeMachineRunnerMock).not.toHaveBeenCalled()
+        } finally { vi.unstubAllGlobals() }
     })
 
     it('rechecking the currently published Agent version never calls the installer', async () => {
@@ -316,6 +342,7 @@ describe('SettingsMachinesPage', () => {
             await screen.findByText('Matches published version')
             const check = await screen.findByRole('button', {name:'Check for updates: office'})
             fireEvent.click(check)
+            expect(screen.getByRole('status')).toHaveTextContent('Checking for an Agent update')
             await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
             expect(upgradeMachineRunnerMock).not.toHaveBeenCalled()
         } finally { vi.unstubAllGlobals() }

@@ -2456,6 +2456,25 @@
     <string name="machines_upgrade_phase_pending">Установлено — ожидается проверка</string>
     <string name="machines_upgrade_phase_pending_detail">Сеансы ещё восстанавливаются и проверяются; обновление не завершено.</string>
     <string name="machines_upgrade_phase_verified">Проверено — сеансы восстановлены</string>
+    <!-- Заметки об OTA-обновлении Agent (как web `settings.machines.ota.*`): живая запись
+         `machine.runnerState.upgrade` словами. Доверяем только активному менеджеру с тем же PID;
+         4 минуты без обновления превращают ожидание в проверку — не в провал и не в повтор. -->
+    <string name="agent_upgrade_note_sending">Запрашиваем обновление Agent. Ждём ответа устройства…</string>
+    <string name="agent_upgrade_note_checking">Проверяем обновления Agent…</string>
+    <string name="agent_upgrade_note_installing">Устройство устанавливает обновление. Повторять запрос не нужно.</string>
+    <string name="agent_upgrade_note_waiting_idle">Дождитесь завершения работы модели. Agent переключится автоматически.</string>
+    <string name="agent_upgrade_note_switching">Переключаем версию. Ждём подключения нового Agent…</string>
+    <string name="agent_upgrade_note_manual">Проверьте Agent на устройстве и переключите версию вручную.</string>
+    <string name="agent_upgrade_note_unknown">Нет подтверждения. Перед повтором обновите состояние устройства.</string>
+    <string name="agent_upgrade_note_pending">Получен ответ на обновление. Ожидаем подключения устройства и подтверждения версии.</string>
+    <string name="agent_upgrade_note_checked">Проверено. Новых релизов нет.</string>
+    <string name="agent_upgrade_note_available">Доступно обновление. Изучите релиз перед установкой.</string>
+    <string name="agent_upgrade_note_running">Agent %1$s запущен.</string>
+    <string name="agent_upgrade_fail_certificate">Устройство не смогло проверить сертификат сервера обновлений. Проверьте его сеть. Перезапускать сеансы не требуется.</string>
+    <string name="agent_upgrade_fail_offline">Устройство не в сети. Проверьте версию после подключения.</string>
+    <string name="agent_upgrade_fail_integrity">Проверка пакета не пройдена. Проверьте источник обновления.</string>
+    <string name="agent_upgrade_recheck">Проверить снова</string>
+    <string name="agent_upgrade_dismiss">Закрыть</string>
     <string name="machines_recovery_title">Отчёт о восстановлении</string>
     <string name="machines_recovery_check">Проверить восстановление</string>
     <string name="machines_recovery_checking">Проверка…</string>

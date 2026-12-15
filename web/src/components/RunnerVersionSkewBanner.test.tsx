@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CURRENT_MACHINE_CAPABILITIES } from '@berry/protocol/runnerCapabilities'
 import type { Machine } from '@/types/api'
@@ -13,6 +14,11 @@ import {
     resetRunnerSkewBannerMemoryForTests,
     setRunnerSkewMinimized,
 } from '@/lib/runnerSkewBannerState'
+
+function render(view: React.ReactElement) {
+    const client = new QueryClient()
+    return renderView(view, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+}
 
 const useMachinesMock = vi.fn()
 const restartMachineRunnerMock = vi.fn(async () => ({ message: 'ok' }))
@@ -336,17 +342,16 @@ describe('RunnerVersionSkewBanner', () => {
 
         fireEvent.click(screen.getByTestId('runner-version-skew-upgrade-old'))
 
-        // "Not confirmed yet", in the banner's own amber voice — the runner's message kept, the
-        // completion claim withheld. And it is not reported as an error.
+        // Do not echo raw runner output or imply completion.
         await waitFor(() => {
             expect(screen.getByTestId('runner-version-skew-upgrade-pending')).toHaveTextContent(
-                /Upgrade not confirmed yet: Runner 0\.21\.0 owns the service lock/,
+                /Waiting for the device to reconnect/,
             )
         })
         expect(screen.queryByTestId('runner-version-skew-restart-error')).not.toBeInTheDocument()
     })
 
-    it('keeps a phase-verified upgrade answer as it came, without the pending notice', async () => {
+    it('waits for registration even after a phase-verified answer', async () => {
         useMachinesMock.mockReturnValue({
             machines: [
                 makeMachine({
@@ -380,7 +385,8 @@ describe('RunnerVersionSkewBanner', () => {
         fireEvent.click(screen.getByTestId('runner-version-skew-upgrade-old'))
 
         await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('old'))
-        expect(screen.queryByTestId('runner-version-skew-upgrade-pending')).not.toBeInTheDocument()
+        expect(await screen.findByText(/Waiting for the device to reconnect/)).toBeInTheDocument()
+        expect(screen.getByTestId('runner-version-skew-upgrade-old')).toBeDisabled()
         expect(screen.queryByTestId('runner-version-skew-restart-error')).not.toBeInTheDocument()
     })
 })

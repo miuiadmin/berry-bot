@@ -255,6 +255,14 @@ export interface RunnerRelayDeps {
     downZstdMinBytes?: number
     /** Clock in ms for what the relay times on the hub's side (injectable for watchdog tests; `Date.now` absent). */
     now?: () => number
+    /**
+     * Said when the calls this runner is answering drain to none — the quiet window a
+     * deferred version handoff on the runner waits for. Only the transition is said
+     * (some under way → none), never a steady state, and only for the part an event
+     * can see: what the socket still has buffered to send is not waited for here; the
+     * one who waits looks at `hasPendingCalls` for that.
+     */
+    onIdle?: () => void
 }
 
 export interface RunnerRelay {
@@ -386,6 +394,19 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
     const hubTalksLately = (): boolean => clock() - heardFromHubAt <= LIVE_WITHIN_MS
     /** Whether anything of the hub's is under way on the relay socket: a call streaming, one whose body is still coming, or a registration being read. */
     const busy = (): boolean => inFlight.size > 0 || bodies.size > 0 || admitting.size > 0
+    /**
+     * The quiet-window word for the runner's deferred version handoff: whether anything
+     * of the hub's is under way here at all — the same things `hasPendingCalls` counts,
+     * minus what the socket still has buffered to send, which no event can see. The
+     * word is said only on the change from some to none.
+     */
+    const pendingCallsUnderWay = (): boolean => busy() || pendingZeroBody.size > 0
+    let pendingCallsSeen = false
+    const maybeBecameIdle = (): void => {
+        const underWay = pendingCallsUnderWay()
+        if (pendingCallsSeen && !underWay) deps.onIdle?.()
+        pendingCallsSeen = underWay
+    }
     /** Whether `/health` is looked at before the next try. */
     let lookAtHealth = deps.healthFetch !== undefined
     /** The hub entry the current socket was opened for. */
@@ -438,6 +459,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
         // `why` says who cut the call, so that the record tells the same story as the hub's.
         const ac = new AbortController() as AbortController & { why?: string }
         inFlight.set(frame.id, ac)
+        maybeBecameIdle()
         let bytesIn = body.byteLength
         let bytesOut = 0
         let status = 0
@@ -612,6 +634,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
             pendingBytes = 0
             inFlight.delete(frame.id)
             entry.busy -= 1
+            maybeBecameIdle()
             audit({ event: 'call', session: entry.sessionId, gateway: source.id, model, status, end, reason, bytesIn, bytesOut, ms: Date.now() - startedAt })
         }
     }
@@ -641,8 +664,12 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
                 .catch((error: unknown) => {
                     audit({ event: 'register-failed', session: frame.session, sources: Array.isArray(frame.sources) ? frame.sources.length : 0, error: error instanceof Error ? error.name : typeof error })
                 })
-                .finally(() => { if (admitting.get(frame.tokenHash) === pending) admitting.delete(frame.tokenHash) })
+                .finally(() => {
+                    if (admitting.get(frame.tokenHash) === pending) admitting.delete(frame.tokenHash)
+                    maybeBecameIdle()
+                })
             admitting.set(frame.tokenHash, pending)
+            maybeBecameIdle()
             return pending
         }
         if (frame.t === 'revoke') {
@@ -671,6 +698,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
                 bodies.delete(frame.id)
                 if (pending) noteCancelledEarly(pending.frame, pending.frame.source.id)
             }
+            maybeBecameIdle()
             return Promise.resolve()
         }
         if (frame.t !== 'open') return Promise.resolve()
@@ -715,6 +743,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
         // The hub sends the body right behind this frame, before anything asynchronous has run: it is looked for from now.
         if (frame.bodyBytes > 0) bodies.set(frame.id, { frame, parts: [], got: 0, ready: false })
         else pendingZeroBody.add(frame.id)
+        maybeBecameIdle()
         const openSocket = ws
         // A registration for this token may still be under way: wait for it rather than refuse the call.
         waiting.add(frame.id)
@@ -788,10 +817,11 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
                 }
             })
             .then(
-                () => undefined,
+                () => { maybeBecameIdle() },
                 (error: unknown) => {
                     bodies.delete(frame.id)
                     pendingZeroBody.delete(frame.id)
+                    maybeBecameIdle()
                     audit({ event: 'call', session: frame.session, gateway: gatewayId, model: null, status: 0, end: 'error', reason: `the call could not be served: ${String((error as Error)?.message ?? error)}`.slice(0, 200), reasonCode: 'error', bytesIn: frame.bodyBytes ?? 0, bytesOut: 0, ms: 0 })
                 },
             )
@@ -809,6 +839,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
             bodies.delete(id)
             cancelledEarly.delete(id)
             send(JSON.stringify({ t: 'error', id, message: 'request body exceeded declared length' }))
+            maybeBecameIdle()
             return
         }
         if (pending.got !== pending.frame.bodyBytes) return

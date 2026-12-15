@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
+import app.berry.companion.feature.agentupgrade.AgentUpgradeView
 import app.berry.companion.ui.theme.BerryTheme
 import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.MachineMetadata
@@ -49,17 +51,18 @@ class MachinesRecoveryScreenTest {
     /** The live states a mounted page reads, so a test can turn them as the hub's would. */
     private class Mounted(
         val recovery: androidx.compose.runtime.MutableState<MachineRecoveryUiState?>,
-        val upgrade: androidx.compose.runtime.MutableState<RunnerUpgradeUiState?>,
+        val upgrade: androidx.compose.runtime.MutableState<AgentUpgradeView?>,
     )
 
     private fun mount(
         state: MachineRecoveryUiState?,
         onCheckRecovery: ((String) -> Unit)? = { },
         sessionName: (String) -> String? = { null },
-        upgradeState: RunnerUpgradeUiState? = null,
+        upgradeView: AgentUpgradeView? = null,
+        onRecheckUpgrade: ((String) -> Unit)? = null,
     ): Mounted {
         val liveRecovery = androidx.compose.runtime.mutableStateOf(state)
-        val liveUpgrade = androidx.compose.runtime.mutableStateOf(upgradeState)
+        val liveUpgrade = androidx.compose.runtime.mutableStateOf(upgradeView)
         compose.setContent {
             BerryTheme(darkTheme = false, dynamicColor = false) {
                 SettingsPage(
@@ -73,7 +76,8 @@ class MachinesRecoveryScreenTest {
                         recoveryStates = liveRecovery.value?.let { mapOf("mach-1" to it) } ?: emptyMap(),
                         onCheckRecovery = onCheckRecovery,
                         sessionName = sessionName,
-                        upgradeStates = liveUpgrade.value?.let { mapOf("mach-1" to it) } ?: emptyMap(),
+                        upgradeViews = liveUpgrade.value?.let { mapOf("mach-1" to it) } ?: emptyMap(),
+                        onRecheckUpgrade = onRecheckUpgrade,
                     )
                 }
             }
@@ -146,39 +150,51 @@ class MachinesRecoveryScreenTest {
     fun `an upgrade answered pending says so instead of reading as finished`() {
         mount(
             MachineRecoveryUiState(),
-            upgradeState = RunnerUpgradeUiState(
-                upgrading = false,
+            upgradeView = AgentUpgradeView(
+                pending = true,
+                blocked = true,
+                note = AgentUpgradeNote.PendingAck,
+                targetVersion = "0.1.8",
                 message = "Runner 0.1.8 owns the service lock; session verification pending",
-                isError = false,
-                phase = "pending",
             ),
         )
-        compose.onNodeWithTag("machine-upgrade-phase").assertExists()
-        compose.onNodeWithText("Installed — verification pending").assertExists()
-        compose.onNodeWithText("Sessions are still being restored and verified; the upgrade is not complete yet.")
-            .assertDoesNotExist()
+        compose.onNodeWithTag("machine-upgrade-note").assertExists()
+        compose.onNodeWithText("Update acknowledged. Waiting for the device to reconnect and confirm its version.").assertExists()
         compose.onNodeWithText("Runner 0.1.8 owns the service lock; session verification pending").assertExists()
+        // An acknowledged upgrade is still owed its confirmation: no exit that
+        // would read as finished, and no dismiss while it blocks.
+        compose.onNodeWithTag("machine-upgrade-dismiss").assertDoesNotExist()
+        compose.onNodeWithTag("machine-upgrade-recheck").assertDoesNotExist()
     }
 
     @Test
-    fun `a verified upgrade says verified and a legacy answer draws no phase line`() {
+    fun `a four-minute verification prompt offers recheck and never reads as failure`() {
+        var rechecked = 0
+        mount(
+            MachineRecoveryUiState(),
+            upgradeView = AgentUpgradeView(verify = true, blocked = true, note = AgentUpgradeNote.Unknown),
+            onRecheckUpgrade = { rechecked += 1 },
+        )
+        compose.onNodeWithText("No confirmation yet. Refresh the device status before trying again.").assertExists()
+        compose.onNodeWithTag("machine-upgrade-note").assertExists()
+        compose.onNodeWithTag("machine-upgrade-recheck").performClick()
+        assertEquals(1, rechecked)
+    }
+
+    @Test
+    fun `a verified upgrade says running and a quiet row draws no note`() {
         // One mount, the state turned as the hub's would: `setContent` may only
-        // be called once per test, so the legacy answer replaces the verified
-        // one in the same composition.
+        // be called once per test, so the quiet row replaces the running one
+        // in the same composition.
         val mounted = mount(
             MachineRecoveryUiState(),
-            upgradeState = RunnerUpgradeUiState(
-                upgrading = false,
-                message = "ok",
-                isError = false,
-                phase = "verified",
-            ),
+            upgradeView = AgentUpgradeView(note = AgentUpgradeNote.Running("0.1.8")),
         )
-        compose.onNodeWithText("Verified — sessions restored and checked").assertExists()
+        compose.onNodeWithText("Agent 0.1.8 is now running.").assertExists()
         compose.runOnIdle {
-            mounted.upgrade.value = RunnerUpgradeUiState(upgrading = false, message = "ok", isError = false, phase = null)
+            mounted.upgrade.value = AgentUpgradeView()
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("machine-upgrade-phase").assertDoesNotExist()
+        compose.onNodeWithTag("machine-upgrade-note").assertDoesNotExist()
     }
 }

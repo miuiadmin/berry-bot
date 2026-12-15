@@ -2433,6 +2433,25 @@
     <string name="machines_upgrade_phase_pending">インストール済み — 検証待ち</string>
     <string name="machines_upgrade_phase_pending_detail">セッションの復帰と検証がまだ進行中のため、アップグレードは完了していません。</string>
     <string name="machines_upgrade_phase_verified">検証済み — セッション復帰を確認</string>
+    <!-- Agent OTA 更新メモ（web `settings.machines.ota.*` と同じ語彙）：実行中の
+         `machine.runnerState.upgrade` を言葉にする。同じ PID の稼働中マネージャのみ信頼でき、
+         4 分間更新がなければ検証へ切り替わり、失敗扱いも再送もしない。 -->
+    <string name="agent_upgrade_note_sending">Agent の更新をリクエストしました。端末の応答を待っています…</string>
+    <string name="agent_upgrade_note_checking">Agent の更新を確認しています…</string>
+    <string name="agent_upgrade_note_installing">端末が更新をインストールしています。追加の操作は不要です。</string>
+    <string name="agent_upgrade_note_waiting_idle">モデルの処理が終わるまでお待ちください。完了後、Agent は自動的に切り替わります。</string>
+    <string name="agent_upgrade_note_switching">切り替え中です。新しい Agent の再接続を待っています…</string>
+    <string name="agent_upgrade_note_manual">端末で Agent の状態を確認し、手動で切り替えてください。</string>
+    <string name="agent_upgrade_note_unknown">未確認です。再試行の前に端末の状態を更新してください。</string>
+    <string name="agent_upgrade_note_pending">更新応答を受信しました。再接続とバージョン確認を待っています。</string>
+    <string name="agent_upgrade_note_checked">確認しました。新しいリリースはありません。</string>
+    <string name="agent_upgrade_note_available">新しいバージョンがあります。アップグレード前にリリース内容を確認してください。</string>
+    <string name="agent_upgrade_note_running">Agent %1$s が稼働中です。</string>
+    <string name="agent_upgrade_fail_certificate">更新元の証明書を確認できません。端末のネットワークを確認してください。セッションの再起動は不要です。</string>
+    <string name="agent_upgrade_fail_offline">端末がオフラインです。再接続後に確認してください。</string>
+    <string name="agent_upgrade_fail_integrity">パッケージの検証に失敗しました。配布元を確認してください。</string>
+    <string name="agent_upgrade_recheck">再確認</string>
+    <string name="agent_upgrade_dismiss">閉じる</string>
     <string name="machines_recovery_title">復帰レポート</string>
     <string name="machines_recovery_check">復帰を確認</string>
     <string name="machines_recovery_checking">確認中…</string>

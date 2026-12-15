@@ -1,5 +1,8 @@
 package app.berry.companion.feature.settings
 
+import app.berry.companion.R
+import app.berry.companion.feature.agentupgrade.AgentUpgradeCoordinator
+import app.berry.companion.feature.agentupgrade.AgentUpgradeNote
 import app.berry.companion.feature.home.RunnerSkewChrome
 import app.berry.data.api.ApiError
 import app.berry.data.sse.SseSubscriptionKey
@@ -297,16 +300,12 @@ class MachinesRecoveryTest {
     }
 
     @Test
-    fun `an upgrade answered pending carries its phase so the page never says it finished`() = runTest {
+    fun `an upgrade answered pending says the confirmation is owed so the page never says it finished`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
-            val vm = MachinesViewModel(
-                machineStore = FakeMachineStore(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER)))),
-                renameGateway = RenameMachineGateway { _, _ -> },
-                scope = scope,
-                sessionStore = FakeSessionStore(),
-                restartGateway = noopRestart,
-                upgradeRunnerGateway = {
+            val session = AgentUpgradeCoordinator(
+                machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER)))),
+                upgradeRunner = {
                     UpgradeRunnerResponse(
                         status = "upgraded",
                         currentVersion = "0.1.7",
@@ -316,33 +315,47 @@ class MachinesRecoveryTest {
                         phase = UpgradeRunnerResponse.PHASE_PENDING,
                     )
                 },
+                scope = scope,
+            )
+            val vm = MachinesViewModel(
+                machineStore = FakeMachineStore(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER)))),
+                renameGateway = RenameMachineGateway { _, _ -> },
+                scope = scope,
+                sessionStore = FakeSessionStore(),
+                restartGateway = noopRestart,
+                upgradeSession = session,
             )
             vm.upgradeRunner("m-1")
-            val state = vm.upgradeStates.value["m-1"]!!
-            assertFalse(state.upgrading)
+            val state = vm.upgradeViews.value["m-1"]!!
             assertFalse(state.isError)
-            assertEquals(UpgradeRunnerResponse.PHASE_PENDING, state.phase)
+            assertEquals(AgentUpgradeNote.PendingAck, state.note)
+            assertEquals("Runner 0.1.8 owns the service lock; session verification pending", state.message)
         } finally {
             scope.cancel()
         }
     }
 
     @Test
-    fun `the skew banner keeps an upgrade's pending phase for its row`() = runTest {
+    fun `the skew banner keeps an upgrade's pending confirmation for its row`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
+            val session = AgentUpgradeCoordinator(
+                machines = machines,
+                upgradeRunner = { _ ->
+                    UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true, UpgradeRunnerResponse.PHASE_PENDING)
+                },
+                scope = scope,
+            )
             val chrome = RunnerSkewChrome(
                 machines = machines,
                 restartRunner = {},
                 scope = scope,
-                upgradeRunner = { _ ->
-                    UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true, UpgradeRunnerResponse.PHASE_PENDING)
-                },
+                upgrade = session,
             )
             chrome.upgrade("m-1")
             val row = chrome.state.value.rows.single()
-            assertEquals(UpgradeRunnerResponse.PHASE_PENDING, row.upgradePhase)
+            assertEquals(AgentUpgradeNote.PendingAck, row.upgrade?.note)
             assertNull(chrome.state.value.restartError)
         } finally {
             scope.cancel()
@@ -350,21 +363,28 @@ class MachinesRecoveryTest {
     }
 
     @Test
-    fun `the skew banner records no phase when the upgrade failed`() = runTest {
+    fun `the skew banner says a failed upgrade in its own words`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
+            val session = AgentUpgradeCoordinator(
+                machines = machines,
+                upgradeRunner = { _ ->
+                    UpgradeRunnerResponse("error", "0.1.7", null, "download failed")
+                },
+                scope = scope,
+            )
             val chrome = RunnerSkewChrome(
                 machines = machines,
                 restartRunner = {},
                 scope = scope,
-                upgradeRunner = { _ ->
-                    UpgradeRunnerResponse("error", "0.1.7", null, "download failed")
-                },
+                upgrade = session,
             )
             chrome.upgrade("m-1")
-            assertNull(chrome.state.value.rows.single().upgradePhase)
-            assertEquals("download failed", chrome.state.value.restartError)
+            val row = chrome.state.value.rows.single()
+            assertEquals(AgentUpgradeNote.Failed(R.string.machines_upgrade_runner_failed), row.upgrade?.note)
+            assertTrue(row.upgrade?.failed == true)
+            assertNull(chrome.state.value.restartError, "the row says it; the banner's restart line stays about restarts")
         } finally {
             scope.cancel()
         }

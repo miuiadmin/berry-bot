@@ -2555,4 +2555,101 @@ describe('startRunnerRelay', () => {
             }
         })
     })
+
+    describe('the quiet window: onIdle, said when the calls drain to none', () => {
+        /** A gateway whose answer streams until the test ends it, so a call stays under way exactly as long as the test wants; concurrent calls each have their own stream. */
+        async function heldStreamGateway(): Promise<{ gateway: Gateway; finish: () => void }> {
+            const responses: ServerResponse[] = []
+            const gateway = await startGateway((_req, res) => {
+                res.writeHead(200, { 'content-type': 'text/event-stream' })
+                res.write('event: message_start\n')
+                responses.push(res)
+            })
+            return { gateway, finish: () => { for (const res of responses) res.end() } }
+        }
+
+        async function openStreamCall(socket: FakeSocket, gateway: Gateway, id: number): Promise<void> {
+            const source = gatewayOf('src_bbbbbbbb', 'dsh', 'anthropic-messages', gateway.baseUrl)
+            socket.receiveText(JSON.stringify({ t: 'open', id, session: 'sess-1', tokenHash: 'hash-1', source, method: 'POST', path: '/v1/messages', headers: {}, bodyBytes: 0, authStyle: 'x-api-key' }))
+            // The call is under way: the hub has its head frame.
+            await vi.waitFor(() => expect(socket.textFrames().some((frame) => frame.t === 'head' && frame.id === id)).toBe(true))
+        }
+
+        it('is said once when the call ends, never while it streams', async () => {
+            const { gateway: gw, finish } = await heldStreamGateway()
+            const onIdle = vi.fn()
+            const { socket } = startRelay(keyStore([dshKey(gw.baseUrl, 'sk-dsh-real')]), 'machine-1', { onIdle })
+            socket.open()
+            const source = gateway('src_bbbbbbbb', 'dsh', 'anthropic-messages', gw.baseUrl)
+            socket.receiveText(JSON.stringify({ t: 'register', session: 'sess-1', tokenHash: 'hash-1', sources: [source] }))
+            await waitForAudit('session-admitted')
+            // The registration itself was hub work under way: its draining is one word.
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 10 })
+
+            await openStreamCall(socket, gw, 1)
+            // A quarter of a second into the stream: nothing is said under it.
+            await new Promise((resolve) => setTimeout(resolve, 250))
+            expect(onIdle).toHaveBeenCalledTimes(1)
+
+            finish()
+            expect(await waitForEndOf(socket, 1)).toEqual({ t: 'end', id: 1 })
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(2), { timeout: 2000, interval: 10 })
+            // Once is once: a steady none is not said again.
+            await new Promise((resolve) => setTimeout(resolve, 120))
+            expect(onIdle).toHaveBeenCalledTimes(2)
+        })
+
+        it('two calls under way: one word, when the last of them ends', async () => {
+            const { gateway: gw, finish } = await heldStreamGateway()
+            const onIdle = vi.fn()
+            const { socket } = startRelay(keyStore([dshKey(gw.baseUrl, 'sk-dsh-real')]), 'machine-1', { onIdle })
+            socket.open()
+            const source = gateway('src_bbbbbbbb', 'dsh', 'anthropic-messages', gw.baseUrl)
+            socket.receiveText(JSON.stringify({ t: 'register', session: 'sess-1', tokenHash: 'hash-1', sources: [source] }))
+            await waitForAudit('session-admitted')
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 10 })
+
+            await openStreamCall(socket, gw, 1)
+            await openStreamCall(socket, gw, 2)
+            await new Promise((resolve) => setTimeout(resolve, 120))
+            expect(onIdle).toHaveBeenCalledTimes(1)
+
+            finish()
+            await waitForEndOf(socket, 1)
+            await waitForEndOf(socket, 2)
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(2), { timeout: 2000, interval: 10 })
+        })
+
+        it('a call whose body is still coming counts as under way, and a cancelled one says the word when it is let go', async () => {
+            const { gateway: gw } = await heldStreamGateway()
+            const onIdle = vi.fn()
+            const { socket } = startRelay(keyStore([dshKey(gw.baseUrl, 'sk-dsh-real')]), 'machine-1', { onIdle })
+            socket.open()
+            const source = gateway('src_bbbbbbbb', 'dsh', 'anthropic-messages', gw.baseUrl)
+            socket.receiveText(JSON.stringify({ t: 'register', session: 'sess-1', tokenHash: 'hash-1', sources: [source] }))
+            await waitForAudit('session-admitted')
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 10 })
+
+            const body = JSON.stringify({ model: 'glm-5.4', input: 'hi' })
+            const [first, second] = cut(bodyFrame(1, body), 8)
+            socket.receiveText(JSON.stringify({ t: 'open', id: 1, session: 'sess-1', tokenHash: 'hash-1', source, method: 'POST', path: '/v1/messages', headers: {}, bodyBytes: new TextEncoder().encode(body).byteLength, authStyle: 'x-api-key' }))
+            socket.receiveBinary(first)
+            await new Promise((resolve) => setTimeout(resolve, 120))
+            expect(onIdle).toHaveBeenCalledTimes(1)
+
+            // The session cancels before the body was whole: the call is let go, and the word comes.
+            socket.receiveText(JSON.stringify({ t: 'abort', id: 1, reason: 'cancelled by the session' }))
+            await vi.waitFor(() => expect(onIdle).toHaveBeenCalledTimes(2), { timeout: 2000, interval: 10 })
+            await vi.waitFor(() => expect(gw.seen).toHaveLength(0))
+        })
+
+        it('nothing of the hub\'s under way from the start: no word at all', async () => {
+            const onIdle = vi.fn()
+            const { socket } = startRelay(keyStore([]), 'machine-1', { onIdle })
+            socket.open()
+            await waitForAudit('connected')
+            await new Promise((resolve) => setTimeout(resolve, 150))
+            expect(onIdle).not.toHaveBeenCalled()
+        })
+    })
 })

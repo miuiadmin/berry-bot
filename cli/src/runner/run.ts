@@ -51,6 +51,7 @@ import { isRetryableConnectionError } from '@/utils/errorUtils';
 
 import { cleanupRunnerState, getInstalledCliMtimeMs, isRunnerRunningCurrentlyInstalledHappyVersion, waitForRunnerHandoff } from './controlClient';
 import { startRunnerControlServer } from './controlServer';
+import { createHandoffIntent, DEFAULT_HANDOFF_IDLE_POLL_MS, type HandoffIntentTrigger } from './handoffIntent';
 import { createWorktree, removeWorktree, type WorktreeInfo } from './worktree';
 import { validateWorkspaceDirectory } from './validateWorkspaceDirectory';
 import { join } from 'path';
@@ -447,10 +448,17 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   let ownsService = true;
   let activeRequests = 0;
   const canManage = () => ownsService && !cleanupStarted && !runnerManuallyStopped();
+  // Set once the deferred-handoff intent exists below (startup continues synchronously
+  // past this point, so no managed call can run before it does): a management request
+  // draining is one of the events the intent waits for, nudging its quiet-window check.
+  let nudgeHandoffIntent: (() => void) | null = null;
   const managed = <A extends unknown[], T>(operation: (...args: A) => Promise<T>) => async (...args: A) => {
     if (!canManage()) throw new Error('Runner service stopped or transferring');
     activeRequests++;
-    try { return await operation(...args); } finally { activeRequests--; }
+    try { return await operation(...args); } finally {
+      activeRequests--;
+      if (activeRequests === 0) nudgeHandoffIntent?.();
+    }
   };
 
   // At this point we should be safe to startup the runner:
@@ -2302,18 +2310,25 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     };
 
     // Create realtime machine session
-    const createMachineClient = () => api.machineSyncClient(machine, {
-      workspaceRoots,
-      getAliveSessionIds: () => collectAliveSessionIds({
-        trackedByPid: pidToTrackedSession,
-        sessionIdByChildPid: existingSessionIdByChildPid,
-        confirmedSessionIdByPid: pidToConfirmedSessionId,
-        sharedSessionsByPid: recoveredSharedSessionsByPid,
-        isChildStopping: (sessionId) => spawnSession.isChildStopping(sessionId)
-      }),
-      onSessionWake: wakeSessionSocket,
-      isRelaySuperseded: isRunnerSuperseded
-    });
+    const createMachineClient = () => {
+      const client = api.machineSyncClient(machine, {
+        workspaceRoots,
+        getAliveSessionIds: () => collectAliveSessionIds({
+          trackedByPid: pidToTrackedSession,
+          sessionIdByChildPid: existingSessionIdByChildPid,
+          confirmedSessionIdByPid: pidToConfirmedSessionId,
+          sharedSessionsByPid: recoveredSharedSessionsByPid,
+          isChildStopping: (sessionId) => spawnSession.isChildStopping(sessionId)
+        }),
+        onSessionWake: wakeSessionSocket,
+        isRelaySuperseded: isRunnerSuperseded
+      });
+      // The relay's model-stream calls draining is the event a deferred handoff waits
+      // for. Optional on a machine-client build without `onRelayIdle`; until such a
+      // build, the intent's own short bounded poll finds the quiet window anyway.
+      (client as { onRelayIdle?: (listener: () => void) => void }).onRelayIdle?.(() => nudgeHandoffIntent?.());
+      return client;
+    };
 
     // Set RPC handlers
     let apiMachine = createMachineClient();
@@ -2413,32 +2428,130 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // 4. Write heartbeat
     const heartbeatIntervalMs = parseInt(process.env.BERRY_RUNNER_HEARTBEAT_INTERVAL || '60000');
     let heartbeatRunning = false
-    // Timestamp (ms) gate for handoff retries after a failed spawn or timed-out
-    // handoff. Per Codex review #814 [Major], we previously mutated
-    // startedWithCliMtimeMs to throttle re-attempts, but that polluted
-    // runner.state.json (the heartbeat persists this value) and caused
-    // isRunnerRunningCurrentlyInstalledHappyVersion() to lie about the live
-    // runner being current. The honest fix: leave startedWithCliMtimeMs
-    // immutable, gate handoff entry on this timestamp, and refresh it from
-    // the failure path with a backoff window.
+    /**
+     * Gate for handoff retries after a real spawn or handover FAILURE (the replacement
+     * did not start, or did not register within the handoff wait). Per Codex review
+     * #814 [Major], we previously mutated startedWithCliMtimeMs to throttle
+     * re-attempts, but that polluted runner.state.json (the heartbeat persists this
+     * value) and caused isRunnerRunningCurrentlyInstalledHappyVersion() to lie about
+     * the live runner being current. The honest fix: leave startedWithCliMtimeMs
+     * immutable, gate handoff entry on this timestamp, and refresh it from the
+     * failure paths only.
+     *
+     * "Busy" — in-flight model streams, management requests, a spawn in its bootstrap
+     * window — is NOT a failure and takes no backoff: the intent below keeps the
+     * handoff and waits for the quiet window (2026-12 incident: a busy runner took
+     * 16m48s to hand off to an OTA-installed 0.2.7 because every busy tick pushed the
+     * retry five minutes out).
+     */
     let nextHandoffAttemptAt = 0;
-    const HANDOFF_RETRY_BACKOFF_MS = 5 * 60_000;
+    const HANDOFF_RETRY_BACKOFF_MS = Math.max(
+        1_000,
+        parseInt(process.env.BERRY_RUNNER_HANDOFF_RETRY_BACKOFF_MS || '') || 5 * 60_000,
+    );
     let handoffTimer: ReturnType<typeof setInterval> | null = null;
 
-    const performVersionHandoff = async (): Promise<void> => {
+    /**
+     * The machine client's handoff-phase report (`ApiMachineClient.reportHandoff`),
+     * optional so an older build of that file still fits. Fire-and-forget: never
+     * awaited, never allowed to take the handoff down. Said only on transitions —
+     * once per intent armed, once per switch begun, once per failure.
+     */
+    const reportHandoffPhase = (
+        phase: 'waiting_idle' | 'switching' | 'manual' | 'unknown',
+        reason?: 'busy' | 'other'
+    ): void => {
+        try {
+            (apiMachine as { reportHandoff?: (phase: 'waiting_idle' | 'switching' | 'manual' | 'unknown', reason?: 'busy' | 'other') => void })
+                .reportHandoff?.(phase, reason);
+        } catch {
+            /* reporting must never break the handoff itself */
+        }
+    };
+
+    /** Whether the installed CLI still differs from the one this runner started with: the only drift a handoff would fix. */
+    const handoffDriftStillPresent = (): boolean => {
+        const installedCliMtimeMs = getInstalledCliMtimeMs();
+        return typeof installedCliMtimeMs === 'number'
+            && typeof startedWithCliMtimeMs === 'number'
+            && installedCliMtimeMs !== startedWithCliMtimeMs;
+    };
+
+    /**
+     * One intent to hand off, kept while the runner is busy. Events (a management
+     * request draining; the relay's model-stream calls draining, told through the
+     * machine client's `onRelayIdle` when that build has it) and a short bounded poll
+     * look for the quiet window; the handoff follows it at once. A spawn-failure
+     * backoff is waited out, and a manual stop, a disable, a desktop owner or a
+     * runner that is stopping cancels the intent.
+     */
+    const handoffIntent = createHandoffIntent({
+        pollIntervalMs: Math.max(50, parseInt(process.env.BERRY_RUNNER_HANDOFF_IDLE_POLL_MS || '') || DEFAULT_HANDOFF_IDLE_POLL_MS),
+        isBusy: () => heartbeatRunning
+            || activeRequests > 0
+            || pidToAwaiter.size > 0
+            || (apiMachine.hasPendingRelayCalls?.() ?? false),
+        cancelReason: () => {
+            if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') return 'version handoff is disabled';
+            if (installation.owner !== 'headless') return 'the installation is owned by the desktop';
+            if (!canManage()) return runnerManuallyStopped() ? 'manual stop' : 'the runner is stopping or transferring';
+            if (!handoffDriftStillPresent()) return 'the installed CLI no longer differs from the one this runner started with';
+            return null;
+        },
+        isBackoffActive: () => Date.now() < nextHandoffAttemptAt,
+        onQuiet: (trigger) => {
+            heartbeatRunning = true;
+            void performVersionHandoff(trigger).catch((error) => {
+                logger.debug('[RUNNER RUN] Deferred version handoff attempt failed unexpectedly', error);
+                heartbeatRunning = false;
+            });
+        },
+        onArmed: (_trigger, cause) => reportHandoffPhase('waiting_idle', cause === 'backoff' ? 'other' : 'busy'),
+        onCancelled: (reason) => {
+            if (reason === 'manual stop') reportHandoffPhase('manual');
+        },
+    });
+    nudgeHandoffIntent = () => handoffIntent.nudge();
+
+    const performVersionHandoff = async (trigger: HandoffIntentTrigger = 'heartbeat'): Promise<void> => {
       const handoffArgv = startedWithArgv;
+      /**
+       * Busy is not failure: one intent is kept and the quiet window is watched for.
+       * No backoff is taken for it — the handoff follows the streams on its own.
+       */
+      const deferWhileBusy = () => {
+        handoffIntent.arm(trigger);
+        heartbeatRunning = false;
+      };
+      /** A real spawn or handover failure: backoff, so a broken replacement is not respawned every few seconds. */
       const deferHandoffRetry = () => {
         nextHandoffAttemptAt = Date.now() + HANDOFF_RETRY_BACKOFF_MS;
         heartbeatRunning = false;
       };
 
-      // Last synchronous check before spawning a replacement and closing the relay.
-      // Existing streams belong to this process. The heartbeat can retry after they drain.
-      if (!canManage() || activeRequests || pidToAwaiter.size || installation.owner !== 'headless'
-        || apiMachine.hasPendingRelayCalls?.()) {
-        deferHandoffRetry();
+      // Not ours to hand off (disabled, manual stop, stopping, transfer, a desktop
+      // owner): neither an attempt nor an intent; the heartbeat / shutdown paths own
+      // those. This is the last fence — every caller checks too, but the intent can
+      // fire a moment after a poll last looked.
+      if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1' || installation.owner !== 'headless' || !canManage()) {
+        heartbeatRunning = false;
         return;
       }
+      // Last synchronous check before spawning a replacement and closing the relay.
+      // The version could have come back to ours while the request waited out its
+      // 20 ms window or the intent its quiet window: drift that is gone spawns
+      // nothing. Existing streams belong to this process; the intent above hands
+      // off in the quiet window after they drain, never by interrupting them.
+      if (!handoffDriftStillPresent()) {
+        logger.debug('[RUNNER RUN] Version handoff no longer needed: the installed CLI no longer differs from the one this runner started with');
+        heartbeatRunning = false;
+        return;
+      }
+      if (activeRequests || pidToAwaiter.size || apiMachine.hasPendingRelayCalls?.()) {
+        deferWhileBusy();
+        return;
+      }
+      reportHandoffPhase('switching');
       let replacementPid: number | undefined;
       try {
         replacementPid = spawnHappyCLI(handoffArgv, {
@@ -2452,6 +2565,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         if (!replacementPid) throw new Error('Replacement did not start');
       } catch (error) {
         logger.debug(`[RUNNER RUN] Failed to spawn replacement runner; staying alive to avoid an offline machine. Next handoff attempt in ${Math.round(HANDOFF_RETRY_BACKOFF_MS / 1000)}s.`, error);
+        reportHandoffPhase('unknown', 'other');
         deferHandoffRetry();
         return;
       }
@@ -2484,6 +2598,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         publishService();
         apiMachine = createMachineClient();
         connectMachine();
+        reportHandoffPhase('unknown', 'other');
         deferHandoffRetry();
         return;
       }
@@ -2500,6 +2615,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       }
       if (installation.owner !== 'headless' || !canManage()) return 'disabled';
       if (heartbeatRunning || activeRequests || pidToAwaiter.size || cleanupStarted || apiMachine.hasPendingRelayCalls?.()) {
+        // Busy: ONE intent is kept and the quiet window is watched for, so 'busy' no
+        // longer means "ask again later" — the handoff follows the streams on its
+        // own. The answer itself stays 'busy' exactly as before.
+        handoffIntent.arm(trigger);
         return 'busy';
       }
       const installedCliMtimeMs = getInstalledCliMtimeMs();
@@ -2510,11 +2629,20 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       ) {
         return 'already_current';
       }
+      // A real spawn/handover failure's cooldown is never bypassed by an explicit
+      // ask: the intent waits it out and hands off in the quiet window after it
+      // ends, so a broken replacement spawn cannot be retried on every request.
+      if (Date.now() < nextHandoffAttemptAt) {
+        handoffIntent.arm(trigger, 'backoff');
+        return 'busy';
+      }
       logger.debug(`[RUNNER RUN] Immediate version handoff requested via ${trigger}`);
-      nextHandoffAttemptAt = 0;
       heartbeatRunning = true;
       setTimeout(() => {
-        void performVersionHandoff();
+        void performVersionHandoff(trigger).catch((error) => {
+          logger.debug('[RUNNER RUN] Version handoff attempt failed unexpectedly', error);
+          heartbeatRunning = false;
+        });
       }, 20);
       return 'started';
     };
@@ -2645,6 +2773,11 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       cleanupStarted = true;
       if (!ownsService) process.exit(0);
       logger.debug(`[RUNNER RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
+
+      // A deferred handoff never fires into a shutdown: give the intent up before
+      // anything is torn down. A manual stop is the one cancel worth reporting.
+      if (handoffIntent.armed() && runnerManuallyStopped()) reportHandoffPhase('manual');
+      handoffIntent.dispose('the runner is shutting down');
 
       // Clear health check interval
       if (restartOnStaleVersionAndHeartbeat) {
