@@ -1189,6 +1189,29 @@ describe('SessionTaskRunner', () => {
             expect(proof()).toBeNull()
         })
 
+        it('does not deadlock two isolated slots of the same repeat across maintenance windows', async () => {
+            const h = makeHarness({atomic:true})
+            repeat(h)
+            await h.runner.tick()
+            const old = h.sent[0].localId
+            h.store.messages.setMessagesDeliveryState(h.sessionId,[old],'indeterminate')
+            h.evidence.idle=true
+            h.advance(MINUTE)
+            await h.runner.tick()
+            const current = h.sent[1].localId
+            h.store.messages.setMessagesDeliveryState(h.sessionId,[current],'indeterminate')
+            const at = h.store.messages.getUninvokedLocalMessages(h.sessionId).find(m=>m.localId===current)!.createdAt
+            const proof=()=>h.store.repeatIdleBoundary('default',h.sessionId,current)
+            expect(proof()).toBeNull()
+            h.store.turns.open(h.sessionId,'default',at+1,'agent')
+            h.store.turns.close(h.sessionId,at+2,'idle')
+            expect(proof()).toBe(at)
+            expect(h.store.messages.lookupQueuedMessage(h.sessionId,old).status).toBe('indeterminate')
+            h.store.messages.addMessage(h.sessionId, {role:'user',content:{type:'text',text:'manual'}},'other')
+            h.store.messages.setMessagesDeliveryState(h.sessionId,['other'],'indeterminate')
+            expect(proof()).toBeNull()
+        })
+
         it('keeps an unknown slot visible and only sends an independent later slot after idle evidence', async () => {
             const h = makeHarness({ atomic: true })
             const task = repeat(h)

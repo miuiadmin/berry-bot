@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import type { DownloadVerifiedOtaOptions, OtaSourceInput } from './otaDownload'
 import { acquireOta, discoverOta, OTA_KEY, parseOta } from './signedOta'
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519')
@@ -45,5 +46,32 @@ describe('official OTA', () => {
         expect(fallback).toHaveBeenCalledTimes(1)
         await expect(acquireOta(manifest, target, wrong, wrong)).rejects.toThrow(/digest/)
         await expect(acquireOta(manifest, '../'+target, wrong, fallback)).rejects.toThrow(/asset/)
+    })
+
+    it('races the static mirror first with GitHub in the same ranged download', async () => {
+        const manifest = parseOta(envelope(), undefined, key)
+        const mirror = 'https://berry.ucyy.cn/ota/0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
+        const github = 'https://github.com/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
+        const resume = vi.fn(async (urls: string | readonly OtaSourceInput[],
+            expectedArg: { size: number, sha256: string }, options?: DownloadVerifiedOtaOptions) => good)
+        const read = vi.fn(async () => { throw new Error('fallback transports stay idle when the race succeeds') })
+        expect(await acquireOta(manifest, target, resume, read)).toEqual(good)
+        expect(read).not.toHaveBeenCalled()
+        // The static mirror leads and wins ties; GitHub joins the race under
+        // HTTPS redirect following, and both answer to the one signed digest.
+        const raced = resume.mock.calls[0]![0]
+        const list = Array.isArray(raced) ? raced : [raced]
+        expect(list[0]).toBe(mirror)
+        expect(list[1]).toEqual({ url: github, httpsRedirects: true })
+        expect(resume.mock.calls[0]![2]).toMatchObject({ concurrency: 2, minBytesPerSecond: expect.any(Number) })
+    })
+
+    it('falls back to the bounded GitHub transport when the raced download fails', async () => {
+        const manifest = parseOta(envelope(), undefined, key)
+        const github = 'https://github.com/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
+        const resume = async () => { throw new Error('raced download failed') }
+        const read = vi.fn(async () => good)
+        expect(await acquireOta(manifest, target, resume, read)).toEqual(good)
+        expect(read).toHaveBeenCalledWith(github, good.length, 20)
     })
 })

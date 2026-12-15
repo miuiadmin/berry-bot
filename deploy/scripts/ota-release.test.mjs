@@ -270,7 +270,12 @@ test('SIGKILL releases writer lock; validate resumed range and digest, restart o
     await assert.rejects(sync(), /digest/)
     assert.ok(!existsSync(join(f.root, f.version)))
     assert.ok(!existsSync(join(f.root, 'latest', 'ota.json')))
-    assert.deepEqual(readdirSync(incoming), [])
+    // Transfers run with bounded concurrency and independent caches: only the failed
+    // archive's checkpoint is discarded. Sibling entries must still be either verified
+    // cache files or resumable .part checkpoints, never the bad darwin-arm64 bytes.
+    const remaining = readdirSync(incoming)
+    assert.ok(remaining.every(entry => f.names.includes(entry) || /^\..+\.part$/.test(entry)))
+    assert.ok(remaining.every(entry => !entry.includes('darwin-arm64')))
     const hash = createHash('sha256').update(bytes).digest('hex')
     writeFileSync(join(incoming, `.${name}.${hash}.part`), 'binary')
     f.files.set(name, bytes)

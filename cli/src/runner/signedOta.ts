@@ -86,13 +86,42 @@ export async function discoverOta(requested?: string, read = readBounded, key = 
     return results.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))[0]!
 }
 
-export async function acquireOta(manifest: Manifest, name: string, resume = downloadVerifiedOta, read = readBounded): Promise<Uint8Array> {
+/**
+ * Ranged-download tuning for the raced acquisition: the static mirror leads
+ * every probe race and wins ties, GitHub is the in-race fallback, and a source
+ * that is slow to first byte, stalls, or trickles below the floor is rotated
+ * out mid-stream while the shared buffer keeps resuming by Range under the one
+ * signed digest. The 45s budget still caps the whole download.
+ */
+const racedDownloadOptions = {
+    idleTimeoutMs: 8_000,
+    timeoutMs: 45_000,
+    firstByteTimeoutMs: 8_000,
+    minBytesPerSecond: 1_048_576,
+    lowSpeedWindowMs: 2_500,
+    concurrency: 2,
+}
+
+export async function acquireOta(
+    manifest: Manifest,
+    name: string,
+    resume: typeof downloadVerifiedOta = downloadVerifiedOta,
+    read = readBounded,
+): Promise<Uint8Array> {
     const expected = manifest.assets[name]
     if (!expected || !targets.some(t => name === `berry-bot-${t}-${manifest.version}.tar.gz`)) throw new Error('Unexpected OTA asset')
     const mirror = `${origin}/${manifest.version}/${name}`
-    const sources = [() => resume(mirror, expected, { idleTimeoutMs: 8000, timeoutMs: 45000 }),
+    const githubAsset = `${github}/download/v${manifest.version}/${name}`
+    // Static mirror first (it wins probe ties), GitHub in the same race so a
+    // slow mirror is replaced within one first-byte budget instead of a full
+    // sequential retry. GitHub release downloads redirect cross-origin over
+    // HTTPS, which that source opts into explicitly; the mirror keeps the
+    // strict same-origin rule. Both serve the same signed size + SHA256.
+    const sources: Array<() => Promise<Uint8Array>> = [
+        () => resume([mirror, { url: githubAsset, httpsRedirects: true }], expected, racedDownloadOptions),
         ...(process.platform === 'darwin' && read === readBounded ? [() => systemRead(mirror, expected.size, 55)] : []),
-        () => read(`${github}/download/v${manifest.version}/${name}`, expected.size, 20)]
+        () => read(githubAsset, expected.size, 20),
+    ]
     for (const source of sources) {
         try {
             const bytes = await source()

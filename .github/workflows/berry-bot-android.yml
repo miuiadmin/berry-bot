@@ -23,7 +23,6 @@ on:
         # on pushes a person makes (merging a branch or a PR).
         branches:
             - main
-            - main
         paths:
             - 'android/**'
             - 'shared/fixtures/**'
@@ -88,10 +87,21 @@ jobs:
                   path: ~/.m2/repository/org/robolectric
                   key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/**/build.gradle.kts', 'android/gradle.properties') }}
                   restore-keys: robolectric-
-            - name: Protocol tests (pure JVM, fixtures-driven)
-              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest
-            - name: Assemble debug APK and lint
-              run: ./gradlew :app:assembleDebug :app:lintDebug
+            - name: Protocol tests, debug APK and lint (single Gradle invocation)
+              # One ./gradlew, not two. The runs of 2026-12-15 show why: the
+              # configuration cache entry is keyed by the requested task set, so
+              # the second invocation ("Calculating task graph as no cached
+              # configuration is available", in BOTH steps, warm and cold)
+              # recomputed the task graph and re-checked up-to-date tasks just
+              # to start lint — and the lint/assemble stream sat fully idle
+              # behind the test stream (503s then 375s cold; 17s then 7s warm).
+              # A single task graph runs the same tasks with the same workers
+              # (org.gradle.parallel=true), overlapping the independent streams.
+              # Gradle's default fail-fast matches the old step ordering: a red
+              # test still stops the build before lint completes.
+              # Same tasks, same Robolectric jars, same lint scope: coverage and
+              # toolchain are unchanged.
+              run: ./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 
     # NOT A DOOR — it reports, it does not gate. The instrumented suite is the only place real window geometry is
     # measured, and on the hosted emulator two of its tests fail intermittently in a way that moves between facets:

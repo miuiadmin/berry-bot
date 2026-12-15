@@ -43,8 +43,11 @@ jobs:
         id: source
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF_TYPE" == tag ]]
+          test "$(git rev-parse HEAD)" = "$WORKFLOW_SHA"
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           version="$(jq -er .version cli/package.json)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -80,29 +83,34 @@ jobs:
     with:
       source_sha: ${{ needs.release-source.outputs.sha }}
 
-  # Release-line only (see the `pull_request:` note above): a PR never builds the
-  # seven executables, because only `release` consumes them.
-  binaries:
+  # Build Web once. Both compiler jobs consume this run's exact archive;
+  # no previous run, PR artifact or mutable cache can satisfy this dependency.
+  prepare-web:
     needs: release-source
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       v: ${{ steps.ver.outputs.v }}
       tag: ${{ steps.ver.outputs.tag }}
+      digest: ${{ steps.web.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - &source-checkout
+        uses: actions/checkout@v4
         with:
           ref: ${{ needs.release-source.outputs.sha }}
-
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - &compiler
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
-
-      - name: install
-        run: bun install --frozen-lockfile
-
-      - name: build all platforms
-        run: bun run build:single-exe:all
+      - &install
+        name: Install pinned build dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ needs.release-source.outputs.sha }}"
+          test "$(bun --version)" = 1.3.14
+          bun install --frozen-lockfile
 
       - name: version
         id: ver
@@ -122,23 +130,85 @@ jobs:
           echo "v=$v" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: Stage versioned archives accepted by the Agent updater
-        env:
-          VERSION: ${{ steps.ver.outputs.v }}
-        run: bash deploy/scripts/package-platforms.sh "$VERSION" cli/dist-exe web/dist stage
+      - name: Build the Web archive for embedding and publication
+        id: web
+        run: |
+          set -euo pipefail
+          bun run build:web
+          test -s web/dist/index.html
+          tar -czf web.tar.gz -C web/dist .
+          echo "digest=$(sha256sum web.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embedded-web
+          path: web.tar.gz
+          compression-level: 0
+          if-no-files-found: error
 
+  binaries:
+    needs: [release-source, prepare-web]
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ needs.prepare-web.outputs.v }}
+      tag: ${{ needs.prepare-web.outputs.tag }}
+    env:
+      VERSION: ${{ needs.prepare-web.outputs.v }}
+      TARGETS: linux-arm64 linux-x64-baseline windows-x64
+    steps:
+      - *source-checkout
+      - *compiler
+      - *install
+      - &download-web
+        uses: actions/download-artifact@v4
+        with:
+          name: embedded-web
+      - &embed-web
+        name: Verify and embed the exact release Web archive
+        env:
+          DIGEST: ${{ needs.prepare-web.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  web.tar.gz\n' "$DIGEST" | shasum -a 256 -c -
+          mkdir -p web/dist
+          tar -xzf web.tar.gz -C web/dist
+          test -s web/dist/index.html
+          bun run --cwd hub generate:embedded-web-assets
+      - &build-targets
+        name: Compile and round-trip platform archives (two workers)
+        run: |
+          set -euo pipefail
+          mkdir raw
+          export COPYFILE_DISABLE=1
+          # Expand the platform and VERSION in each child shell.
+          # shellcheck disable=SC2016
+          printf '%s\n' "$TARGETS" | xargs -P 2 -n 1 bash -euo pipefail -c '
+            platform=$1
+            bun run --cwd cli build:exe:allinone --target "bun-$platform"
+            dir="cli/dist-exe/bun-$platform"
+            file=berry-bot
+            if [[ $platform == windows-* ]]; then file=berry-bot.exe; fi
+            test -s "$dir/$file"
+            archive="raw/berry-bot-$platform-$VERSION.tar.gz"
+            tar -czf "$archive" -C "$dir" "$file"
+            tar -xzOf "$archive" "$file" | cmp - "$dir/$file"
+          ' build
+      - run: mv web.tar.gz "raw/berry-bot-web-$VERSION.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-binaries
+          compression-level: 0
           if-no-files-found: error
-          path: stage/
+          path: raw/
 
-  # Release-line only: this job signs with the fork upload keystore and exists to
-  # produce the release APK asset. A PR's Android gate is `berry-bot-android.yml` (unit
-  # tests + `lintDebug` + the instrumented transcript audit), which needs no
-  # secrets and already runs on a PR.
+  # Release-only: PR Android checks run without the upload key in berry-bot-android.yml.
   android:
     needs: release-source
+    permissions:
+      contents: read
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     defaults:
@@ -152,8 +222,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release-source.outputs.sha }}
-          # The app's build derives versionCode from the commit count
-          # (android/app/build.gradle.kts); a one-commit clone makes it 1.
+          persist-credentials: false
+          # Official builds explicitly reject shallow history, even with an epoch code.
           fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
@@ -234,23 +304,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dist-android
+          compression-level: 0
           if-no-files-found: error
           path: stage/
 
-  # The release line's own gate (2026-12-01): what is built here is tested here. The fork's
-  # customizations live in hub/, web/, shared/ and cli/, and until now only the Android unit tests
-  # ran on this line, so a red suite was found only when a hub built from it was run by hand.
-  #
-  # One leg per suite group, so that a red one is named in the run's summary and hides none of the
-  # others. Each runs on the tree `binaries` builds: the strip patch applied, the lockfile installed
-  # the same way. The Bun is the current one, as in the upstream's own CI, not the 1.3.14 the
-  # binaries are built with: on a Linux runner that one's bundler cannot read the installed store
-  # in passkey.bundle.test.ts ("Unexpected reading file … node_modules/.bun/…").
-  #
-  # `release` waits for it: all three legs held on a GitHub runner on 2026-12-01 (core 1.5 min,
-  # web 3 min, cli 3.5 min), and a release is not published from a line whose suites are red.
+  # Run the entire suite matrix on the checked-out source, never on a cached
+  # conclusion. Tests use packageManager (the compiler's 1.3.14 has a Linux
+  # passkey.bundle.test.ts issue); both installs enforce the same lockfile.
   tests:
     needs: release-source
+    permissions:
+      contents: read
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     strategy:
@@ -262,14 +326,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release-source.outputs.sha || github.sha }}
+          persist-credentials: false
           # The whole history: web's icon tests read what an earlier commit holds
           # (web/src/hooks/designIcons.test.ts), and a one-commit clone cannot.
           fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: install
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: typecheck
         if: matrix.suite == 'core'
@@ -300,32 +367,11 @@ jobs:
         if: matrix.suite == 'core'
         run: bun run test:relay
 
-      # The self-test for the script that decides whether a *deployed* build is
-      # good (112 assertions; offline — a fake `curl` on PATH plus a fixture
-      # directory, so no hub, no token and no network; `bash` and `python3` only).
-      #
-      # Why it cannot live only in `test.yml` — the reason this step exists here:
-      # `test.yml` is `disabled_manually` on the fork and has run once, ever. A
-      # self-test in a workflow nobody starts has executed **zero** times on the
-      # delivered tree, and zero is how a step that cannot fail survives review:
-      # `SessionSummary.runningJob`, a member that has never existed, lived in
-      # `ios.yml` for two rounds because the gate that would have compiled it was
-      # switched off. This workflow runs on every push to `stack` and, since
-      # 2026-12-12, on every pull request, so neither the acceptance script nor
-      # its self-test can drift apart from the other without a red build.
-      #
-      # In the `core` leg rather than as a fourth matrix entry: it needs nothing
-      # that leg does not already have, and one `checkout && bun install` is too
-      # much to pay for ~90s of `bash`. It is also the leg that goes red first
-      # when the shared wire contract moves — the same contract the acceptance
-      # script asserts from the deployed side.
-      #
-      # `timeout-minutes: 10` against ~90s observed (61s on an M-series Mac,
-      # where process spawn is slower than on a runner): a hang here is a bug in
-      # the fixture queue, not a slow test, so it should fail rather than hold
-      # the queue.
+      # release-continuity → architecture.yml/imports runs the same offline test
+      # on release-source.sha and must succeed before publication. PRs skip that
+      # reusable workflow here and still need this check in the build matrix.
       - name: Deploy acceptance script self-test (fake hub, offline)
-        if: matrix.suite == 'core'
+        if: matrix.suite == 'core' && github.event_name == 'pull_request'
         timeout-minutes: 10
         run: bash deploy/scripts/acceptance-restart.test.sh
 
@@ -354,33 +400,29 @@ jobs:
         if: matrix.suite == 'cli'
         run: bun run test:cli
 
-  # Release-line only. `needs:` alone would already skip this on a PR (every job
-  # it needs is skipped), but the `if:` is here so that the one job which can
-  # move the rolling `latest` / pinned `vNN-stack` tag says so in its own
-  # definition instead of inheriting the property from three other jobs' filters.
+  # Start alongside Linux/Windows. Unsigned Mach-O archives never leave this runner.
   darwin-agent-signatures:
-    needs: [release-source, binaries]
+    needs: [release-source, prepare-web]
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     permissions:
       contents: read
+    env:
+      VERSION: ${{ needs.prepare-web.outputs.v }}
+      TARGETS: darwin-arm64 darwin-x64
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.release-source.outputs.sha }}
-          persist-credentials: false
-          sparse-checkout: deploy/scripts
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist-binaries
-          path: raw
+      - *source-checkout
+      - *compiler
+      - *install
+      - *download-web
+      - *embed-web
+      - *build-targets
       - name: Repair and verify both standalone macOS Agent signatures
-        env:
-          VERSION: ${{ needs.binaries.outputs.v }}
         run: bash deploy/scripts/sign-headless-darwin.sh "$VERSION" raw signed
       - uses: actions/upload-artifact@v4
         with:
           name: dist-darwin-verified
+          compression-level: 0
           path: signed/
           if-no-files-found: error
 
@@ -392,12 +434,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: all
+          pattern: "dist-{binaries,android,darwin-verified}"
       - name: stage and checksum
         run: |
           set -e
           mkdir -p stage
           cp all/dist-binaries/* all/dist-android/* stage/
-          rm stage/berry-bot-darwin-*.tar.gz
+          # Only the signature job may supply Darwin archives.
+          if compgen -G "stage/berry-bot-darwin-*.tar.gz" >/dev/null; then exit 1; fi
           cp all/dist-darwin-verified/berry-bot-darwin-*.tar.gz stage/
           test -s "stage/berry-bot-darwin-arm64-${{ needs.binaries.outputs.v }}.tar.gz"
           test -s "stage/berry-bot-darwin-x64-${{ needs.binaries.outputs.v }}.tar.gz"
@@ -451,41 +495,3 @@ jobs:
             stage/*
           make_latest: 'true'
           prerelease: false
-
-      # The mirror must not depend on the mirror host reaching GitHub: that link is the slow one (a 60 MB archive
-      # timing out there is what left `berry-ota` stuck on an old release and made agents download from GitHub
-      # directly, where a truncated body fails the signed-digest check). The release job pushes the verified stage
-      # into the mirror's `.incoming-<version>` directory; the mirror verifies and promotes it on its own timer.
-      - name: Publish the verified release to the signed OTA mirror
-        # A broken CDN/SSH path must not monopolize the release concurrency group.
-        # The signed GitHub release and independent verifier remain authoritative.
-        timeout-minutes: 15
-        env:
-          BERRY_OTA_MIRROR_KEY: ${{ secrets.BERRY_OTA_MIRROR_KEY }}
-          BERRY_OTA_MIRROR_HOST: ${{ secrets.BERRY_OTA_MIRROR_HOST }}
-          BERRY_OTA_MIRROR_USER: ${{ secrets.BERRY_OTA_MIRROR_USER }}
-          VERSION: ${{ needs.binaries.outputs.v }}
-        run: |
-          set -euo pipefail
-          if [ -z "${BERRY_OTA_MIRROR_HOST:-}" ] || [ -z "${BERRY_OTA_MIRROR_KEY:-}" ]; then
-            echo "No OTA mirror configured for this repository; agents take the signed GitHub path."
-            exit 0
-          fi
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$BERRY_OTA_MIRROR_KEY" > ~/.ssh/ota_mirror
-          chmod 600 ~/.ssh/ota_mirror
-          install -d -m 700 stage-mirror
-          cp stage/ota.json "stage-mirror/ota.json"
-          for name in berry-bot-darwin-arm64 berry-bot-darwin-x64 berry-bot-linux-arm64 berry-bot-linux-x64-baseline berry-bot-windows-x64; do
-            cp "stage/${name}-${VERSION}.tar.gz" "stage-mirror/"
-          done
-          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/ota_mirror "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}" \
-            "install -d -m 700 -o berry-ota -g berry-ota /var/www/berry-ota/.incoming-${VERSION}"
-          # Never apply the hosted runner's uid/gid (e.g. 1001:1001) to the
-          # 0700 incoming directory. A private partial-dir keeps incomplete
-          # files away from the verifier; publish only by a same-root rename.
-          rsync -rt --chown=berry-ota:berry-ota --chmod=D700,F600 --perms --owner --group \
-            --timeout=90 --partial-dir=.rsync-partial --delay-updates \
-            -e "ssh -o BatchMode=yes -o ConnectTimeout=15 -i ~/.ssh/ota_mirror" stage-mirror/ \
-            "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}:/var/www/berry-ota/.incoming-${VERSION}/"
