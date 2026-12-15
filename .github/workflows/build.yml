@@ -451,3 +451,32 @@ jobs:
             stage/*
           make_latest: 'true'
           prerelease: false
+
+      # The mirror must not depend on the mirror host reaching GitHub: that link is the slow one (a 60 MB archive
+      # timing out there is what left `berry-ota` stuck on an old release and made agents download from GitHub
+      # directly, where a truncated body fails the signed-digest check). The release job pushes the verified stage
+      # into the mirror's `.incoming-<version>` directory; the mirror verifies and promotes it on its own timer.
+      - name: Publish the verified release to the signed OTA mirror
+        env:
+          BERRY_OTA_MIRROR_KEY: ${{ secrets.BERRY_OTA_MIRROR_KEY }}
+          BERRY_OTA_MIRROR_HOST: ${{ secrets.BERRY_OTA_MIRROR_HOST }}
+          BERRY_OTA_MIRROR_USER: ${{ secrets.BERRY_OTA_MIRROR_USER }}
+          VERSION: ${{ needs.binaries.outputs.v }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BERRY_OTA_MIRROR_HOST:-}" ] || [ -z "${BERRY_OTA_MIRROR_KEY:-}" ]; then
+            echo "No OTA mirror configured for this repository; agents take the signed GitHub path."
+            exit 0
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$BERRY_OTA_MIRROR_KEY" > ~/.ssh/ota_mirror
+          chmod 600 ~/.ssh/ota_mirror
+          install -d -m 700 stage-mirror
+          cp stage/ota.json "stage-mirror/ota.json"
+          for name in berry-bot-darwin-arm64 berry-bot-darwin-x64 berry-bot-linux-arm64 berry-bot-linux-x64-baseline berry-bot-windows-x64; do
+            cp "stage/${name}-${VERSION}.tar.gz" "stage-mirror/"
+          done
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/ota_mirror "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}" \
+            "install -d -m 700 -o berry-ota -g berry-ota /var/www/berry-ota/.incoming-${VERSION}"
+          rsync -az --partial -e "ssh -i ~/.ssh/ota_mirror" stage-mirror/ \
+            "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}:/var/www/berry-ota/.incoming-${VERSION}/"

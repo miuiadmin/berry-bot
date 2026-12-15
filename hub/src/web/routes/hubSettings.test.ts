@@ -53,6 +53,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -76,6 +77,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -91,6 +93,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -116,6 +119,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -140,6 +144,7 @@ describe('GET/PUT /api/hub-settings', () => {
             telemetryLevel: 0,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
@@ -155,6 +160,7 @@ describe('GET/PUT /api/hub-settings', () => {
             telemetryLevel: 0,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
@@ -175,6 +181,7 @@ describe('GET/PUT /api/hub-settings', () => {
             telemetryLevel: 0,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
@@ -268,6 +275,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: true,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -297,6 +305,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: {
@@ -345,6 +354,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: {
@@ -425,6 +435,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
@@ -459,6 +470,7 @@ describe('GET/PUT /api/hub-settings', () => {
             telemetryLevel: 0,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
@@ -474,6 +486,7 @@ describe('GET/PUT /api/hub-settings', () => {
             telemetryLevel: 0,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
@@ -518,6 +531,7 @@ describe('GET/PUT /api/hub-settings', () => {
             autoBridgeTransientModelErrors: true,
             translateInputByDefault: false,
             agentQuotaAutoRefresh: true,
+                agentAutoUpgrade: true,
             telemetryLevel: 0,
             telemetryLevelSource: 'default',
             peerSpawnDefaults: stockPeerSpawnDefaults

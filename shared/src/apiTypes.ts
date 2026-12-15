@@ -107,6 +107,11 @@ export const HubSettingsResponseSchema = z.object({
      * snapshot. Default on.
      */
     agentQuotaAutoRefresh: z.boolean(),
+    /**
+     * The hub upgrades a device's Agent by itself once it reports an older build than the hub's (default on).
+     * Off keeps every Agent upgrade a person's decision on that host.
+     */
+    agentAutoUpgrade: z.boolean(),
     /** Developer-mode telemetry level. 0 = off (DEFAULT, opt-in only) — users must explicitly enable sharing. */
     telemetryLevel: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
     /** Where the effective level came from: env pin / settings.json / built-in default. */
@@ -127,6 +132,8 @@ export const UpdateHubSettingsRequestSchema = z
         translateInputByDefault: z.boolean().optional(),
         /** Auto-query agent quotas for passive polls; off = only explicit refreshes probe. */
         agentQuotaAutoRefresh: z.boolean().optional(),
+        /** Upgrade a device's Agent to this hub's build on its own (default on). */
+        agentAutoUpgrade: z.boolean().optional(),
         /** Developer-mode telemetry level (0 off / 1 metadata / 2 detailed / 3 debug, default 0). */
         telemetryLevel: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
         peerSpawnDefaults: PeerSpawnDefaultsSchema.optional()
@@ -141,6 +148,7 @@ export const UpdateHubSettingsRequestSchema = z
             || data.autoBridgeTransientModelErrors !== undefined
             || data.translateInputByDefault !== undefined
             || data.agentQuotaAutoRefresh !== undefined
+            || data.agentAutoUpgrade !== undefined
             || data.telemetryLevel !== undefined
             || data.peerSpawnDefaults !== undefined,
         { message: 'At least one hub setting field is required' }

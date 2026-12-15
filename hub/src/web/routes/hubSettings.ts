@@ -11,6 +11,7 @@ import { applyPeerSpawnDefaultsPatch } from '../../config/peerSpawnDefaults'
 import { writeAutoBridgeTransientModelErrorsEnabled } from '../../config/autoBridgeTransientModelErrors'
 import { isPeerToolsBotsOnlySettingEnabled } from '../../config/disablePeerTools'
 import { isAgentQuotaAutoRefreshEnabled } from '../../config/agentQuotaAutoRefresh'
+import { isAgentAutoUpgradeEnabled } from '../../config/agentAutoUpgrade'
 import {
     readTelemetryLevelState,
     writeTelemetryLevel
@@ -32,6 +33,7 @@ async function toHubSettings(settings: Settings, dataDir: string): Promise<HubSe
         autoBridgeTransientModelErrors: settings.autoBridgeTransientModelErrors === true,
         translateInputByDefault: settings.translateInputByDefault === true,
         agentQuotaAutoRefresh: isAgentQuotaAutoRefreshEnabled(settings),
+        agentAutoUpgrade: isAgentAutoUpgradeEnabled(settings),
         peerSpawnDefaults: mergePeerSpawnDefaults(settings.peerSpawnDefaults),
         telemetryLevel: levelState.level,
         telemetryLevelSource: levelState.source
@@ -153,6 +155,9 @@ export function createHubSettingsRoutes(
             }
             if (fields.agentQuotaAutoRefresh !== undefined) {
                 settings.agentQuotaAutoRefresh = fields.agentQuotaAutoRefresh
+            }
+            if (fields.agentAutoUpgrade !== undefined) {
+                settings.agentAutoUpgrade = fields.agentAutoUpgrade
             }
             if (fields.peerSpawnDefaults !== undefined) {
                 settings.peerSpawnDefaults = applyPeerSpawnDefaultsPatch(

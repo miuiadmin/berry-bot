@@ -4,6 +4,8 @@ import { Store, resolveOnlinePruneConfig, type OnlineMessagePruner } from './sto
 import { RecoveryStore } from './store/recoveryStore'
 import { installLockSafetyNet } from './store/lockSafetyNet'
 import { SyncEngine, type SyncEvent } from './sync/syncEngine'
+import { createAgentAutoUpgradeLoop } from './sync/agentAutoUpgrade'
+import { readAgentAutoUpgradeEnabled } from './config/agentAutoUpgrade'
 import { NotificationHub } from './notifications/notificationHub'
 import type { NotificationChannel } from './notifications/notificationTypes'
 import { HappyBot } from './telegram/bot'
@@ -205,6 +207,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
     const recoveryStore = new RecoveryStore(config.dbPath)
     syncEngine = new SyncEngine(store, socketServer.io, socketServer.rpcRegistry, sseManager, recoveryStore)
+    // The fleet keeps itself on this hub's build: a device that is behind cannot know it (see `agentAutoUpgrade`).
+    const autoUpgrade = createAgentAutoUpgradeLoop(syncEngine, () => readAgentAutoUpgradeEnabled(config.dataDir ?? hubDataDirAtStart()))
+    if (process.env.BERRY_DISABLE_AUTO_UPGRADE !== '1') autoUpgrade.start()
     // Accountable principal for A2A work-graph notify ingest (P3).
     syncEngine.setHubOwnerUserId(await getOrCreateOwnerId())
 
