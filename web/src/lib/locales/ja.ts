@@ -424,7 +424,6 @@ export default {
   'session.restoring': 'セッションを復元しています…',
 
   // セッションヘッダー
-  'session.headerFields': '表示項目',
   'session.title': 'ファイル',
   'session.view.returnToChat': '会話に戻る',
   'session.more': 'その他の操作',

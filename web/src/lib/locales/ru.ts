@@ -463,7 +463,6 @@ export default {
   'session.restoring': 'Восстановление сессии…',
 
   // Шапка сессии
-  'session.headerFields': 'Что показывать',
   'session.title': 'Файлы',
   'session.view.returnToChat': 'Вернуться к диалогу',
   'session.more': 'Дополнительные действия',
