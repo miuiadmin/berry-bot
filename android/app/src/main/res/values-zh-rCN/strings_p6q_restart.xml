@@ -8,9 +8,17 @@
 <resources>
     <string name="restart_one_menu">重启会话</string>
     <string name="restart_one_title">重启这个会话？</string>
-    <string name="restart_one_description">会结束「%1$s」的进程，再用它所在机器的 runner 现在启动的构建重开。正在进行的一轮会一起断掉。</string>
+    <string name="restart_one_description">将结束「%1$s」的进程，并在原设备上重新打开会话。</string>
+    <string name="restart_one_interrupt">如果当前一轮仍在运行，允许中断</string>
+    <string name="restart_one_result">重启结果</string>
     <string name="restart_one_confirm">重启</string>
     <string name="restart_one_confirming">正在重启…</string>
+    <string name="restart_one_force_title">强制重启这个会话？</string>
+    <string name="restart_one_force_description">只重启「%1$s」。当前一轮会中断，后台任务可能中断或继续运行。不会重发原提示。</string>
+    <string name="restart_one_force_confirm">强制重启</string>
+    <string name="restart_one_unknown">重启结果未知，操作可能已生效。请先核对会话和后台任务状态。</string>
+    <string name="restart_one_force_unsupported">服务器不支持强制重启，请更新服务器并核对会话状态。</string>
+    <string name="restart_one_force_offer">强制重启…</string>
     <string name="restart_one_busy">这个 namespace 里已经有一批重启在跑了。等它结束，或者到设置页把它停掉。</string>
 
     <string name="restart_all_skip_restart_too_soon">它刚刚重启过，这次先跳过</string>

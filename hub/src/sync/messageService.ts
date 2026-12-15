@@ -317,7 +317,8 @@ export class MessageService {
         private readonly onSessionActivity?: (sessionId: string, updatedAt: number) => void,
         private readonly inputTranslation?: InputTranslationService,
         /** Hub-wide `translateInputByDefault`, used when a session has no explicit choice. */
-        private readonly readTranslateInputDefault?: () => Promise<boolean>
+        private readonly readTranslateInputDefault?: () => Promise<boolean>,
+        private readonly taskDeliveryHeld?: (sessionId: string, localId: string) => boolean
     ) {
     }
 
@@ -331,7 +332,7 @@ export class MessageService {
     private isDeliverySuppressed(sessionId: string, localId: string | null): boolean {
         if (typeof localId !== 'string') return false
         const key = `${sessionId}:${localId}`
-        return this.activeDeliverNow.has(key) || this.activeCancels.has(key)
+        return this.activeDeliverNow.has(key) || this.activeCancels.has(key) || !!this.taskDeliveryHeld?.(sessionId, localId)
     }
 
     private recordConsumedAcknowledgement(

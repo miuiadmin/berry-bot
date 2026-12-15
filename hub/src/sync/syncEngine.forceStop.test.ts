@@ -510,7 +510,13 @@ describe('SyncEngine.forceStopSession', () => {
         h.cliReportsEnd(target.id)
         expect(h.queued(target.id)).toEqual(['parked-1'])
         expect(h.events.filter((event) => event.type === 'messages-consumed')).toHaveLength(0)
-        // When the session re-attaches, the unconsumed row is replayed to the CLI.
+        // A network heartbeat alone does not express intent to reopen.
+        h.engine.handleSessionAlive({ sid: target.id, time: Date.now(), thinking: false })
+        expect(h.replayed(target.id)).not.toContain('parked-1')
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        const intent = recovery.stopFenceVersion(target.namespace, target.id)
+        expect(intent).toBeGreaterThan(0)
+        recovery.reopen(target.namespace, target.id, intent!)
         h.engine.handleSessionAlive({ sid: target.id, time: Date.now(), thinking: false })
         expect(h.replayed(target.id)).toContain('parked-1')
         h.engine.stop()
@@ -624,6 +630,7 @@ describe('SyncEngine.forceStopSession', () => {
         const h = harness()
         const target = h.running('task-held')
         const task = await taskWithWaitingPrompt(h, target.id)
+        const prePauseDeliveries = [...h.replayed(target.id)]
         // Paused earlier, in a way that left its prompt: the hub restarted between the prompt and its cancel.
         h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, Date.now())
         h.setAbortAnswer(nobodyThere(target.id))
@@ -652,6 +659,11 @@ describe('SyncEngine.forceStopSession', () => {
         coordinator.reopen(target.namespace, target.id, intent!)
         h.engine.handleSessionAlive({ sid: target.id, time: Date.now(), thinking: false })
         h.engine.handleSessionEnd({ sid: target.id, time: Date.now(), reason: 'error' })
+        await h.tick()
+        // Reopening the conversation must not lift an independent pause on a task.
+        expect(wakes()).toBe(0)
+        expect(h.replayed(target.id)).toEqual(prePauseDeliveries)
+        await h.engine.updateSessionTask(target.id, task.id, {paused:false})
         await h.tick()
         expect(wakes()).toBe(1)
         h.engine.stop()

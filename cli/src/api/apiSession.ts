@@ -1,4 +1,5 @@
 type QueueCancelResult = boolean | 'in-flight' | 'indeterminate' | 'consumed'
+import { OperationObserver } from './observe'
 import { ConsumptionJournal } from './consumptionJournal'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -328,6 +329,7 @@ function hasSameJsonValue(left: unknown, right: unknown): boolean {
 }
 
 export class ApiSessionClient extends EventEmitter {
+    readonly observer = new OperationObserver()
     private reconnectHandler: ((metadataRefreshed?: boolean) => void) | null = null
     onReconnect(handler: ((metadataRefreshed?: boolean) => void) | null): void { this.reconnectHandler = handler }
     private metadataAppliedHandler: (() => void) | null = null
@@ -610,6 +612,9 @@ export class ApiSessionClient extends EventEmitter {
             ...buildSocketIoExtraHeaderOptions()
         })
 
+        socket.on('observation-ready', () => {
+            if (this.socket === socket && this.state !== 'closed') this.observer.start('session', this.sessionId, this.token, () => this.socket)
+        })
         socket.on('connect', () => {
             if (this.socket !== socket) return
             logger.debug('Socket connected successfully')
@@ -699,6 +704,7 @@ export class ApiSessionClient extends EventEmitter {
         })
 
         socket.on('disconnect', (reason) => {
+            if (this.socket === socket) this.observer.disconnect()
             if (this.socket !== socket) return
             logger.debug('[API] Socket disconnected:', reason)
             this.clearReconnectSyncTimer()
@@ -1354,6 +1360,13 @@ export class ApiSessionClient extends EventEmitter {
             return
         }
 
+        // Both live delivery and reconnect backfill may carry history. On a
+        // fresh CLI the LRU is empty, but the Hub already recorded invocation.
+        if (!force && message.invokedAt != null) {
+            this.incomingFilter.observeSeq(message.seq)
+            return
+        }
+
         // User messages mirrored from a local agent transcript are history,
         // not new remote input. Advance the cursor without occupying an LRU slot.
         if (userResult.data.meta?.sentFrom === 'cli'
@@ -1391,6 +1404,7 @@ export class ApiSessionClient extends EventEmitter {
         if (force && localId) {
             this.consumedLocalIds.delete(localId)
         }
+        this.observer?.record({kind:'message_received', outcome:'waiting'}, localId)
         this.enqueueUserMessage(userResult.data, localId ?? undefined)
     }
 
@@ -1662,15 +1676,6 @@ export class ApiSessionClient extends EventEmitter {
                         if (message.seq > maxSeq) {
                             maxSeq = message.seq
                         }
-                    }
-                    if (message.invokedAt != null
-                        && UserMessageSchema.safeParse(message.content).success) {
-                        // Hub's queued delivery state also includes durable
-                        // invocation ACKs. Never enqueue an already-invoked
-                        // prompt on reconnect or rewind backfill, and do not
-                        // waste a dedupe LRU slot on it.
-                        this.incomingFilter.observeSeq(message.seq)
-                        continue
                     }
                     this.handleIncomingMessage(message)
                 }
@@ -2284,7 +2289,8 @@ export class ApiSessionClient extends EventEmitter {
 
     private async sendMessagesConsumedWithAck(
         localIds: string[],
-        options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean }
+        options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean },
+        attempt = 0
     ): Promise<void> {
         if (localIds.length === 0 || this.state !== 'active' || !this.socket.connected) {
             return
@@ -2313,15 +2319,32 @@ export class ApiSessionClient extends EventEmitter {
         // Each enqueue replaces the flags object. A delayed ACK may only retire the
         // generation (and all flags) that actually went over this connection.
         const sent = new Map(localIds.map(id => [id, this.pendingConsumedAcks.get(id)] as const))
+        const socket = this.socket
+        const connection = socket.id
+        const current = () => this.state === 'active' && socket === this.socket && socket.connected && socket.id === connection
+        const receiptStarted = Date.now()
+        const retryReceipt = (reason: 'rejected' | 'unconfirmed') => {
+            // A healthy socket need not reconnect after one dropped packet. Retry
+            // only receipts, never input. Bound traffic for legacy non-ACK hubs.
+            const delay = [1_000, 4_000, 15_000][attempt]
+            for (const id of localIds.slice(0, 32)) this.observer?.record({kind:'receipt_pending', outcome:'unknown',
+                reason:reason === 'rejected' ? 'invalid_ack' : 'no_ack', durationMs:Date.now()-receiptStarted, attempt, count:localIds.length}, id)
+            logger.debug('[API] messages-consumed pending', { reason, count: localIds.length, attempt })
+            if (delay === undefined || !current()) return
+            const timer = setTimeout(() => {
+                if (!current()) return
+                const pending = localIds.filter(id => sent.get(id) && sent.get(id) === this.pendingConsumedAcks.get(id))
+                if (pending.length) void this.sendMessagesConsumedWithAck(pending, options, attempt + 1)
+            }, delay)
+            timer.unref?.()
+        }
         try {
-            const response = await this.socket
+            const response = await socket
                 .timeout(ApiSessionClient.MESSAGES_CONSUMED_ACK_TIMEOUT_MS)
                 .emitWithAck('messages-consumed', payload) as { ok?: boolean } | undefined
+            if (!current()) return
             if (response?.ok !== true) {
-                logger.debug('[API] Hub rejected messages-consumed ack; keeping pending for retry', {
-                    sid: this.sessionId,
-                    count: localIds.length
-                })
+                retryReceipt('rejected')
                 return
             }
             for (const id of localIds) {
@@ -2329,12 +2352,11 @@ export class ApiSessionClient extends EventEmitter {
                 if (!flags || this.pendingConsumedAcks.get(id) !== flags || this.state !== 'active') continue
                 if ((flags.steered && !payload.steered) || (flags.clearQueuedThinkingGrace && !payload.clearQueuedThinkingGrace)) continue
                 this.consumptionJournal?.confirm(id)
+                this.observer?.record({kind:'receipt_acked',outcome:'ok',durationMs:Date.now()-receiptStarted,attempt,count:localIds.length}, id)
                 this.pendingConsumedAcks.delete(id)
             }
-        } catch (error) {
-            // Timeout, disconnect, or legacy hub without ack support: never crash;
-            // keep localIds pending so reconnect flushes them cleanly.
-            logger.debug('[API] Failed to confirm messages-consumed ack; keeping pending for retry', error)
+        } catch {
+            retryReceipt('unconfirmed')
         }
     }
 
@@ -2772,6 +2794,7 @@ export class ApiSessionClient extends EventEmitter {
         if (this.state === 'closed') {
             return
         }
+        this.observer.close()
         this.state = 'closed'
         this.wakeDetector.stop()
         this.clearReconnectSyncTimer()

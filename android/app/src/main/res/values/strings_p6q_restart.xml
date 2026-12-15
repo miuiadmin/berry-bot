@@ -15,9 +15,17 @@
 <resources>
     <string name="restart_one_menu">Restart session</string>
     <string name="restart_one_title">Restart this session?</string>
-    <string name="restart_one_description">The process of \"%1$s\" is ended and the session opened again on the build its machine\'s runner starts now. A turn under way goes with it.</string>
+    <string name="restart_one_description">The process of “%1$s” will end and the session will reopen on the same device.</string>
+    <string name="restart_one_interrupt">Interrupt the current turn if one is in progress</string>
+    <string name="restart_one_result">Restart result</string>
     <string name="restart_one_confirm">Restart</string>
     <string name="restart_one_confirming">Restarting…</string>
+    <string name="restart_one_force_title">Force restart this session?</string>
+    <string name="restart_one_force_description">Only “%1$s” will restart. This interrupts the current turn. Background work may stop or keep running. The previous prompt will not be replayed.</string>
+    <string name="restart_one_force_confirm">Force restart</string>
+    <string name="restart_one_unknown">The restart may have taken effect. Check the session and its background tasks before trying again.</string>
+    <string name="restart_one_force_unsupported">This server does not support force restart. Update the server and check the session.</string>
+    <string name="restart_one_force_offer">Force restart…</string>
     <string name="restart_one_busy">A run of restarting sessions is under way in this namespace. Wait for it to finish, or stop it from the settings page.</string>
 
     <string name="restart_all_skip_restart_too_soon">it was restarted a moment ago; this one is left for later</string>

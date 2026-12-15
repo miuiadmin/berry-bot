@@ -8,9 +8,17 @@
 <resources>
     <string name="restart_one_menu">セッションを再起動</string>
     <string name="restart_one_title">このセッションを再起動しますか？</string>
-    <string name="restart_one_description">「%1$s」のプロセスを終了し、そのマシンの runner が今起動するビルドでセッションを開き直します。実行中のターンも一緒に切れます。</string>
+    <string name="restart_one_description">「%1$s」のプロセスを終了し、同じデバイスでセッションを開き直します。</string>
+    <string name="restart_one_interrupt">実行中のターンの中断を許可する</string>
+    <string name="restart_one_result">再起動の結果</string>
     <string name="restart_one_confirm">再起動</string>
     <string name="restart_one_confirming">再起動中…</string>
+    <string name="restart_one_force_title">このセッションを強制再起動しますか？</string>
+    <string name="restart_one_force_description">「%1$s」だけを再起動します。現在のターンは中断され、バックグラウンド処理は停止するか、そのまま続く可能性があります。元のプロンプトは再送しません。</string>
+    <string name="restart_one_force_confirm">強制再起動</string>
+    <string name="restart_one_unknown">再起動が反映された可能性があります。まずセッションとバックグラウンド処理の状態を確認してください。</string>
+    <string name="restart_one_force_unsupported">サーバーが強制再起動に対応していません。更新してセッションを確認してください。</string>
+    <string name="restart_one_force_offer">強制再起動…</string>
     <string name="restart_one_busy">この namespace ではすでに再起動の実行が進行中です。終わるのを待つか、設定ページから停止してください。</string>
 
     <string name="restart_all_skip_restart_too_soon">直前に再起動されたばかりなので、今回は見送ります</string>

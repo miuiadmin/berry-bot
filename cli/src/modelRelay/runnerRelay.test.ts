@@ -835,6 +835,7 @@ describe('startRunnerRelay', () => {
             // The hub's ping is coming: the relay socket is alive.
             socket.receiveText('{"t":"ping"}')
             await streamingCall(gateway, socket, 7)
+            expect(relay.hasPendingCalls()).toBe(true)
 
             // The runner's own socket to the hub drops and comes back on the same entry (a stall of some twenty seconds: the hub's socket.io side gives up, the relay socket does not).
             relay.hubSocket('disconnected', hubEntry)
@@ -848,6 +849,7 @@ describe('startRunnerRelay', () => {
             // The call ends: the relay socket is opened again, as it would have been at once.
             finish()
             await waitForEndOf(socket, 7)
+            await vi.waitFor(() => expect(relay.hasPendingCalls()).toBe(false))
             await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 4000, interval: 20 })
             expect(socket.closeCalls).toBe(1)
             expect(await waitForAudit('reopened')).toMatchObject({ event: 'reopened', reason: "the runner's own socket to the hub is back" })
@@ -866,6 +868,7 @@ describe('startRunnerRelay', () => {
             const body = '{"model":"made-up-model"}'
             socket.receiveText(JSON.stringify({ t: 'open', id: 5, session: 'sess-1', tokenHash: 'hash-1', source, method: 'POST', path: '/v1/messages', headers: {}, bodyBytes: body.length, authStyle: 'x-api-key' }))
             socket.receiveBinary(bodyFrame(5, body.slice(0, 10)))
+            expect(relay.hasPendingCalls()).toBe(true)
             // The runner's own socket drops and comes back on the same entry while the second half is still coming.
             relay.hubSocket('disconnected', hubEntry)
             relay.hubSocket('connected', hubEntry)

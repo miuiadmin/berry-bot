@@ -99,6 +99,14 @@ export class RecoveryStore {
      * same wrapper may unblock a read-only probe. Never clear a tracked turn or resume. */
     observeIdle(target: RecoveryTarget, now: number): void {
         if (target.blocker !== null || target.originalRun !== null) return
+        // A live-only blocker may have appeared after recording. In that case
+        // advance only the timer, keeping uncertainty until a fresh read succeeds.
+        this.db.run(`UPDATE recovery_item SET nextCheckAt=?
+            WHERE namespace=? AND sessionId=? AND machineId=? AND identity=? AND current=1
+              AND action='verify' AND originalRun IS NULL AND blocker IS NULL
+              AND status='uncertain' AND reason IN ('run_unconfirmed','process_unconfirmed','identity_unverified')
+              AND nextCheckAt>? AND deadlineAt>? AND updatedAt<=?`,
+            [now, target.namespace, target.sessionId, target.machineId, target.identity, now, now, now])
         this.db.run(`UPDATE recovery_item SET blocker=NULL, status='pending', reason='inventory_required',
               nextCheckAt=?, updatedAt=?, generation=generation+1
             WHERE namespace=? AND sessionId=? AND machineId=? AND identity=? AND current=1
@@ -291,8 +299,13 @@ export class RecoveryStore {
     }
 
     wake(namespace: string, machineId: string, now: number): void {
-        this.db.run(`UPDATE recovery_item SET nextCheckAt=? WHERE namespace=? AND machineId=? AND current=1
-            AND status IN ('waiting','uncertain') AND nextCheckAt>?`, [now, namespace, machineId, now])
+        // Inventory directly answers connectivity waits. For other verify results
+        // coalesce reconnect bursts without postponing an already earlier check.
+        const wakeAt = `CASE WHEN action='verify' AND reason NOT IN ('device_offline','inventory_required')
+            THEN MAX(?1,updatedAt+30000) ELSE ?1 END`
+        this.db.run(`UPDATE recovery_item SET nextCheckAt=${wakeAt}
+            WHERE namespace=?2 AND machineId=?3 AND current=1 AND deadlineAt>?1
+              AND status IN ('waiting','uncertain') AND nextCheckAt>${wakeAt}`, [now, namespace, machineId])
     }
 
     due(now: number): RecoveryRow[] {

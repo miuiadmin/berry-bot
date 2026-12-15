@@ -34,13 +34,13 @@ function createSession(overrides?: Partial<Session>): Session {
     } as Session
 }
 
-type RestartCall = { sessionId: string; namespace: string; opts: { includeBusy?: boolean; permissionMode?: string } }
+type RestartCall = { sessionId: string; namespace: string; opts: { includeBusy?: boolean; force?: boolean; permissionMode?: string } }
 
 function createApp(opts?: {
     session?: Session
     sessionExists?: boolean
     namespace?: string
-    restartSessionNow?: (sessionId: string, namespace: string, callOpts: { includeBusy?: boolean; permissionMode?: string }) => Promise<RestartSessionOutcome>
+    restartSessionNow?: (sessionId: string, namespace: string, callOpts: { includeBusy?: boolean; force?: boolean; permissionMode?: string }) => Promise<RestartSessionOutcome>
     withAuth?: boolean
 }) {
     const session = opts?.session ?? createSession()
@@ -53,7 +53,7 @@ function createApp(opts?: {
         resolveSessionAccess: () => sessionExists
             ? { ok: true, sessionId: session.id, session }
             : { ok: false, reason: 'not-found' },
-        restartSessionNow: async (sessionId: string, namespace: string, callOpts: { includeBusy?: boolean; permissionMode?: string }) => {
+        restartSessionNow: async (sessionId: string, namespace: string, callOpts: { includeBusy?: boolean; force?: boolean; permissionMode?: string }) => {
             calls.push({ sessionId, namespace, opts: callOpts })
             return await restartSessionNow(sessionId, namespace, callOpts)
         }
@@ -110,6 +110,63 @@ describe('POST /sessions/:id/restart', () => {
         })
         expect(calls).toEqual([{ sessionId: 'session-1', namespace: 'default', opts: { includeBusy: true, permissionMode: 'acceptEdits' } }])
         expect(response.headers.get('Cache-Control')).toBe('no-store')
+    })
+
+    it('carries the force word to the engine and the receipt back to the caller', async () => {
+        // `force` is the double-confirmed word for cutting the busy markers of this one session; the receipt of a
+        // forced restart says it was one and what it released, so a page can answer the confirmation it asked for.
+        const { app, calls } = createApp({
+            restartSessionNow: async () => ({
+                outcome: 'restarted' as const,
+                ms: 20,
+                beforeHostPid: 111,
+                afterHostPid: 222,
+                forced: true as const,
+                releasedBusy: ['thinking', 'session_job']
+            })
+        })
+
+        const response = await restart(app, 'session-1', { force: true, includeBusy: false })
+
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+            ok: true,
+            outcome: 'restarted',
+            ms: 20,
+            beforeHostPid: 111,
+            afterHostPid: 222,
+            forced: true,
+            releasedBusy: ['thinking', 'session_job']
+        })
+        // Both words given: each travels as its own — the engine takes force as the wider one.
+        expect(calls).toEqual([{ sessionId: 'session-1', namespace: 'default', opts: { includeBusy: false, force: true } }])
+    })
+
+    it('accepts the force word on its own, and refuses a misspelt one as ever', async () => {
+        const { app, calls } = createApp()
+        const response = await restart(app, 'session-1', { force: true })
+
+        expect(response.status).toBe(200)
+        expect(calls).toEqual([{ sessionId: 'session-1', namespace: 'default', opts: { force: true } }])
+
+        // The schema stays strict: a wrong-typed force is a 400, not a quiet default.
+        const wrongType = await restart(app, 'session-1', { force: 'yes' })
+        expect(wrongType.status).toBe(400)
+        expect(calls).toHaveLength(1)
+    })
+
+    it('answers a gate the force word does not release with the status that gate has always had', async () => {
+        // Force releases the busy markers; the identity gates, the stop fence and the machine gates hold — a forced
+        // restart refused by one of them is the same refusal, with the echo that it was forced.
+        const { app, calls } = createApp({
+            restartSessionNow: async () => ({ outcome: 'skipped' as const, reason: 'not_runner_started', ms: 1, forced: true as const })
+        })
+
+        const response = await restart(app, 'session-1', { force: true })
+
+        expect(response.status).toBe(409)
+        expect(await response.json()).toMatchObject({ ok: false, outcome: 'skipped', reason: 'not_runner_started', forced: true })
+        expect(calls).toEqual([{ sessionId: 'session-1', namespace: 'default', opts: { force: true } }])
     })
 
     it('answers 404 for a session that is not there', async () => {

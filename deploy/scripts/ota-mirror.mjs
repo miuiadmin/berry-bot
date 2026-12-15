@@ -1,8 +1,10 @@
 // Node 18+: node deploy/scripts/ota-mirror.mjs PUBLIC_KEY.pem STATIC_ROOT
-// Serve STATIC_ROOT read-only. Keep dotfiles private. Only one writer per root;
-// after SIGKILL remove .ota-lock only after confirming that writer has stopped.
+// Serve STATIC_ROOT read-only. Keep dotfiles private. Requires util-linux flock (macOS: Python 3).
+// Legacy .ota-lock directories require manual removal after confirming the old writer stopped.
+import { spawnSync } from 'node:child_process'
 import { createHash, createPublicKey } from 'node:crypto'
-import { chmodSync, createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, constants, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
@@ -11,24 +13,53 @@ import { archives, authenticate, digest, localDigest } from './ota-format.mjs'
 const repo = 'miuiadmin/berry-bot'
 const latestAPI = `https://api.github.com/repos/${repo}/releases/latest`
 
-async function request(url, asset = false) {
-    const options = { redirect: 'manual', signal: AbortSignal.timeout(600_000) }
+async function retry(operation) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await operation()
+        } catch (error) {
+            const transient = error.retryable || ['TimeoutError', 'AbortError'].includes(error.name) ||
+                /^(UND_ERR_|ECONN|ETIMEDOUT|EAI_AGAIN)/.test(error.cause?.code ?? error.code)
+            if (!transient || attempt >= 5) throw error
+            await delay(500 * 2 ** attempt)
+        }
+    }
+}
+
+async function request(url, asset = false, offset = 0, size) {
+    const headers = { 'Accept-Encoding': 'identity' }
+    if (offset) headers.Range = `bytes=${offset}-`
+    // Each attempt gets a fresh GitHub redirect and its own deadline.
+    const options = { redirect: 'manual', headers, signal: AbortSignal.timeout(size ? 240_000 : 60_000) }
     let result = await fetch(url, options)
     if (asset && result.status === 302) {
+        await result.body?.cancel()
         const target = new URL(result.headers.get('location'))
         if (target.origin !== 'https://release-assets.githubusercontent.com' || target.username || target.password) {
             throw new Error('Unexpected release redirect')
         }
         result = await fetch(target, options)
     }
-    if (result.status !== 200 || !result.body) throw new Error(`Release download failed: HTTP ${result.status}`)
-    return Readable.fromWeb(result.body)
+    const { status, body } = result
+    const partial = status === 206 && offset > 0
+    if (!body || (status !== 200 && !partial)) {
+        await body?.cancel()
+        throw Object.assign(new Error(`Release download failed: HTTP ${status}`), {
+            retryable: status === 408 || status === 429 || status >= 500
+        })
+    }
+    if (size && ((result.headers.get('content-encoding') ?? 'identity') !== 'identity' ||
+        result.headers.get('content-range') !== (partial ? `bytes ${offset}-${size - 1}/${size}` : null))) {
+        await body.cancel()
+        throw new Error('Invalid archive range or encoding')
+    }
+    return { stream: Readable.fromWeb(body), partial }
 }
 
 async function readText(url, asset = false) {
     const chunks = []
     let size = 0
-    for await (const chunk of await request(url, asset)) {
+    for await (const chunk of (await request(url, asset)).stream) {
         size += chunk.length
         if (size > 1024 * 1024) throw new Error('Oversized metadata')
         chunks.push(chunk)
@@ -61,8 +92,43 @@ function checkPrevious(file, trusted, next, exact = false) {
     if (old.payload !== next.payload) throw new Error('Conflicting OTA payload for immutable version')
 }
 
+function checkpoint(incoming, name, sha256) {
+    return join(incoming, `.${name}.${sha256}.part`)
+}
+
+async function download(url, cached, part, { size, sha256 }) {
+    await retry(async () => {
+        const stat = lstatSync(part, { throwIfNoEntry: false })
+        if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Invalid archive checkpoint')
+        const offset = stat?.size ?? 0
+        if (offset < size) {
+            const { stream, partial } = await request(url, true, offset, size)
+            // A server ignoring Range returns 200: replace the prefix, never append it.
+            const fd = openSync(part, constants.O_NOFOLLOW | constants.O_CREAT | constants.O_WRONLY |
+                (partial ? constants.O_APPEND : constants.O_TRUNC), 0o600)
+            let received = partial ? offset : 0
+            try {
+                for await (const chunk of stream) {
+                    received += chunk.length
+                    if (received > size) throw new Error('Oversized archive')
+                    writeFileSync(fd, chunk)
+                }
+            } finally {
+                closeSync(fd)
+            }
+            if (received < size) throw Object.assign(new Error('Incomplete archive'), { retryable: received > offset })
+        }
+        // Includes the last write before a timeout or SIGKILL, even if no response completed.
+        if (offset > size || (await localDigest(part)).sha256 !== sha256) {
+            rmSync(part)
+            throw new Error('Invalid archive digest')
+        }
+        renameSync(part, cached)
+    })
+}
+
 async function syncRelease(root, lock, trusted) {
-    const release = JSON.parse(await readText(latestAPI))
+    const release = JSON.parse(await retry(() => readText(latestAPI)))
     const tag = release.tag_name
     if (release.draft !== false || release.prerelease !== false || typeof tag !== 'string' || !tag.startsWith('v')) {
         throw new Error('Expected an official stable release')
@@ -74,6 +140,8 @@ async function syncRelease(root, lock, trusted) {
     // A relay can deliver identical bytes when the GitHub CDN is unreachable.
     // Bind the local copy to the exact asset on the stable release, then still verify Ed25519.
     const incoming = join(root, '.incoming-' + version)
+    if (!lstatSync(incoming, { throwIfNoEntry: false })) mkdirSync(incoming, { mode: 0o700 })
+    if (!lstatSync(incoming).isDirectory()) throw new Error('Invalid OTA cache directory')
     const stamp = release.assets?.find(asset => asset.name === 'ota.json' && asset.state === 'uploaded')?.digest
     let text
     for (const dir of [join(root, version), incoming]) {
@@ -86,7 +154,7 @@ async function syncRelease(root, lock, trusted) {
             break
         }
     }
-    text ??= await readText(base + 'ota.json', true)
+    text ??= await retry(() => readText(base + 'ota.json', true))
     const next = authenticate(text, trusted)
     if (next.version !== version) throw new Error('Release tag mismatch')
     const latestDir = join(root, 'latest')
@@ -116,26 +184,10 @@ async function syncRelease(root, lock, trusted) {
         } else {
             const cached = join(incoming, name)
             const candidate = lstatSync(cached, { throwIfNoEntry: false })
-            if (candidate?.isFile() && candidate.size === size && (await localDigest(cached)).sha256 === sha256) {
-                actual = await digest(createReadStream(cached), createWriteStream(file, { flags: 'wx' }), size)
-            } else {
-                // A timed-out CDN edge must not discard the other four successful downloads.
-                mkdirSync(incoming, { recursive: true, mode: 0o700 })
-                for (let attempt = 0; ; attempt++) {
-                    try {
-                        actual = await digest(await request(base + name, true), createWriteStream(file, { flags: 'wx' }), size)
-                        break
-                    } catch (error) {
-                        rmSync(file, { force: true })
-                        if (attempt === 2 || !error.cause?.code?.match(/^(UND_ERR_|ECONN|ETIMEDOUT)/)) throw error
-                    }
-                }
-                if (actual.size === size && actual.sha256 === sha256) {
-                    const saved = join(lock, name + '.cached')
-                    await digest(createReadStream(file), createWriteStream(saved, { flags: 'wx' }), size)
-                    renameSync(saved, cached)
-                }
+            if (!candidate?.isFile() || candidate.size !== size || (await localDigest(cached)).sha256 !== sha256) {
+                await download(base + name, cached, checkpoint(incoming, name, sha256), next.assets[name])
             }
+            actual = await digest(createReadStream(cached), createWriteStream(file, { flags: 'wx' }), size)
         }
         if (actual.size !== size || actual.sha256 !== sha256) throw new Error(`Invalid archive: ${name}`)
         if (!existing) chmodSync(file, 0o644)
@@ -162,11 +214,29 @@ export async function mirror(publicFile, root) {
     const trusted = createPublicKey(pem)
     directory(root)
     const lock = join(root, '.ota-lock')
-    mkdirSync(lock, { mode: 0o700 })
+    if (lstatSync(lock, { throwIfNoEntry: false })?.isDirectory()) {
+        throw Object.assign(new Error('Legacy .ota-lock: confirm old writer stopped before removal'), { code: 'EEXIST' })
+    }
+    // Never unlink this inode. The helper locks the shared open file description;
+    // Node retains it after the helper exits, and the kernel releases it on death.
+    const fd = openSync(lock, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
     try {
-        return await syncRelease(root, lock, trusted)
+        const [command, ...args] = process.platform === 'darwin'
+            ? ['python3', '-I', '-c', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)']
+            : ['flock', '-n', '3']
+        const result = spawnSync(command, args, { stdio: ['ignore', 'ignore', 'pipe', fd] })
+        if (result.error) throw result.error
+        if (result.status !== 0) throw new Error('OTA writer lock unavailable')
+        const work = join(root, '.ota-stage')
+        rmSync(work, { recursive: true, force: true })
+        mkdirSync(work, { mode: 0o700 })
+        try {
+            return await syncRelease(root, work, trusted)
+        } finally {
+            rmSync(work, { recursive: true, force: true })
+        }
     } finally {
-        rmSync(lock, { recursive: true, force: true })
+        closeSync(fd)
     }
 }
 

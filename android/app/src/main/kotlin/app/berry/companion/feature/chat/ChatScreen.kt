@@ -2079,6 +2079,7 @@ internal fun SessionActionsDialogs(
         RestartSessionDialog(
             state = restart,
             sessionName = state.header.name ?: state.header.title,
+            onAskForce = viewModel::askForceRestart,
             onConfirm = viewModel::startRestart,
             onDismiss = viewModel::dismissRestart,
         )

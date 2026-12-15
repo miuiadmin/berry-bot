@@ -1,8 +1,9 @@
 // Offline: node --test deploy/scripts/ota-*.test.mjs
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -185,6 +186,96 @@ test('writer exclusion and fail-closed recovery of corrupt on-disk state', async
     writeFileSync(join(f.root, f.version, f.names[0]), 'corrupt')
     await assert.rejects(sync(), /Invalid archive/)
     assert.ok(!existsSync(latest))
+})
+
+function ranged(bytes, start) {
+    return new Response(bytes.subarray(start), {
+        status: 206, headers: { 'Content-Range': `bytes ${start}-${bytes.length - 1}/${bytes.length}` }
+    })
+}
+
+test('timeouts resume at persisted offsets through fresh pinned redirects', async t => {
+    const f = fixture(t)
+    f.publish()
+    mockGithub(t, f)
+    const github = globalThis.fetch
+    const name = f.names.find(n => n.includes('darwin-arm64'))
+    const data = f.files.get(name)
+    const offsets = []
+    const cdn = 'https://release-assets.githubusercontent.com/archive'
+    globalThis.fetch = async (url, options) => {
+        if (url instanceof URL) {
+            assert.equal(url.href, cdn)
+            assert.equal(options.headers.Range, offsets.at(-1))
+            const start = (offsets.length - 1) * 6
+            if (start === 12) return ranged(data, start)
+            return new Response(new ReadableStream({
+                start(controller) {
+                    controller.enqueue(data.subarray(start, start + 6))
+                    setTimeout(() => controller.error(new DOMException('deadline', 'TimeoutError')), 20)
+                }
+            }), start ? { status: 206, headers: ranged(data, start).headers } : {})
+        }
+        if (!url.endsWith(name)) return github(url, options)
+        assert.equal(options.headers['Accept-Encoding'], 'identity')
+        offsets.push(options.headers.Range)
+        return Response.redirect(cdn)
+    }
+    assert.equal(await mirror(f.pem, f.root), f.version)
+    assert.deepEqual(offsets, [undefined, 'bytes=6-', 'bytes=12-'])
+    assert.deepEqual(readFileSync(join(f.root, f.version, name)), data)
+})
+
+test('SIGKILL releases writer lock; validate resumed range and digest, restart on 200', async t => {
+    const f = fixture(t)
+    f.publish()
+    mockGithub(t, f)
+    const name = f.names.find(n => n.includes('darwin-arm64'))
+    const bytes = f.files.get(name)
+    const incoming = join(f.root, '.incoming-' + f.version)
+    const sync = () => mirror(f.pem, f.root)
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+        import { mirror } from '${new URL('ota-mirror.mjs', import.meta.url)}'
+        globalThis.fetch = async url => {
+            if (url === '${api}') return Response.json({ tag_name: 'v0.2.2', draft: false, prerelease: false })
+            if (url.endsWith('ota.json')) return new Response(${JSON.stringify(f.files.get('ota.json'))})
+            return new Response(new ReadableStream({ start(controller) {
+                controller.enqueue(Buffer.from('binary'))
+                setInterval(() => {}, 1000)
+            }}))
+        }
+        await mirror(process.argv[1], process.argv[2])
+    `, f.pem, f.root], { stdio: 'inherit' })
+    const exit = once(child, 'exit')
+    try {
+        for (let i = 0; i < 200 && !readdirSyncIfReady(); i++) await new Promise(resolve => setTimeout(resolve, 25))
+        function readdirSyncIfReady() {
+            return existsSync(incoming) && readdirSync(incoming).some(n => statSync(join(incoming, n)).size === 6)
+        }
+        assert.ok(readdirSyncIfReady())
+        assert.match(readdirSync(incoming)[0], /^\..+\.part$/)
+        await assert.rejects(sync(), /writer lock/)
+    } finally {
+        child.kill('SIGKILL')
+        await exit
+    }
+    const github = globalThis.fetch
+    globalThis.fetch = async (url, options) => {
+        if (url.endsWith(name)) assert.equal(options.headers.Range, 'bytes=6-')
+        return github(url, options)
+    }
+    f.files.set(name, ranged(bytes, 5))
+    await assert.rejects(sync(), /range/)
+    f.files.set(name, ranged(Buffer.alloc(bytes.length), 6))
+    await assert.rejects(sync(), /digest/)
+    assert.ok(!existsSync(join(f.root, f.version)))
+    assert.ok(!existsSync(join(f.root, 'latest', 'ota.json')))
+    assert.deepEqual(readdirSync(incoming), [])
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    writeFileSync(join(incoming, `.${name}.${hash}.part`), 'binary')
+    f.files.set(name, bytes)
+    assert.equal(await sync(), f.version)
+    assert.deepEqual(readFileSync(join(f.root, f.version, name)), bytes)
 })
 
 test('signed relay cache works without the release CDN, but a corrupted bundle never goes live', async t => {

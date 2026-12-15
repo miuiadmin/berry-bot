@@ -208,6 +208,13 @@ export interface RestartPlanOptions {
      * box, which end the turn themselves before asking. Work that outlives the
      * Abort (`derived_tool_work`, a background `session_job`) is not released:
      * `busyBy` stays on the decision so the caller can say what it had to end.
+     *
+     * The single-session endpoint has one more word the plan does not: `force`
+     * (`POST /sessions/:id/restart`, `syncEngine.restartSessionNow`), the
+     * caller's double-confirmed release of the whole busy group for that one
+     * session. It is deliberately not a mode here — a batch has no one to
+     * confirm each session's cut — so a plan never forces, and the list keeps
+     * saying what a batch would leave alone.
      */
     includeBusy?: boolean
     /** Only these machines. A session elsewhere yields no decision at all. */

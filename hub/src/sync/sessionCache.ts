@@ -184,6 +184,8 @@ function isDistinctNativeIdentity(
         && a.machineId !== b.machineId
 }
 
+const SESSION_IDLE_TIMEOUT_MS = 45_000
+
 export class SessionCache {
     private readonly sessions: Map<string, Session> = new Map()
     private readonly lastBroadcastAtBySessionId: Map<string, number> = new Map()
@@ -200,6 +202,11 @@ export class SessionCache {
      * linger for the 5-minute thinking offline timeout.
      */
     private readonly queuedThinkingOnlySessionIds: Set<string> = new Set()
+    // Ephemeral: a cache reload, process handover or synthetic grace timeout
+    // must not attest that the current CLI reported itself idle.
+    private readonly confirmedIdle = new WeakMap<Session, {
+        at: number; machineId: string; pid: number; marker: string
+    }>()
     private readonly runtimeConfigUpdatedAtBySessionId: Map<string, Partial<Record<RuntimeConfigKey, number>>> = new Map()
     /**
      * Last time the hub saw real agent progress per session (tiann/hapi#1820).
@@ -605,6 +612,7 @@ export class SessionCache {
         const patch = parsed.data
         const wasThinking = session.thinking
 
+        if (patch.active === false || patch.thinking === true || patch.metadata !== undefined) this.confirmedIdle.delete(session)
         if (patch.active !== undefined) session.active = patch.active
         if (patch.thinking !== undefined) session.thinking = patch.thinking
         if (patch.activeAt !== undefined) session.activeAt = patch.activeAt
@@ -694,7 +702,14 @@ export class SessionCache {
         session.active = true
         session.activeAt = Math.max(session.activeAt, hubNow)
         session.thinking = requestedThinking || preserveQueuedThinking
-        session.thinkingAt = t
+        const meta = session.metadata
+        if (payload.thinking === false && !session.thinking && t >= session.thinkingAt
+            && meta?.machineId && meta.hostStartMarker && meta.hostPid && meta.hostPid > 0 && Number.isSafeInteger(meta.hostPid)) {
+            this.confirmedIdle.set(session, { at: t, machineId: meta.machineId, pid: meta.hostPid, marker: meta.hostStartMarker })
+        } else {
+            this.confirmedIdle.delete(session)
+        }
+        session.thinkingAt = Math.max(session.thinkingAt, t)
         if (!requestedThinking && preserveQueuedThinking && hasUnconsumedPrompt) {
             session.activeTurnStartedAt = hubNow
         } else if (wasThinking && !session.thinking) {
@@ -823,6 +838,19 @@ export class SessionCache {
         return this.pendingThinkingUntilBySessionId.get(sessionId) ?? null
     }
 
+    /** Positive, recent CLI evidence only. A runner inventory, omitted thinking,
+     * or the Hub's own turn history never counts as a live idle report. */
+    hasConfirmedIdleAfter(sessionId: string, createdAt: number): boolean {
+        const session = this.sessions.get(sessionId)
+        if (!session?.active || session.thinking || session.activeTurnStartedAt != null
+            || session.metadata?.lifecycleState === 'archived') return false
+        const idle = this.confirmedIdle.get(session)
+        const now = Date.now()
+        return !!idle && idle.at > createdAt && idle.at <= now && now - idle.at <= SESSION_IDLE_TIMEOUT_MS
+            && session.metadata?.machineId === idle.machineId && session.metadata.hostPid === idle.pid
+            && session.metadata.hostStartMarker === idle.marker
+    }
+
     markMessageQueued(
         sessionId: string,
         time: number = Date.now(),
@@ -836,6 +864,7 @@ export class SessionCache {
         const wasThinking = session.thinking
         const previousUpdatedAt = session.updatedAt
 
+        this.confirmedIdle.delete(session)
         session.thinking = true
         session.thinkingAt = nextTime
         if (!wasThinking) {
@@ -1195,6 +1224,7 @@ export class SessionCache {
         }
 
         const wasThinking = session.thinking
+        this.confirmedIdle.delete(session)
         session.active = false
         // The end time comes from the CLI host's clock, keepalives from the
         // hub's; persist, cache and publish the later of the two, so a reloaded
@@ -1227,7 +1257,7 @@ export class SessionCache {
     }
 
     expireInactive(now: number = Date.now()): string[] {
-        const sessionTimeoutMs = 45_000
+        const sessionTimeoutMs = SESSION_IDLE_TIMEOUT_MS
         // Thinking sessions get a longer offline grace: turns routinely outlive brief
         // transport blackouts on the runner host (outbound messages are buffered and
         // flushed on reconnect), so expiring them on the plain keepalive timeout flips
@@ -1259,7 +1289,7 @@ export class SessionCache {
             const willExpire = now - session.activeAt > timeoutMs && !this.isRunnerDeclaredAlive(session.id, now)
             if (!willExpire) {
                 if (clearedGraceThinkingAt !== null) {
-                    this.recordTurn(session, true, clearedGraceThinkingAt, 'agent', 'idle')
+                    this.recordTurn(session, true, clearedGraceThinkingAt, 'agent', 'expired')
                     this.lastBroadcastAtBySessionId.set(session.id, now)
                     this.publisher.emit({
                         type: 'session-updated',
@@ -1275,6 +1305,7 @@ export class SessionCache {
 
             this.hooks.beforeExpire?.(session)
             const wasThinking = session.thinking || clearedGraceThinkingAt !== null
+            this.confirmedIdle.delete(session)
             session.active = false
             // Persist the last keepalive, the value the cache and the inactive
             // patch carry, not the sweep time: a reloaded cache must keep the

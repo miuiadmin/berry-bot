@@ -78,7 +78,7 @@ class ChatViewModelP6qTest {
                 pipelineDispatcher = StandardTestDispatcher(testScope.testScheduler),
                 uiDispatcher = StandardTestDispatcher(testScope.testScheduler),
                 wireDispatcher = StandardTestDispatcher(testScope.testScheduler),
-                restartSession = { sessionId ->
+                restartSession = { sessionId, _ ->
                     restarted += sessionId
                     refusal?.let { throw it }
                     answer

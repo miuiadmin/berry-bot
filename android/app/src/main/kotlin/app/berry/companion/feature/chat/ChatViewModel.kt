@@ -131,6 +131,7 @@ import app.berry.protocol.chat.ToolCallBlock
 import app.berry.protocol.chat.UserTextBlock
 import app.berry.protocol.chat.ThreadGoal
 import app.berry.protocol.wire.SessionRestartOutcomes
+import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.protocol.chat.VisibleChatBlock
@@ -1544,7 +1545,7 @@ class ChatViewModel internal constructor(
      * `POST /api/sessions/:id/restart` (web `api.restartSession`): this session onto the build its machine's runner
      * starts now. Null ⇒ the ⋮ menu carries no restart row (tests and previews without a hub's routes).
      */
-    private val restartSession: (suspend (String) -> SessionRestartResponse)? = null,
+    private val restartSession: (suspend (String, SessionRestartRequest) -> SessionRestartResponse)? = null,
     /**
      * `GET /api/maintenance/sessions/restart-all` (web `getCurrentSessionRestartRun`): the run of the moment in this
      * namespace — the gate the restart row says its reason with, since a single restart would race that run's own work.
@@ -2571,8 +2572,8 @@ class ChatViewModel internal constructor(
         } else {
             SingleSessionRestart(
                 gateway = object : SingleSessionRestartGateway {
-                    override suspend fun restart(sessionId: String): SessionRestartResponse =
-                        restartSession.invoke(sessionId)
+                    override suspend fun restart(sessionId: String, request: SessionRestartRequest): SessionRestartResponse =
+                        restartSession.invoke(sessionId, request)
 
                     override suspend fun currentRun(): SessionRestartRun? = currentRestartRun.invoke()
                 },
@@ -7688,6 +7689,10 @@ class ChatViewModel internal constructor(
         restartMachine?.probeRun()
     }
 
+    fun askForceRestart(target: String) {
+        restartMachine?.askForce(target)
+    }
+
     /** Closes the dialog; the hub's own work (if any) is its own. */
     fun dismissRestart() {
         restartMachine?.dismiss()
@@ -7703,10 +7708,10 @@ class ChatViewModel internal constructor(
      * operator's language and by the code the hub gave, and never as a toast:
      * `429 restart_too_soon` is a sentence about waiting.
      */
-    fun startRestart() {
+    fun startRestart(forceFor: String? = null, includeBusy: Boolean = false) {
         val machine = restartMachine ?: return
         scope.launch {
-            val answer = machine.start() ?: return@launch
+            val answer = machine.start(forceFor, includeBusy) ?: return@launch
             if (answer.outcome != SessionRestartOutcomes.RESTARTED) return@launch
             try {
                 sessionStore.loadSessionDetail(sessionId)

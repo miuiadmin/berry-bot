@@ -884,13 +884,49 @@ describe('DshRemoteLauncher', () => {
         ])
     })
 
-    it('keeps the ordinary failure surface when a session-gone rejection arrives without a prior cancel', async () => {
-        // Without an armed cancel the same rejection is NOT an implicit
-        // session end: attributing it to a cancel that never happened would
-        // restart healthy sessions. Ordinary surface-and-continue only.
-        harness.supportsCancel = true
+    it('restores only the pinned native session after its explicit rejection without cancel', async () => {
         harness.supportsResume = true
         harness.promptErrorQueue = [new Error('Session not found: dsh-session-1')]
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('failed', {}, 'a')
+        queue.push('next', { imageAttachments: [] }, 'b')
+        queue.close()
+        const session = createSession(queue)
+        await new DshRemoteLauncher(session as never).launch()
+
+        expect(harness.resumeCalls).toEqual([expect.objectContaining({ sessionId: 'dsh-session-1' })])
+        expect(harness.newSessionCalls).toHaveLength(1)
+        expect(harness.promptSessionIds).toEqual(['dsh-session-1', 'dsh-session-1'])
+        expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'failed' }], [{ type: 'text', text: 'next' }]])
+        expect(consumed.mock.calls).toEqual([[['a']], [['b']]])
+        expect(session.onThinkingChange).toHaveBeenLastCalledWith(false)
+        expect(session.sendSessionEvent).toHaveBeenLastCalledWith({ type: 'ready' })
+    })
+
+    it('does not retry an ambiguous write even if its error text reads as transient', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('unknown', {}, 'a')
+        queue.push('next', { imageAttachments: [] }, 'b')
+        queue.close()
+        const session = createSession(queue)
+        harness.afterPromptWrite = async () => {
+            harness.afterPromptWrite = null
+            throw new Error('server_error: please retry')
+        }
+        await new DshRemoteLauncher(session as never, { turnRetries: 1, waitBeforeTurnRetry: async () => {} }).launch()
+        expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'unknown' }], [{ type: 'text', text: 'next' }]])
+        expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+        expect(consumed.mock.calls).toEqual([[['b']]])
+    })
+
+    it('keeps the ordinary failure surface for a different native session id', async () => {
+        harness.supportsCancel = true
+        harness.supportsResume = true
+        harness.promptErrorQueue = [new Error('Session not found: other-session')]
         // Distinct modes keep the two messages as separate queue batches (an
         // empty image list is inert here — it only changes the mode hash).
         const session = createSessionWithBatches([
@@ -903,7 +939,7 @@ describe('DshRemoteLauncher', () => {
 
         expect(session.sendSessionEvent).toHaveBeenCalledWith({
             type: 'message',
-            message: 'DSH prompt failed: Session not found: dsh-session-1'
+            message: 'DSH prompt failed: Session not found: other-session'
         })
         expect(harness.resumeCalls).toEqual([])
         expect(harness.newSessionCalls).toHaveLength(1)

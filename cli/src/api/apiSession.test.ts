@@ -2775,6 +2775,23 @@ describe('ApiSessionClient ACK closed loop and LRU isolation (#15)', () => {
         }
     })
 
+    it('skips live historical rows with invocation evidence even on a fresh client', () => {
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession())
+        const socket = socketHarness.sockets[0]!
+        const received = vi.fn()
+        client.onUserMessage(received)
+        try {
+            const history = { ...remoteUser('old', 5, 'old-id'), invokedAt: 123 }
+            socket.trigger('update', { body: { t: 'new-message', message: history } })
+            socket.trigger('update', { body: { t: 'new-message', message: remoteUser('fresh', 4, 'fresh-id') } })
+            expect(received.mock.calls.map(call => call[1])).toEqual(['fresh-id'])
+            expect(socket.ackEmits.filter(e => e.event === 'messages-consumed')).toHaveLength(0)
+        } finally {
+            client.close()
+        }
+    })
+
     it('re-emits messages-consumed on duplicate replay of an already-consumed prompt (S5a), without re-enqueueing', () => {
         socketHarness.sockets.length = 0
         const client = new ApiSessionClient('token', createSession())
@@ -3198,6 +3215,32 @@ describe('ApiSessionClient messages-consumed ACK retry & pendingConsumedAcks flu
             ])
         } finally {
             client.close()
+        }
+    })
+
+    it('retries only unconfirmed receipts on a healthy connection, without replaying input', async () => {
+        vi.useFakeTimers()
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession())
+        const socket = socketHarness.sockets[0]!
+        const input = vi.fn()
+        client.onUserMessage(input)
+        try {
+            socket.emitWithAckImpl = async () => new Promise(() => {})
+            client.emitMessagesConsumed(['lost', 'later-confirmed'], { steered: true })
+            await vi.advanceTimersByTimeAsync(5_100)
+            socket.emitWithAckImpl = async () => ({ ok: true })
+            client.emitMessagesConsumed(['later-confirmed'], { steered: true })
+            await vi.advanceTimersByTimeAsync(30_000)
+            expect(socket.ackEmits.filter(e => e.event === 'messages-consumed').map(e => e.args[0])).toEqual([
+                { sid: createSession().id, localIds: ['lost', 'later-confirmed'], steered: true },
+                { sid: createSession().id, localIds: ['later-confirmed'], steered: true },
+                { sid: createSession().id, localIds: ['lost'], steered: true }
+            ])
+            expect(input).not.toHaveBeenCalled()
+        } finally {
+            client.close()
+            vi.useRealTimers()
         }
     })
 

@@ -326,3 +326,86 @@ describe('session row reopen progress', () => {
         await act(async () => reopen.resolve({ ok: true, sessionId: 'a', resumed: true }))
     })
 })
+
+describe('single-session force restart', () => {
+    function renderLive(restartSession: ApiClient['restartSession']) {
+        setup([makeSession({ id: 'a', backgroundTaskCount: 1 }), makeSession({ id: 'b' })], {
+            restartSession, getCurrentSessionRestartRun: async () => null
+        })
+        openRestart()
+    }
+
+    function openRestart() {
+        openRowMenu('a')
+        fireEvent.click(screen.getByRole('menuitem', { name: /Restart/ }))
+    }
+
+    it.each(['session_job_running', 'derived_tool_work', 'busy_turn', 'agent_request_pending'])('requires a separate confirmation after %s', async (reason) => {
+        const body = JSON.stringify({ ok: false, outcome: 'skipped', reason })
+        const request = vi.fn().mockRejectedValueOnce(new ApiError('HTTP 409', 409, undefined, body))
+            .mockResolvedValueOnce({ ok: true, outcome: 'restarted' })
+        renderLive(request)
+        fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+        await within(screen.getByRole('dialog')).findByRole('status')
+        expect(request).toHaveBeenCalledWith('a', {}, expect.anything())
+        fireEvent.click(screen.getByRole('button', { name: 'Force restart…' }))
+        expect(request).toHaveBeenCalledTimes(1)
+        expect(screen.getByRole('dialog')).toHaveTextContent(/Title a.*Bulk force restart.*background jobs.*not be replayed/)
+        expect(within(screen.getByRole('dialog')).queryByRole('checkbox')).toBeNull()
+        const confirm = screen.getByRole('button', { name: 'Confirm force restart' })
+        expect(confirm).toHaveClass('whitespace-normal', 'h-auto', 'max-sm:min-h-11')
+        fireEvent.click(confirm)
+        expect(await within(screen.getByRole('dialog')).findByRole('status')).toHaveTextContent('Restarted')
+        expect(request).toHaveBeenCalledTimes(2)
+        expect(request).toHaveBeenLastCalledWith('a', { force: true }, expect.anything())
+        expect(screen.queryByRole('button', { name: /restart/i })).toBeNull()
+    })
+
+    async function askForce(request: ApiClient['restartSession']) {
+        renderLive(request)
+        expect(screen.queryByRole('button', { name: 'Force restart…' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Force restart…' }))
+    }
+
+    function blocked() {
+        return vi.fn().mockResolvedValueOnce({ ok: false, outcome: 'skipped', code: 'session_job_running' })
+    }
+
+    it.each([[409, 'permission_needed'], [503, 'busy_turn']] as const)('keeps the gate for HTTP %s %s', async (status, reason) => {
+        const body = JSON.stringify({ ok: false, outcome: 'skipped', reason })
+        const request = vi.fn().mockRejectedValueOnce(new ApiError('blocked', status, undefined, body))
+        renderLive(request)
+        fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+        await within(screen.getByRole('dialog')).findByRole('status')
+        expect(screen.queryByRole('button', { name: /restart/i })).toBeNull()
+        expect(request).toHaveBeenCalledTimes(1)
+    })
+
+    it('discards force intent on cancel', async () => {
+        const request = blocked()
+        await askForce(request)
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+        openRestart()
+        expect(within(screen.getByRole('dialog')).getByRole('checkbox')).not.toBeChecked()
+        expect(request).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not downgrade a force request on an older Hub', async () => {
+        const request = blocked().mockRejectedValueOnce(new ApiError('Invalid restart options', 400))
+        await askForce(request)
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm force restart' }))
+        expect(await screen.findByRole('alert')).toHaveTextContent('does not support force restart')
+        expect(screen.queryByRole('button', { name: /restart/i })).toBeNull()
+        expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([undefined, { ok: true }, { ok: false, outcome: 'restarted' }])('does not report an unverified response as complete: %j', async answer => {
+        const request = answer ? blocked().mockResolvedValueOnce(answer) : blocked().mockRejectedValueOnce(new Error('timeout'))
+        await askForce(request)
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm force restart' }))
+        expect(await screen.findByRole('alert')).toHaveTextContent('Restart outcome unknown')
+        expect(screen.queryByRole('button', { name: /restart/i })).toBeNull()
+        expect(request).toHaveBeenCalledTimes(2)
+    })
+})

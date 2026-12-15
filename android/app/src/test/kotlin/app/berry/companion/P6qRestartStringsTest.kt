@@ -32,6 +32,14 @@ class P6qRestartStringsTest {
         "restart_one_confirm",
         "restart_one_confirming",
         "restart_one_busy",
+        "restart_one_interrupt",
+        "restart_one_result",
+        "restart_one_force_title",
+        "restart_one_force_description",
+        "restart_one_force_confirm",
+        "restart_one_force_offer",
+        "restart_one_force_unsupported",
+        "restart_one_unknown",
         // The seven gates the batch had no words for.
         "restart_all_skip_restart_too_soon",
         "restart_all_skip_run_cancelled",
@@ -93,9 +101,9 @@ class P6qRestartStringsTest {
     }
 
     @Test
-    fun `the four tables carry the same 38 keys`() {
+    fun `the four tables carry the same 46 keys`() {
         val english = table("values")
-        assertEquals(38, english.size, "6 for one session + 7 skips + 10 failures + 14 refusals + keep watching")
+        assertEquals(46, english.size, "14 for one session + 7 skips + 10 failures + 14 refusals + keep watching")
         assertEquals(keys, english.keys, "the table names other keys than p6q")
         for ((dir, language) in locales.drop(1)) {
             assertEquals(english.keys, table(dir).keys, "res/$dir/strings_p6q_restart.xml names other keys than values")
@@ -141,14 +149,16 @@ class P6qRestartStringsTest {
     }
 
     @Test
-    fun `the one sentence that names a session carries it in every language`() {
+    fun `both confirmations name the session in every language`() {
         for ((dir, language) in locales) {
-            val sentence = table(dir).getValue("restart_one_description")
-            assertEquals(
-                listOf("%1\$s"),
-                formatSpecifier.findAll(sentence).map { it.value }.toList(),
-                "$language session-name sentence",
-            )
+            for (key in listOf("restart_one_description", "restart_one_force_description")) {
+                val sentence = table(dir).getValue(key)
+                assertEquals(
+                    listOf("%1\$s"),
+                    formatSpecifier.findAll(sentence).map { it.value }.toList(),
+                    "$language $key session-name sentence",
+                )
+            }
         }
     }
 

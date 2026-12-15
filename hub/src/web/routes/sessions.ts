@@ -52,7 +52,7 @@ import { Hono, type Context } from 'hono'
 import { getConfiguration } from '../../configuration'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { PermissionModeSchema } from '@berry/protocol/schemas'
+import { SessionRestartRequestSchema } from '@berry/protocol/schemas'
 import type { SyncEngine, Session } from '../../sync/syncEngine'
 import { OPENCODE_REWIND_PENDING_MESSAGE, SessionRestartRefused } from '../../sync/syncEngine'
 import {
@@ -101,10 +101,7 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const UPLOAD_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 /** The body of a restart: strict, so a misspelt key is a 400 rather than a quiet default. */
-const SessionRestartRequestSchema = z.object({
-    includeBusy: z.boolean().optional(),
-    permissionMode: PermissionModeSchema.optional()
-}).strict()
+
 
 /**
  * What a restart answers when something keeps it from happening. The status
@@ -1309,6 +1306,20 @@ export function createSessionsRoutes(
      * session that holds a turn is taken only when the caller says so
      * (`includeBusy`), and one that cannot be done is answered with the reason
      * it could not — a session that is left as it is, not a failure.
+     *
+     * `force` is the caller's double-confirmed word that the busy markers of
+     * this one session may be cut with the process: the four busy gates
+     * (`busy_turn`, `agent_request_pending`, `derived_tool_work`,
+     * `session_job_running`) are released for this session, the Abort goes out
+     * first, and a job's row keeps exactly the state it had (never settled,
+     * never cleared — one whose supervisor went with the process becomes a
+     * stale meter the operator clears by hand). Everything else — the gates
+     * that keep the hub from ending a process it cannot name as the session's
+     * own, the stop and history gates, the interval, the one-restart-at-a-time
+     * join — holds as for any restart. An older hub without the word answers
+     * 400 `Invalid restart options` (the schema is strict), which is how a
+     * client tells this hub does not support forcing rather than reading it as
+     * a failed restart.
      */
     app.post('/sessions/:id/restart', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)
@@ -1332,6 +1343,7 @@ export function createSessionsRoutes(
         try {
             const result = await engine.restartSessionNow(sessionResult.sessionId, c.get('namespace'), {
                 ...(parsed.data.includeBusy === undefined ? {} : { includeBusy: parsed.data.includeBusy }),
+                ...(parsed.data.force === undefined ? {} : { force: parsed.data.force }),
                 ...(parsed.data.permissionMode === undefined ? {} : { permissionMode: parsed.data.permissionMode })
             })
             const receipt = {
@@ -1339,7 +1351,9 @@ export function createSessionsRoutes(
                 ...(result.code === undefined ? {} : { code: result.code }),
                 ms: result.ms,
                 ...(result.beforeHostPid === undefined ? {} : { beforeHostPid: result.beforeHostPid }),
-                ...(result.afterHostPid === undefined ? {} : { afterHostPid: result.afterHostPid })
+                ...(result.afterHostPid === undefined ? {} : { afterHostPid: result.afterHostPid }),
+                ...(result.forced === true ? { forced: true } : {}),
+                ...(result.releasedBusy === undefined ? {} : { releasedBusy: result.releasedBusy })
             }
             if (result.outcome === 'failed') {
                 return c.json({ ok: false, outcome: 'failed', ...receipt }, 502)

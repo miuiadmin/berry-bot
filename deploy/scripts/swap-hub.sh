@@ -369,8 +369,8 @@ restore_file() {
     if [ -z "$backup" ]; then
         rm -f "$dst" && [ ! -e "$dst" ]
     else
-        # A failed install may mean ENOSPC: do not recopy an untouched binary.
-        if [ "$dst" = "$BIN" ] && [ "$phase" = install ] && cmp -s "$backup" "$dst"; then return 0; fi
+        # Do not recopy the old executable if the atomic rename never happened.
+        if [ "$dst" = "$BIN" ] && [ "$phase" = rename ] && cmp -s "$backup" "$dst"; then return 0; fi
         cp -a "$backup" "$dst.restore.$STAMP" && mv -f "$dst.restore.$STAMP" "$dst" && cmp -s "$backup" "$dst"
     fi
 }
@@ -422,11 +422,25 @@ finish_swap() {
     else
         code=$EX_ROLLED_BACK result=rolled-back
     fi
-    rm -f "$BIN.new" "$DROPIN_BUILD_TAG.new"
+    clean_candidate
+    rm -f "$DROPIN_BUILD_TAG.new"
     printf 'reason=%s\nresult=%s\n' "$phase" "$result" >> "$RECEIPT" || code=$EX_RECOVERY
     rm -rf "$LOCK_DIR"
     exit "$code"
 }
+# Copy and validate the entire candidate while the old process is still serving.
+# A private sibling directory keeps the final move on the same filesystem. Never
+# remove an unrelated .new file, even when interrupted during preflight.
+CANDIDATE_DIR="$(mktemp -d "${BIN}.stage.XXXXXXXX")" || die "$EX_BACKUP" 'cannot stage beside the live binary'
+CANDIDATE="$CANDIDATE_DIR/$(basename "$BIN").new"
+clean_candidate() {
+    rm -f "$CANDIDATE"
+    rmdir "$CANDIDATE_DIR" 2>/dev/null || true
+}
+trap 'clean_candidate; rm -rf "$LOCK_DIR"' EXIT
+trap 'exit "$EX_BACKUP"' INT TERM HUP
+install -m 0755 "$ASSET" "$CANDIDATE" || die "$EX_BACKUP" 'cannot stage executable; original service unchanged'
+[ "$(sha256_of "$CANDIDATE")" = "$SHA256" ] || die "$EX_ASSET" 'staged bytes differ; original service unchanged'
 printf 'tag=%s\npreviousState=%s\npreviousSha256=%s\npreviousVersion=%s\npreviousAppVersion=%s\nrollbackBinary=%s\nrollbackDropin=%s\nsettingsBackup=%s\ndatabaseBackup=%s\ndatabaseRollback=preserve-current-manual-snapshot-only\n' \
     "$TAG" "$PREV_STATE" "$PREV_SHA" "$PREV_VERSION" "$PREV_APP" "$BACKUP_BIN" "$PREV_DROPIN" "$SETTINGS_BACKUP" "$DB_BACKUP" > "$RECEIPT" || die "$EX_BACKUP" "receipt unavailable"
 [ "$(property MainPID)" = "$PREV_PID" ] && [ "$(property ActiveState)" = "$PREV_STATE" ] || die "$EX_BACKUP" "unit changed"
@@ -448,10 +462,9 @@ mkdir -p "$DROPIN_DIR"
 printf '[Service]\nEnvironment=BERRY_BUILD_TAG=%s\n' "$TAG" > "$DROPIN_BUILD_TAG.new"
 mv -f "$DROPIN_BUILD_TAG.new" "$DROPIN_BUILD_TAG"
 systemctl daemon-reload
-phase=install
-install -m 0755 "$ASSET" "$BIN.new"
 phase=rename
-mv -f "$BIN.new" "$BIN"
+mv -f "$CANDIDATE" "$BIN"
+clean_candidate
 phase=installed-sha
 INSTALLED_SHA="$(sha256_of "$BIN")"
 [ "$INSTALLED_SHA" = "$SHA256" ]

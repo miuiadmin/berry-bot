@@ -15,6 +15,19 @@ type Sources = {
     now?: () => number
 }
 
+// attempts survives Core restarts (including 0.2.2 rows). Keep the initial ramp,
+// probe circuit and one-shot exit path unchanged. Only repeated verify results
+// stretch beyond 30s: double every four attempts, with jitter and a 15min cap.
+function retryDelay(row: RecoveryRow, reason: string): number {
+    const repeat = row.action === 'verify' && row.reason === reason && reason !== 'probe_unconfirmed'
+    const jitter = 1 + Math.random() * 0.2
+    if (repeat && row.attempts >= 10) {
+        const step = Math.min(5, Math.floor((row.attempts - 6) / 4))
+        return Math.min(900_000, Math.round(30_000 * 2 ** step * jitter))
+    }
+    return Math.min(30_000, Math.round(1000 * 2 ** Math.min(5, row.attempts - 1) * jitter))
+}
+
 // Never infer exit from a missing inventory entry. Today's runners can vouch for
 // live wrappers and answer Ping, not fence a second spawn or attest task results.
 export class RecoveryCoordinator {
@@ -244,9 +257,9 @@ export class RecoveryCoordinator {
     }
 
     registered(namespace: string, machineId: string): void {
+        // Registration invalidates the old inventory but supplies no evidence.
+        // Wake once the first actual inventory arrives, not on both signals.
         this.inventory.delete(this.key(namespace, machineId))
-        this.guard(() => this.store.wake(namespace, machineId, this.now()))
-        this.schedule()
     }
 
     heartbeat(machine: Machine, ids: string[] | undefined, reconnected: boolean): void {
@@ -254,7 +267,7 @@ export class RecoveryCoordinator {
         const prior = this.inventory.get(key)
         if (ids) this.inventory.set(key, { namespace: machine.namespace, at: this.now(), ids: new Set(ids) })
         else this.inventory.delete(key)
-        if (reconnected || (!prior && ids)) {
+        if (ids && machine.active && machine.runnerState?.status !== 'shutting-down' && (reconnected || !prior)) {
             this.guard(() => this.store.wake(machine.namespace, machine.id, this.now()))
             this.schedule()
         }
@@ -292,9 +305,10 @@ export class RecoveryCoordinator {
         // Once reserved, no deadline or number of wrapper replies proves the native outcome.
         const pendingResume = row.action === 'resume_requested'
         const attention = now >= row.deadlineAt || (reason === 'probe_unconfirmed' && row.attempts >= 8)
-        const delay = Math.min(30_000, Math.round(1000 * 2 ** Math.min(5, row.attempts - 1) * (1 + Math.random() * 0.2)))
-        if (this.store.report(row, pendingResume ? 'uncertain' : attention ? 'attention' : uncertain ? 'uncertain' : 'waiting', reason, now,
-            attention ? null : Math.min(row.deadlineAt, now + delay)) && attention) {
+        const stillUncertain = uncertain || (row.action === 'verify' && row.status === 'uncertain')
+        const status = pendingResume ? 'uncertain' : attention ? 'attention' : stillUncertain ? 'uncertain' : 'waiting'
+        if (this.store.report(row, status, reason, now,
+            attention ? null : Math.min(row.deadlineAt, now + retryDelay(row, reason))) && attention) {
             console.warn('[recovery] manual review required', row.actionId, reason)
         }
     }

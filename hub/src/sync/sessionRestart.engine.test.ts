@@ -1390,3 +1390,167 @@ describe('a run this hub has dropped but still remembers the end of', () => {
         expect(engine.getExpiredSessionRestartRun('restart-never', 'default')).toBeNull()
     })
 })
+
+describe('a forced restart of one session — the caller\'s double-confirmed word', () => {
+    afterEach(() => {
+        delete process.env.BERRY_SESSION_RESTART
+    })
+
+    it('restarts the session a job of its own held, and leaves the job\'s row exactly as it was', async () => {
+        // The case an operator most often has: reopening a session that answers "background tasks cannot be paused".
+        // `force` is the double-confirmed word for cutting the whole busy group; the restart still goes through the
+        // same transaction as any other, and the job's meter is neither settled nor cleared — it says what it said
+        // (a supervisor that survives the end of the process keeps reporting; one that does not leaves a stale meter
+        // the operator clears by hand, the way the plan's `staleJob` flow already says).
+        const { engine, internals, store, stopped, dshSession, setSpawn, processCame } = make()
+        const session = dshSession('force-job', { hostPid: 4242 })
+        ;(engine.getSession(session.id) as { thinking: boolean }).thinking = true
+        const heartbeatAt = Date.now()
+        store.sessionJobs.upsert(session.id, 'build', { label: 'build', status: 'running' }, heartbeatAt)
+        const aborts: string[] = []
+        internals.rpcGateway.abortSession = (async (sessionId: string) => {
+            aborts.push(sessionId)
+            return { ok: true }
+        }) as never
+        setSpawn(() => {
+            processCame(session.id, 7778)
+            return { type: 'success', sessionId: session.id }
+        })
+
+        // Not without the word: the job holds the session, and the Abort is not even sent.
+        expect(await engine.restartSessionNow(session.id, 'default', { includeBusy: true }))
+            .toMatchObject({ outcome: 'skipped', reason: 'session_job_running' })
+        expect(aborts).toEqual([])
+
+        // A skip writes no interval: the confirmed ask that follows is not made to wait.
+        const outcome = await engine.restartSessionNow(session.id, 'default', { force: true })
+
+        expect(outcome).toMatchObject({
+            outcome: 'restarted',
+            forced: true,
+            releasedBusy: ['thinking', 'session_job'],
+            beforeHostPid: 4242,
+            afterHostPid: 7778,
+        })
+        // The Abort went out first — the existing word for taking a turn — and the process was ended once.
+        expect(aborts).toEqual([session.id])
+        expect(stopped).toEqual([session.id])
+        // The job's row: still `running`, with the very heartbeat it had. Nothing settled, nothing cleared, no
+        // terminal status invented for a supervisor nobody asked.
+        expect(store.sessionJobs.getPrimaryRunning(session.id))
+            .toMatchObject({ key: 'build', status: 'running', heartbeatAt })
+    })
+
+    it('restarts a session whose tools left work running, when the caller takes it with the force word', async () => {
+        const { engine, dshSession, setSpawn, processCame } = make()
+        const session = dshSession('force-derived-work', { hostPid: 4242 })
+        ;(engine.getSession(session.id) as { derivedToolWork?: boolean }).derivedToolWork = true
+        setSpawn(() => {
+            processCame(session.id, 7779)
+            return { type: 'success', sessionId: session.id }
+        })
+
+        expect(await engine.restartSessionNow(session.id, 'default', { includeBusy: true }))
+            .toMatchObject({ outcome: 'skipped', reason: 'derived_tool_work' })
+        expect(await engine.restartSessionNow(session.id, 'default', { force: true }))
+            .toMatchObject({ outcome: 'restarted', forced: true, releasedBusy: ['derived_tool_work'], afterHostPid: 7779 })
+    })
+
+    it('still ends no process the hub cannot name as the session\'s own, force or not', async () => {
+        // The force word releases busy markers; it is not a way round the identity gates. A terminal's own process,
+        // a wrapper several sessions share, a pty and another flavor's session are left as they were (2026-12-11
+        // audit, P0 — the gates the plan had and the single-session path did not).
+        const { engine, stopped, dshSession, setSpawn } = make()
+        setSpawn(() => ({ type: 'success', sessionId: 'spawned' }))
+        const terminal = dshSession('force-terminal', { hostPid: 1111, modelCatalogLaunch: false, startedBy: 'terminal' })
+        const shared = dshSession('force-shared', { hostPid: 2222, concurrentClients: true })
+        const pty = dshSession('force-pty', { hostPid: 3333, startingMode: 'pty' })
+        const claude = dshSession('force-claude', { hostPid: 4444, flavor: 'claude' })
+
+        const outcomes = await Promise.all([
+            engine.restartSessionNow(terminal.id, 'default', { force: true }),
+            engine.restartSessionNow(shared.id, 'default', { force: true }),
+            engine.restartSessionNow(pty.id, 'default', { force: true }),
+            engine.restartSessionNow(claude.id, 'default', { force: true }),
+        ])
+
+        expect(outcomes.every((outcome) => outcome.outcome === 'skipped')).toBe(true)
+        expect(outcomes.map((outcome) => outcome.reason)).toEqual([
+            'not_runner_started', 'shared_process', 'pty', 'not_dsh',
+        ])
+        expect(stopped).toEqual([])
+    })
+
+    it('leaves a session a person stopped alone, with the force word as without it', async () => {
+        // C6, 人工停止优先: the stop the owner asked for is answered by the hand that opens the session again, and
+        // a forced restart is not that hand.
+        const { engine, internals, stopped, spawns, dshSession } = make()
+        const session = dshSession('force-stop-fence', { hostPid: 4242 })
+        internals.recovery.cancel(session.id, 'stopped')
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(true)
+
+        expect(await engine.restartSessionNow(session.id, 'default', { force: true }))
+            .toMatchObject({ outcome: 'skipped', reason: 'user_stopped' })
+        expect(stopped).toEqual([])
+        expect(spawns).toEqual([])
+    })
+
+    it('joins two forced asks into one restart, and keeps the interval after one came off', async () => {
+        const { engine, stopped, dshSession, processCame } = make()
+        const session = dshSession('force-interval', { hostPid: 4242 })
+        let spawned = 0
+        ;(engine as unknown as { rpcGateway: { rpcCall: (method: string, params: unknown) => Promise<unknown> } }).rpcGateway.rpcCall = (async (method: string) => {
+            if (method !== 'm-work:spawn-happy-session') return { type: 'error', message: method }
+            spawned += 1
+            await delay(30)
+            processCame(session.id, 8889)
+            return { type: 'success', sessionId: session.id }
+        }) as never
+
+        // Two asks at the same moment: one end, one spawn — the second takes the first's outcome, not a 429.
+        const [first, second] = await Promise.all([
+            engine.restartSessionNow(session.id, 'default', { force: true }),
+            engine.restartSessionNow(session.id, 'default', { force: true }),
+        ])
+        expect(first.outcome).toBe('restarted')
+        expect(second.outcome).toBe('restarted')
+        expect(spawned).toBe(1)
+        expect(stopped).toEqual([session.id])
+
+        // And the next one waits: the interval between two restarts of one session holds for a forced one too.
+        const refused = await engine.restartSessionNow(session.id, 'default', { force: true }).catch((error: unknown) => error)
+        expect((refused as { code?: string }).code).toBe('restart_too_soon')
+    })
+
+    it('does not answer "restarted" for a process that did not come, with the force word as without it', async () => {
+        // The receipt of a forced restart is verified the same way: only a process that came, named by its number
+        // or its start marker, is a restart.
+        const { engine, dshSession, setSpawn } = make()
+        const session = dshSession('force-comes-not-back', { hostPid: 4242 })
+        setSpawn(() => ({ type: 'error', message: 'spawn failed' }))
+
+        const outcome = await engine.restartSessionNow(session.id, 'default', { force: true })
+
+        expect(outcome).toMatchObject({ outcome: 'failed', code: 'session_not_resumed', forced: true })
+    })
+
+    it('counts a stale job meter neither as work to cut nor as released', async () => {
+        // A zombie `running` row never held the session, and a forced restart does not claim to have cut it:
+        // `releasedBusy` names nothing. What becomes of the row is what becomes of it on any end of the process —
+        // the end-of-process settle writes the meter the supervisor already left (`failed`), the existing behavior
+        // of every stop and restart, not something the force word adds (2026-12-11 audit, I-1).
+        const { engine, store, dshSession, setSpawn, processCame } = make()
+        const session = dshSession('force-zombie-job', { hostPid: 4242 })
+        store.sessionJobs.upsert(session.id, 'gone', { label: 'gone', status: 'running' }, Date.now() - 60 * 60_000)
+        setSpawn(() => {
+            processCame(session.id, 7002)
+            return { type: 'success', sessionId: session.id }
+        })
+
+        const outcome = await engine.restartSessionNow(session.id, 'default', { force: true })
+
+        expect(outcome).toMatchObject({ outcome: 'restarted' })
+        expect(outcome.releasedBusy).toBeUndefined()
+        expect(store.sessionJobs.get(session.id, 'gone')?.status).toBe('failed')
+    })
+})

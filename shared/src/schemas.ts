@@ -7,6 +7,14 @@ import { githubPrIdentityKey, isValidGitHubHost } from './projectRegistry'
 import { StreamBaselineEventSchema, StreamDeltaEventSchema, StreamEndEventSchema } from './sse'
 
 export const PermissionModeSchema = z.enum(PERMISSION_MODES)
+
+/** Destructive force requires separate confirmation; never part of batch restart. */
+export const SessionRestartRequestSchema = z.object({
+    includeBusy: z.boolean().optional(),
+    force: z.boolean().optional(),
+    permissionMode: PermissionModeSchema.optional(),
+}).strict()
+export type SingleSessionRestartRequest = z.infer<typeof SessionRestartRequestSchema>
 export const CodexCollaborationModeSchema = z.enum(CODEX_COLLABORATION_MODES)
 /** Accept legacy `fleet` (was briefly a peer mode) and coerce to interactive. */
 export const CopilotAgentModeSchema = z.union([

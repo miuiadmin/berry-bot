@@ -608,6 +608,13 @@ export default {
   'dialog.sessionRestart.confirming': '正在重启…',
   'dialog.sessionRestart.busy': '这个 namespace 里已经有一批重启在跑了。等它结束，或者到设置页把它停掉。',
   'dialog.sessionRestart.interruptBusy': '也重启正在跑一轮的会话（会中断这一轮）',
+  'dialog.sessionRestart.force': '强制重开…',
+  'dialog.sessionRestart.forceTitle': '强制重开这个会话？',
+  'dialog.sessionRestart.forceDescription': '仅重开「{name}」，不支持批量强制。当前轮次会中断，在途工具和后台任务可能中断，也可能继续运行。不会重放原提示。请先核对任务状态，避免重复执行。',
+  'dialog.sessionRestart.forceConfirm': '确认强制重开',
+  'dialog.sessionRestart.unknown': '重开结果未知，请先核对会话和后台任务状态，避免重复操作。',
+  'dialog.sessionRestart.unsupported': '当前 Hub 不支持强制重开，请升级 Hub。',
+  'dialog.sessionRestart.result': '重开结果',
 
   'dialog.delete.title': '删除会话',
   'dialog.delete.liveMeter': '后台任务“{job}”仍有心跳。请等待任务结束后再删除会话，无需再次归档。',

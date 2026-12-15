@@ -40,6 +40,9 @@ import kotlin.test.assertTrue
 class RestartSessionsP6qDialogTest {
     @get:Rule val compose = createComposeRule()
 
+    private var offers = 0
+    private var forced: String? = null
+    private var includeBusy = false
     private var confirms = 0
     private var dismisses = 0
     private var resumes = 0
@@ -51,7 +54,12 @@ class RestartSessionsP6qDialogTest {
                     RestartSessionDialog(
                         state = state,
                         sessionName = "Refactor the parser",
-                        onConfirm = { confirms += 1 },
+                        onConfirm = { forceFor, interrupt ->
+                            forced = forceFor
+                            includeBusy = interrupt
+                            confirms += 1
+                        },
+                        onAskForce = { offers += 1 },
                         onDismiss = { dismisses += 1 },
                     )
                 }
@@ -66,11 +74,21 @@ class RestartSessionsP6qDialogTest {
 
         compose.onNodeWithText("Restart this session?").assertExists()
         compose.onNodeWithText(
-            "The process of \"Refactor the parser\" is ended and the session opened again on the build its machine's runner starts now. A turn under way goes with it.",
+            "The process of “Refactor the parser” will end and the session will reopen on the same device.",
         ).assertExists()
         compose.onNodeWithTag("restart-one-confirm").performClick()
         compose.waitForIdle()
         assertEquals(1, confirms)
+        assertEquals(false, includeBusy)
+    }
+
+    @Test
+    fun `optional ordinary interruption is explicit and distinct from force`() {
+        mountSingle(SingleRestartState(stage = SingleRestartStage.CONFIRM, sessionId = "s1"))
+        compose.onNodeWithTag("restart-one-include-busy").performClick()
+        compose.onNodeWithTag("restart-one-confirm").performClick()
+        assertEquals(true, includeBusy)
+        assertEquals(null, forced)
     }
 
     @Test
@@ -113,6 +131,37 @@ class RestartSessionsP6qDialogTest {
     }
 
     @Test
+    fun `job skip only offers force without submitting`() {
+        mountSingle(SingleRestartState(
+            stage = SingleRestartStage.SETTLED,
+            sessionId = "s1",
+            outcome = SessionRestartResponse(false, "skipped", code = "session_job_running"),
+        ))
+        compose.onNodeWithTag("restart-one-force-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("restart-one-force-offer").performClick()
+        assertEquals(1, offers)
+        assertEquals(0, confirms)
+    }
+
+    @Test
+    fun `force question states the risks and confirms only the named session`() {
+        mountSingle(SingleRestartState(stage = SingleRestartStage.FORCE_CONFIRM, sessionId = "s1"))
+        compose.onNodeWithText("Force restart this session?").assertExists()
+        compose.onNodeWithText("Background work may stop or keep running", substring = true).assertExists()
+        compose.onNodeWithTag("restart-one-force-confirm").performClick()
+        assertEquals("s1", forced)
+        assertEquals(1, confirms)
+    }
+
+    @Test
+    fun `unknown outcome asks for verification without another action`() {
+        mountSingle(SingleRestartState(stage = SingleRestartStage.UNKNOWN, sessionId = "s1"))
+        compose.onNodeWithText("The restart may have taken effect", substring = true).assertExists()
+        compose.onNodeWithTag("restart-one-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("restart-one-force-offer").assertDoesNotExist()
+    }
+
+    @Test
     fun `a restart that happened is said, and its confirm is spent`() {
         mountSingle(
             SingleRestartState(
@@ -123,7 +172,7 @@ class RestartSessionsP6qDialogTest {
         )
 
         compose.onNodeWithText("Restarted").assertExists()
-        compose.onNodeWithTag("restart-one-confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("restart-one-confirm").assertDoesNotExist()
     }
 
     @Test

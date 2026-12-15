@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { isLaunchdKeepAliveProcess, waitForLaunchdOwnerExit } from './launchdStandby';
 import { randomUUID } from 'node:crypto';
 import { bindRunnerInstallation, checkRunnerStartup, markRunnerStopped, runnerManuallyStopped, withServiceLock } from './installation';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -408,7 +409,15 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   }
 
   if (!isAuthorizedHandoff && await isRunnerRunningCurrentlyInstalledHappyVersion()) {
-    console.log('Runner already running with matching version');
+    if (isLaunchdKeepAliveProcess()) {
+      const owner = await readRunnerState();
+      if (owner?.pid) {
+        logger.debug('[RUNNER RUN] launchd standby: existing owner holds the service lock');
+        await waitForLaunchdOwnerExit(owner.pid, configuration.runnerLockFile, isProcessAlive, resolvesWhenShutdownRequested);
+      }
+    } else {
+      console.log('Runner already running with matching version');
+    }
     return;
   }
 
@@ -2423,7 +2432,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         heartbeatRunning = false;
       };
 
-      if (!canManage() || activeRequests || pidToAwaiter.size || installation.owner !== 'headless') {
+      // Last synchronous check before spawning a replacement and closing the relay.
+      // Existing streams belong to this process. The heartbeat can retry after they drain.
+      if (!canManage() || activeRequests || pidToAwaiter.size || installation.owner !== 'headless'
+        || apiMachine.hasPendingRelayCalls?.()) {
         deferHandoffRetry();
         return;
       }
@@ -2487,7 +2499,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         return 'disabled';
       }
       if (installation.owner !== 'headless' || !canManage()) return 'disabled';
-      if (heartbeatRunning || activeRequests || pidToAwaiter.size || cleanupStarted) {
+      if (heartbeatRunning || activeRequests || pidToAwaiter.size || cleanupStarted || apiMachine.hasPendingRelayCalls?.()) {
         return 'busy';
       }
       const installedCliMtimeMs = getInstalledCliMtimeMs();

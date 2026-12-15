@@ -73,6 +73,7 @@ class BerryApiSessionRestartTest {
         assertEquals("POST", request.method)
         assertEquals("/api/maintenance/sessions/restart-all", request.path)
         val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        assertFalse("force" in body)
         assertEquals("m1", body.getValue("machineIds").let { it.toString() }.trim('[', ']', '"'))
         assertTrue(body.getValue("includeBusy").jsonPrimitive.content.toBoolean())
         // What was not asked for is not on the wire: the hub reads an absent key as "everything".
@@ -200,9 +201,38 @@ class BerryApiSessionRestartTest {
         server.enqueue(
             response("""{"ok":false,"outcome":"skipped","reason":"A turn is in flight in it","code":"busy_turn"}""", status = 409),
         )
-        val skipped = assertFailsWith<ApiError> { runBlocking { session.api.restartSession("s1") } }
-        assertEquals(409, skipped.status)
-        assertEquals(1, skipped.body?.let { body -> Regex("\"outcome\":\"skipped\"").findAll(body).count() })
+        val skipped = runBlocking { session.api.restartSession("s1") }
+        assertEquals("skipped", skipped.outcome)
+        assertEquals("busy_turn", skipped.code)
+        assertEquals("{}", server.takeRequest().body.readUtf8())
+        server.enqueue(response("""{"ok":true,"outcome":"restarted","forced":true,"releasedBusy":["session_job"]}"""))
+        val forced = runBlocking { session.api.restartSession("s1", SessionRestartRequest(force = true)) }
+        assertEquals("""{"force":true}""", server.takeRequest().body.readUtf8())
+        assertEquals(true, forced.forced)
+        assertEquals(listOf("session_job"), forced.releasedBusy)
+    }
+
+    @Test
+    fun `a 409 without a skip receipt stays a refusal`() {
+        server.enqueue(response("""{"ok":false,"code":"session_job_running"}""", status = 409))
+        val refusal = assertFailsWith<ApiError> { runBlocking { session.api.restartSession("s1") } }
+        assertEquals(409, refusal.status)
+    }
+
+    @Test
+    fun `an accepted command is not a final receipt`() {
+        server.enqueue(response("""{"ok":true,"outcome":"restarted"}""", status = 202))
+        assertFailsWith<java.io.IOException> { runBlocking { session.api.restartSession("s1") } }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `a restart is not replayed on a retryable 503`() {
+        server.enqueue(response("{}", status = 503).setHeader("Retry-After", "0"))
+        server.enqueue(response("""{"ok":true,"outcome":"restarted"}"""))
+        val refusal = assertFailsWith<ApiError> { runBlocking { session.api.restartSession("s1") } }
+        assertEquals(503, refusal.status)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

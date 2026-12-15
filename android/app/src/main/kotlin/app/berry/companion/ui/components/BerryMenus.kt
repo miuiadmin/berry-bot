@@ -691,6 +691,7 @@ fun BerryActionMenuItem(
     destructive: Boolean = false,
     enabled: Boolean = true,
     hint: String? = null,
+    compact: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.berryTokens
@@ -729,15 +730,15 @@ fun BerryActionMenuItem(
                         imageVector = icon,
                         contentDescription = null,
                         tint = glyphTint,
-                        modifier = Modifier.size(BerryActionMenuDefaults.ItemIcon),
+                        modifier = Modifier.size(if (compact) 16.dp else BerryActionMenuDefaults.ItemIcon),
                     )
                 }
             }
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
+                    fontSize = if (compact) 14.sp else 15.sp,
+                    lineHeight = if (compact) 20.sp else 22.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = tint,
@@ -750,8 +751,10 @@ fun BerryActionMenuItem(
         if (hint != null) {
             Text(
                 text = hint,
-                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.5.sp),
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.5.sp),
                 color = MaterialTheme.berry.hint,
+                maxLines = if (compact) 2 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp).widthIn(max = 288.dp),
             )
         }

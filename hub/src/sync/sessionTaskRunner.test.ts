@@ -9,7 +9,7 @@ const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
 const T0 = 1_700_000_000_000
 
-function makeHarness(options: { active?: boolean; archived?: boolean } = {}) {
+function makeHarness(options: { active?: boolean; archived?: boolean; atomic?: boolean } = {}) {
     const store = new Store(':memory:')
     const sessionId = store.sessions.getOrCreateSession('task-session', { path: '/tmp', flavor: 'cursor' }, null, 'default').id
     const sessions = new Map<string, WakeableSession>()
@@ -28,7 +28,12 @@ function makeHarness(options: { active?: boolean; archived?: boolean } = {}) {
     const sendFailure: { error?: Error } = {}
     /** Runs inside `sendMessage`, before the prompt is inserted. */
     const duringSend: { fn?: () => void | Promise<void> } = {}
+    const logs: Array<{ event: string; detail: Record<string, unknown> }> = []
+    const evidence = { idle: false }
+    const beforeInsert: { fn?: () => void } = {}
     const runner = new SessionTaskRunner({
+        log: (event, detail) => logs.push({ event, detail }),
+        canAdvanceIndeterminate: () => evidence.idle,
         store,
         getSession: (id) => sessions.get(id) ?? null,
         wake: async (id) => {
@@ -38,15 +43,17 @@ function makeHarness(options: { active?: boolean; archived?: boolean } = {}) {
             }
             return wake.outcome
         },
-        sendMessage: async (id, payload) => {
+        sendMessage: async (id, payload, accept) => {
             if (sendFailure.error) throw sendFailure.error
-            sent.push({ sessionId: id, ...payload })
+            beforeInsert.fn?.()
             store.addMessageForCurrentSession(
                 id,
                 { role: 'user', content: { type: 'text', text: payload.text }, meta: { sentFrom: 'webapp' } },
                 payload.localId,
-                null
+                null,
+                options.atomic ? accept : undefined
             )
+            sent.push({ sessionId: id, ...payload })
             // A change that lands after the insert, before the send returns.
             if (duringSend.fn) await duringSend.fn()
         },
@@ -72,6 +79,9 @@ function makeHarness(options: { active?: boolean; archived?: boolean } = {}) {
         changes,
         sendFailure,
         duringSend,
+        beforeInsert,
+        logs,
+        evidence,
         runner,
         task,
         runs,
@@ -279,7 +289,7 @@ describe('SessionTaskRunner', () => {
             expect(h.sent).toHaveLength(1)
         })
 
-        it('treats a prompt the user cancelled as taken and moves on', async () => {
+        it('moves past a cancellation without stamping consumption', async () => {
             const h: Harness = makeHarness()
             const created = h.create({
                 sessionId: h.sessionId, kind: 'queue', items: ['a', 'b'], intervalMs: 10 * MINUTE, maxRuns: null, nextRunAt: T0
@@ -289,7 +299,7 @@ describe('SessionTaskRunner', () => {
             h.advance(MINUTE)
             await h.runner.tick()
 
-            expect(h.task(created.id)).toMatchObject({ pendingLocalId: null, nextRunAt: T0 + 11 * MINUTE, runCount: 1 })
+            expect(h.task(created.id)).toMatchObject({ pendingLocalId: null, lastConsumedAt: null, nextRunAt: T0 + 11 * MINUTE, runCount: 1 })
         })
     })
 
@@ -450,12 +460,15 @@ describe('SessionTaskRunner', () => {
             expect(h.task(created.id)).toMatchObject({ lastError: null, pendingLocalId: null })
         })
 
-        it('deletes a task whose session is gone', async () => {
+        it('retains a task across cache eviction until its session is deleted', async () => {
             const h: Harness = makeHarness()
             h.create({
                 sessionId: h.sessionId, kind: 'repeat', items: ['ping'], intervalMs: 10 * MINUTE, maxRuns: null, nextRunAt: T0
             })
             h.sessions.delete(h.sessionId)
+            await h.runner.tick()
+            expect(h.store.sessionTasks.list(h.sessionId)).toHaveLength(1)
+            h.store.sessions.deleteSession(h.sessionId, 'default')
             await h.runner.tick()
             expect(h.sent).toEqual([])
             expect(h.store.sessionTasks.list(h.sessionId)).toEqual([])
@@ -1075,6 +1088,171 @@ describe('SessionTaskRunner', () => {
             expect(oldRuns()).toEqual([])
             // Rows inside the retention age stay.
             expect(h.runs().filter((run) => run.taskId !== 'old').length).toBeGreaterThan(0)
+        })
+    })
+
+    describe('upgrades and uncertain delivery', () => {
+        function repeat(h: Harness, maxRuns: number | null = null) {
+            return h.create({ sessionId: h.sessionId, kind: 'repeat', items: ['private prompt'], intervalMs: MINUTE, maxRuns, nextRunAt: T0 })
+        }
+
+        it('commits pending with the message, reconciles publish failure and logs no prompt or raw error', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            h.duringSend.fn = () => { throw new Error('private exception') }
+            await h.runner.tick()
+            await h.runner.tick()
+            h.advance(MINUTE)
+            await h.runner.tick()
+            expect(h.task(task.id)).toMatchObject({ lastError: 'prompt_not_taken', pendingLocalId: h.sent[0].localId, lastConsumedAt: null })
+            expect(h.sent).toHaveLength(1)
+            expect(h.runs().filter(run => run.outcome === 'sent')).toHaveLength(1)
+            expect(h.runs().some(run => run.outcome === 'failed')).toBe(false)
+            expect(JSON.stringify(h.logs)).not.toContain('private')
+            h.take(h.sent[0].localId)
+            await h.runner.tick()
+            expect(h.task(task.id)).toMatchObject({ lastError: null, lastConsumedAt: h.now() })
+            expect(h.logs.map(log => log.event)).toEqual([
+                '[session-task] reconciled after insert', '[session-task] repeat slot held',
+                '[session-task] awaiting consumption', '[session-task] pending resolved'
+            ])
+        })
+
+        it('rolls back an insert when a stop wins during translation, even on an active session', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            h.beforeInsert.fn = () => { h.session.stopped = true }
+            await h.runner.tick()
+            await h.runner.tick()
+            expect(h.store.messages.getMessages(h.sessionId)).toEqual([])
+            expect(h.task(task.id)).toMatchObject({ runCount: 0, pendingLocalId: null })
+            h.beforeInsert.fn = undefined
+            h.session.stopped = false
+            h.session.archived = true
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(0)
+            h.session.archived = false
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+        })
+
+        it('does not wake paused, stopped or dispatching prompts or mistake a cache miss for discard', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            await h.runner.tick()
+            const id = h.sent[0].localId
+            h.sessions.delete(h.sessionId)
+            await h.runner.tick()
+            h.sessions.set(h.sessionId, h.session)
+            h.session.active = false
+            h.session.stopped = true
+            await h.runner.tick()
+            h.session.stopped = false
+            h.store.messages.setMessagesDeliveryState(h.sessionId, [id], 'dispatching')
+            await h.runner.tick()
+            h.store.messages.setMessagesDeliveryState(h.sessionId, [id], 'queued')
+            h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, h.now())
+            await h.runner.tick()
+            expect(h.wakeCalls).toEqual([])
+            expect(h.task(task.id).pendingLocalId).toBe(id)
+        })
+
+        it('skips stale grid slots when the first tick after upgrade sees a late ACK', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            await h.runner.tick()
+            h.take(h.sent[0].localId, T0 + 3 * MINUTE + 1)
+            await h.runner.tick()
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            expect(h.task(task.id).nextRunAt).toBe(T0 + 4 * MINUTE)
+        })
+
+        it('checks a persisted idle boundary rather than an expired synthetic turn or the wrong namespace', async () => {
+            const h = makeHarness({ atomic: true })
+            repeat(h)
+            await h.runner.tick()
+            const old = h.sent[0].localId
+            h.store.messages.setMessagesDeliveryState(h.sessionId,[old],'indeterminate')
+            const at = h.store.messages.getUninvokedLocalMessages(h.sessionId).find(m=>m.localId===old)!.createdAt
+            const proof = () => h.store.repeatIdleBoundary('default',h.sessionId,old)
+            expect(proof()).toBeNull()
+            h.store.turns.open(h.sessionId,'default',at+1,'agent')
+            h.store.turns.close(h.sessionId,at+2,'expired')
+            expect(proof()).toBeNull()
+            h.store.turns.open(h.sessionId,'default',at+3,'agent')
+            expect(proof()).toBeNull()
+            h.store.turns.close(h.sessionId,at+4,'idle')
+            expect(h.store.repeatIdleBoundary('other',h.sessionId,old)).toBeNull()
+            expect(proof()).toBe(at)
+            h.take(old)
+            expect(proof()).toBeNull()
+        })
+
+        it('keeps an unknown slot visible and only sends an independent later slot after idle evidence', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            await h.runner.tick()
+            const old = h.sent[0].localId
+            h.store.messages.setMessagesDeliveryState(h.sessionId, [old], 'indeterminate')
+            h.advance(MINUTE)
+            await h.runner.tick()
+            expect(h.task(task.id)).toMatchObject({ lastError: 'prompt_indeterminate', nextRunAt: T0 + 2 * MINUTE })
+            h.evidence.idle = true
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            h.advance(MINUTE)
+            await h.runner.tick()
+            const next = buildSessionTaskMessageLocalId(task.id, 2)
+            expect(h.sent.map(item => item.localId)).toEqual([old, next])
+            expect(h.task(task.id)).toMatchObject({ pendingLocalId: next, runCount: 2, lastConsumedAt: null })
+            expect(h.runs().find(run => run.localId === old)?.takenAt).toBeNull()
+            expect(h.store.messages.lookupQueuedMessage(h.sessionId, old).status).toBe('indeterminate')
+            h.take(old)
+            await h.runner.tick()
+            expect(h.runs().find(run => run.localId === old)?.takenAt).toBe(h.now())
+            expect(h.task(task.id).pendingLocalId).toBe(next)
+        })
+
+        it('re-arms the grid after manual resume with a pending unknown, never replaying it', async () => {
+            const h = makeHarness({ atomic: true })
+            const task = repeat(h)
+            await h.runner.tick()
+            h.store.messages.setMessagesDeliveryState(h.sessionId, [h.sent[0].localId], 'indeterminate')
+            h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, h.now())
+            h.store.sessionTasks.update(task.id, { state: { paused: false, nextRunAt: null } }, h.now())
+            h.evidence.idle = true
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            expect(h.task(task.id).nextRunAt).toBe(T0 + MINUTE)
+            h.advance(MINUTE)
+            h.beforeInsert.fn = () => {
+                h.store.messages.setMessagesDeliveryState(h.sessionId, [h.sent[0].localId], 'queued')
+            }
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            expect(h.task(task.id).pendingLocalId).toBe(h.sent[0].localId)
+        })
+
+        it('revalidates evidence at commit and never advances a final slot, paused repeat or queue', async () => {
+            const h = makeHarness({ atomic: true })
+            repeat(h)
+            repeat(h, 1)
+            const paused = repeat(h)
+            h.create({ sessionId: h.sessionId, kind: 'queue', items: ['a', 'b'], intervalMs: MINUTE, maxRuns: null, nextRunAt: T0 })
+            await h.runner.tick()
+            h.store.sessionTasks.update(paused.id, { state: { paused: true, nextRunAt: null } }, h.now())
+            h.store.messages.setMessagesDeliveryState(h.sessionId, h.sent.map(m => m.localId), 'indeterminate')
+            h.evidence.idle = true
+            h.beforeInsert.fn = () => { h.evidence.idle = false }
+            h.advance(MINUTE)
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(4)
+            expect(h.store.messages.getMessages(h.sessionId)).toHaveLength(4)
+            h.beforeInsert.fn = undefined
+            h.evidence.idle = true
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(5)
         })
     })
 

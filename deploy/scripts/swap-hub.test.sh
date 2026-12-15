@@ -361,13 +361,14 @@ fi
 for scenario in cli backup partial-stop reload install interrupt rename hash start pid pid-race wrong-exe runtime-hash running-version health-status invalid-json restart old-health restore inactive absent; do
     setup_fixture
     FAULT="$scenario"
+    echo unrelated > "$FIX/bin/berry-bot.new"
     previous_sha="$(sha256_of "$FIX/bin/berry-bot")"
     printf '[Service]\nEnvironment=KEEP=old\n' > "$FIX/dropin/20-build-tag.conf"
     cp "$FIX/dropin/20-build-tag.conf" "$FIX/state/original.conf"
     expected=6 result=rolled-back pid=4242
     case "$scenario" in
-        cli) expected=3 ;;
-        backup) expected=4 ;;
+        cli|hash) expected=3 ;;
+        backup|install|interrupt) expected=4 ;;
         partial-stop) expected=5 result=stop-failed ;;
         restart|restore|old-health) expected=8 result=rollback-failed ;;
         inactive|absent)
@@ -380,6 +381,8 @@ for scenario in cli backup partial-stop reload install interrupt rename hash sta
     receipt="$FIX/stage/RECEIPT.txt"
     check_case() {
         [ "$status" = "$expected" ] && [ ! -d "$FIX/state/swap.lock.d" ] || return 1
+        [ "$(cat "$FIX/bin/berry-bot.new")" = unrelated ] || return 1
+        if compgen -G "$FIX/bin/berry-bot.stage.*" >/dev/null; then return 1; fi
         if [ "$expected" -lt 5 ]; then ! stopped || return 1
         else grep -qx "result=$result" "$receipt" || return 1; fi
         if [ "$expected" = 8 ]; then ! grep -qx 'result=rolled-back' "$receipt"; return $?; fi
