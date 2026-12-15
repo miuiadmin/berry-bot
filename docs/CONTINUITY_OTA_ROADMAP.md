@@ -1,0 +1,83 @@
+# 连续性与 OTA 收口路线图（2026-12-15）
+
+本文件由 5 个并行子代理调研 + 1 次交叉评审产出，落盘为可执行方案。每条都注明**已验证的代码事实**（file:line 为调研时的实际位置）与**证明测试**；不含“应该加强”这类空话。
+
+背景：一次 OTA 交接后，会话看起来被暂停、重开请求 `499`、消息 `409`，中枢却是健康的；同时签名 OTA 镜像卡在旧版本、launchd 的输出文件涨到 376MB。这五件事是同一类问题的五个面：**证据存在于一端，却不被另一端当做证据**。
+
+## 1. 缺口总表
+
+| gap | 根因 | 工作量 | 依赖 |
+|---|---|---|---|
+| legacy-agents | 老 Agent 无 `upgrade-runner`，`hub/src/sync/agentAutoUpgrade.ts:70-72` 静默 `unsupported`，Hub 与客户端都不产出人工命令；`web/src/routes/settings/machines.tsx:647-651` 反而把按钮藏掉 | M | 无 |
+| log-rotation | launchd 的 `StandardOutPath` 是无上限追加 fd；仓库 `install.sh:192-204` 只生成 guard plist（写 `guard.log`），`launchd-runner.out` 来自遗留 `com.hapi.runner.plist`，没有任何轮转 | M | 无 |
+| resuming-metadata | `resuming` 只回给发起方；`resumeTails`/`reopenTails`（`hub/src/sync/syncEngine.ts:1014`）只在内存，刷新后 `useIsMutating`（`web/src/components/SessionChat.tsx:907`）读 false | M | 无 |
+| handoff-ownership | Hub 没有 runner 代际身份：`sessionCache.noteRunnerDeclaredSessions`（`:1339-1367`）只确认“活着”，缺声明退化成 45s/300s 超时（`:1302-1316`），patch 不含原因；`cli/src/runner/run.ts:586-603` 已验证死亡却只落本地墓碑 | M | resuming-metadata（同改 `shared/src/schemas.ts`） |
+| android-auto-upgrade-ui | Hub 已收发 `agentAutoUpgrade`（`hub/src/web/routes/hubSettings.ts:36,162`），Android 契约 `ApiResponses.kt` 的 `HubSettings`/`UpdateHubSettingsRequest` 没有该字段 | M | legacy-agents（共用 `RunnerSkew.kt`） |
+
+## 2. 执行顺序
+
+1. **log-rotation**：纯 CLI/安装层，零协议耦合，先止住无界描述符（本机实测 376MB）。
+2. **legacy-agents**：只加 shared/hub 投影，让“老设备”立刻可见可操作，并产出后续复用的版本比较。
+3. **resuming-metadata**：独占 `MetadataSchema` 的编辑窗口，先把“正在恢复”变成持久事实。
+4. **handoff-ownership**：`runnerEpoch` / `handoff_lost` 必须建立在 3 之上，否则区分不出“半死会话”。
+5. **android-auto-upgrade-ui**：复用 2 的版本比较与 3 的恢复态，只改一次 `MachinesScreen`。
+6. 按第 5 节一次跑完验收。
+
+## 3. 每个缺口的具体改动
+
+### 3.1 legacy-agents：把“远程升不了”变成可执行的一条命令
+
+- `shared/src/runnerCapabilities.ts`：邻 `missingRequiredCapabilities` 新增 `needsAttendedUpgrade(machine, target)` 与 `attendedUpgradeCommand(version)`；把 `isNewerVersion` 从 `hub/src/sync/agentAutoUpgrade.ts:32` 移进来，Hub/Web/Android 共用一条规则。
+- 新建 `hub/src/sync/attendedUpgrade.ts`：纯函数 `attendedUpgrade({id,active,metadata}, target)` → `{machineId,fromVersion,targetVersion,command} | null`，键为 `MACHINE_CAPABILITIES.UpgradeRunner`；同文件 `logAttendedUpgradeOnce(machineId,from,target)` 用模块级 `id@version` 去重，避免每轮刷日志。
+- `hub/src/web/routes/machines.ts`：在 `GET /machines`（`:93`）旁加 `GET /machines/attended-upgrade`，`Cache-Control: no-store`，**不要**走 `jsonWithWeakEtag`（`:102`）——版本变化若被 304 掉，行会静默变旧。
+- Web：`web/src/api/client.ts` 仿 `getMachineRecovery`（`:3926`，`cache:'no-store'`）；`web/src/routes/settings/machines.tsx` 在 `MachineRow`（`:462`）里、`canUpgradeRunner`（`:647`）为 false 时渲染 attended 行 + 可复制的 `berry-bot runner upgrade --version X`；`RunnerVersionSkewBanner.tsx` 复用同一条。
+- Android：`android/core/protocol/.../wire/RunnerSkew.kt:33` 镜像 `attendedUpgrade(metadata, targetVersion)`，在 `MachinesScreen.kt` 行内与 `RunnerSkewBanner.kt` 呈现。
+- 证明：`shared/src/runnerCapabilities.test.ts`（`0.2.9 < 0.2.10`、前导 `v`、不可解析输入给裸命令）、`hub/src/sync/attendedUpgrade.test.ts`、`hub/src/web/routes/machines.test.ts`（`no-store` 且改版本号不 304）、`web/src/routes/settings/machines.test.tsx`、`android/.../MachinesUpgradeTest.kt`。
+
+### 3.2 log-rotation：让共享 fd 有上限
+
+- `cli/src/ui/stdioCap.ts`（新）：`adoptInheritedStdio()` —— `fstat` fd1/fd2，inode 与 sink 路径一致时先把末尾 64KiB 追加进当前会话日志，再 `ftruncate` 归零；超过上限后改写 `process.stdout.write/stderr.write` 转投自管日志（旧 fd 仍合法，当前会话日志不断）。
+- `cli/src/runner/run.ts`：在 `ensureWatchdogInstalled()`（`:2137`）之前调用它，遗留 376MB 描述符在本次启动内回收，无需重启机器。
+- `cli/src/modules/sessionJob/runSessionJob.ts:261`：`spawn` 的 `stdio:'inherit'` 改成 `openSync(jobLogPath,'a')` 的自有 fd；`cli/src/ui/logger.ts` 的 `rotateIfNeededSync`（`:333`）把该 sink 也纳入强制轮转。
+- `install.sh:192-204` 与 `cli/src/runner/watchdog.ts:353`、`cli/src/commands/desktopService.ts:34`：统一指向 `$BERRY_HOME/logs/launchd-bootstrap.out`，任何 plist 都不许再指无限增长文件；Linux 侧新增 `deploy/systemd/berry-runner.service.d/40-log-cap.conf` 交给 journald。
+- 证明：`cli/src/ui/stdioCap.test.ts`（真临时 fd 验 inode 校验/尾部搬迁/ftruncate）、`cli/src/runner/launchAgent.test.ts`（plist 只含 bootstrap sink）、扩展 `logger.test.ts`、`runSessionJob.test.ts`。
+- 风险：launchd 打开 `StandardOutPath` 未必带 `O_APPEND`，`ftruncate` 后旧 offset 会产生稀疏空洞——所以用 inode 校验 + 超限切换自有 append fd，而不是只 truncate。
+
+### 3.3 resuming-metadata：把“正在恢复”变成持久事实
+
+- `shared/src/schemas.ts:197` 加 `resumingSince: z.number().optional()`；`shared/src/sessionLifecycle.ts` 导出 `SESSION_LIFECYCLE_RESUMING = 'resuming'` 并让 `isLiveLifecycleState` 接受它（否则 `canArchive`、归档路由、`cursorLegacyMigrator.ts:737` 会把正在打开的会话当死行）。
+- `hub/src/sync/syncEngine.ts`：仿 `writePtyResumeAttempt` 加 `writeResumingMarker(sessionId, namespace, since|null)`，在设 `resumeTails`/`reopenTails` 处写入、`finally` 清除；`handleSessionAlive`（`:1964`）见到 `active` 立即清；`sessionCache.clearStaleResumingMarkers` 由 `expireInactive`（`:4473`）调用，防止 Hub 重启把“恢复中”永远钉住。
+- Web：`sessionResume.ts` 新增 `isResumeInFlight(metadata)`；`SessionChat.tsx:907` 的 `restoring` 改为 `useIsMutating(...) > 0 || isResumeInFlight(...)`，`inactiveSessionBannerKey` 增加 `session.inactive.resuming`。
+- Android：`wire/SessionMetadata.kt` 加字段；`ChatViewModel` 的 `reopenPendingState` 由 `metadata.resumingSince` 支撑（`chatTitleStatus` 已映射 `RESTORING`）。
+- 证明：`hub/src/sync/reopenResuming.test.ts`（已有，扩展持久标记）、`sessionIdle.test.ts`（超时清理）、`web/src/lib/sessionResume.test.ts`、`ChatStatusChromeTest.kt`。
+
+### 3.4 handoff-ownership：谁的进程、为什么没了
+
+- 契约：`shared/src/schemas.ts` 加 `processEnded {reason,evidence,at}`（**命名待定**：`syncEngine.ts:475` 已有 `ForceStopUnderWay.processEnded: boolean`，建议改用 `handoffLost` 或 `processEndedNote` 以免同名不同义）与 `MachineMetadataSchema.runnerEpoch {pid,startedAt}`；`shared/src/socket.ts` 的 exit kind 扩为 `'unexpected_exit' | 'handoff_lost'`。
+- Runner 说真话：`cli/src/runner/run.ts:586-603` 已验证死亡的持久化 resume 记录改发 `handoff_lost` 通知（走 `reportChildExitToHub`，socket 未起先落 journal，`:620-624` 已有兜底）；`collectAliveSessionIds`（`:257-282`）只声明“代际已验证”的 pid，杜绝复用 pid 冒充活会话（`:1428-1437` 的 quarantine 记录）。
+- Hub 归口：`sessionCache.reconcileRunnerEpoch(machineId, epoch, aliveSessions)` —— 仅在 `runnerEpoch.pid` 变化时触发（同 pid 只变 `startedAt` 是 socket 重连，`apiMachine.ts:1268-1277`），把 `active:false` 与 `processEnded` 写进**同一个版本化 patch**；`SyncEngine.handleMachineAlive`（`:4279-4315`）在 `noteRunnerDeclaredSessions` 之后调用它；`handleSessionChildExited`（`:2356-2393`）接受 `handoff_lost`，代际栅栏不动。
+- 客户端：Web `inactiveSessionBannerKey`、Android `InactiveSessionBanner` 按原因分支（交接丢失 / 你手动停 / 跑完 / 超时），`resumable:false` 时明说“不能重开”。
+- 证明：`sessionCache.runnerLiveness.test.ts`、`run.handoffLostNotice.test.ts`、`sessionChildExited.test.ts`（外来代际仍被拒）、`web/src/lib/sessionResume.test.ts` 的 reason×resumable 矩阵。
+
+### 3.5 android-auto-upgrade-ui：手机也能管这张开关
+
+- `android/core/protocol/.../wire/ApiResponses.kt`：`HubSettings` 与 `UpdateHubSettingsRequest` 双侧加 `agentAutoUpgrade: Boolean? = null`。
+- `RunnerSkew.kt`：移植 `isNewerVersion` + `isDeviceBehind(runnerVersion, hubVersion)`（空/不可解析 ⇒ false，绝不猜）。
+- `MachinesViewModel`：`loadAutoUpgrade()`/`setAutoUpgrade(checked)`，读 `settings.agentAutoUpgrade != false`，**一次只 PUT 一个字段**（Hub 侧单字段纪律，见 §4）。
+- `MachinesScreen.kt`：`MachineListContent` 上方 owner-gated 开关（Berry Design 的 `SettingsSwitchRow`），`MachineRow` 的版本旁加 `machine-behind-badge`（仅 `isDeviceBehind && 有 upgrade-runner`）。
+- 证明：`MachinesAutoUpgradeTest.kt`、`RunnerSkewDeviceBehindTest.kt`、扩充 `HubSettingsDecodingTest`、`MachinesSpecimenTest`（视觉对比）。
+
+## 4. 需要操作者拍板的四件事
+
+1. `processEnded` 名字冲突（`syncEngine.ts:475` 已占用）——改用 `handoffLost`？
+2. **已修**：`hub/src/web/routes/hubSettings.ts` 的单字段计数器漏了 `agentAutoUpgrade`，多字段请求可绕过纪律；本次已补进计数器并加两条测试（多字段 400 / 单字段 200）。
+3. 遗留 `com.hapi.runner.plist` 是旧标签、现仓库不再生成：授权 `launchctl bootout` 并迁移到统一 sink？
+4. `resuming` 是否纳入 `isLiveLifecycleState`、超时阈值取多少（建议对齐会话 idle 超时）。
+
+## 5. 端到端验收
+
+1. 新 Hub + 一台无 `upgrade-runner` 的设备：设置→设备出现 attended 行与 `berry-bot runner upgrade --version 0.2.N`；`curl -i /api/machines/attended-upgrade` 见 `Cache-Control: no-store`。
+2. 执行该命令 → 行消失；Hub 升版后等一轮自动升级：日志只出现一次 `id@version`，`GET /machines` 版本追平。
+3. 该设备有活跃会话时触发 OTA 重启（跨交接）：轮询 `/sessions/<id>` 全程 `active:true`，`resumingSince` 有写入有清除，无 `handoffLost`；期间 Web 与 Android 各发一条消息都落在原会话。
+4. Android：behind 标记与开关同现；关掉后下一轮不再升级（抓包确认 PUT 只带一个字段）；横幅文案与 Web 一致。
+5. 日志封顶：72 小时后 `launchd-bootstrap.out` 不超上限，遗留 fd 启动即回收且末 64KiB 已进会话日志。

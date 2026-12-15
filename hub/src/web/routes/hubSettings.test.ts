@@ -649,4 +649,26 @@ describe('GET/PUT /api/hub-settings', () => {
         const get = await app.request('/api/hub-settings')
         expect(((await get.json()) as { agentQuotaAutoRefresh: boolean }).agentQuotaAutoRefresh).toBe(false)
     })
+    it('refuses a body that carries the auto-upgrade flag beside another setting', async () => {
+        const { app } = await createApp()
+        const response = await app.request('/api/hub-settings', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agentAutoUpgrade: false, agentQuotaAutoRefresh: false })
+        })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'Update one hub setting per request' })
+    })
+
+    it('accepts the auto-upgrade flag on its own', async () => {
+        const { app } = await createApp()
+        const response = await app.request('/api/hub-settings', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agentAutoUpgrade: false })
+        })
+        expect(response.status).toBe(200)
+        expect(((await response.json()) as { agentAutoUpgrade: boolean }).agentAutoUpgrade).toBe(false)
+    })
+
 })

@@ -77,6 +77,9 @@ export function createHubSettingsRoutes(
             fields.autoBridgeTransientModelErrors,
             fields.translateInputByDefault,
             fields.agentQuotaAutoRefresh,
+            // Counted like every other setting: a body carrying this one beside another would otherwise pass the
+            // one-field discipline as if it carried only the other.
+            fields.agentAutoUpgrade,
             fields.telemetryLevel,
             fields.peerSpawnDefaults
         ].filter((value) => value !== undefined).length
