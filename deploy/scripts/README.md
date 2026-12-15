@@ -27,6 +27,10 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 
 生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前和准备停机前各检查一次；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /path/to/hapi.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间）、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装须显式传 `--service hapi-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
 
+### 未决事项的处理
+
+`review` 只返回未结类别、负责方与下一步，不含账号、设备名、会话正文或凭据。`pending_*` 需要从 Core 查询原命令或创建回执。`unresolved_commands` 要由 Core 对照原操作与投递记录，`unresolved_creations` 要由设备核实预留会话身份。未确认消息应核实原消费确认，未完轮次应核实原任务；只有原会话所有者能决定待审批请求。`unknown`、未识别状态和空状态都不会通过空闲检查。请勿为满足门禁重发、删除或改写现有数据。数据库备份仅供人工灾难恢复，应用回滚保留新写入。
+
 ## 一次换装
 
 ```bash

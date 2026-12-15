@@ -20,6 +20,13 @@ jobs:
               with:
                   bun-version: 1.3.14
             - run: bun install --frozen-lockfile --ignore-scripts
+            - name: Verify guarded cutover and rollback in temporary fixtures
+              run: |
+                  python3 deploy/scripts/check-cutover.test.py
+                  bash deploy/scripts/swap-hub.test.sh
+                  bash deploy/scripts/acceptance-restart.test.sh
+            - name: Verify opposite approvals with lost acknowledgements and Core reopen
+              run: bun e2e/continuity/approval-race.mjs
             - run: bun test scripts/architecture/graph.test.ts
             - run: bun scripts/architecture/check.ts
               env:

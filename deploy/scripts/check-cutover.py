@@ -22,9 +22,14 @@ def inspect(db, now):
         }
         # Installed lazily on first claim. A new Core can have neither ledger. A
         # table with an unexpected schema must still fail the whole snapshot.
-        for label, table in [('pending_commands', 'command_ledger'), ('pending_creations', 'session_creation_receipts')]:
+        for label, table, terminal in [('commands', 'command_ledger', 'completed'), ('creations', 'session_creation_receipts', 'success')]:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
-                queries[label] = f"SELECT COUNT(*) FROM {table} WHERE state='pending'"
+                queries['pending_' + label] = f"SELECT COUNT(*) FROM {table} WHERE state='pending'"
+                # A lost reply is not a terminal error. Preserve unfamiliar states too;
+                # never discard or rewrite ledger rows to make a deployment proceed.
+                queries['unresolved_' + label] = (
+                    f"SELECT COUNT(*) FROM {table} WHERE state IS NULL OR state NOT IN ('pending','{terminal}','failed')"
+                )
         return {name: db.execute(query, {'now': now}).fetchone()[0] for name, query in queries.items()}
     finally:
         db.rollback()
@@ -44,7 +49,19 @@ def main():
         print(json.dumps({'status': 'unavailable', 'error': type(error).__name__}))
         return 2
     busy = any(counts.values())
-    print(json.dumps({'status': 'defer' if busy else 'quiet_snapshot', 'counts': counts}))
+    actions = {
+        'open_turns': ('device', 'verify_original_turn'),
+        'pending_permissions': ('session_owner', 'review_original_request'),
+        'jobs_with_heartbeat': ('job_owner', 'wait_for_terminal_status'),
+        'due_messages': ('device', 'verify_consumption_ack'),
+        'pending_commands': ('core', 'check_command_receipt'),
+        'pending_creations': ('core', 'check_creation_receipt'),
+        'unresolved_commands': ('core', 'reconcile_dispatch_without_retry'),
+        'unresolved_creations': ('device', 'verify_reserved_identity_without_respawn'),
+    }
+    review = [{'kind': name, 'owner': actions[name][0], 'next': actions[name][1]}
+              for name, count in counts.items() if count]
+    print(json.dumps({'status': 'defer' if busy else 'quiet_snapshot', 'counts': counts, 'review': review}))
     return 1 if busy else 0
 
 

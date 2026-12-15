@@ -35,6 +35,18 @@ with tempfile.TemporaryDirectory() as tmp:
     db.execute('INSERT INTO sessions VALUES(?)', ('{"requests":{}}',))
     db.commit()
     check(0)
+    db.execute('CREATE TABLE session_creation_receipts(state)')
+    for table, kind, success in [('command_ledger', 'commands', 'completed'), ('session_creation_receipts', 'creations', 'success')]:
+        for unknown in ['unknown', 'new-wire-state', None]:
+            db.execute(f'INSERT INTO {table} VALUES(?)', (unknown,))
+            db.commit()
+            flagged = check(1)
+            assert flagged['counts']['unresolved_' + kind] == 1
+            assert len(flagged['review']) == 1 and flagged['review'][0]['owner']
+            db.execute(f'DELETE FROM {table}')
+        db.executemany(f'INSERT INTO {table} VALUES(?)', [(success,), ('failed',)])
+        db.commit()
+        assert not check(0)['review']
     # Time alone never confirms that a due message was consumed.
     db.execute('INSERT INTO messages VALUES(?,NULL,NULL,?)', ('old', now-86400000))
     db.commit()
@@ -47,12 +59,11 @@ with tempfile.TemporaryDirectory() as tmp:
     db.execute('INSERT INTO session_turns VALUES(NULL)')
     db.execute("INSERT INTO command_ledger VALUES('pending')")
     db.execute("INSERT INTO session_jobs VALUES('running',?)", (now,))
-    db.execute('CREATE TABLE session_creation_receipts(state)')
     db.execute("INSERT INTO session_creation_receipts VALUES('pending')")
     db.commit()
     before = path.read_bytes()
     result = check(1)
-    assert result['status'] == 'defer' and list(result['counts'].values()) == [1]*6
+    assert result['status'] == 'defer' and sorted(result['counts'].values()) == [0,0]+[1]*6 and len(result['review']) == 6
     assert path.read_bytes() == before
     db.execute("INSERT INTO sessions VALUES('bad-json')")
     db.commit()
