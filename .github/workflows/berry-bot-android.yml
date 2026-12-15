@@ -122,6 +122,11 @@ jobs:
             - uses: reactivecircus/android-emulator-runner@v2
               with:
                   api-level: ${{ matrix.api-level }}
+                  # The default API 29 QSR1.210820.001 image aborts in system
+                  # SurfaceFlinger (Rect::offsetBy / ubsan add-overflow) across
+                  # unrelated dialog tests. Keep API 29 and the entire suite.
+                  target: ${{ matrix.api-level == 29 && 'google_apis' || 'default' }}
+                  heap-size: 256M
                   arch: x86_64
                   disable-animations: true
                   # The logcat is taken here, not in a later step: the runner stops
