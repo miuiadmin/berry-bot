@@ -252,13 +252,21 @@ export async function downloadVerifiedOta(
         })
     }
 
+    // A bad origin can serve a fast first byte and then stall on *every* Range.
+    // Merely rotating the array loses that race repeatedly. Sit it out for one
+    // attempt, then allow it back if the alternatives also failed.
+    let cooling: typeof sources[number] | undefined
     for (let attempt = 0; attempt < MAX_REQUESTS; attempt++) {
         const firstByteDeadline = performance.now() + firstByteTimeoutMs
         const attemptStart = performance.now()
         let idleDeadline = performance.now() + idleTimeoutMs
         const count = Math.min(concurrency, sources.length)
         const candidates: Array<{ url: URL, httpsRedirects: boolean }> = []
-        for (let i = 0; i < count; i++) candidates.push(sources[(rotation + i) % sources.length])
+        for (let i = 0; i < sources.length && candidates.length < count; i++) {
+            const source = sources[(rotation + i) % sources.length]
+            if (sources.length === 1 || source !== cooling) candidates.push(source)
+        }
+        cooling = undefined
         // Rotate by one so a source that just stalled or trickled no longer
         // leads the next probe race; the preferred (static mirror) source leads
         // the first attempt and wins ties.
@@ -313,6 +321,7 @@ export async function downloadVerifiedOta(
             // Without EOF, even a full buffer is not evidence of a bounded response.
             if (offset === size) offset = 0
         } finally {
+            if (winner && (!done || offset < size)) cooling = candidates[tickets.indexOf(winner.ticket)]
             for (const ticket of tickets) releaseTicket(ticket, ticket !== winner?.ticket || !done)
         }
     }

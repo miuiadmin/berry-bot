@@ -246,6 +246,19 @@ describe('downloadVerifiedOta multi-source racing', () => {
         expect(alone.calls).toHaveLength(6)
     })
 
+    it('sits a consistently fast-first-byte but stuck origin out of the next race', async () => {
+        const stuck = 'https://fast-start.invalid/file'
+        const { fetch, calls } = routedFetch({
+            [stuck]: () => interrupt('abc', true),
+            [fast]: async ({ range }) => {
+                await new Promise(resolve => setTimeout(resolve, 35))
+                return range === 'bytes=3-' ? partial('def', 'bytes 3-5/6') : interrupt('abc', true)
+            },
+        })
+        expect(await downloadVerifiedOta([stuck, fast], expected, {fetch, idleTimeoutMs: 150, timeoutMs: 2000})).toEqual(data('abcdef'))
+        expect(calls.filter(c => c.url === stuck)).toHaveLength(1)
+    })
+
     it('abandons a low-throughput source instead of trickling to the deadline', async () => {
         const trickle = 'https://trickle.invalid/asset'
         const { fetch, calls } = routedFetch({
