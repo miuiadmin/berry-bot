@@ -1,0 +1,49 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
+import { acquireOta, discoverOta, OTA_KEY, parseOta } from './signedOta'
+
+const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+const key = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+const target = 'berry-bot-darwin-arm64-0.2.2.tar.gz'
+const good = Buffer.from('archive')
+function envelope(version = '0.2.2', bin = good) {
+    const entry = { size: bin.length, sha256: createHash('sha256').update(bin).digest('hex') }
+    const payload = JSON.stringify({ version, assets: Object.fromEntries(
+        ['darwin-arm64', 'darwin-x64', 'linux-x64-baseline', 'linux-arm64', 'windows-x64']
+            .map(t => [`berry-bot-${t}-${version}.tar.gz`, entry])) })
+    return JSON.stringify({ payload, signature: sign(null, Buffer.from(payload), privateKey).toString('base64') })
+}
+
+describe('official OTA', () => {
+    it('uses the public key pinned by CI, never a server-supplied key', () => {
+        expect(readFileSync(new URL('./ota-public.pem', import.meta.url), 'utf8')).toBe(OTA_KEY)
+        expect(() => parseOta(envelope())).toThrow(/signature/)
+        expect(() => parseOta(envelope().replace('0.2.2', '0.2.3'), undefined, key)).toThrow(/signature/)
+        expect(() => parseOta(envelope(), '0.2.3', key)).toThrow(/version/)
+        expect(() => parseOta(envelope('../3'), undefined, key)).toThrow(/version/)
+    })
+    it('discovers a signed mirror even when GitHub TLS is unavailable', async () => {
+        const read = vi.fn(async (url: string) => {
+            if (url.startsWith('https://github.com/')) throw new Error('TLS')
+            return Buffer.from(envelope())
+        })
+        expect((await discoverOta('v0.2.2', read, key)).version).toBe('0.2.2')
+        expect(read).toHaveBeenCalledWith('https://berry.ucyy.cn/ota/0.2.2/ota.json', expect.any(Number), expect.any(Number))
+        await expect(discoverOta('0.2.3', read, key)).rejects.toThrow(/verified/)
+    })
+    it('refuses a conflicting release and chooses the newer valid release over stale cache', async () => {
+        const read = async (url: string) => Buffer.from(envelope(url.startsWith('https://github.com/') ? '0.2.10' : '0.2.9'))
+        expect((await discoverOta(undefined, read, key)).version).toBe('0.2.10')
+        await expect(discoverOta(undefined, async url => Buffer.from(envelope('0.2.2', Buffer.from(url))), key)).rejects.toThrow(/Conflicting/)
+    })
+    it('switches sources while enforcing one immutable hash', async () => {
+        const manifest = parseOta(envelope(), undefined, key)
+        const wrong = async () => Buffer.from('archivE')
+        const fallback = vi.fn(async () => good)
+        expect(await acquireOta(manifest, target, wrong, fallback)).toEqual(good)
+        expect(fallback).toHaveBeenCalledTimes(1)
+        await expect(acquireOta(manifest, target, wrong, wrong)).rejects.toThrow(/digest/)
+        await expect(acquireOta(manifest, '../'+target, wrong, fallback)).rejects.toThrow(/asset/)
+    })
+})

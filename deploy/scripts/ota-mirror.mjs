@@ -1,8 +1,8 @@
 // Node 18+: node deploy/scripts/ota-mirror.mjs PUBLIC_KEY.pem STATIC_ROOT
 // Serve STATIC_ROOT read-only. Keep dotfiles private. Only one writer per root;
 // after SIGKILL remove .ota-lock only after confirming that writer has stopped.
-import { createPublicKey } from 'node:crypto'
-import { chmodSync, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, createPublicKey } from 'node:crypto'
+import { chmodSync, createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
@@ -71,7 +71,22 @@ async function syncRelease(root, lock, trusted) {
     const names = archives(version)
     // Never use repository names, URLs or paths supplied by the manifest or release metadata.
     const base = `https://github.com/${repo}/releases/download/${tag}/`
-    const text = await readText(base + 'ota.json', true)
+    // A relay can deliver identical bytes when the GitHub CDN is unreachable.
+    // Bind the local copy to the exact asset on the stable release, then still verify Ed25519.
+    const incoming = join(root, '.incoming-' + version)
+    const stamp = release.assets?.find(asset => asset.name === 'ota.json' && asset.state === 'uploaded')?.digest
+    let text
+    for (const dir of [join(root, version), incoming]) {
+        const candidate = join(dir, 'ota.json')
+        const stat = lstatSync(candidate, { throwIfNoEntry: false })
+        if (!stamp || !stat?.isFile() || stat.size > 16384) continue
+        const bytes = readFileSync(candidate)
+        if ('sha256:' + createHash('sha256').update(bytes).digest('hex') === stamp) {
+            text = bytes.toString('utf8')
+            break
+        }
+    }
+    text ??= await readText(base + 'ota.json', true)
     const next = authenticate(text, trusted)
     if (next.version !== version) throw new Error('Release tag mismatch')
     const latestDir = join(root, 'latest')
@@ -95,9 +110,33 @@ async function syncRelease(root, lock, trusted) {
     for (const name of names) {
         const { size, sha256 } = next.assets[name]
         const file = join(existing ? dest : staging, name)
-        const actual = existing ? await localDigest(file) : await digest(
-            await request(base + name, true), createWriteStream(file, { flags: 'wx' }), size
-        )
+        let actual
+        if (existing) {
+            actual = await localDigest(file)
+        } else {
+            const cached = join(incoming, name)
+            const candidate = lstatSync(cached, { throwIfNoEntry: false })
+            if (candidate?.isFile() && candidate.size === size && (await localDigest(cached)).sha256 === sha256) {
+                actual = await digest(createReadStream(cached), createWriteStream(file, { flags: 'wx' }), size)
+            } else {
+                // A timed-out CDN edge must not discard the other four successful downloads.
+                mkdirSync(incoming, { recursive: true, mode: 0o700 })
+                for (let attempt = 0; ; attempt++) {
+                    try {
+                        actual = await digest(await request(base + name, true), createWriteStream(file, { flags: 'wx' }), size)
+                        break
+                    } catch (error) {
+                        rmSync(file, { force: true })
+                        if (attempt === 2 || !error.cause?.code?.match(/^(UND_ERR_|ECONN|ETIMEDOUT)/)) throw error
+                    }
+                }
+                if (actual.size === size && actual.sha256 === sha256) {
+                    const saved = join(lock, name + '.cached')
+                    await digest(createReadStream(file), createWriteStream(saved, { flags: 'wx' }), size)
+                    renameSync(saved, cached)
+                }
+            }
+        }
         if (actual.size !== size || actual.sha256 !== sha256) throw new Error(`Invalid archive: ${name}`)
         if (!existing) chmodSync(file, 0o644)
     }
@@ -112,6 +151,8 @@ async function syncRelease(root, lock, trusted) {
     writeFileSync(pending, text)
     chmodSync(pending, 0o644)
     renameSync(pending, latest)
+    // No partial data is served; only remove known cache files on success.
+    for (const name of [...names, 'ota.json']) rmSync(join(incoming, name), { force: true })
     return version
 }
 
