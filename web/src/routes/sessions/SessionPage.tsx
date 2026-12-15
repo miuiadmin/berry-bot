@@ -20,7 +20,7 @@ import { useSkills } from '@/hooks/queries/useSkills'
 import { buildSessionMentionSuggestions } from '@/lib/sessionMentionSuggestions'
 import { createDeferredSuggestions } from '@/lib/deferredSuggestions'
 import type { Suggestion, SuggestionRequestContext } from '@/hooks/useActiveSuggestions'
-import { useSendMessage, type SendErrorInfo } from '@/hooks/mutations/useSendMessage'
+import { useSendMessage, type SendErrorInfo, SendStillOnItsWay } from '@/hooks/mutations/useSendMessage'
 import type { ComposerSendError } from '@/components/AssistantChat/HappyComposer'
 import { ApiError } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
@@ -69,6 +69,11 @@ function classifySendError(
 ): { message: string; code: string | null } {
     if (error instanceof ApiError && error.status === 409 && error.code === 'session_inactive') {
         return { message: t('chat.sendError.sessionInactive'), code: 'session_inactive' }
+    }
+    // The message was typed while an earlier one was still the page's to finish: it is back in the
+    // composer, and this says why it did not go — rather than an empty box and no message sent.
+    if (error instanceof SendStillOnItsWay) {
+        return { message: t('chat.sendError.stillOnItsWay'), code: 'still_on_its_way' }
     }
     if (error instanceof Error && error.message) {
         return { message: error.message, code: null }

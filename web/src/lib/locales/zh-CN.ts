@@ -793,6 +793,7 @@ export default {
   'chat.terminal': '终端',
   'chat.switchRemote': '切换到远程模式',
   'chat.sendError.fallback': '消息未能发送。请修改后重试。',
+  'chat.sendError.stillOnItsWay': '上一条消息还在发送中，这条没有发出（已放回输入框）。稍等一下再发送即可。',
   'chat.sendError.aborted': '这一轮被中断了。可以改一下消息再发一次。',
   'chat.sendError.sessionInactive': '此会话已归档。请先重新打开再发送消息。',
   'chat.sendError.sessionInactive.action': '重新打开',

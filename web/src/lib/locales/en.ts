@@ -789,6 +789,7 @@ export default {
   'chat.terminal': 'Terminal',
   'chat.switchRemote': 'Switch to remote mode',
   'chat.sendError.fallback': "Couldn't send your message. Edit and try again.",
+  'chat.sendError.stillOnItsWay': 'The previous message is still on its way, so this one was not sent (it is back in the box). Try again in a moment.',
   'chat.sendError.aborted': 'The turn was interrupted. You can edit your message and send it again.',
   'chat.sendError.sessionInactive': 'This session is archived. Reopen it to send your message.',
   'chat.sendError.sessionInactive.action': 'Reopen',

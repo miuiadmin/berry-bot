@@ -728,6 +728,7 @@ export default {
   'chat.terminal': 'ターミナル',
   'chat.switchRemote': 'リモートモードに切り替え',
   'chat.sendError.fallback': 'メッセージを送信できませんでした。編集してもう一度お試しください。',
+  'chat.sendError.stillOnItsWay': '前のメッセージをまだ送信中です。このメッセージは送信されていません（入力欄に戻しました）。少し待ってからもう一度お試しください。',
   'chat.sendError.aborted': 'ターンが中断されました。メッセージを編集して、もう一度送信できます。',
   'chat.sendError.sessionInactive': 'このセッションはアーカイブされています。メッセージを送信するには再開してください。',
   'chat.sendError.sessionInactive.action': '再開',

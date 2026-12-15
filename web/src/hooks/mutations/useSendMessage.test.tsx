@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { SEND_ORDERING_GRACE_MS, SEND_FATE_UNVERIFIED, resetSendPipelines, useSendMessage, type SendMessageAcceptance, SEND_REPLAY_MAX_AGE_MS, keepStoppedSend, keepSendAsFailed, sendIsAwaitingCancel } from './useSendMessage'
+import { SEND_ORDERING_GRACE_MS, SEND_FATE_UNVERIFIED, resetSendPipelines, useSendMessage, type SendMessageAcceptance, SEND_REPLAY_MAX_AGE_MS, keepStoppedSend, keepSendAsFailed, sendIsAwaitingCancel, SendStillOnItsWay } from './useSendMessage'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { DraftWrites } from '@/lib/clearDraftsAfterSend'
 import { failedSends, listSends, rememberSend, resetSendOutbox } from '@/lib/sendOutbox'
@@ -3248,5 +3248,50 @@ describe('why a failed send failed', () => {
         )
         await act(async () => { await result.current.sendMessage('through the gateway') })
         await waitFor(() => expect(getSendFailure('session-A', 'local-a')).toBe('Bad gateway'))
+    })
+})
+
+/**
+ * A send the page would not start is not a message the user has to type again. On an inactive session
+ * the first send's resume owns the pipeline, and a second one waits — handed back to the composer with a
+ * reason, because the composer cleared on submit. A silent refusal read as "the message will not send":
+ * empty box, nothing sent, nothing said.
+ */
+describe('a send blocked behind an earlier one', () => {
+    it('hands the text back with a reason instead of dropping it', async () => {
+        const resume = deferred<{ sessionId: string; resumed: boolean }>()
+        const onError = vi.fn()
+        const api = createMockApi(async () => {})
+        const { result } = renderHook(
+            () => useSendMessage(api, 'session-inactive', {
+                onError,
+                // An inactive session: every send resolves (resumes) before it posts, and the first
+                // resume is still out when the second is typed.
+                isActive: false,
+                resolveSessionId: () => resume.promise,
+            }),
+            { wrapper: createWrapper() },
+        )
+
+        let first: Promise<unknown>
+        act(() => {
+            first = result.current.sendMessage('first')
+        })
+        let second: unknown
+        await act(async () => {
+            second = await result.current.sendMessage('second')
+        })
+
+        expect(second).toBe(false)
+        expect(onError).toHaveBeenCalledTimes(1)
+        const info = onError.mock.calls[0]![0] as { text: string; error: unknown; mutationStarted: boolean }
+        expect(info.text).toBe('second')
+        expect(info.mutationStarted).toBe(false)
+        expect(info.error).toBeInstanceOf(SendStillOnItsWay)
+
+        await act(async () => {
+            resume.resolve({ sessionId: 'session-inactive', resumed: true })
+            await first!
+        })
     })
 })
