@@ -69,7 +69,7 @@ const answered: DecryptedMessage[] = [
 
 /** A message sent while the agent was working: it waits in the pending panel until the agent is free. */
 function waitingRow(localId: string, text: string, seq: number): DecryptedMessage {
-    return { id: `server-${localId}`, localId, seq, createdAt: 1_000 + seq, invokedAt: null, scheduledAt: null, status: 'queued',
+    return { id: `server-${localId}`, localId, seq, createdAt: Date.now() - 1_000 + seq, invokedAt: null, scheduledAt: null, status: 'queued',
         content: { role: 'user', content: { type: 'text', text } } } as DecryptedMessage
 }
 
@@ -143,6 +143,7 @@ describe('session tasks in the chat', () => {
         const panel = await screen.findByRole('dialog', { name: 'Pending' })
         expect(within(panel).getByText('the follow-up, sent during the turn')).toBeTruthy()
         expect(within(panel).getByText('Queued · waiting for the agent')).toBeTruthy()
+        expect(within(panel).queryByRole('button', { name: 'Check delivery' })).toBeNull()
         expect(within(panel).getByRole('button', { name: 'Cancel message' })).toBeTruthy()
     })
 
@@ -156,7 +157,24 @@ describe('session tasks in the chat', () => {
         view.rerender(shell(api, 'default', {}, { session: makeSession() }))
         await waitFor(() => expect(document.querySelectorAll('[data-berry-pending-row]')).toHaveLength(1))
         expect(document.querySelector('[data-berry-pending-row]')).toHaveTextContent('first in line')
+        expect(screen.getByTestId('user-send-status').querySelector('svg')).toHaveClass('animate-spin')
         expect(screen.getByRole('button', { name: 'Pending: 1' })).toBeTruthy()
+    })
+
+    it('shows an overdue task in the thread with verification instead of a permanent spinner', async () => {
+        const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })), getQueuedState: vi.fn() }
+        ingestIncomingMessages('ses-1', [{
+            ...waitingRow('hapi-task:task-1:2', 'check progress', 2),
+            createdAt: Date.now() - 210 * 60_000,
+        }])
+        render(shell(api))
+        const status = await screen.findByTestId('user-send-status')
+        expect(status.querySelector('.animate-spin')).toBeNull()
+        const row = status.closest('[data-berry-pending-row]')!
+        expect(row).toHaveTextContent('The server has the message. Agent pickup is not confirmed.')
+        expect(row).toHaveTextContent('Do not resend.')
+        expect(screen.getByRole('button', { name: 'Check delivery' })).toBeEnabled()
+        expect(api.getQueuedState).not.toHaveBeenCalled()
     })
 
     it('keeps the conversation whole: what waits ahead is behind a tab on its right edge, not above the composer', async () => {
