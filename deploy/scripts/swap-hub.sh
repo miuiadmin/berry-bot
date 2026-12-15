@@ -83,7 +83,7 @@ swap-hub.sh — replace a running berry-bot hub with a build from a release asse
   --expect-version VER  The `version` /health must report. Default: --tag
   --expect-app-version V Required CLI version for non-semver tags; otherwise defaults to TAG without v.
   --keep N              How many .bak.pre-*-prev binaries to keep. Default: 6
-  --require-idle        Require quiet Core snapshots before backup and before stop.
+  --require-idle        Require quiet snapshots before backup, before stop and after drain.
   --skip-db-backup      Do not copy berry.db (it is backed up by default).
   --dry-run             Do everything that does not touch the installation, then
                         say what would happen. The service is not stopped.
@@ -378,7 +378,7 @@ recover() {
     local failed=0
     # A failed stop may have raced a supervisor. We have not changed the installation
     # yet, so do not stop a replacement process, even when its identity is unknown.
-    if [ "$phase" = stop ]; then
+    if [ "$phase" = stop ] || [ "$phase" = drain ]; then
         if ! stopped; then
             [ "$PREV_STATE" = active ] || return 1
             verify_running "$PREV_SHA" "$PREV_APP" "$PREV_VERSION"
@@ -387,7 +387,7 @@ recover() {
     else
         stopped || stop_service || return 1
     fi
-    if [ "$phase" != stop ]; then
+    if [ "$phase" != stop ] && [ "$phase" != drain ]; then
         if [ -n "$PREV_SHA" ] && [ "$(sha256_of "$BACKUP_BIN")" != "$PREV_SHA" ]; then
             failed=1
         else
@@ -401,7 +401,7 @@ recover() {
     if [ "$PREV_STATE" = inactive ]; then stopped; return $?; fi
     reset_before_start && systemctl start "$SERVICE" &&
         verify_running "$PREV_SHA" "$PREV_APP" "$PREV_VERSION" || return 1
-    if [ "$phase" != stop ]; then
+    if [ "$phase" != stop ] && [ "$phase" != drain ]; then
         if [ -n "$SETTINGS_BACKUP" ]; then cmp -s "$SETTINGS_BACKUP" "$SETTINGS"; else [ ! -e "$SETTINGS" ]; fi
     fi
 }
@@ -417,6 +417,8 @@ finish_swap() {
         log "ERROR: recovery unverified; inspect $RECEIPT and $BACKUP_BIN"
     elif [ "$phase" = stop ]; then
         code=$EX_STOP result=stop-failed
+    elif [ "$phase" = drain ]; then
+        code=$EX_STOP result=deferred-after-drain
     else
         code=$EX_ROLLED_BACK result=rolled-back
     fi
@@ -433,6 +435,12 @@ phase=stop
 trap finish_swap EXIT
 trap 'exit 1' INT TERM HUP
 stop_service
+# The last online read may race a final accepted write. With the old process
+# stopped, re-read the durable queue before touching either file. If it changed,
+# bring back the original service without replacing its settings or database.
+phase=drain
+check_idle
+stopped
 # Refuse to overwrite a concurrent settings edit made during staging or shutdown.
 if [ -n "$SETTINGS_BACKUP" ]; then cmp -s "$SETTINGS_BACKUP" "$SETTINGS"; else [ ! -e "$SETTINGS" ]; fi
 phase=drop-in

@@ -97,6 +97,13 @@ case "${1:-}" in
         fi
         [ "$FAULT" != stop ] || exit 1
         printf '0' > "$state/pid"
+        if [ "$FAULT" = final-write ]; then
+            python3 - "$DB_PATH" <<'ENDWRITE'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO messages VALUES ('last-write',NULL,NULL)")
+ENDWRITE
+        fi
         if [ "$FAULT" = partial-stop ]; then exit 1; fi ;;
     start)
         bin="$state/../bin/berry-bot"
@@ -225,6 +232,26 @@ run_swap
 status=$?
 [ "$status" -eq 4 ] && pass "idle preflight fails closed for unknown database" || fail "idle guard returned $status"
 stopped && fail "idle preflight stopped the service" || pass "no stop on unreadable cutover state"
+teardown_fixture
+
+setup_fixture
+FAULT=final-write
+EXTRA_ARGS="--require-idle --skip-db-backup"
+python3 - "$FIX/data/berry.db" <<'ENDDB'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript('''CREATE TABLE session_turns(ended_at); CREATE TABLE sessions(agent_state);
+        CREATE TABLE session_jobs(status,heartbeat_at); CREATE TABLE messages(local_id,invoked_at,scheduled_at);''')
+ENDDB
+run_swap
+status=$?
+[ "$status" -eq 5 ] && [ -f "$FIX/state/restarted" ] && pass "restarted original service after late write" || fail "drain exit $status"
+grep -qx 'result=deferred-after-drain' "$FIX/stage/RECEIPT.txt" && pass "records the interrupted cutover" || fail "no drain receipt"
+python3 - "$FIX/data/berry.db" <<'ENDCHECK' || fail "late write lost"
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute('SELECT * FROM messages').fetchall()==[('last-write',None,None)]
+ENDCHECK
 teardown_fixture
 
 # ---- 2. a build that is not the one on the checksums ---------------------------
