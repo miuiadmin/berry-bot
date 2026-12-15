@@ -68,8 +68,13 @@ struct ComposerTextView: UIViewRepresentable {
         }
         view.onReturn = onReturn
         view.onPasteItems = onPasteItems
-        view.wantsFocus = isFocused
-        view.updateFocus()
+        // Programmatic text/selection changes reconcile independently of focus. A
+        // stale render must not schedule a resignation after a native focus grant.
+        if coordinator.lastBoundFocus != isFocused {
+            coordinator.lastBoundFocus = isFocused
+            view.wantsFocus = isFocused
+            view.updateFocus()
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: NativeTextView, context: Context) -> CGSize? {
@@ -86,7 +91,10 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     final class NativeTextView: UITextView {
-        var wantsFocus = false
+        private var focusGeneration: UInt64 = 0
+        var wantsFocus = false {
+            didSet { focusGeneration &+= 1 }
+        }
         var onReturn: (() -> Bool)?
         var onPasteItems: (([NSItemProvider]) -> Void)?
 
@@ -129,8 +137,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func updateFocus() {
+            let generation = focusGeneration
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, focusGeneration == generation else { return }
                 if wantsFocus, window != nil, !isFirstResponder { becomeFirstResponder() }
                 else if !wantsFocus, isFirstResponder { resignFirstResponder() }
             }
@@ -140,6 +149,7 @@ struct ComposerTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var owner: ComposerTextView
         var applying = false
+        var lastBoundFocus: Bool?
         var lastBoundSelection: NSRange
 
         init(_ owner: ComposerTextView) {

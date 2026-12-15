@@ -122,7 +122,7 @@ final class ComposerMentionPresentationTests: XCTestCase {
 
     func testProgrammaticPrefillAndSlashCommandKeepTheCaretAtTheEnd() async throws {
         let interactor = try makeInteractor()
-        let window = try host(ChatComposerView(interactor: interactor).berryTypography())
+        let window = try host(ComposerHarness(interactor: interactor, layout: ComposerLayout()))
         defer {
             window.endEditing(true)
             window.isHidden = true
@@ -155,7 +155,9 @@ final class ComposerMentionPresentationTests: XCTestCase {
         try await settle()
         XCTAssertEqual(input.text, "/compact ")
         XCTAssertEqual(input.selectedRange, NSRange(location: 9, length: 0))
-        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(try textView(in: window) === input, "Slash command replaced the editor")
+        XCTAssertTrue(input.isFirstResponder,
+                      "key=\(window.isKeyWindow), attached=\(input.window === window), requested=\(input.wantsFocus)")
         input.insertText("x")
         interactor.setComposerText("A prefill arriving in the same turn as typing")
         try await settle()
