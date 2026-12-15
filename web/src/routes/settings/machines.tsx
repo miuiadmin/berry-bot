@@ -1,4 +1,4 @@
-import { MachineRecoveryStatusSchema, type MachineRecoveryItem, type MachineRecoveryStatus } from '@berry/protocol/apiTypes'
+import { MachineRecoveryStatusSchema, type MachineRecoveryItem, type MachineRecoveryStatus, type UpdateHubSettingsRequest } from '@berry/protocol/apiTypes'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -20,7 +20,7 @@ import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { RestartSessionsDialog } from '@/components/settings/RestartSessionsDialog'
 import { Button } from '@/components/ui/button'
 import { RefreshIcon } from '@/components/icons'
-import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
+import { SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 
 /** Read-only: how far this machine is with the hub's model configuration; leads to the page that manages it. */
 function ModelConfigBadge(props: { status: AgentModelConfigMachineStatus }) {
@@ -531,6 +531,24 @@ export default function SettingsMachinesPage() {
     const batchButtonRef = useRef<HTMLButtonElement | null>(null)
     // The hub's model configuration is the owner's to see; anyone else gets no badge and no request.
     const isOwner = getNamespaceFromToken(token ?? '') === 'default'
+    const queryClient = useQueryClient()
+    const hubSettingsQuery = useQuery({
+        queryKey: queryKeys.hubSettings,
+        queryFn: async ({ signal }) => {
+            if (!api) throw new Error('API unavailable')
+            return await api.getHubSettings({ signal })
+        },
+        enabled: Boolean(api) && isOwner,
+        staleTime: 30_000,
+        retry: false
+    })
+    const autoUpgradeMutation = useMutation({
+        mutationFn: async (patch: UpdateHubSettingsRequest) => {
+            if (!api) throw new Error('API unavailable')
+            return await api.updateHubSettings(patch)
+        },
+        onSuccess: (data) => queryClient.setQueryData(queryKeys.hubSettings, data)
+    })
     const modelConfig = useQuery({
         queryKey: queryKeys.agentModelConfig,
         queryFn: async ({ signal }) => {
@@ -596,6 +614,23 @@ export default function SettingsMachinesPage() {
                     />
                 </SettingsSection>
             ) : null}
+            {/* The fleet's own convergence: a device that is behind cannot know it, so the hub asks it to take this
+                build — the same signed OTA a manual upgrade uses, with no operator on that host. */}
+            <SettingsSection title={t('settings.machines.autoUpgrade.title')}>
+                <SettingsSwitch
+                    label={t('settings.machines.autoUpgrade.label')}
+                    description={autoUpgradeMutation.error instanceof Error
+                        && autoUpgradeMutation.variables?.agentAutoUpgrade !== undefined
+                        ? autoUpgradeMutation.error.message
+                        : t('settings.machines.autoUpgrade.desc')}
+                    checked={hubSettingsQuery.data?.agentAutoUpgrade !== false}
+                    disabled={!isOwner || !hubSettingsQuery.data || autoUpgradeMutation.isPending}
+                    onChange={(checked) => {
+                        if (autoUpgradeMutation.isPending) return
+                        autoUpgradeMutation.mutate({ agentAutoUpgrade: checked })
+                    }}
+                />
+            </SettingsSection>
             <SettingsSection title={t('settings.machines.section')}>
                 {machines.length === 0 ? (
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.empty')}</div>

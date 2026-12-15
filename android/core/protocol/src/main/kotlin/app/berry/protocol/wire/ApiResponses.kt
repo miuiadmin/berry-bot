@@ -337,6 +337,12 @@ data class ReopenSessionResponse(
     val ok: Boolean = true,
     val sessionId: String,
     val resumed: Boolean,
+    /**
+     * The session's own reopen was already in flight when this ask arrived (HTTPS 202): the hub is
+     * opening it and the row reports the outcome (`active`), so the caller watches the row instead of
+     * waiting on this request — the same rule the web client follows.
+     */
+    val resuming: Boolean = false,
     /** `'acp' | 'stream-json'` (cursor only). */
     val cursorSessionProtocol: String? = null,
 )

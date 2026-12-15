@@ -16,6 +16,9 @@ const SESSION_MODEL_KEY = 'session-model'
 const SESSION_ARCHIVE_KEY = 'session-archive'
 const SESSION_PIN_KEY = 'session-pin'
 const SESSION_REOPEN_KEY = 'session-reopen'
+/** How long a reopen whose request died is watched for, and how often: a spawn gets 30s (60s for Codex) plus readiness. */
+const SESSION_REOPEN_WATCH_MS = 180_000
+const SESSION_REOPEN_WATCH_TICK_MS = 3_000
 export const sessionModelMutationKey = (sessionId: string) => [SESSION_MODEL_KEY, sessionId] as const
 export const sessionArchiveMutationKey = (sessionId: string | null) => [SESSION_ARCHIVE_KEY, sessionId] as const
 /** Every archive in flight, across sessions: the key without its session id. */
@@ -25,6 +28,20 @@ export const sessionPinMutationKey = (sessionId: string | null) => [SESSION_PIN_
 export const sessionReopenMutationKey = (sessionId: string | null) => [SESSION_REOPEN_KEY, sessionId] as const
 /** Every reopen in flight, across sessions: the key without its session id. */
 export const sessionReopenMutationScope = [SESSION_REOPEN_KEY] as const
+
+/**
+ * A request that never came back with an answer: aborted by the page (a navigation, a closed tab) or
+ * lost on the way. The hub keeps working on what it asked for — a reopen in particular — so this is
+ * not the same thing as a refusal, and must not be reported as one.
+ */
+function isRequestNotAnswered(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) return false
+    const name = (error as { name?: string }).name
+    const message = (error as { message?: string }).message ?? ''
+    return name === 'AbortError'
+        || name === 'TimeoutError'
+        || /aborted|Failed to fetch|NetworkError|network|load failed/i.test(message)
+}
 
 /**
  * The session ids with a pending mutation under `<scope>/<id>` (a per-session
@@ -206,6 +223,33 @@ export function useSessionActions(
         },
     })
 
+    /**
+     * The hub is opening a session the caller no longer has a request open for: `resuming` says an
+     * earlier reopen is already in flight, and a request that died on the way (a navigation, a lost
+     * connection — the server sees `499`) leaves the same truth behind. Either way the session's row
+     * is what says when it is up, so it is watched here instead of the reopen being reported as a
+     * failure while the process was already starting. That dead end is how a conversation looked
+     * unrecoverable with the hub alive and the restart running.
+     */
+    const watchUntilActive = (targetSessionId: string) => {
+        const startedAt = Date.now()
+        const tick = async () => {
+            if (Date.now() - startedAt > SESSION_REOPEN_WATCH_MS) return
+            try {
+                const response = await api?.getSession(targetSessionId)
+                if (response?.session.active) {
+                    await queryClient.invalidateQueries({ queryKey: queryKeys.session(targetSessionId) })
+                    markSessionActiveInCache(targetSessionId)
+                    return
+                }
+            } catch {
+                // A read that fails says nothing about the session; the next tick asks again.
+            }
+            window.setTimeout(() => void tick(), SESSION_REOPEN_WATCH_TICK_MS)
+        }
+        window.setTimeout(() => void tick(), SESSION_REOPEN_WATCH_TICK_MS)
+    }
+
     // Keyed, so the row (spinner) and the conversation view (banner, composer
     // status) can show the reopen in flight from wherever it was started.
     const reopenMutation = useMutation<ReopenSessionResponse, Error, void>({
@@ -217,6 +261,11 @@ export function useSessionActions(
             return await api.reopenSession(sessionId)
         },
         onSuccess: (result) => {
+            if (result.resuming) {
+                // Someone else's reopen is opening it: nothing to report and nothing to wait on here.
+                watchUntilActive(result.sessionId)
+                return
+            }
             void (async () => {
                 // When reopen merges into a different id, the source detail may
                 // already be gone. Invalidating it while still on the source
@@ -234,6 +283,14 @@ export function useSessionActions(
         // caller, because the caller (a row, the header, a toast action) need
         // not be mounted by the time the hub answers.
         onError: (error) => {
+            // A request that never got its answer (a navigation, a dropped connection: the hub logs
+            // `499` and keeps opening the session) is not a failure to report — the row is watched
+            // instead, and the caller sees the conversation come back when it does.
+            if (sessionId && isRequestNotAnswered(error)) {
+                watchUntilActive(sessionId)
+                void invalidateSession()
+                return
+            }
             if (sessionId) {
                 reportSessionActionFailure({ kind: 'reopen', sessionId, message: formatReopenError(error), error })
             }

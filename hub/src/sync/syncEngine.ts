@@ -300,7 +300,14 @@ export type ResumeSessionResult =
     | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'rpc_target_missing' | 'engine_unresponsive' | 'user_stopped'; rollbackSafe?: boolean }
 
 export type ReopenSessionResult =
-    | { type: 'success'; sessionId: string; resumed: boolean; cursorSessionProtocol?: 'acp' | 'stream-json' }
+    /**
+     * `resuming: true` is the answer to a reopen asked while this session's own reopen is already in
+     * flight: the work is the hub's, not the asker's, and waiting here is what made a client that gave
+     * up (a navigation, a closed tab) leave a session looking unrecoverable while the hub was in fact
+     * still opening it. The session's own row says when it is up (see `active`), so a caller that is
+     * told this watches the row instead of holding a request open.
+     */
+    | { type: 'success'; sessionId: string; resumed: boolean; resuming?: true; cursorSessionProtocol?: 'acp' | 'stream-json' }
     | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'metadata_conflict' | 'rpc_target_missing' | 'engine_unresponsive' | 'user_stopped' }
     | { type: 'incomplete'; message: string; missing: [string, ...string[]] }
 
@@ -11678,15 +11685,14 @@ export class SyncEngine {
         const isPty = this.isPtySession(sessionId, namespace)
         if (!isPty) {
             const existing = this.reopenTails.get(sessionId)
-            if (existing) return await existing
+            // Already being opened by an earlier ask: answer at once and let the row report the outcome.
+            // Awaiting the same promise again is how a second click (or a retry after a dropped
+            // connection) hung for as long as the first, and how a client that aborted was left with a
+            // session that never seemed to open — the restart it asked for was still running.
+            if (existing) return { type: 'success', sessionId, resumed: false, resuming: true }
 
             const existingResume = this.resumeTails.get(sessionId)
-            if (existingResume) {
-                const result = await existingResume
-                return result.type === 'error'
-                    ? { type: 'error', message: result.message, code: result.code }
-                    : { type: 'success', sessionId: result.sessionId, resumed: true }
-            }
+            if (existingResume) return { type: 'success', sessionId, resumed: false, resuming: true }
         }
 
         if (this.historyActionsInFlight.has(sessionId)) {

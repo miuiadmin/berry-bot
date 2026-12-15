@@ -122,6 +122,19 @@ type BlockedReason = 'no-api' | 'no-session' | 'pending' | 'outbox-full'
  * send the outbox could not durably take (storage full or blocked), whose text
  * this carries back so the composer keeps it and whose request never left.
  */
+/**
+ * The page would not start this send because an earlier one is still its own to finish: on an inactive
+ * session the resume of the first has not come back yet, so the second waits rather than racing it. The
+ * message is handed back to the composer with this reason (see `SendErrorInfo`) — the composer clears on
+ * submit, so a refusal that said nothing would be a message the user has to type again.
+ */
+export class SendStillOnItsWay extends Error {
+    readonly code = 'still_on_its_way' as const
+    constructor() {
+        super('A previous message is still on its way')
+    }
+}
+
 export type SendErrorInfo = {
     sessionId: string
     text: string
@@ -1516,6 +1529,17 @@ export function useSendMessage(
         // A live session queues behind a POST in flight instead of being refused.
         if ((!live && pipelineIsBusy(pipeline)) || resolveGuardRef.current) {
             options?.onBlocked?.('pending')
+            // The composer cleared on submit: hand the message back, and say why it did not go. Silent
+            // refusal here read as "the message will not send" with an empty box and nothing sent.
+            options?.onError?.({
+                sessionId,
+                text,
+                error: new SendStillOnItsWay(),
+                scheduledAt: scheduledAt ?? null,
+                deliveryMode,
+                mutationStarted: false,
+                localId: null,
+            })
             return false
         }
         if (outboxIsFull()) {
@@ -1630,6 +1654,9 @@ export function useSendMessage(
         const live = options?.isActive === true
         if ((!live && pipelineIsBusy(pipeline)) || resolveGuardRef.current || pipeline.hydrating.has(localId)) {
             options?.onBlocked?.('pending')
+            // A retry has a row of its own to stay in; the row says it waited, not that it failed.
+            updateMessageStatus(sessionId, localId, 'failed')
+            noteSendFailure(sessionId, localId, new SendStillOnItsWay().message)
             return false
         }
 

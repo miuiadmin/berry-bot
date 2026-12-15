@@ -787,6 +787,10 @@ class SessionStore(
 
     override suspend fun reopenSession(sessionId: String): ReopenSessionResponse {
         val response = api.reopenSession(sessionId)
+        // `resuming`: an earlier reopen of this session is already opening it. The answer says nothing
+        // about the process, and the session-alive event carries the outcome — marking the row active
+        // here would be a claim this answer does not make.
+        if (response.resuming) return response
         // Mirror the web's markSessionActiveInCache: the session-alive SSE may
         // arrive before or after — optimistically show the RETURNED id active
         // so the UI does not sit on "inactive" until the next event.

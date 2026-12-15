@@ -85,6 +85,13 @@ export interface Settings {
      */
     agentQuotaAutoRefresh?: boolean
     /**
+     * When true (default), the hub upgrades a device's Agent on its own once that Agent reports an older build than
+     * the hub's (and advertises `upgrade-runner`) — no session, no click, no operator on the host. The upgrade runs
+     * through the same signed-OTA path a manual `runner upgrade` uses (see `upgradeMachineRunner`). Turn off to keep
+     * every upgrade manual on hosts that must be attended.
+     */
+    agentAutoUpgrade?: boolean
+    /**
      * Hub-side provider API keys / endpoints managed from Settings.
      * Env vars still win when set at process start (ops override).
      */

@@ -959,8 +959,11 @@ export function createSessionsRoutes(
             ok: true,
             sessionId: result.sessionId,
             resumed: result.resumed,
+            // Already being opened by an earlier ask: the row says when it is up, so the caller watches
+            // it rather than holding this request open (see `ReopenSessionResult`).
+            ...(result.resuming ? { resuming: true } : {}),
             ...(result.cursorSessionProtocol ? { cursorSessionProtocol: result.cursorSessionProtocol } : {})
-        })
+        }, result.resuming ? 202 : 200)
     })
 
     app.post('/sessions/:id/upload', async (c) => {
