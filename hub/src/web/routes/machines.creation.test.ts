@@ -167,7 +167,7 @@ test('rejects unproven device launches before RPC, while an explicitly capable b
 })
 
 
-test.each(['0.1.9', '0.1.10', '0.1.11', '0.2.0', '0.36.7'])('legacy v%s reservation is accepted only for the exact adopted identity', async version => {
+test.each(['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.2.0', '0.36.7'])('legacy v%s reservation is accepted only for the exact adopted identity', async version => {
     const store = new Store(':memory:')
     const calls: string[] = []
     try {
