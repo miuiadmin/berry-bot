@@ -1289,7 +1289,11 @@
     <string name="chat_notice_send_cancel_not_reached">Could not reach the server to cancel — it is tried again</string>
     <string name="chat_notice_send_cancel_too_late">The agent had already taken this message, so it could not be cancelled.</string>
     <string name="chat_notice_send_cancel_failed">Could not cancel — the message is still there</string>
-    <string name="chat_notice_send_cancel_busy">Could not confirm the cancel — the message is still there; try again in a moment</string>
+    <string name="chat_notice_send_cancel_busy">Cancellation unconfirmed. Check delivery before sending again.</string>
+    <string name="queued_awaiting_pickup">The server received this message. Agent pickup is not confirmed.</string>
+    <string name="queued_delivery_uncertain">Delivery is uncertain. The Agent may have received this message.</string>
+    <string name="queued_pickup_guidance">Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.</string>
+    <string name="queued_pickup_confirmed">Agent receipt confirmed. This does not mean the task is complete.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Removed from the queue, but the agent could not be reached. If it already has the message, it may still run.</string>
     <string name="chat_notice_send_cancel_unconfirmed">Could not confirm the message was cancelled — check the conversation</string>
     <string name="chat_notice_send_edit_draft_kept">The composer holds a draft, so this message was left in place.</string>

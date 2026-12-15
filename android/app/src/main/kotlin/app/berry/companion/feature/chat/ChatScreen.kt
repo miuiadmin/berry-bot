@@ -954,6 +954,7 @@ internal fun ChatScreen(
             resolvePermission = viewModel::resolvePermission,
             retryFailedMessage = viewModel::retryFailedMessage,
             pendingReceipts = viewModel.pendingReceipts,
+            verifyQueuedDelivery = viewModel::verifyQueuedDelivery,
             codexPlanActions = codexPlanActions,
             implementCodexPlan = viewModel::implementCodexPlan,
             continueCodexPlan = viewModel::continueCodexPlan,
@@ -1752,6 +1753,7 @@ internal fun ChatScreen(
         onSteer = viewModel::steerQueuedMessage,
         onDeliverNow = viewModel::deliverQueuedMessageNow,
         onRetry = viewModel::retryIndeterminateMessage,
+        onCheckDelivery = viewModel::verifyQueuedDelivery,
         onEdit = viewModel::editQueuedMessage,
         onCancel = viewModel::cancelQueuedMessage,
         composerHeight = { composerStripHeight.toDp() },
@@ -3437,6 +3439,9 @@ internal fun chatNoticeToast(context: Context, notice: ChatNotice): BerryToastWo
         ChatNotice.SendCancelled -> says(R.string.chat_notice_send_cancelled)
         ChatNotice.SendCancelledUnconfirmed -> says(R.string.chat_notice_send_cancelled_unconfirmed)
         ChatNotice.SendCancelBusy -> says(R.string.chat_notice_send_cancel_busy)
+        ChatNotice.PickupConfirmed -> says(R.string.queued_pickup_confirmed)
+        ChatNotice.AwaitingPickup -> says(R.string.queued_awaiting_pickup)
+        ChatNotice.DeliveryUncertain -> says(R.string.queued_delivery_uncertain)
         ChatNotice.DeleteMessageBusy -> says(R.string.chat_delete_busy)
         is ChatNotice.DeleteMessageFailed -> BerryToastWords(
             title = context.getString(R.string.chat_delete_failed, notice.reason),

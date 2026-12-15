@@ -6,6 +6,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.berry.companion.R
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import app.berry.companion.ui.theme.BerryTheme
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +30,8 @@ import org.robolectric.annotation.GraphicsMode
 class PendingRowUnsettledWordsTest {
     @get:Rule val compose = createComposeRule()
 
+    private var checked: String? = null
+
     private fun mount(row: QueuedRowUi) {
         compose.setContent {
             BerryTheme(darkTheme = false, dynamicColor = false) {
@@ -38,6 +44,7 @@ class PendingRowUnsettledWordsTest {
                         onRetry = {},
                         onEdit = {},
                         onCancel = {},
+                        onCheckDelivery = { checked = it },
                     )
                 }
             }
@@ -57,11 +64,31 @@ class PendingRowUnsettledWordsTest {
     )
 
     @Test
+    fun `only age after the scheduled time counts and never proves pickup`() {
+        val task = row(fromTask = true).copy(createdAt = 1_000L, scheduledAt = 50_000L)
+        assertNull(task.deliveryNoticeAt(109_999L))
+        assertEquals(R.string.queued_awaiting_pickup, task.deliveryNoticeAt(110_000L))
+        assertEquals(R.string.queued_delivery_uncertain, task.copy(deliveryPending = true).deliveryNoticeAt(110_000L))
+        assertEquals(R.string.queued_delivery_uncertain, task.copy(id = "l").deliveryNoticeAt(110_000L))
+        assertNull(task.copy(parked = true).deliveryNoticeAt(110_000L))
+        assertNull(task.copy(waitingForCompaction = true).deliveryNoticeAt(110_000L))
+    }
+
+    @Test
+    fun `busy task skip keeps verification visible and never offers retry`() {
+        mount(row(fromTask = true, indeterminate = true).copy(cancelUnconfirmed = true))
+        compose.onNodeWithText("Cancellation unconfirmed", substring = true).assertExists()
+        compose.onNodeWithTag("pending-row-retry").assertDoesNotExist()
+        compose.onNodeWithTag("queued-delivery-check").performClick()
+        assertEquals("m", checked)
+    }
+
+    @Test
     fun `a compaction holds the row, and says so instead of where it stands`() {
         mount(row(waitingForCompaction = true))
         compose.onNodeWithText("Compacting context — waiting for message acceptance").assertExists()
         // The settled words stay away while the row is unsettled.
-        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertDoesNotExist()
+        compose.onNodeWithText("Delivery is uncertain", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Queued · waiting for the agent").assertDoesNotExist()
     }
 
@@ -80,13 +107,13 @@ class PendingRowUnsettledWordsTest {
         mount(row(deliveryPending = true).copy(steerPending = true))
         compose.onNodeWithText("Waiting for agent confirmation").assertExists()
         compose.onNodeWithText("Requesting delivery…").assertDoesNotExist()
-        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertDoesNotExist()
+        compose.onNodeWithText("Delivery is uncertain", substring = true).assertDoesNotExist()
     }
 
     @Test
     fun `with none of those, the outcome is the user's to resolve`() {
         mount(row(indeterminate = true))
-        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertExists()
+        compose.onNodeWithText("Delivery is uncertain", substring = true).assertExists()
     }
 
     @Test

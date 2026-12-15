@@ -89,6 +89,7 @@ import app.berry.protocol.wire.OptionalField
 import app.berry.protocol.wire.PiModelsResponse
 import app.berry.protocol.wire.PiModelSummary
 import app.berry.protocol.wire.PiSelectedModelRef
+import app.berry.protocol.wire.InvokedLocalMessage
 import app.berry.protocol.wire.QueuedStateResponse
 import app.berry.protocol.wire.ReopenSessionResponse
 import app.berry.protocol.wire.ResumeSessionResponse
@@ -287,10 +288,12 @@ private class RecordingChatApi : ChatSessionApi {
     /** The hub's word on messages it may hold, by local id; the default is that it holds them all, waiting. */
     var queuedState: ((List<String>) -> QueuedStateResponse)? = null
     var queuedStateFailure: Exception? = null
+    var queuedStateGate: CompletableDeferred<Unit>? = null
     val queuedStateAsks = MutableStateFlow<List<List<String>>>(emptyList())
 
     override suspend fun getQueuedState(sessionId: String, localIds: List<String>): QueuedStateResponse {
         queuedStateAsks.value = queuedStateAsks.value + listOf(localIds)
+        queuedStateGate?.await()
         queuedStateFailure?.let { throw it }
         return queuedState?.invoke(localIds) ?: QueuedStateResponse(queuedLocalIds = localIds, invokedLocalMessages = emptyList())
     }
@@ -339,8 +342,11 @@ private class RecordingChatApi : ChatSessionApi {
         return cancelResult
     }
 
-    override suspend fun retryIndeterminateMessage(sessionId: String, messageId: String): RetryIndeterminateMessageResponse =
-        RetryIndeterminateMessageResponse(status = "retried", localId = messageId)
+    val retryCalls = mutableListOf<String>()
+    override suspend fun retryIndeterminateMessage(sessionId: String, messageId: String): RetryIndeterminateMessageResponse {
+        retryCalls += messageId
+        return RetryIndeterminateMessageResponse(status = "retried", localId = messageId)
+    }
 
     override suspend fun steerMessage(sessionId: String, messageId: String): SteerQueuedMessageResponse {
         steerCalls.value = steerCalls.value + messageId
@@ -6496,6 +6502,70 @@ class ChatViewModelInteractionTest {
     }
 
     // --------------------------------------------------- OPT-18 alignment --
+
+    @Test
+    fun `busy task skips stay visible until a matching pickup and checks never resend`() = runTest {
+        val harness = InteractionHarness(this, detail(thinking = true))
+        val heard = noticesOf(harness)
+        val key = "hapi-task:demo:1"
+        harness.viewModel.start()
+        harness.window().ingestSseMessages(listOf(waitingRow("task", key, "job")))
+        settle()
+        harness.api.cancelResult = CancelMessageResponse("busy", localId = key)
+        harness.api.queuedState = { QueuedStateResponse(emptyList(), listOf(InvokedLocalMessage("other", 77))) }
+        repeat(2) {
+            harness.viewModel.cancelQueuedMessage("task")
+            settle()
+            val held = waitingRows(harness).single()
+            assertTrue(held.cancelUnconfirmed && held.indeterminate && held.fromTask)
+            assertEquals(ChatNotice.SendCancelBusy, heard.last())
+        }
+        harness.viewModel.retryIndeterminateMessage("task")
+        settle()
+        harness.api.queuedStateFailure = java.io.IOException("offline")
+        harness.viewModel.verifyQueuedDelivery("task")
+        settle()
+        assertEquals(ChatNotice.DeliveryUncertain, heard.last())
+        assertNull(messageRow(harness, key).invokedAtOrNull)
+        harness.api.queuedStateFailure = null
+        harness.api.queuedState = { QueuedStateResponse(it, emptyList(), it, it) }
+        harness.viewModel.verifyQueuedDelivery("task")
+        settle()
+        assertTrue(messageRow(harness, key).deliveryPending)
+        harness.api.queuedState = { QueuedStateResponse(it, listOf(InvokedLocalMessage(key, 901)), it, it) }
+        harness.viewModel.verifyQueuedDelivery("task")
+        settle()
+        assertEquals(901L, messageRow(harness, key).invokedAtOrNull)
+        assertEquals(ChatNotice.PickupConfirmed, heard.last())
+        assertTrue(waitingRows(harness).isEmpty())
+        assertEquals(listOf("task", "task"), harness.api.cancelCalls.value)
+        assertTrue(harness.api.queuedStateAsks.value.all { it == listOf(key) })
+        assertTrue(harness.api.retryCalls.isEmpty() && harness.api.sendCalls.value.isEmpty())
+    }
+
+    @Test
+    fun `task pickup during DELETE or read back wins over a late busy or queued response`() = runTest {
+        for (duringDelete in listOf(true, false)) {
+            val harness = InteractionHarness(this, detail(thinking = true))
+            val key = "hapi-task:demo:2"
+            val heard = noticesOf(harness)
+            harness.viewModel.start()
+            harness.window().ingestSseMessages(listOf(waitingRow("task", key, "job")))
+            settle()
+            val gate = CompletableDeferred<Unit>()
+            harness.api.cancelResult = CancelMessageResponse("busy", localId = key)
+            if (duringDelete) harness.api.cancelGate = gate else harness.api.queuedStateGate = gate
+            harness.viewModel.cancelQueuedMessage("task")
+            settle()
+            assertEquals(key, waitingRows(harness).single().localId)
+            harness.window().markConsumed(listOf(key), 912)
+            gate.complete(Unit)
+            settle()
+            assertEquals(912L, messageRow(harness, key).invokedAtOrNull)
+            assertEquals(ChatNotice.SendCancelTooLate, heard.last())
+            assertTrue(waitingRows(harness).isEmpty())
+        }
+    }
 
     @Test
     fun `cancel queued message busy emits SendCancelBusy toast and holds queuedOperationPending while in flight`() = runTest {

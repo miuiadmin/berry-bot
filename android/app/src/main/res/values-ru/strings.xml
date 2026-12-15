@@ -1277,7 +1277,11 @@
     <string name="chat_notice_send_cancel_not_reached">Не удалось связаться с сервером для отмены — попытка будет повторена</string>
     <string name="chat_notice_send_cancel_too_late">Агент уже принял это сообщение — отменить не удалось.</string>
     <string name="chat_notice_send_cancel_failed">Не удалось отменить — сообщение на месте</string>
-    <string name="chat_notice_send_cancel_busy">Не удалось подтвердить отмену — сообщение на месте. Попробуйте ещё раз чуть позже</string>
+    <string name="chat_notice_send_cancel_busy">Отмена не подтверждена. Проверьте доставку, не отправляйте повторно.</string>
+    <string name="queued_awaiting_pickup">Сервер получил сообщение. Агент ещё не подтвердил получение.</string>
+    <string name="queued_delivery_uncertain">Доставка не подтверждена. Агент мог получить сообщение.</string>
+    <string name="queued_pickup_guidance">Не отправляйте повторно. При зависании перезапустите сессию из меню. Если мешают фоновые задачи, проверьте условия принудительного перезапуска.</string>
+    <string name="queued_pickup_confirmed">Агент подтвердил получение. Это не означает завершение задачи.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Удалено из очереди, но агент недоступен. Если сообщение уже дошло до него, оно может быть выполнено.</string>
     <string name="chat_notice_send_cancel_unconfirmed">Не удалось подтвердить отмену — проверите разговор</string>
     <string name="chat_notice_send_edit_draft_kept">В поле ввода есть черновик, поэтому сообщение оставлено на месте.</string>

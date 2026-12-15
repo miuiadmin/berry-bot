@@ -1292,16 +1292,22 @@ private fun TranscriptWaitingRow(
         horizontal = 12.dp,
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            val deliveryNotice = rememberDeliveryNotice(waiting.row)
             // Same body and footer in the preview and in the positioned transcript.
             UserTextBlockView(
                 block = waiting.block,
                 modifier = Modifier.testTag("chat-waiting-row"),
                 translationEnabled = header.translateInput,
                 hasConversationBranch = header.hasConversationBranch,
-                isSending = waiting.phase == SendPhase.Sending,
+                isSending = deliveryNotice == null && waiting.phase == SendPhase.Sending,
                 animateEntrance = waiting.arrived,
             )
-            MessageActionsRow(alignEnd = true, sendStatus = { WaitingMessageStatus(waiting, onOpenActions) })
+            if (deliveryNotice != null) {
+                DeliveryNotice(waiting.row, deliveryNotice, LocalChatInteractions.current?.verifyQueuedDelivery)
+            }
+            MessageActionsRow(alignEnd = true, sendStatus = {
+                WaitingMessageStatus(waiting, onOpenActions, showStatus = deliveryNotice == null)
+            })
         }
     }
 }
@@ -1493,10 +1499,10 @@ private fun TranscriptScrollBar(listState: LazyListState, modifier: Modifier = M
  * settlement never shifts the bubble vertically.
  */
 @Composable
-private fun WaitingMessageStatus(waiting: ThreadWaitingRow, onOpenActions: (() -> Unit)?) {
+private fun WaitingMessageStatus(waiting: ThreadWaitingRow, onOpenActions: (() -> Unit)?, showStatus: Boolean) {
     val ink = sendLineInk(SendLineSurface.Panel)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (waiting.phase != SendPhase.Sending) {
+        if (showStatus && waiting.phase != SendPhase.Sending) {
             val status = stringResource(waiting.phase.label)
             Row(
                 Modifier.weight(1f, fill = false).testTag("chat-waiting-status"),

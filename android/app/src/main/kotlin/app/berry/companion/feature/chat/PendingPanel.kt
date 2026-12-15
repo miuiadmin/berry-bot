@@ -218,6 +218,7 @@ internal fun PendingPanelHost(
     composerHeight: Density.() -> Dp,
     modifier: Modifier = Modifier,
     operationPending: Boolean = false,
+    onCheckDelivery: ((String) -> Unit)? = null,
     now: () -> Long = System::currentTimeMillis,
 ) {
     // The session's tasks as far as this chat knows them: none where it has no task store.
@@ -279,6 +280,7 @@ internal fun PendingPanelHost(
                                         onSteer = onSteer,
                                         onDeliverNow = onDeliverNow,
                                         onRetry = onRetry,
+                                        onCheckDelivery = onCheckDelivery,
                                         onEdit = { onEdit(row.id); close() },
                                         onCancel = onCancel,
                                     )
@@ -537,11 +539,14 @@ internal fun WaitingRow(
     onEdit: (String) -> Unit,
     onCancel: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onCheckDelivery: ((String) -> Unit)? = null,
 ) {
+    val notice = rememberDeliveryNotice(row)
     PendingRow(
         row = row,
         modifier = modifier,
         status = when {
+            notice != null -> StatusLine.Verify(notice, onCheckDelivery)
             // Web `WaitingRow`: what is still unsettled about the delivery is
             // said in place of where it stands — the compaction the CLI runs
             // (in the hint colour), the dispatch being confirmed, and only
@@ -553,7 +558,6 @@ internal fun WaitingRow(
             row.deliveryPending -> StatusLine.Unsettled(
                 stringResource(R.string.pending_row_delivery_pending), warning = true,
             )
-            row.indeterminate -> StatusLine.Plain(stringResource(R.string.pending_row_unknown))
             !row.sending && row.steerPending -> StatusLine.SteerRequesting
             row.parked -> StatusLine.WithClock(stringResource(R.string.pending_row_parked))
             position == 1 -> StatusLine.WithClock(stringResource(R.string.pending_row_waiting))
@@ -567,8 +571,8 @@ internal fun WaitingRow(
 
 /** The line under a row's text: the clock and where it stands, or — when its delivery could not be made out — only that. */
 private sealed interface StatusLine {
+    data class Verify(val notice: Int, val onCheck: ((String) -> Unit)?) : StatusLine
     data class WithClock(val text: String) : StatusLine
-    data class Plain(val text: String) : StatusLine
     data object SteerRequesting : StatusLine
     /** A settled in-flight wording (web: a compaction, in the hint colour the web gives it there). */
     data class Unsettled(val text: String, val warning: Boolean) : StatusLine
@@ -645,6 +649,7 @@ private fun PendingRow(
                 }
             }
             when (status) {
+                is StatusLine.Verify -> DeliveryNotice(row, status.notice, status.onCheck)
                 StatusLine.SteerRequesting -> Row(
                     Modifier.padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -661,8 +666,6 @@ private fun PendingRow(
                     Icon(BerryIcons.QueueClock, contentDescription = null, tint = tokens.hint, modifier = Modifier.size(14.dp))
                     Text(status.text, style = lineStyle, color = tokens.hint)
                 }
-                // The web colours this with a variable it never defines: it reads in the foreground colour.
-                is StatusLine.Plain -> Text(status.text, style = lineStyle, color = tokens.fg, modifier = Modifier.padding(top = 4.dp))
                 // Web `WaitingRow`'s unsettled lines: a compaction in the hint
                 // colour; the other two where the web's undefined warning
                 // colour lands — the foreground, as the line above.
