@@ -4,7 +4,10 @@ import type { DecryptedMessage } from '@/types/api'
 import type { CancelMessageResponse } from '@berry/protocol/schemas'
 import {
     appendOptimisticMessage,
+    getMessageWindowState,
     markMessagesConsumed,
+    markMessagesDispatching,
+    markMessagesIndeterminate,
     markMessagesRequeued,
     removeOptimisticMessage,
 } from '@/lib/message-window-store'
@@ -13,10 +16,7 @@ import { usePlatform } from '@/hooks/usePlatform'
 type CancelQueuedMessageInput = {
     sessionId: string
     messageId: string
-    /** localId used for optimistic removal and revert on error. */
     localId: string
-    /** Snapshot for onError revert (network failure path only).
-     *  For the invoked-race path, the server-validated row from the response is used instead. */
     snapshot: DecryptedMessage
     /**
      * The request is the page's own and not the user's hand (useAbortedSendReconciler): an
@@ -39,41 +39,41 @@ export async function holdRowAsIndeterminate(
         ...input.snapshot,
         deliveryState: 'indeterminate',
     })
-    if (!api) return
-    try {
-        const state = await api.getQueuedState(input.sessionId, [input.localId])
-        const invoked = state.invokedLocalMessages.find((item) => item.localId === input.localId)
-        if (invoked) {
-            markMessagesConsumed(input.sessionId, [input.localId], invoked.invokedAt)
-        }
-    } catch {
-        // SSE / the next reconnect will reconcile the held row.
-    }
+    if (api) await checkQueuedDelivery(api, input.sessionId, input.localId)
 }
 
-/**
- * Mutation: cancel a single queued (uninvoked) message.
- *
- * Optimistic flow:
- *  1. Remove message from store immediately (floating bar clears).
- *  2. Fire DELETE /sessions/:id/messages/:messageId.
- *  3a. On success with status='cancelled': nothing to do (SSE `message-cancelled` confirms server side).
- *  3b. On success with status='invoked': the CLI beat us to it.
- *      Restore using the server-validated row (with authoritative invokedAt), NOT the stale
- *      client snapshot (invokedAt: null / status: queued). The `messages-consumed` SSE may
- *      have already arrived while the web row was optimistically removed (markMessagesConsumed
- *      no-op on missing row), so no later event will fix the stuck chip.
- *      appendOptimisticMessage with status='sent' shows the message in the thread correctly.
- *  3c. On success with status='busy': the row is inside an async steer / unknown outcome.
- *      First-time busy restores a held indeterminate copy so the user can retry or cancel.
- *      Cancel/Edit on an *already* indeterminate row force-dismisses from the floating bar
- *      (#1839) via queueDismissed — restored before getQueuedState so a concurrent
- *      messages-consumed SSE can still mark the row sent, then left alone in onSuccess
- *      so we do not overwrite that acknowledgement with an uninvoked snapshot.
- *      If getQueuedState reports the row was already consumed, mutationFn upgrades the
- *      result to `invoked` so Edit toasts instead of prefilling a duplicate.
- *  4. On error: re-insert the snapshot so the bar comes back; haptic error feedback.
- */
+/** Read only this row. A missing entry after busy is not evidence of cancellation. */
+export async function checkQueuedDelivery(api: ApiClient, sessionId: string, localId: string) {
+    const current = () => getMessageWindowState(sessionId).messages.find(row => row.localId === localId)
+    const before = current()
+    let state: Awaited<ReturnType<ApiClient['getQueuedState']>> | undefined
+    try {
+        state = await api.getQueuedState(sessionId, [localId])
+    } catch {
+        // No authoritative answer. Keep a visible hold, not a successful cancel.
+    }
+    const row = current()
+    const invokedAt = row?.invokedAt ?? state?.invokedLocalMessages?.find(item => item.localId === localId)?.invokedAt
+    if (typeof invokedAt === 'number') {
+        markMessagesConsumed(sessionId, [localId], invokedAt)
+        return { status: 'invoked', invokedAt } as const
+    }
+    // A newer SSE, including cancellation, wins over this nonterminal snapshot.
+    if (before !== row) return { status: 'unknown' } as const
+    if (state?.dispatchingLocalIds?.includes(localId)) {
+        markMessagesDispatching(sessionId, [localId])
+    } else if (state?.indeterminateLocalIds?.includes(localId)) {
+        markMessagesIndeterminate(sessionId, [localId])
+    } else if (state?.queuedLocalIds?.includes(localId)) {
+        markMessagesRequeued(sessionId, [localId])
+        return { status: 'queued' } as const
+    } else if (!row?.deliveryPending) {
+        markMessagesIndeterminate(sessionId, [localId])
+    }
+    return { status: 'unknown' } as const
+}
+
+/** Keep the row visible until DELETE is confirmed, so concurrent pickup events can land. */
 export function useCancelQueuedMessage(api: ApiClient | null) {
     const { haptic } = usePlatform()
 
@@ -83,68 +83,28 @@ export function useCancelQueuedMessage(api: ApiClient | null) {
                 throw new Error('API unavailable')
             }
             const result = await api.cancelMessage(input.sessionId, input.messageId, input.automatic === true ? { automatic: true } : {})
-            // Force-dismiss (#1839): learn whether the steer already landed before
-            // callers (Edit) decide to prefill. Returning synthetic `invoked` keeps
-            // the existing Edit toast path and avoids a duplicate composer send.
-            // Not for a request the page makes on its own: that leaves the row to the user.
-            if (result.status === 'busy' && input.snapshot.deliveryState === 'indeterminate' && input.automatic !== true) {
-                // Restore a hidden hold BEFORE the queued-state lookup so a
-                // messages-consumed SSE during that await can still land.
-                appendOptimisticMessage(input.sessionId, {
-                    ...input.snapshot,
-                    deliveryState: 'indeterminate',
-                    queueDismissed: true,
-                })
-                try {
-                    const state = await api.getQueuedState(input.sessionId, [input.localId])
-                    const invoked = state.invokedLocalMessages.find((item) => item.localId === input.localId)
-                    if (invoked) {
-                        return {
-                            status: 'invoked',
-                            message: {
-                                id: input.snapshot.id,
-                                seq: input.snapshot.seq ?? null,
-                                localId: input.localId,
-                                content: input.snapshot.content,
-                                createdAt: input.snapshot.createdAt,
-                                invokedAt: invoked.invokedAt,
-                            },
-                        }
-                    }
-                    // Steer may have failed and returned the row to FIFO while DELETE
-                    // was still in flight. Clear the hidden hold so Edit/Cancel return.
-                    if (state.queuedLocalIds.includes(input.localId)) {
-                        markMessagesRequeued(input.sessionId, [input.localId])
-                    }
-                } catch {
-                    // Fall through to busy force-dismiss; SSE / reconnect may still reconcile.
-                }
+            if (result.status !== 'busy') return result
+            const { sessionId, localId, snapshot } = input
+            // Cancelling a concurrent local retry can remove the earlier server echo before DELETE.
+            if (snapshot.status === 'sending' && !getMessageWindowState(sessionId).messages.some(row => row.localId === localId)) {
+                appendOptimisticMessage(sessionId, { ...snapshot, deliveryState: 'indeterminate' })
             }
-            return result
+            const checked = await checkQueuedDelivery(api, sessionId, localId)
+            if (checked.status !== 'invoked') return result
+            return {
+                status: 'invoked',
+                message: {
+                    id: snapshot.id, seq: snapshot.seq ?? null, localId, content: snapshot.content,
+                    createdAt: snapshot.createdAt, invokedAt: checked.invokedAt,
+                },
+            }
         },
-        onMutate: (input) => {
-            // Optimistic: remove from the floating bar immediately.
-            removeOptimisticMessage(input.sessionId, input.localId)
-        },
-        onSuccess: async (result, input) => {
-            if (result.status === 'busy') {
-                if (input.snapshot.deliveryState === 'indeterminate' && input.automatic !== true) {
-                    // mutationFn already restored the queueDismissed hold (and may
-                    // have been upgraded by a concurrent messages-consumed SSE).
-                    // Do not overwrite with a fresh uninvoked snapshot.
-                    return
-                }
-                // The row is inside an async steer: restore a held copy, not a
-                // normal FIFO row. A concurrent consumed ACK may have arrived
-                // while the optimistic row was absent, so reconcile once.
-                await holdRowAsIndeterminate(api, input)
-                return
+        onSuccess: (result, input) => {
+            if (result.status === 'cancelled') {
+                removeOptimisticMessage(input.sessionId, input.localId)
             }
             if (result.status === 'invoked') {
-                // Race: CLI consumed this message before cancel arrived.
-                // Restore using the server-validated invoked row so invokedAt is correct.
-                // Without this, messages-consumed SSE was a no-op (web row was missing)
-                // so the chip would be stuck as queued forever.
+                // Preserve the server echo even if the local send was stopped before DELETE.
                 appendOptimisticMessage(input.sessionId, {
                     id: result.message.id,
                     seq: result.message.seq,
@@ -155,11 +115,8 @@ export function useCancelQueuedMessage(api: ApiClient | null) {
                     status: 'sent',
                 })
             }
-            // status === 'cancelled': optimistic removal stands — nothing extra to do.
         },
-        onError: (_error, input) => {
-            // Revert: put the message back so it re-appears in the bar.
-            appendOptimisticMessage(input.sessionId, input.snapshot)
+        onError: () => {
             haptic.notification('error')
         },
     })

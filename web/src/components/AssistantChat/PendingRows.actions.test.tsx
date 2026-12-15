@@ -96,7 +96,7 @@ function makeQueuedMessage(
     return {
         id,
         localId: `local-${id}`,
-        createdAt: 1000,
+        createdAt: Date.now(),
         seq: 1,
         scheduledAt,
         invokedAt: null,
@@ -286,11 +286,11 @@ describe('a waiting row during compaction', () => {
         )
         const view = render(rows(['local-compacting']))
         expect(screen.getAllByText('queuedMessages.compactionPending')).toHaveLength(1)
-        expect(screen.getAllByText('queuedMessages.steerOutcomeUnknown')).toHaveLength(1)
+        expect(screen.getAllByText(/queuedMessages.pickupGuidance/)).toHaveLength(1)
         expect(screen.getAllByRole('button', { name: 'queuedMessages.retryOutcome' })).toHaveLength(1)
         view.rerender(rows())
         expect(screen.queryByText('queuedMessages.compactionPending')).toBeNull()
-        expect(screen.getAllByText('queuedMessages.steerOutcomeUnknown')).toHaveLength(2)
+        expect(screen.getAllByText(/queuedMessages.pickupGuidance/)).toHaveLength(2)
         // The thread's row resolves from its menu; the panel's row, from its own buttons: both have it.
         expect(openThreadMenu().getByRole('button', { name: 'queuedMessages.retryOutcome' })).toBeTruthy()
         expect(within(document.querySelector('[data-testid="pending-panel-row"]') as HTMLElement)
@@ -757,7 +757,7 @@ describe('editing a scheduled message', () => {
 
         expect(mocks.composerSetText).not.toHaveBeenCalled()
         expect(onEdit).not.toHaveBeenCalled()
-        expect(mocks.addToast).not.toHaveBeenCalled()
+        expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.editBusyNotRestored' }))
     })
 
     it('does not prefill when editing an indeterminate row whose cancel returns busy', async () => {
@@ -1036,6 +1036,16 @@ describe('prompts inserted by a task', () => {
         expect(menu.queryByRole('button', { name: 'queuedMessages.cancel' })).toBeNull()
         // The task sends the prompt in its own time; the fork's ↑ (deliver now) stays off too.
         expect(menu.queryByRole('button', { name: 'queuedMessages.deliverNow' })).toBeNull()
+    })
+
+    it('offers verification, not manual retry, for a stuck task prompt', () => {
+        renderQueuedMessage(null, null, 0, true, {} as ApiClient, {
+            localId: 'hapi-task:task-1:2', deliveryState: 'indeterminate', createdAt: Date.now() - 12_600_000,
+        })
+        expect(screen.getByRole('button', { name: 'queuedMessages.checkDelivery' })).toBeEnabled()
+        const menu = openThreadMenu()
+        expect(menu.getByRole('button', { name: 'queuedMessages.skipTaskPrompt' })).toBeEnabled()
+        expect(menu.queryByRole('button', { name: 'queuedMessages.retryOutcome' })).toBeNull()
     })
 
     it('keeps Edit, Cancel and Steer for a prompt the user queued', () => {

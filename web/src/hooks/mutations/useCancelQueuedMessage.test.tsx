@@ -7,6 +7,8 @@ import type { DecryptedMessage } from '@/types/api'
 import { useCancelQueuedMessage } from './useCancelQueuedMessage'
 
 const storeMocks = vi.hoisted(() => ({
+    markMessagesIndeterminate: vi.fn(),
+    markMessagesDispatching: vi.fn(),
     appendOptimisticMessage: vi.fn(),
     removeOptimisticMessage: vi.fn(),
     markMessagesConsumed: vi.fn(),
@@ -14,6 +16,9 @@ const storeMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/message-window-store', () => ({
+    getMessageWindowState: () => ({ messages: [] }),
+    markMessagesIndeterminate: storeMocks.markMessagesIndeterminate,
+    markMessagesDispatching: storeMocks.markMessagesDispatching,
     appendOptimisticMessage: storeMocks.appendOptimisticMessage,
     removeOptimisticMessage: storeMocks.removeOptimisticMessage,
     markMessagesConsumed: storeMocks.markMessagesConsumed,
@@ -56,62 +61,32 @@ describe('useCancelQueuedMessage', () => {
         vi.clearAllMocks()
     })
 
-    it('restores an indeterminate held row when cancel returns busy for a normal queued message', async () => {
+    it.each([
+        ['queuedLocalIds', 'markMessagesRequeued'],
+        ['dispatchingLocalIds', 'markMessagesDispatching'],
+        ['indeterminateLocalIds', 'markMessagesIndeterminate'],
+        ['missing', 'markMessagesIndeterminate'],
+        ['offline', 'markMessagesIndeterminate'],
+    ] as const)('keeps the row after busy and checks %s', async (field, expected) => {
         const api = {
             cancelMessage: vi.fn().mockResolvedValue({ status: 'busy', localId: 'local-1' }),
-            getQueuedState: vi.fn().mockResolvedValue({ invokedLocalMessages: [], queuedLocalIds: ['local-1'] }),
-        } as unknown as ApiClientType
-        const snapshot = makeSnapshot()
-
-        const { result } = renderHook(() => useCancelQueuedMessage(api), { wrapper: createWrapper() })
-
-        await act(async () => {
-            await result.current.mutateAsync({
-                sessionId: 'session-1',
-                messageId: 'server-message-id',
-                localId: 'local-1',
-                snapshot,
-            })
-        })
-
-        expect(storeMocks.removeOptimisticMessage).toHaveBeenCalledWith('session-1', 'local-1')
-        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledWith('session-1', {
-            ...snapshot,
-            deliveryState: 'indeterminate',
-        })
-    })
-
-    it('force-dismisses an already-indeterminate row when cancel returns busy (#1839)', async () => {
-        const api = {
-            cancelMessage: vi.fn().mockResolvedValue({ status: 'busy', localId: 'local-1' }),
-            getQueuedState: vi.fn().mockResolvedValue({
-                invokedLocalMessages: [],
-                queuedLocalIds: [],
-                indeterminateLocalIds: ['local-1'],
+            getQueuedState: field === 'offline' ? vi.fn().mockRejectedValue(new Error('offline')) : vi.fn().mockResolvedValue({
+                invokedLocalMessages: [], queuedLocalIds: [], [field]: ['local-1'],
             }),
         } as unknown as ApiClientType
-        const snapshot = makeSnapshot({ deliveryState: 'indeterminate' })
-
         const { result } = renderHook(() => useCancelQueuedMessage(api), { wrapper: createWrapper() })
-
         await act(async () => {
             await result.current.mutateAsync({
-                sessionId: 'session-1',
-                messageId: 'server-message-id',
-                localId: 'local-1',
-                snapshot,
+                sessionId: 'session-1', messageId: 'server-message-id', localId: 'local-1', snapshot: makeSnapshot(),
             })
         })
-
-        expect(storeMocks.removeOptimisticMessage).toHaveBeenCalledWith('session-1', 'local-1')
-        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledWith('session-1', expect.objectContaining({
-            deliveryState: 'indeterminate',
-            queueDismissed: true,
-        }))
-        expect(storeMocks.markMessagesConsumed).not.toHaveBeenCalled()
+        expect(api.getQueuedState).toHaveBeenCalledWith('session-1', ['local-1'])
+        expect(storeMocks[expected]).toHaveBeenCalledWith('session-1', ['local-1'])
+        expect(storeMocks.removeOptimisticMessage).not.toHaveBeenCalled()
+        expect(storeMocks.appendOptimisticMessage).not.toHaveBeenCalled()
     })
 
-    it('upgrades force-dismiss busy to invoked when getQueuedState reports consumed', async () => {
+    it('upgrades busy to invoked when getQueuedState reports consumed', async () => {
         const api = {
             cancelMessage: vi.fn().mockResolvedValue({ status: 'busy', localId: 'local-1' }),
             getQueuedState: vi.fn().mockResolvedValue({
@@ -149,15 +124,10 @@ describe('useCancelQueuedMessage', () => {
                 invokedAt: 42,
             }))
         })
-        // Hidden hold restored before getQueuedState, then sent after synthetic invoked.
-        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledWith('session-1', expect.objectContaining({
-            deliveryState: 'indeterminate',
-            queueDismissed: true,
-        }))
-        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledTimes(2)
+        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledTimes(1)
     })
 
-    it('clears force-dismiss when getQueuedState reports the row is back in FIFO', async () => {
+    it('clears uncertainty when getQueuedState reports the row is back in FIFO', async () => {
         const api = {
             cancelMessage: vi.fn().mockResolvedValue({ status: 'busy', localId: 'local-1' }),
             getQueuedState: vi.fn().mockResolvedValue({
@@ -180,13 +150,11 @@ describe('useCancelQueuedMessage', () => {
         })
 
         expect(cancelResult).toEqual({ status: 'busy', localId: 'local-1' })
-        expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledWith('session-1', expect.objectContaining({
-            queueDismissed: true,
-        }))
+        expect(storeMocks.removeOptimisticMessage).not.toHaveBeenCalled()
         expect(storeMocks.markMessagesRequeued).toHaveBeenCalledWith('session-1', ['local-1'])
     })
 
-    it('puts the row back, thirty seconds in, when the hub never answers the cancel, and says it stopped waiting', async () => {
+    it('keeps the row visible, thirty seconds in, when the hub never answers the cancel, and says it stopped waiting', async () => {
         vi.useFakeTimers()
         const originalFetch = globalThis.fetch
         try {
@@ -205,8 +173,8 @@ describe('useCancelQueuedMessage', () => {
                     .then(() => { outcome = { status: 'answered' } }, (reason: unknown) => { outcome = { status: 'rejected', reason } })
             })
             await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-            // The row is gone from the bar at once, before the hub has said anything.
-            expect(storeMocks.removeOptimisticMessage).toHaveBeenCalledWith('session-1', 'local-1')
+            // The row stays visible until the hub answers.
+            expect(storeMocks.removeOptimisticMessage).not.toHaveBeenCalled()
             expect(storeMocks.appendOptimisticMessage).not.toHaveBeenCalled()
             expect(line.mock.calls[0]?.[0]).toBe('/api/sessions/session-1/messages/server-message-id')
             expect(line.mock.calls[0]?.[1]).toMatchObject({ method: 'DELETE', keepalive: true })
@@ -219,7 +187,7 @@ describe('useCancelQueuedMessage', () => {
             await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
             await cancel
             expect(outcome).toMatchObject({ status: 'rejected', reason: { name: 'ApiTimeoutError', timedOut: true, method: 'DELETE' } })
-            expect(storeMocks.appendOptimisticMessage).toHaveBeenCalledWith('session-1', snapshot)
+            expect(storeMocks.removeOptimisticMessage).not.toHaveBeenCalled()
         } finally {
             globalThis.fetch = originalFetch
             vi.useRealTimers()

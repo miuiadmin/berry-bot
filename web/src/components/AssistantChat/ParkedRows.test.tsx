@@ -38,7 +38,7 @@ function row(localId: string): DecryptedMessage {
     return {
         id: `server-${localId}`,
         localId,
-        createdAt: 1000,
+        createdAt: Date.now(),
         seq: 1,
         invokedAt: null,
         status: 'queued',

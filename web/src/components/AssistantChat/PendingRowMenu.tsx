@@ -59,7 +59,7 @@ export function PendingRowMenu(props: { actions: QueuedRowActions }) {
                     data-testid="pending-row-menu-content"
                     className="z-50 flex min-w-[11rem] flex-col gap-0.5 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg"
                 >
-                    {actions.needsResolution && !actions.waitingForCompaction ? (
+                    {actions.needsResolution && !actions.fromTask && !actions.waitingForCompaction ? (
                         <button
                             type="button"
                             aria-label={t('queuedMessages.retryOutcome')}
