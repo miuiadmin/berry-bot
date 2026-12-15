@@ -19,6 +19,13 @@ const TONE: Record<StatusTone, string> = {
     error: 'bg-red-500 text-white border-red-600',
 }
 
+/**
+ * A strip is a card that floats over the page, not a bar across it: it keeps its own margins and its own corners, so
+ * the reader sees a notification over the conversation rather than a band the page has been pushed out of. The
+ * margins live on the strip itself — one element per source, so a source's slot in the column is the source.
+ */
+const PLACEMENT = 'shrink-0 mx-auto mt-2 w-[calc(100%-1.5rem)] max-w-content rounded-lg border shadow-lg'
+
 export type StatusTone = 'neutral' | 'warning' | 'error'
 
 export function StatusStrip({
@@ -40,7 +47,7 @@ export function StatusStrip({
             data-testid={testId}
             role={role}
             aria-live={role === 'alert' ? 'assertive' : role === 'status' ? 'polite' : undefined}
-            className={`shrink-0 border-b text-center text-sm font-medium px-3 py-2 flex items-center justify-center gap-2 ${TONE[tone]} ${className}`}
+            className={`${PLACEMENT} flex items-center justify-center gap-2 px-3 py-2 text-center text-sm font-medium ${TONE[tone]} ${className}`}
         >
             {children}
         </div>
