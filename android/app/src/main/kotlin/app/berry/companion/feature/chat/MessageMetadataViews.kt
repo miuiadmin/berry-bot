@@ -179,15 +179,17 @@ internal fun MessageActionsRow(
             editButton()
             copyButton()
         } else {
-            // An agent response's row: the working light, copy, fork/rewind, branch, share, delete, details, time.
+            // An agent response's row: the working light, copy, fork/rewind, branch, delete, details, time,
+            // then share to close it — the light explains the reply, the time dates it, and the button the
+            // reader presses most sits at the end.
             if (thinking) MessageThinkingLight(Modifier.testTag("chat-response-thinking"))
             copyButton()
             historyActions()
             branchButton()
-            shareButton()
             deleteButton()
             infoButton()
             time()
+            shareButton()
         }
     }
 }

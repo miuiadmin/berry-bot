@@ -148,12 +148,14 @@ onClick={() => { void onFork() }}
                 {align === 'end' ? shareButton : null}
                 {align === 'end' ? historyButtons : null}
                 {align === 'end' ? copyButton : null}
+                {/* The working light leads, the time follows it, and share closes the row (the reader's ask): the
+                    light explains the reply, the time dates it, and the button they press most sits at the end. */}
                 {align === 'start' && showsThinking ? <ThinkingIndicator className="mr-1" /> : null}
                 {align === 'start' ? copyButton : null}
                 {align === 'start' ? historyButtons : null}
-                {align === 'start' ? shareButton : null}
                 {align === 'start' && hasMetadata && metadata ? <MessageInfoPopover metadata={metadata} /> : null}
                 {align === 'start' ? <DesktopTimestamp /> : null}
+                {align === 'start' ? shareButton : null}
             </div>
         </>
     )

@@ -27,7 +27,6 @@ import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { isFastServiceTier } from '@/components/AssistantChat/codexFastMode'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { SessionPresenceIndicator } from '@/components/SessionPresenceIndicator'
-import { SessionHeaderFieldsButton } from '@/components/SessionHeaderFieldsButton'
 import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { useToast } from '@/lib/toast-context'
 import { queryKeys } from '@/lib/query-keys'
@@ -611,7 +610,6 @@ export function SessionHeader(props: {
                                 ) : null}
                             </div>
                             </div>
-                            <SessionHeaderFieldsButton />
                         </div>
                     </div>
 
