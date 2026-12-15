@@ -251,6 +251,8 @@ HEARTBEAT=${shellQuote(opts.heartbeatPath)}
 STALE_SECONDS=${staleSeconds}
 RUNNER_PATTERN=${shellQuote(runnerPattern)}
 LOG_PATH=${shellQuote(opts.logPath)}
+STOPPED="$(dirname "$HEARTBEAT")/runner.state.json.stopped"
+[ ! -e "$STOPPED" ] || exit 0
 
 # Runner never started on this machine — nothing to watch.
 if [ ! -f "$HEARTBEAT" ]; then
@@ -331,6 +333,7 @@ if [ -n "$recorded_start" ]; then
 fi
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') stale runner heartbeat: age=\${age}s pid=\${pid} pattern=\${RUNNER_PATTERN}, sending kill -9" >> "$LOG_PATH" 2>/dev/null || true
+[ ! -e "$STOPPED" ] || exit 0
 kill -9 "$pid" 2>/dev/null || true
 exit 0
 `;

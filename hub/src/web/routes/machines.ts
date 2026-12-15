@@ -45,7 +45,17 @@ function spawnRemitField(body: unknown): string | null {
     return null
 }
 
+import type { CreationLedger, CreationReceipt } from '../../store/creationLedger'
+
+function creationResponse(c: Context<WebAppEnv>, receipt: CreationReceipt) {
+    c.header('Cache-Control', 'no-store')
+    if (receipt.type === 'success' || receipt.type === 'error') return c.json(receipt)
+    const error = { code: `spawn_${receipt.type}`, error: `Session creation ${receipt.type}` }
+    return receipt.type === 'missing' ? c.json(error, 404) : c.json(error, 409)
+}
+
 export type MachinesRoutesOptions = {
+    creations?: CreationLedger
     dataDir?: string
     /** Test seam: override hub peer spawn defaults (resolved or stored partial). */
     getPeerSpawnDefaults?: () => PeerSpawnDefaults | ResolvedPeerSpawnDefaults | null | Promise<PeerSpawnDefaults | ResolvedPeerSpawnDefaults | null>
@@ -225,6 +235,45 @@ export function createMachinesRoutes(
         }
     })
 
+    function validatedReceipt(c: Context<WebAppEnv>, engine: SyncEngine, machineId: string, requestId: string, result: CreationReceipt) {
+        if (result.type !== 'success') return creationResponse(c, result)
+        const namespace = c.get('namespace')
+        const access = engine.resolveSessionAccess(result.sessionId, namespace, { followRedirects: false })
+        if (!access.ok || access.sessionId !== result.sessionId || !options?.creations?.validTarget(
+            { namespace, machineId, requestId, userId: c.get('userId') }, result.sessionId
+        )) return creationResponse(c, { type: 'unknown' })
+        return creationResponse(c, result)
+    }
+
+    app.get('/machines/:id/recovery', (c) => {
+        const engine = getSyncEngine()
+        if (!engine) return c.json({ error: 'Not connected' }, 503)
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) return machine
+        c.header('Cache-Control', 'no-store')
+        const items = engine.listRecoveryItems(c.get('namespace'), machineId)
+        if (items === null) {
+            c.header('Retry-After', '3')
+            return c.json({ code: 'recovery_unavailable', error: 'Recovery state is temporarily unavailable' }, 503)
+        }
+        return c.json({ items: items.map(({ sessionId, status, reason, attempts, nextCheckAt, updatedAt }) => ({
+            sessionId, status, reason, attempts, nextCheckAt, updatedAt
+        })) })
+    })
+
+    app.get('/machines/:id/spawn/:requestId', (c) => {
+        const engine = getSyncEngine()
+        if (!engine) return c.json({ error: 'Not connected' }, 503)
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) return machine
+        const requestId = c.req.param('requestId').trim()
+        if (!requestId || requestId.length > 128) return c.json({ error: 'Invalid request ID' }, 400)
+        const receipt = options?.creations?.read({ namespace: c.get('namespace'), userId: c.get('userId'), machineId, requestId })
+        return validatedReceipt(c, engine, machineId, requestId, receipt ?? { type: 'missing' })
+    })
+
     app.post('/machines/:id/spawn', async (c) => {
         const engine = getSyncEngine()
         if (!engine) {
@@ -236,14 +285,6 @@ export function createMachinesRoutes(
         if (machine instanceof Response) {
             return machine
         }
-        if (!machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.AgentAvailability)) {
-            return c.json({
-                type: 'error' as const,
-                message: 'This runner must be upgraded before creating sessions',
-                code: 'runner_upgrade_required' as const,
-            })
-        }
-
         const body = await c.req.json().catch(() => null)
         const remitField = spawnRemitField(body)
         if (remitField) {
@@ -256,6 +297,14 @@ export function createMachinesRoutes(
         if (!parsed.success) {
             return c.json({ error: 'Invalid body' }, 400)
         }
+        if ((!parsed.data.requestId || !options?.creations) && !machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.AgentAvailability)) {
+            return c.json({
+                type: 'error' as const,
+                message: 'This runner must be upgraded before creating sessions',
+                code: 'runner_upgrade_required' as const,
+            })
+        }
+
         const startingMode = parsed.data.startingMode
         const namespace = c.get('namespace')
 
@@ -323,7 +372,8 @@ export function createMachinesRoutes(
                 ? resolved.effort
                 : undefined
 
-        const result = await engine.spawnSession(
+        const requestId = parsed.data.requestId
+        const launch = (reservedSessionId?: string) => engine.spawnSession(
             machineId,
             parsed.data.directory,
             resolved.agent,
@@ -342,15 +392,33 @@ export function createMachinesRoutes(
             startingMode,
             namespace,
             undefined,
-            parsed.data.requestId ? { requestId: parsed.data.requestId } : undefined
+            reservedSessionId ? { reservedSessionId, requestId: reservedSessionId } : requestId ? { requestId } : undefined
         )
+        // Only the winning claim may reject an unsupported runner: a retry after a
+        // downgrade still needs to resolve the original receipt, not a new refusal.
+        const launchReserved = async (reserved: string): Promise<CreationReceipt> => {
+            const caps = machine.metadata?.capabilities
+            const version = machine.metadata?.happyCliVersion
+            // No version ranges: 0.1.9/0.1.10/0.1.11/0.1.12/0.2.0 passed the mixed-version harness. The legacy
+            // v0.36.7 runner also forwards reservedSessionId and asserts the adopted UUID in sessionFactory.
+            if (!caps?.includes(MACHINE_CAPABILITIES.AgentAvailability)
+                || (!caps.includes(MACHINE_CAPABILITIES.ReservedSpawn) && !['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.2.0', '0.36.7'].includes(version ?? ''))) {
+                return { type: 'error', code: 'runner_upgrade_required', childStarted: false,
+                    message: 'Upgrade the device agent to support reserved session identities' }
+            }
+            return launch(reserved)
+        }
+        const result = requestId && options?.creations
+            ? await options.creations.submit({ namespace, userId: c.get('userId'), machineId, requestId }, parsed.data, launchReserved)
+            : await launch()
+        if (result.type !== 'success' && result.type !== 'error') return creationResponse(c, result)
         // A model of the hub's catalog that this machine cannot use just now: not started. Answered as a
         // refused model switch is, so the page says why in its own words; every other spawn error is the
         // spawn's own answer.
         if (result.type === 'error' && result.code === 'model_unavailable') {
             return c.json({ error: result.message, code: 'model_unavailable', reasonCode: result.reasonCode }, 409)
         }
-        return c.json(result)
+        return requestId && options?.creations ? validatedReceipt(c, engine, machineId, requestId, result) : creationResponse(c, result)
     })
 
     app.get('/machines/:id/agent-availability', async (c) => {

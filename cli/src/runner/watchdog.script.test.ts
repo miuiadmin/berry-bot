@@ -184,6 +184,20 @@ afterAll(() => {
 });
 
 describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', () => {
+    it('respects manual stop even on an old supervised heartbeat', async () => {
+        const pid = spawnFrozenRunner();
+        writeFileSync(pgrepFile, `${pid}\n`);
+        writeFileSync(psFile, `${LSTART_RECORDED}\n`);
+        writeHeartbeat(`1700000000000\nsupervised\n${pid}\n${LSTART_RECORDED}\n`, 400);
+        writeScript(buildWatchdogScript({ heartbeatPath, logPath }));
+        const marker = join(workDir, 'runner.state.json.stopped');
+        writeFileSync(marker, 'stopped');
+        try {
+            runWatchdog();
+            await expectSpared(pid);
+        } finally { rmSync(marker, { force: true }); }
+    });
+
     it('kills the single pgrep candidate for a stale legacy supervised heartbeat (transition script)', async () => {
         // The regression this locks: a pre-scoping default-home runner writes
         // two-line heartbeats (timestamp + supervision claim, no pid line).

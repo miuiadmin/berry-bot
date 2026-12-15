@@ -142,7 +142,7 @@ class SendOutboxTest {
         clock += 2_000
         outbox.markAttempted("s1", "l1")
         assertEquals(3_000L, outbox.list("s1").first { it.input.localId == "l1" }.attemptedAt)
-        outbox.markAttempted("s1", "nope")
+        kotlin.test.assertFailsWith<IllegalStateException> { outbox.markAttempted("s1", "nope") }
         assertEquals(1, outbox.list("s1").count { it.attemptedAt != null })
 
         outbox.markFailed("s1", "l1", null)
@@ -170,7 +170,7 @@ class SendOutboxTest {
     }
 
     @Test
-    fun `nothing is kept from an unreadable file, and what cannot be written leaves the entries working here`() = runTest {
+    fun `an unreadable journal is preserved and blocks new sends`() = runTest {
         val dir = Files.createTempDirectory("send-outbox")
         val file = dir.resolve("send-outbox.json").toFile()
         file.writeText("{not json")
@@ -178,12 +178,25 @@ class SendOutboxTest {
         outbox.whenLoaded()
         assertTrue(outbox.list("s1").isEmpty())
 
-        outbox.remember(input(localId = "l1"))
-        runCurrent()
-        file.writeText("{broken again")
-        val reloaded = outbox(store = SendOutboxStore.OnDisk(file))
-        reloaded.whenLoaded()
-        assertTrue(reloaded.list("s1").isEmpty(), "what is there but cannot be read is treated as nothing")
+        assertFalse(outbox.remember(input(localId = "l1")))
+        assertEquals("{not json", file.readText())
+    }
+
+    @Test fun `failed admission and legacy checkpoint cannot release a send`() = runTest {
+        var fail = true
+        val box = outbox(object : SendOutboxStore {
+            override suspend fun load() = emptyList<OutboxedSend>()
+            override fun save(entries: List<OutboxedSend>) { if (fail) throw java.io.IOException("full") }
+        })
+        val item = input(localId = "first")
+        assertFalse(box.remember(item))
+        assertEquals(0, box.size())
+        fail = false
+        assertTrue(box.remember(item))
+        assertFalse(box.remember(item.copy(text = "different")))
+        fail = true
+        kotlin.test.assertFailsWith<java.io.IOException> { box.checkpoint("s1", "first", OutboxTransition.Legacy) }
+        assertEquals(OutboxedSend(item), box.list("s1").single())
     }
 
     @Test

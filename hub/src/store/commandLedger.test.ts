@@ -457,9 +457,11 @@ describe('CommandLedgerStore: automatic prune', () => {
         const stale = now - COMMAND_LEDGER_TTL_MS - 1
         const ledger = new CommandLedgerStore((store as unknown as { db: Database }).db, { autoPruneEvery: 3 })
 
-        expect(ledger.claim(key({ commandId: 'old' }), 'restart', 'fp-old', stale).type).toBe('claimed')
-        expect(ledger.claim(key({ commandId: 'old-2' }), 'restart', 'fp-old-2', stale).type).toBe('claimed')
-        expect(ledger.get(key({ commandId: 'old' }), stale)?.state).toBe('pending')
+        for (const commandId of ['old', 'old-2']) {
+            const claim = ledger.claim(key({ commandId }), 'restart', commandId, stale)
+            if (claim.type !== 'claimed') throw new Error('expected new claim')
+            expect(ledger.finish(key({ commandId }), claim.owner, entry('completed'), stale)).toBe(true)
+        }
 
         // The third new claim triggers the opportunistic prune.
         expect(ledger.claim(key({ commandId: 'fresh' }), 'restart', 'fp-fresh', now).type).toBe('claimed')
@@ -474,7 +476,9 @@ describe('CommandLedgerStore: automatic prune', () => {
         session(store, 's1')
         const now = Date.now()
         const stale = now - COMMAND_LEDGER_TTL_MS - 1
-        expect(store.commandLedger.claim(key({ commandId: 'old' }), 'restart', 'fp-old', stale).type).toBe('claimed')
+        const old = store.commandLedger.claim(key({ commandId: 'old' }), 'restart', 'fp-old', stale)
+        if (old.type !== 'claimed') throw new Error('expected new claim')
+        expect(store.commandLedger.finish(key({ commandId: 'old' }), old.owner, entry('failed'), stale)).toBe(true)
 
         for (let i = 0; i < COMMAND_LEDGER_AUTO_PRUNE_EVERY; i += 1) {
             expect(store.commandLedger.claim(key({ commandId: `n-${i}` }), 'restart', `fp-${i}`, now).type).toBe('claimed')

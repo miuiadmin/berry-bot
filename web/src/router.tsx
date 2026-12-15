@@ -690,11 +690,18 @@ function NewSessionPage() {
         })
     }, [navigate, shareTransferId])
 
-    const handleSuccess = useCallback((sessionId: string) => {
-        if (shareTransferId) {
-            setSharePendingTransfer(shareTransferId, sessionId)
+    const handleSuccess = useCallback((sessionId: string, originalTransferId: string | null = shareTransferId ?? null) => {
+        // A recovered non-share explicitly supplies null. Never borrow the
+        // current route's batch for an earlier creation, even on the same device.
+        if (originalTransferId) {
+            setSharePendingTransfer(originalTransferId, sessionId)
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+        // Keep an unrelated, still-unconsumed share reachable via Back.
+        if (shareTransferId && shareTransferId !== originalTransferId) {
+            navigate({ to: '/sessions/$sessionId', params: { sessionId }, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
+            return
+        }
         // Replace current page with /sessions to clear spawn flow from history
         navigate({
             to: '/sessions',
@@ -755,6 +762,7 @@ function NewSessionPage() {
                         isLoading={machinesLoading}
                         onCancel={handleCancel}
                         onSuccess={handleSuccess}
+                        shareTransferId={shareTransferId}
                         onChooseFolder={handleChooseFolder}
                         initialDirectory={initialDirectory}
                         initialMachineId={initialMachineId}

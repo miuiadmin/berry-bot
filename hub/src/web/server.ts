@@ -670,7 +670,7 @@ export function createWebApp(options: {
     app.route('/api', createSessionTaskRoutes(options.getSyncEngine))
     app.route('/api', createBotRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
-    app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir }))
+    app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir, creations: options.store.creations }))
     app.route('/api', createStorageRoutes(configuration.dbPath))
     // Store wired in for the telemetryLevel PUT: the route eagerly refreshes
     // the hub-plane perf level cache after the write (review finding #1).

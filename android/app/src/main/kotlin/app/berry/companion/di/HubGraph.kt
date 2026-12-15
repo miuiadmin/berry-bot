@@ -876,8 +876,21 @@ class HubGraph(
     /** Absolute URL of a hub-relative media path (markdown `![](path)` src), for [imageLoader]. */
     fun hubMediaUrl(path: String): String = "${session.hubUrl}/${path.trimStart('/')}"
 
-    /** Per-session composer drafts, keyed under this hub (process-wide DataStore). */
-    val chatDrafts: ChatDrafts = DataStoreChatDrafts(context.chatDraftsDataStore, hubKey = session.hubUrl)
+    // Never adopt another account's drafts, including unowned pre-upgrade keys.
+    private val draftScope = if (readIdentity?.uid != null && !readNamespace.isNullOrBlank()) {
+        val key = "${session.hubUrl.length}:${session.hubUrl}:${readIdentity.uid}:$readNamespace"
+        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()),
+        )
+    } else "unverified:${java.util.UUID.randomUUID()}"
+    val newSessionPrefs = app.berry.companion.feature.newsession.DataStoreNewSessionPrefs(context.chatDraftsDataStore, draftScope)
+    val chatDrafts: ChatDrafts = newSessionPrefs.chatDrafts
+
+    suspend fun checkCreationAccount() {
+        val current = session.ensureFreshToken()?.let(JwtPeek::peek)
+        check(readIdentity?.uid != null && !readNamespace.isNullOrBlank() &&
+            current?.uid == readIdentity.uid && current?.ns == readNamespace) { "Creation account changed" }
+    }
 
     /** `$`-menu recency ranking (process-wide DataStore, shared across hubs). */
     val recentSkills: RecentSkills = DataStoreRecentSkills(context.recentSkillsDataStore)
@@ -886,7 +899,7 @@ class HubGraph(
      * under this hub — same process-wide DataStore, own max-50 ring (drafts v2).
      */
     val attachmentDrafts: AttachmentDrafts =
-        DataStoreAttachmentDrafts(context.chatDraftsDataStore, hubKey = session.hubUrl)
+        DataStoreAttachmentDrafts(context.chatDraftsDataStore, hubKey = draftScope)
 
     /**
      * In-memory live composer snapshots (text + attachment references),

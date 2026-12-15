@@ -179,7 +179,7 @@ public struct ReopenSessionResponse: Codable, Equatable, Sendable {
 /// spawn is still HTTP 200 with `type: 'error'`.
 public enum SpawnResponse: Equatable, Sendable {
     case success(sessionId: String)
-    case error(message: String, code: String?, agent: AgentFlavor?)
+    case error(message: String, code: String?, agent: AgentFlavor?, childStarted: Bool? = nil)
 }
 
 extension SpawnResponse: Decodable {
@@ -189,6 +189,7 @@ extension SpawnResponse: Decodable {
         case message
         case code
         case agent
+        case childStarted
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,7 +202,8 @@ extension SpawnResponse: Decodable {
             self = .error(
                 message: try container.decodeIfPresent(String.self, forKey: .message) ?? "",
                 code: try container.decodeIfPresent(String.self, forKey: .code),
-                agent: try container.decodeIfPresent(AgentFlavor.self, forKey: .agent)
+                agent: try container.decodeIfPresent(AgentFlavor.self, forKey: .agent),
+                childStarted: try container.decodeIfPresent(Bool.self, forKey: .childStarted)
             )
         default:
             throw DecodingError.dataCorrupted(DecodingError.Context(

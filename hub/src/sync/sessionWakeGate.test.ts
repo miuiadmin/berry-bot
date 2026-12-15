@@ -199,6 +199,29 @@ describe('SessionWakeGate', () => {
         expect(h.gate.lastFailure('s')).toBeUndefined()
     })
 
+    it('refuses a session its owner stopped before the resume, and takes no for an answer until a hand opens it', async () => {
+        const h: Harness = makeHarness()
+        h.addSession('s', false)
+        h.sessions.get('s')!.stopped = true
+        h.resumeResult.value = { type: 'success', sessionId: 's' }
+
+        // Refused before the queue: no resume is attempted, success is never within reach.
+        await expect(h.gate.wake('s')).resolves.toEqual({
+            type: 'refused',
+            failure: { code: 'user_stopped', message: 'Session was stopped by its owner' }
+        })
+        h.setClock(10_000)
+        await expect(h.gate.wake('s')).resolves.toMatchObject({ type: 'refused', failure: { code: 'user_stopped' } })
+        expect(h.resumeCalls).toEqual([])
+        expect(h.sessions.get('s')?.active).toBe(false)
+
+        // The fence is answered for: the next wake after the backoff resumes it as usual.
+        h.sessions.get('s')!.stopped = false
+        h.setClock(14_000)
+        await expect(h.gate.wake('s')).resolves.toEqual({ type: 'active' })
+        expect(h.resumeCalls).toEqual([{ sessionId: 's', namespace: 'default' }])
+    })
+
     it('waits on, and keys its state by, the id a resume rotates the session to', async () => {
         const h: Harness = makeHarness()
         h.addSession('a', false)

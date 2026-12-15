@@ -283,7 +283,8 @@ fun rememberLoopFraction(
 internal fun DisableDialogWindowAnimation() {
     val view = LocalView.current
     SideEffect {
-        (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(0)
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        if (window.attributes.windowAnimations != 0) window.setWindowAnimations(0)
     }
 }
 
@@ -307,8 +308,16 @@ internal fun WebDialogScrim() {
     val view = LocalView.current
     val density = LocalDensity.current
     val blurRadiusPx = remember(density) { with(density) { DIALOG_BLUR_RADIUS_DP.dp.roundToPx() } }
-    SideEffect {
-        applyWebDialogScrim(view, blurRadiusPx)
+    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+        // Android 10: repeated WindowManager relayouts during popup transitions can
+        // invalidate the touch region. Configure once per attached dialog window.
+        val window = (view.parent as? DialogWindowProvider)?.window
+        androidx.compose.runtime.DisposableEffect(view, window) {
+            if (window != null) applyWebDialogScrim(view, blurRadiusPx)
+            onDispose { }
+        }
+    } else {
+        SideEffect { applyWebDialogScrim(view, blurRadiusPx) }
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -205,19 +206,24 @@ class HybridStockRowsTest(private val native: Boolean) {
         compose.onNodeWithTag(IMAGE_VIEWER_METADATA_TAG, useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.files_image_viewer_close)).performClick()
         descendantOf(attached, "pending-row-edit").assertIsNotEnabled()
-        descendantOf(attached, "send-retry").performClick()
+        descendantOf(attached, "chat-failed-retry").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(HybridFixtureAction.Retry(attached.localId!!), events.last()) }
 
         val text = fixture.failedTextOnly
         goTo(text)
+        descendantOf(text, "chat-failed-reason").assertIsDisplayed()
         descendantOf(text, "pending-row-edit").performClick()
         compose.runOnIdle { assertEquals(HybridFixtureAction.Edit(text.localId!!), events.last()) }
         descendantOf(text, "pending-row-cancel").performClick()
         compose.runOnIdle { assertEquals(HybridFixtureAction.Dismiss(text.localId!!), events.last()) }
-        descendantOf(text, "chat-message-copy").performClick()
+
+        // FailedUserMessageFooter replaces the normal action row. Copy a delivered prompt.
+        val delivered = fixture.plain
+        goTo(delivered)
+        descendantOf(delivered, "chat-message-copy").assertIsDisplayed().performClick()
         compose.runOnIdle {
             val clipboard = compose.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            assertEquals(text.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+            assertEquals(delivered.text, clipboard.primaryClip?.getItemAt(0)?.text.toString())
         }
     }
 

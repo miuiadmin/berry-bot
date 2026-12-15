@@ -11,6 +11,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.platform.app.InstrumentationRegistry
 import app.berry.companion.R
 import app.berry.companion.ui.theme.BerryTheme
@@ -39,23 +41,28 @@ class CodeBlockLayoutTest {
             }
         }
         val copyLabel = context.getString(R.string.chat_copy_full_content)
-        assertHeaderAction(copyLabel)
-        compose.onNodeWithContentDescription(copyLabel).performClick()
-        assertHeaderAction(context.getString(R.string.chat_content_copied))
+        val button = assertHeaderAction(copyLabel)
+        button.assertWidthIsEqualTo(22.dp).assertHeightIsEqualTo(22.dp).performClick()
+
+        // Success replaces the glyph with a check and localized text, not a fixed square.
+        val copied = assertHeaderAction(context.getString(R.string.chat_content_copied))
+            .getUnclippedBoundsInRoot()
+        val feedback = compose.onNodeWithText(context.getString(R.string.berry_md_code_copied), useUnmergedTree = true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        // 13dp check, 4dp gap, 6dp horizontal and 2dp vertical padding per side.
+        assertEquals("Compact feedback width", feedback.width.value + 29f, copied.width.value, 1f)
+        assertEquals("Feedback fits the font", maxOf(22f, feedback.height.value + 4f), copied.height.value, 1f)
         compose.runOnIdle {
             assertEquals(source, context.getSystemService(ClipboardManager::class.java)
                 .primaryClip!!.getItemAt(0).text.toString())
         }
     }
 
-    private fun assertHeaderAction(label: String) {
-        val button = compose.onNodeWithContentDescription(label)
-        button.assertIsDisplayed()
+    private fun assertHeaderAction(label: String): SemanticsNodeInteraction {
+        val button = compose.onNodeWithContentDescription(label).assertIsDisplayed()
         val bounds = button.getUnclippedBoundsInRoot()
         val block = compose.onNodeWithTag("code-block").getUnclippedBoundsInRoot()
-        // The web's header: `pr-[10px]`, then a 22px button (`rounded-md p-1`)
-        // around a 14px glyph — as wide and tall as it looks.
         assertEquals("Action stays at the trailing edge", block.right.value - 10, bounds.right.value, 1f)
-        button.assertWidthIsEqualTo(22.dp).assertHeightIsEqualTo(22.dp)
+        return button
     }
 }

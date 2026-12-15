@@ -1,0 +1,89 @@
+name: Architecture
+on:
+    workflow_call:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+jobs:
+    imports:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - run: bun install --frozen-lockfile --ignore-scripts
+            - name: Verify guarded cutover and rollback in temporary fixtures
+              run: |
+                  python3 deploy/scripts/check-cutover.test.py
+                  bash deploy/scripts/swap-hub.test.sh
+                  bash deploy/scripts/acceptance-restart.test.sh
+            - name: Verify opposite approvals with lost acknowledgements and Core reopen
+              run: bun e2e/continuity/approval-race.mjs
+            - run: bun test scripts/architecture/graph.test.ts
+            - run: bun scripts/architecture/check.ts
+              env:
+                  ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '809fa30' }}
+
+    headless-continuity:
+        runs-on: ubuntu-latest
+        timeout-minutes: 12
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+            - run: bun install --frozen-lockfile
+            - name: Verify lost receipts and supervised Agent and Core restarts
+              env:
+                  BERRY_CONTINUITY_SUPERVISOR: '1'
+              run: node e2e/continuity/run.mjs
+            - name: Verify 100 lost acknowledgements and read recovery
+              env:
+                  BERRY_WEAK_NETWORK_ROUNDS: '100'
+              run: bun run --cwd web e2e/unified-weak-network.mjs
+
+    android-continuity:
+        runs-on: ubuntu-latest
+        timeout-minutes: 35
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '21'
+            - uses: gradle/actions/setup-gradle@v4
+            - run: bun install --frozen-lockfile
+            - name: Build debug client and isolated instrumentation
+              working-directory: android
+              run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+            - name: Enable KVM for the disposable device
+              run: |
+                  echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+                  sudo udevadm control --reload-rules
+                  sudo udevadm trigger --name-match=kvm
+            - uses: reactivecircus/android-emulator-runner@v2
+              with:
+                  api-level: 35
+                  arch: x86_64
+                  force-avd-creation: true
+                  disable-animations: true
+                  script: bash e2e/continuity/android-ci.sh

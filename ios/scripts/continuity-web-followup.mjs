@@ -1,0 +1,5 @@
+const [base, sessionId, text = 'Web 追问'] = Bun.argv.slice(2)
+if (!base || !sessionId) throw new Error('usage: bun continuity-web-followup.mjs CORE_URL SESSION_ID [text]')
+const response = await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/messages`, { method:'POST', headers:{'content-type':'application/json', Authorization:`Bearer ${process.env.BERRY_CORE_TOKEN ?? ''}`}, body:JSON.stringify({ text, localId:'web-followup' }) })
+if (!response.ok) throw new Error(`web follow-up failed: ${response.status}`)
+console.log('PASS web follow-up POST /api/sessions/<sessionId>/messages')

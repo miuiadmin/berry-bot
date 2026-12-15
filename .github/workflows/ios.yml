@@ -1,57 +1,8 @@
 name: ios
 
 on:
-    push:
-        # `stack` is this fork's delivery branch: every release — the rolling
-        # `latest` and the pinned `vNN-stack` tags — is built from it by
-        # build.yml, so this gate has to run where the release comes from. Until
-        # now it only ran on the frozen legacy `main`, which is why the package
-        # tests and the three harnesses had never run on a delivered commit.
-        #
-        # What keeps this from running on every push is the `paths` filter
-        # below, not the branch list: a push to `stack` that touches nothing in
-        # it starts no job here. Pull requests are unchanged — `pull_request`
-        # has no branch filter, so a PR *into* `stack` already ran this.
-        #
-        # When verifying: the daily sync-upstream merge pushes `stack` with
-        # GITHUB_TOKEN, and GitHub does not start workflows from that token's
-        # pushes — a sync-only advance runs nothing here, by design. This fires
-        # on pushes a person makes (merging a branch or a PR).
-        branches:
-            - main
-            - main
-        paths:
-            - 'ios/**'
-            - 'shared/fixtures/**'
-            # The session-job liveness conformance pair: the Swift port
-            # (`BerryProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
-            # answer to the same JSON, so a change to either side alone must re-run
-            # the package tests *and* both harnesses below.
-            # Every hand-ported wire module lives here, not just the job one: a
-            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
-            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
-            # and Swift ports were copied from, and both ports have tests that say
-            # so by name. Listing two files let those changes open a gate-free PR.
-            - 'shared/src/**'
-            - '.github/workflows/ios.yml'
-    pull_request:
-        paths:
-            - 'ios/**'
-            - 'shared/fixtures/**'
-            # The session-job liveness conformance pair: the Swift port
-            # (`BerryProtocol.AttachedJob`) and its TS twin (`shared/src/sessionJobs.ts`)
-            # answer to the same JSON, so a change to either side alone must re-run
-            # the package tests *and* both harnesses below.
-            # Every hand-ported wire module lives here, not just the job one: a
-            # change to `schemas.ts`, `apiTypes.ts`, `sessionSummary.ts`,
-            # `modelCatalog.ts` or `sessionTasks.ts` edits the contract the Kotlin
-            # and Swift ports were copied from, and both ports have tests that say
-            # so by name. Listing two files let those changes open a gate-free PR.
-            - 'shared/src/**'
-            - '.github/workflows/ios.yml'
-    # On demand, so the gate can be shown to fire on `stack` without inventing a
-    # push: `gh workflow run ios.yml --ref main`. Also the way to re-run the
-    # audit after a hub-side or toolchain change with no diff to trigger it.
+    # iOS is source-only for now. Do not build apps or upload simulator
+    # artifacts on branch pushes, releases or pull requests.
     workflow_dispatch:
 
 concurrency:
@@ -91,6 +42,14 @@ jobs:
             - name: Hub clock header (real store, scripted transport)
               timeout-minutes: 10
               run: bash ios/scripts/hub-clock-header.sh
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.3.14
+            - name: Swift first message and Web continuation against isolated Berry Core
+              timeout-minutes: 10
+              run: |
+                  bun install --frozen-lockfile
+                  bash ios/scripts/continuity-device.sh
 
     ios-simulator:
         runs-on: xcode-27

@@ -1929,6 +1929,26 @@ export const UpgradeRunnerResponseSchema = z.object({
     targetVersion: z.string().optional(),
     message: z.string(),
     handoffTriggered: z.boolean().optional(),
+    phase: z.enum(['installed', 'pending', 'verified']).optional(),
 })
 
 export type UpgradeRunnerResponse = z.infer<typeof UpgradeRunnerResponseSchema>
+
+
+// Server-produced recovery snapshots. A new status is not a successful result:
+// mixed-version consumers must surface it for review rather than discard it.
+export const MachineRecoveryStatusSchema = z.enum([
+    'pending', 'executing', 'verifying', 'recovered', 'waiting', 'uncertain', 'attention', 'cancelled'
+])
+export const MachineRecoveryItemSchema = z.object({
+    sessionId: z.string().min(1),
+    status: MachineRecoveryStatusSchema,
+    reason: z.string(),
+    attempts: z.number().int().nonnegative(),
+    nextCheckAt: z.number().int().nonnegative().nullable(),
+    updatedAt: z.number().int().nonnegative()
+})
+export const MachineRecoveryResponseSchema = z.object({ items: z.array(MachineRecoveryItemSchema) })
+export type MachineRecoveryStatus = z.infer<typeof MachineRecoveryStatusSchema>
+export type MachineRecoveryItem = z.infer<typeof MachineRecoveryItemSchema>
+export type MachineRecoveryResponse = z.infer<typeof MachineRecoveryResponseSchema>

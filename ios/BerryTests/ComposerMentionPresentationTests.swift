@@ -122,7 +122,7 @@ final class ComposerMentionPresentationTests: XCTestCase {
 
     func testProgrammaticPrefillAndSlashCommandKeepTheCaretAtTheEnd() async throws {
         let interactor = try makeInteractor()
-        let window = try host(ChatComposerView(interactor: interactor).berryTypography())
+        let window = try host(ComposerHarness(interactor: interactor, layout: ComposerLayout()))
         defer {
             window.endEditing(true)
             window.isHidden = true
@@ -142,11 +142,26 @@ final class ComposerMentionPresentationTests: XCTestCase {
         interactor.setComposerText("A restored 😀 draft")
         try await settle()
         XCTAssertEqual(input.selectedRange, NSRange(location: interactor.composerText.utf16.count, length: 0))
+        // A picker can dismiss the keyboard without changing the SwiftUI draft.
+        // Reproduce that explicit focus handoff, not just a timing-dependent flip.
+        XCTAssertTrue(input.resignFirstResponder())
+        XCTAssertFalse(input.isFirstResponder)
+        let beforeSelection = interactor.composerFocusRequest
         interactor.selectSlashCommand(.init(name: "compact", source: "builtin"))
+        XCTAssertEqual(interactor.composerFocusRequest, beforeSelection + 1)
+        // Wait for the actual UIKit reconciliation rather than assuming one fixed sleep
+        // includes the SwiftUI render, dismissal and first-responder grant on a busy host.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while (input.text != "/compact " || !input.isFirstResponder || input.selectedRange.location != 9),
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
         try await settle()
         XCTAssertEqual(input.text, "/compact ")
         XCTAssertEqual(input.selectedRange, NSRange(location: 9, length: 0))
-        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(try textView(in: window) === input, "Slash command replaced the editor")
+        XCTAssertTrue(input.isFirstResponder,
+                      "key=\(window.isKeyWindow), attached=\(input.window === window), requested=\(input.wantsFocus)")
         input.insertText("x")
         interactor.setComposerText("A prefill arriving in the same turn as typing")
         try await settle()

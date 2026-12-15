@@ -2,10 +2,11 @@ import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { SEND_ORDERING_GRACE_MS, resetSendPipelines, useSendMessage, type SendMessageAcceptance, SEND_REPLAY_MAX_AGE_MS, keepStoppedSend, keepSendAsFailed, sendIsAwaitingCancel } from './useSendMessage'
+import { SEND_ORDERING_GRACE_MS, SEND_FATE_UNVERIFIED, resetSendPipelines, useSendMessage, type SendMessageAcceptance, SEND_REPLAY_MAX_AGE_MS, keepStoppedSend, keepSendAsFailed, sendIsAwaitingCancel } from './useSendMessage'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { DraftWrites } from '@/lib/clearDraftsAfterSend'
-import { listSends, rememberSend, resetSendOutbox } from '@/lib/sendOutbox'
+import { failedSends, listSends, rememberSend, resetSendOutbox } from '@/lib/sendOutbox'
+import { getSendFailure } from '@/lib/sendFailures'
 import { setPageGoingAwayForTests } from '@/lib/pageGoingAway'
 
 /** What the tests let the hook see of its message window: the rows it holds, and who is watching them. */
@@ -620,6 +621,131 @@ describe('useSendMessage', () => {
             expect(attachments[0]).toMatchObject({ id: 'att-shot', filename: '15071.jpg', size: 551943 })
             expect(attachments[0]?.previewUrl).toMatch(/^data:image\/jpeg;base64,/)
         })
+    })
+
+    it('keeps the message home when the outbox store will not take it, and sends nothing', async () => {
+        // Constitution rule 4: a send is accepted only once it is durably recorded. Storage that
+        // refuses it keeps the text where the user can still reach it — handed back through
+        // onError, as any pre-mutation refusal is — and no request leaves the page.
+        const sendMock = vi.fn(async () => {})
+        const api = createMockApi(sendMock)
+        const onError = vi.fn()
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        })
+        const { appendOptimisticMessage, removeOptimisticMessage } = await import('@/lib/message-window-store')
+        const appendMock = vi.mocked(appendOptimisticMessage)
+        const removeMock = vi.mocked(removeOptimisticMessage)
+
+        const { result } = renderHook(
+            () => useSendMessage(api, 'session-A', { onError }),
+            { wrapper: createWrapper() },
+        )
+
+        let accepted: SendMessageAcceptance | false = { attemptId: 'none' }
+        await act(async () => {
+            accepted = await result.current.sendMessage('the only copy of this text')
+        })
+        expect(accepted).toBe(false)
+        // Nothing left the composer for the wire: no POST, no row left up for it.
+        expect(sendMock).not.toHaveBeenCalled()
+        expect(appendMock).toHaveBeenCalledWith('session-A', expect.objectContaining({ localId: 'local-id-1' }))
+        expect(removeMock).toHaveBeenCalledWith('session-A', 'local-id-1')
+        // The text is the error's to hand back, with the local id of the send that went up.
+        expect(onError).toHaveBeenCalledTimes(1)
+        expect(onError.mock.calls[0][0]).toMatchObject({
+            sessionId: 'session-A',
+            text: 'the only copy of this text',
+            mutationStarted: false,
+            localId: 'local-id-1',
+        })
+        expect((onError.mock.calls[0][0] as { error: Error }).error).toBeInstanceOf(Error)
+        // The outbox carries it for this page, as a failed send: a retry is offered, nothing is dropped.
+        expect(listSends('session-A').map((send) => send.input.localId)).toEqual(['local-id-1'])
+        expect(listSends('session-A')[0]?.failed).toBeTruthy()
+        setItemSpy.mockRestore()
+    })
+
+    it('stops a send whose attempted mark will not persist, before its request leaves', async () => {
+        // The attempted mark is what keeps a page after a crash from posting a request that may
+        // have reached the hub. If it cannot be written, the request stays home and the send
+        // fails as one not sent.
+        const sendMock = vi.fn(async () => {})
+        const api = createMockApi(sendMock)
+        const onError = vi.fn()
+        let writes = 0
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            writes += 1
+            // The send itself is taken (first write); the attempted mark is not (the second).
+            if (writes > 1) throw new DOMException('Quota exceeded', 'QuotaExceededError')
+            return undefined
+        })
+
+        const { result } = renderHook(
+            () => useSendMessage(api, 'session-A', { onError }),
+            { wrapper: createWrapper() },
+        )
+
+        await act(async () => {
+            await result.current.sendMessage('mark this before it leaves')
+        })
+        await waitFor(() => {
+            expect(onError).toHaveBeenCalledTimes(1)
+        })
+        expect(sendMock).not.toHaveBeenCalled()
+        // Its row came back down — the text is the composer's again — and the error says why.
+        const { removeOptimisticMessage } = await import('@/lib/message-window-store')
+        expect(vi.mocked(removeOptimisticMessage)).toHaveBeenCalledWith('session-A', 'local-id-1')
+        expect(onError.mock.calls[0][0]).toMatchObject({
+            text: 'mark this before it leaves',
+            mutationStarted: true,
+            localId: 'local-id-1',
+        })
+        setItemSpy.mockRestore()
+    })
+
+    it('never sends an earlier version\'s unowned record as this account\'s: kept, not claimed, not replayed', async () => {
+        // The record's owner cannot be proven — the version that wrote it named no account — and
+        // a send of this very session is the dangerous case: claimed, its recovery would post it
+        // as this account's (constitution C4: 未证明归属不得自动发).
+        const sendMock = vi.fn(async () => {})
+        const getQueuedState = vi.fn(async () => ({
+            queuedLocalIds: [] as string[], indeterminateLocalIds: [] as string[], invokedLocalMessages: [] as { localId: string; invokedAt: number }[],
+        }))
+        const api = {
+            sendMessage: sendMock,
+            getQueuedState,
+            getOperationScope: () => '["https://hub.example",3]',
+        } as unknown as ApiClient
+        const unowned = JSON.stringify([{
+            input: {
+                sessionId: 'session-A', text: 'whose is this', localId: 'unowned-1',
+                createdAt: 1_000, scheduledAt: null, deliveryMode: 'queue', live: true, draftWrites: [],
+            },
+            failed: null, attemptedAt: Date.now() - 1_000,
+        }])
+        localStorage.setItem('berry:send-outbox:v1', unowned)
+
+        const { result } = renderHook(
+            () => useSendMessage(api, 'session-A'),
+            { wrapper: createWrapper() },
+        )
+
+        // Recovery finds nothing of this account's to ask about or send.
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+        expect(getQueuedState).not.toHaveBeenCalled()
+        expect(sendMock).not.toHaveBeenCalled()
+
+        // What this account's user sends goes out, under this account's key.
+        await act(async () => {
+            await result.current.sendMessage('one account\'s send')
+        })
+        await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+        expect(sendMock).toHaveBeenCalledWith('session-A', 'one account\'s send', 'local-id-1', undefined, undefined, 'queue', { signal: expect.any(AbortSignal) })
+        const scoped = localStorage.getItem(`berry:send-outbox:v1#${encodeURIComponent('["https://hub.example",3]')}`)
+        expect(JSON.parse(scoped ?? '[]')).toHaveLength(1)
+        // The unowned record is kept as it was, byte for byte, and none of it was sent.
+        expect(localStorage.getItem('berry:send-outbox:v1')).toBe(unowned)
     })
 
     it('does not call onSuccess when blocked', () => {
@@ -2041,6 +2167,50 @@ describe('a live session', () => {
             // The hub has nothing of it: it goes out again, under its own id.
             await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2))
             expect(sendMessage).toHaveBeenLastCalledWith('session-A', 'still going', 'local-a', undefined, undefined, 'queue', { signal: expect.any(AbortSignal) })
+        })
+
+        it('a hub that cannot be asked settles nothing: the send is not posted again, its row says its fate is unverified, and the queue is kept for a page that asks again', async () => {
+            // The POST may have reached the hub — its answer was lost with the page that went out —
+            // and the receipt check fails: a silence is not the hub's having nothing (constitution
+            // rule 2), and what may have landed is not sent again on the strength of one.
+            const { posts, api, sendMessage, getQueuedState, nothing } = holdingApi()
+            const { updateMessageStatus } = await import('@/lib/message-window-store')
+            vi.mocked(updateMessageStatus).mockClear()
+            const page = await sendOneFrom(api, 'maybe it arrived')
+            await goesOutWithTheWire(posts)
+            expect(listSends('session-A')[0]).toMatchObject({ failed: null })
+            page.unmount()
+
+            // The page that comes after asks the hub; the hub does not answer.
+            reload()
+            window.messages = [{ localId: 'local-a', id: 'local-a', createdAt: 1_000, invokedAt: null, status: 'queued' }]
+            getQueuedState.mockRejectedValueOnce(new Error('HTTP 503 Service Unavailable'))
+            const asked = mount(api)
+            await waitFor(() => expect(getQueuedState).toHaveBeenCalledWith('session-A', ['local-a']))
+            await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+            // The one request the message ever had is still the only one.
+            expect(sendMessage).toHaveBeenCalledTimes(1)
+            // The row says what happened: a failed one, carrying why its fate is unverified.
+            expect(updateMessageStatus).toHaveBeenCalledWith('session-A', 'local-a', 'failed')
+            expect(getSendFailure('session-A', 'local-a')).toBe(SEND_FATE_UNVERIFIED)
+            // The queue is not lost: the entry stays — on its way, not marked failed, so it is not
+            // dropped and not replayed by the next page either.
+            expect(listSends('session-A')[0]).toMatchObject({ failed: null })
+            expect(listSends('session-A')[0]?.attemptedAt).toEqual(expect.any(Number))
+            expect(failedSends('session-A').has('local-a')).toBe(false)
+            asked.unmount()
+
+            // The page that comes after that asks again; the hub answers this time — it has the
+            // message — and the send is settled from the receipt, never re-posted.
+            reload()
+            window.messages = [{ localId: 'local-a', id: 'local-a', createdAt: 1_000, invokedAt: null, status: 'queued' }]
+            getQueuedState.mockResolvedValueOnce({ ...nothing, invokedLocalMessages: [{ localId: 'local-a', invokedAt: Date.now() }] })
+            const settled = mount(api)
+            await waitFor(() => expect(getQueuedState).toHaveBeenCalledTimes(2))
+            await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+            expect(sendMessage).toHaveBeenCalledTimes(1)
+            expect(listSends('session-A')).toEqual([])
+            settled.unmount()
         })
 
         it('nothing more is posted by a page on its way out: what was typed behind goes out again with the page that comes after, in order and behind it', async () => {

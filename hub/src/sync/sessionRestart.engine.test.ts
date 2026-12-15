@@ -71,6 +71,10 @@ type Internals = {
     dshIdleSince: Map<string, number>
     sweepIdleDshRecycleOnce(now: number): Promise<boolean>
     stops: { stopping: Map<string, unknown>; requests: Map<string, unknown> }
+    recovery: {
+        cancel(id: string, reason: string): void
+        stopFenced(namespace: string, sessionId: string): boolean
+    }
     resolveLocalResumeTarget(sessionId: string, namespace: string, opts?: { persist?: boolean }): { type: string }
     stopped: boolean
 }
@@ -366,8 +370,8 @@ describe('restarting a session in a process of the build the runner starts now',
         expect(engine.getSession(session.id)?.active).toBe(true)
     })
 
-    it('restarts once more a session a previous hub was in the middle of restarting, and takes the mark off it', async () => {
-        const { engine, store, internals, dshSession, processCame } = make()
+    it('transfers an interrupted restart to durable verification without another abort or spawn', async () => {
+        const { engine, store, internals, dshSession } = make()
         const session = dshSession('restart-interrupted', { hostPid: 4242 })
         const row = engine.getSession(session.id)!
         store.sessions.updateSessionMetadata(session.id, {
@@ -376,19 +380,95 @@ describe('restarting a session in a process of the build the runner starts now',
         }, row.metadataVersion, 'default')
         internals.sessionCache.refreshSession(session.id)
         ;(engine.getSession(session.id) as { active: boolean }).active = false
-        // The hub has been up longer than the grace it gives its sessions to come back by themselves.
-        engine.restartConfig.startedAt = Date.now() - 120_000
-        ;(internals.rpcGateway as unknown as { rpcCall: (method: string, params: unknown) => Promise<unknown> }).rpcCall = (async (method: string, params: unknown) => {
-            if (method !== 'm-work:spawn-happy-session') return { type: 'error', message: method }
-            processCame(session.id, 5150)
-            return { type: 'success', sessionId: (params as { sessionId?: string }).sessionId ?? 'spawned' }
-        }) as never
-
+        const calls: string[] = []
+        ;(internals.rpcGateway as unknown as { rpcCall: (method: string) => Promise<unknown> }).rpcCall = async method => calls.push(method)
         await internals.resumeInterruptedRestarts()
-
-        expect(engine.getSession(session.id)?.active).toBe(true)
-        expect(engine.getSession(session.id)?.metadata?.hostPid).toBe(5150)
+        expect(calls).toEqual([])
+        expect(engine.getSession(session.id)?.active).toBe(false)
         expect(engine.getSession(session.id)?.metadata?.restartPendingAt).toBeUndefined()
+        expect(engine.listRecoveryItems('default')).toMatchObject([{ sessionId: session.id, reason: 'interrupted_restart' }])
+    })
+
+    it('leaves a session a person stopped alone, until the hand that opens it again', async () => {
+        const { engine, internals, stopped, spawns, dshSession, setSpawn, processCame } = make()
+        const session = dshSession('stop-fence', { hostPid: 4242 })
+        // What the stop path writes before it ends the process (see `stopSession`).
+        internals.recovery.cancel(session.id, 'stopped')
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(true)
+
+        // The idle sweep's recycle: neither an end of the process nor a spawn.
+        expect(await internals.reopenEarlierDshProcess(session)).toBe(false)
+        expect(stopped).toEqual([])
+        expect(spawns).toEqual([])
+
+        // A restart asked for by hand says why it stands back, and asks nothing of the machine.
+        expect(await engine.restartSessionNow(session.id, 'default')).toMatchObject({ outcome: 'skipped', reason: 'user_stopped' })
+        expect(stopped).toEqual([])
+        expect(spawns).toEqual([])
+
+        // The end report of the process the stop ended does not retire the fence either.
+        engine.handleSessionEnd({ sid: session.id, time: Date.now(), reason: 'terminated' })
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(true)
+        expect(await engine.restartSessionNow(session.id, 'default')).toMatchObject({ outcome: 'skipped', reason: 'user_stopped' })
+
+        // The person opens the session again: the resume answers for that stop, and a restart can have it once more.
+        let nextPid = 5150
+        setSpawn(() => {
+            processCame(session.id, nextPid)
+            nextPid += 1110
+            return { type: 'success', sessionId: session.id }
+        })
+        expect((await engine.resumeSession(session.id, 'default')).type).toBe('success')
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(false)
+        expect(await engine.restartSessionNow(session.id, 'default')).toMatchObject({ outcome: 'restarted', afterHostPid: 6260 })
+    })
+
+    it('tells an automatic resume of a stopped session to stand back, and only a hand answers for the stop', async () => {
+        const { engine, internals, spawns, dshSession, setSpawn } = make()
+        const session = dshSession('stop-fence-automatic', { hostPid: 4242 })
+        internals.recovery.cancel(session.id, 'stopped')
+        setSpawn(() => {
+            throw new Error('an automatic path must not reach the spawn of a session its owner stopped')
+        })
+
+        // The background wake's own resume: refused twice over — before it queues, before it executes.
+        const refused = await engine.resumeSession(session.id, 'default', { origin: 'automatic' })
+        expect(refused).toMatchObject({ type: 'error', code: 'user_stopped' })
+        expect(spawns).toEqual([])
+        // The refusal left the fence standing: the session is still not one to end, reopen or restart.
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(true)
+        expect(await engine.restartSessionNow(session.id, 'default')).toMatchObject({ outcome: 'skipped', reason: 'user_stopped' })
+
+        // A hand opening the session again is the one thing the stop was waiting for.
+        setSpawn(() => ({ type: 'success', sessionId: session.id }))
+        expect((await engine.resumeSession(session.id, 'default')).type).toBe('success')
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(false)
+    })
+
+    it('does not let an automatic resume that succeeds answer for a stop that landed under it', async () => {
+        const { engine, internals, dshSession, setSpawn } = make()
+        const session = dshSession('stop-fence-race', { hostPid: 4242 })
+        // A wake's resume of an idle session, hanging in the middle of its spawn.
+        ;(engine.getSession(session.id) as { active: boolean }).active = false
+        let finishSpawn!: (value: unknown) => void
+        setSpawn(() => new Promise(resolve => { finishSpawn = resolve }))
+        const waking = engine.resumeSession(session.id, 'default', { origin: 'automatic' })
+        // The wake's resume reaches its spawn and hangs there.
+        await new Promise<void>(resolve => setImmediate(resolve))
+
+        // The owner stops the session while the wake's resume is under way.
+        internals.recovery.cancel(session.id, 'stopped')
+        finishSpawn({ type: 'success', sessionId: session.id })
+        expect((await waking).type).toBe('success')
+
+        // The wake's success did not answer for the stop: the fence is standing, and what it fences holds.
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(true)
+        expect(await engine.restartSessionNow(session.id, 'default')).toMatchObject({ outcome: 'skipped', reason: 'user_stopped' })
+
+        // A hand does answer for it.
+        setSpawn(() => ({ type: 'success', sessionId: session.id }))
+        expect((await engine.resumeSession(session.id, 'default')).type).toBe('success')
+        expect(internals.recovery.stopFenced('default', session.id)).toBe(false)
     })
 })
 

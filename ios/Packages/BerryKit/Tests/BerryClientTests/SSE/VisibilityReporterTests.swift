@@ -89,4 +89,28 @@ struct VisibilityReporterTests {
         try? await Task.sleep(nanoseconds: 50_000_000)
         #expect(recorder.snapshot().isEmpty)
     }
+
+    @Test func delayed404CannotForgetReplacementOrSendAnotherRequestForDeadPipe() async {
+        let recorder = Recorder()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let reporter = VisibilityReporter { id, visibility in
+            try recorder.record(id, visibility)
+            if id == "old" {
+                for await _ in gate { break }
+                throw APIError(status: 404, body: "gone")
+            }
+        }
+        reporter.onHandshake(key: "global", subscriptionId: "old")
+        reporter.setForeground(false)
+        #expect(await waitUntil { recorder.snapshot().count == 1 })
+        reporter.setForeground(true)
+        reporter.onHandshake(key: "global", subscriptionId: "new")
+        reporter.setForeground(false)
+        #expect(await waitUntil { recorder.snapshot().contains { $0.0 == "new" } })
+        release.finish()
+        reporter.setForeground(true)
+        #expect(await waitUntil { recorder.snapshot().contains { $0.0 == "new" && $0.1 == .visible } })
+        #expect(recorder.snapshot().filter { $0.0 == "old" }.count == 1)
+        #expect(pairs(recorder.snapshot()) == ["old=hidden", "new=hidden", "new=visible"])
+    }
 }

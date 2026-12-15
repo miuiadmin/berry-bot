@@ -124,6 +124,7 @@ vi.mock('./utils/dshBackend', async (importOriginal) => {
                 opts
             })
             const backend = {
+                isTransportAlive: vi.fn(() => true),
                 initialize: vi.fn(async () => {
                     if (harness.initializeErrorQueue.length > 0) {
                         const error = harness.initializeErrorQueue.shift()
@@ -478,6 +479,32 @@ describe('DshRemoteLauncher', () => {
         await launcher.launch()
 
         expect(harness.permissionGetMode?.()).toBeUndefined()
+    })
+
+    it('attests a live pinned restore at the session-ready fence without sending a prompt', async () => {
+        harness.supportsResume = true
+        const queue = createQueue()
+        const session = createSession(queue, 'native')
+        Object.assign(session.client, { sessionId: 's' })
+        const calls = session.client.rpcHandlerManager.registerHandler.mock.calls
+        const handler = () => calls.find(([method]) => method === RPC_METHODS.ProbeDshResume)?.[1]
+        const onReady = vi.fn(() => { expect(handler()).toBeUndefined() })
+        const launcher = new DshRemoteLauncher(session as never, { hostStartMarker: 'marker', onReady })
+        const done = launcher.launch()
+        const challenge = { actionId: 'a', generation: 2 }
+        try {
+            await vi.waitFor(() => expect(handler()).toBeTypeOf('function'))
+            expect(onReady).toHaveBeenCalledOnce()
+            expect(await handler()(challenge)).toEqual({
+                ...challenge, ready: true, sessionId: 's', dshSessionId: 'native',
+                hostPid: process.pid, hostStartMarker: 'marker'
+            })
+            expect(harness.promptSessionIds).toEqual([])
+        } finally {
+            queue.close()
+            await done
+        }
+        expect(await handler()(challenge)).toEqual({ ready: false })
     })
 
     it('resumes the stored ACP session instead of creating a fresh one', async () => {

@@ -16,8 +16,9 @@ import {
 
 const useMachinesMock = vi.fn()
 const restartMachineRunnerMock = vi.fn(async () => ({ message: 'ok' }))
+const upgradeMachineRunnerMock = vi.fn()
 const useAppContextMock = vi.fn(() => ({
-    api: { restartMachineRunner: restartMachineRunnerMock } as never,
+    api: { restartMachineRunner: restartMachineRunnerMock, upgradeMachineRunner: upgradeMachineRunnerMock } as never,
     token: 't',
     baseUrl: 'http://localhost',
 }))
@@ -104,6 +105,7 @@ describe('RunnerVersionSkewBanner', () => {
         setRunnerSkewMinimized(false)
         clearRunnerSkewTempDismiss()
         restartMachineRunnerMock.mockClear()
+        upgradeMachineRunnerMock.mockReset()
     })
 
     afterEach(() => {
@@ -299,5 +301,86 @@ describe('RunnerVersionSkewBanner', () => {
         await waitFor(() => {
             expect(screen.queryByTestId('runner-version-skew-banner')).not.toBeInTheDocument()
         })
+    })
+
+    it('says an upgrade answer of phase pending is not a completed upgrade, and not an error', async () => {
+        useMachinesMock.mockReturnValue({
+            machines: [
+                makeMachine({
+                    id: 'old',
+                    metadata: {
+                        host: 'proxmox',
+                        platform: 'linux',
+                        happyCliVersion: '0.20.0',
+                        capabilities: ['upgrade-runner'],
+                    },
+                }),
+            ],
+            isLoading: false,
+            error: null,
+        })
+        upgradeMachineRunnerMock.mockResolvedValue({
+            status: 'upgraded',
+            currentVersion: '0.20.0',
+            targetVersion: '0.21.0',
+            message: 'Runner 0.21.0 owns the service lock; session verification pending',
+            handoffTriggered: true,
+            phase: 'pending',
+        })
+
+        render(
+            <I18nProvider>
+                <RunnerVersionSkewBanner />
+            </I18nProvider>,
+        )
+
+        fireEvent.click(screen.getByTestId('runner-version-skew-upgrade-old'))
+
+        // "Not confirmed yet", in the banner's own amber voice — the runner's message kept, the
+        // completion claim withheld. And it is not reported as an error.
+        await waitFor(() => {
+            expect(screen.getByTestId('runner-version-skew-upgrade-pending')).toHaveTextContent(
+                /Upgrade not confirmed yet: Runner 0\.21\.0 owns the service lock/,
+            )
+        })
+        expect(screen.queryByTestId('runner-version-skew-restart-error')).not.toBeInTheDocument()
+    })
+
+    it('keeps a phase-verified upgrade answer as it came, without the pending notice', async () => {
+        useMachinesMock.mockReturnValue({
+            machines: [
+                makeMachine({
+                    id: 'old',
+                    metadata: {
+                        host: 'proxmox',
+                        platform: 'linux',
+                        happyCliVersion: '0.20.0',
+                        capabilities: ['upgrade-runner'],
+                    },
+                }),
+            ],
+            isLoading: false,
+            error: null,
+        })
+        upgradeMachineRunnerMock.mockResolvedValue({
+            status: 'upgraded',
+            currentVersion: '0.20.0',
+            targetVersion: '0.21.0',
+            message: 'Runner upgraded to 0.21.0 and verified',
+            handoffTriggered: true,
+            phase: 'verified',
+        })
+
+        render(
+            <I18nProvider>
+                <RunnerVersionSkewBanner />
+            </I18nProvider>,
+        )
+
+        fireEvent.click(screen.getByTestId('runner-version-skew-upgrade-old'))
+
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('old'))
+        expect(screen.queryByTestId('runner-version-skew-upgrade-pending')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('runner-version-skew-restart-error')).not.toBeInTheDocument()
     })
 })

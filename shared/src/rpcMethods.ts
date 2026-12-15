@@ -77,6 +77,7 @@ export const RPC_METHODS = {
     ListKimiReasoningEffortOptions: 'listKimiReasoningEffortOptions',
     ListKimiModelsForCwd: 'listKimiModelsForCwd',
     ListKimiModels: 'listKimiModels',
+    ProbeDshResume: 'probe-dsh-resume',
     ListDshModels: 'listDshModels',
     ListDshModelsForMachine: 'listDshModelsForMachine',
     ListHermesModels: 'listHermesModels',
@@ -129,5 +130,10 @@ export function getSessionStopPreparationMethod(machineId: string, pid: number):
  * denyPermission.
  */
 export const PERMISSION_REQUEST_NOT_FOUND_MESSAGE = 'Permission request not found or already resolved' as const
+
+/** Read-only CLI evidence, never a request to load a session or send a turn. */
+export type DshResumeBinding = { hostPid: number; hostStartMarker: string; dshSessionId: string }
+export type DshResumeProbe = { actionId: string; generation: number }
+export type DshResumeProof = DshResumeProbe & DshResumeBinding & { sessionId: string; ready: true }
 
 export type RpcMethod = typeof RPC_METHODS[keyof typeof RPC_METHODS]

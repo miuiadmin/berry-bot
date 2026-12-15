@@ -32,6 +32,8 @@ export const MACHINE_CAPABILITIES = {
     ForkArchivedCodex: 'fork-archived-codex',
     DshHistoricalFork: RPC_METHODS.DshHistoricalFork,
     AgentAvailability: RPC_METHODS.AgentAvailability,
+    /** Accept the Core-reserved session identity for a new process, without reopening a native context. */
+    ReservedSpawn: 'reserved-spawn-v1',
     AgentQuotas: RPC_METHODS.AgentQuotas,
     CursorChatStoreStatus: RPC_METHODS.CursorChatStoreStatus,
     StopRunner: RPC_METHODS.StopRunner,
@@ -78,6 +80,7 @@ export type MachineCapability =
 export const CURRENT_MACHINE_CAPABILITIES: readonly MachineCapability[] = [
     MACHINE_CAPABILITIES.ForkArchivedCodex,
     MACHINE_CAPABILITIES.AgentAvailability,
+    MACHINE_CAPABILITIES.ReservedSpawn,
     MACHINE_CAPABILITIES.AgentQuotas,
     MACHINE_CAPABILITIES.CursorChatStoreStatus,
     MACHINE_CAPABILITIES.StopRunner,

@@ -2,6 +2,11 @@ package app.berry.companion.feature.chat
 
 import app.berry.companion.feature.chat.composer.ComposerSegment
 import app.berry.companion.feature.chat.composer.MentionSuggestion
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import app.berry.companion.feature.newsession.DataStoreNewSessionPrefs
+import app.berry.companion.feature.newsession.NewSessionForm
+import app.berry.companion.feature.newsession.NewSessionLogic
+import app.berry.companion.feature.newsession.PendingCreation
 import app.berry.data.send.OutboxSendInput
 import app.berry.data.send.SEND_OUTBOX_CAPACITY
 import app.berry.data.send.SendOutbox
@@ -67,6 +72,41 @@ class ChatViewModelOutboxTest {
 
     private fun input(localId: String, text: String = "m", createdAt: Long = clock) =
         OutboxSendInput(sessionId = SESSION_ID, text = text, localId = localId, createdAt = createdAt)
+
+    @get:Rule val tmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun `confirmed creation hands its first draft to just that chat and sends once under a distinct key`() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { tmp.root.resolve("draft.preferences_pb") }
+        val journal = DataStoreNewSessionPrefs(store, "account")
+        val drafts = journal.chatDrafts
+        val form = NewSessionForm(machineId = "machine", directory = "/repo", firstDraft = "first message")
+        val item = PendingCreation(form, NewSessionLogic.buildSpawnRequest(form, false).copy(requestId = "creation-key"))
+        journal.begin(item, emptyList())
+        journal.confirm(item, SESSION_ID)
+        val confirmed = item.copy(sessionId = SESSION_ID)
+        journal.finishNavigation(confirmed, null)
+        assertEquals(listOf(confirmed), journal.creations())
+        val api = OutboxApi().apply { sendGate = CompletableDeferred() }
+        val box = outbox()
+        val h = Harness(this, ScriptedTransport(listOf("ok")), api, sendOutbox = box, drafts = drafts,
+            localIdGenerator = { "send-key" })
+        h.viewModel.start()
+        h.viewModel.composer.first { it.text == "first message" }
+        assertTrue(api.sentIds().isEmpty())
+        h.viewModel.sendMessage()
+        val (target, message) = api.sendCalls.first { it.isNotEmpty() }.single()
+        assertEquals(SESSION_ID, target)
+        assertEquals("send-key", message.localId)
+        assertEquals(form.firstDraft, message.text)
+        assertNotNull(box.list(target).single().attemptedAt)
+        api.sendGate!!.complete(Unit)
+        box.version.first { box.list(target).isEmpty() }
+        runCurrent()
+        assertEquals(listOf("send-key"), api.sentIds())
+        assertNull(drafts.load(target))
+        assertTrue(journal.creations().isEmpty())
+        h.close()
+    }
 
     @Test
     fun `a send is carried while its request is out, and let go of when the hub answers`() = runTest {
@@ -289,7 +329,7 @@ class ChatViewModelOutboxTest {
     }
 
     @Test
-    fun `a hub that cannot be asked is taken as having nothing, and the send goes out again`() = runTest {
+    fun `offline legacy lookup stays unconfirmed and a later queue receipt prevents replay`() = runTest {
         val api = OutboxApi()
         val outbox = outbox()
         outbox.remember(input("local-a", text = "first"))
@@ -298,10 +338,32 @@ class ChatViewModelOutboxTest {
         api.queuedStateFailure = RuntimeException("offline")
         h.viewModel.start()
 
-        api.sendCalls.first { it.size == 1 }
-        assertEquals("local-a", api.sentIds().single())
+        h.viewModel.pendingReceipts.first { "local-a" in it }
+        assertTrue(api.sentIds().isEmpty())
+        assertNotNull(outbox.list(SESSION_ID).single().attemptedAt)
+        api.queuedStateFailure = null
+        api.queuedStateScript = { QueuedStateResponse(queuedLocalIds = listOf("local-a"), invokedLocalMessages = emptyList()) }
+        h.viewModel.retryFailedMessage("local-a")
+        outbox.version.first { outbox.list(SESSION_ID).isEmpty() }
+        assertTrue(api.sentIds().isEmpty())
         h.close()
-        runCurrent()
+    }
+
+    @Test fun `failed disk admission keeps first message in composer without a POST`() = runTest {
+        val api = OutboxApi()
+        val box = SendOutbox(object : SendOutboxStore {
+            override suspend fun load() = emptyList<app.berry.data.send.OutboxedSend>()
+            override fun save(entries: List<app.berry.data.send.OutboxedSend>) = throw java.io.IOException("full")
+        }, backgroundScope)
+        box.whenLoaded()
+        val h = harness(api, box)
+        h.viewModel.start()
+        h.viewModel.setComposerText("first")
+        h.viewModel.sendMessage()
+        h.viewModel.composer.first { it.text == "first" }
+        assertTrue(api.sentIds().isEmpty())
+        assertEquals(0, box.size())
+        h.close()
     }
 
     @Test

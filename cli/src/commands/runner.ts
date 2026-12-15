@@ -70,17 +70,6 @@ function extractWorkspaceRootArgs(args: string[]): string[] | undefined {
     return uniqueWorkspaceRoots.length > 0 ? uniqueWorkspaceRoots : undefined
 }
 
-async function waitForRunnerToStop(maxAttempts = 50): Promise<boolean> {
-    for (let i = 0; i < maxAttempts; i++) {
-        if (!(await checkIfRunnerRunningAndCleanupStaleState())) {
-            return true
-        }
-        await new Promise(resolve => setTimeout(resolve, 100))
-    }
-
-    return false
-}
-
 export const runnerCommand: CommandDefinition = {
     name: 'runner',
     requiresRuntimeAssets: true,
@@ -161,14 +150,12 @@ export const runnerCommand: CommandDefinition = {
 
         if (runnerSubcommand === 'start') {
             if (await checkIfRunnerRunningAndCleanupStaleState()) {
-                console.log('Existing runner detected, stopping it before starting a new one...')
-                await stopRunner()
-
-                if (!(await waitForRunnerToStop())) {
-                    console.error('Failed to stop existing runner')
-                    process.exit(1)
-                }
+                console.log('Berry Agent is already running; keeping the existing service and workspace permissions.')
+                if (workspaceRoots?.length) console.warn('New roots were not applied. Stop and start explicitly to change permissions.')
+                return
             }
+            const { resumeRunnerInstallation } = await import('@/runner/installation')
+            await resumeRunnerInstallation()
 
             const childArgs = ['runner', 'start-sync']
             if (workspaceRoots?.length) {
@@ -231,7 +218,7 @@ export const runnerCommand: CommandDefinition = {
 ${chalk.bold('berry-bot runner')} - Runner management
 
 ${chalk.bold('Usage:')}
-  berry-bot runner start              Start the runner (replaces existing runner)
+  berry-bot runner start              Start Berry Agent (reuse if already running)
   berry-bot runner stop               Stop the runner (sessions stay alive)
   berry-bot runner status             Show runner status
   berry-bot runner upgrade            Install the latest published runner (--check, --asset <file>, --version <x.y.z>, --mirror <url>, --force, --no-restart)
@@ -249,7 +236,7 @@ ${chalk.bold('Options:')}
   ${chalk.cyan('berry-bot doctor clean')}
 
 ${chalk.bold('Note:')} The runner runs in the background and manages Claude sessions.
-Running ${chalk.cyan('berry-bot runner start')} stops any existing runner first so new flags and environment variables take effect.
+Running ${chalk.cyan('berry-bot runner start')} keeps an existing service; explicitly stop and start to change flags.
 
 ${chalk.bold('To clean up runaway processes:')} Use ${chalk.cyan('berry-bot doctor clean')}
 `)

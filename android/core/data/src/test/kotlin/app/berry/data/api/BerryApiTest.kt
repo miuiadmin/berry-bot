@@ -649,6 +649,25 @@ class BerryApiTest {
     }
 
     @Test
+    fun `ambiguous spawn uses the original key and only GET follows`() {
+        val id = java.util.UUID.randomUUID().toString()
+        server.enqueue(ok("{}").setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(ok("""{"type":"success","sessionId":"created"}"""))
+        runBlocking {
+            kotlin.test.assertFailsWith<ApiError> {
+                session.api.spawnSession("m1", SpawnSessionRequest(directory = "/work", requestId = id))
+            }
+            assertEquals("created", session.api.lookupSpawn("m1", id).sessionId)
+        }
+        assertEquals(2, server.requestCount)
+        val post = server.takeRequest()
+        assertEquals(id, Json.parseToJsonElement(post.body.readUtf8()).jsonObject.getValue("requestId").jsonPrimitive.content)
+        val get = server.takeRequest()
+        assertEquals("GET", get.method)
+        assertEquals("/api/machines/m1/spawn/$id", get.path)
+    }
+
+    @Test
     fun `restart machine runner posts an empty json body and decodes the message`() {
         server.enqueue(ok("""{"message":"stop signal sent to supervised runner"}"""))
 
@@ -659,6 +678,60 @@ class BerryApiTest {
         assertEquals("/api/machines/m9/restart-runner", request.path)
         assertEquals("{}", request.body.readUtf8())
         assertEquals("stop signal sent to supervised runner", response.message)
+    }
+
+    @Test
+    fun `machine recovery report is a read-only GET that decodes the hub's items`() {
+        server.enqueue(
+            ok(
+                """{"items":[""" +
+                    """{"sessionId":"sess-1","status":"uncertain","reason":"restart_outcome_unknown","attempts":2,"nextCheckAt":1737000000000,"updatedAt":1736999000000},""" +
+                    """{"sessionId":"sess-2","status":"recovered","reason":"probe ok"}]}""",
+            ),
+        )
+
+        val response = runBlocking { session.api.getMachineRecovery("m9") }
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/machines/m9/recovery", request.path)
+        assertEquals(0, request.bodySize)
+        assertEquals(2, response.items.size)
+        assertEquals("uncertain", response.items[0].status)
+        assertEquals(2, response.items[0].attempts)
+        assertEquals("recovered", response.items[1].status)
+    }
+
+    @Test
+    fun `an older core's 404 on recovery stays an error never an empty report`() {
+        server.enqueue(ok("404 Not Found").setResponseCode(404))
+
+        runBlocking {
+            val error = kotlin.test.assertFailsWith<ApiError> { session.api.getMachineRecovery("m9") }
+            assertEquals(404, error.status)
+        }
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/machines/m9/recovery", request.path)
+    }
+
+    @Test
+    fun `upgrade runner answer keeps the phase the hub sent`() {
+        server.enqueue(
+            ok(
+                """{"status":"upgraded","currentVersion":"0.1.7","targetVersion":"0.1.8",
+                    "message":"Runner 0.1.8 owns the service lock; session verification pending",
+                    "handoffTriggered":true,"phase":"pending"}""",
+            ),
+        )
+
+        val response = runBlocking { session.api.upgradeMachineRunner("m9") }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/machines/m9/upgrade-runner", request.path)
+        assertEquals("pending", response.phase)
+        assertEquals("upgraded", response.status)
     }
 
     @Test

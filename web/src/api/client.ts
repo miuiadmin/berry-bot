@@ -1,3 +1,4 @@
+import type { MachineRecoveryResponse } from '@berry/protocol/apiTypes'
 import type { AgentDirectory, AgentProfile } from '@berry/protocol/agentDirectory'
 import { HUB_CLOCK_HEADER, HubClock, parseHubClockHeader } from '@/lib/hubClock'
 import { getConfiguredEndpointPool, isTransportFailureStatus, type EndpointPool } from '@/lib/endpointPool'
@@ -3914,6 +3915,22 @@ export class ApiClient {
         )
     }
 
+    /**
+     * One machine's recovery items as the hub's coordinator holds them (`GET /api/machines/:id/recovery`):
+     * a read-only report of what is still owed to that machine's sessions — asking for it starts
+     * nothing. A hub from before the route answers `404`, which is "this hub cannot say", never
+     * "nothing is outstanding": the caller must not turn that into a zero-count success.
+     */
+    async getMachineRecovery(
+        machineId: string,
+        options?: { signal?: AbortSignal }
+    ): Promise<MachineRecoveryResponse> {
+        return await this.request(
+            `/api/machines/${encodeURIComponent(machineId)}/recovery`,
+            { signal: options?.signal, cache: 'no-store' }
+        )
+    }
+
     async upgradeMachineRunner(
         machineId: string,
         request: UpgradeRunnerRequest = {},
@@ -3964,6 +3981,34 @@ export class ApiClient {
         )
     }
 
+    /** Persisted writes are scoped more narrowly than cosmetic namespace preferences. */
+    getOperationScope(): string | null {
+        const scope = this.getReadStateScope()
+        if (!scope) return null
+        const parts = this.getAuthToken()?.split('.')
+        if (!parts) return null
+        if (parts.length !== 3) return scope
+        try {
+            const payload = parts[1]!.replace(/-/g, '+').replace(/_/g, '/')
+            const uid = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).uid
+            return Number.isSafeInteger(uid) ? JSON.stringify([scope, uid]) : null
+        } catch { return null }
+    }
+
+    async getSpawnReceipt(machineId: string, requestId: string): Promise<SpawnResponse> {
+        const token = this.getAuthToken()
+        if (!token) throw new Error('Authentication required')
+        const identity = { token, origin: this.getActiveTransportOrigin() }
+        const result = await this.request<SpawnResponse>(
+            `/api/machines/${encodeURIComponent(machineId)}/spawn/${encodeURIComponent(requestId)}`,
+            { method: 'GET', cache: 'no-store', commandIdentity: identity }
+        )
+        if (!this.sameCommandIdentity(identity)) throw new Error('Account changed during session recovery')
+        if (result?.type === 'success' && typeof result.sessionId === 'string' && result.sessionId.trim()) return result
+        if (result?.type === 'error' && typeof result.message === 'string') return result
+        throw new Error('Invalid session creation receipt')
+    }
+
     async spawnSession(
         machineId: string,
         directory: string,
@@ -3982,9 +4027,13 @@ export class ApiClient {
         requestId: string = randomId()
     ): Promise<SpawnResponse> {
         // A process has to start: the hub gives the spawn 30s (60s for Codex) and then up to 15s for the session to come up.
-        return await this.request<SpawnResponse>(`/api/machines/${encodeURIComponent(machineId)}/spawn`, {
+        const token = this.getAuthToken()
+        if (!token) throw new Error('Authentication required')
+        const identity = { token, origin: this.getActiveTransportOrigin() }
+        const result = await this.request<SpawnResponse>(`/api/machines/${encodeURIComponent(machineId)}/spawn`, {
             method: 'POST',
-            timeoutMs: null,
+            timeoutMs: 90_000,
+            commandIdentity: identity,
             body: JSON.stringify({
                 directory,
                 agent,
@@ -4002,6 +4051,8 @@ export class ApiClient {
                 requestId
             })
         })
+        if (!this.sameCommandIdentity(identity)) throw new Error('Account changed during session creation')
+        return result
     }
 
     private checkDirectoryRead(generation: number, options?: DirectoryOptions): void {

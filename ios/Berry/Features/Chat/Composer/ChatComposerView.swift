@@ -138,6 +138,7 @@ struct ChatComposerView: View {
                             font: .systemFont(ofSize: typography.bodySize, weight: typography.boldText ? .semibold : .regular),
                             accessibilityLabel: scratchlistMode
                                 ? String(localized: "Keep an instruction for later…") : String(localized: "Message the agent…"),
+                            focusRequest: interactor.composerFocusRequest,
                             onReturn: {
                                 handleReturn(composer, attachments: attachments,
                                              mentions: mentionSuggestions, slashCommands: slashSuggestions)

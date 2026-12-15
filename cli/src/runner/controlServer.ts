@@ -12,6 +12,9 @@ import { TrackedSession } from './types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/rpcTypes';
 
 export function startRunnerControlServer({
+  controlKey,
+  canManage,
+  canStop,
   getChildren,
   stopSession,
   spawnSession,
@@ -19,6 +22,9 @@ export function startRunnerControlServer({
   requestHandoff,
   onHappySessionWebhook
 }: {
+  controlKey: string;
+  canManage: () => boolean;
+  canStop?: () => boolean;
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
@@ -29,6 +35,14 @@ export function startRunnerControlServer({
   return new Promise((resolve) => {
     const app = fastify({
       logger: false // We use our own logger
+    });
+
+    // Loopback is shared by all OS users. This private capability rotates on every start.
+    app.addHook('onRequest', async (request, reply) => {
+      if (!controlKey || request.headers.authorization !== `Bearer ${controlKey}`) {
+        return reply.code(403).send({ error: 'Invalid service capability' });
+      }
+      if (!canManage() && !(request.url === '/stop' && canStop?.())) return reply.code(409).send({ error: 'Service transferring or stopped' });
     });
 
     // Set up Zod type provider
@@ -199,12 +213,8 @@ export function startRunnerControlServer({
     }, async () => {
       logger.debug('[CONTROL SERVER] Stop runner request received');
 
-      // Give time for response to arrive
-      setTimeout(() => {
-        logger.debug('[CONTROL SERVER] Triggering runner shutdown');
-        requestShutdown();
-      }, 50);
-
+      // Persist user intent before acknowledging the request.
+      requestShutdown();
       return { status: 'stopping' };
     });
 

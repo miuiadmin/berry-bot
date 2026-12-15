@@ -1,6 +1,7 @@
 import React from 'react'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import type { DshResumeProbe, DshResumeProof } from '@berry/protocol/rpcMethods'
 import { DeleteMessagesRpcRequestSchema, RPC_METHODS } from '@berry/protocol'
 import { runDshNativeDelete } from './utils/dshNativeDeleteHelper'
 import { logger } from '@/ui/logger'
@@ -188,6 +189,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             now?: () => number
             onModelRollback?: (model: string | null) => void
             onConfigDiscovered?: (model: string | null) => void
+            hostStartMarker?: string
             onReady?: () => void
             /** A reasoning-effort switch failed (or the model exposes no
              * thought_level option): the argument is the live effort
@@ -1100,6 +1102,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         readiness.backend = backend
 
         let acpSessionId: string
+        let restored = false
         try {
             if (!opts.prepared) {
                 if (this.pendingHandoffSessionId) await backend.initialize({ timeoutMs: 10_000, expectedProtocolVersion: 1 })
@@ -1119,6 +1122,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             const resumeSessionId = handoffId ?? this.session.sessionId
             if (resumeSessionId) {
                 acpSessionId = await this.restorePinnedSession(backend, resumeSessionId)
+                restored = true
             } else {
                 acpSessionId = await backend.newSession({
                     cwd: this.session.path,
@@ -1248,7 +1252,23 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         this.launchedCatalogRevision = catalogRevision
         this.pendingHandoffSessionId = null
         this.reloadGate?.noteSpawned(fingerprint)
-        if (!opts.respawn) this.opts.onReady?.()
+        if (!opts.respawn) {
+            this.opts.onReady?.()
+            // Publish at the same fence as session-ready, only for a validated
+            // restore. A subsequent backend replacement invalidates this proof.
+            const hostStartMarker = this.opts.hostStartMarker
+            if (hostStartMarker && this.session.sessionId === acpSessionId && restored) {
+                this.session.client.rpcHandlerManager.registerHandler(RPC_METHODS.ProbeDshResume, async (probe: DshResumeProbe) => {
+                    if (this.shouldExit || this.backend !== backend || this.acpSessionEnded || this.respawnInProgress
+                        || this.acpSessionId !== acpSessionId || !backend.isTransportAlive()) return { ready: false }
+                    return {
+                        ready: true, actionId: probe.actionId, generation: probe.generation,
+                        sessionId: this.session.client.sessionId, dshSessionId: acpSessionId,
+                        hostPid: process.pid, hostStartMarker
+                    } satisfies DshResumeProof
+                })
+            }
+        }
     }
 
     /**

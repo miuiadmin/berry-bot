@@ -390,6 +390,8 @@ class NewSessionViewModel(
      * mounted here and invalidated by `applyAgyCatalogAnnouncement`). Null ⇒ nothing listens, nothing is asked for.
      */
     private val agyCatalogs: AgyCatalogAnnouncements? = null,
+    private val checkAccount: suspend () -> Unit = {},
+    private val shareBatchId: String? = null,
 ) {
     private val form = MutableStateFlow(NewSessionForm())
     private val prefsData = MutableStateFlow(NewSessionPrefsData())
@@ -605,7 +607,100 @@ class NewSessionViewModel(
     private var pendingCursorBase: String? = null
 
     private var suppressSuggestions = false
-    private var spawnInFlight = false
+    @Volatile private var spawnInFlight = false
+    private val pending = MutableStateFlow<List<PendingCreation>>(emptyList())
+    val creations: StateFlow<List<PendingCreation>> = pending
+    val showRecovery = MutableStateFlow(false)
+    val journalError = MutableStateFlow(false)
+    @Volatile private var loaded = false
+    @Volatile private var navigating: PendingCreation? = null
+    val createdShareBatchId get() = when (val item = navigating) {
+        null -> shareBatchId
+        else -> item.shareBatchId
+    }
+    fun confirmedCreation(id: String) = navigating?.takeIf { it.sessionId == id }
+
+    fun setFirstDraft(value: String) {
+        if (!spawnInFlight && !showRecovery.value) form.update { it.copy(firstDraft = value) }
+    }
+
+    fun separateCreation() {
+        if (spawnInFlight || navigating != null) return
+        // Retain unknown requests, but never copy their text into a different target.
+        showRecovery.value = false
+        spawnError.value = null
+    }
+
+    fun checkCreation(item: PendingCreation) {
+        if (!loaded || spawnInFlight || item !in pending.value || (navigating != null && navigating != item)) return
+        spawnInFlight = true
+        isSpawning.value = true
+        spawnError.value = null
+        scope.launch {
+            try {
+                checkAccount()
+                if (item.sessionId != null) openConfirmed(item)
+                else lookup(item)?.let { handleReceipt(item, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                journalError.value = true
+            } finally {
+                spawnInFlight = false
+                isSpawning.value = false
+            }
+        }
+    }
+
+    private suspend fun lookup(item: PendingCreation) = try {
+        gateway.lookupSpawn(item.machineId, item.requestId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // 404 on a legacy Core, pending/unknown, offline: none authorizes another POST.
+        null
+    }
+
+    private suspend fun openConfirmed(item: PendingCreation) {
+        val id = requireNotNull(item.sessionId)
+        checkAccount()
+        navigating = item
+        _spawned.emit(id)
+    }
+
+    private suspend fun handleReceipt(item: PendingCreation, result: app.berry.protocol.wire.SpawnResponse) {
+        checkAccount()
+        val id = result.sessionId
+        if (result.type == "success" && !id.isNullOrBlank()) {
+            prefs.confirm(item, id)
+            val confirmed = item.copy(sessionId = id)
+            pending.update { it - item + confirmed }
+            persistOnSuccess(item.machineId, item.request.directory, item.form, clearDraft = false)
+            openConfirmed(confirmed)
+        } else if (result.type == "error") {
+            spawnError.value = when (result.code) {
+                "runner_upgrade_required" -> strings.runnerUpgradeRequired
+                "agent_unavailable" -> strings.selectedAgentUnavailable
+                "outside_workspace_roots" -> strings.directoryOutsideWorkspaceRoots
+                else -> result.message ?: strings.createFailed
+            }
+            // A legacy runner can report a timeout as a generic error even after startup.
+            // Only an explicit pre-dispatch refusal permits retiring the creation key.
+            if (result.childStarted == false || (result.childStarted == null &&
+                    result.code in setOf("runner_upgrade_required", "agent_unavailable", "outside_workspace_roots"))) {
+                restoreRejected(item)
+            }
+        }
+    }
+
+    private suspend fun restoreRejected(item: PendingCreation) {
+        // A shelved request must not replace another in-progress form.
+        if (form.value.firstDraft.isNotBlank() && form.value != item.form) return
+        prefs.remove(item)
+        pending.update { it - item }
+        form.value = item.form
+        showRecovery.value = false
+    }
     private var directoryRequestVersion = 0L
 
     /**
@@ -647,12 +742,21 @@ class NewSessionViewModel(
             }
         }
         scope.launch {
+            try {
+                pending.value = prefs.creations()
+                showRecovery.value = pending.value.isNotEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                journalError.value = true
+                return@launch
+            }
             prefsData.value = runCatching { prefs.readPrefs() }.getOrDefault(NewSessionPrefsData())
             val draft = runCatching { prefs.readDraft() }.getOrNull()?.let(NewSessionLogic::sanitizeDraft)
             // Web `loadPreferredAgent`: the agent picked last, else Claude (the hub's default agent comes with its defaults).
             var initial = draft ?: NewSessionForm(agent = stickyAgent(prefsData.value) ?: "claude")
             draftRestored = draft != null
-            if (initialMachineId != null) {
+            if (initialMachineId != null && draft?.firstDraft.isNullOrBlank()) {
                 if (draft?.machineId != null && draft.machineId != initialMachineId) {
                     // Draft belongs to another machine (web `newSessionDraftMatchesMachine`).
                     initial = NewSessionForm(machineId = initialMachineId)
@@ -662,10 +766,11 @@ class NewSessionViewModel(
                     initial = initial.copy(machineId = initialMachineId)
                 }
             }
-            if (!initialDirectory.isNullOrBlank()) {
+            if (!initialDirectory.isNullOrBlank() && draft?.firstDraft.isNullOrBlank()) {
                 initial = initial.copy(directory = initialDirectory)
             }
             form.value = initial
+            loaded = true
             // Web `preserveRestoredDraftRef`: the first flavor pass after a
             // draft restore must not run the agent/machine/directory resets.
             preserveRestoredDraft = draft != null
@@ -702,7 +807,15 @@ class NewSessionViewModel(
             // backing out never loses input (web `newSessionFormDraft.ts`).
             launch {
                 form.drop(1).collectLatest { current ->
-                    runCatching { prefs.writeDraft(current) }
+                    if (!spawnInFlight && !showRecovery.value && navigating == null) {
+                        try {
+                            prefs.writeDraft(current)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            journalError.value = true
+                        }
+                    }
                 }
             }
 
@@ -718,6 +831,7 @@ class NewSessionViewModel(
                         if (form.value.directory.isBlank()) initializeMachineDirectory(current)
                         return@collect
                     }
+                    if (current != null && form.value.firstDraft.isNotBlank()) return@collect
                     val lastUsed = prefsData.value.lastMachineId
                     val target = machines.firstOrNull { it.id == lastUsed } ?: machines.first()
                     applyMachineSelection(target.id, resetDirectory = form.value.directory.isBlank())
@@ -1120,6 +1234,7 @@ class NewSessionViewModel(
      * it. Success emits [spawned]; failure lands in the inline error.
      */
     fun create() {
+        if (!loaded || showRecovery.value || navigating != null) return
         val current = form.value
         val machineId = current.machineId ?: return
         if (current.trimmedDirectory.isEmpty() || spawnInFlight) return
@@ -1148,6 +1263,8 @@ class NewSessionViewModel(
         spawnError.value = null
         scope.launch {
             try {
+                prefs.writeDraft(current)
+                checkAccount()
                 val directory = current.trimmedDirectory
                 val pathResult = gateway.pathsExist(machineId, listOf(directory))
                 val exists = pathResult.exists[directory]
@@ -1192,6 +1309,14 @@ class NewSessionViewModel(
                             }
                         }
                     }
+                }
+                if (current.firstDraft.isNotBlank() && when (current.agent) {
+                        "codex" -> codexImport.state.value.selectedSession != null
+                        "pi" -> piImport.state.value.selectedSession != null
+                        else -> LocalImportFlavor.of(current.agent)?.let { localImports[it]?.state?.value?.selectedSession } != null
+                    }) {
+                    spawnError.value = strings.createFailed
+                    return@launch
                 }
                 // Codex import-at-create (web `handleCreate` codex-import
                 // branch): runs after the directory gates, before a spawn.
@@ -1264,18 +1389,30 @@ class NewSessionViewModel(
                 }
 
                 val request = buildSpawnRequest(current, codexFastTierVisible(current))
-                val result = gateway.spawn(machineId, request)
-                if (result.type == "success" && result.sessionId != null) {
-                    persistOnSuccess(machineId, directory, current)
-                    _spawned.tryEmit(result.sessionId!!)
-                } else {
-                    spawnError.value = when (result.code) {
-                        "runner_upgrade_required" -> strings.runnerUpgradeRequired
-                        "agent_unavailable" -> strings.selectedAgentUnavailable
-                        "outside_workspace_roots" -> strings.directoryOutsideWorkspaceRoots
-                        else -> result.message ?: strings.createFailed
+                    .copy(requestId = java.util.UUID.randomUUID().toString())
+                val item = PendingCreation(current, request, shareBatchId)
+                checkAccount()
+                prefs.begin(item, pending.value)
+                pending.update { it + item }
+                showRecovery.value = true
+                form.update { it.copy(firstDraft = "") }
+                val result = try {
+                    checkAccount()
+                    gateway.spawn(machineId, request)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is ApiError && e.status in setOf(400, 403, 404, 409, 422) &&
+                        (modelUnavailableRefusal(e) != null || e.code in setOf(
+                            "runner_upgrade_required", "agent_unavailable", "outside_workspace_roots",
+                        ))) {
+                        restoreRejected(item)
+                        throw e
                     }
+                    checkAccount()
+                    lookup(item) ?: throw e
                 }
+                handleReceipt(item, result)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: ApiError) {
@@ -2257,7 +2394,7 @@ class NewSessionViewModel(
     private fun worktreeNameBlocks(current: NewSessionForm): Boolean =
         current.sessionType == SESSION_TYPE_WORKTREE && worktreeNameError(current.worktreeName) != null
 
-    private suspend fun persistOnSuccess(machineId: String, directory: String, created: NewSessionForm) {
+    private suspend fun persistOnSuccess(machineId: String, directory: String, created: NewSessionForm, clearDraft: Boolean = true) {
         // Web saves the codex service tier only while the fast tier was
         // visible at create time (`showCodexFastMode`).
         val codexFastTierVisible = created.agent == "codex" &&
@@ -2278,7 +2415,7 @@ class NewSessionViewModel(
         }
         prefsData.value = updated
         runCatching { prefs.writePrefs(updated) }
-        runCatching { prefs.clearDraft() }
+        if (clearDraft) runCatching { prefs.clearDraft() }
     }
 
     /**

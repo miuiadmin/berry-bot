@@ -118,6 +118,12 @@ private class FakeGateway : NewSessionGateway {
     var spawnResult: SpawnResponse = SpawnResponse(type = "success", sessionId = "s-new")
     /** When set, the spawn request fails with it (a hub that answered 4xx/5xx). */
     var spawnThrows: Exception? = null
+    val lookups = mutableListOf<Pair<String, String>>()
+    var receipt: SpawnResponse? = null
+    override suspend fun lookupSpawn(machineId: String, requestId: String): SpawnResponse? {
+        lookups += machineId to requestId
+        return receipt
+    }
     var codexResult: CodexModelsResponse = CodexModelsResponse(success = true, models = emptyList())
     var codexThrows: Exception? = null
     var codexSessionsResult: CodexLocalSessionsResponse =
@@ -368,6 +374,24 @@ private class FakePrefs(
     var draft: NewSessionForm? = null,
 ) : NewSessionPrefs {
     var draftCleared = false
+    val journal = mutableListOf<PendingCreation>()
+    var failBegin = false
+    val bound = mutableMapOf<String, String>()
+    override suspend fun creations() = journal.toList()
+    override suspend fun begin(creation: PendingCreation, known: List<PendingCreation>) {
+        check(!failBegin && journal == known)
+        journal += creation
+        draft = null
+    }
+    override suspend fun confirm(creation: PendingCreation, sessionId: String) {
+        journal[journal.indexOf(creation)] = creation.copy(sessionId = sessionId)
+        bound[sessionId] = creation.form.firstDraft
+        draftCleared = true
+    }
+    override suspend fun remove(creation: PendingCreation) {
+        journal.remove(creation)
+        if (creation.sessionId == null) draft = creation.form
+    }
 
     override suspend fun readPrefs(): NewSessionPrefsData = stored
     override suspend fun writePrefs(data: NewSessionPrefsData) {
@@ -1226,6 +1250,104 @@ class NewSessionViewModelTest {
     }
 
     @Test
+    fun `lost reply and cold start use only the original key despite switching machines`() = runTest {
+        val gateway = FakeGateway().apply { spawnThrows = java.io.IOException("lost") }
+        val prefs = FakePrefs()
+        val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), prefs)
+        advanceUntilIdle()
+        vm.setDirectory("/repo")
+        vm.setFirstDraft("first message")
+        vm.create()
+        advanceUntilIdle()
+        val original = prefs.journal.single()
+        val id = java.util.UUID.fromString(original.requestId).toString()
+        assertEquals(id, gateway.spawnCalls.single().second.requestId)
+        assertFalse(encode(original.request).containsKey("firstDraft"))
+        assertEquals(listOf("m1" to id), gateway.lookups)
+        vm.create()
+        advanceUntilIdle()
+        val restored = buildViewModel(gateway, FakeMachineStore(listOf(machine("m2"))), prefs)
+        advanceUntilIdle()
+        restored.create()
+        restored.checkCreation(original)
+        advanceUntilIdle()
+        assertTrue(prefs.bound.isEmpty())
+        gateway.receipt = SpawnResponse(type = "success", sessionId = "original")
+        restored.checkCreation(original)
+        advanceUntilIdle()
+        assertEquals(1, gateway.spawnCalls.size)
+        assertEquals(List(3) { "m1" to id }, gateway.lookups)
+        assertEquals(mapOf("original" to "first message"), prefs.bound)
+        assertEquals("original", prefs.journal.single().sessionId)
+    }
+
+    @Test
+    fun `generic legacy timeout retains the key and original through another interruption`() = runTest {
+        val gateway = FakeGateway().apply { spawnResult = SpawnResponse(type = "error", message = "timeout") }
+        val prefs = FakePrefs()
+        val machines = FakeMachineStore(listOf(machine("m1")))
+        val vm = buildViewModel(gateway, machines, prefs)
+        advanceUntilIdle()
+        vm.setDirectory("/repo")
+        vm.setFirstDraft("original")
+        vm.create()
+        advanceUntilIdle()
+        val item = prefs.journal.single()
+        vm.create()
+        val restored = buildViewModel(gateway, machines, prefs)
+        advanceUntilIdle()
+        restored.checkCreation(item)
+        advanceUntilIdle()
+        assertEquals("original", prefs.journal.single().form.firstDraft)
+        assertEquals(1, gateway.spawnCalls.size)
+        assertEquals(listOf("m1" to item.requestId), gateway.lookups)
+        assertTrue(restored.showRecovery.value)
+    }
+
+    @Test fun `read back childStarted false retires the key and restores the draft without another spawn`() = runTest {
+        val gateway = FakeGateway().apply { spawnThrows = java.io.IOException("lost") }
+        val prefs = FakePrefs()
+        val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), prefs)
+        advanceUntilIdle()
+        vm.setDirectory("/repo")
+        vm.setFirstDraft("original")
+        vm.create()
+        advanceUntilIdle()
+        val pending = prefs.journal.single()
+        gateway.receipt = BerryJson.decodeFromString<SpawnResponse>("""{"type":"error","childStarted":false}""")
+        vm.checkCreation(pending)
+        advanceUntilIdle()
+        assertEquals(1, gateway.spawnCalls.size)
+        assertEquals("original", prefs.draft?.firstDraft)
+        assertTrue(prefs.journal.isEmpty())
+        assertFalse(vm.showRecovery.value)
+    }
+
+    @Test
+    fun `unavailable original machine does not retarget a restored draft`() = runTest {
+        val prefs = FakePrefs(draft = NewSessionForm(machineId = "m1", directory = "/original", firstDraft = "kept"))
+        val vm = buildViewModel(FakeGateway(), FakeMachineStore(listOf(machine("m2"))), prefs, initialMachineId = "m2")
+        advanceUntilIdle()
+        assertEquals("m1", vm.uiState.value.form.machineId)
+        assertEquals("/original", vm.uiState.value.form.directory)
+        assertEquals("kept", vm.uiState.value.form.firstDraft)
+    }
+
+    @Test
+    fun `local persistence failure prevents dispatch`() = runTest {
+        val gateway = FakeGateway()
+        val prefs = FakePrefs().apply { failBegin = true }
+        val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), prefs)
+        advanceUntilIdle()
+        vm.setDirectory("/repo")
+        vm.setFirstDraft("kept")
+        vm.create()
+        advanceUntilIdle()
+        assertTrue(gateway.spawnCalls.isEmpty())
+        assertEquals("kept", prefs.draft?.firstDraft)
+    }
+
+    @Test
     fun `spawn success persists prefs, clears draft and emits the session id`() = runTest {
         val gateway = FakeGateway()
         val prefs = FakePrefs(
@@ -1271,7 +1393,11 @@ class NewSessionViewModelTest {
         assertEquals("No runner", vm.uiState.value.spawnError)
         assertFalse(vm.uiState.value.isSpawning)
         assertFalse(prefs.draftCleared)
-        assertNotNull(prefs.draft) // edits persisted for back-out
+        // Unclassified legacy errors leave the original in the journal, not a second sendable draft.
+        assertEquals("/repo", prefs.journal.single().form.directory)
+        assertEquals("m1", prefs.journal.single().machineId)
+        assertNull(prefs.draft)
+        assertTrue(vm.showRecovery.value)
     }
 
     @Test
@@ -1322,9 +1448,11 @@ class NewSessionViewModelTest {
                 agent = "claude",
             )
         }
-        val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), FakePrefs())
+        val prefs = FakePrefs()
+        val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), prefs)
         advanceUntilIdle()
         vm.setDirectory("/repo")
+        vm.setFirstDraft("keep after explicit refusal")
         advanceUntilIdle()
         assertTrue(vm.uiState.value.canCreate)
 
@@ -1335,6 +1463,9 @@ class NewSessionViewModelTest {
         assertEquals(NewSessionStrings().selectedAgentUnavailable, vm.uiState.value.spawnError)
         assertEquals(availabilityCallsBeforeCreate, gateway.availabilityCalls.size)
         assertEquals(1, gateway.spawnCalls.size)
+        assertEquals("keep after explicit refusal", prefs.draft?.firstDraft)
+        assertTrue(prefs.journal.isEmpty())
+        assertFalse(vm.showRecovery.value)
     }
 
     @Test

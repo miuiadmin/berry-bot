@@ -8,7 +8,7 @@
 | 文件 | 是什么 |
 |---|---|
 | `swap-hub.sh` | 换装本体：固定顺序 + 每步校验 + 收据 + 失败自动回滚 + 单飞锁 |
-| `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，9 个场景 28 条断言，`bash` 即可跑 |
+| `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，临时目录内模拟进程和故障 |
 | `acceptance-restart.sh` | 验收：`/health` 版本、页面 bundle 是否带这一版、批量 plan 的 dryRun 不变量、单会话重启（唯一写操作，可选）；每步 PASS/FAIL/SKIP，任一 FAIL 退出码 1 |
 | `acceptance-restart.test.sh` | 上面的自测：假 `curl` + 一文件夹 fixture，20 个场景 / 57 条断言（含「批量不给 dryRun 就拒跑且不发任何请求」「设置文件整份当 token 会被拒」） |
 | `../systemd/berry-hub.service.d/20-build-tag.conf.example` | 脚本写的那份 drop-in 的模板（`BERRY_BUILD_TAG`） |
@@ -22,6 +22,14 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 ```
 
 批量重启不给 `--dry-run` 时脚本**直接拒跑**（退出 2，一个请求都不发）；它唯一会写的操作是 `--restart-session <id>` 那一个会话。
+
+## 生产空闲检查
+
+生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前、准备停机前以及旧进程退出后各检查一次。末次检查若发现新写入，保留原配置和数据库，恢复原服务并记录 `deferred-after-drain`；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /path/to/hapi.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间）、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装须显式传 `--service hapi-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
+
+### 未决事项的处理
+
+`review` 只返回未结类别、负责方与下一步，不含账号、设备名、会话正文或凭据。`pending_*` 需要从 Core 查询原命令或创建回执。`unresolved_commands` 要由 Core 对照原操作与投递记录，`unresolved_creations` 要由设备核实预留会话身份。未确认消息应核实原消费确认，未完轮次应核实原任务；只有原会话所有者能决定待审批请求。`unknown`、未识别状态和空状态都不会通过空闲检查。请勿为满足门禁重发、删除或改写现有数据。数据库备份仅供人工灾难恢复，应用回滚保留新写入。
 
 ## 一次换装
 
@@ -38,63 +46,40 @@ sha256sum berry-bot            # 与 release 的 checksums 比对，下面第 3 
 # 3) 换
 /root/deploy/swap-hub.sh \
     --tag v29.246-stack \
+    --expect-app-version 0.2.0 \
     --asset /root/berry-stage-v29.246-stack/berry-bot \
     --sha256 <release 里的 sha256>
 ```
 
-脚本自己做完 12 步：
+示例的 `0.2.0` 仅示意，须按发布清单填写。`--tag` 写入 `BERRY_BUILD_TAG`，只是 `/health.version` 的标签，**不是二进制版本证据**。`--expect-version` 仍只指定健康标签（默认 `--tag`）。独立的 `--expect-app-version` 是 `berry-bot --version` 的应用版本；`vX.Y.Z` 默认取 `X.Y.Z`，非标准标签必须显式传入。发布摘要和应用版本均应来自可信发布清单。
 
-| # | 步骤 | 失败时 |
-|---|---|---|
-| 1 | 拿单飞锁（`/run/berry-hub-swap.lock.d`，超过 1 小时的锁自动丢弃） | 退出 7，什么都没动 |
-| 2 | 取资产（`--asset` 已就位，或 `--asset-url` 现下） | 退出 3 |
-| 3 | `sha256` 校验 | 退出 3，**服务没停** |
-| 4 | 冒烟：`file` 认平台 + `--version` 能打出来 | 退出 3 |
-| 5 | 记录换装前 PID / ActiveEnterTimestamp / `/health` 的 version / 二进制的 sha | — |
-| 6 | 备份 `~/.berry-bot/settings.json` 为 `settings.json.bak.pre-<tag>-<时间戳>`，**并 `json.load` 验一遍** | 退出 4，**服务没停** |
-| 7 | 有 `sqlite3` 就 `sqlite3 berry.db ".backup …"`（WAL 下不能裸拷） | 退出 4 |
-| 8 | 写 `/etc/systemd/system/berry-hub.service.d/20-build-tag.conf` + `daemon-reload` | 退出 4 |
-| 9 | `systemctl stop` 并等到 `MainPID=0`（最长 45 s） | 退出 5，**二进制没动** |
-| 10 | `install` 到 `berry-bot.new` → `mv -f`（不往活路径写）→ 校验装完的 sha | 退出 6（回滚） |
-| 11 | `reset-failed` → `start` → 轮询 `/health` 直到 `version == --tag`（最长 60 s） | 退出 6（回滚） |
-| 12 | 收据 + 只留最近 `--keep`（默认 6）个回滚件 —— 默认值从 3 提到 6：v29.246 换装时 3 把 v29.236–v29.243 的备份全删了，「能回滚几版」变成了「只能回一版」，而 hub 的回滚历史是这次事故里唯一确定可用的东西 | — |
+### 换装与验证
 
-退出码：`0` 成功 · `2` 参数 · `3` 资产/摘要 · `4` 备份 · `5` 停不下来 · `6` 已回滚 · `7` 有别的换装在跑。
+需要 Linux、systemd、可读取和执行的 `/proc/<MainPID>/exe`、Python 3、curl 和 SHA-256 工具。服务主进程须直接运行 `--bin`，不是包装器。二进制、配置和 drop-in 应为普通文件或不存在。
 
-### 收据
+1. 取单飞锁，校验资产 SHA-256。记录旧状态，仅接受 `inactive` 且 PID 为 0，或主进程与安装文件一致、可读出真实版本和健康标签的 `active` 服务。旧标签允许为 JSON `null`。
+2. 检查资产类型及 CLI 版本。备份并解析 `settings.json`；有数据库和 `sqlite3` 时用 `.backup` 保存 WAL 一致快照（可传 `--skip-db-backup`）。备份原 drop-in、二进制并核对摘要，写入本次收据，随后才停止服务。
+3. 确认 `inactive` 和 `MainPID=0` 后替换 drop-in、`daemon-reload`，再 `install` 到相邻文件、重命名、复核摘要、`reset-failed`、启动。
+4. 轮询（默认 60 秒）：`ActiveState=active`、正数 MainPID、`/proc/<pid>/exe` 与安装文件同一 inode、运行文件 SHA-256 与发布摘要一致、该文件 `--version` 与应用版本一致，且 `/health` 是顶层 `status="ok"`、`version` 精确匹配的 JSON。校验后复查 PID、inode 和状态。成功才写 `result=installed`，清理超出 `--keep`（默认 6）的回滚件。
 
-`/root/berry-stage-<tag>/RECEIPT.txt`：
+### 收据和自动回滚
 
-```
-tag=v29.246-stack
-installedAt=2026-12-11T10:07:45+08:00
-asset=/root/berry-stage-v29.246-stack/berry-bot
-sha256=2d6002c5…
-previousSha256=db1bb5a4…
-previousVersion=v29.244-stack
-previousPid=2492552
-pid=2510001
-health={"status":"ok","protocolVersion":1,"version":"v29.246-stack",…}
-settingsBackup=/root/.berry-bot/settings.json.bak.pre-v29.246-stack-20261211-100745
-databaseBackup=/root/.berry-bot/berry.db.bak.pre-v29.246-stack-20261211-100745
-rollbackBinary=/usr/local/bin/berry-bot.bak.pre-v29.246-stack-prev
-rollbackDropin=/etc/systemd/system/berry-hub.service.d/20-build-tag.conf.bak.pre-v29.246-stack-20261211-100745
-rollback=berry-hub sudo /root/deploy/swap-hub.sh --tag <previous-tag> --asset /usr/local/bin/berry-bot.bak.pre-v29.246-stack-prev --sha256 <previousSha256>
-```
+`<stage-dir>/RECEIPT.txt` 记录旧状态、版本、摘要和备份路径。成功时附新 PID、应用版本、摘要、健康响应和可用的回滚命令模板；手动回退时核对路径、服务、标签及版本参数。失败时看 `reason`（失败阶段）和 `result`。
 
-最后一行就是回滚命令。回滚等于再换一次装，所以它和前进走同一条路（校验、备份、健康检查、收据）。
+停止阶段起，命令失败或收到 TERM、INT、HUP 都会触发恢复。先确认进程已停，再还原二进制、`settings.json` 和 drop-in（原先不存在则删除），重新加载 systemd。原先停机的保持停机；原先运行的重启后按旧摘要、应用版本、健康标签和状态复验。数据库快照留作人工恢复，**不自动覆盖数据库**，避免丢弃期间写入。断电或 SIGKILL 后须人工核对收据和现场。
 
-### 自动回滚
-
-第 10/11 步失败时，脚本：`stop` → 把 `.bak.pre-<tag>-prev` 放回 `--bin` → 还原（或删掉）build-tag drop-in →
-`daemon-reload` → `reset-failed` → `start`，并在收据里写 `result=rolled-back` 和原因，退出 6。
-**版本不对也算失败**：`/health` 报的 `version` 不是 `--tag`，说明新件没起来（或起来的是别的件），
-和一个起不来的构建一样不能留在线上。
+| 退出码 | 含义 |
+|---|---|
+| 0 | 换装验证通过，或 dry-run 完成 |
+| 2 / 3 / 4 | 参数或依赖 / 资产或应用版本 / 旧状态或备份检查失败 |
+| 5 | 停止阶段失败，未换装且已核验旧运行状态 |
+| 6 | `result=rolled-back`：换装失败，已验证恢复 |
+| 7 | 已有换装锁 |
+| 8 | `result=rollback-failed`：恢复或记录未能确认，停止后续部署，人工核对服务和备份 |
 
 ### `--dry-run`
 
-只做第 2–5 步（取资产、验 sha、冒烟、记现状），然后打印「会做什么」，**不停服务、不写任何路径**。
-换装前想确认「这台机器上的路径/服务名/数据目录对不对」时用它。
+只核对已就位资产的摘要、文件类型和旧服务现状，打印计划；不下载、不执行新资产、不停止服务或写入配置。不能代替换装后验证。
 
 ## CI 里怎么用
 
@@ -107,25 +92,18 @@ rollback=berry-hub sudo /root/deploy/swap-hub.sh --tag <previous-tag> --asset /u
   run: |
     ssh root@${{ secrets.HUB_HOST }} \
       "/root/deploy/swap-hub.sh --tag ${{ github.ref_name }} \
+         --expect-app-version ${{ steps.release.outputs.app_version }} \
          --asset /root/berry-stage-${{ github.ref_name }}/berry-bot \
          --sha256 ${{ steps.checksums.outputs.sha256 }}"
 ```
 
-`--tag` 就是这个构建对外报的版本（`/health` 的 `version`，设置页「关于」里显示的那个），
-所以 tag 要和 release 名一致，否则第 11 步会判定「起来的不是这个构建」并回滚。
-
 ## 自测
 
 ```bash
-bash deploy/scripts/swap-hub.sh --help     # 用法
-bash -n deploy/scripts/swap-hub.sh         # 语法
-bash deploy/scripts/swap-hub.test.sh       # 9 个场景
+bash -n deploy/scripts/swap-hub.sh
+bash -n deploy/scripts/swap-hub.test.sh
+shellcheck -S warning deploy/scripts/swap-hub{,.test}.sh
+bash deploy/scripts/swap-hub.test.sh
 ```
 
-`swap-hub.test.sh` 把 `systemctl`/`curl`/`sqlite3` 全换成 `PATH` 上的假件（单元状态存文件，
-`/health` 直接读脚本写下的 build-tag drop-in），资产用本机真实的 `/bin/sh`（脚本会认文件类型）。
-覆盖：成功换装、sha 不符不停服务、settings.json 不解析不停服务、停不下来不覆盖活进程、
-版本不符回滚并还原二进制与 drop-in、并发锁、陈旧锁、`--dry-run`、缺 `--sha256` 的用法错误。
-
-它的断言也是本目录的验收表：**改了 `swap-hub.sh` 的任何一步，这 28 条必须还是全绿**。CI 里的
-`deploy-selftest` job 就是跑它（`bash -n` + `shellcheck -S warning` + 这个脚本）。
+每例独立临时目录，假 `systemctl`、`curl`、`sqlite3`，用硬链接模拟 `/proc/<pid>/exe`。健康响应独立于 drop-in。覆盖摘要和版本错误、旧配置损坏、停机及部分停机、备份、reload、安装、重命名、中断、启动、PID 漂移、运行文件和版本不符、异常健康响应，以及回退写入、重启或旧健康验证再次失败。另验原先停机、原文件缺失、锁与 dry-run。自测不代表真实 systemd、生产二进制或跨端会话恢复已验收。

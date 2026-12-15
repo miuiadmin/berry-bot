@@ -7,7 +7,8 @@ import { logger } from '@/ui/logger';
 import { clearRunnerState, readRunnerState, readSettings } from '@/persistence';
 import { Metadata } from '@/api/types';
 import packageJson from '../../package.json';
-import { existsSync, statSync } from 'node:fs';
+import { markRunnerStopped, withServiceLock } from './installation';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isBunCompiled, projectPath } from '@/projectPath';
 import { isProcessAlive, getBerryRunnerProcessIdentity, killProcess } from '@/utils/process';
@@ -54,10 +55,19 @@ async function runnerPost(path: string, body?: any): Promise<{ error?: string } 
   }
 
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if ('controlGeneration' in state) {
+      if (getBerryRunnerProcessIdentity(state.pid) !== 'runner') throw new Error('Unverified control process');
+      const key = JSON.parse(readFileSync(`${configuration.runnerStateFile}.control`, 'utf8'));
+      if (state.controlGeneration !== key.generation || state.pid !== key.pid || state.httpPort !== key.port) {
+        throw new Error('Stale control generation');
+      }
+      headers.Authorization = `Bearer ${key.secret}`;
+    }
     const timeout = process.env.BERRY_RUNNER_HTTP_TIMEOUT ? parseInt(process.env.BERRY_RUNNER_HTTP_TIMEOUT) : 10_000;
     const response = await fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers, redirect: 'error',
       body: JSON.stringify(body || {}),
       // Mostly increased for stress test
       signal: AbortSignal.timeout(timeout)
@@ -168,7 +178,13 @@ export async function checkIfRunnerRunningAndCleanupStaleState(): Promise<boolea
   }
 
   logger.debug('[RUNNER RUN] Runner PID not running or not a berry-bot process, cleaning up state');
-  await cleanupRunnerState();
+  // Never unlink a successor's lock while cleaning a stale state snapshot.
+  await withServiceLock(async () => {
+    const current = await readRunnerState();
+    if (current?.pid !== state.pid || current.startTime !== state.startTime) return;
+    if (existsSync(configuration.runnerLockFile) && readFileSync(configuration.runnerLockFile, 'utf8').trim() !== String(state.pid)) return;
+    await cleanupRunnerState();
+  });
   return false;
 }
 
@@ -264,7 +280,7 @@ export async function isRunnerRunningCurrentlyInstalledHappyVersion(): Promise<b
  */
 export async function waitForRunnerHandoff(
   oldPid: number,
-  options: { timeoutMs?: number; pollIntervalMs?: number } = {}
+  options: { timeoutMs?: number; pollIntervalMs?: number; replacementPid?: number; machineId?: string } = {}
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollIntervalMs = options.pollIntervalMs ?? 500;
@@ -273,7 +289,10 @@ export async function waitForRunnerHandoff(
   while (Date.now() < deadline) {
     try {
       const state = await readRunnerState();
-      if (state && state.pid !== oldPid && isProcessAlive(state.pid)) {
+      if (state && state.pid !== oldPid && isProcessAlive(state.pid)
+        && (!options.replacementPid || (state.pid === options.replacementPid
+          && state.startedWithMachineId === options.machineId
+          && readFileSync(configuration.runnerLockFile, 'utf8').trim() === String(state.pid)))) {
         logger.debug(`[RUNNER CONTROL] Handoff confirmed: new runner PID ${state.pid} replaced ${oldPid}`);
         return true;
       }
@@ -297,6 +316,7 @@ export async function cleanupRunnerState(): Promise<void> {
 
 export async function stopRunner() {
   try {
+    markRunnerStopped();
     const state = await readRunnerState();
     if (!state) {
       logger.debug('No runner state found');
@@ -327,6 +347,11 @@ export async function stopRunner() {
       logger.debug('HTTP stop failed, will force kill', error);
     }
 
+    const current = await readRunnerState();
+    if (!current || current.pid !== state.pid || current.startTime !== state.startTime
+      || getBerryRunnerProcessIdentity(current.pid) !== 'runner') return;
+    // Never escalate an uncertain or unauthenticated stop of a managed service.
+    if ('controlGeneration' in state) throw new Error('Stop pending; verify service state');
     const killed = await killProcess(state.pid, true);
     if (killed) {
       logger.debug('Force killed runner');
@@ -335,6 +360,7 @@ export async function stopRunner() {
     }
   } catch (error) {
     logger.debug('Error stopping runner', error);
+    throw error;
   }
 }
 

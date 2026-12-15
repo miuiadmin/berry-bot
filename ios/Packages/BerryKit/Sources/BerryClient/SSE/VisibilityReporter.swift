@@ -17,6 +17,7 @@ public final class VisibilityReporter {
     private let setVisibility: @Sendable (String, VisibilityState) async throws -> Void
     private var subscriptionIds: [String: String] = [:]
     private var foreground = true
+    private var reporting: Set<String> = []
 
     public init(setVisibility: @escaping @Sendable (String, VisibilityState) async throws -> Void) {
         self.setVisibility = setVisibility
@@ -34,41 +35,34 @@ public final class VisibilityReporter {
         guard let subscriptionId else { return }
         subscriptionIds[key] = subscriptionId
         guard !foreground else { return }
-        let post = setVisibility
-        Task { [weak self] in
-            do {
-                try await post(subscriptionId, .hidden)
-            } catch let error as APIError where error.status == 404 {
-                if let self, self.subscriptionIds[key] == subscriptionId {
-                    self.subscriptionIds.removeValue(forKey: key)
-                }
-            } catch {
-                // Transient/offline — the next flip or reconnect re-syncs.
-            }
-        }
+        report(key: key, id: subscriptionId)
     }
 
-    /// Lifecycle input: report the flip to every tracked live subscription.
+    /// Lifecycle input: one in-flight request per live subscription. An older hidden
+    /// response must not overtake a later visible transition or outlive a 404.
     public func setForeground(_ isForeground: Bool) {
         guard foreground != isForeground else { return }
         foreground = isForeground
-        let visibility: VisibilityState = isForeground ? .visible : .hidden
-        let snapshot = subscriptionIds
-        let post = setVisibility
+        for (key, id) in subscriptionIds { report(key: key, id: id) }
+    }
+
+    private func report(key: String, id: String) {
+        guard reporting.insert(id).inserted else { return }
         Task { [weak self] in
-            for (key, subscriptionId) in snapshot {
+            guard let self else { return }
+            defer { self.reporting.remove(id) }
+            while self.subscriptionIds[key] == id {
+                let sent = self.foreground
                 do {
-                    try await post(subscriptionId, visibility)
+                    try await self.setVisibility(id, sent ? .visible : .hidden)
                 } catch let error as APIError where error.status == 404 {
-                    // Dead subscription — forget it unless a reconnect
-                    // already stored a fresh id under the same key.
-                    if let self, self.subscriptionIds[key] == subscriptionId {
-                        self.subscriptionIds.removeValue(forKey: key)
-                    }
+                    // A newer handshake may already have replaced this pipe.
+                    if self.subscriptionIds[key] == id { self.subscriptionIds.removeValue(forKey: key) }
+                    return
                 } catch {
-                    // Transient/offline — the next flip retries, and the
-                    // reconnect handshake re-syncs connect-time visibility.
+                    // Only a newer transition warrants another attempt here.
                 }
+                if sent == self.foreground { return }
             }
         }
     }

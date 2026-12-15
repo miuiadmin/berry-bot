@@ -53,10 +53,10 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
     let reportSession: Parameters<typeof startRunnerControlServer>[0]['onHappySessionWebhook']
     let record: CodexRuntimeRecord
     let home: string
+    const originalStateFile = configuration.runnerStateFile
 
     beforeAll(async () => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-confirm-'))
-        const originalStateFile = configuration.runnerStateFile
         const captured = new Error('control handlers captured before runner networking')
         mocks.controlServer.mockImplementation(async handlers => {
             stopSession = handlers.stopSession
@@ -74,13 +74,17 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
             await expect(startRunner()).rejects.toBe(captured)
             expect(stopSession!).toBeTypeOf('function')
         } finally {
-            Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
             vi.restoreAllMocks()
             vi.unstubAllEnvs()
         }
     })
 
-    afterAll(() => rmSync(home, { recursive: true, force: true }))
+    // The captured control handler still reads the service stop fence; keep it in this fixture
+    // until all invocations finish, even when another worker stops the shared test process.
+    afterAll(() => {
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
+        rmSync(home, { recursive: true, force: true })
+    })
 
     beforeEach(() => {
         vi.clearAllMocks()

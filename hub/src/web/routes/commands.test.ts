@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import type { Database } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -105,7 +106,7 @@ describe('session commands', () => {
         expect((await parse(await h.request(send))).state).toBe('completed')
         expect((await h.request({ ...send, payload: { text: 'changed' } })).status).toBe(409)
         expect((await parse(await h.request())).state).toBe('completed')
-        const off = await h.request({ ...send, commandId: 'other-command-0002' })
+        const off = await h.request({ ...send, commandId: 'other-command-0002', payload: { ...send.payload, localId: 'new' } })
         expect(off.status).toBe(409)
         expect(await off.json()).toMatchObject({ code: 'commands_unavailable' })
         expect(count).toBe(1)
@@ -126,6 +127,72 @@ describe('session commands', () => {
         expect((await parse(await h.request())).state).toBe('unknown')
         expect(count).toBe(2)
     })
+    it('recovers only the original handoff after restart, read-only until an enabled replay', async () => {
+        const a = harness()
+        const key = { namespace: 'test', userId: 1, sessionId: a.session.id, commandId }
+        let attempts = 0
+        a.engine.sendMessage = async id => {
+            attempts++
+            expect(a.store.commandLedger.dispatch.reference(key)).toBe('local')
+            a.store.messages.addMessage(id, {
+                role: 'user', content: { type: 'text', text: 'strawberry' },
+                meta: { sentFrom: 'webapp', translatedFrom: '🍓' }
+            }, 'local')
+            throw new Error('lost acknowledgement')
+        }
+        expect((await a.request(send)).status).toBe(503)
+        a.store.close()
+        const b = harness()
+        b.engine.sendMessage = async () => { attempts++ }
+        expect((await b.request(undefined, 2)).status).toBe(404)
+        const db = (b.store as unknown as { db: Database }).db
+        db.exec('PRAGMA query_only = ON')
+        try {
+            expect(await parse(await b.request())).toMatchObject({ state: 'completed', result: { ok: true } })
+            process.env.BERRY_SESSION_COMMANDS = '0'
+            expect((await parse(await b.request(send))).state).toBe('completed')
+            expect(b.store.commandLedger.get(key)?.state).toBe('unknown')
+        } finally {
+            db.exec('PRAGMA query_only = OFF')
+            process.env.BERRY_SESSION_COMMANDS = '1'
+        }
+        expect((await parse(await b.request(send))).state).toBe('completed')
+        expect(b.store.commandLedger.get(key)?.state).toBe('completed')
+        expect(attempts).toBe(1)
+    })
+
+    it('keeps mismatched evidence unknown and blocks another command for the same local id', async () => {
+        const h = harness()
+        let attempts = 0
+        h.engine.sendMessage = async () => { attempts++; throw new Error('lost') }
+        expect((await h.request(send)).status).toBe(503)
+        const other = { ...send, commandId: 'test-command-0002' }
+        expect((await h.request(other)).status).toBe(409)
+        h.store.messages.addMessage(h.session.id, {
+            role: 'user', content: { type: 'text', text: 'different' }, meta: { sentFrom: 'webapp' }
+        }, 'local')
+        expect((await parse(await h.request())).state).toBe('unknown')
+        expect((await h.request(send)).status).toBe(503)
+        process.env.BERRY_SESSION_COMMANDS = '0'
+        expect(await (await h.request(other)).json()).toMatchObject({ code: 'command_conflict' })
+        expect(attempts).toBe(1)
+    })
+
+    it('rolls back the claim when recording the reference fails, before calling the engine', async () => {
+        const h = harness()
+        let attempts = 0
+        h.engine.sendMessage = async () => { attempts++ }
+        h.store.commandLedger.ensureInstalled()
+        const db = (h.store as unknown as { db: Database }).db
+        db.exec(`CREATE TRIGGER fail_record BEFORE INSERT ON command_dispatch BEGIN SELECT RAISE(ABORT, 'disk error'); END`)
+        expect((await h.request(send)).status).toBe(503)
+        expect((await h.request()).status).toBe(404)
+        expect(attempts).toBe(0)
+        db.exec('DROP TRIGGER fail_record')
+        expect((await parse(await h.request(send))).state).toBe('completed')
+        expect(attempts).toBe(1)
+    })
+
     it('dispatches queue operations to their original methods exactly once, including automatic cancellation', async () => {
         const h = harness()
         const called: string[] = []
@@ -184,4 +251,34 @@ describe('session commands', () => {
         expect(await parse(await h.request(undefined, 1, 'test', denied.commandId))).toMatchObject({ state: 'failed', status: 400 })
         expect(inputs).toHaveLength(1)
     })
+})
+
+
+it('commits a real queued message and its completed receipt in one transaction before delivery', async () => {
+    const h = harness()
+    const db = (h.store as unknown as { db: Database }).db
+    const finish = h.store.commandLedger.finish.bind(h.store.commandLedger)
+    let atomic = false
+    h.store.commandLedger.finish = (...args) => {
+        atomic = db.inTransaction
+        return finish(...args)
+    }
+    const result = await h.request({ ...send, payload: { ...send.payload, scheduledAt: Date.now() + 60_000 } })
+    expect(result.status).toBe(200)
+    expect(atomic).toBe(true)
+    expect((await parse(await h.request())).state).toBe('completed')
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 1 })
+})
+
+it('rolls the message back when a receipt update is rejected and does not retry on reconnect', async () => {
+    const h = harness()
+    const db = (h.store as unknown as { db: Database }).db
+    const finish = h.store.commandLedger.finish.bind(h.store.commandLedger)
+    h.store.commandLedger.finish = (...args) => args[2].state === 'completed' ? false : finish(...args)
+    expect((await h.request(send)).status).toBe(503)
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 0 })
+    expect((await parse(await h.request())).state).toBe('unknown')
+    h.store.commandLedger.finish = finish
+    expect((await h.request(send)).status).toBe(503)
+    expect(db.query('SELECT COUNT(*) AS n FROM messages WHERE local_id=?').get('local')).toEqual({ n: 0 })
 })

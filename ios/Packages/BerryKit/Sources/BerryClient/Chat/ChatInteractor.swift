@@ -145,6 +145,33 @@ public final class ChatInteractor {
     private let sessionStore: SessionListStore
     private let machineStore: MachineStore?
     private let windows: MessageWindowControllers
+    private let journal: ContinuityJournal?
+    public var pendingSends: [ContinuityJournal.Send] {
+        journal?.sends.filter { $0.sessionId == sessionId } ?? []
+    }
+
+    public func checkPending(_ row: ContinuityJournal.Send) async {
+        guard let journal, !isSending, pendingSends.contains(row) else { return }
+        isSending = true
+        defer { isSending = false }
+        if row.unsent {
+            do { try await journal.submitFirst(row, api: api) }
+            catch { emit(.notice("Check delivery before sending again")) }
+        }
+        await journal.reconcile(api: api, windows: windows, sessionId: row.sessionId)
+        if pendingSends.contains(where: { $0.id == row.id }) {
+            emit(.notice("Delivery not confirmed. Check before sending again."))
+        } else {
+            await (await windowController()).syncTail(ensureAfterCurrent: true)
+        }
+    }
+
+    public func dismissRejected(_ row: ContinuityJournal.Send) {
+        guard !isSending, row.rejectionStatus != nil, pendingSends.contains(row) else { return }
+        do { try journal?.settle(sessionId: row.sessionId, id: row.id) }
+        catch { emit(.notice("Check local storage.")) }
+    }
+
     private let drafts: (any ChatDrafts)?
     private let draftSaveDebounce: Duration
     private let now: () -> Int
@@ -162,6 +189,7 @@ public final class ChatInteractor {
         sessionStore: SessionListStore,
         windows: MessageWindowControllers,
         drafts: (any ChatDrafts)? = nil,
+        journal: ContinuityJournal? = nil,
         machineStore: MachineStore? = nil,
         attachments: ComposerAttachments? = nil,
         draftSaveDebounce: Duration = .milliseconds(300),
@@ -178,6 +206,7 @@ public final class ChatInteractor {
         }
         self.windows = windows
         self.drafts = drafts
+        self.journal = journal
         self.draftSaveDebounce = draftSaveDebounce
         self.directSendGrace = directSendGrace
         self.now = now
@@ -235,6 +264,7 @@ public final class ChatInteractor {
             guard self.isActive, !Task.isCancelled else { return }
             self.controller = controller
             self.restoreDraft()
+            Task { await self.journal?.reconcile(api: self.api, windows: self.windows, sessionId: self.sessionId) }
             // Reconcile begins with a draining tail sync, so it also covers
             // the catch-up the Android start() runs first.
             Task { try? await controller.reconcileQueuedState() }
@@ -269,6 +299,20 @@ public final class ChatInteractor {
         )
     }
 
+    private func saveSend(_ id: String, text: String, createdAt: Int, mode: MessageDeliveryMode,
+                          attachments: [AttachmentMetadata]? = nil, scheduledAt: Int? = nil,
+                          target: String? = nil) -> Bool {
+        do {
+            try journal?.record(sessionId: target ?? scratchlistSendTarget ?? sessionId,
+                message: .init(text: text, localId: id, attachments: attachments,
+                               scheduledAt: scheduledAt, deliveryMode: mode), createdAt: createdAt)
+            return true
+        } catch {
+            emit(.notice("Message not saved. Check local storage and pending sends."))
+            return false
+        }
+    }
+
     public func setPendingSchedule(_ schedule: PendingSchedule?) {
         pendingSchedule = schedule
     }
@@ -295,15 +339,15 @@ public final class ChatInteractor {
         case nil:
             break
         }
+        let localId = makeLocalId()
+        guard saveSend(localId, text: text, createdAt: createdAt, mode: .queue, scheduledAt: scheduledAt) else { return }
         composerText = ""
         draftTask?.cancel()
         draftTask = nil
         pendingSchedule = nil
         isSending = true
-        let localId = makeLocalId()
-        Task { [weak self] in
-            guard let self else { return }
-            self.drafts?.clear(sessionId: self.sessionId)
+        drafts?.clear(sessionId: scratchlistSendTarget ?? sessionId)
+        Task {
             await self.performSend(
                 text: text,
                 localId: localId,
@@ -358,6 +402,9 @@ public final class ChatInteractor {
     /// Dropdown tap: replace the token with `/name ` ready for arguments.
     public func selectSlashCommand(_ command: SlashCommand) {
         setComposerText("/\(command.name) ")
+        // The command picker may take UIKit focus while it dismisses. Selecting a
+        // command is an explicit editing intent; background draft restores are not.
+        focusComposer()
     }
 
     public func setComposerText(_ text: String) {
@@ -407,28 +454,31 @@ public final class ChatInteractor {
             return
         }
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attachmentMetadata = attachments.consume()
+        let attachmentMetadata = attachments.readyMetadata
         guard !text.isEmpty || attachmentMetadata != nil else { return }
+        let localId = makeLocalId()
+        let createdAt = now()
+        let deliveryMode: MessageDeliveryMode = steer ? .steer : .queue
+        let clear = attachmentMetadata == nil && (text == "/clear" || text == "/new")
+            && sessionStore.detail(for: sessionId)?.metadata?.capabilities?.concurrentClients == true
+        guard clear || saveSend(localId, text: text, createdAt: createdAt, mode: deliveryMode,
+                                attachments: attachmentMetadata) else { return }
+        _ = attachments.consume()
         composerText = ""
         draftTask?.cancel()
         draftTask = nil
         isSending = true
-        let localId = makeLocalId()
-        let createdAt = now()
-        let deliveryMode: MessageDeliveryMode = steer ? .steer : .queue
-        Task { [weak self] in
-            guard let self else { return }
-            self.drafts?.clear(sessionId: self.sessionId)
-            if let target = self.scratchlistSendTarget { self.drafts?.clear(sessionId: target) }
-            if attachmentMetadata == nil && (text == "/clear" || text == "/new")
-                && self.sessionStore.detail(for: self.sessionId)?.metadata?.capabilities?.concurrentClients == true {
+        if !clear { drafts?.clear(sessionId: scratchlistSendTarget ?? sessionId) }
+        Task {
+            if clear {
                 defer { self.isSending = false }
                 do {
                     let result = try await self.api.clearConversation(id: self.sessionId)
                     self.sessionStore.scheduleRefresh()
+                    if self.composerText.isEmpty { self.drafts?.clear(sessionId: self.sessionId) }
                     self.emit(.sessionSuperseded(sessionId: result.sessionId))
                 } catch {
-                    self.setComposerText(text)
+                    if self.composerText.isEmpty { self.setComposerText(text) }
                     self.emit(.notice(Self.errorMessage(error, fallback: "Failed to create conversation")))
                 }
                 return
@@ -481,6 +531,11 @@ public final class ChatInteractor {
             let row = await store.state.messages
                 .first { $0.localId == localId && $0.status == .failed }
             guard let row, let payload = Self.sendPayload(of: row) else {
+                self.isSending = false
+                return
+            }
+            guard self.saveSend(localId, text: payload.text, createdAt: row.createdAt, mode: .queue,
+                                attachments: payload.attachments, scheduledAt: row.scheduledAt) else {
                 self.isSending = false
                 return
             }
@@ -568,19 +623,36 @@ public final class ChatInteractor {
             deliveryMode: deliveryMode
         )
         do {
+            try journal?.claim(sessionId: target, message: request)
             let receipt = try await api.sendMessage(sessionId: target, request)
+            try? journal?.settle(sessionId: target, id: localId)
             if receipt?.result?["cancelledBeforeArrival"] == .bool(true) {
-                await store.removeMessage(localIdOrId: localId)
+                await store.resolveOptimistic(localId: localId, cancelled: true)
                 return nil
             }
-            await store.updateStatus(localId: localId, status: successStatus())
+            await store.resolveOptimistic(localId: localId, cancelled: false, status: successStatus())
             return target
         } catch let error as APIError where error.status == 409 && error.code == "session_inactive" {
             return await resumeAndRetry(store: store, request: request, localId: localId, fromSessionId: target)
         } catch {
-            await store.updateStatus(localId: localId, status: .failed)
+            await handleSendError(error, store: store, target: target, id: localId)
             return nil
         }
+    }
+
+    private func handleSendError(_ error: Error, store: MessageWindowController, target: String, id: String) async {
+        if let journal {
+            // A concurrent receipt/echo may already have settled this operation.
+            guard journal.available, let row = journal.sends.first(where: { $0.id == id && $0.sessionId == target }) else { return }
+            if let apiError = error as? APIError, [400, 403, 413, 422].contains(apiError.status) {
+                try? journal.reject(sessionId: target, id: id, status: apiError.status)
+            } else {
+                await journal.reconcile(api: api, windows: windows, sessionId: target)
+                if journal.sends.contains(row) { emit(.notice("Delivery not confirmed. Check before sending again.")) }
+                return
+            }
+        }
+        await store.resolveOptimistic(localId: id, cancelled: false, status: .failed)
     }
 
     private func setDirectSend(_ localId: String, _ isDirect: Bool) {
@@ -620,8 +692,9 @@ public final class ChatInteractor {
                 id: fromSessionId,
                 permissionMode: sessionStore.detail(for: fromSessionId)?.permissionMode
             )
+            try journal?.transfer(id: localId, from: fromSessionId, to: targetSessionId)
         } catch {
-            await store.updateStatus(localId: localId, status: .failed)
+            await handleSendError(error, store: store, target: fromSessionId, id: localId)
             emit(.notice("Session is inactive and could not be resumed"))
             return nil
         }
@@ -637,25 +710,28 @@ public final class ChatInteractor {
                 await targetStore.appendOptimistic(optimisticRow)
                 await store.removeMessage(localIdOrId: localId)
             }
+            flushPendingDraft()
             drafts?.move(fromSessionId: fromSessionId, toSessionId: targetSessionId)
         }
 
         // Resume succeeded: reflect activity locally, refresh the list row.
-        sessionStore.updateDetailLocal(fromSessionId) { $0.active = true }
+        sessionStore.updateDetailLocal(targetSessionId) { $0.active = true }
         sessionStore.scheduleRefresh()
         scratchlistSendTarget = targetSessionId
 
         var accepted = false
         do {
+            try journal?.claim(sessionId: targetSessionId, message: request)
             let receipt = try await api.sendMessage(sessionId: targetSessionId, request)
+            try? journal?.settle(sessionId: targetSessionId, id: localId)
             if receipt?.result?["cancelledBeforeArrival"] == .bool(true) {
-                await targetStore.removeMessage(localIdOrId: localId)
+                await targetStore.resolveOptimistic(localId: localId, cancelled: true)
             } else {
-                await targetStore.updateStatus(localId: localId, status: successStatus())
+                await targetStore.resolveOptimistic(localId: localId, cancelled: false, status: successStatus())
                 accepted = true
             }
         } catch {
-            await targetStore.updateStatus(localId: localId, status: .failed)
+            await handleSendError(error, store: targetStore, target: targetSessionId, id: localId)
         }
         if targetSessionId != sessionId {
             emit(.sessionSuperseded(sessionId: targetSessionId))
@@ -1710,8 +1786,12 @@ public final class ChatInteractor {
                     target: target, attachments: staged)
                 scratchlistQueueAttempts[entry.entryId] = attempt
             }
+            let timestamp = now()
+            guard saveSend(attempt.localId, text: attempt.entry.text, createdAt: timestamp, mode: .queue,
+                           attachments: attempt.attachments.isEmpty ? nil : attempt.attachments,
+                           target: attempt.target) else { return false }
             isSending = true
-            let acceptedTarget = await performSend(text: attempt.entry.text, localId: attempt.localId, createdAt: now(),
+            let acceptedTarget = await performSend(text: attempt.entry.text, localId: attempt.localId, createdAt: timestamp,
                 deliveryMode: .queue, attachments: attempt.attachments.isEmpty ? nil : attempt.attachments,
                 scheduledAt: nil, isRetry: isRetry, targetSessionId: attempt.target)
             guard let acceptedTarget else {
@@ -1779,9 +1859,13 @@ public final class ChatInteractor {
                     scratchlistErrorDestination = .chat
                     return
                 }
+                let id = makeLocalId()
+                let timestamp = now()
+                guard saveSend(id, text: text, createdAt: timestamp, mode: steer ? .steer : .queue,
+                               attachments: staged, target: target) else { return }
                 setComposerText("")
                 attachments.consumePrepared(snapshot)
-                _ = await performSend(text: text, localId: makeLocalId(), createdAt: now(), deliveryMode: steer ? .steer : .queue,
+                _ = await performSend(text: text, localId: id, createdAt: timestamp, deliveryMode: steer ? .steer : .queue,
                     attachments: staged, scheduledAt: nil, isRetry: false, targetSessionId: target)
                 navigateAfterScratchlistSend()
             } catch {

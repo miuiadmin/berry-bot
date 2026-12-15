@@ -341,8 +341,9 @@ export interface ClientToServerEvents {
         sid: string
         pid: number
         processStartMarker?: string
+        exitKind?: 'unexpected_exit'
         time: number
-    }) => void
+    }, cb?: (response: { ok: boolean }) => void) => void
     'messages-consumed': (data: { sid: string; localIds: string[]; clearQueuedThinkingGrace?: boolean; steered?: boolean }, cb: (response: { ok: boolean }) => void) => void
     'messages-indeterminate': (data: { sid: string; localIds: string[] }) => void
     /** Native shared-engine queue projection. null = positively acknowledged removal. */

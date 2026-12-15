@@ -153,7 +153,78 @@ data class UpgradeRunnerResponse(
     val targetVersion: String? = null,
     val message: String,
     val handoffTriggered: Boolean? = null,
+    /**
+     * RFC 002: how far the upgrade actually is, additive over `status`.
+     * `installed` — the new binary is in place but the runner has not taken
+     * it over; `pending` — the new runner owns the service but session
+     * verification is still owed; `verified` — sessions restored and checked.
+     * Absent on an older runner: the client must not read silence as
+     * [PHASE_VERIFIED] (an unverified upgrade is never a completed one).
+     */
+    val phase: String? = null,
+) {
+    companion object {
+        const val PHASE_INSTALLED = "installed"
+        const val PHASE_PENDING = "pending"
+        const val PHASE_VERIFIED = "verified"
+    }
+}
+
+/**
+ * `GET /api/machines/:id/recovery` (RFC 002): the still-current recovery
+ * tickets of one device, as the Core's recovery coordinator words them.
+ * Read-only evidence — the client never advances, retries, or fabricates a
+ * ticket from this answer; every field below is the hub's own word.
+ */
+@Serializable
+data class MachineRecoveryResponse(
+    val items: List<MachineRecoveryItem> = emptyList(),
 )
+
+/**
+ * One recovery ticket (RFC 002 `recovery_item`). [status] stays a raw string
+ * so a value this client does not know cannot fail the whole list; [verdict]
+ * is the typed reading, and an unknown word reads as null — never as
+ * [RecoveryItemStatus.RECOVERED], because silence licenses no success.
+ */
+@Serializable
+data class MachineRecoveryItem(
+    val sessionId: String,
+    val status: String,
+    /** The hub's own sentence for why the ticket is where it is. */
+    val reason: String,
+    val attempts: Int = 0,
+    /** Epoch ms of the hub's next scheduled check; null = nothing scheduled. */
+    val nextCheckAt: Long? = null,
+    /** Epoch ms the hub last touched this ticket. */
+    val updatedAt: Long = 0L,
+) {
+    val verdict: RecoveryItemStatus? get() = RecoveryItemStatus.fromWire(status)
+}
+
+/**
+ * The recovery-ticket statuses (RFC 002 `恢复单状态`): `pending → executing →
+ * verifying → recovered`, plus `waiting` (a named condition must come true),
+ * `uncertain` / `attention` (evidence owed or a human decision needed), and
+ * `cancelled` (a stop the user or the hub made). `recovered` says the session
+ * is interactive again — never that the interrupted turn's task finished.
+ */
+enum class RecoveryItemStatus(val wire: String) {
+    PENDING("pending"),
+    EXECUTING("executing"),
+    VERIFYING("verifying"),
+    RECOVERED("recovered"),
+    WAITING("waiting"),
+    UNCERTAIN("uncertain"),
+    ATTENTION("attention"),
+    CANCELLED("cancelled");
+
+    companion object {
+        /** The hub's word as a verdict; null = a value this client does not know. */
+        fun fromWire(raw: String?): RecoveryItemStatus? =
+            raw?.let { word -> entries.firstOrNull { it.wire == word } }
+    }
+}
 
 /** `POST /api/auth` success body (`AuthResponse`, `shared/src/apiTypes.ts`). */
 @Serializable
@@ -491,6 +562,8 @@ data class SpawnResponse(
     /** `agent_unavailable | runner_upgrade_required | outside_workspace_roots`. */
     val code: String? = null,
     val agent: String? = null,
+    /** Only explicit false proves a pre-launch refusal; absence is ambiguous on older devices. */
+    val childStarted: Boolean? = null,
 )
 
 /** `GET /api/sessions/:id/slash-commands` (RPC-wrapped: check [success]). */

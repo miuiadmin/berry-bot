@@ -56,10 +56,10 @@ import { startRunner } from './run'
 describe('runner stop of recovered persisted sessions while the Hub is unavailable', () => {
     let stopSession: Parameters<typeof startRunnerControlServer>[0]['stopSession']
     let home: string
+    const originalStateFile = configuration.runnerStateFile
 
     const startWith = async (records: unknown[]) => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-stop-recovered-'))
-        const originalStateFile = configuration.runnerStateFile
         const captured = new Error('control handlers captured before runner networking')
         mocks.controlServer.mockImplementation(async handlers => {
             stopSession = handlers.stopSession
@@ -74,7 +74,6 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
         try {
             await expect(startRunner()).rejects.toBe(captured)
         } finally {
-            Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
             vi.restoreAllMocks()
             vi.unstubAllEnvs()
         }
@@ -91,7 +90,12 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
         mocks.kill.mockResolvedValue(true)
     })
 
-    afterEach(() => rmSync(home, { recursive: true, force: true }))
+    // The captured control handler still reads the service stop fence; keep it in this fixture
+    // until all invocations finish, even when another worker stops the shared test process.
+    afterEach(() => {
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
+        rmSync(home, { recursive: true, force: true })
+    })
 
     it('still kills a recovered non-OpenCode process tree without Hub preparation', async () => {
         await startWith([{

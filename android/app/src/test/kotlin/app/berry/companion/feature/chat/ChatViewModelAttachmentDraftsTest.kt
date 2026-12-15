@@ -307,6 +307,7 @@ private class FakeTextDrafts : ChatDrafts {
 private class FakeAttachmentDrafts : AttachmentDrafts {
     val map = mutableMapOf<String, List<ComposerDraftAttachment>>()
     val version = MutableStateFlow(0)
+    val cleared = MutableStateFlow<String?>(null)
 
     /** Thread-safe read for cross-thread assertions (exit flushes run on IO). */
     fun stored(sessionId: String): List<ComposerDraftAttachment>? = synchronized(map) { map[sessionId] }
@@ -321,6 +322,7 @@ private class FakeAttachmentDrafts : AttachmentDrafts {
     override suspend fun clear(sessionId: String) = synchronized(map) {
         map.remove(sessionId)
         version.value += 1
+        cleared.value = sessionId
     }
 
     override suspend fun move(fromSessionId: String, toSessionId: String) = synchronized(map) {
@@ -534,7 +536,10 @@ class ChatViewModelAttachmentDraftsTest {
         harness.viewModel.sendMessage()
 
         harness.api.sendCalls.first { it.isNotEmpty() }
-        harness.attachmentDrafts.version.first { harness.attachmentDrafts.stored(IX) == null }
+        // Null is also the initial state: wait for the explicit clear rather than
+        // racing a POST that has only entered the transport.
+        harness.attachmentDrafts.cleared.first { it == IX }
+        assertNull(harness.attachmentDrafts.stored(IX))
         assertNull(harness.textDrafts.map[IX])
         // The explicit remove runs at send time; the observer may then record
         // a web-parity empty snapshot for the cleared composer.

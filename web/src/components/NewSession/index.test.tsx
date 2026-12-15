@@ -15,6 +15,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
     spawnSession: vi.fn(),
+    checkSpawn: vi.fn(),
+    otherSpawns: [] as Array<{ machineId: string; requestId: string; shareTransferId?: string }>,
     onSuccess: vi.fn(),
     notification: vi.fn(),
     checkPathsExists: vi.fn(),
@@ -65,6 +67,8 @@ vi.mock('@/hooks/usePlatform', () => ({
 vi.mock('@/hooks/mutations/useSpawnSession', () => ({
     useSpawnSession: () => ({
         spawnSession: mocks.spawnSession,
+        checkSpawn: mocks.checkSpawn,
+        otherSpawns: mocks.otherSpawns,
         isPending: false,
         error: null
     })
@@ -395,6 +399,8 @@ describe('NewSession launch preferences', () => {
         localStorage.clear()
         sessionStorage.clear()
         mocks.spawnSession.mockReset()
+        mocks.checkSpawn.mockReset()
+        mocks.otherSpawns = []
         mocks.onSuccess.mockReset()
         mocks.notification.mockReset()
         mocks.checkPathsExists.mockReset()
@@ -438,6 +444,17 @@ describe('NewSession launch preferences', () => {
         mocks.refetchSessions.mockResolvedValue(undefined)
         mocks.addToast.mockReset()
         savePreferredAgent('codex')
+    })
+
+    it.each(['batch-A', undefined])('recovers %s without ever borrowing the current batch B', async (shareTransferId) => {
+        const original = { machineId: 'device-A', requestId: 'request-A', shareTransferId }
+        mocks.otherSpawns = [original]
+        mocks.checkSpawn.mockResolvedValue({ type: 'success', sessionId: 'session-A' })
+        renderWithQuery(<NewSession api={api} machines={[]} onCancel={vi.fn()} onSuccess={mocks.onSuccess} shareTransferId="batch-B" />)
+        fireEvent.click(screen.getByText('Check original result'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('session-A', shareTransferId ?? null))
+        expect(mocks.checkSpawn).toHaveBeenCalledWith(original)
+        expect(mocks.spawnSession).not.toHaveBeenCalled()
     })
 
     it('hides unavailable Agents and falls back to the first available Agent', async () => {

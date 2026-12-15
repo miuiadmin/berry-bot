@@ -620,7 +620,7 @@ describe('SyncEngine.forceStopSession', () => {
         h.engine.stop()
     })
 
-    it('detached: a paused task that still has a prompt in the queue is held while the session is offline, and let go when the session is back', async () => {
+    it('detached: a late heartbeat cannot lift a manual stop; only explicit reactivation releases a paused prompt', async () => {
         const h = harness()
         const target = h.running('task-held')
         const task = await taskWithWaitingPrompt(h, target.id)
@@ -636,11 +636,21 @@ describe('SyncEngine.forceStopSession', () => {
         expect(wakes()).toBe(0)
         expect(h.queued(target.id)).toEqual([`${SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX}${task.id}:1`])
 
-        // The session is back: the task is the scheduler's again
+        // The old process can still have sent a heartbeat. That is not the user reopening it.
         h.engine.handleSessionAlive({ sid: target.id, time: Date.now(), thinking: false })
         await h.tick()
-        // …and nothing wakes an online session
         expect(wakes()).toBe(0)
+        h.engine.handleSessionEnd({ sid: target.id, time: Date.now(), reason: 'error' })
+        await h.tick()
+        expect(wakes()).toBe(0)
+        expect(h.queued(target.id)).toEqual([`${SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX}${task.id}:1`])
+
+        // Model the confirmed explicit reopen (the actual resume CAS is covered in sessionRestart.engine).
+        const coordinator = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        const intent = coordinator.stopFenceVersion(target.namespace, target.id)
+        expect(intent).toBeGreaterThan(0)
+        coordinator.reopen(target.namespace, target.id, intent!)
+        h.engine.handleSessionAlive({ sid: target.id, time: Date.now(), thinking: false })
         h.engine.handleSessionEnd({ sid: target.id, time: Date.now(), reason: 'error' })
         await h.tick()
         expect(wakes()).toBe(1)

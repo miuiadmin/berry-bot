@@ -2,21 +2,34 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
+import { ApiError } from '@/api/client'
 import type { Machine } from '@/types/api'
-import SettingsMachinesPage from '@/routes/settings/machines'
+import SettingsMachinesPage, {
+    outstandingMachineRecovery,
+    parseMachineRecoveryItems,
+    summarizeMachineRecovery,
+    type MachineRecoveryItem,
+} from '@/routes/settings/machines'
 
 const renameMachineMock = vi.fn()
 const upgradeMachineRunnerMock = vi.fn()
+const getMachineRecoveryMock = vi.fn()
 const machinesMock = vi.fn()
 const navigateMock = vi.fn()
 // What the app context hands the page beyond renaming; only the model-config tests fill it in.
-const extraContext = { token: undefined as string | undefined, getAgentModelConfig: undefined as undefined | ReturnType<typeof vi.fn> }
+// `api: null` stands in for a signed-out reader: the page asks the hub nothing then.
+const extraContext = {
+    token: undefined as string | undefined,
+    getAgentModelConfig: undefined as undefined | ReturnType<typeof vi.fn>,
+    api: undefined as undefined | null,
+}
 
 vi.mock('@/lib/app-context', () => ({
     useAppContext: () => ({
-        api: {
+        api: extraContext.api === null ? null : {
             renameMachine: renameMachineMock,
             upgradeMachineRunner: upgradeMachineRunnerMock,
+            getMachineRecovery: getMachineRecoveryMock,
             ...(extraContext.getAgentModelConfig ? { getAgentModelConfig: extraContext.getAgentModelConfig } : {}),
         },
         token: extraContext.token,
@@ -87,9 +100,12 @@ describe('SettingsMachinesPage', () => {
         vi.clearAllMocks()
         extraContext.token = undefined
         extraContext.getAgentModelConfig = undefined
+        extraContext.api = undefined
         renameMachineMock.mockResolvedValue(undefined)
         machinesMock.mockReturnValue([makeMachine()])
         sessionsMock.mockReturnValue([])
+        // The hub holding nothing open is the ordinary answer; recovery tests override it.
+        getMachineRecoveryMock.mockResolvedValue({ items: [] })
     })
 
     afterEach(() => {
@@ -298,4 +314,224 @@ describe('SettingsMachinesPage', () => {
         await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
         expect(await screen.findByText('Runner upgraded to 0.1.8; handing over cleanly')).toBeTruthy()
     })
+
+    it('says an upgrade that answers phase pending is not confirmed, not done', async () => {
+        upgradeMachineRunnerMock.mockReset()
+        upgradeMachineRunnerMock.mockResolvedValue({
+            status: 'upgraded',
+            currentVersion: '0.1.7',
+            targetVersion: '0.1.8',
+            message: 'Runner 0.1.8 owns the service lock; session verification pending',
+            handoffTriggered: true,
+            phase: 'pending',
+        })
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        machinesMock.mockReturnValue([
+            makeMachine({
+                id: 'machine-ota',
+                metadata: {
+                    host: 'workstation.local',
+                    platform: 'darwin',
+                    happyCliVersion: '0.1.7',
+                    capabilities: ['upgrade-runner'],
+                } as Machine['metadata'],
+            }),
+        ])
+        renderPage()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Upgrade runner: workstation.local' }))
+
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
+        expect(await screen.findByText(/Upgrade not confirmed yet: Runner 0.1\.8 owns the service lock/)).toBeTruthy()
+    })
+
+    it('keeps the runner’s own message when the upgrade answers phase verified', async () => {
+        upgradeMachineRunnerMock.mockReset()
+        upgradeMachineRunnerMock.mockResolvedValue({
+            status: 'upgraded',
+            currentVersion: '0.1.7',
+            targetVersion: '0.1.8',
+            message: 'Runner upgraded to 0.1.8 and verified',
+            handoffTriggered: true,
+            phase: 'verified',
+        })
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        machinesMock.mockReturnValue([
+            makeMachine({
+                id: 'machine-ota',
+                metadata: {
+                    host: 'workstation.local',
+                    platform: 'darwin',
+                    happyCliVersion: '0.1.7',
+                    capabilities: ['upgrade-runner'],
+                } as Machine['metadata'],
+            }),
+        ])
+        renderPage()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Upgrade runner: workstation.local' }))
+
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalled())
+        expect(await screen.findByText('Runner upgraded to 0.1.8 and verified')).toBeTruthy()
+        expect(screen.queryByText(/Upgrade not confirmed yet/)).toBeNull()
+    })
+})
+
+describe('the machine recovery report (RFC 002)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        extraContext.token = undefined
+        extraContext.getAgentModelConfig = undefined
+        extraContext.api = undefined
+        renameMachineMock.mockResolvedValue(undefined)
+        machinesMock.mockReturnValue([makeMachine()])
+        sessionsMock.mockReturnValue([])
+        getMachineRecoveryMock.mockResolvedValue({ items: [] })
+    })
+
+    afterEach(() => {
+        cleanup()
+    })
+
+    it('reports the progress totals and the items that need checking, and says recovery is not a finished task', async () => {
+        getMachineRecoveryMock.mockResolvedValue({
+            items: [
+                { sessionId: 'session-a', status: 'recovered', reason: 'live_session_verified', attempts: 1, nextCheckAt: null, updatedAt: 1000 },
+                { sessionId: 'session-b', status: 'attention', reason: 'probe_unconfirmed', attempts: 8, nextCheckAt: null, updatedAt: 2000 },
+                { sessionId: 'session-c', status: 'waiting', reason: 'device_offline', attempts: 2, nextCheckAt: 4102444800000, updatedAt: 3000 },
+            ],
+        })
+        sessionsMock.mockReturnValue([makeSession('session-a', 'machine-1', 'API notes')])
+        renderPage()
+
+        // The tally: 1 of 3 back, one waiting, one that needs checking.
+        expect(await screen.findByText(/Recovery: 1\/3 sessions back/)).toBeTruthy()
+        expect(screen.getByText(/1 waiting/)).toBeTruthy()
+        expect(screen.getByText(/1 need checking/)).toBeTruthy()
+        // A recovered session is not a finished task: the report says so under the tally.
+        expect(screen.getByText(/not that its task finished/)).toBeTruthy()
+        // The needs-check item is listed with its status and the hub's reason, not a guess.
+        const item = screen.getByTestId('machine-recovery-item-session-b')
+        expect(item).toHaveTextContent('Needs attention')
+        expect(item).toHaveTextContent('the check could not reach it')
+        // The waiting one waits behind the toggle until asked for.
+        expect(screen.queryByTestId('machine-recovery-item-session-c')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Show 1 more' }))
+        expect(screen.getByTestId('machine-recovery-item-session-c')).toHaveTextContent('Waiting')
+    })
+
+    it('reads the report again on Check again, which starts nothing', async () => {
+        getMachineRecoveryMock.mockResolvedValue({
+            items: [
+                { sessionId: 'session-b', status: 'uncertain', reason: 'run_unconfirmed', attempts: 3, nextCheckAt: null, updatedAt: 2000 },
+            ],
+        })
+        renderPage()
+        await screen.findByTestId('machine-recovery-machine-1')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+
+        await waitFor(() => expect(getMachineRecoveryMock).toHaveBeenCalledTimes(2))
+        // The read-only report: one machine, asked by its id, twice — no other route touched.
+        expect(getMachineRecoveryMock).toHaveBeenNthCalledWith(1, 'machine-1', expect.objectContaining({ signal: expect.anything() }))
+        expect(renameMachineMock).not.toHaveBeenCalled()
+    })
+
+    it('says a hub that answers 404 cannot report recovery, instead of an empty report', async () => {
+        getMachineRecoveryMock.mockRejectedValue(new ApiError('HTTP 404 Not Found', 404))
+        renderPage()
+
+        expect(await screen.findByText('This hub does not report recovery state for this machine.')).toBeTruthy()
+        // No fabricated success: the tally of a report that was never given is absent.
+        expect(screen.queryByTestId('machine-recovery-machine-1')).toBeNull()
+        expect(screen.queryByText(/sessions back/)).toBeNull()
+    })
+
+    it('shows an error, not a report, when the read itself fails', async () => {
+        getMachineRecoveryMock.mockRejectedValue(new ApiError('HTTP 503 Service Unavailable', 503))
+        renderPage()
+
+        expect(await screen.findByText(/Could not read this machine’s recovery state\./)).toBeTruthy()
+        expect(screen.queryByText(/sessions back/)).toBeNull()
+    })
+
+    it('shows no recovery line when the hub holds nothing open', async () => {
+        getMachineRecoveryMock.mockResolvedValue({ items: [] })
+        renderPage()
+        await screen.findByRole('button', { name: 'Rename workstation.local' })
+
+        expect(screen.queryByText(/Recovery:/)).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+    })
+
+    it('asks a signed-out page nothing: authorization gates the report read', async () => {
+        extraContext.api = null
+        renderPage()
+        await screen.findByRole('button', { name: 'Rename workstation.local' })
+
+        expect(getMachineRecoveryMock).not.toHaveBeenCalled()
+    })
+
+    it('asks for the recovery of the reader’s own machines, whatever their namespace', async () => {
+        extraContext.token = `header.${btoa('{"ns":"team"}')}.signature`
+        getMachineRecoveryMock.mockResolvedValue({
+            items: [
+                { sessionId: 'session-b', status: 'attention', reason: 'probe_unconfirmed', attempts: 8, nextCheckAt: null, updatedAt: 2000 },
+            ],
+        })
+        renderPage()
+
+        // The tally itself, not the owner-only model-config badge: recovery of one's own sessions.
+        expect(await screen.findByText(/Recovery: 0\/1 sessions back/)).toBeTruthy()
+        expect(getMachineRecoveryMock).toHaveBeenCalledWith('machine-1', expect.objectContaining({ signal: expect.anything() }))
+    })
+})
+
+describe('reading the hub’s recovery items', () => {
+    it('keeps unsupported statuses visible for review and drops unidentifiable rows', () => {
+        const items = parseMachineRecoveryItems({
+            items: [
+                { sessionId: 'ok', status: 'waiting', reason: 'device_offline', attempts: 'not-a-number', nextCheckAt: null, updatedAt: 1 },
+                { sessionId: 'bad-status', status: 'finished', reason: 'x', attempts: 1, nextCheckAt: null, updatedAt: 1 },
+                { sessionId: '', status: 'recovered', reason: 'x', attempts: 1, nextCheckAt: null, updatedAt: 1 },
+                'not-an-object',
+            ],
+        })
+        expect(items.map((item) => item.sessionId)).toEqual(['ok', 'bad-status'])
+        expect(items[1].status).toBe('attention')
+        expect(summarizeMachineRecovery(items).review).toBe(1)
+        expect(items[0].attempts).toBe(0)
+        expect(parseMachineRecoveryItems(null)).toEqual([])
+        expect(parseMachineRecoveryItems({ items: 'no' })).toEqual([])
+    })
+
+    it('counts the report the way the row shows it', () => {
+        const counts = summarizeMachineRecovery([
+            item('a', 'recovered'),
+            item('b', 'attention'),
+            item('c', 'uncertain'),
+            item('d', 'waiting'),
+            item('e', 'pending'),
+            item('f', 'executing'),
+            item('g', 'verifying'),
+            item('h', 'cancelled'),
+        ])
+        expect(counts).toEqual({ total: 8, recovered: 1, inProgress: 3, waiting: 1, review: 2, cancelled: 1 })
+    })
+
+    it('orders the open items needs-check first, and leaves the settled kinds to the counts', () => {
+        const order = outstandingMachineRecovery([
+            item('settled', 'recovered'),
+            item('queued', 'pending'),
+            item('stuck', 'attention'),
+            item('gone', 'cancelled'),
+            item('held', 'waiting'),
+            item('unsure', 'uncertain'),
+        ])
+        expect(order.map((item) => item.sessionId)).toEqual(['stuck', 'unsure', 'held', 'queued'])
+    })
+
+    function item(sessionId: string, status: MachineRecoveryItem['status']): MachineRecoveryItem {
+        return { sessionId, status, reason: 'device_offline', attempts: 0, nextCheckAt: null, updatedAt: 0 }
+    }
 })

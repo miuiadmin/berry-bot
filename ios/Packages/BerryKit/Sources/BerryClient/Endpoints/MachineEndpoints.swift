@@ -3,6 +3,13 @@ import BerryProtocol
 
 /// Machines and spawning (`docs/api/client-contract/rest.md`).
 extension APIClient {
+    /// A missing/unknown result is not permission to issue a second spawn.
+    public func spawnResult(machineId: String, requestId: UUID) async throws -> SpawnResponse {
+        let path = "/api/machines/\(encodePathComponent(machineId))/spawn/\(requestId.uuidString)"
+        let (data, _) = try await send(.get, path: path, cachePolicy: .reloadIgnoringLocalCacheData)
+        return try BerryJSON.decoder.decode(SpawnResponse.self, from: data)
+    }
+
     /// `GET /api/machines` — online machines in the caller's namespace.
     public func listMachines() async throws -> [Machine] {
         let response: MachinesResponse = try await request(.get, "/api/machines")

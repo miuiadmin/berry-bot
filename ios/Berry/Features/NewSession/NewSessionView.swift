@@ -8,6 +8,7 @@ import SwiftUI
 /// intents. A successful spawn surfaces through `onCreated` (the presenter
 /// dismisses the sheet and pushes the chat — navigate-replace).
 struct NewSessionView: View {
+    @State private var confirmDiscard = false
     @State private var model: NewSessionModel
     @Environment(\.dismiss) private var dismiss
     private let session: HubSession
@@ -20,20 +21,52 @@ struct NewSessionView: View {
     var body: some View {
         NavigationStack {
             Form {
-                machineSection
-                directorySection
-                sessionTypeSection
-                agentSection
-                optionsSection
-                createSection
+                if let id = model.createdSessionId {
+                    Section("Session created") {
+                        Text(verbatim: id).textSelection(.enabled)
+                        if let first = model.pendingFirst {
+                            if let status = first.rejectionStatus {
+                                Text("First message rejected (\(status)). The original is saved.")
+                            } else if first.unsent {
+                                Text("First message saved but not sent. Open the session to send it.")
+                            } else {
+                                Text("First message delivery unconfirmed. Check delivery in the session before sending again.")
+                            }
+                            Text(verbatim: first.message.text).textSelection(.enabled)
+                        }
+                        Button("Open created session") { model.openCreatedSession() }
+                    }
+                } else if let pending = model.pendingCreation {
+                    Section("Creation unconfirmed") {
+                        Text(verbatim: pending.machineId + " · " + pending.request.directory)
+                        Text(verbatim: pending.requestId.uuidString).textSelection(.enabled)
+                        Text(verbatim: pending.firstText).textSelection(.enabled)
+                        Button("Check creation") { model.checkCreation() }
+                        Button("Forget request", role: .destructive) { confirmDiscard = true }
+                            .confirmationDialog("The agent may already be running. A new request could start another one.",
+                                                isPresented: $confirmDiscard, titleVisibility: .visible) {
+                                Button("Forget request", role: .destructive) { model.discardCreation() }
+                            }
+                    }
+                } else {
+                    machineSection
+                    directorySection
+                    sessionTypeSection
+                    agentSection
+                    optionsSection
+                    Section("First message (optional)") {
+                        TextField("Message", text: $model.firstText, axis: .vertical)
+                    }
+                }
+                if model.createdSessionId == nil { createSection }
             }
+            .disabled(model.isSpawning)
+            .interactiveDismissDisabled(model.isSpawning)
             .navigationTitle("New Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
+                    Button("Cancel") { dismiss() }.disabled(model.isSpawning)
                 }
             }
             .task {

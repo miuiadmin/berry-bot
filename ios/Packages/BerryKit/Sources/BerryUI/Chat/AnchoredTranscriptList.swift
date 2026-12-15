@@ -245,6 +245,12 @@ final class TranscriptLayout: UICollectionViewLayout {
         return proposedContentOffset
     }
 
+    func measuredFrame(at path: IndexPath, id: String) -> CGRect? {
+        guard heights[id] != nil, indicesByID[id] == path.item else { return nil }
+        prepare()
+        return layoutAttributesForItem(at: path)?.frame
+    }
+
     func bottomOffset(_ view: UICollectionView) -> CGFloat {
         max(-view.adjustedContentInset.top,
             collectionViewContentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
@@ -413,6 +419,30 @@ public final class TranscriptCollectionController<Item: Identifiable & Equatable
         drain()
     }
 
+    private var readingGeneration: UInt = 0
+
+    /// A wide iPad viewport can trigger another UIKit self-sizing pass *after* the
+    /// diffable completion. Clamp only a genuinely shortened measured row. Do not
+    /// follow a moving viewport, or mistake a temporary estimate for its height.
+    private func settleShortenedAnchor(_ anchor: ReadingAnchor, generation: UInt, remaining: Int = 3) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.readingGeneration == generation, !self.applying,
+                  !self.layout.followsTail, !self.collection.isDragging, !self.collection.isDecelerating,
+                  let path = self.source.indexPath(for: anchor.id) else { return }
+            self.collection.layoutIfNeeded()
+            if let frame = self.layout.measuredFrame(at: path, id: anchor.id),
+               frame.height <= -anchor.offset {
+                let target = frame.maxY - 1 - self.collection.adjustedContentInset.top
+                self.layout.correctOffset(to: min(target, self.layout.bottomOffset(self.collection)))
+                self.collection.layoutIfNeeded()
+                self.reportViewport()
+            }
+            if remaining > 1 {
+                self.settleShortenedAnchor(anchor, generation: generation, remaining: remaining - 1)
+            }
+        }
+    }
+
     private func captureAnchor() -> ReadingAnchor? {
         let top = collection.contentOffset.y + collection.adjustedContentInset.top
         let bottom = collection.contentOffset.y + collection.bounds.height - collection.adjustedContentInset.bottom
@@ -463,7 +493,7 @@ public final class TranscriptCollectionController<Item: Identifiable & Equatable
         let structureChanged = items.map(\.id) != next.items.map(\.id)
         let jump = next.jumpToken != lastJumpToken
         lastJumpToken = next.jumpToken
-        if jump { layout.followsTail = true }
+        if jump { readingGeneration &+= 1; layout.followsTail = true }
         // Opening an inspector expresses reading intent, even at the tail.
         // Closing it does not silently opt back into following new messages.
         if next.isInspectionPresented { layout.followsTail = false }
@@ -485,6 +515,8 @@ public final class TranscriptCollectionController<Item: Identifiable & Equatable
             reportViewport()
             return
         }
+        readingGeneration &+= 1
+        let generation = readingGeneration
         applying = true
         layout.setItems(items.map(\.id), width: configuredWidth, spacingBefore: spacing,
                         invalidateMeasurements: metricsChanged)
@@ -497,6 +529,9 @@ public final class TranscriptCollectionController<Item: Identifiable & Equatable
             self.collection.layoutIfNeeded()
             let target = self.layout.targetContentOffset(forProposedContentOffset: self.collection.contentOffset)
             self.layout.correctOffset(to: target.y)
+            if metricsChanged, let anchor = self.layout.anchorForUpdate, anchor.offset < 0 {
+                self.settleShortenedAnchor(anchor, generation: generation)
+            }
             self.layout.anchorForUpdate = nil
             self.applying = false
             let addedRows = self.items.contains { $0.id != next.historyControlID && !oldIDs.contains($0.id) }
@@ -549,6 +584,7 @@ public final class TranscriptCollectionController<Item: Identifiable & Equatable
     }
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        readingGeneration &+= 1
         dismissedKeyboardThisDrag = false
         layout.followsTail = false
         layout.anchorForUpdate = nil

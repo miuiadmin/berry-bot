@@ -76,10 +76,10 @@ async function runnerReady(home: string, runner: ChildProcess): Promise<RunnerSt
     }, 'isolated runner ready')
 }
 
-function control(state: RunnerState) {
+function control(state: RunnerState, home: string) {
     return async (path: string, body: unknown = {}): Promise<Record<string, unknown>> => {
         const response = await fetch(`http://127.0.0.1:${state.httpPort}${path}`, {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+            method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${JSON.parse(await readFile(join(home, 'runner.state.json.control'), 'utf8')).secret}` }, body: JSON.stringify(body),
         })
         expect(response.status).toBe(200)
         return await response.json() as Record<string, unknown>
@@ -91,6 +91,29 @@ async function readResumeRecords(home: string): Promise<ResumeRecord[]> {
 }
 
 describe.skipIf(process.platform === 'win32')('untracked runner webhook adoption', () => {
+    it('keeps one service and fences automatic startup after a manual stop', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'runner-service-'))
+        const first = startRunner(home)
+        let second: ChildProcess | undefined
+        let retry: ChildProcess | undefined
+        try {
+            const state = await runnerReady(home, first)
+            second = startRunner(home)
+            await until(async () => exited(second!) || undefined, 'duplicate declined', 5000)
+            expect(exited(first)).toBe(false)
+            const post = control(state, home)
+            expect(await post('/stop')).toEqual({ status: 'stopping' })
+            await until(async () => exited(first) || undefined, 'manual stop', 5000)
+            retry = startRunner(home)
+            await until(async () => exited(retry!) || undefined, 'automatic start declined', 5000)
+            expect(await readFile(join(home, 'runner.state.json.stopped'), 'utf8')).toMatch(/^\d+$/)
+            await expect(readFile(join(home, 'runner.state.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+        } finally {
+            await Promise.all([first, second, retry].map(stop))
+            await rm(home, { recursive: true, force: true })
+        }
+    })
+
     it('adopts a webhook that carries the live process start marker, so the child is listed and stoppable', async () => {
         const sessionId = randomUUID()
         const home = await mkdtemp(join(tmpdir(), 'berry-bot-late-webhook-adopt-'))
@@ -98,7 +121,7 @@ describe.skipIf(process.platform === 'win32')('untracked runner webhook adoption
         const child = spawnIdleChild()
         const runner = startRunner(home)
         try {
-            const post = control(await runnerReady(home, runner))
+            const post = control(await runnerReady(home, runner), home)
             const hostStartMarker = getProcessStartMarker(child.pid!)
             expect(hostStartMarker).not.toBeNull()
             await post('/session-started', { sessionId, metadata: { hostPid: child.pid, hostStartMarker, startedBy: 'runner' } })
@@ -125,7 +148,7 @@ describe.skipIf(process.platform === 'win32')('untracked runner webhook adoption
         const bystander = spawnIdleChild()
         const runner = startRunner(home)
         try {
-            const post = control(await runnerReady(home, runner))
+            const post = control(await runnerReady(home, runner), home)
             for (const metadata of [
                 { hostPid: bystander.pid, hostStartMarker: 'Thu Jan  1 00:00:00 1970', startedBy: 'runner' },
                 { hostPid: bystander.pid, startedBy: 'runner' },

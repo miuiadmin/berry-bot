@@ -69,21 +69,24 @@ const machineUpdateStateSchema = z.object({
 // handshake. `pid` + `processStartMarker` identify the OS generation so the
 // hub can refuse a notice about a process that was replaced by a resume.
 const sessionChildExitedSchema = z.object({
-    machineId: z.string(),
-    sid: z.string(),
+    machineId: z.string().min(1),
+    sid: z.string().min(1),
     pid: z.number().int().positive(),
     processStartMarker: z.string().optional(),
+    exitKind: z.literal('unexpected_exit').optional(),
     time: z.number()
-})
+}).refine(data => !data.exitKind || Boolean(data.processStartMarker?.trim()))
 
 export type SessionChildExitedPayload = z.infer<typeof sessionChildExitedSchema>
+type ExitReceipt = boolean | void
+export type SessionChildExitedHandler = (payload: SessionChildExitedPayload & { namespace: string }) => ExitReceipt | Promise<ExitReceipt>
 
 export type MachineHandlersDeps = {
     store: Store
     resolveMachineAccess: ResolveMachineAccess
     emitAccessError: EmitAccessError
     onMachineAlive?: (payload: MachineAlivePayload) => void
-    onSessionChildExited?: (payload: SessionChildExitedPayload & { namespace: string }) => void
+    onSessionChildExited?: SessionChildExitedHandler
     onWebappEvent?: (event: SyncEvent) => void
 }
 
@@ -212,21 +215,27 @@ export function registerMachineHandlers(socket: CliSocketWithData, deps: Machine
     socket.on('machine-update-metadata', handleMachineMetadataUpdate)
     socket.on('machine-update-state', handleMachineStateUpdate)
 
-    socket.on('session-child-exited', (data: unknown) => {
+    socket.on('session-child-exited', async (data, ack) => {
         const parsed = sessionChildExitedSchema.safeParse(data)
-        if (!parsed.success) {
-            return
+        if (!parsed.success) return
+        if (parsed.data.exitKind) {
+            const auth = socket.handshake.auth
+            if (auth?.clientType !== 'machine-scoped' || auth.machineId !== parsed.data.machineId) return
         }
-        const machineAccess = resolveMachineAccess(parsed.data.machineId)
-        if (!machineAccess.ok) {
-            emitAccessError('machine', parsed.data.machineId, machineAccess.reason)
-            return
+        try {
+            const machineAccess = resolveMachineAccess(parsed.data.machineId)
+            if (!machineAccess.ok) {
+                emitAccessError('machine', parsed.data.machineId, machineAccess.reason)
+                return
+            }
+            const committed = await onSessionChildExited?.({
+                ...parsed.data,
+                namespace: machineAccess.value.namespace
+            })
+            // Missing engine, stale owner and failed writes are not receipts.
+            if (committed === true && typeof ack === 'function') ack({ ok: true })
+        } catch (error) {
+            console.error('[session-child-exited] Core processing failed; leaving notice unacknowledged', error)
         }
-        onSessionChildExited?.({
-            ...parsed.data,
-            // The socket's namespace is the authorization scope; the session
-            // owner check happens engine-side against this namespace.
-            namespace: machineAccess.value.namespace
-        })
     })
 }

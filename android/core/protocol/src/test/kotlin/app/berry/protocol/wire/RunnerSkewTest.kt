@@ -7,6 +7,12 @@ import kotlin.test.assertTrue
 
 /** Mirrors `shared/src/runnerCapabilities.test.ts`. */
 class RunnerSkewTest {
+    @Test
+    fun `reserved spawn stays optional for legacy non creation commands`() {
+        assertEquals("reserved-spawn-v1", RunnerSkew.CAPABILITY_RESERVED_SPAWN)
+        assertFalse(RunnerSkew.CAPABILITY_RESERVED_SPAWN in RunnerSkew.REQUIRED_MACHINE_CAPABILITIES)
+    }
+
 
     @Test
     fun `required capabilities are the two machine RPCs session creation depends on`() {

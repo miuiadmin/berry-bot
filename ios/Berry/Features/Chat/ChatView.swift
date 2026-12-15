@@ -15,6 +15,8 @@ struct ChatView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ChatModel
+    @State private var pendingOpen = false
+    @State private var rejectedToForget: ContinuityJournal.Send?
     /// Adaptive session settings (toolbar gear).
     @State private var configOpen = false
     /// Files browser push (toolbar folder, A-M4a).
@@ -38,6 +40,35 @@ struct ChatView: View {
     /// Kept for the files/viewer pushes (the model owns its own reference).
     private let session: HubSession
     private let sessionId: String
+
+    private var pendingMessages: some View {
+        NavigationStack {
+            List(model.interactor.pendingSends) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: row.message.text).textSelection(.enabled)
+                    ForEach(row.message.attachments ?? [], id: \.id) { attachment in
+                        Text(verbatim: attachment.filename).font(.caption)
+                    }
+                    Text(verbatim: row.id).font(.caption2).textSelection(.enabled)
+                    if let status = row.rejectionStatus {
+                        Text("Send rejected (\(status)). Copy the original before discarding.")
+                        Button("Discard record", role: .destructive) { rejectedToForget = row }
+                    } else {
+                        Button(row.unsent ? "Send saved message" : "Check delivery") {
+                            Task { await model.interactor.checkPending(row) }
+                        }
+                    }
+                }.buttonStyle(.borderless).disabled(model.interactor.isSending)
+            }
+            .navigationTitle("Saved messages")
+            .toolbar { Button("Done") { pendingOpen = false } }
+            .confirmationDialog("Discard this local record?", isPresented: Binding(
+                get: { rejectedToForget != nil }, set: { if !$0 { rejectedToForget = nil } }
+            ), presenting: rejectedToForget) { row in
+                Button("Discard record", role: .destructive) { model.interactor.dismissRejected(row) }
+            }
+        }
+    }
 
     /// The iPhone Duo outer screen: 678pt tall, so chrome is kept minimal.
     private var isFoldedOuterScreen: Bool {
@@ -121,8 +152,26 @@ struct ChatView: View {
         .overlay(alignment: .bottom) {
             noticeToast
         }
+        .sheet(isPresented: $pendingOpen) { pendingMessages }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                if !session.journal.available {
+                    Text("Local message storage unavailable").font(.caption).foregroundStyle(.red)
+                } else if !model.interactor.pendingSends.isEmpty, !model.interactor.isSending {
+                    if let first = model.interactor.pendingSends.first(where: { $0.firstRequestId != nil }) {
+                        Group {
+                            if let status = first.rejectionStatus {
+                                Text("First message rejected (\(status)). The original is saved.")
+                            } else if first.unsent {
+                                Text("First message saved but not sent.")
+                            } else {
+                                Text("First message delivery unconfirmed. Check before sending again.")
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Review saved messages (\(model.interactor.pendingSends.count))") { pendingOpen = true }
+                        .font(.caption)
+                }
                 QueuedMessagesBarView(interactor: model.interactor)
                 ChatComposerView(
                     interactor: model.interactor,

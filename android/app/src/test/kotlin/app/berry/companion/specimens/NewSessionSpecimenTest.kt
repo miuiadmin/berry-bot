@@ -97,6 +97,9 @@ class NewSessionSpecimenTest {
      * and the permission, and the buttons' 64 at the end. Every row starts where the one before ended and its
      * hairline.
      */
+    // Android adds the 46dp first-draft field plus 8dp above and below the field.
+    private val firstDraftRow = 62f
+
     @Test
     fun theRowsAreTheWebRows() {
         show(SpecimenTheme.Light, claudePageState())
@@ -112,7 +115,8 @@ class NewSessionSpecimenTest {
         assertRow("new-session-model", top = 538.5f, height = 85f)
         assertRow("new-session-effort", top = 623.5f, height = 85f)
         assertRow("new-session-permission", top = 708.5f, height = 85f)
-        assertRow("new-session-actions", top = 793.5f, height = 64f)
+        tag("new-session-first-draft").fetchSemanticsNode()
+        assertRow("new-session-actions", top = 793.5f + firstDraftRow, height = 64f)
     }
 
     /** Every label: 12 in, 12 under its row's top, a whole 16px line in the medium weight. */
@@ -174,8 +178,8 @@ class NewSessionSpecimenTest {
 
         val cancel = compose.onAllNodesWithTag("berry-button", useUnmergedTree = true)[0].fetchSemanticsNode().rect()
         val create = compose.onAllNodesWithTag("berry-button", useUnmergedTree = true)[1].fetchSemanticsNode().rect()
-        assertBox(cancel, left = 274f, top = 805.5f, width = 60f, height = 36f, "Cancel", slack = 3f)
-        assertBox(create, left = 342f, top = 805.5f, width = 60f, height = 36f, "Create", slack = 3f)
+        assertBox(cancel, left = 274f, top = 805.5f + firstDraftRow, width = 60f, height = 36f, "Cancel", slack = 3f)
+        assertBox(create, left = 342f, top = 805.5f + firstDraftRow, width = 60f, height = 36f, "Create", slack = 3f)
         assertClose(8.dp, create.left - cancel.right, "the buttons are 8px apart")
     }
 
@@ -228,7 +232,7 @@ class NewSessionSpecimenTest {
             assertBox(more, left = 12f, top = 464f, width = 107.6f, height = 26f, "More Agents on its own line", slack = 2f)
             assertClose(20.dp, claude.height(), "the agents' line is 20px with nothing taller on it")
             assertRow("new-session-model", top = 503f, height = 85f, slack = 1.5f)
-            assertRow("new-session-actions", top = 758f, height = 64f, slack = 1.5f)
+            assertRow("new-session-actions", top = 758f + firstDraftRow, height = 64f, slack = 1.5f)
         } else {
             assertClose(439.dp, claude.top, "centred in the line the 26px button makes: 436 + 3")
             assertRow("new-session-agent", top = 402f, height = 73f, slack = 1.5f)
@@ -253,7 +257,7 @@ class NewSessionSpecimenTest {
         assertRow("new-session-reasoning-effort", top = 623.5f, height = 85f)
         assertRow("new-session-permission", top = 708.5f, height = 85f)
         assertRow("new-session-collaboration", top = 793.5f, height = 85f)
-        assertRow("new-session-actions", top = 878.5f, height = 64f)
+        assertRow("new-session-actions", top = 878.5f + firstDraftRow, height = 64f)
     }
 
     /** Worktree chosen: the directory row grows by the 24px status box (4 above it), and the name's field is `[33, 391, 369, 30]`. */
@@ -443,7 +447,7 @@ class NewSessionSpecimenTest {
         assertBox(box(text("权限模式")), 12f, 664.5f, 48f, 16f, "the label")
         assertBox(box(select(2)), 12f, 686.5f, 390f, 38f, "Cursor's permission select")
         assertBox(box(text("Default")), 25f, 695.5f, 44f, 20f, "it starts on Default", slack = 6f)
-        assertRow("new-session-actions", 737.5f, 64f)
+        assertRow("new-session-actions", 737.5f + firstDraftRow, 64f)
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/specimens/new-session-cursor-light.png")
         select(2).performClick()
         compose.waitForIdle()
@@ -502,7 +506,7 @@ class NewSessionSpecimenTest {
         assertBox(box(text("权限模式")), 12f, 676f + shift.value + (permissionTop - 664.dp).value, 48f, 16f, "the label")
         assertBox(box(select(1)), 12f, 698f + shift.value + (permissionTop - 664.dp).value, 390f, 38f, "Antigravity's permission select")
         assertBox(box(text("Request Review")), 25f, 707f + shift.value + (permissionTop - 664.dp).value, 92f, 20f, "it starts on Request Review", slack = 8f)
-        assertClose(permissionTop + 85.dp, box(tag("new-session-actions")).top, "the buttons' row right under it (on the web: 664 + 85 = 749)")
+        assertClose(permissionTop + 85.dp + firstDraftRow.dp, box(tag("new-session-actions")).top, "actions follow permission and the first draft")
         assertClose(64.dp, box(tag("new-session-actions")).height(), "12 + 36 + 16")
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/specimens/new-session-agy-light.png")
         select(1).performClick()

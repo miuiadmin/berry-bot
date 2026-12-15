@@ -281,7 +281,9 @@ class HomeScreenTest {
         mount(expectedRows = 2)
         openFilters()
         compose.onNodeWithText(label(R.string.sessions_machine_filter_label)).assertDoesNotExist()
-        compose.onNodeWithTag("session-date-filter").assertIsDisplayed().performClick()
+        // On short displays the date row starts below the menu's scroll viewport.
+        val dateRow = compose.onNodeWithTag("session-date-filter")
+        dateRow.performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
         openMenu().assertIsDisplayed()
 
@@ -298,8 +300,15 @@ class HomeScreenTest {
         openMenu().assertIsDisplayed()
 
         // Opened again over the range, Clear empties it and the picker stays.
-        compose.onNodeWithTag("session-date-filter").performClick()
-        compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).performClick()
+        dateRow.performScrollTo().assertIsDisplayed().performClick()
+        // The nested dialog gets a new semantics root after the range changed.
+        // Wait for the actual control to attach, without repeating the user click.
+        val picker = compose.onNodeWithTag("berry-date-picker")
+        compose.waitUntil(10_000) { picker.isDisplayed() }
+        val clear = compose.onNodeWithTag("date-picker-clear")
+        clear.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).assertIsDisplayed()
+        clear.performClick()
         compose.waitUntil(10_000) { viewModel.uiState.value.dateRange == null }
         compose.onNodeWithText(label(R.string.sessions_time_filter_pick_start)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).assertDoesNotExist()

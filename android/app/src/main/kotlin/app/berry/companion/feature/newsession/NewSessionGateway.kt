@@ -43,6 +43,8 @@ interface NewSessionGateway : LocalImportGateway {
     /** `POST /api/machines/:id/spawn` — check `type`, not HTTP status. */
     suspend fun spawn(machineId: String, request: SpawnSessionRequest): SpawnResponse
 
+    suspend fun lookupSpawn(machineId: String, requestId: String): SpawnResponse? = null
+
     /** `POST /api/machines/:id/list-directory` (RPC-wrapped). */
     suspend fun listDirectory(
         machineId: String,
@@ -203,6 +205,9 @@ interface LocalImportGateway {
 class ApiNewSessionGateway(private val api: BerryApi) : NewSessionGateway {
     override suspend fun spawn(machineId: String, request: SpawnSessionRequest): SpawnResponse =
         api.spawnSession(machineId, request)
+
+    override suspend fun lookupSpawn(machineId: String, requestId: String): SpawnResponse =
+        api.lookupSpawn(machineId, requestId)
 
     override suspend fun listDirectory(
         machineId: String,

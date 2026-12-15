@@ -435,6 +435,8 @@ export default defineConfig({
             },
             devOptions: {
                 enabled: true,
+                // sw.ts binds index.html at evaluation time; an empty dev manifest aborts registration.
+                navigateFallback: 'index.html',
                 type: 'module'
             }
         })

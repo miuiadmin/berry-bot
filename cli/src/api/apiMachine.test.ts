@@ -817,6 +817,22 @@ describe('ApiMachineClient SpawnHappySession handler', () => {
         return JSON.parse(raw) as unknown
     }
 
+    it.each([
+        [{ intent: 'restart' }, 'restart'], [{}, 'restart'], [{ intent: 'stop' }, undefined]
+    ] as const)('distinguishes supervised restart from an explicit stop: %j', async (params, expected) => {
+        const machine = makeMachine('supervised-restart')
+        const client = new ApiMachineClient('cli-token', machine, [workspaceRoot])
+        const requestShutdown = vi.fn()
+        vi.stubEnv('BERRY_RUNNER_SUPERVISED', '1')
+        try {
+            client.setRPCHandlers({ spawnSession: vi.fn(), stopSession: vi.fn(), requestShutdown })
+            const rpc = (client as unknown as { rpcHandlerManager: { handleRequest: (req: { method: string; params: string }) => Promise<string> } }).rpcHandlerManager
+            await rpc.handleRequest({ method: `${machine.id}:stop-runner`, params: JSON.stringify(params) })
+            await vi.waitFor(() => expect(requestShutdown).toHaveBeenCalledWith(expected))
+            expect(requestShutdown).toHaveBeenCalledTimes(1)
+        } finally { client.shutdown(); vi.unstubAllEnvs() }
+    })
+
     it('forwards collaborationMode and serviceTier to spawnSession', async () => {
         const machine = makeMachine('machine-spawn-1')
         const client = new ApiMachineClient('cli-token', machine, [workspaceRoot])
@@ -1215,6 +1231,50 @@ describe('ApiMachineClient connect runner-state advertisement', () => {
 describe('ApiMachineClient child-exit notices', () => {
     beforeEach(() => {
         ioMock.mockReset()
+    })
+
+    it('replays original evidence after offline restart until explicit durable ACK, scoped by credentials', async () => {
+        const { configuration } = await import('@/configuration')
+        const originalHome = configuration.happyHomeDir
+        const home = mkdtempSync(join(tmpdir(), 'berry-exit-'))
+        Object.defineProperty(configuration, 'happyHomeDir', { value: home, configurable: true })
+        vi.useFakeTimers()
+        const notice = { sid: 's', pid: 42, processStartMarker: 'g', exitKind: 'unexpected_exit', time: 123 } as const
+        const received = vi.fn().mockRejectedValueOnce(new Error('lost ACK')).mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true })
+        const start = async (token: string) => {
+            let connected = () => {}
+            const emitWithAck = (event: string, payload: unknown) => event === 'session-child-exited'
+                ? received(payload) : Promise.resolve({ result: 'success', version: 2 })
+            ioMock.mockReturnValue({
+                connected: true, emit: vi.fn(), close: vi.fn(), timeout: () => ({ emitWithAck }),
+                on: (event: string, fn: () => void) => { if (event === 'connect') connected = fn }
+            })
+            const client = new ApiMachineClient(token, makeMachine('device'))
+            client.connect()
+            connected()
+            await vi.advanceTimersByTimeAsync(100)
+            return client
+        }
+        try {
+            const offline = new ApiMachineClient('token', makeMachine('device'))
+            offline.reportSessionChildExited(notice)
+            offline.shutdown()
+            ;(await start('different')).shutdown()
+            expect(received).not.toHaveBeenCalled()
+            ;(await start('token')).shutdown()
+            expect(received).toHaveBeenCalledTimes(1)
+            const client = await start('token')
+            expect(received).toHaveBeenCalledTimes(2)
+            await vi.advanceTimersByTimeAsync(20_000)
+            client.shutdown()
+            ;(await start('token')).shutdown()
+            expect(received).toHaveBeenCalledTimes(3)
+            for (const [payload] of received.mock.calls) expect(payload).toEqual({ ...notice, machineId: 'device' })
+        } finally {
+            vi.useRealTimers()
+            Object.defineProperty(configuration, 'happyHomeDir', { value: originalHome, configurable: true })
+            rmSync(home, { recursive: true, force: true })
+        }
     })
 
     it('reports a dead child on the machine socket with its process generation', () => {

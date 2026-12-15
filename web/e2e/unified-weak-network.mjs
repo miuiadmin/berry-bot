@@ -13,7 +13,8 @@ import {
 const home = mkdtempSync(join(tmpdir(), 'berry-weak-network-'))
 const hub = join(import.meta.dir, '../../hub/src')
 const originalFetch = globalThis.fetch
-const rounds = 6
+const rounds = Number(process.env.BERRY_WEAK_NETWORK_ROUNDS ?? 6)
+assert(Number.isSafeInteger(rounds) && rounds > 0 && rounds <= 100, 'rounds must be between 1 and 100')
 const calls = [], roundMs = []
 let server, store, engine, id, unsubscribe
 try {

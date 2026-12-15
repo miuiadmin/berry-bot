@@ -751,6 +751,13 @@ public actor MessageWindowController {
         )
     }
 
+    /// A late receipt may race the SSE echo. Never remove the authoritative row.
+    func resolveOptimistic(localId: String, cancelled: Bool, status: MessageStatus = .queued) {
+        guard let row = stateValue.messages.first(where: { $0.localId == localId }), row.isOptimistic else { return }
+        if cancelled { removeMessage(localIdOrId: localId) }
+        else { updateStatus(localId: localId, status: status) }
+    }
+
     public func updateStatus(localId: String, status: MessageStatus) {
         update { MessageWindowLogic.updateStatus($0, localId: localId, status: status) }
         persist()
@@ -868,6 +875,9 @@ public actor MessageWindowController {
         await syncTail(ensureAfterCurrent: true)
         let candidateLocalIds = queuedReconcileCandidateLocalIds()
         guard !candidateLocalIds.isEmpty else { return }
+        let epoch = controllerEpoch
+        let timeline = stateValue.epoch
+        let baseline = stateValue.messages
         var queuedLocalIds: [String] = []
         var indeterminateLocalIds: [String] = []
         var invokedLocalMessages: [(localId: String, invokedAt: Int)] = []
@@ -876,11 +886,19 @@ public actor MessageWindowController {
             let end = min(start + Self.queuedStateBatchSize, candidateLocalIds.count)
             let batch = Array(candidateLocalIds[start..<end])
             let response = try await provider.queuedState(sessionId: sessionId, localIds: batch)
+            guard epoch == controllerEpoch, timeline == stateValue.epoch, !Task.isCancelled else { return }
             queuedLocalIds += response.queuedLocalIds
             indeterminateLocalIds += response.indeterminateLocalIds ?? []
             invokedLocalMessages += response.invokedLocalMessages.map { ($0.localId, $0.invokedAt) }
             start = end
         }
+        // Never let a slow REST verdict override a newer cross-client SSE update.
+        let previousRows = Set(baseline.map { ObjectIdentifier($0) })
+        let unchanged = Set(stateValue.messages.compactMap { row in
+            previousRows.contains(ObjectIdentifier(row)) ? row.localId : nil
+        }).intersection(candidateLocalIds)
+        indeterminateLocalIds.removeAll { !unchanged.contains($0) }
+        invokedLocalMessages.removeAll { !unchanged.contains($0.localId) }
         var timestamps: [Int] = []
         var localIdsByTimestamp: [Int: [String]] = [:]
         for (localId, invokedAt) in invokedLocalMessages {
@@ -891,7 +909,7 @@ public actor MessageWindowController {
             markConsumed(localIds: localIdsByTimestamp[invokedAt]!, invokedAt: invokedAt)
         }
         markIndeterminate(localIds: indeterminateLocalIds)
-        reconcileQueuedLocalIds(candidateLocalIds: candidateLocalIds, queuedLocalIds: queuedLocalIds + indeterminateLocalIds)
+        reconcileQueuedLocalIds(candidateLocalIds: Array(unchanged), queuedLocalIds: queuedLocalIds + indeterminateLocalIds)
     }
 
     // MARK: - Lifecycle transitions

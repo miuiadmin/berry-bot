@@ -99,8 +99,13 @@ for (const mode of ['chat', 'scratchlist'] as const) {
             await remove(page, 'A.png')
             await expect(chip(page, 'A.png')).toHaveCount(0)
             await page.getByRole('button', { name: 'Send', exact: true }).click()
-            await expect(page.getByTestId('sent')).toContainText('B.png')
-            const message = JSON.parse((await page.getByTestId('sent').textContent())!)
+            // Assert on the same snapshot instead of rereading after the composer has reset.
+            let sent = ''
+            await expect.poll(async () => {
+                sent = await page.getByTestId('sent').textContent() ?? ''
+                return sent
+            }).toContain('B.png')
+            const message = JSON.parse(sent)
             expect(message.attachments).toHaveLength(1)
             expect(message.attachments[0].name).toBe('B.png')
             expect(JSON.stringify(message)).not.toContain('A.png')
@@ -127,11 +132,21 @@ for (const mode of ['chat', 'scratchlist'] as const) {
             await add(page, 'A.png')
             await expect(page.getByTestId('state')).toContainText('running')
             await expect.poll(() => uploads).toContain('A.png')
+            let cancelledBeforeReply = false
+            page.on('requestfailed', request => {
+                if (mode === 'chat' && new URL(request.url()).pathname.endsWith('/upload')
+                    && request.postDataJSON().filename === 'A.png' && request.failure()?.errorText === 'net::ERR_ABORTED') {
+                    cancelledBeforeReply = true
+                }
+            })
             await remove(page, 'A.png')
             await expect(chip(page, 'A.png')).toHaveCount(0)
             expect(deleted).toHaveLength(0)
             releaseUpload.release()
-            await expect.poll(() => deleted).toEqual([mode === 'chat' ? '/synthetic/A.png' : 'A.png'])
+            // A real fetch abort has no returned server path to delete. If the response wins
+            // the race we must still see deletion of exactly the path belonging to A.
+            await expect.poll(() => cancelledBeforeReply || deleted.length === 1).toBe(true)
+            if (!cancelledBeforeReply || deleted.length) expect(deleted).toEqual([mode === 'chat' ? '/synthetic/A.png' : 'A.png'])
             releaseDelete.release()
             await add(page, 'B.png')
             await ready(page, 'B.png')

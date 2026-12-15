@@ -106,7 +106,14 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                api-level: [29, 36]
+                # API 29 aborts in SurfaceFlinger after many window transitions in a
+                # single emulator. Give each AndroidJUnitRunner shard a fresh OS.
+                # All indices are required: neither a class nor a test is excluded.
+                include:
+                    - {api-level: 29, shard: 0, total: 3}
+                    - {api-level: 29, shard: 1, total: 3}
+                    - {api-level: 29, shard: 2, total: 3}
+                    - {api-level: 36, shard: 0, total: 1}
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-java@v4
@@ -122,6 +129,11 @@ jobs:
             - uses: reactivecircus/android-emulator-runner@v2
               with:
                   api-level: ${{ matrix.api-level }}
+                  # The default API 29 QSR1.210820.001 image aborts in system
+                  # SurfaceFlinger (Rect::offsetBy / ubsan add-overflow) across
+                  # unrelated dialog tests. Keep API 29 and the entire suite.
+                  target: ${{ matrix.api-level == 29 && 'google_apis' || 'default' }}
+                  heap-size: 256M
                   arch: x86_64
                   disable-animations: true
                   # The logcat is taken here, not in a later step: the runner stops
@@ -135,7 +147,7 @@ jobs:
                   #
                   # The logcat is taken here, not in a later step: the runner stops (and forgets) the
                   # emulator as soon as this script exits, so by then `adb logcat -d` has nothing to read.
-                  script: cd android && { ./gradlew :app:connectedDebugAndroidTest; status=$?; if [ "$status" -ne 0 ]; then mkdir -p app/build/outputs; adb logcat -d -v threadtime > "app/build/outputs/logcat-api${{ matrix.api-level }}.txt" 2>&1; echo "wrote logcat-api${{ matrix.api-level }}.txt"; fi; exit "$status"; }
+                  script: cd android && { ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=${{ matrix.total }} -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }}; status=$?; if [ "$status" -ne 0 ]; then mkdir -p app/build/outputs; adb logcat -d -v threadtime > "app/build/outputs/logcat-api${{ matrix.api-level }}.txt" 2>&1; echo "wrote logcat-api${{ matrix.api-level }}.txt"; fi; exit "$status"; }
             # 2026-12-12: the first three runs of this job failed on a real behaviour
             # regression — the sort & filter menu became a centred dialog (P7c) and
             # three Compose assertions still named the popup it used to be — and this
@@ -149,7 +161,7 @@ jobs:
               if: failure()
               uses: actions/upload-artifact@v4
               with:
-                  name: transcript-layout-api${{ matrix.api-level }}
+                  name: transcript-layout-api${{ matrix.api-level }}-shard${{ matrix.shard }}
                   path: |
                       android/app/build/reports/androidTests/**
                       android/app/build/outputs/androidTest-results/**

@@ -1710,7 +1710,8 @@ export class MessageService {
             sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
-        }
+        },
+        accept?: () => void
     ): Promise<MessageServiceSendResult> {
         // Cancelled while a request of it was on the wire, and the cancel got here first: not this
         // hub's to translate, to queue or to deliver.
@@ -1726,7 +1727,7 @@ export class MessageService {
         const mayTranslate = explicit
             ?? (this.inputTranslation?.available === true && this.readTranslateInputDefault !== undefined)
         if (!mayTranslate && !this.translationSendChains.has(sessionId)) {
-            return await this.sendMessageNow(sessionId, payload)
+            return await this.sendMessageNow(sessionId, payload, undefined, accept)
         }
 
         const previous = this.translationSendChains.get(sessionId) ?? Promise.resolve()
@@ -1740,7 +1741,8 @@ export class MessageService {
                 translation?.translated ? { ...payload, text: translation.text } : payload,
                 translation?.translated
                     ? { translatedFrom: translation.original }
-                    : translation?.reason !== undefined ? { translationFailed: true } : undefined
+                    : translation?.reason !== undefined ? { translationFailed: true } : undefined,
+                accept
             )
         })
         this.translationSendChains.set(sessionId, run)
@@ -1780,7 +1782,8 @@ export class MessageService {
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
         },
-        translation?: { translatedFrom: string } | { translationFailed: true }
+        translation?: { translatedFrom: string } | { translationFailed: true },
+        accept?: () => void
     ): Promise<MessageServiceSendResult> {
         // Defence-in-depth invariant for non-REST callers (Telegram bot, MCP,
         // internal callers).  Attachment paths live under the CLI session's
@@ -1832,7 +1835,8 @@ export class MessageService {
             sessionId,
             content,
             payload.localId ?? randomUUID(),
-            payload.scheduledAt ?? null
+            payload.scheduledAt ?? null,
+            accept
         )
         const actualSessionId = inserted.sessionId
         const msg = inserted.message

@@ -1,4 +1,5 @@
 type QueueCancelResult = boolean | 'in-flight' | 'indeterminate' | 'consumed'
+import { ConsumptionJournal } from './consumptionJournal'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { io, type Socket } from 'socket.io-client'
@@ -150,6 +151,8 @@ export type PendingSessionSnapshot = {
 }
 
 export type ApiSessionClientOptions = {
+    /** Session factory enables the normal durable location. Tests may supply an isolated directory. */
+    persistConsumption?: boolean | string
     materialize?: (snapshot: PendingSessionSnapshot, signal: AbortSignal) => Promise<Session>
     onMaterialized?: (session: Session, snapshot: PendingSessionSnapshot) => void
     hubEntryManager?: HubEntryManager
@@ -400,6 +403,7 @@ export class ApiSessionClient extends EventEmitter {
      * Unacknowledged `messages-consumed` localIds awaiting hub receipt. Retained
      * on disconnect, ack timeout, or `{ ok: false }` and flushed automatically on reconnect.
      */
+    private readonly consumptionJournal?: ConsumptionJournal
     private readonly pendingConsumedAcks = new Map<string, { clearQueuedThinkingGrace?: boolean; steered?: boolean }>()
     private readonly incomingFilter = new IncomingMessageFilter()
     private reconciledRewindOperationId: string | undefined
@@ -467,6 +471,15 @@ export class ApiSessionClient extends EventEmitter {
         super()
         this.token = token
         this.sessionId = session.id
+        if (session.id && Number.isFinite(session.createdAt) && options.persistConsumption) {
+            const home = typeof options.persistConsumption === 'string' ? options.persistConsumption : configuration.happyHomeDir
+            this.consumptionJournal = new ConsumptionJournal(home, configuration.apiUrl,
+                session.namespace, session.id, session.createdAt)
+            for (const [id, flags] of this.consumptionJournal.restore()) {
+                this.pendingConsumedAcks.set(id, flags)
+                this.consumedLocalIds.set(id, flags)
+            }
+        }
         this.metadata = session.metadata
         this.reconcileCommittedRewindCursor(this.metadata)
         this.metadataVersion = session.metadataVersion
@@ -1359,10 +1372,10 @@ export class ApiSessionClient extends EventEmitter {
         // ACK was dropped on a half-open socket), never re-enqueue it — even if
         // its hub message id was evicted from seenIds — and re-ACK so the hub
         // settles the queued row.
-        if (!force && localId && this.consumedLocalIds.has(localId)) {
+        if (localId && (this.pendingConsumedAcks.has(localId) || (!force && this.consumedLocalIds.has(localId)))) {
             this.incomingFilter.observeSeq(message.seq)
             if (message.invokedAt == null) {
-                const savedOptions = this.consumedLocalIds.get(localId)
+                const savedOptions = this.pendingConsumedAcks.get(localId) ?? this.consumedLocalIds.get(localId)
                 this.emitMessagesConsumed([localId], savedOptions)
             }
             return
@@ -2260,10 +2273,11 @@ export class ApiSessionClient extends EventEmitter {
             }
             this.pendingConsumedAcks.delete(id)
             this.pendingConsumedAcks.set(id, merged)
-            while (this.pendingConsumedAcks.size > ApiSessionClient.CONSUMED_LOCAL_ID_CAPACITY) {
-                const oldest = this.pendingConsumedAcks.keys().next().value
-                if (oldest === undefined) break
-                this.pendingConsumedAcks.delete(oldest)
+            try {
+                this.consumptionJournal?.record(id, merged)
+            } catch {
+                // The adapter already consumed the operation. Keep retrying the ACK from memory.
+                logger.warn('[API] Local consumption receipt could not be saved; keep this session running until confirmed')
             }
         }
     }
@@ -2296,11 +2310,14 @@ export class ApiSessionClient extends EventEmitter {
         if (options?.steered) {
             payload.steered = true
         }
+        // Each enqueue replaces the flags object. A delayed ACK may only retire the
+        // generation (and all flags) that actually went over this connection.
+        const sent = new Map(localIds.map(id => [id, this.pendingConsumedAcks.get(id)] as const))
         try {
             const response = await this.socket
                 .timeout(ApiSessionClient.MESSAGES_CONSUMED_ACK_TIMEOUT_MS)
                 .emitWithAck('messages-consumed', payload) as { ok?: boolean } | undefined
-            if (response && response.ok === false) {
+            if (response?.ok !== true) {
                 logger.debug('[API] Hub rejected messages-consumed ack; keeping pending for retry', {
                     sid: this.sessionId,
                     count: localIds.length
@@ -2308,6 +2325,10 @@ export class ApiSessionClient extends EventEmitter {
                 return
             }
             for (const id of localIds) {
+                const flags = sent.get(id)
+                if (!flags || this.pendingConsumedAcks.get(id) !== flags || this.state !== 'active') continue
+                if ((flags.steered && !payload.steered) || (flags.clearQueuedThinkingGrace && !payload.clearQueuedThinkingGrace)) continue
+                this.consumptionJournal?.confirm(id)
                 this.pendingConsumedAcks.delete(id)
             }
         } catch (error) {

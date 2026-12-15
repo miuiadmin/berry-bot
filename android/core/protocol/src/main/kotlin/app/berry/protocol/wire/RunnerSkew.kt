@@ -16,6 +16,9 @@ object RunnerSkew {
     /** `RPC_METHODS.AgentAvailability` (`shared/src/rpcMethods.ts`). */
     const val CAPABILITY_AGENT_AVAILABILITY = "agent-availability"
 
+    /** The Core negotiates this per creation; it can also recognize verified legacy builds. */
+    const val CAPABILITY_RESERVED_SPAWN = "reserved-spawn-v1"
+
     /** `RPC_METHODS.CursorChatStoreStatus`. */
     const val CAPABILITY_CURSOR_CHAT_STORE_STATUS = "cursor-chat-store-status"
 

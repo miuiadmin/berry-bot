@@ -155,6 +155,8 @@ public enum SpawnStartingMode: String, Codable, Sendable {
 ///
 /// Mirrors `SpawnSessionRequestSchema` (`shared/src/apiTypes.ts`).
 public struct SpawnRequest: Codable, Equatable, Sendable {
+    /// Existing spawn deduplication key, independent of the first message ID.
+    public var requestId: UUID?
     public var directory: String
     public var agent: AgentFlavor?
     public var model: String?

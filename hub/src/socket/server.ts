@@ -8,7 +8,7 @@ import { getConfiguration } from '../configuration'
 import { constantTimeEquals } from '../utils/crypto'
 import { parseAccessToken } from '../utils/accessToken'
 import { registerCliHandlers, type RpcRegisterEvent } from './handlers/cli'
-import type { MachineAlivePayload } from './handlers/cli/machineHandlers'
+import type { MachineAlivePayload, SessionChildExitedHandler } from './handlers/cli/machineHandlers'
 import { registerTerminalHandlers } from './handlers/terminal'
 import { isHandledWhateverTheDatabase } from './handledNow'
 import { RpcRegistry } from './rpcRegistry'
@@ -49,7 +49,7 @@ export type SocketServerDeps = {
     onSessionEnd?: (payload: { sid: string; time: number }) => void
     onMachineAlive?: (payload: MachineAlivePayload) => void
     onRpcRegister?: (payload: RpcRegisterEvent) => void
-    onSessionChildExited?: (payload: { machineId: string; sid: string; pid: number; processStartMarker?: string; time: number; namespace: string }) => void
+    onSessionChildExited?: SessionChildExitedHandler
     onBackgroundTasks?: (sessionId: string, tasks: BackgroundTask[]) => void
     onSessionActivity?: (sessionId: string, updatedAt: number) => void
     onAgentProgress?: (sessionId: string, at: number) => void

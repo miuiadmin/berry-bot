@@ -303,6 +303,8 @@ public final class ComposerAttachments {
     /// Hub-backed chips require staging followed by ``consumePrepared(_:)``.
     /// - Returns: the metadata list, or nil when no chat upload was ready.
     public func consume() -> [AttachmentMetadata]? {
+        let metadata = readyMetadata
+        guard metadata != nil else { return nil }
         var taken: [Entry] = []
         entries.removeAll { entry in
             guard entry.ui.status == .ready, entry.path != nil else { return false }
@@ -314,7 +316,14 @@ public final class ComposerAttachments {
             // The paths now belong to the sent message — never delete them.
             uploadedPaths.forget(id: entry.ui.id)
         }
-        return taken.map { entry in
+        return metadata
+    }
+
+    /// Snapshot without relinquishing uploads until the local journal commits.
+    var readyMetadata: [AttachmentMetadata]? {
+        let ready = entries.filter { $0.ui.status == .ready && $0.path != nil }
+        guard !ready.isEmpty else { return nil }
+        return ready.map { entry in
             AttachmentMetadata(
                 id: entry.ui.id,
                 filename: entry.ui.filename,

@@ -217,15 +217,13 @@ interface SendOutboxStore {
     }
 
     /**
-     * One JSON file, written whole and put in place under its name once it is all there. What
-     * is there but cannot be read is treated as nothing — a storage that will not answer
-     * leaves the entries working for this process.
+     * One JSON file, written whole and put in place under its name once it is all there. An unreadable journal
+     * must survive for recovery instead of being overwritten with an empty queue.
      */
     class OnDisk(private val file: java.io.File) : SendOutboxStore {
         override suspend fun load(): List<OutboxedSend> {
-            val text = runCatching { file.takeIf { it.isFile }?.readText() }.getOrNull() ?: return emptyList()
-            return runCatching { BerryJson.decodeFromString(ListSerializer(OutboxedSend.serializer()), text) }
-                .getOrElse { emptyList() }
+            if (!file.exists()) return emptyList()
+            return BerryJson.decodeFromString(ListSerializer(OutboxedSend.serializer()), file.readText())
         }
 
         override fun save(entries: List<OutboxedSend>) {
@@ -277,8 +275,7 @@ interface SendOutboxStore {
  * clearing and the write would lose the message, and one between the request and the write
  * would leave the send looking like no request of it had ever left — sent again without the
  * hub being asked first (web `localStorage`, whose writes answer in the same breath; the
- * web's `markSendAttempted` before `fetch` for the second). What is written fails silently; a
- * storage that will not answer leaves the entries working for this process.
+ * web's `markSendAttempted` before `fetch` for the second). Admission and attempt markers must reach disk before dispatch.
  *
  * Reads are synchronous and may run while a view renders; [version] moves whenever the entries
  * change in a way a view can see, so the rows are read again.
@@ -294,19 +291,24 @@ class SendOutbox(
     private val mutableVersion = MutableStateFlow(0L)
     private val loaded = CompletableDeferred<Unit>()
 
+    private var unreadable = false
+
     init {
         scope.launch {
-            val kept = runCatching { store.load().filter { it.input.sessionId.isNotBlank() && it.input.localId.isNotBlank() } }
-                .getOrElse { emptyList() }
+            val kept = runCatching {
+                store.load().also { rows ->
+                    check(rows.all { it.input.sessionId.isNotBlank() && it.input.localId.isNotBlank() })
+                }
+            }
             synchronized(lock) {
-                entries.addAll(kept)
+                unreadable = kept.isFailure
+                entries.addAll(kept.getOrDefault(emptyList()))
                 changed()
             }
             loaded.complete(Unit)
         }
     }
 
-    /** When what was kept before this process is in (what the store would not say is left out). */
     suspend fun whenLoaded() = loaded.await()
 
     /** Moved whenever the entries change in a way a view can see. */
@@ -329,26 +331,25 @@ class SendOutbox(
         synchronized(lock) {
             val index = entries.indexOfFirst { it.input.sessionId == input.sessionId && it.input.localId == input.localId }
             val before = index.takeIf { it >= 0 }?.let { entries[it] }
+            if (unreadable || (before == null && entries.size >= capacity)) return false
+            // The local id identifies immutable content. Retries may refresh preview data and timestamps.
+            if (before != null && (before.input.text != input.text || before.input.scheduledAt != input.scheduledAt ||
+                    before.input.deliveryMode != input.deliveryMode || before.rejectedCommand || before.commandAttempt ||
+                    before.input.attachments.orEmpty().map { it.id } != input.attachments.orEmpty().map { it.id })) return false
             val again = OutboxedSend(
-                input = input,
-                failed = null,
-                attemptedAt = before?.attemptedAt,
-                keptFrom = keptFrom ?: before?.keptFrom,
-                commandAttempt = before?.commandAttempt == true,
+                input = input, attemptedAt = before?.attemptedAt, keptFrom = keptFrom ?: before?.keptFrom,
             )
-            if (before != null) {
-                entries[index] = again
-            } else {
-                // A new entry is not carried by letting an older one go, which may be a
-                // message the user has no other copy of: at capacity it is refused, for the
-                // caller to hand its text back (web refuses before the composer lets go;
-                // this is the net under that, for two sends racing the check).
-                if (entries.size >= capacity) return false
-                entries.add(again)
+            val next = entries.toMutableList()
+            if (before == null) next.add(again) else next[index] = again
+            return try {
+                store.save(next)
+                entries.clear()
+                entries.addAll(next)
+                changed()
+                true
+            } catch (_: Exception) {
+                false
             }
-            changed()
-            writeThrough()
-            return true
         }
     }
 
@@ -447,7 +448,9 @@ class SendOutbox(
     }
 
     /** Whether this device carries as many sends as it keeps: another is refused, not an older one dropped (web `outboxIsFull`). */
-    fun isFull(): Boolean = synchronized(lock) { entries.size >= capacity }
+    fun isFull(): Boolean = synchronized(lock) { unreadable || entries.size >= capacity }
+
+    fun hasUnreadableJournal(): Boolean = synchronized(lock) { unreadable }
 
     /** How many sends are carried now. */
     fun size(): Int = synchronized(lock) { entries.size }
@@ -462,26 +465,9 @@ class SendOutbox(
         whenLoaded()
         synchronized(lock) {
             val index = entries.indexOfFirst { it.input.sessionId == sessionId && it.input.localId == localId }
-            if (index == -1) {
-                check(!command) { "Send no longer pending" }
-                return
-            }
+            check(index >= 0) { "Send no longer pending" }
             val entry = entries[index]
-            entries[index] = entry.copy(attemptedAt = now(), commandAttempt = command || entry.commandAttempt)
-            changed()
-            // A stale on-disk entry with no attempt marker could replay after death.
-            // Fail the send rather than accepting a command without its marker.
-            if (command) {
-                try {
-                    store.save(entries.toList())
-                } catch (error: Exception) {
-                    // The HTTP call has not started. Do not strand this failed local
-                    // write behind a receipt check for a command that never left.
-                    entries[index] = entry
-                    changed()
-                    throw error
-                }
-            } else writeThrough()
+            persistReplacement(index, entry.copy(attemptedAt = now(), commandAttempt = command || entry.commandAttempt))
         }
     }
 
@@ -563,7 +549,7 @@ class SendOutbox(
      * A store that will not answer leaves the entries working for this process.
      */
     private fun writeThrough() {
-        runCatching { store.save(entries.toList()) }
+        if (!unreadable) runCatching { store.save(entries.toList()) }
     }
 
     private fun changed() {

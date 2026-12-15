@@ -1,0 +1,39 @@
+# 双客户端连续性验收
+
+已安装工作区依赖、Bun 和 Node.js ≥22.13 的 macOS/Linux，在仓库根目录运行：
+
+```sh
+node e2e/continuity/run.mjs
+```
+
+从空库启动源码 Core 和 Headless CLI Agent。两个独立 Node 客户端只接收各自登录产生的用户 JWT；临时 `claude` 仅实现合成 stream-json 对话。所有 HTTP 目标均为 `127.0.0.1`，无真实 AI、模型密钥或外部服务要求。运行目录、数据库、令牌、端口、HOME、BERRY_HOME 和 TMPDIR 均按次生成。CLI 源码子进程会进入 `cli/`，故发现该目录有可能加载的 dotenv 文件时提前退出。退出及 SIGINT/SIGTERM/SIGHUP 清理进程及临时目录。
+
+- C1–C5、C7 部分覆盖：从零创建，代理截断创建和首条消息的 HTTP 回包，按原请求 ID 查证并复核创建防重；关闭并重开客户端，另一端同文独立输入；比较两端消息、实际执行流水及数据库写入。
+- C6、C8 部分覆盖：在空闲心跳持久化后分别强杀并重启 Agent、Core。要求原设备、会话及执行进程不变，恢复报告时间不早于本次故障且为 `recovered/live_session_verified`，之后再验证新输入。`processes: 4` 指 Core、Agent、CLI 会话包装进程和合成适配器，不含两个客户端和测试主进程。进程存在或报告成功单独都不算业务通过。
+- 成功以最后 `PASS` 且退出码 0 为准。四轮默认场景未覆盖真机 UI、真实模型、多设备、审批、升级回滚和 Desktop 安装交接；不代表这些场景通过。
+
+## 混合版本与同库回退
+
+使用相同的临时目录和合成适配器，额外提供一个已安装依赖、没有本地配置的旧版工作树：
+
+```sh
+base=$(mktemp -d)/legacy
+git worktree add --detach "$base" 809fa30
+bun install --cwd "$base" --frozen-lockfile
+BERRY_CONTINUITY_BASE="$base" node e2e/continuity/run.mjs
+git worktree remove "$base"
+```
+
+先让旧 Agent 连新 Core，再将 Agent 升至当前版并接管存活的旧包装进程。验证新 Core 中断恢复，接着在同一临时数据库上回退旧 Core、恢复新 Core，分别追加一轮对话。要求六轮输入与六次适配器调用严格对应、原会话和包装进程不变、原创建回执在升级后可查。这里验证源码进程之间的数据与协议兼容，不验证安装包系统升级权限，也不在旧 Core 上尝试重新创建未决会话。
+
+## 受监督远程重启
+
+`BERRY_CONTINUITY_SUPERVISOR=1 node e2e/continuity/run.mjs` 在四轮演练之后让客户端通过真实 `/restart-runner` 发起重启。测试进程模拟 supervisor：等原进程以 75 退出，检查没有生成 `.stopped`，再启动同设备 Agent。要求恢复单时间新于本次重启、原会话可用，追加的第五轮只执行一次。实际的服务管理器需配置为对异常退出重启（或有等价的显式重启策略），手动停止须保留停机标记。此演练不操作系统服务管理器。
+
+## 相反审批与回执丢失
+
+在仓库根目录运行 `bun e2e/continuity/approval-race.mjs`。真实 Hono 鉴权路由、SQLite、SyncEngine、RpcGateway 与 CLI `BasePermissionHandler` 之间，用内存传输注入首条回执超时。两个独立 JWT 分别提交相反答案，交换先后顺序再测。每组须看到并发者 409、已履约却丢回执者 503；Core 重新开库后迟到答复仍被拒，真实处理器只向合成适配器交付一个决策。此项不需要真实模型或生产权限。
+
+## 已消费、尚未返回结果时升级 Core
+
+提供上面的 `BERRY_CONTINUITY_BASE`（实测 `81d755d`），再设置 `BERRY_CONTINUITY_LIVE_CUTOVER=1`。旧版 Core 上的合成适配器收到第六轮输入后暂停返回，只有数据库已有消费确认、原轮次仍未结束时才向旧 Core 发送 SIGTERM。新版接管同一库，原设备重连后释放响应。两个客户端必须读到唯一的结果，第七轮仍在原进程执行。这个用例不涵盖消费回执未知、未决审批或旧客户端离线队列；不据此清除这些保护。

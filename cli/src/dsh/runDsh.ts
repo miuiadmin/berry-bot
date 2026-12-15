@@ -349,6 +349,7 @@ export async function runDsh(opts: {
     })
     const launcher = new DshRemoteLauncher(dshSession, {
         model: opts.model,
+        hostStartMarker: bootstrap.metadata?.hostStartMarker,
         onReady: () => session.emitSessionReady(),
         // Spawn-time sandbox preset only: read-only pins
         // DSH_PERMISSION_MODE=read-only and yolo danger-full-access on the

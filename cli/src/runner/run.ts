@@ -1,4 +1,6 @@
 import fs from 'fs/promises';
+import { randomUUID } from 'node:crypto';
+import { bindRunnerInstallation, checkRunnerStartup, markRunnerStopped, runnerManuallyStopped, withServiceLock } from './installation';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'os';
 
@@ -28,6 +30,7 @@ import { getProcessStartMarker, getSystemBootId, getProcessThreadGroupId, normal
 import { findStopSessionOrphanTargets, listWindowsProcessesWithCommandLine, reapRunnerSpawnedOrphans } from '@/runner/orphanReap';
 import { decideUntrackedRunnerWebhook } from '@/runner/lateRunnerWebhook';
 import { cleanupFailedStartupAfterExit, sessionStartupTimeout, waitForRecoverableStartup } from './sessionStartup';
+import { ChildExitNoticeJournal } from './childExitNoticeJournal';
 import { buildChildExitNotices, type ChildExitNotice } from './childExitNotice';
 import {
     decideKeepWrapperArchive,
@@ -45,7 +48,7 @@ import { RUNNER_CAPABILITIES } from '@berry/protocol';
 import { monotonicTimeMs, withRetry } from '@/utils/time';
 import { isRetryableConnectionError } from '@/utils/errorUtils';
 
-import { cleanupRunnerState, getInstalledCliMtimeMs, isRunnerRunningCurrentlyInstalledHappyVersion, stopRunner, waitForRunnerHandoff } from './controlClient';
+import { cleanupRunnerState, getInstalledCliMtimeMs, isRunnerRunningCurrentlyInstalledHappyVersion, waitForRunnerHandoff } from './controlClient';
 import { startRunnerControlServer } from './controlServer';
 import { createWorktree, removeWorktree, type WorktreeInfo } from './worktree';
 import { validateWorkspaceDirectory } from './validateWorkspaceDirectory';
@@ -288,7 +291,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   //
   // In case the setup malfunctions - our signal handlers will not properly
   // shut down. We will force exit the process with code 1.
-  let requestShutdown: (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => void;
+  let requestShutdown: (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string) => void;
   /**
    * The fallback armed by the latest shutdown request: a forced exit with
    * code 1 a second on, for a start that malfunctions before the cleanup can
@@ -300,8 +303,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   let shutdownFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Whether the cleanup has begun: the fallback's line says which it found — a start that never got that far, or a cleanup still waiting. */
   let cleanupStarted = false;
-  let resolvesWhenShutdownRequested = new Promise<({ source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string })>((resolve) => {
+  let resolvesWhenShutdownRequested = new Promise<({ source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string })>((resolve) => {
     requestShutdown = (source, errorMessage) => {
+      if (source === 'berry-bot-cli' || source === 'berry-bot-app') markRunnerStopped();
       logger.debug(`[RUNNER RUN] Requesting shutdown (source: ${source}, errorMessage: ${errorMessage})`);
 
       // Fallback - in case startup malfunctions - we will force exit the process with code 1
@@ -403,28 +407,25 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     }
   }
 
-  if (!isAuthorizedHandoff) {
-    // Check if already running
-    // Check if running runner version matches current CLI version
-    const runningRunnerVersionMatches = await isRunnerRunningCurrentlyInstalledHappyVersion();
-    if (!runningRunnerVersionMatches) {
-      logger.debug('[RUNNER RUN] Runner version mismatch detected, restarting runner with current CLI version');
-      await stopRunner();
-    } else {
-      logger.debug('[RUNNER RUN] Runner version matches, keeping existing runner');
-      console.log('Runner already running with matching version');
-      process.exit(0);
-    }
+  if (!isAuthorizedHandoff && await isRunnerRunningCurrentlyInstalledHappyVersion()) {
+    console.log('Runner already running with matching version');
+    return;
   }
 
-  // Acquire exclusive lock (proves runner is running).
-  // In authorized-handoff mode the parent is still alive holding the lock
-  // and will release it asynchronously once we are spawned, so wait longer
-  // (30s) instead of giving up after the standard 1s. Outside handoff,
-  // preserve the original 5x200ms = 1s "already running" semantics.
-  const lockMaxAttempts = isAuthorizedHandoff ? 60 : 5;
-  const lockDelayIncrementMs = isAuthorizedHandoff ? 500 : 200;
-  const initialLockHandle = await acquireRunnerLock(lockMaxAttempts, lockDelayIncrementMs);
+  // A version or identity mismatch is not authority to stop an existing service.
+  // Serialize stale PID cleanup with current installers, but never sleep holding the journal lock.
+  const claimService = async (attempts: number) => {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const handle = await withServiceLock(async () => {
+        checkRunnerStartup();
+        return acquireRunnerLock(1);
+      });
+      if (handle) return handle;
+      await new Promise(resolve => setTimeout(resolve, isAuthorizedHandoff ? 500 : 200));
+    }
+    return null;
+  };
+  const initialLockHandle = await claimService(isAuthorizedHandoff ? 60 : 5);
   if (!initialLockHandle) {
     logger.debug('[RUNNER RUN] Runner lock file already held, another runner is running');
     process.exit(0);
@@ -434,6 +435,14 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   // non-null; the heartbeat path's failure branches either reassign to a
   // re-acquired handle or process.exit() before any subsequent release.
   let runnerLockHandle = initialLockHandle;
+  let ownsService = true;
+  let activeRequests = 0;
+  const canManage = () => ownsService && !cleanupStarted && !runnerManuallyStopped();
+  const managed = <A extends unknown[], T>(operation: (...args: A) => Promise<T>) => async (...args: A) => {
+    if (!canManage()) throw new Error('Runner service stopped or transferring');
+    activeRequests++;
+    try { return await operation(...args); } finally { activeRequests--; }
+  };
 
   // At this point we should be safe to startup the runner:
   // 1. Not have a stale runner state
@@ -442,6 +451,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   try {
     // Ensure auth and machine registration BEFORE anything else
     const { machineId } = await authAndSetupMachineIfNeeded();
+    const installation = await bindRunnerInstallation(machineId);
     logger.debug('[RUNNER RUN] Auth and machine setup complete');
 
     // Setup state - key by PID
@@ -604,10 +614,14 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // hub as an unexpected child death: those flows already end the session
     // through the normal session-end / archive path.
     const intentionallyStoppedPids = new Set<number>();
-    // Wired once the machine socket exists (see apiMachine.connect below).
-    // Before that an unexpected child exit is not reported; the child's own
-    // socket plus keep-alive expiry remain the hub-side backstop.
-    let reportChildExitToHub: ((notice: ChildExitNotice) => void) | null = null;
+    const pendingExitEvent = new WeakSet<TrackedSession>();
+    const stopRequested = new WeakSet<TrackedSession>();
+    // The local control server can spawn while machine registration is retrying.
+    let reportChildExitToHub = (notice: ChildExitNotice) => {
+      if (notice.exitKind && configuration.cliApiToken) {
+        new ChildExitNoticeJournal(configuration.happyHomeDir, configuration.apiUrl, configuration.cliApiToken, machineId).record(notice);
+      }
+    };
     type SpawnFailureDetails = {
       message: string
       pid?: number
@@ -1214,7 +1228,12 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           }
         }
 
-        happyProcess.on('exit', (code, signal) => {
+        const replaced = () => {
+          const current = pidToTrackedSession.get(pid);
+          return current !== undefined && current !== trackedSession;
+        };
+        happyProcess.once('exit', (code, signal) => {
+          if (replaced() || !ownsService) return;
           observedExitCode = typeof code === 'number' ? code : null;
           observedExitSignal = signal ?? null;
           logger.debug(`[RUNNER RUN] Child PID ${pid} exited with code ${code}, signal ${signal}`);
@@ -1227,10 +1246,18 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             pidToAwaiter.delete(pid);
             errorAwaiter(buildWebhookFailureMessage('exit-before-webhook'));
           }
-          onChildExited(pid);
+          const sid = trackedSession.happySessionId ?? trackedSession.requestedHappySessionId;
+          const superseded = sid && Array.from(pidToTrackedSession.values()).some(other =>
+            other !== trackedSession && (other.happySessionId === sid || other.requestedHappySessionId === sid || other.sharedSessions?.[sid])
+          );
+          const supervised = !signal && !trackedSession.childProcess?.killed && canManage() && !superseded
+            && pidToTrackedSession.get(pid) === trackedSession && !stopRequested.has(trackedSession)
+            && !recoveredSharedSessionsByPid.has(pid);
+          onChildExited(pid, supervised ? observedExitCode : null);
         });
 
         happyProcess.on('error', (error) => {
+          if (replaced() || !ownsService) return;
           logger.debug(`[RUNNER RUN] Child process error:`, error);
           const errorAwaiter = pidToErrorAwaiter.get(pid);
           if (errorAwaiter) {
@@ -1420,7 +1447,11 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       const mark = (pid: number) => {
         marked.add(pid);
         intentionallyStoppedPids.add(pid);
-        if (pidToTrackedSession.get(pid)?.childProcess) withExitListener.add(pid);
+        const tracked = pidToTrackedSession.get(pid);
+        if (tracked?.childProcess) {
+          withExitListener.add(pid);
+          stopRequested.add(tracked);
+        }
       };
       for (const [pid, session] of pidToTrackedSession) {
         if (session.requestedHappySessionId === sessionId
@@ -1982,7 +2013,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     };
 
     // Handle child process exit
-    const onChildExited = (pid: number) => {
+    const onChildExited = (pid: number, exitCode?: number | null) => {
       pidToErrorAwaiter.get(pid)?.(`Session process PID ${pid} exited before startup was confirmed`);
       const session = pidToTrackedSession.get(pid);
       for (const id of Object.keys(session?.sharedSessions ?? {})) rememberVerifiedExit(id);
@@ -2009,8 +2040,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         requestedSessionId,
         confirmedSessionId,
         existingSessionId
-      }, { time: Date.now(), intentional });
-      for (const notice of notices) reportChildExitToHub?.(notice);
+      }, { time: Date.now(), intentional, exitCode });
+      for (const notice of notices) reportChildExitToHub(notice);
       pidToTrackedSession.delete(pid);
       pidToAwaiter.delete(pid);
       pidToErrorAwaiter.delete(pid);
@@ -2023,10 +2054,13 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     let requestVersionHandoff: ((trigger: 'control' | 'rpc') => Promise<'started' | 'already_current' | 'disabled' | 'busy'>) | null = null;
 
     // Start control server
+    const controlGeneration = randomUUID();
+    const controlKey = randomUUID();
     const { port: controlPort, stop: stopControlServer } = await startRunnerControlServer({
+      controlKey, canManage, canStop: () => ownsService && !cleanupStarted,
       getChildren: getCurrentChildren,
-      stopSession,
-      spawnSession,
+      stopSession: managed(stopSession),
+      spawnSession: managed(spawnSession),
       requestShutdown: () => requestShutdown('berry-bot-cli'),
       requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('control') : Promise.resolve('disabled'),
       onHappySessionWebhook
@@ -2067,7 +2101,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     const startedWithVersionHandoffDisabled = process.env.BERRY_DISABLE_VERSION_HANDOFF === '1';
 
     // Write initial runner state (no lock needed for state file)
-    const fileState: RunnerLocallyPersistedState = {
+    const fileState: RunnerLocallyPersistedState & { controlGeneration: string; installationGeneration: number } = {
+      controlGeneration, installationGeneration: installation.generation,
       sharedCodexRuntime: true,
       pid: process.pid,
       httpPort: controlPort,
@@ -2082,7 +2117,15 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       startedWithVersionHandoffDisabled,
       runnerLogPath: logger.logFilePath
     };
-    writeRunnerState(fileState);
+    const publishService = () => {
+      const keyPath = `${configuration.runnerStateFile}.control`;
+      const temp = `${keyPath}.${randomUUID()}`;
+      writeFileSync(temp, JSON.stringify({ generation: controlGeneration, pid: process.pid, port: controlPort, secret: controlKey }),
+        { mode: 0o600, flag: 'wx' });
+      renameSync(temp, keyPath);
+      writeRunnerState(fileState);
+    };
+    publishService();
     logger.debug('[RUNNER RUN] Runner state written');
 
     // Prime the out-of-process watchdog heartbeat immediately so the
@@ -2250,7 +2293,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     };
 
     // Create realtime machine session
-    const apiMachine = api.machineSyncClient(machine, {
+    const createMachineClient = () => api.machineSyncClient(machine, {
       workspaceRoots,
       getAliveSessionIds: () => collectAliveSessionIds({
         trackedByPid: pidToTrackedSession,
@@ -2264,15 +2307,18 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     });
 
     // Set RPC handlers
-    apiMachine.setRPCHandlers({
-      spawnSession,
-      stopSession,
-      requestShutdown: () => requestShutdown('berry-bot-app'),
-      requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('rpc') : Promise.resolve('disabled'),
-    });
-
-    // Connect to server
-    apiMachine.connect();
+    let apiMachine = createMachineClient();
+    const connectMachine = () => {
+      if (!canManage()) throw new Error('Service stopped during registration');
+      apiMachine.setRPCHandlers({
+        spawnSession: managed(spawnSession),
+        stopSession: managed(stopSession),
+        requestShutdown: (reason?: 'upgrade' | 'restart') => requestShutdown(reason ?? 'berry-bot-app'),
+        requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('rpc') : Promise.resolve('disabled'),
+      });
+      apiMachine.connect();
+    };
+    connectMachine();
     // Self-heal recovered sessions after a runner upgrade/restart: confirmed
     // children already finished their bootstrap and installed SIGUSR2. Nudge
     // them with staggered SIGUSR2 so any session whose Hub socket disconnected
@@ -2377,33 +2423,42 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         heartbeatRunning = false;
       };
 
+      if (!canManage() || activeRequests || pidToAwaiter.size || installation.owner !== 'headless') {
+        deferHandoffRetry();
+        return;
+      }
+      let replacementPid: number | undefined;
       try {
-        spawnHappyCLI(handoffArgv, {
+        replacementPid = spawnHappyCLI(handoffArgv, {
           detached: true,
           stdio: 'ignore',
           env: {
             ...process.env,
             BERRY_RUNNER_HANDOFF_FROM_PID: String(process.pid)
           }
-        });
+        }).pid;
+        if (!replacementPid) throw new Error('Replacement did not start');
       } catch (error) {
         logger.debug(`[RUNNER RUN] Failed to spawn replacement runner; staying alive to avoid an offline machine. Next handoff attempt in ${Math.round(HANDOFF_RETRY_BACKOFF_MS / 1000)}s.`, error);
         deferHandoffRetry();
         return;
       }
 
+      // Fence both local and Core dispatch before releasing the legacy service lock.
+      ownsService = false;
+      apiMachine.shutdown();
       try {
-        await releaseRunnerLock(runnerLockHandle);
+        await withServiceLock(() => releaseRunnerLock(runnerLockHandle));
       } catch (error) {
         logger.debug('[RUNNER RUN] Failed to release lock for child handoff; continuing wait anyway', error);
       }
 
       logger.debug(`[RUNNER RUN] Spawned replacement runner with argv: ${JSON.stringify(handoffArgv)}; released lock; waiting for handoff`);
 
-      const handoffOk = await waitForRunnerHandoff(process.pid, { timeoutMs: 30_000 });
+      const handoffOk = await waitForRunnerHandoff(process.pid, { timeoutMs: 30_000, replacementPid, machineId });
       if (!handoffOk) {
         logger.debug(`[RUNNER RUN] Replacement runner did not register within 30s; attempting to re-acquire lock and stay alive to avoid leaving the machine offline.`);
-        const reacquired = await acquireRunnerLock(60, 500);
+        const reacquired = await claimService(3);
         if (!reacquired) {
           logger.debug('[RUNNER RUN] Could not re-acquire runner lock after failed handoff; another process holds it. Exiting cleanly.');
           if (handoffTimer) clearInterval(handoffTimer);
@@ -2412,6 +2467,11 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           return;
         }
         runnerLockHandle = reacquired;
+        await bindRunnerInstallation(machineId);
+        ownsService = true;
+        publishService();
+        apiMachine = createMachineClient();
+        connectMachine();
         deferHandoffRetry();
         return;
       }
@@ -2426,7 +2486,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') {
         return 'disabled';
       }
-      if (heartbeatRunning || cleanupStarted) {
+      if (installation.owner !== 'headless' || !canManage()) return 'disabled';
+      if (heartbeatRunning || activeRequests || pidToAwaiter.size || cleanupStarted) {
         return 'busy';
       }
       const installedCliMtimeMs = getInstalledCliMtimeMs();
@@ -2454,6 +2515,11 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // alive and none of the watchdog's business). When the file does go
       // stale, the external watchdog script kill -9's this process and the
       // guard respawns a fresh runner.
+      if (!ownsService) return;
+      if (runnerManuallyStopped()) {
+        requestShutdown('berry-bot-cli');
+        return;
+      }
       touchRunnerHeartbeat();
 
       if (heartbeatRunning) {
@@ -2481,6 +2547,13 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       for (const pid of pidsToCheck) {
         if (heartbeatTable === null) continue; // Failed query is not exit proof.
         if (heartbeatTable ? !heartbeatTable.has(pid) : !isProcessAlive(pid)) {
+          // The OS can reap a child before Node dispatches its exit event.
+          // Give the listener one heartbeat to supply the actual code.
+          const tracked = pidToTrackedSession.get(pid);
+          if (tracked?.childProcess && !pendingExitEvent.has(tracked)) {
+            pendingExitEvent.add(tracked);
+            continue;
+          }
           logger.debug(`[RUNNER RUN] Removing stale session with PID ${pid} (process no longer exists)`);
           onChildExited(pid);
           continue;
@@ -2511,7 +2584,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // unrelated to an actual npm upgrade. BERRY_DISABLE_VERSION_HANDOFF=1
       // keeps the rest of the heartbeat (session pruning, state file
       // persistence) intact.
-      if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') {
+      if (installation.owner === 'desktop' || process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') {
         if (process.env.DEBUG) {
           logger.debug('[RUNNER RUN] BERRY_DISABLE_VERSION_HANDOFF=1 set, skipping mtime/version drift self-restart');
         }
@@ -2532,7 +2605,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       const runnerState = await readRunnerState();
       if (runnerState && runnerState.pid !== process.pid) {
         logger.debug('[RUNNER RUN] Somehow a different runner was started without killing us. We should kill ourselves.')
-        requestShutdown('exception', 'A different runner was started without killing us. We should kill ourselves.')
+        ownsService = false;
+        requestShutdown('exception', 'Another runner owns service state');
+        return;
       }
 
       // Heartbeat
@@ -2554,8 +2629,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     handoffTimer = restartOnStaleVersionAndHeartbeat;
 
     // Setup signal handlers
-    const cleanupAndShutdown = async (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
+    const cleanupAndShutdown = async (source: 'berry-bot-app' | 'berry-bot-cli' | 'os-signal' | 'exception' | 'restart' | 'upgrade', errorMessage?: string) => {
       cleanupStarted = true;
+      if (!ownsService) process.exit(0);
       logger.debug(`[RUNNER RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
 
       // Clear health check interval
@@ -2586,12 +2662,14 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       runnerHubEntryManager.dispose();
       setSharedHubEntryManager(null);
       await stopControlServer();
-      await cleanupRunnerState();
-      // Remove the watchdog heartbeat so a cleanly stopped runner cannot
-      // leave a stale supervised claim that (after pid reuse) later arms the
-      // out-of-process watchdog against an unrelated process.
-      clearRunnerHeartbeat();
-      await releaseRunnerLock(runnerLockHandle);
+      await withServiceLock(async () => {
+        const current = await readRunnerState();
+        if (current && current.pid !== process.pid) return;
+        await cleanupRunnerState();
+        clearRunnerHeartbeat();
+        await fs.rm(`${configuration.runnerStateFile}.control`, { force: true });
+        await releaseRunnerLock(runnerLockHandle);
+      });
 
       // The cleanup has run to its end: the fallback's job — exit when a start malforms and this never runs — is done here.
       if (shutdownFallbackTimer !== null) {
@@ -2603,7 +2681,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       await waitForLaunchHandovers();
 
       logger.debug('[RUNNER RUN] Cleanup completed, exiting process');
-      process.exit(0);
+      // launchd KeepAlive.SuccessfulExit=false and on-failure supervisors require
+      // a nonzero exit for a requested replacement. Never relaunch after a later stop.
+      const replacing = (source === 'restart' || source === 'upgrade') && !runnerManuallyStopped();
+      process.exit(replacing ? 75 : 0);
     };
 
     logger.debug('[RUNNER RUN] Runner started successfully, waiting for shutdown request');

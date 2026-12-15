@@ -103,9 +103,11 @@ describe('runner intentional-stop marker cleanup', () => {
     let runnerPromise: Promise<void>
     let home: string
     let captured: Error
+    let originalStateFile: string
 
     beforeAll(async () => {
         home = mkdtempSync(join(tmpdir(), 'berry-bot-intentional-stop-'))
+        originalStateFile = configuration.runnerStateFile
         captured = new Error('runner stopped after control handlers captured')
         handlers = {} as RunnerHandlers
         mocks.controlServer.mockImplementation(async (capturedHandlers: RunnerHandlers) => {
@@ -132,6 +134,7 @@ describe('runner intentional-stop marker cleanup', () => {
         await expect(runnerPromise).rejects.toBe(captured)
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
+        Object.defineProperty(configuration, 'runnerStateFile', { value: originalStateFile, configurable: true })
         rmSync(home, { recursive: true, force: true })
     })
 
@@ -182,7 +185,7 @@ describe('runner intentional-stop marker cleanup', () => {
         reusedChild.emit('exit', 1, null)
         await vi.waitFor(() => expect(mocks.reportChildExit).toHaveBeenCalledTimes(1))
         expect(mocks.reportChildExit).toHaveBeenCalledWith(
-            expect.objectContaining({ sid: 'sess-new', pid: PID_GONE })
+            expect.objectContaining({ sid: 'sess-new', pid: PID_GONE, exitKind: 'unexpected_exit', time: expect.any(Number) })
         )
     })
 
@@ -240,5 +243,16 @@ describe('runner intentional-stop marker cleanup', () => {
         await vi.waitFor(() => expect(mocks.reportChildExit).toHaveBeenCalledWith(
             expect.objectContaining({ sid: 'sibling-b', pid: 6200 })
         ))
+        for (const [notice] of mocks.reportChildExit.mock.calls) expect(notice).not.toHaveProperty('exitKind')
+    })
+
+    it.each([[0, null], [null, 'SIGTERM']] as const)('does not classify code %s signal %s', async (code, signal) => {
+        const child = makeFakeChild(6300)
+        mocks.spawnHappyCLI.mockImplementation(() => child)
+        const spawn = handlers.spawnSession({ directory: home, agent: 'claude', existingSessionId: 'legacy' })
+        await confirmSpawn(spawn, 'legacy', 6300)
+        child.emit('exit', code, signal)
+        expect(mocks.reportChildExit).toHaveBeenCalledTimes(1)
+        expect(mocks.reportChildExit.mock.calls[0][0]).not.toHaveProperty('exitKind')
     })
 })
