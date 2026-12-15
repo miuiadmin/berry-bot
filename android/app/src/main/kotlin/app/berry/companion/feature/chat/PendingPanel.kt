@@ -558,6 +558,7 @@ internal fun WaitingRow(
             row.deliveryPending -> StatusLine.Unsettled(
                 stringResource(R.string.pending_row_delivery_pending), warning = true,
             )
+            row.indeterminate -> StatusLine.Unsettled(stringResource(R.string.pending_row_unknown), warning = true)
             !row.sending && row.steerPending -> StatusLine.SteerRequesting
             row.parked -> StatusLine.WithClock(stringResource(R.string.pending_row_parked))
             position == 1 -> StatusLine.WithClock(stringResource(R.string.pending_row_waiting))

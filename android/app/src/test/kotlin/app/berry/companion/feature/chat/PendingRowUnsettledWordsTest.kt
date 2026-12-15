@@ -88,7 +88,7 @@ class PendingRowUnsettledWordsTest {
         mount(row(waitingForCompaction = true))
         compose.onNodeWithText("Compacting context — waiting for message acceptance").assertExists()
         // The settled words stay away while the row is unsettled.
-        compose.onNodeWithText("Delivery is uncertain", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertDoesNotExist()
         compose.onNodeWithText("Queued · waiting for the agent").assertDoesNotExist()
     }
 
@@ -107,13 +107,13 @@ class PendingRowUnsettledWordsTest {
         mount(row(deliveryPending = true).copy(steerPending = true))
         compose.onNodeWithText("Waiting for agent confirmation").assertExists()
         compose.onNodeWithText("Requesting delivery…").assertDoesNotExist()
-        compose.onNodeWithText("Delivery is uncertain", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertDoesNotExist()
     }
 
     @Test
     fun `with none of those, the outcome is the user's to resolve`() {
         mount(row(indeterminate = true))
-        compose.onNodeWithText("Delivery is uncertain", substring = true).assertExists()
+        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertExists()
     }
 
     @Test

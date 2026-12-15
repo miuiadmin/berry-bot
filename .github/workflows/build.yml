@@ -457,6 +457,9 @@ jobs:
       # directly, where a truncated body fails the signed-digest check). The release job pushes the verified stage
       # into the mirror's `.incoming-<version>` directory; the mirror verifies and promotes it on its own timer.
       - name: Publish the verified release to the signed OTA mirror
+        # A broken CDN/SSH path must not monopolize the release concurrency group.
+        # The signed GitHub release and independent verifier remain authoritative.
+        timeout-minutes: 15
         env:
           BERRY_OTA_MIRROR_KEY: ${{ secrets.BERRY_OTA_MIRROR_KEY }}
           BERRY_OTA_MIRROR_HOST: ${{ secrets.BERRY_OTA_MIRROR_HOST }}
@@ -468,6 +471,7 @@ jobs:
             echo "No OTA mirror configured for this repository; agents take the signed GitHub path."
             exit 0
           fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           install -d -m 700 ~/.ssh
           printf '%s\n' "$BERRY_OTA_MIRROR_KEY" > ~/.ssh/ota_mirror
           chmod 600 ~/.ssh/ota_mirror
@@ -478,5 +482,10 @@ jobs:
           done
           ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/ota_mirror "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}" \
             "install -d -m 700 -o berry-ota -g berry-ota /var/www/berry-ota/.incoming-${VERSION}"
-          rsync -az --partial -e "ssh -i ~/.ssh/ota_mirror" stage-mirror/ \
+          # Never apply the hosted runner's uid/gid (e.g. 1001:1001) to the
+          # 0700 incoming directory. A private partial-dir keeps incomplete
+          # files away from the verifier; publish only by a same-root rename.
+          rsync -rt --chown=berry-ota:berry-ota --chmod=D700,F600 --perms --owner --group \
+            --timeout=90 --partial-dir=.rsync-partial --delay-updates \
+            -e "ssh -o BatchMode=yes -o ConnectTimeout=15 -i ~/.ssh/ota_mirror" stage-mirror/ \
             "${BERRY_OTA_MIRROR_USER:-root}@${BERRY_OTA_MIRROR_HOST}:/var/www/berry-ota/.incoming-${VERSION}/"
