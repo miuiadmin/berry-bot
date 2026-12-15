@@ -167,7 +167,7 @@ test('rejects unproven device launches before RPC, while an explicitly capable b
 })
 
 
-test('legacy v0.36.7 reservation is accepted only for the exact adopted identity', async () => {
+test.each(['0.1.9', '0.1.10', '0.1.11', '0.2.0', '0.36.7'])('legacy v%s reservation is accepted only for the exact adopted identity', async version => {
     const store = new Store(':memory:')
     const calls: string[] = []
     try {
@@ -178,7 +178,7 @@ test('legacy v0.36.7 reservation is accepted only for the exact adopted identity
                 path: '/tmp', machineId: 'm', host: 'fixture', flavor: 'claude', startedBy: 'runner'
             }, null, 'dev')
             return {type: 'success', sessionId: adopted.id}
-        }, false, '0.36.7')
+        }, false, version)
         const first = await req.post()
         expect(calls).toHaveLength(1)
         expect(await first.json()).toEqual({type: 'success', sessionId: calls[0]})
