@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useAuiState } from '@assistant-ui/react'
 import { CheckIcon, CopyIcon, ForkIcon, InfoIcon, RewindIcon } from '@/components/icons'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
@@ -31,6 +31,8 @@ export type MessageHistoryAction = {
 type MessageActionsProps = {
     align: 'start' | 'end'
     copyText?: string
+    beforeShare?: ReactNode
+    sendActions?: ReactNode
     metadata?: Omit<MessageMetadataProps, 'className'>
     messageElementId?: string
     onBranch?: () => void
@@ -70,6 +72,8 @@ export function selectLastMessageId(state: MessageActionsThreadState): string | 
 export function MessageActions({
     align,
     copyText,
+    beforeShare,
+    sendActions,
     metadata,
     messageElementId,
     onBranch,
@@ -138,6 +142,7 @@ onClick={() => { void onFork() }}
     return (
         <>
             <div
+                data-send-failed={sendActions ? 'true' : undefined}
                 className={cn(
                     'happy-message-actions mt-1 flex h-5 items-center gap-1',
                     align === 'end' ? 'justify-end' : 'justify-start'
@@ -145,7 +150,9 @@ onClick={() => { void onFork() }}
             >
                 {align === 'end' ? <DesktopTimestamp /> : null}
                 {align === 'end' && hasMetadata && metadata ? <MessageInfoPopover metadata={metadata} /> : null}
+                {align === 'end' ? beforeShare : null}
                 {align === 'end' ? shareButton : null}
+                {align === 'end' ? sendActions : null}
                 {align === 'end' ? historyButtons : null}
                 {align === 'end' ? copyButton : null}
                 {/* The working light leads, the time follows it, and share closes the row (the reader's ask): the
