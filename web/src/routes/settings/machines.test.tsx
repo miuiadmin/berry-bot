@@ -285,6 +285,42 @@ describe('SettingsMachinesPage', () => {
         expect(screen.queryByRole('button', { name: /Model config/ })).toBeNull()
     })
 
+    it('never exposes raw HTTP 503 certificate JSON or restarts sessions', async () => {
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        machinesMock.mockReturnValue([makeMachine({ metadata: {
+            host: 'office', platform: 'darwin', happyCliVersion: '0.2.1', capabilities: ['upgrade-runner'],
+        } as Machine['metadata'] })])
+        upgradeMachineRunnerMock.mockRejectedValueOnce(new ApiError('HTTP 503: {"error":"unable to verify the first certificate","code":"upgrade_failed"}',503))
+        renderPage()
+        const button = screen.getByRole('button', { name: 'Upgrade runner: office' })
+        fireEvent.click(button)
+        fireEvent.click(button)
+        const alert = await screen.findByRole('alert')
+        expect(alert).toHaveTextContent('update server certificate')
+        expect(alert).not.toHaveTextContent(/503|upgrade_failed|unable to verify/)
+        expect(upgradeMachineRunnerMock).toHaveBeenCalledTimes(1)
+        fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}))
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('rechecking the currently published Agent version never calls the installer', async () => {
+        extraContext.token = `header.${btoa('{"ns":"default"}')}.signature`
+        machinesMock.mockReturnValue([makeMachine({ metadata: {
+            host: 'office', platform: 'darwin', happyCliVersion: '0.2.1', capabilities: ['upgrade-runner'],
+        } as Machine['metadata'] })])
+        const fetchMock = vi.fn(async () => Response.json({payload: JSON.stringify({version:'0.2.1',assets:{a:{},b:{},c:{},d:{},e:{}}})}))
+        vi.stubGlobal('fetch',fetchMock)
+        vi.stubGlobal('location',new URL('https://berry.ucyy.cn/settings/machines'))
+        try {
+            renderPage()
+            await screen.findByText('Matches published version')
+            const check = await screen.findByRole('button', {name:'Check for updates: office'})
+            fireEvent.click(check)
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+            expect(upgradeMachineRunnerMock).not.toHaveBeenCalled()
+        } finally { vi.unstubAllGlobals() }
+    })
+
     it('offers OTA upgrade only when the owner views an upgrade-capable machine', async () => {
         upgradeMachineRunnerMock.mockReset()
         upgradeMachineRunnerMock.mockResolvedValue({
@@ -312,7 +348,7 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(button)
 
         await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
-        expect(await screen.findByText('Runner upgraded to 0.1.8; handing over cleanly')).toBeTruthy()
+        expect(await screen.findByText(/Update acknowledged/)).toBeTruthy()
     })
 
     it('says an upgrade that answers phase pending is not confirmed, not done', async () => {
@@ -342,10 +378,10 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Upgrade runner: workstation.local' }))
 
         await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
-        expect(await screen.findByText(/Upgrade not confirmed yet: Runner 0.1\.8 owns the service lock/)).toBeTruthy()
+        expect(await screen.findByText(/Waiting for the device to reconnect/)).toBeTruthy()
     })
 
-    it('keeps the runner’s own message when the upgrade answers phase verified', async () => {
+    it('does not claim success based on a runner self-report', async () => {
         upgradeMachineRunnerMock.mockReset()
         upgradeMachineRunnerMock.mockResolvedValue({
             status: 'upgraded',
@@ -372,8 +408,8 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Upgrade runner: workstation.local' }))
 
         await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalled())
-        expect(await screen.findByText('Runner upgraded to 0.1.8 and verified')).toBeTruthy()
-        expect(screen.queryByText(/Upgrade not confirmed yet/)).toBeNull()
+        expect(await screen.findByText(/Waiting for the device to reconnect/)).toBeTruthy()
+        expect(screen.queryByText(/and verified/)).toBeNull()
     })
 })
 
