@@ -27,7 +27,7 @@ export function ToastContainer() {
     return (
         <div
             data-testid="toast-container"
-            className="shrink-0 flex flex-col items-center gap-2 border-b border-[var(--app-divider)] bg-[var(--app-bg)] px-3 py-2"
+            className="shrink-0 flex flex-col items-center gap-2 px-3 pt-2"
             aria-live="polite"
         >
             {toasts.map((toast) => (
