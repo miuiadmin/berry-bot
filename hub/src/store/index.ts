@@ -292,7 +292,15 @@ export class Store {
             WHERE s.namespace=?1 AND s.id=?2 AND m.local_id=?3 AND m.invoked_at IS NULL
               AND m.delivery_state='indeterminate'
               AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.session_id=s.id AND q.invoked_at IS NULL
-                AND q.local_id IS NOT NULL AND q.local_id!=?3 AND (?4 IS NULL OR q.local_id!=?4))
+                AND q.local_id IS NOT NULL AND q.local_id!=?3 AND (?4 IS NULL OR q.local_id!=?4)
+                -- An older, already isolated slot of this very repeat task is
+                -- history. It never authorizes a retry or blocks all future slots.
+                AND NOT (q.delivery_state='indeterminate' AND q.seq<m.seq AND EXISTS (
+                  SELECT 1 FROM session_tasks task JOIN session_task_runs prev ON prev.task_id=task.id
+                  WHERE task.session_id=s.id AND task.kind='repeat' AND task.state='active'
+                    AND task.pending_local_id=m.local_id AND prev.session_id=s.id AND prev.local_id=q.local_id
+                    AND prev.run_number<task.run_count AND prev.outcome='sent' AND prev.taken_at IS NULL
+                )))
               AND NOT EXISTS (SELECT 1 FROM session_turns t WHERE t.session_id=s.id AND t.ended_at IS NULL)
               AND (SELECT t.end_reason='idle' AND t.ended_at>m.created_at FROM session_turns t
                 WHERE t.session_id=s.id AND t.namespace=s.namespace ORDER BY t.started_at DESC,t.id DESC LIMIT 1)

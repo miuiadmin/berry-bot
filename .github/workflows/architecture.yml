@@ -12,8 +12,114 @@ on:
 permissions:
     contents: read
 
+# PR runs supersede each other, exactly like build.yml's PR group: a push of a
+# newer commit to the same PR cancels the obsolete full run (the 2026-12-15
+# audit trail shows three complete runs — 302s, 392s, 433s — for three commits
+# of PR #10, of which the first two were already superseded when they finished).
+# Every other event (push to main, build.yml's workflow_call) gets a unique
+# group, so a release-line run is never cancelled by anything.
+concurrency:
+    group: architecture-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+    # Classifies the pull request diff into "which of this workflow's jobs can
+    # its changes possibly affect", strictly: a job is skipped only when none
+    # of its inputs changed. The job itself runs on every event (it is a small
+    # parallel runner, not a serial step, so the release line's wall time does
+    # not grow), and for push / workflow_call (build.yml's release-continuity)
+    # it emits 'true' for everything: those runs are exactly what they were,
+    # byte for byte.
+    #
+    # Job-level skips, not an on.pull_request.paths filter: a path filter that
+    # stops the workflow leaves its checks "Pending" and blocks a PR that
+    # requires them, while a job-level skip is a real check run with conclusion
+    # "skipped", which GitHub counts as successful ("Successful check statuses
+    # are success, skipped, and neutral" — required-status-checks docs). Merge
+    # acceptance is preserved and the skipped job stays visible on the PR.
+    #
+    # Fail-open by construction: any error — no PR context, base unavailable,
+    # diff failure — emits 'true' for every output, so the gate degrades to
+    # running everything, never to silently not running. The consuming `if`s
+    # use !cancelled() rather than the implicit success() for the same reason:
+    # even this job dying hard must not silence the gates.
+    changes:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            imports: ${{ steps.classify.outputs.imports }}
+            headless: ${{ steps.classify.outputs.headless }}
+            android: ${{ steps.classify.outputs.android }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  # Full history: the merge-ref clone must contain the base
+                  # commit for the three-dot diff.
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Classify the pull request diff (fail-open)
+              id: classify
+              env:
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+              run: |
+                  set -uo pipefail
+                  # The runner always exports this; if it were ever missing,
+                  # outputs land nowhere and the consuming `if`s fail open.
+                  GITHUB_OUTPUT="${GITHUB_OUTPUT:-$(mktemp)}"
+                  emit() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+                  run_all() {
+                      echo "event ${GITHUB_EVENT_NAME:-unknown}: every job runs"
+                      emit imports true; emit headless true; emit android true
+                      exit 0
+                  }
+                  fail_open() {
+                      echo "::warning::classification unavailable ($1); running every job"
+                      emit imports true; emit headless true; emit android true
+                      exit 0
+                  }
+                  # Every non-PR event runs the whole workflow, as it always did.
+                  [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] || run_all
+                  base_ref=''
+                  if git cat-file -e "${PR_BASE_SHA:?}^{commit}" 2>/dev/null; then
+                      base_ref="$PR_BASE_SHA"
+                  elif git fetch --no-tags --no-recurse-submodules origin \
+                          "+refs/heads/${PR_BASE_REF:?}:refs/heads/.ci-base" 2>/dev/null; then
+                      # Base moved past the merge ref's first parent: diff
+                      # against the branch tip. Three-dot still diffs from the
+                      # merge base, so only the PR's own files are listed.
+                      base_ref=refs/heads/.ci-base
+                  fi
+                  [[ -n "$base_ref" ]] || fail_open "base commit unavailable"
+                  files="$(git diff --name-only "${base_ref}...HEAD")" || fail_open 'git diff failed'
+                  echo '::group::Changed files vs base'
+                  printf '%s\n' "$files"
+                  echo '::endgroup::'
+                  # Strict per-job inputs:
+                  # - imports: the deploy-script self-tests, approval-race (it
+                  #   imports hub/src, shared/src and cli/src in-process), and
+                  #   check.ts, which scans all five workspaces' src/ trees.
+                  # - headless-continuity: run.mjs launches cli/ and hub/ from
+                  #   source and the weak-network leg drives web/'s own e2e.
+                  # - android-continuity: the Android build tree, the CI shim it
+                  #   runs through, and the hub/src + shared/src modules
+                  #   continuity-device.mjs imports and serves in-process.
+                  # A workflow edit re-runs everything: the gate must never
+                  # certify its own redefinition.
+                  classify() {
+                      if grep -Eq "$2" <<< "$files"; then emit "$1" true; else emit "$1" false; fi
+                  }
+                  classify imports  '^(deploy/scripts/|e2e/continuity/|scripts/architecture/|cli/src/|hub/src/|shared/src/|web/src/|relay/src/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
+                  classify headless '^(e2e/|cli/|hub/|shared/|web/|\.github/workflows/architecture\.yml$)|(^|/)package\.json$|^bun\.lock$'
+                  classify android  '^(android/|hub/src/|shared/src/|\.github/workflows/architecture\.yml$)|^e2e/continuity/android-ci\.sh$|(^|/)package\.json$|^bun\.lock$'
+                  grep -E '^(imports|headless|android)=' "$GITHUB_OUTPUT" || true
+
     imports:
+        needs: changes
+        # Fail-open: run unless the classifier positively matched nothing
+        # (output 'false'). !cancelled() instead of the implicit success()
+        # means even a hard-failed classifier cannot silence this gate.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.imports != 'false') }}
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
@@ -29,6 +135,8 @@ jobs:
             - name: Verify guarded cutover and rollback in temporary fixtures
               run: |
                   python3 deploy/scripts/check-cutover.test.py
+                  python3 -B deploy/scripts/test-ota-delta.py
+                  bash -n deploy/scripts/ota-distribute.sh
                   bash deploy/scripts/swap-hub.test.sh
                   bash deploy/scripts/acceptance-restart.test.sh
             - name: Verify opposite approvals with lost acknowledgements and Core reopen
@@ -39,6 +147,10 @@ jobs:
                   ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '809fa30fec2ed110815d29659163445817b18b54' }}
 
     headless-continuity:
+        needs: changes
+        # Same fail-open contract as imports: run unless the diff matched none
+        # of this job's inputs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.headless != 'false') }}
         runs-on: ubuntu-latest
         timeout-minutes: 12
         steps:
@@ -63,6 +175,10 @@ jobs:
               run: bun run --cwd web e2e/unified-weak-network.mjs
 
     android-continuity:
+        needs: changes
+        # Same fail-open contract as imports: run unless the diff matched none
+        # of this job's inputs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.android != 'false') }}
         runs-on: ubuntu-latest
         timeout-minutes: 35
         steps:

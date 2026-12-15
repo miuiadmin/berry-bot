@@ -1,0 +1,45 @@
+name: Signed OTA distribution
+
+# GITHUB_TOKEN releases do not trigger release:published. A completed build
+# starts an independent workflow; never run code or download artifacts from a PR.
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'miuiadmin/berry-bot' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        ((github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')) ||
+         github.event.workflow_run.event == 'workflow_dispatch')))
+    concurrency:
+      group: berry-signed-ota-distribution
+      cancel-in-progress: false
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/scripts
+            cli/src/runner
+      - name: Verify delta reconstruction and fallback offline
+        run: python3 deploy/scripts/test-ota-delta.py
+      - name: Reconcile current signed release, priority platforms first
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BERRY_OTA_MIRROR_KEY: ${{ secrets.BERRY_OTA_MIRROR_KEY }}
+          BERRY_OTA_MIRROR_HOST: ${{ secrets.BERRY_OTA_MIRROR_HOST }}
+          BERRY_OTA_MIRROR_USER: ${{ secrets.BERRY_OTA_MIRROR_USER }}
+          BERRY_OTA_KNOWN_HOSTS: ${{ secrets.BERRY_OTA_KNOWN_HOSTS }}
+        run: bash deploy/scripts/ota-distribute.sh
