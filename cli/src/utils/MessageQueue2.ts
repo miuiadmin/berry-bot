@@ -430,6 +430,17 @@ export class MessageQueue2<T> {
         }
     }
 
+    /** Mark a dequeued batch's localIds indeterminate — explicitly
+     * cancellable and retryable — after a hub reservation refusal, even when
+     * an earlier finishBatchDispatch already retired the dispatched mark. */
+    markBatchIndeterminate(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
+        for (const { localId } of batch.items) {
+            if (!localId) continue
+            this.dispatchedUnacknowledgedLocalIds.delete(localId)
+            this.indeterminateBatchLocalIds.add(localId)
+        }
+    }
+
     markBatchDispatched(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
         for (const item of batch.items) {
             if (item.localId) this.dispatchedUnacknowledgedLocalIds.add(item.localId)

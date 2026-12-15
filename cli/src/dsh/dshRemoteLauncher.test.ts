@@ -923,6 +923,103 @@ describe('DshRemoteLauncher', () => {
         expect(consumed.mock.calls).toEqual([[['b']]])
     })
 
+    it('requeues a refused reservation after the hub re-confirms queued, then sends it once', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        const session = createSession(queue)
+        let reserveAttempts = 0
+        session.client.reserveDshPromptDelivery = vi.fn(async () => {
+            reserveAttempts += 1
+            return reserveAttempts > 1
+        })
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'held' }]]))
+            expect(reserveAttempts).toBe(2)
+            expect(waits).toEqual([1_000])
+            // Evidence was requested on this connection before the requeue.
+            expect(session.client.setSteerDeliveryState).toHaveBeenCalledWith(['a'], 'queued')
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('consumed')
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('trying again in 1s (1/3)')
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('marks a refused reservation indeterminate once the retry budget is spent', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            // One original attempt plus the three budgeted retries.
+            expect(session.client.reserveDshPromptDelivery.mock.calls.filter(call => (call[0] as string[]).includes('a'))).toHaveLength(4)
+            expect(waits).toEqual([1_000, 4_000, 15_000])
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+            // Not dropped un-ACKed: the row is explicitly cancellable/retryable.
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: 'DSH prompt failed: Could not confirm the queued message is reserved for DSH; not sending'
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('does not retry a refused reservation the hub did not re-confirm as queued', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
+        session.client.setSteerDeliveryState = vi.fn(async () => false)
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            expect(session.client.reserveDshPromptDelivery.mock.calls.filter(call => (call[0] as string[]).includes('a'))).toHaveLength(1)
+            expect(waits).toEqual([])
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledTimes(1)
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
     it('keeps the ordinary failure surface for a different native session id', async () => {
         harness.supportsCancel = true
         harness.supportsResume = true

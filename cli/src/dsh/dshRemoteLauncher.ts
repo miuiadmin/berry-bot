@@ -78,6 +78,33 @@ type DshPreparedBackend = {
     catalogRevision: number | null
 }
 
+/**
+ * A hub reservation that could not be confirmed is retried only with
+ * evidence (the hub positively moved the row back to 'queued' on this
+ * connection) and only this many times, with these backoff delays, inside
+ * the same batch: no requeue, so sibling messages never merge into the
+ * retry and the budget never resets. Each retry re-asks the hub before any
+ * native write, so a row the hub no longer holds is never re-sent. After
+ * the budget the row is marked indeterminate — explicitly cancellable and
+ * retryable from the hub — instead of being dropped un-ACKed, which would
+ * orphan it there.
+ */
+const DSH_RESERVE_RETRY_DELAYS_MS = [1_000, 4_000, 15_000]
+
+/** The hub did not confirm this turn's reservation; nothing was written to
+ * the native session. Marked with a private symbol, not matched by text: a
+ * provider's own error prose must never read as this signal. */
+const DSH_RESERVE_REFUSED_SYMBOL = Symbol('dsh-reserve-refused')
+
+function markReserveRefused(error: Error): Error {
+    Object.defineProperty(error, DSH_RESERVE_REFUSED_SYMBOL, { value: true })
+    return error
+}
+
+function isReserveRefused(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && DSH_RESERVE_REFUSED_SYMBOL in error
+}
+
 export class DshRemoteLauncher extends RemoteLauncherBase {
     private backend: ReturnType<typeof createDshBackend> | null = null
     private permissionHandler: AcpPermissionHandler | null = null
@@ -805,6 +832,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     count: localIds.length, queueDepth: this.session.queue.size() }, localId)
             }
             let writeUnconfirmed = false
+            /** Positive hub ACK that it moved this batch's rows back to
+             * 'queued' on this connection — the only evidence a retry may
+             * run on (nothing was written to the native session). */
+            let reserveRestoreEvidence = false
             const sendPrompt = async (target: NonNullable<typeof this.backend>, id: string) => {
                 let guarded = false
                 writeUnconfirmed = false
@@ -818,7 +849,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             // Persist before touching stdin: a wrapper crash between
                             // the write and ACK must not turn the row into plain queued.
                             if (!await this.session.client.reserveDshPromptDelivery(localIds)) {
-                                throw new Error('Could not confirm the queued message is reserved for DSH; not sending')
+                                throw markReserveRefused(new Error('Could not confirm the queued message is reserved for DSH; not sending'))
                             }
                         },
                         shouldSend: () => {
@@ -850,6 +881,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         batchDeliverySettled = true
                         if (!writeUnconfirmed) {
                             const restored = await this.session.client.setSteerDeliveryState(localIds, 'queued')
+                            reserveRestoreEvidence = restored
                             this.session.queue.finishBatchDispatch(batch, !restored)
                             if (!restored) this.session.client.emitSteerIndeterminate(localIds)
                         } else {
@@ -869,6 +901,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // the failed attempt issued no tool call: nothing happened that a
             // second run would repeat (utils/dshTurnFailure).
             let turnRetriesUsed = 0
+            /** Refused-reservation retries spent on THIS batch. The retry
+             * stays inside the batch: sibling messages never merge in and the
+             * budget never resets. */
+            let reserveRetriesUsed = 0
             for (;;) {
                 this.attemptIssuedToolCall = false
                 // The controller this iteration started with, captured before its
@@ -920,6 +956,46 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             const detail = respawnError instanceof Error ? respawnError.message : String(respawnError)
                             logger.warn('[dsh-acp] reconnect failed', { message: detail })
                             failureMessage = failureMessage ? `${failureMessage} Reconnect failed: ${detail}` : `DSH reconnect failed: ${detail}`
+                        }
+                    } else if (isReserveRefused(error)) {
+                        // The hub did not confirm the reservation, so nothing was
+                        // written to the native session. This batch owns the row:
+                        // dropping it un-ACKed would orphan it on the hub (still
+                        // 'queued', invoked null) while this CLI's dedup rejects
+                        // every later replay of it.
+                        const retryable = reserveRestoreEvidence
+                            && reserveRetriesUsed < DSH_RESERVE_RETRY_DELAYS_MS.length
+                            && !stopped()
+                        if (retryable) {
+                            reserveRetriesUsed += 1
+                            const delay = DSH_RESERVE_RETRY_DELAYS_MS[reserveRetriesUsed - 1]!
+                            observePrompt({kind:'prompt_retry', outcome:'waiting', reason:'unavailable', attempt: reserveRetriesUsed})
+                            logger.warn('[dsh-acp] prompt reservation not confirmed; trying again', {
+                                restored: true, attempt: reserveRetriesUsed,
+                                budget: DSH_RESERVE_RETRY_DELAYS_MS.length,
+                                queued: this.session.queue.size()
+                            })
+                            const notice = `DSH could not confirm the queued message with the hub; trying again in ${Math.round(delay / 100) / 10}s (${reserveRetriesUsed}/${DSH_RESERVE_RETRY_DELAYS_MS.length})…`
+                            this.session.sendSessionEvent({ type: 'message', message: notice })
+                            this.messageBuffer.addMessage(notice, 'status')
+                            await this.waitBeforeTurnRetry(delay, signal)
+                            // A stop during the wait reset the queue: the user saw
+                            // 'Session aborted'; the held row must not run on
+                            // whatever session comes next.
+                            if (!signal.aborted && !stopped()) {
+                                continue
+                            }
+                        } else {
+                            failureMessage = `DSH prompt failed: ${message}`
+                            if (reserveRestoreEvidence && !stopped()) {
+                                // Budget spent with the hub row back in 'queued':
+                                // mark it indeterminate so the hub offers an
+                                // explicit retry or cancel instead of an eternal
+                                // queued row nobody holds.
+                                this.session.queue.markBatchIndeterminate(batch)
+                                this.session.client.emitSteerIndeterminate(localIds)
+                                observePrompt({kind:'prompt_failed', outcome:'not_sent', reason:'unavailable', attempt: reserveRetriesUsed})
+                            }
                         }
                     } else if (writeUnconfirmed) {
                         failureMessage = 'DSH did not confirm prompt delivery; check what ran before retrying.'

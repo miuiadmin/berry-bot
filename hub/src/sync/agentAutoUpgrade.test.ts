@@ -89,3 +89,17 @@ describe('agent auto upgrade', () => {
         expect(asked).toBe(0)
     })
 })
+
+it('does not keep requesting an accepted handoff or a lost reply while the old PID still reports', async () => {
+    let time=0
+    const seen:string[]=[]
+    const loop = new AgentAutoUpgradeLoop({
+        enabled:async()=>true, target:'0.2.6', now:()=>time, log:()=>{},
+        machines:()=>[machine(),{...machine(), namespace:'other'}],
+        upgrade:async (_id,ns)=>{ seen.push(ns); if(ns==='other') throw Error('timeout');return {type:'success'} },
+    })
+    await Promise.all([loop.pass(),loop.pass()])
+    time+=AUTO_UPGRADE_RETRY_MS*20
+    await loop.pass()
+    expect(seen).toEqual(['default','other'])
+})
