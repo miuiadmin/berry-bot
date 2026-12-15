@@ -142,6 +142,10 @@ final class ComposerMentionPresentationTests: XCTestCase {
         interactor.setComposerText("A restored 😀 draft")
         try await settle()
         XCTAssertEqual(input.selectedRange, NSRange(location: interactor.composerText.utf16.count, length: 0))
+        // A picker can dismiss the keyboard without changing the SwiftUI draft.
+        // Reproduce that explicit focus handoff, not just a timing-dependent flip.
+        XCTAssertTrue(input.resignFirstResponder())
+        XCTAssertFalse(input.isFirstResponder)
         let beforeSelection = interactor.composerFocusRequest
         interactor.selectSlashCommand(.init(name: "compact", source: "builtin"))
         XCTAssertEqual(interactor.composerFocusRequest, beforeSelection + 1)

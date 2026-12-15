@@ -11,6 +11,8 @@ struct ComposerTextView: UIViewRepresentable {
     @Binding var isComposing: Bool
     let font: UIFont
     let accessibilityLabel: String
+    /// An explicit user editing intent is distinct from an unchanged `true` binding.
+    var focusRequest: Int = 0
     /// Mac: a bare Return submits through this handler (true = consumed);
     /// Shift/Option-Return and IME commits still edit the text.
     var onReturn: (() -> Bool)? = nil
@@ -70,6 +72,19 @@ struct ComposerTextView: UIViewRepresentable {
         view.onPasteItems = onPasteItems
         // Programmatic text/selection changes reconcile independently of focus. A
         // stale render must not schedule a resignation after a native focus grant.
+        if coordinator.lastFocusRequest != focusRequest {
+            coordinator.lastFocusRequest = focusRequest
+            // The picker can resign the field during the same transaction. Reconcile
+            // once after SwiftUI has removed it, even when textFocused was already true.
+            let request = focusRequest
+            DispatchQueue.main.async { [weak coordinator, weak view] in
+                guard let coordinator, let view, coordinator.lastFocusRequest == request,
+                      view.delegate === coordinator, view.window?.isKeyWindow == true,
+                      !view.isFirstResponder, let window = view.window,
+                      !window.hasAnotherEditingResponder(except: view) else { return }
+                view.becomeFirstResponder()
+            }
+        }
         if coordinator.lastBoundFocus != isFocused {
             coordinator.lastBoundFocus = isFocused
             view.wantsFocus = isFocused
@@ -149,12 +164,14 @@ struct ComposerTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var owner: ComposerTextView
         var applying = false
+        var lastFocusRequest: Int
         var lastBoundFocus: Bool?
         var lastBoundSelection: NSRange
 
         init(_ owner: ComposerTextView) {
             self.owner = owner
             self.lastBoundSelection = owner.selection
+            self.lastFocusRequest = owner.focusRequest
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -189,5 +206,12 @@ struct ComposerTextView: UIViewRepresentable {
             owner.isFocused = false
             owner.isComposing = false
         }
+    }
+}
+
+private extension UIView {
+    func hasAnotherEditingResponder(except editor: UIView) -> Bool {
+        if self !== editor, isFirstResponder, self is UIKeyInput { return true }
+        return subviews.contains { $0.hasAnotherEditingResponder(except: editor) }
     }
 }
