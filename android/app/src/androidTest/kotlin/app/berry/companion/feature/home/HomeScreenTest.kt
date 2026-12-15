@@ -301,7 +301,12 @@ class HomeScreenTest {
 
         // Opened again over the range, Clear empties it and the picker stays.
         dateRow.performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).performClick()
+        // The nested dialog gets a new semantics root after the range changed.
+        // Wait for the actual control to attach, without repeating the user click.
+        val clear = compose.onNodeWithText(label(R.string.sessions_time_filter_clear))
+        compose.waitUntil(10_000) { clear.isDisplayed() }
+        compose.onNodeWithTag("berry-date-picker").assertIsDisplayed()
+        clear.performClick()
         compose.waitUntil(10_000) { viewModel.uiState.value.dateRange == null }
         compose.onNodeWithText(label(R.string.sessions_time_filter_pick_start)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.sessions_time_filter_clear)).assertDoesNotExist()
