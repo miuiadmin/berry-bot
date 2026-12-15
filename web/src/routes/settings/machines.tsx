@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
 import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
+import { publishedAgentVersion, upgradeFailureKey } from './agentUpdate'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
 import { useAppContext } from '@/lib/app-context'
@@ -204,7 +205,7 @@ function MachineRecoveryReport(props: {
     const counts = summarizeMachineRecovery(items)
     const outstanding = outstandingMachineRecovery(items)
     const needsCheck = outstanding.filter((item) => item.status === 'uncertain' || item.status === 'attention')
-    const rest = outstanding.filter((item) => item.status !== 'uncertain' && item.status !== 'attention')
+    const rest = outstanding.slice(Math.min(2, needsCheck.length))
     const fmt = (count: number) => new Intl.NumberFormat(locale).format(count)
     const countSegments = [
         counts.inProgress > 0 ? t('settings.machines.recovery.count.inProgress', { count: fmt(counts.inProgress) }) : '',
@@ -236,21 +237,26 @@ function MachineRecoveryReport(props: {
     }
 
     return (
-        <div className="mt-0.5 text-xs leading-snug text-[var(--app-hint)]" data-testid={`machine-recovery-${props.machineId}`}>
+        <div className="mt-3 min-w-0 w-full border-t border-[var(--app-border)] pt-2.5 text-xs leading-relaxed text-[var(--app-hint)] [overflow-wrap:anywhere]" data-testid={`machine-recovery-${props.machineId}`}>
             {/* Plain text, like the online count: a tally that moves as the hub works is not a status
                 to announce once per change (2026-12-11 audit). */}
-            <span>
-                {t('settings.machines.recovery.summary', { recovered: fmt(counts.recovered), total: fmt(counts.total) })}
-                {countSegments.length > 0 ? ` · ${countSegments.join(' · ')}` : ''}
-            </span>
-            {' '}
-            {recheckButton}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="font-medium text-[var(--app-fg)]">
+                    {t('settings.machines.recovery.summary', { recovered: fmt(counts.recovered), total: fmt(counts.total) })}
+                </span>
+                {recheckButton}
+            </div>
+            {countSegments.length > 0 ? (
+                <div className="my-1.5 flex flex-wrap gap-1.5">
+                    {countSegments.map(segment => <span key={segment} className="rounded-md bg-[var(--app-subtle-bg)] px-2 py-0.5">{segment}</span>)}
+                </div>
+            ) : null}
             {/* A recovered session is interactive again, not a finished task: the last turn's result may
                 still be unknown. The report says so under the tally, once (RFC 002 §5, 宪法 C2). */}
             <p className="mt-0.5">{t('settings.machines.recovery.hint')}</p>
             {needsCheck.length > 0 ? (
                 <ul className="mt-1 space-y-0.5">
-                    {needsCheck.map(renderItem)}
+                    {needsCheck.slice(0, 2).map(renderItem)}
                 </ul>
             ) : null}
             {rest.length > 0 ? (
@@ -303,32 +309,59 @@ function MachineRow(props: {
     const subtitle = [host, platform].filter(Boolean).join(' · ')
     const cliVersion = props.machine.metadata?.happyCliVersion
 
+    const officialSite = window.location.origin === 'https://berry.ucyy.cn'
+    const release = useQuery({
+        queryKey: ['berry-public-ota-version'],
+        queryFn: ({ signal }) => publishedAgentVersion(signal),
+        enabled: officialSite && Boolean(props.canUpgradeRunner),
+        retry: false,
+        staleTime: 60_000,
+        refetchInterval: 300_000,
+    })
+    const atPublishedVersion = officialSite && !release.isError && Boolean(cliVersion && release.data === cliVersion)
+    const checkOnly = officialSite && (atPublishedVersion || !release.data || release.isError)
+    const generation = `${props.machine.id}:${cliVersion}:${props.machine.runnerState?.startedAt}`
+    const latestGeneration = useRef(generation)
+    latestGeneration.current = generation
+    useEffect(() => { setUpgradeNotice(null) }, [generation, atPublishedVersion])
+    const busy = useRef(false)
     const upgradeMutation = useMutation({
-        mutationFn: async () => {
+        retry: false,
+        mutationFn: async (_generation: string) => {
             if (!props.api) throw new Error('API unavailable')
+            if (officialSite) {
+                const index = await release.refetch({ cancelRefetch: false })
+                if (latestGeneration.current !== _generation || index.isError) throw new Error('Network unavailable')
+                // An explicit version recheck never turns into an install, even
+                // when a release was published while this page was open.
+                if (index.data === cliVersion || checkOnly || index.data !== release.data) return null
+            }
             return await props.api.upgradeMachineRunner(props.machine.id)
         },
         onMutate: () => setUpgradeNotice(null),
-        onSuccess: (result) => {
-            // `phase: 'pending'` is the runner saying the new build is in place but its sessions on it are
-            // not verified; `phase: 'installed'` says a restart or handoff is still owed. Neither is a
-            // completed upgrade, and the hub's own message alone would read as one (RFC 002 §5: 已安装
-            // 不是已恢复). An older runner without `phase` keeps the answer it always gave.
-            const unverified = (result.phase === 'pending' || result.phase === 'installed') && result.status !== 'error'
-            setUpgradeNotice({
-                tone: 'ok',
-                text: unverified
-                    ? t('settings.machines.upgradeRunnerPending', { message: result.message })
-                    : result.message,
-            })
+        onSuccess: (result, sentGeneration) => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
+            if (latestGeneration.current !== sentGeneration) return
+            if (!result) {
+                if (atPublishedVersion && release.data === cliVersion) {
+                    setUpgradeNotice({ tone: 'ok', text: t('settings.machines.ota.checked') })
+                }
+                return
+            }
+            const failed = result.status === 'error'
+            const pending = result.phase === 'pending' || result.phase === 'installed'
+            const text = failed ? t(upgradeFailureKey(result.message))
+                : result.status === 'up-to-date' ? t('settings.machines.ota.current')
+                : pending || result.status === 'upgraded' ? t('settings.machines.ota.pending')
+                : t('settings.machines.ota.unknown')
+            setUpgradeNotice({ tone: failed ? 'error' : 'ok', text })
+        },
+        onError: (err, sentGeneration) => {
+            if (latestGeneration.current !== sentGeneration) return
+            setUpgradeNotice({ tone: 'error', text: t(upgradeFailureKey(err)) })
             void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
         },
-        onError: (err) => {
-            setUpgradeNotice({
-                tone: 'error',
-                text: err instanceof Error && err.message ? err.message : t('settings.machines.upgradeRunnerFailed'),
-            })
-        },
+        onSettled: () => { busy.current = false },
     })
 
     const renameMutation = useMutation({
@@ -379,7 +412,7 @@ function MachineRow(props: {
 
     return (
         <div className="px-3 py-3">
-            <div className="flex min-h-9 items-center justify-between gap-3">
+            <div className="flex min-h-9 min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
                     {editing ? (
                         <input
@@ -417,28 +450,32 @@ function MachineRow(props: {
                         <div className="mt-0.5 truncate text-xs leading-snug text-[var(--app-hint)]">{subtitle}</div>
                     ) : null}
                     {props.modelConfig ? <ModelConfigBadge status={props.modelConfig} /> : null}
-                    <MachineRecoveryReport
-                        api={props.api}
-                        machineId={props.machine.id}
-                        sessionTitleOf={props.sessionTitleOf}
-                    />
+                    {cliVersion ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-medium tabular-nums">Berry Agent · {cliVersion}</span>
+                        {atPublishedVersion ? <span className="text-[var(--app-hint)]">{t('settings.machines.ota.current')}</span> : null}
+                    </div> : null}
                 </div>
                 {/* One machine's sessions only: the same dialog, asked about this machine. The button is here whatever
                     the run is doing and says so with `disabled` — a button that vanishes moves the row and takes the
                     focus with it, while the same action at the top of the page is only disabled (2026-12-11 audit). */}
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:max-w-[60%] sm:justify-end">
                     {props.canUpgradeRunner ? (
                         <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            disabled={upgradeMutation.isPending}
-                            aria-label={`${t('settings.machines.upgradeRunner')}: ${label}`}
-                            onClick={() => upgradeMutation.mutate()}
+                            className="min-w-0 max-w-full flex-1 sm:flex-none"
+                            disabled={upgradeMutation.isPending || (officialSite && release.isLoading)}
+                            aria-label={`${t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}: ${label}`}
+                            onClick={() => {
+                                if (busy.current) return
+                                busy.current = true
+                                upgradeMutation.mutate(generation)
+                            }}
                         >
                             {upgradeMutation.isPending
-                                ? t('settings.machines.upgradingRunner')
-                                : `${t('settings.machines.upgradeRunner')}${cliVersion ? ` (${cliVersion})` : ''}`}
+                                ? t(checkOnly ? 'settings.machines.recovery.checking' : 'settings.machines.upgradingRunner')
+                                : t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}
                         </Button>
                     ) : null}
                     {props.onRestart && props.onlineCount > 0 ? (
@@ -463,12 +500,20 @@ function MachineRow(props: {
                 <div
                     role={upgradeNotice.tone === 'error' ? 'alert' : 'status'}
                     className={upgradeNotice.tone === 'error'
-                        ? 'mt-1 text-xs text-red-600 dark:text-red-400'
+                        ? 'mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300'
                         : 'mt-1 text-xs text-[var(--app-hint)]'}
                 >
                     {upgradeNotice.text}
+                    <button type="button" className="ml-2 underline" onClick={() => setUpgradeNotice(null)}>
+                        {t('settings.machines.ota.dismiss')}
+                    </button>
                 </div>
             ) : null}
+            <MachineRecoveryReport
+                api={props.api}
+                machineId={props.machine.id}
+                sessionTitleOf={props.sessionTitleOf}
+            />
             {error ? <div role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</div> : null}
         </div>
     )
