@@ -240,6 +240,11 @@ describe('disablePeerTools hub setting wire shapes', () => {
         expect(parsed.success).toBe(true)
         if (parsed.success) expect(parsed.data.disablePeerTools).toBe(true)
         if (parsed.success) expect(parsed.data.agentQuotaAutoRefresh).toBe(true)
+        if (parsed.success) {
+            expect(parsed.data.agentAutoUpgrade).toBe(false)
+            expect(HubSettingsResponseSchema.parse({...parsed.data,agentAutoUpgrade:true}).agentAutoUpgrade).toBe(true)
+            expect(HubSettingsResponseSchema.safeParse({...parsed.data,agentAutoUpgrade:'true'}).success).toBe(false)
+        }
         expect(HubSettingsResponseSchema.safeParse({
             sessionSummaryContract: false,
             sessionSummaryInChat: false,

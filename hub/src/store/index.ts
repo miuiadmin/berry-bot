@@ -355,6 +355,10 @@ export class Store {
                 // same row. Acknowledge the resulting state, not just a write.
                 // Never authorize only part of a multi-message ACP prompt.
                 if (ids.length === 0 || rows.length !== ids.length || rows.some(row => row.invokedAt !== null)) return false
+                // A late wrapper rollback or reservation is not a user Retry. A real
+                // Retry first claims this exact row as dispatching inside Core.
+                // Reject the whole batch so a stale ACK cannot re-enable auto replay.
+                if (state !== 'indeterminate' && rows.some(row => row.deliveryState === 'indeterminate')) return false
             }
             const changes = this.messages.setMessagesDeliveryState(sessionId, ids, state)
             if (changes > 0) this.sessions.touchSessionUpdatedAt(sessionId, Date.now(), namespace)

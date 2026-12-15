@@ -19,7 +19,7 @@ import type {
     QueuedStateResponse
 } from '@berry/protocol/apiTypes'
 import type { Server } from 'socket.io'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Store, CancelQueuedMessageOptions, CancelQueuedMessageResult } from '../store'
 import { EventPublisher } from './eventPublisher'
 import { countConversationRows } from './conversationRows'
@@ -318,7 +318,8 @@ export class MessageService {
         private readonly inputTranslation?: InputTranslationService,
         /** Hub-wide `translateInputByDefault`, used when a session has no explicit choice. */
         private readonly readTranslateInputDefault?: () => Promise<boolean>,
-        private readonly taskDeliveryHeld?: (sessionId: string, localId: string) => boolean
+        private readonly taskDeliveryHeld?: (sessionId: string, localId: string) => boolean,
+        private readonly logCancelProbe: (event: string, detail: Record<string, unknown>) => void = console.info
     ) {
     }
 
@@ -338,14 +339,20 @@ export class MessageService {
     private recordConsumedAcknowledgement(
         sessionId: string,
         localId: string,
+        resolvedId: string
     ): CancelQueuedMessageResult {
-        const invokedAt = Date.now()
-        this.store.messages.markMessagesInvoked(sessionId, [localId], invokedAt)
-        this.publisher.emit({ type: 'messages-consumed', sessionId, localIds: [localId], invokedAt })
-        const settled = this.store.messages.lookupQueuedMessage(sessionId, localId)
-        return settled.status === 'invoked'
-            ? settled
-            : { status: 'cancelled', localId }
+        // The localId can be reused after a pause/restart. A late probe must
+        // never mark a replacement row consumed or report a fictitious cancel.
+        const { settled, changed } = this.store.runInTransaction(() => {
+            const current = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
+            if (current.status === 'invoked' || current.status === 'absent'
+                || current.resolvedId !== resolvedId || current.localId !== localId) return { settled: current, changed: false }
+            this.store.messages.markMessagesInvoked(sessionId, [localId], Date.now())
+            return { settled: this.store.messages.lookupQueuedMessage(sessionId, resolvedId), changed: true }
+        })
+        if (settled.status !== 'invoked') return { status: 'busy', localId }
+        if (changed) this.publisher.emit({ type: 'messages-consumed', sessionId, localIds: [localId], invokedAt: settled.message.invokedAt! })
+        return settled
     }
 
     /**
@@ -1009,20 +1016,24 @@ export class MessageService {
         return this.cancelQueuedMessageOfRow(storedIn, messageId, automatic)
     }
 
-    /**
-     * The CLI did not say it removed the item, and the row is gone from the session the cancel found it
-     * in: a clear moved it on meanwhile. What would have been done to it here — held as one whose
-     * delivery the hub could not make out, for the user to resolve — is done where it is now. The result
-     * to answer, or null when the row is nowhere it could have gone to.
-     */
-    private holdRowWhereItWent(sessionId: string, localId: string): CancelQueuedMessageResult | null {
-        const storedIn = this.whereTheRowWent(sessionId, localId)
-        if (storedIn === null) return null
-        const there = this.store.messages.lookupQueuedMessage(storedIn, localId)
-        if (there.status === 'absent') return null
-        if (this.store.messages.setMessagesDeliveryState(storedIn, [localId], 'indeterminate') > 0) {
-            this.publisher.emit({ type: 'messages-indeterminate', sessionId: storedIn, localIds: [localId] })
+    /** A queued snapshot can be stale by the time the CLI replies. In particular,
+     * an old wrapper can hold an ambiguous reservation that never reached Core.
+     * Freeze only the exact row/state probed, never an intervening dispatch or Retry. */
+    private holdAfterProbe(
+        sessionId: string, resolvedId: string, localId: string, expected: 'queued' | 'dispatching'
+    ): CancelQueuedMessageResult {
+        const { current, changed } = this.store.runInTransaction(() => {
+            const current = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
+            const changed = current.status === expected && current.resolvedId === resolvedId && current.localId === localId
+                && this.store.messages.setMessagesDeliveryState(sessionId, [localId], 'indeterminate') > 0
+            return { current, changed }
+        })
+        if (current.status === 'invoked') return current
+        if (current.status === 'absent') {
+            const moved = this.whereTheRowWent(sessionId, resolvedId)
+            if (moved) return this.holdAfterProbe(moved, resolvedId, localId, expected)
         }
+        if (changed) this.publisher.emit({ type: 'messages-indeterminate', sessionId, localIds: [localId] })
         return { status: 'busy', localId }
     }
 
@@ -1091,21 +1102,12 @@ export class MessageService {
         if (isDispatching) {
             const ackResult = (await this.requestCliCancelAck(sessionId, localId, messageId, probeTimeoutMs)).result
             if (ackResult === 'consumed') {
-                return this.recordConsumedAcknowledgement(sessionId, localId)
+                return this.recordConsumedAcknowledgement(sessionId, localId, resolvedId)
             }
             // The native request may have reached the agent while the cancel
             // round-trip was pending. Never delete a live dispatch; hold it as
             // unknown and let the user explicitly retry or discard afterwards.
-            const changed = this.store.messages.setMessagesDeliveryState(sessionId, [localId], 'indeterminate')
-            if (changed === 0) {
-                const settled = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
-                if (settled.status === 'invoked') return settled
-                // Gone while the CLI was asked: moved on by a clear, it is held where it went.
-                if (settled.status === 'absent') return this.holdRowWhereItWent(sessionId, localId) ?? { status: 'cancelled', localId }
-            } else {
-                this.publisher.emit({ type: 'messages-indeterminate', sessionId, localIds: [localId] })
-            }
-            return { status: 'busy', localId }
+            return this.holdAfterProbe(sessionId, resolvedId, localId, 'dispatching')
         }
 
         // An indeterminate steer is never converted to invoked by a cancel
@@ -1118,7 +1120,13 @@ export class MessageService {
                 ? (await this.requestCliCancelAck(sessionId, localId, messageId, probeTimeoutMs)).result
                 : 'timeout' as const
             if (ackResult === 'consumed') {
-                return this.recordConsumedAcknowledgement(sessionId, localId)
+                return this.recordConsumedAcknowledgement(sessionId, localId, resolvedId)
+            }
+            const current = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
+            if (current.status === 'invoked') return current
+            if (current.status === 'queued' || current.status === 'dispatching') return { status: 'busy', localId }
+            if (current.status === 'absent' && this.store.messages.lookupQueuedMessage(sessionId, localId).status !== 'absent') {
+                return { status: 'busy', localId }
             }
             if (automatic && ackResult !== 'removed') {
                 // A request the page makes on its own resolves nothing here: asked as it was the first
@@ -1217,32 +1225,22 @@ export class MessageService {
         const ackResult = (await this.requestCliCancelAck(sessionId, localId, messageId, probeTimeoutMs)).result
 
         if (ackResult === 'consumed') {
-            return this.recordConsumedAcknowledgement(sessionId, localId)
+            return this.recordConsumedAcknowledgement(sessionId, localId, resolvedId)
         }
-        if (ackResult === 'in-flight' || ackResult === 'indeterminate') {
-            // The row is inside an async steer (mid-turn delivery): it can
-            // neither be removed nor stamped invoked — the steer's eventual
-            // accept/reject decides. Report busy so the caller keeps the row.
-            return { status: 'busy', localId }
-        }
-
-        if (ackResult === 'not-found' || ackResult === 'timeout') {
-            // Neither outcome proves the model consumed the message. The CLI may have
-            // reserved it, disconnected, or simply missed the request. Hold the durable
-            // row out of automatic replay until a positive consumed ACK arrives or the
-            // user explicitly retries/discards it.
-            const changed = this.store.messages.setMessagesDeliveryState(sessionId, [localId], 'indeterminate')
-            if (changed === 0) {
-                const settled = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
-                if (settled.status === 'invoked') return settled
-                // Gone while the CLI was asked: moved on by a clear, it is held where it went.
-                if (settled.status === 'absent') return this.holdRowWhereItWent(sessionId, localId) ?? { status: 'cancelled', localId }
-            } else {
-                this.publisher.emit({ type: 'messages-indeterminate', sessionId, localIds: [localId] })
-            }
-            return { status: 'busy', localId }
+        if (ackResult !== 'removed') {
+            // Neither a live reservation nor an indeterminate answer establishes
+            // consumption. An older CLI can report in-flight even before writing;
+            // keep the original id for late consumption, out of automatic replay.
+            return this.holdAfterProbe(sessionId, resolvedId, localId, 'queued')
         }
 
+        // A newer dispatch or held copy supersedes this probe's queued snapshot.
+        const current = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
+        if (current.status === 'invoked') return current
+        if (current.status === 'dispatching' || current.status === 'indeterminate') return { status: 'busy', localId }
+        if (current.status === 'absent' && this.store.messages.lookupQueuedMessage(sessionId, localId).status !== 'absent') {
+            return { status: 'busy', localId }
+        }
         // Phase 3: CLI confirmed removal.  Now DELETE the DB row and broadcast SSE.
         if (!removeRow()) {
             // The guarded delete left the row: a reconnect overlap, in which one socket said it
@@ -1298,7 +1296,7 @@ export class MessageService {
 
         const cancelResult = (await this.requestCliCancelAck(sessionId, lookup.localId, messageId, CANCEL_PROBE_DEFAULT_MS)).result
         if (cancelResult === 'consumed') {
-            const settled = this.recordConsumedAcknowledgement(sessionId, lookup.localId)
+            const settled = this.recordConsumedAcknowledgement(sessionId, lookup.localId, lookup.resolvedId)
             return settled.status === 'invoked'
                 ? { status: 'invoked', message: toDecryptedMessage(settled.message) }
                 : { status: 'not-found' }
@@ -1524,14 +1522,18 @@ export class MessageService {
             const probe = await this.requestCliCancelAck(sessionId, lookup.localId, messageId, CANCEL_PROBE_DEFAULT_MS)
             const cancelResult = probe.result
             if (cancelResult === 'consumed') {
-                const settled = this.recordConsumedAcknowledgement(sessionId, lookup.localId)
+                const settled = this.recordConsumedAcknowledgement(sessionId, lookup.localId, lookup.resolvedId)
                 return settled.status === 'invoked'
                     ? { status: 'invoked', message: toDecryptedMessage(settled.message) }
                     : { status: 'not-found' }
             }
-            if (cancelResult === 'in-flight' || cancelResult === 'timeout' || cancelResult === 'indeterminate') {
-                return { status: 'unavailable', localId: lookup.localId }
+            if (cancelResult === 'in-flight' || cancelResult === 'indeterminate') {
+                const held = this.holdAfterProbe(sessionId, lookup.resolvedId, lookup.localId, 'queued')
+                return held.status === 'invoked'
+                    ? { status: 'invoked', message: toDecryptedMessage(held.message) }
+                    : { status: 'unavailable', localId: lookup.localId }
             }
+            if (cancelResult === 'timeout') return { status: 'unavailable', localId: lookup.localId }
             const refreshed = this.store.messages.lookupQueuedMessage(sessionId, messageId)
             if (refreshed.status === 'invoked') {
                 return { status: 'invoked', message: toDecryptedMessage(refreshed.message) }
@@ -1647,9 +1649,16 @@ export class MessageService {
     ): Promise<{ result: CliCancelAckResult; responderId: string | null }> {
         const roomName = `session:${sessionId}`
         const socketIds = [...(this.io.of('/cli').adapter.rooms.get(roomName) ?? [])]
-        if (socketIds.length === 0) {
-            return { result: 'timeout', responderId: null }
+        const startedAt = Date.now()
+        const report = (result: CliCancelAckResult, responderId: string | null, answered: number) => {
+            // The local id can contain user-provided data; log a correlation tag only.
+            this.logCancelProbe('[message-cancel] probe', {
+                sessionId, messageRef: createHash('sha256').update(localId).digest('hex').slice(0, 16),
+                result, sockets: socketIds.length, answered, durationMs: Date.now() - startedAt
+            })
+            return { result, responderId }
         }
+        if (socketIds.length === 0) return report('timeout', null, 0)
         type Ack = { removed?: boolean; inFlight?: boolean; indeterminate?: boolean; consumed?: boolean }
         const answered = await Promise.all(socketIds.map((socketId: string) => new Promise<{ socketId: string; ack: Ack } | null>((resolve) => {
             this.io.of('/cli').to(socketId).timeout(timeoutMs).emit(
@@ -1684,22 +1693,22 @@ export class MessageService {
         const responses = answered.filter((entry): entry is { socketId: string; ack: Ack } => entry !== null)
         const responderId = responses.length > 0 ? responses[0]!.socketId : null
         if (responses.some((r) => r.ack.consumed === true)) {
-            return { result: 'consumed', responderId }
+            return report('consumed', responderId, responses.length)
         }
         if (responses.some((r) => r.ack.indeterminate === true)) {
-            return { result: 'indeterminate', responderId }
+            return report('indeterminate', responderId, responses.length)
         }
         if (responses.some((r) => r.ack.inFlight === true)) {
-            return { result: 'in-flight', responderId }
+            return report('in-flight', responderId, responses.length)
         }
         if (responses.some((r) => r.ack.removed === true)) {
-            return { result: 'removed', responderId }
+            return report('removed', responderId, responses.length)
         }
         if (responses.length < socketIds.length) {
             // At least one probed socket failed to answer within the timeout.
-            return { result: 'timeout', responderId }
+            return report('timeout', responderId, responses.length)
         }
-        return { result: 'not-found', responderId }
+        return report('not-found', responderId, responses.length)
     }
 
     async sendMessage(
