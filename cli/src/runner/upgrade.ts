@@ -1,4 +1,5 @@
 import chalk from 'chalk'
+import { acquireOta, discoverOta } from './signedOta'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import {
@@ -22,6 +23,7 @@ import { readRunnerState, type RunnerLocallyPersistedState } from '@/persistence
 import { getBerryRunnerProcessIdentity } from '@/utils/process'
 import { configuration } from '@/configuration'
 import { requestDesktopUpdate, withRunnerUpdate } from './installation'
+import { repairDarwinUpgradeSignature, strictVerifyDarwinBinary } from './darwinUpgradeSignature'
 import { triggerRunnerHandoff } from '@/runner/controlClient'
 
 /**
@@ -238,25 +240,42 @@ function answersVersion(binary: string, expectedVersion?: string): string | null
     return reported
 }
 
+/**
+ * Repair the staged binary's Darwin code signature so it carries the
+ * installed runner's identity — `Identifier=` and, when the install has one,
+ * the formal `Authority=` (e.g. hapi-runner-signer) — and passes
+ * `codesign --verify --strict`. Bun-compiled release binaries arrive as
+ * `Identifier=a.out` adhoc with a linker-signed signature that fails strict
+ * verification, which would drop the installed identity. Adhoc installs are
+ * re-signed adhoc with the installed identifier. Throws on failure so the
+ * caller aborts before the installed binary is overwritten.
+ */
 function preserveLocalDarwinSignature(staged: string, installed: string): void {
     if (process.platform !== 'darwin') return
-    const probe = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', installed], { encoding: 'utf8', timeout: 10_000 })
-    if (probe.status !== 0) return
-    const info = `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`
-    if (/^Signature=adhoc$/m.test(info)) return
-    const authority = /^Authority=(.+)$/m.exec(info)?.[1]?.trim()
-    if (!authority) return
-    const identifier = /^Identifier=(.+)$/m.exec(info)?.[1]?.trim()
-    const args = ['-f', '-s', authority]
-    if (identifier) args.push('--identifier', identifier)
-    args.push(staged)
-    spawnSync('/usr/bin/codesign', args, { encoding: 'utf8', timeout: 30_000 })
+    const repair = repairDarwinUpgradeSignature(staged, installed)
+    if (!repair.ok) {
+        throw new Error(`Darwin signature repair failed for ${staged}: ${repair.message}`)
+    }
 }
 
-function replaceInstalledBinary(staged: string, installed: string): void {
+/** Swap `staged` into `installed` atomically; never installs a Darwin binary that fails strict signature verification. */
+export function replaceInstalledBinary(staged: string, installed: string): void {
     const next = `${installed}.next-${process.pid}`
     copyFileSync(staged, next)
-    preserveLocalDarwinSignature(next, installed)
+    try {
+        preserveLocalDarwinSignature(next, installed)
+        if (process.platform === 'darwin') {
+            const verification = strictVerifyDarwinBinary(next)
+            if (!verification.ok) {
+                throw new Error(
+                    `refusing to replace ${installed}: ${next} failed strict code-signature verification (${verification.message})`
+                )
+            }
+        }
+    } catch (error) {
+        try { rmSync(next, { force: true }) } catch { /* best-effort cleanup */ }
+        throw error
+    }
     if (process.platform !== 'win32') {
         chmodSync(next, 0o755)
         renameSync(next, installed)
@@ -345,9 +364,10 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
     }
     const wantsLater = (candidate: string) => options.force || isNewer(candidate, APP_VERSION)
 
+    const official = RELEASE_REPO === 'miuiadmin/berry-bot' && !options.asset
+    const manifest = official ? await discoverOta(options.version) : undefined
     if (options.check) {
-        const release = await fetchRelease(options.version, options.mirror)
-        const latest = (release.tag_name ?? '').replace(/^v/, '')
+        const latest = manifest?.version ?? ((await fetchRelease(options.version, options.mirror)).tag_name ?? '').replace(/^v/, '')
         log(`installed: ${APP_VERSION}`)
         log(`published: ${latest || 'unknown'} (${target})`)
         if (latest && isNewer(latest, APP_VERSION)) {
@@ -389,6 +409,24 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
                 message: `cannot tell which version ${archiveName} is; pass --version`,
             }
         }
+    } else if (manifest) {
+        version = manifest.version
+        if (isNewer(APP_VERSION, version) || !wantsLater(version)) {
+            const message = `Installed ${APP_VERSION}; signed release ${version} does not require an upgrade`
+            log(message)
+            return { status: 'up-to-date', currentVersion: APP_VERSION, targetVersion: version, message }
+        }
+        archiveName = runnerAssetName(target, version)
+        const signed = manifest.assets[archiveName]!
+        const explicitMirror = options.mirror ?? process.env.BERRY_UPDATE_MIRROR
+        if (explicitMirror) {
+            const url = `https://github.com/${RELEASE_REPO}/releases/download/v${version}/${archiveName}`
+            const { downloadVerifiedOta } = await import('./otaDownload')
+            archive = await downloadVerifiedOta(rewriteMirrorUrl(url, explicitMirror), signed, { timeoutMs: 120000 })
+        } else {
+            archive = await acquireOta(manifest, archiveName)
+        }
+        checksums = `${signed.sha256}  ${archiveName}`
     } else {
         const release = await fetchRelease(options.version, options.mirror)
         if (release.draft || release.prerelease) {
@@ -486,6 +524,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}): Pro
         const file = join(work, archiveName)
         writeFileSync(file, archive)
         const staged = extract(file, work)
+        preserveLocalDarwinSignature(staged, installed)
         if (!answersVersion(staged, version)) {
             return {
                 status: 'error',

@@ -186,3 +186,27 @@ test('writer exclusion and fail-closed recovery of corrupt on-disk state', async
     await assert.rejects(sync(), /Invalid archive/)
     assert.ok(!existsSync(latest))
 })
+
+test('signed relay cache works without the release CDN, but a corrupted bundle never goes live', async t => {
+    const f = fixture(t)
+    f.publish()
+    const { calls, release } = mockGithub(t, f)
+    const incoming = join(f.root, '.incoming-' + f.version)
+    mkdirSync(incoming, { recursive: true })
+    const meta = f.files.get('ota.json')
+    release.assets = [{ name: 'ota.json', state: 'uploaded', digest: 'sha256:' + createHash('sha256').update(meta).digest('hex') }]
+    for (const name of [...f.names, 'ota.json']) writeFileSync(join(incoming, name), f.files.get(name))
+    const first = f.names[0]
+    const saved = f.files.get(first)
+    f.files.clear()
+    writeFileSync(join(incoming, first), Buffer.alloc(saved.length))
+    await assert.rejects(mirror(f.pem, f.root), /HTTP/)
+    assert.equal(existsSync(join(f.root, 'latest', 'ota.json')), false)
+    writeFileSync(join(incoming, first), saved)
+    calls.length = 0
+    assert.equal(await mirror(f.pem, f.root), f.version)
+    assert.deepEqual(calls, [api])
+    assert.equal(readFileSync(join(f.root, 'latest', 'ota.json'), 'utf8'), meta)
+    assert.equal(await mirror(f.pem, f.root), f.version)
+    assert.deepEqual(calls, [api, api])
+})

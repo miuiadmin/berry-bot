@@ -4369,8 +4369,31 @@ export class SyncEngine {
             }
         }
         try {
-            const plans = request.check ? [] : this.recordMachineRecovery(machineId, namespace, 'upgrade', request.version)
-            const result = await this.rpcGateway.upgradeRunner(machineId, request)
+            // Discovery does not install anything. A TLS failure here must not
+            // supersede the live recovery plan or start a replacement Agent.
+            let pinned = request
+            if (!request.check) {
+                const previousPid = machine.runnerState?.pid
+                const previousStart = machine.runnerState?.startedAt
+                const probe = await this.rpcGateway.upgradeRunner(machineId, { version: request.version, check: true })
+                const target = probe.targetVersion?.replace(/^v/, '')
+                if (probe.status !== 'check' || !target || !/^\d+\.\d+\.\d+$/.test(target)
+                    || (request.version && request.version.replace(/^v/, '') !== target)) {
+                    return { type: 'error', code: 'upgrade_failed', message: probe.status === 'error'
+                        ? probe.message : 'Agent did not confirm the requested release; no installation requested' }
+                }
+                const current = this.machineCache.getMachineByNamespace(machineId, namespace)
+                if (!current?.active || !previousPid || !previousStart || current.runnerState?.pid !== previousPid
+                    || current.runnerState?.startedAt !== previousStart) {
+                    return { type: 'error', code: 'upgrade_failed', message: 'Agent changed during update discovery' }
+                }
+                if (!request.force && target === probe.currentVersion) {
+                    return { type: 'success', result: { ...probe, status: 'up-to-date', phase: undefined } }
+                }
+                pinned = { ...request, version: target }
+            }
+            const plans = request.check ? [] : this.recordMachineRecovery(machineId, namespace, 'upgrade', pinned.version)
+            const result = await this.rpcGateway.upgradeRunner(machineId, pinned)
             if (result.status === 'up-to-date' || result.status === 'upgraded') {
                 this.recovery.noteUpgradeReply(plans, result.status === 'up-to-date', result.targetVersion)
             }
@@ -4380,6 +4403,11 @@ export class SyncEngine {
                     message: result.message,
                     code: 'upgrade_failed',
                 }
+            }
+            // Installation RPC replies are never proof that a replacement
+            // process has registered and reattached the original sessions.
+            if (result.phase === 'verified') {
+                return { type: 'success', result: { ...result, phase: 'pending', message: 'Awaiting Agent and session verification' } }
             }
             return { type: 'success', result }
         } catch (error) {

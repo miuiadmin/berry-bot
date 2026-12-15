@@ -358,8 +358,34 @@ jobs:
   # it needs is skipped), but the `if:` is here so that the one job which can
   # move the rolling `latest` / pinned `vNN-stack` tag says so in its own
   # definition instead of inheriting the property from three other jobs' filters.
+  darwin-agent-signatures:
+    needs: [release-source, binaries]
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-source.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: deploy/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-binaries
+          path: raw
+      - name: Repair and verify both standalone macOS Agent signatures
+        env:
+          VERSION: ${{ needs.binaries.outputs.v }}
+        run: bash deploy/scripts/sign-headless-darwin.sh "$VERSION" raw signed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin-verified
+          path: signed/
+          if-no-files-found: error
+
   release:
-    needs: [release-source, release-continuity, binaries, android, tests]
+    needs: [release-source, release-continuity, binaries, darwin-agent-signatures, android, tests]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -371,6 +397,10 @@ jobs:
           set -e
           mkdir -p stage
           cp all/dist-binaries/* all/dist-android/* stage/
+          rm stage/berry-bot-darwin-*.tar.gz
+          cp all/dist-darwin-verified/berry-bot-darwin-*.tar.gz stage/
+          test -s "stage/berry-bot-darwin-arm64-${{ needs.binaries.outputs.v }}.tar.gz"
+          test -s "stage/berry-bot-darwin-x64-${{ needs.binaries.outputs.v }}.tar.gz"
           shopt -s nullglob
           apks=(stage/*.apk)
           archives=(stage/*.tar.gz)
