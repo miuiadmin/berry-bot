@@ -1,0 +1,24 @@
+[Unit]
+Description=Verify and atomically publish Berry Agent releases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=berry-ota
+Group=berry-ota
+ReadWritePaths=/var/www/berry-ota
+WorkingDirectory=/opt/berry-ota
+ExecStart=/opt/berry-ota/node /opt/berry-ota/ota-mirror.mjs /opt/berry-ota/ota-public.pem /var/www/berry-ota
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0022
+TimeoutStartSec=30min

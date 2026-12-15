@@ -1,0 +1,35 @@
+name: Sign original Berry 0.2.1 OTA metadata
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: berry-ota-seed-021
+  cancel-in-progress: false
+jobs:
+  sign-original:
+    if: github.repository == 'miuiadmin/berry-bot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable v0.2.1 originals and verify against the recorded checksum list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view v0.2.1 --json targetCommitish --jq .targetCommitish)" = 0f3d979e115bcbb0aee72ae9495249fa270ca4a0
+          mkdir stage
+          gh release download v0.2.1 -D stage --pattern '*.tar.gz' --pattern '*.apk' --pattern checksums.sha256
+          cd stage
+          echo 'fd05ca79ced124e8ae6ec7c7ee4e621a7ebf5a5899754bd61812f222994093be  checksums.sha256' | sha256sum -c -
+          sha256sum --strict -c checksums.sha256
+      - name: Sign only the verified originals
+        env:
+          BERRY_OTA_SIGNING_KEY: ${{ secrets.BERRY_OTA_SIGNING_KEY }}
+        run: node deploy/scripts/ota-sign.mjs 0.2.1 stage
+      - name: Append metadata without replacing any asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.2.1 stage/ota.json

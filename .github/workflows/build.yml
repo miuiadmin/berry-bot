@@ -379,6 +379,25 @@ jobs:
           cd stage
           sha256sum berry-bot-* > checksums.sha256
           ls -la
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-source.outputs.sha }}
+          path: release-source
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/scripts
+            cli/src/runner
+      - name: Test OTA publication offline
+        run: node --test release-source/deploy/scripts/ota-*.test.mjs
+      - name: Sign Agent OTA and verify against the pinned release key
+        env:
+          VERSION: ${{ needs.binaries.outputs.v }}
+          BERRY_OTA_SIGNING_KEY: ${{ secrets.BERRY_OTA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = miuiadmin/berry-bot
+          node release-source/deploy/scripts/ota-sign.mjs "$VERSION" stage
+          test -s stage/ota.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.binaries.outputs.tag }}
