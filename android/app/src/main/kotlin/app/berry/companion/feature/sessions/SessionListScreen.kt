@@ -204,6 +204,7 @@ import app.berry.companion.feature.settings.SingleSessionRestartGateway
 import app.berry.companion.feature.settings.restartMenuDisabledReason
 import app.berry.companion.feature.chat.trace.SessionOpenTraceDialog
 import app.berry.protocol.wire.SessionRestartOutcomes
+import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import kotlinx.coroutines.delay
@@ -290,7 +291,7 @@ fun SessionListScreen(
      * machine's runner starts now. Null ⇒ no restart row — a page without the
      * hub's routes (tests, previews).
      */
-    restartSession: (suspend (String) -> SessionRestartResponse)? = null,
+    restartSession: (suspend (String, SessionRestartRequest) -> SessionRestartResponse)? = null,
     /**
      * `GET /api/maintenance/sessions/restart-all`: the run of the moment here.
      * The restart row stands down while one is going — the hub refuses a second
@@ -345,8 +346,8 @@ fun SessionListScreen(
         } else {
             SingleSessionRestart(
                 gateway = object : SingleSessionRestartGateway {
-                    override suspend fun restart(sessionId: String): SessionRestartResponse =
-                        restartSession.invoke(sessionId)
+                    override suspend fun restart(sessionId: String, request: SessionRestartRequest): SessionRestartResponse =
+                        restartSession.invoke(sessionId, request)
 
                     override suspend fun currentRun(): SessionRestartRun? = currentRestartRun.invoke()
                 },
@@ -766,6 +767,7 @@ fun SessionListScreen(
         BerryActionMenuAt(
             expanded = true,
             onDismissRequest = { sheetRow = null },
+            modifier = Modifier.widthIn(max = 288.dp),
             anchor = menuAt?.let { BerryMenuAnchor.Point(it.x.roundToInt(), it.y.roundToInt()) } ?: BerryMenuAnchor.Point(206, 300),
         ) {
             val close = { sheetRow = null }
@@ -937,6 +939,7 @@ fun SessionListScreen(
                     icon = BerryIcons.Refresh,
                     enabled = reason == null,
                     hint = reason,
+                    compact = true,
                     modifier = Modifier.testTag("session-menu-restart"),
                     onClick = {
                         restartMachine.ask(row.id)
@@ -972,6 +975,8 @@ fun SessionListScreen(
                     icon = BerryIcons.Reopen,
                     enabled = disabledReason == null,
                     hint = disabledReason ?: reopenHint,
+                    compact = true,
+                    modifier = Modifier.testTag("session-menu-reopen"),
                     onClick = {
                         // The ViewModel refuses a second request for the same
                         // row; the click here is the operator's one intent.
@@ -1000,9 +1005,10 @@ fun SessionListScreen(
         RestartSessionDialog(
             state = restartState,
             sessionName = restartName,
-            onConfirm = {
+            onAskForce = restartMachine::askForce,
+            onConfirm = { forceFor, includeBusy ->
                 restartScope.launch {
-                    val answer = restartMachine.start() ?: return@launch
+                    val answer = restartMachine.start(forceFor, includeBusy) ?: return@launch
                     // The row now says a different process: ask the hub for the list rather than wait for the next poll
                     // (web `invalidateQueries(sessions)`), and leave the indicator to the operator's own pulls.
                     if (answer.outcome == SessionRestartOutcomes.RESTARTED) viewModel.refresh(showIndicator = false)

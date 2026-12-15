@@ -45,6 +45,31 @@ beforeEach(() => {
     platformState.isTelegram = false
 })
 
+it.each([true, false])('keeps icons and long recovery text inside a narrow menu (active=%s)', (sessionActive) => {
+    vi.stubGlobal('innerWidth', 280)
+    try {
+        const hint = '后台任务尚在运行'.repeat(18) + 'x'.repeat(150)
+        renderMenu({
+            sessionActive,
+            anchorPoint: { x: 275, y: 240 },
+            restartDisabledReason: sessionActive ? hint : undefined,
+            reopenHint: sessionActive ? undefined : hint,
+            linkedPr: { glyph: '?', detail: 'project'.repeat(90), href: '#' }
+        })
+        const menu = screen.getByRole('menu').parentElement!
+        expect(menu).toHaveClass('max-w-[min(22rem,calc(100vw-16px))]', '[overflow-wrap:anywhere]', 'overflow-y-auto')
+        const action = screen.getByRole('menuitem', { name: sessionActive ? /Restart/ : /Reopen/ })
+        expect(action).toHaveAccessibleDescription(hint)
+        expect(action.querySelector('svg')).toBeTruthy()
+        for (const item of screen.getAllByRole('menuitem')) {
+            expect(item).toHaveClass('min-w-0', 'min-h-11', 'whitespace-normal', '[overflow-wrap:anywhere]',
+                '[&>svg]:size-[18px]', '[&>svg]:shrink-0')
+        }
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
 it('offers archive on a disconnected live lifecycle without hiding inactive-row actions', () => {
     const { props } = renderMenu({ sessionActive: false, canArchive: true })
     expect(screen.getByRole('menuitem', { name: 'Reopen' })).toBeInTheDocument()

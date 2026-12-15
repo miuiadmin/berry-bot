@@ -109,6 +109,22 @@ class SendEntranceTranscriptTest {
 
     private fun lastKey() = compose.runOnIdle { list.layoutInfo.visibleItemsInfo.last().key }
 
+    @Test fun `an echoed task waiting for hours shows guidance instead of a spinner`() {
+        mount(0)
+        val echoed = pending(SERVER)
+        update {
+            waiting.value = WaitingModel(
+                echoed.copy(row = echoed.row.copy(fromTask = true, createdAt = System.currentTimeMillis() - 12_600_000L)),
+                emptyList(),
+            )
+        }
+        compose.onNodeWithTag("send-spinner", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("queued-delivery-notice").assertIsDisplayed()
+        compose.onNodeWithText("Agent pickup is not confirmed", substring = true).assertExists()
+        compose.onNodeWithTag("chat-waiting-actions").performClick()
+        assertEquals(1, menusOpened)
+    }
+
     @Test fun `a restored send shows its status and settles without moving the bubble`() {
         mount(0)
         update { waiting.value = WaitingModel(pending(LOCAL).copy(arrived = false), emptyList()) }

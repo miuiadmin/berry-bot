@@ -11,6 +11,8 @@ import app.berry.protocol.wire.SessionRestartCancelResponse
 import app.berry.protocol.wire.SessionRestartPlanCounts
 import app.berry.protocol.wire.SessionRestartStaleJob
 import app.berry.protocol.wire.SessionRestartCodes
+import app.berry.protocol.wire.SessionRestartRequest
+import app.berry.protocol.wire.SessionRestartOutcomes
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.protocol.wire.SessionRestartRunResult
@@ -692,6 +694,9 @@ internal val RESTART_RUN_STATUSES: List<String> = listOf(
 enum class SingleRestartStage {
     IDLE,
     CONFIRM,
+    FORCE_CONFIRM,
+    UNKNOWN,
+    FORCE_UNSUPPORTED,
     STARTING,
     SETTLED,
 }
@@ -712,9 +717,14 @@ data class SingleRestartState(
     val error: RestartRefusal? = null,
     /** A run is under way in this namespace: the menu says why the entry is not offered. */
     val busy: Boolean = false,
+    val forceAttempted: Boolean = false,
     /** Whether [busy] has been answered at least once: the menu only claims "free" after an answer. */
     val gateAnswered: Boolean = false,
 ) {
+    val canOfferForce: Boolean get() = stage == SingleRestartStage.SETTLED && !busy && !forceAttempted &&
+        outcome?.ok == false && outcome.outcome == SessionRestartOutcomes.SKIPPED &&
+        (outcome.code ?: outcome.reason) in setOf("busy_turn", "agent_request_pending", "derived_tool_work", "session_job_running")
+
     /** The dialog is up: asking, on its way, or settled. */
     val showing: Boolean get() = stage != SingleRestartStage.IDLE
 }
@@ -727,7 +737,7 @@ data class SingleRestartState(
  */
 interface SingleSessionRestartGateway {
     /** `POST /api/sessions/:id/restart` — 200 with what came of it; a refusal is thrown as the hub's status. */
-    suspend fun restart(sessionId: String): SessionRestartResponse
+    suspend fun restart(sessionId: String, request: SessionRestartRequest): SessionRestartResponse
 
     /** `GET /api/maintenance/sessions/restart-all` — the run of the moment in this namespace, or null. */
     suspend fun currentRun(): SessionRestartRun?
@@ -754,6 +764,7 @@ class SingleSessionRestart(
 
     /** Opens the question; a second ask about another session starts from nothing of the first. */
     fun ask(sessionId: String) {
+        if (mutableState.value.stage == SingleRestartStage.STARTING) return
         mutableState.value = SingleRestartState(
             stage = SingleRestartStage.CONFIRM,
             sessionId = sessionId,
@@ -782,44 +793,70 @@ class SingleSessionRestart(
         }
     }
 
-    /**
-     * Sends the ask. Returns what came of it, or null when nothing was sent —
-     * a run of every session is under way here, or the hub refused it.
-     */
-    suspend fun start(): SessionRestartResponse? {
+    fun askForce(sessionId: String) {
+        val state = mutableState.value
+        if (state.sessionId == sessionId && state.canOfferForce) {
+            mutableState.compareAndSet(state, state.copy(stage = SingleRestartStage.FORCE_CONFIRM))
+        }
+    }
+
+    /** A stale ordinary click must never accept a later force confirmation. */
+    suspend fun start(forceFor: String? = null, includeBusy: Boolean = false): SessionRestartResponse? {
         val asking = mutableState.value
-        if (asking.stage != SingleRestartStage.CONFIRM) return null
-        mutableState.value = asking.copy(stage = SingleRestartStage.STARTING, outcome = null, error = null)
+        val force = forceFor != null
+        if (force) {
+            if (asking.stage != SingleRestartStage.FORCE_CONFIRM || asking.sessionId != forceFor) return null
+        } else if (asking.stage != SingleRestartStage.CONFIRM) return null
+        val starting = asking.copy(stage = SingleRestartStage.STARTING, outcome = null, error = null)
+        if (asking.busy || !mutableState.compareAndSet(asking, starting)) return null
         val running = try {
             gateway.currentRun()?.isRunning == true
         } catch (cancellation: CancellationException) {
-            mutableState.value = mutableState.value.copy(stage = SingleRestartStage.CONFIRM)
+            mutableState.value = asking
             throw cancellation
         } catch (_: Exception) {
-            // A hub that cannot say is not one to hold the ask back: its own refusal is the answer, and it has words.
+            // The authoritative run gate is enforced by the hub on POST.
             false
         }
         if (running) {
-            mutableState.value = mutableState.value.copy(stage = SingleRestartStage.CONFIRM, busy = true, gateAnswered = true)
+            mutableState.value = asking.copy(busy = true, gateAnswered = true)
             return null
         }
+        val sent = mutableState.value.copy(forceAttempted = force)
         return try {
-            val answer = gateway.restart(asking.sessionId)
-            mutableState.value = mutableState.value.copy(stage = SingleRestartStage.SETTLED, outcome = answer, error = null)
+            val request = when {
+                force -> SessionRestartRequest(force = true)
+                includeBusy -> SessionRestartRequest(includeBusy = true)
+                else -> SessionRestartRequest()
+            }
+            val answer = gateway.restart(asking.sessionId, request)
+            val valid = when (answer.outcome) {
+                SessionRestartOutcomes.RESTARTED -> answer.ok
+                SessionRestartOutcomes.SKIPPED, SessionRestartOutcomes.FAILED -> !answer.ok
+                else -> false
+            }
+            if (!valid) {
+                mutableState.value = sent.copy(stage = SingleRestartStage.UNKNOWN)
+                return null
+            }
+            mutableState.value = sent.copy(stage = SingleRestartStage.SETTLED, outcome = answer)
             answer
         } catch (cancellation: CancellationException) {
-            mutableState.value = mutableState.value.copy(stage = SingleRestartStage.CONFIRM)
+            mutableState.value = sent.copy(stage = SingleRestartStage.UNKNOWN)
             throw cancellation
         } catch (thrown: Exception) {
-            // Said under the question that asked, which stays open so the reader can try again or close it. A 429
-            // (`restart_too_soon`) is one of these: the dialog says a session is restarted every 30 s and says how long,
-            // and no toast is raised for a refusal the question itself can carry (2026-12-11 audit).
             val refusal = restartRefusal(thrown)
-            mutableState.value = mutableState.value.copy(
-                stage = SingleRestartStage.CONFIRM,
-                outcome = null,
-                error = refusal,
-                busy = refusal.code == SessionRestartCodes.RUN_IN_PROGRESS || mutableState.value.busy,
+            val stage = when {
+                force && refusal.status == 400 -> SingleRestartStage.FORCE_UNSUPPORTED
+                refusal.status == null || refusal.status == 408 ||
+                    (refusal.status >= 500 && refusal.code !in RESTART_FAILED_WORDS && refusal.code != "machine_offline") -> SingleRestartStage.UNKNOWN
+                force || refusal.status >= 500 -> SingleRestartStage.SETTLED
+                else -> SingleRestartStage.CONFIRM
+            }
+            mutableState.value = sent.copy(
+                stage = stage,
+                error = refusal.takeIf { stage == SingleRestartStage.CONFIRM || stage == SingleRestartStage.SETTLED },
+                busy = refusal.code == SessionRestartCodes.RUN_IN_PROGRESS || sent.busy,
             )
             null
         }
@@ -827,6 +864,7 @@ class SingleSessionRestart(
 
     /** Closes the dialog; the run gate it last read is kept, so the menu does not flip back open on a stale read. */
     fun dismiss() {
+        if (mutableState.value.stage == SingleRestartStage.STARTING) return
         val current = mutableState.value
         mutableState.value = SingleRestartState(busy = current.busy, gateAnswered = current.gateAnswered)
     }

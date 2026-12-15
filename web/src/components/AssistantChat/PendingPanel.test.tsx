@@ -77,7 +77,7 @@ function Host(props: { api: ApiClient; queryClient: QueryClient; agentBusy?: boo
 /** A message sent while the agent was working: it waits in the panel until the agent is free. */
 function waiting(text: string, localId: string, seq: number, overrides: Partial<DecryptedMessage> = {}): DecryptedMessage {
     return {
-        id: `server-${localId}`, localId, seq, createdAt: seq, invokedAt: null, scheduledAt: null, status: 'queued',
+        id: `server-${localId}`, localId, seq, createdAt: Date.now() - 1_000 + seq, invokedAt: null, scheduledAt: null, status: 'queued',
         content: { role: 'user', content: { type: 'text', text } },
         ...overrides,
     } as DecryptedMessage
@@ -170,6 +170,25 @@ describe('the messages waiting for the agent', () => {
         expect(within(panelRows()[1]!).getByText('Queued · 2 in line to send')).toBeTruthy()
     })
 
+    it('shows verification for a long wait without replacing the fresh row’s queue position', async () => {
+        const view = await mount({
+            waiting: [
+                waiting('overdue', 'hapi-task:task-1:2', 3, { createdAt: Date.now() - 210 * MINUTE }),
+                waiting('recent', 'l-b', 4),
+            ],
+            agentBusy: true,
+            open: true,
+        })
+        const [overdue, recent] = panelRows()
+        expect(overdue).toHaveTextContent('Agent pickup is not confirmed.')
+        expect(overdue).toHaveTextContent('Do not resend.')
+        expect(overdue).toHaveTextContent('force restart confirmation')
+        expect(within(overdue!).getByRole('button', { name: 'Check delivery' })).toBeEnabled()
+        expect(recent).toHaveTextContent('Queued · 2 in line to send')
+        expect(within(recent!).queryByRole('button', { name: 'Check delivery' })).toBeNull()
+        expect(view.api.getQueuedState).not.toHaveBeenCalled()
+    })
+
     it('keeps a message the hub has answered but not yet echoed ahead of the one typed behind it', async () => {
         // Both sent while the agent works. The first request is answered — its entry in the outbox goes —
         // and the hub's echo lands a moment later; meanwhile the row is still this device's own. For
@@ -198,7 +217,8 @@ describe('the messages waiting for the agent', () => {
             open: true,
         })
         await screen.findByRole('dialog', { name: 'Pending' })
-        expect(panelRows()[0]).toHaveTextContent('Delivery outcome unknown')
+        expect(panelRows()[0]).toHaveTextContent('Delivery is uncertain. The Agent may have received this message.')
+        expect(within(panelRows()[0]!).getByRole('button', { name: 'Check delivery' })).toBeEnabled()
         expect(panelRows()[0]).not.toHaveTextContent('Queued ·')
         expect(panelRows()[1]).toHaveTextContent('Queued · 2 in line to send')
     })
@@ -222,7 +242,9 @@ describe('the messages waiting for the agent', () => {
         await waitFor(() => expect(view.api.cancelMessage).toHaveBeenCalledWith(sid, 'server-l-a', {}))
         await waitFor(() => expect(panelRows()).toHaveLength(1))
         expect(panel()).not.toBeNull()
-        expect(panelRows()[0]).toHaveTextContent('Delivery outcome unknown')
+        expect(view.api.getQueuedState).toHaveBeenCalledWith(sid, ['l-a'])
+        await waitFor(() => expect(panelRows()[0]).toHaveTextContent('Delivery is uncertain. The Agent may have received this message.'))
+        expect(panelRows()[0]).toHaveTextContent('Do not resend.')
         expect(view.onOpenChange).not.toHaveBeenCalledWith(false)
     })
 

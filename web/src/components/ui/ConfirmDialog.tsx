@@ -36,6 +36,8 @@ type ConfirmDialogProps = {
     blockDismissWhilePending?: boolean
     /** Error-dialog mode: a single Retry action, dismissed via Esc/backdrop/X. */
     hideCancel?: boolean
+    /** A settled receipt has no further request to confirm. */
+    hideConfirm?: boolean
     /** Stay open after a successful confirm (the caller unmounts or swaps the
      * dialog when the follow-up work completes). */
     keepOpenAfterConfirm?: boolean
@@ -94,6 +96,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         }
     }, [isOpen])
 
+    const actionClass = 'h-auto min-h-9 min-w-0 max-w-full whitespace-normal max-sm:min-h-11'
     const handleConfirm = async () => {
         setError(null)
         const sitting = sittingRef.current
@@ -124,7 +127,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             }}
         >
             <DialogContent
-                className="max-w-sm"
+                className="max-w-sm max-h-[calc(100dvh-24px)] overflow-y-auto [overflow-wrap:anywhere]"
                 onEscapeKeyDown={(event) => {
                     if (blockDismissWhilePending && isPending) event.preventDefault()
                 }}
@@ -153,25 +156,29 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
                     </div>
                 ) : null}
 
-                <div className="mt-4 flex gap-2 justify-end">
+                <div className="mt-4 flex flex-wrap gap-2 justify-end max-sm:flex-col">
                     {hideCancel ? null : (
                         <Button
                             type="button"
                             variant="secondary"
+                            className={actionClass}
                             onClick={onClose}
                             disabled={isPending && !allowDismissWhilePending}
                         >
                             {props.cancelLabel ?? t(isPending && allowDismissWhilePending ? 'button.close' : 'button.cancel')}
                         </Button>
                     )}
-                    <Button
-                        type="button"
-                        variant={destructive ? 'destructive' : 'secondary'}
-                        onClick={handleConfirm}
-                        disabled={isPending || isConfirmDisabled}
-                    >
-                        {isPending ? confirmingLabel : confirmLabel}
-                    </Button>
+                    {props.hideConfirm ? null : (
+                        <Button
+                            type="button"
+                            className={actionClass}
+                            variant={destructive ? 'destructive' : 'secondary'}
+                            onClick={handleConfirm}
+                            disabled={isPending || isConfirmDisabled}
+                        >
+                            {isPending ? confirmingLabel : confirmLabel}
+                        </Button>
+                    )}
                 </div>
             </DialogContent>
         </Dialog>

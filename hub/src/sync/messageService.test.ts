@@ -708,6 +708,93 @@ describe('MessageService.getQueuedState', () => {
 })
 
 describe('MessageService.cancelQueuedMessage race scenarios', () => {
+    describe('queued row with an unresolved CLI reservation', () => {
+        for (const flag of ['indeterminate', 'inFlight'] as const) {
+            it(`holds ${flag} once across repeated cancels and accepts the late consumption of the same row`, async () => {
+                const store = makeStore()
+                try {
+                    const session = store.sessions.getOrCreateSession('legacy-dsh', { flavor: 'dsh' }, null, 'default')
+                    const localId = 'private-id'
+                    const row = store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'private-text' } }, localId)
+                    const publisher = makePublisher()
+                    const io = makeIo(ack => ack(null, [{ removed: false, [flag]: true }]))
+                    const service = new MessageService(store, io, publisher as unknown as EventPublisher)
+                    for (let i = 0; i < 2; i++) {
+                        expect(await service.cancelQueuedMessage(session.id, row.id)).toEqual({ status: 'busy', localId })
+                        expect(store.messages.lookupQueuedMessage(session.id, localId).status).toBe('indeterminate')
+                        expect(service.replayImmediateQueuedMessages(session.id)).toBe(0)
+                        expect(service.getDeliverableMessagesAfter(session.id, { afterSeq: 0, limit: 10, now: Date.now() })).toEqual([])
+                    }
+                    expect(publisher.events).toEqual([{ type: 'messages-indeterminate', sessionId: session.id, localIds: [localId] }])
+                    expect(service.wasCancelledBeforeArrival(session.id, localId)).toBe(false)
+                    store.messages.markMessagesInvoked(session.id, [localId], 1234)
+                    expect(await service.cancelQueuedMessage(session.id, row.id)).toMatchObject({
+                        status: 'invoked', message: { id: row.id, invokedAt: 1234 }
+                    })
+                } finally { store.close() }
+            })
+        }
+
+        for (const outcome of ['consumed', 'indeterminate', 'inFlight', 'removed'] as const) {
+            it(`does not let a stale ${outcome} probe affect a replacement with the same localId`, async () => {
+                const store = makeStore()
+                try {
+                    const { id } = makeSession(store, 'replacement')
+                    const row = store.messages.addMessage(id, { role: 'user' }, 'reused')
+                    const publisher = makePublisher()
+                    const service = new MessageService(store, makeIo(ack => {
+                        store.messages.deleteQueuedMessageById(id, row.id)
+                        store.messages.addMessage(id, { role: 'user' }, 'reused')
+                        ack(null, [{ removed: false, [outcome]: true }])
+                    }), publisher as unknown as EventPublisher)
+                    expect(await service.cancelQueuedMessage(id, 'reused')).toEqual({ status: 'busy', localId: 'reused' })
+                    expect(store.messages.lookupQueuedMessage(id, 'reused').status).toBe('queued')
+                    expect(publisher.events).toEqual([])
+                } finally { store.close() }
+            })
+        }
+
+        it('preserves a newer dispatch and returns an invocation winning the ambiguous probe', async () => {
+            const store = makeStore()
+            try {
+                const { id } = makeSession(store, 'new-dispatch')
+                const publisher = makePublisher()
+                for (const state of ['dispatching', 'invoked'] as const) {
+                    store.messages.addMessage(id, { role: 'user' }, state)
+                    const service = new MessageService(store, makeIo(ack => {
+                        if (state === 'dispatching') store.messages.setMessagesDeliveryState(id, [state], state)
+                        else store.messages.markMessagesInvoked(id, [state], 4321)
+                        ack(null, [{ removed: false, indeterminate: true }])
+                    }), publisher as unknown as EventPublisher)
+                    expect((await service.cancelQueuedMessage(id, state)).status).toBe(state === 'invoked' ? 'invoked' : 'busy')
+                    expect(store.messages.lookupQueuedMessage(id, state).status).toBe(state)
+                }
+                expect(publisher.events).toEqual([])
+            } finally { store.close() }
+        })
+
+        it('diagnoses all six ACK results without raw message identifiers or exceptions', async () => {
+            const store = makeStore()
+            try {
+                const logs: Array<Record<string, unknown>> = []
+                const outcomes = ['removed', 'not-found', 'timeout', 'indeterminate', 'in-flight', 'consumed']
+                for (const result of outcomes) {
+                    const io = makeIo(ack => {
+                        if (result === 'timeout') ack(new Error('private error'), [])
+                        else ack(null, [{ removed: result === 'removed', consumed: result === 'consumed',
+                            inFlight: result === 'in-flight', indeterminate: result === 'indeterminate' }])
+                    })
+                    const service = new MessageService(store, io, makePublisher() as unknown as EventPublisher,
+                        undefined, undefined, undefined, undefined, (event, detail) => logs.push({ event, ...detail }))
+                    await service.requestCliCancelAck('session', 'private localId', 'private messageId', 100)
+                }
+                expect(logs.map(log => log.result)).toEqual(outcomes)
+                expect(JSON.stringify(logs)).not.toContain('private')
+                expect(logs[2]).toMatchObject({ event: '[message-cancel] probe', sockets: 1, answered: 0 })
+            } finally { store.close() }
+        })
+    })
+
     describe('indeterminate cancel recheck', () => {
         it('returns invoked when consumption wins during the cancel ACK wait', async () => {
             const store = makeStore()
@@ -2574,7 +2661,7 @@ describe('MessageService deliverQueuedMessageNow', () => {
         expect(await service.deliverQueuedMessageNow(session.id, 'inflight-q'))
             .toEqual({ status: 'unavailable', localId: 'inflight-q' })
         expect(calls).toBe(1)
-        expect(store.messages.lookupQueuedMessage(session.id, 'inflight-q').status).toBe('queued')
+        expect(store.messages.lookupQueuedMessage(session.id, 'inflight-q').status).toBe('indeterminate')
         store.close()
     })
 
@@ -3418,7 +3505,7 @@ describe('MessageService.sendMessage duplicate already-invoked localId', () => {
 })
 
 describe('MessageService active cancel suppresses replay and backfill', () => {
-    it('skips a row with an in-flight cancel probe in replay, clear release, backfill, and duplicate send, then resumes once the cancel settles', async () => {
+    it('skips a row with an in-flight cancel probe in replay, clear release, backfill, and duplicate send, and holds it after an in-flight response', async () => {
         const store = makeStore()
         const session = makeSession(store, 'active-cancel-suppress')
         const cliEmitted: Array<{ body?: { message?: { localId?: string | null } } }> = []
@@ -3464,14 +3551,13 @@ describe('MessageService active cancel suppresses replay and backfill', () => {
             await service.sendMessage(session.id, { text: 'cancelling', localId: 'cancel-target' })
             expect(cliEmitted).toHaveLength(0)
 
-            // Probe answers in-flight (busy) so the row stays queued; once activeCancels clears,
-            // normal replay and backfill include it again.
+            // CLI ownership outlives activeCancels: replay must not inject another copy.
             releaseProbe()
             expect(await cancelling).toEqual({ status: 'busy', localId: 'cancel-target' })
 
             cliEmitted.length = 0
-            expect(service.replayImmediateQueuedMessages(session.id)).toBe(2)
-            expect(cliEmitted.map((u) => u.body?.message?.localId)).toEqual(['cancel-target', 'sibling-row'])
+            expect(service.replayImmediateQueuedMessages(session.id)).toBe(1)
+            expect(cliEmitted.map((u) => u.body?.message?.localId)).toEqual(['sibling-row'])
         } finally {
             store.close()
         }
@@ -3526,7 +3612,7 @@ describe('MessageService active cancel suppresses replay and backfill', () => {
 
             cliEmitted.length = 0
             service.releaseMatureScheduledMessages(now)
-            expect(cliEmitted.map((u) => u.body?.message?.localId)).toEqual(['mature-cancel-target', 'mature-sibling'])
+            expect(cliEmitted.map((u) => u.body?.message?.localId)).toEqual(['mature-sibling'])
         } finally {
             store.close()
         }

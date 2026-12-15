@@ -23,6 +23,8 @@ data class SessionRestartRequest(
     val includeBusy: Boolean? = null,
     /** The permission mode the restarted process comes back in. */
     val permissionMode: String? = null,
+    /** Single session only, after a separate confirmation of a busy receipt. */
+    val force: Boolean? = null,
 )
 
 /**
@@ -33,9 +35,9 @@ data class SessionRestartRequest(
  */
 @Serializable
 data class SessionRestartResponse(
-    val ok: Boolean = false,
+    val ok: Boolean,
     /** [SessionRestartOutcomes.RESTARTED], [SessionRestartOutcomes.SKIPPED] or [SessionRestartOutcomes.FAILED]. */
-    val outcome: String = SessionRestartOutcomes.SKIPPED,
+    val outcome: String,
     /** The hub's own words for a skip or a failure. */
     val reason: String? = null,
     /** The hub's stable discriminator, which is what a page can say in its own language. */
@@ -43,6 +45,8 @@ data class SessionRestartResponse(
     val ms: Long? = null,
     val beforeHostPid: Long? = null,
     val afterHostPid: Long? = null,
+    val forced: Boolean? = null,
+    val releasedBusy: List<String>? = null,
 )
 
 /** One session of a restart-all run, as the run reports it. */

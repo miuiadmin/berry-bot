@@ -448,14 +448,14 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
     // The left text inset includes the icon and gap; mirror it on the right so
     // the text-to-border distance is symmetric without counting the icon twice.
     const baseItemClassName =
-        'flex w-full items-center gap-3 rounded-md py-2 pl-3 pr-[42px] text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
+        'flex w-full min-w-0 min-h-11 items-center gap-3 whitespace-normal [overflow-wrap:anywhere] [&>svg]:size-[18px] [&>svg]:shrink-0 rounded-md py-2 pl-3 pr-[42px] text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
 
     const linkedPrHeadingId = `${resolvedMenuId}-linked-pr`
 
     return (
         <div
             ref={menuRef}
-            className="fixed z-50 box-border w-max max-w-[calc(100vw-16px)] max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-16px)] overflow-y-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
+            className="fixed z-50 box-border w-max max-w-[min(22rem,calc(100vw-16px))] [overflow-wrap:anywhere] max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-16px)] overflow-y-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
             style={menuStyle}
         >
             {linkedPr ? (
@@ -474,7 +474,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         className="mt-1 flex items-start gap-2 whitespace-normal text-sm font-medium leading-snug text-[var(--app-link)] hover:underline"
                         onClick={onClose}
                     >
-                        <span className="shrink-0 text-base leading-snug" aria-hidden="true">
+                        <span className="w-[18px] shrink-0 text-base leading-snug" aria-hidden="true">
                             {linkedPr.glyph}
                         </span>
                         <span className="min-w-0">{linkedPr.detail}</span>

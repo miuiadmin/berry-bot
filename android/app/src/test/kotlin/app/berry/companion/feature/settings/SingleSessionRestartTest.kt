@@ -2,6 +2,7 @@ package app.berry.companion.feature.settings
 
 import app.berry.data.api.ApiError
 import app.berry.protocol.wire.SessionRestartOutcomes
+import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.protocol.wire.SessionRestartRunResult
@@ -40,13 +41,15 @@ class SingleSessionRestartTest {
         var running: SessionRestartRun? = null,
         /** What the restart answers; a thrown [ApiError] is the hub refusing it. */
         var answer: SessionRestartResponse = SessionRestartResponse(ok = true, outcome = SessionRestartOutcomes.RESTARTED),
-        var refusal: ApiError? = null,
+        var refusal: Exception? = null,
         var runGateFails: Boolean = false,
     ) : SingleSessionRestartGateway {
         val restarted = mutableListOf<String>()
+        val requests = mutableListOf<SessionRestartRequest>()
         var gateAsked = 0
 
-        override suspend fun restart(sessionId: String): SessionRestartResponse {
+        override suspend fun restart(sessionId: String, request: SessionRestartRequest): SessionRestartResponse {
+            requests += request
             restarted += sessionId
             refusal?.let { throw it }
             return answer
@@ -212,5 +215,89 @@ class SingleSessionRestartTest {
         // A menu that flipped back open on a stale read would offer a restart the hub would refuse.
         assertTrue(restart.state.value.busy)
         assertTrue(restart.state.value.gateAnswered)
+    }
+
+    @Test
+    fun `interrupt is opt in and never accompanies force`() = runTest {
+        val gateway = FakeGateway(answer = SessionRestartResponse(false, "skipped", code = "derived_tool_work"))
+        val restart = machine(gateway)
+        restart.ask("s1")
+        restart.start(includeBusy = true)
+        restart.askForce("s1")
+        gateway.answer = SessionRestartResponse(true, "restarted", forced = true)
+        assertEquals(true, restart.start("s1", includeBusy = true)?.forced)
+        assertEquals(listOf(SessionRestartRequest(includeBusy = true), SessionRestartRequest(force = true)), gateway.requests)
+    }
+
+    @Test
+    fun `only an eligible skip and a separate confirmation for the same session can force once`() = runTest {
+        for (gate in listOf("busy_turn", "agent_request_pending", "derived_tool_work", "session_job_running")) {
+            val gateway = FakeGateway(answer = SessionRestartResponse(false, "skipped", code = gate))
+            val restart = machine(gateway)
+            restart.ask("s1")
+            assertNull(restart.start("s1"))
+            restart.start()
+            assertTrue(restart.state.value.canOfferForce)
+            assertNull(restart.start("s1"))
+            restart.askForce("s2")
+            assertEquals(SingleRestartStage.SETTLED, restart.state.value.stage)
+            restart.askForce("s1")
+            assertEquals(SingleRestartStage.FORCE_CONFIRM, restart.state.value.stage)
+            assertNull(restart.start())
+            assertNull(restart.start("s2"))
+            assertEquals(listOf(SessionRestartRequest()), gateway.requests)
+            restart.start("s1")
+            assertFalse(restart.state.value.canOfferForce)
+            assertNull(restart.start("s1"))
+            assertEquals(listOf("s1", "s1"), gateway.restarted)
+            assertEquals(SessionRestartRequest(force = true), gateway.requests.last())
+        }
+    }
+
+    @Test
+    fun `ordinary refusals batch activity and cancelled confirmation do not force`() = runTest {
+        val gateway = FakeGateway(answer = SessionRestartResponse(false, "skipped", code = "user_stopped"))
+        val restart = machine(gateway)
+        restart.ask("s1")
+        restart.start()
+        assertFalse(restart.state.value.canOfferForce)
+        restart.askForce("s1")
+        assertNull(restart.start("s1"))
+        gateway.answer = SessionRestartResponse(false, "skipped", reason = "session_job_running")
+        restart.ask("s1")
+        restart.start()
+        restart.askForce("s1")
+        restart.dismiss()
+        assertNull(restart.start("s1"))
+        restart.ask("s2")
+        restart.start()
+        restart.askForce("s2")
+        gateway.running = runningRun()
+        assertNull(restart.start("s2"))
+        assertTrue(restart.state.value.busy)
+        assertTrue(gateway.requests.all { it.force == null })
+    }
+
+    @Test
+    fun `unsupported force unknown transport and contradictory success never fall back or resend`() = runTest {
+        for ((failure, stage) in listOf(
+            ApiError(400) to SingleRestartStage.FORCE_UNSUPPORTED,
+            java.io.IOException() to SingleRestartStage.UNKNOWN,
+            ApiError(504) to SingleRestartStage.UNKNOWN,
+            null to SingleRestartStage.UNKNOWN,
+        )) {
+            val gateway = FakeGateway(answer = SessionRestartResponse(false, "skipped", code = "session_job_running"))
+            val restart = machine(gateway)
+            restart.ask("s1")
+            restart.start()
+            restart.askForce("s1")
+            gateway.refusal = failure
+            gateway.answer = SessionRestartResponse(false, "restarted")
+            assertNull(restart.start("s1"))
+            assertEquals(stage, restart.state.value.stage)
+            assertNull(restart.start())
+            assertNull(restart.start("s1"))
+            assertEquals(2, gateway.requests.size)
+        }
     }
 }

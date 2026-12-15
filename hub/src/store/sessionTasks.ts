@@ -437,10 +437,10 @@ export class SessionTaskStore {
 
     /**
      * Record that the task's next prompt was inserted. Compare-and-set on
-     * `pending_local_id IS NULL`, so two overlapping runs cannot both count a
-     * send. `nextRunAt` is ignored while the task is paused.
+     * the expected pending id (normally null, or a previous indeterminate
+     * repeat slot), so overlapping runs cannot both count a send. `nextRunAt` is ignored while the task is paused.
      */
-    markSent(taskId: string, params: { localId: string; nextRunAt: number | null; now: number }): boolean {
+    markSent(taskId: string, params: { localId: string; expectedPending?: string | null; nextRunAt: number | null; now: number }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = ?,
@@ -449,21 +449,22 @@ export class SessionTaskStore {
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
                  last_error = NULL,
                  updated_at = ?
-             WHERE id = ? AND pending_local_id IS NULL`
-        ).run(params.localId, params.now, params.nextRunAt, params.now, taskId)
+             WHERE id = ? AND pending_local_id IS ?`
+        ).run(params.localId, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
         return result.changes > 0
     }
 
     /**
-     * The CLI took (or the user cancelled) the pending prompt. `nextRunAt`
+     * The CLI took (or the user cancelled) the pending prompt. A cancellation
+     * passes null to preserve the last actual consumption time. `nextRunAt`
      * replaces the stored next run; leave it undefined to keep the current
      * one (a `repeat` task stays on its grid).
      */
-    settlePending(taskId: string, params: { consumedAt: number; nextRunAt?: number | null; now: number }): boolean {
+    settlePending(taskId: string, params: { consumedAt: number | null; nextRunAt?: number | null; now: number }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = NULL,
-                 last_consumed_at = ?,
+                 last_consumed_at = COALESCE(?, last_consumed_at),
                  next_run_at = COALESCE(?, next_run_at),
                  last_error = NULL,
                  updated_at = ?
@@ -655,12 +656,19 @@ export class SessionTaskStore {
         return rows.map(toStoredRun)
     }
 
-    /** Newest first. */
+    /** Newest first. A late ACK of a previous indeterminate repeat slot
+     * may no longer be observed by the scheduler. Project it via the unique
+     * (session_id, local_id) index without mutating historical rows. */
     listRuns(sessionId: string, limit: number): StoredSessionTaskRun[] {
         const rows = prepareCached(this.db,
-            `SELECT ${RUN_COLUMNS} FROM session_task_runs WHERE session_id = ?
-             ORDER BY recorded_at DESC, rowid DESC LIMIT ?`
-        ).all(sessionId, limit) as DbRunRow[]
+            `SELECT r.id, r.session_id, r.task_id, r.task_kind, r.run_number, r.local_id,
+                    r.outcome, r.scheduled_for, r.recorded_at, COALESCE(r.taken_at, m.invoked_at) AS taken_at,
+                    r.detail, r.preview
+             FROM session_task_runs r LEFT JOIN messages m
+               ON r.outcome = 'sent' AND r.taken_at IS NULL AND r.detail IS NULL
+              AND m.session_id = r.session_id AND m.local_id = r.local_id
+             WHERE r.session_id = ? ORDER BY r.recorded_at DESC, r.rowid DESC LIMIT ?`
+        ).all(sessionId, Math.min(limit, SESSION_TASK_RUNS_MAX_PER_SESSION)) as DbRunRow[]
         return rows.map(toStoredRun)
     }
 

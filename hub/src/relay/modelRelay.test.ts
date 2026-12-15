@@ -287,6 +287,8 @@ function make(options: {
     maxCallMs?: number
     tokenIdleMs?: number
     drainTimeoutMs?: number
+    reconnectWaitMs?: number
+    maxHolderWaiters?: number
     pingMs?: number
     pongTimeoutMs?: number
     ackTimeoutMs?: number
@@ -307,6 +309,8 @@ function make(options: {
         ...(options.maxCallMs === undefined ? {} : { maxCallMs: options.maxCallMs }),
         ...(options.tokenIdleMs === undefined ? {} : { tokenIdleMs: options.tokenIdleMs }),
         ...(options.drainTimeoutMs === undefined ? {} : { drainTimeoutMs: options.drainTimeoutMs }),
+        ...(options.reconnectWaitMs === undefined ? {} : { reconnectWaitMs: options.reconnectWaitMs }),
+        ...(options.maxHolderWaiters === undefined ? {} : { maxHolderWaiters: options.maxHolderWaiters }),
         ...(options.pingMs === undefined ? {} : { pingMs: options.pingMs }),
         ...(options.pongTimeoutMs === undefined ? {} : { pongTimeoutMs: options.pongTimeoutMs }),
         ...(options.ackTimeoutMs === undefined ? {} : { ackTimeoutMs: options.ackTimeoutMs }),
@@ -1574,6 +1578,210 @@ describe('what the hub sends a runner', () => {
     })
 })
 
+describe('a call that lands in the gap of a runner replacing its relay socket', () => {
+    it('waits for the holder to come back — the gap of an agent handoff — and goes through on the new socket, to nothing else', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 5_000, isMachineOnline: (machineId) => machineId === 'm-work' })
+        const work = h.connect('m-work')
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        // The runner closed its socket (a handoff, a restart of its own) and opens a new one within the same second.
+        h.disconnect(work, 1000, '')
+        const pending = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        await settle()
+        const back = h.connect('m-work')
+        const response = await pending
+        expect(response.status).toBe(200)
+        // The call was handed to the new socket alone, as the call it is — not a retry of anything.
+        expect(said(work).filter((frame) => frame.t === 'open')).toEqual([])
+        expect(said(back).filter((frame) => frame.t === 'open')).toEqual([{
+            t: 'open',
+            id: 1,
+            session: 's1',
+            tokenHash: sha(token),
+            authStyle: 'bearer',
+            source: { id: WORK, agent: 'claude', protocol: 'anthropic-messages', gatewayBase: 'https://work.example.com/api' },
+            method: 'POST',
+            path: MESSAGES,
+            headers: {},
+            bodyBytes: BODY.length,
+        }])
+        expect(sent(back)).toEqual([binaryFrame(1, BODY)])
+        h.relay.onMessage(asSocket(back), JSON.stringify({ t: 'head', id: 1, status: 200, headers: {} }))
+        h.relay.onMessage(asSocket(back), JSON.stringify({ t: 'end', id: 1 }))
+        const read = await readAnswer(response.body!)
+        expect(read.frames.map((frame) => frame.type)).toEqual([MODEL_RELAY_FRAME.HEAD, MODEL_RELAY_FRAME.END])
+        expect(read.ended).toBe(true)
+        expect(rows(h).map((row) => [row.end, row.status])).toEqual([['ok', 200]])
+    })
+
+    it('a call with its holder connected waits for nothing: no timer of the reconnect wait is armed', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 5_000, isMachineOnline: () => true })
+        const work = h.connect('m-work')
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const watch = watchTimers()
+        try {
+            const response = await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+            h.relay.onMessage(asSocket(work), JSON.stringify({ t: 'head', id: 1, status: 200, headers: {} }))
+            h.relay.onMessage(asSocket(work), JSON.stringify({ t: 'end', id: 1 }))
+            expect((await readAnswer(response.body!)).ended).toBe(true)
+            expect(watch.made().filter((timer) => timer.kind === 'timeout' && timer.ms === 5_000)).toEqual([])
+        } finally {
+            watch.dispose()
+            watch.restore()
+        }
+    })
+
+    it('a holder that does not come back in time is refused as before — the machine named, the code kept, nothing of the wait left armed; a machine not online, or one the hub cannot speak of, is not waited for at all', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 40, isMachineOnline: () => true })
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const watch = watchTimers()
+        try {
+            const startedAt = Date.now()
+            const response = await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+            expect(await refusal(response)).toEqual({ status: 503, body: { type: 'error', error: { type: 'api_error', message: "the machine holding this gateway's key is online, but its relay connection to the hub is not up" } } })
+            // The wait happened, and was short: bounded both ways.
+            expect(Date.now() - startedAt).toBeGreaterThanOrEqual(35)
+            expect(Date.now() - startedAt).toBeLessThan(5_000)
+            expect(rows(h).map(brief)).toEqual([{ sessionId: 's1', caller: 'm-home', provider: 'm-work', gateway: WORK, model: null, end: 'refused', reason: "the machine holding this gateway's key is online, but its relay connection to the hub is not up", reasonCode: 'holder-relay-disconnected', bytesIn: 0, bytesOut: 0 }])
+            // Over is over: the wait's timer is the only one the refusal armed, and it is cleared.
+            expect(watch.made().filter((timer) => timer.kind === 'timeout').every((timer) => timer.cleared)).toBe(true)
+            // And the wait is gone from the table of those that wait: nothing of it is kept.
+            expect((h.relay as unknown as { holderWaiters: Map<string, Set<unknown>> }).holderWaiters.size).toBe(0)
+        } finally {
+            watch.dispose()
+            watch.restore()
+        }
+        // Not online by its heartbeat: nothing is coming back now, so nothing is waited for.
+        h.relay.setMachineOnlineLookup(() => false)
+        expect((await refusal(await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES))).body.error.message).toBe("the machine holding this gateway's key is not online")
+        // A hub that cannot say which: it says only what it knows, at once.
+        h.relay.setMachineOnlineLookup(undefined)
+        expect((await refusal(await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES))).body.error.message).toBe("no machine holding this gateway's key is connected to the hub right now")
+    })
+
+    it('waits for a machine that holds the key, not another: another machine\'s socket neither ends the wait nor takes the call', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 5_000, isMachineOnline: () => true })
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const pending = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        await settle()
+        expect(await Promise.race([pending.then(() => 'answered'), settle().then(() => 'still waiting')])).toBe('still waiting')
+        // The home machine holds the home gateway's key, the DS box DeepSeek's and the company gateway's dsh side: none is this call's holder.
+        const home = h.connect('m-home')
+        const dsBox = h.connect('m-ds')
+        await settle()
+        expect(await Promise.race([pending.then(() => 'answered'), settle().then(() => 'still waiting')])).toBe('still waiting')
+        expect(said(home)).toEqual([])
+        expect(said(dsBox)).toEqual([])
+        const work = h.connect('m-work')
+        const response = await pending
+        expect(response.status).toBe(200)
+        expect(said(work).filter((frame) => frame.t === 'open').map((frame) => frame.id)).toEqual([1])
+        expect(said(home).some((frame) => frame.t === 'open')).toBe(false)
+        expect(said(dsBox).some((frame) => frame.t === 'open')).toBe(false)
+        await response.body!.cancel()
+    })
+
+    it('a call already handed to a runner is never replayed when its socket goes: the session is told at once, and the runner that comes back is asked nothing of it', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 5_000, isMachineOnline: () => true })
+        const work = h.connect('m-work')
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const response = await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        expect(said(work).filter((frame) => frame.t === 'open')).toHaveLength(1)
+        expect(sent(work)).toEqual([binaryFrame(1, BODY)])
+        // The runner went away with the call under way, and is back within the same second.
+        h.disconnect(work, 1006, '')
+        const back = h.connect('m-work')
+        const read = await readAnswer(response.body!)
+        expect(read.frames).toEqual([{ type: MODEL_RELAY_FRAME.ERROR, payload: { message: "the machine holding this gateway's key went away" } }])
+        expect(read.ended).toBe(true)
+        expect(said(back).filter((frame) => frame.t === 'open')).toEqual([])
+        expect(sent(back)).toEqual([])
+        expect(why(rows(h)[0]!)).toEqual({ end: 'error', reason: 'runner went away', reasonCode: 'holder-went-away', status: null })
+    })
+
+    it('a token that stops being live while the call waits ends the wait at once: refused, sent to no runner', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 30_000, isMachineOnline: () => true })
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const pending = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        await settle()
+        h.relay.revokeSession('s1')
+        expect(await refusal(await pending)).toEqual({ status: 401, body: { type: 'error', error: { type: 'authentication_error', message: 'not a token of any live session' } } })
+        expect(rows(h).map((row) => [row.end, row.reasonCode])).toEqual([['refused', 'token-unknown']])
+        // Nothing waits any longer: the wait ended with the token.
+        expect((h.relay as unknown as { holderWaiters: Map<string, Set<unknown>> }).holderWaiters.size).toBe(0)
+        // A holder connecting later is asked nothing of the call that was refused.
+        const work = h.connect('m-work')
+        expect(said(work).filter((frame) => frame.t === 'open')).toEqual([])
+    })
+
+    it('a caller that hangs up while the call waits ends the wait at once: refused, and nothing of it is left waiting', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 30_000, isMachineOnline: () => true })
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const controller = new AbortController()
+        const watch = watchTimers()
+        try {
+            const pending = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY, signal: controller.signal }), 'claude', WORK, MESSAGES)
+            await settle()
+            controller.abort()
+            expect((await refusal(await pending)).status).toBe(503)
+            // The wait is gone with the caller: nothing of it stands, and a holder connecting later is asked nothing.
+            expect(watch.made().filter((timer) => timer.kind === 'timeout').every((timer) => timer.cleared)).toBe(true)
+            expect((h.relay as unknown as { holderWaiters: Map<string, Set<unknown>> }).holderWaiters.size).toBe(0)
+            const work = h.connect('m-work')
+            expect(said(work).filter((frame) => frame.t === 'open')).toEqual([])
+        } finally {
+            watch.dispose()
+            watch.restore()
+        }
+    })
+
+    it('at most so many calls wait for a holder at once: past the cap a call is refused outright, and the cap is given back when a wait ends', async () => {
+        const h = make({ tokenIdleMs: 60_000, reconnectWaitMs: 5_000, isMachineOnline: () => true, maxHolderWaiters: 1 })
+        const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+        const waiting = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        await settle()
+        // The one place at the table is taken: this call is refused at once, not held.
+        const startedAt = Date.now()
+        expect((await refusal(await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES))).status).toBe(503)
+        expect(Date.now() - startedAt).toBeLessThan(1_000)
+        // The waiting call goes through when the holder is back, and its place is free again.
+        const work = h.connect('m-work')
+        const response = await waiting
+        expect(response.status).toBe(200)
+        h.relay.onMessage(asSocket(work), JSON.stringify({ t: 'head', id: 1, status: 200, headers: {} }))
+        h.relay.onMessage(asSocket(work), JSON.stringify({ t: 'end', id: 1 }))
+        await readAnswer(response.body!)
+        h.disconnect(work, 1006, '')
+        const again = call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES)
+        await settle()
+        expect(await Promise.race([again.then(() => 'answered'), settle().then(() => 'still waiting')])).toBe('still waiting')
+        h.connect('m-work')
+        const answered = await again
+        expect(answered.status).toBe(200)
+        await answered.body!.cancel()
+    })
+
+    it('BERRY_MODEL_RELAY_RECONNECT_WAIT_MS says how long the hub waits, and a hub told zero by its maker waits for no one', async () => {
+        const prev = process.env.BERRY_MODEL_RELAY_RECONNECT_WAIT_MS
+        process.env.BERRY_MODEL_RELAY_RECONNECT_WAIT_MS = '40'
+        try {
+            const h = make({ tokenIdleMs: 60_000, isMachineOnline: () => true })
+            const token = h.token('s1', 'm-home', [[WORK, 'claude']])
+            const startedAt = Date.now()
+            expect((await refusal(await call(h, request(token, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES))).status).toBe(503)
+            expect(Date.now() - startedAt).toBeGreaterThanOrEqual(35)
+            // The maker of the hub says zero: env or not, the wait is off.
+            const off = make({ tokenIdleMs: 60_000, isMachineOnline: () => true, reconnectWaitMs: 0 })
+            const offToken = off.token('s1', 'm-home', [[WORK, 'claude']])
+            const refusedAt = Date.now()
+            expect((await refusal(await call(off, request(offToken, 'claude', WORK, MESSAGES, { body: BODY }), 'claude', WORK, MESSAGES))).status).toBe(503)
+            expect(Date.now() - refusedAt).toBeLessThan(1_000)
+        } finally {
+            if (prev === undefined) delete process.env.BERRY_MODEL_RELAY_RECONNECT_WAIT_MS
+            else process.env.BERRY_MODEL_RELAY_RECONNECT_WAIT_MS = prev
+        }
+    })
+})
+
 describe('a relay socket that only looks open', () => {
     it('says which machines have one, and closes one over which nothing has come for a minute — a pong, or any frame, is life', () => {
         const h = make()
@@ -2001,7 +2209,7 @@ describe('what the hub says of the relay when nobody asks', () => {
     it('when much goes wrong at once the hub says so once, through the channel it was given — not again within half an hour, and not at all when told not to', async () => {
         let online = true
         const notes: string[] = []
-        const h = make({ tokenIdleMs: 60_000, isMachineOnline: () => online, notify: (message) => { notes.push(message) } })
+        const h = make({ tokenIdleMs: 60_000, isMachineOnline: () => online, notify: (message) => { notes.push(message) }, reconnectWaitMs: 0 })
         // The other two holders of keys have their relay sockets connected throughout (see the next test for one that has not).
         h.connect('m-home')
         h.connect('m-ds')

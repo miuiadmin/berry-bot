@@ -218,7 +218,10 @@ class SessionListScratchlistLensTest {
             model.setSearchQuery("release")
         }
         compose.waitUntil(5_000L) {
-            compose.onAllNodesWithText("Release train").fetchSemanticsNodes().isEmpty()
+            // During the loading frame BOTH rows can be absent. Wait for the
+            // filtered list itself, not for the absence of a single row.
+            compose.onAllNodesWithText("Deploy notes").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Release train").fetchSemanticsNodes().isEmpty()
         }
         // "Deploy notes" survives; "Release train" is the one excluded.
         compose.onNodeWithText("Deploy notes").assertIsDisplayed()

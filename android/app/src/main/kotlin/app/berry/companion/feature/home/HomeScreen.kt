@@ -37,6 +37,7 @@ import app.berry.companion.feature.sessions.SessionListScreen
 import app.berry.companion.feature.sessions.SessionListUiState
 import app.berry.companion.feature.sessions.SessionListViewModel
 import app.berry.companion.feature.sessions.SessionViewMenu
+import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.companion.feature.sessions.machineStripFor
@@ -160,7 +161,7 @@ fun HomeScreen(
      * the build its machine's runner starts now. Null ⇒ the row menu has no such
      * row (tests and previews without a hub's routes).
      */
-    restartSession: (suspend (String) -> SessionRestartResponse)? = null,
+    restartSession: (suspend (String, SessionRestartRequest) -> SessionRestartResponse)? = null,
     /** `GET /api/maintenance/sessions/restart-all`: the run of the moment, which the restart row stands down for. */
     currentRestartRun: (suspend () -> SessionRestartRun?)? = null,
 ) {

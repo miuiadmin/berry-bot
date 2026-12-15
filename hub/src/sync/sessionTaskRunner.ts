@@ -14,7 +14,7 @@ import type { SessionWakeResult, WakeableSession } from './sessionWakeGate'
 /**
  * Drives session tasks on the hub's 5s tick.
  *
- * One prompt per task is outstanding at a time:
+ * At most one deliverable prompt per task is outstanding at a time:
  *
  * - `deliver` inserts the task's next prompt and records its localId.
  * - `settle` runs once the CLI acknowledges taking that prompt, and moves the
@@ -23,6 +23,8 @@ import type { SessionWakeResult, WakeableSession } from './sessionWakeGate'
  *
  * A `repeat` task that comes due while its previous prompt is still waiting
  * skips that slot, so a busy agent never has a second prompt stacked on it.
+ * A prior indeterminate message cannot be replayed automatically. Only positive
+ * evidence of subsequent idle allows the next independent repeat slot.
  * The first skipped slot of a prompt is one line in the history, then at
  * most one an hour for as long as that prompt keeps waiting; every skipped
  * slot is announced (`session-tasks-changed`), since the next run moves.
@@ -49,8 +51,8 @@ export type SessionTaskRunnerDeps = {
     getSession: (sessionId: string) => WakeableSession | null
     /** Resume the session if it is not active; the result says whether it is running now, and if not, why. */
     wake: (sessionId: string) => Promise<SessionWakeResult>
-    /** What the hub answers is not looked at here. */
-    sendMessage: (sessionId: string, payload: { text: string; localId: string }) => Promise<unknown>
+    /** The engine calls accept inside the transaction inserting a new message. */
+    sendMessage: (sessionId: string, payload: { text: string; localId: string }, accept: () => void) => Promise<unknown>
     /**
      * Remove a prompt the runner inserted but the task no longer counts (it
      * was deleted or paused while the insert was under way). The task says
@@ -65,6 +67,9 @@ export type SessionTaskRunnerDeps = {
      * the same localId, and the ask about the first would drop them both.
      */
     promptHeld?: (localId: string) => boolean
+    /** Positive evidence of a quiescent turn after the old prompt. Never inferred from elapsed time. */
+    observe?: (sessionId: string, localId: string | undefined, info: Omit<import('@berry/protocol/observation').ObservationEvent, 'id'|'at'|'trace'>) => void
+    canAdvanceIndeterminate?: (sessionId: string, localId: string, nextLocalId?: string) => boolean
     onTasksChanged: (sessionId: string) => void
     now?: () => number
     /** How long to wait before retrying a run whose send threw. */
@@ -89,6 +94,7 @@ export function taskErrorCodeFor(wakeCode: string): SessionTaskErrorCode {
         case 'resume_unavailable':
         case 'resume_failed':
         case 'session_not_found':
+        case 'user_stopped':
         case 'access_denied':
             return 'session_unavailable'
         default:
@@ -100,6 +106,9 @@ export function taskErrorCodeFor(wakeCode: string): SessionTaskErrorCode {
 function nextPrompt(task: StoredSessionTask): string | undefined {
     return task.kind === 'queue' ? task.items[task.runCount] : task.items[0]
 }
+
+/** A stop, edit or competing delivery won before the insert committed. */
+class TaskSuperseded extends Error {}
 
 export class SessionTaskRunner {
     private readonly inFlight = new Set<string>()
@@ -113,6 +122,8 @@ export class SessionTaskRunner {
     private readonly retryAt = new Map<string, number>()
     /** Wake attempts so far, per pending prompt localId. */
     private readonly pendingWakeAttempts = new Map<string, number>()
+    /** Continuous observation only: an explicit Retry starts its own grace. */
+    private readonly waitingSince = new Map<string, { localId: string; at: number }>()
     /** Per task: the prompt that was waiting and the time of the last skipped slot written to the history. */
     private readonly skipRecordedAt = new Map<string, { pendingLocalId: string; at: number }>()
     private lastPruneAt = 0
@@ -182,7 +193,7 @@ export class SessionTaskRunner {
      * lookup.
      */
     private forgetEndedTasks(): void {
-        for (const tasks of [this.skipRecordedAt, this.retryAt]) {
+        for (const tasks of [this.skipRecordedAt, this.retryAt, this.waitingSince]) {
             for (const taskId of tasks.keys()) {
                 if (!this.deps.store.sessionTasks.getById(taskId)) tasks.delete(taskId)
             }
@@ -212,6 +223,9 @@ export class SessionTaskRunner {
             if (this.deps.promptHeld?.(buildSessionTaskMessageLocalId(task.id, task.runCount + 1))) return
             await this.deliver(task)
         } catch (error) {
+            if (error instanceof TaskSuperseded) return
+            const current = this.deps.store.sessionTasks.getById(task.id)
+            if (!current || current.state !== 'active' || current.runCount !== task.runCount) return
             this.retryAt.set(task.id, this.now() + (this.deps.retryDelayMs ?? 15_000))
             this.log('run failed', error, task)
             const failedAt = this.now()
@@ -232,9 +246,9 @@ export class SessionTaskRunner {
         const store = this.deps.store.sessionTasks
         const localId = task.pendingLocalId as string
         const session = this.deps.getSession(task.sessionId)
-        const lookup = session
-            ? this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId)
-            : ({ status: 'absent' } as const)
+        // A missing cache entry (e.g. during a merge) is not a cancellation receipt.
+        const lookup = this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId)
+        if (lookup.status === 'absent' && (!session || this.deps.promptHeld?.(localId))) return
 
         if (lookup.status === 'invoked' || lookup.status === 'absent') {
             const taken = lookup.status === 'invoked'
@@ -242,18 +256,19 @@ export class SessionTaskRunner {
             this.completeSend(task, localId, taken, consumedAt, now)
             return
         }
+        if (lookup.status !== 'queued') this.waitingSince.delete(task.id)
         if (lookup.status === 'indeterminate') {
-            // Whether the agent took the prompt is unknown. Only the queued-message
-            // bar's Retry (the row is queued again) or Discard (the row is gone) moves
-            // the task on; waking the session would not deliver an indeterminate row.
-            if (store.setError(task.id, 'prompt_indeterminate', now)) this.changed(task)
-            return
+            this.pendingError(task, 'prompt_indeterminate', now)
+            // Resume clears the grid while a prompt is pending. An unknown
+            // repeat needs a future slot to re-evaluate evidence, not a retry.
+            if (task.kind === 'repeat' && task.state === 'active' && task.nextRunAt === null
+                && (task.maxRuns === null || task.runCount < task.maxRuns)) {
+                this.changed(task, store.skipDueSlot(task.id, now + task.intervalMs, now))
+            }
+        } else if (task.lastError === 'prompt_indeterminate' && store.setError(task.id, null, now)) {
+            // A user retry may already be dispatching, but is not consumption.
+            this.changed(task)
         }
-
-        // The row is queued again (Retry in the queued-message bar): it is plainly
-        // waiting once more, so the task stops saying its take is unknown — now,
-        // not when the agent gets to it.
-        if (task.lastError === 'prompt_indeterminate' && store.setError(task.id, null, now)) this.changed(task)
 
         // Still queued (or being dispatched). A repeat task that came due again
         // while its previous prompt waits: skip the slot. The first skipped slot
@@ -264,11 +279,19 @@ export class SessionTaskRunner {
         // that is not told keeps showing a run as due long after the hub moved
         // past it.
         if (task.kind === 'repeat' && task.state === 'active' && task.nextRunAt !== null && task.nextRunAt <= now) {
+            if (lookup.status === 'indeterminate' && session && this.retryElapsed(task.id, now)
+                && this.canAdvance(task, session, localId)) {
+                await this.send(task, session)
+                return
+            }
             const skippedFor = task.nextRunAt
             const nextRunAt = nextRepeatRunAt(task.nextRunAt, task.intervalMs, now)
             if (store.skipDueSlot(task.id, nextRunAt, now)) {
                 if (this.skipIsWritable(task, localId, now)) {
                     this.skipRecordedAt.set(task.id, { pendingLocalId: localId, at: now })
+                    this.deps.log?.('[session-task] repeat slot held', {
+                        sessionId: task.sessionId, taskId: task.id, runNumber: task.runCount, code: lookup.status
+                    })
                     this.recordRun(task, { outcome: 'skipped', scheduledFor: skippedFor, detail: 'previous_prompt_waiting', now })
                 }
                 this.changed(task)
@@ -277,9 +300,50 @@ export class SessionTaskRunner {
 
         // The prompt is still waiting on a session that is not running: wake it
         // so the prompt is replayed to the agent, a bounded number of times.
-        if (session && !session.active) {
+        if (lookup.status !== 'queued' || !session || task.state !== 'active'
+            || this.deps.promptHeld?.(localId) || this.fenced(task, session)) return
+        const waiting = this.waitingSince.get(task.id)
+        if (!session.active) {
+            this.waitingSince.delete(task.id)
             await this.wakeForPendingPrompt(task, localId, session.id, now)
+        } else if (waiting?.localId !== localId) {
+            this.waitingSince.set(task.id, { localId, at: now })
+        } else if (now - waiting.at >= 60_000) {
+            // An alive socket does not prove the adapter is draining its queue.
+            // Surface the wait, but keep the original row eligible for a late ACK.
+            this.pendingError(task, 'prompt_not_taken', now)
         }
+    }
+
+    // A later repeat slot is an independent operation. The old message remains
+    // indeterminate and visible; a queue item never advances on this evidence.
+    private canAdvance(task: StoredSessionTask, session: WakeableSession, localId: string): boolean {
+        const nextId = buildSessionTaskMessageLocalId(task.id, task.runCount + 1)
+        return task.kind === 'repeat' && task.pendingLocalId === localId
+            && (task.maxRuns === null || task.runCount < task.maxRuns)
+            && session.active && !session.stopped && !session.archived
+            && !this.deps.promptHeld?.(localId) && !this.deps.promptHeld?.(nextId)
+            && this.promptSessionId(task) === session.id
+            && this.deps.store.messages.lookupQueuedMessage(session.id, localId).status === 'indeterminate'
+            && this.deps.canAdvanceIndeterminate?.(session.id, localId, nextId) === true
+    }
+
+    private pendingError(task: StoredSessionTask, code: SessionTaskErrorCode, now: number): void {
+        if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
+        this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
+            outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
+        this.deps.log?.('[session-task] awaiting consumption', {
+            taskId: task.id, sessionId: task.sessionId, runNumber: task.runCount, code
+        })
+        this.changed(task)
+    }
+
+    private fenced(task: StoredSessionTask, session: WakeableSession): boolean {
+        if (!session.stopped && !session.archived) return false
+        this.recordWakeFailure(task, {
+            type: 'refused', failure: { code: session.archived ? 'session_archived' : 'user_stopped', message: '' }
+        })
+        return true
     }
 
     /**
@@ -301,7 +365,13 @@ export class SessionTaskRunner {
 
     private completeSend(task: StoredSessionTask, localId: string, taken: boolean, consumedAt: number, now: number): void {
         const store = this.deps.store.sessionTasks
+        this.waitingSince.delete(task.id)
         this.pendingWakeAttempts.delete(localId)
+        this.deps.observe?.(task.sessionId, localId, {kind:'task_resolved',outcome:taken?'ok':'skipped',attempt:task.runCount})
+        if (task.lastError) this.deps.log?.('[session-task] pending resolved', {
+            sessionId: task.sessionId, taskId: task.id, runNumber: task.runCount,
+            code: taken ? 'invoked' : 'cancelled', previousError: task.lastError
+        })
         if (taken) store.markRunTaken(task.sessionId, localId, consumedAt)
         else store.markRunCancelled(task.sessionId, localId)
         const finished = task.kind === 'queue'
@@ -314,28 +384,37 @@ export class SessionTaskRunner {
         }
         // Queue: the next prompt follows the acknowledgement. Repeat: keep the grid,
         // unless the task was resumed while this prompt was pending (no grid left).
-        const followsConsumption = task.kind === 'queue' || task.nextRunAt === null
-        const nextRunAt = task.state === 'active' && followsConsumption
-            ? consumedAt + task.intervalMs
-            : task.state === 'active'
-                ? undefined
-                : null
-        this.changed(task, store.settlePending(task.id, { consumedAt, nextRunAt, now }))
+        let nextRunAt: number | null | undefined
+        if (task.state !== 'active') nextRunAt = null
+        else if (task.kind === 'queue' || task.nextRunAt === null) nextRunAt = consumedAt + task.intervalMs
+        else if (task.nextRunAt < consumedAt) {
+            // A late ACK may be the first tick after downtime. Don't inject a
+            // second prompt for a slot that passed while the first was waiting.
+            nextRunAt = nextRepeatRunAt(task.nextRunAt, task.intervalMs, consumedAt - 1)
+        }
+        this.changed(task, store.settlePending(task.id, { consumedAt: taken ? consumedAt : null, nextRunAt, now }))
     }
 
     private async deliver(task: StoredSessionTask): Promise<void> {
         const store = this.deps.store.sessionTasks
         const session = this.deps.getSession(task.sessionId)
         if (!session) {
-            // The session row is gone. Its tasks normally go with it (FK cascade).
-            this.changed(task, this.remove(task))
+            // Cache eviction during a merge/upgrade is not durable deletion.
+            if (this.deps.store.resolveMessageTarget(task.sessionId) === null) this.changed(task, this.remove(task))
             return
         }
 
-        if (!session.active) {
+        if (this.fenced(task, session)) return
+        const localId = buildSessionTaskMessageLocalId(task.id, task.runCount + 1)
+        // A crash after a legacy insert: reconcile even if the device is now
+        // offline. Never start a process just to discover an existing receipt.
+        if (!session.active && this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId).status === 'absent') {
             const outcome = await this.deps.wake(session.id)
             if (outcome.type === 'refused') {
-                this.recordWakeFailure(task, outcome)
+                const current = store.getById(task.id)
+                if (current?.state === 'active' && current.pendingLocalId === null && !this.held.has(task.id)) {
+                    this.recordWakeFailure(current, outcome)
+                }
                 return
             }
             if (outcome.type !== 'active') return
@@ -348,10 +427,9 @@ export class SessionTaskRunner {
         const current = store.getById(task.id)
         if (!current || current.state !== 'active' || current.pendingLocalId !== null) return
         const target = this.deps.getSession(current.sessionId)
-        if (!target) {
-            this.changed(current, this.remove(current))
-            return
-        }
+        if (!target) return
+        if (this.held.has(task.id) || current.runCount !== task.runCount || current.nextRunAt === null
+            || current.nextRunAt > this.now() || this.deps.promptHeld?.(localId) || this.fenced(current, target)) return
         await this.send(current, target)
     }
 
@@ -366,31 +444,60 @@ export class SessionTaskRunner {
         }
         const localId = buildSessionTaskMessageLocalId(task.id, runNumber)
         const preview = sessionTaskRunPreview(text)
-        // A previous hub process may have inserted this prompt and stopped
-        // before recording it. The localId makes that insert idempotent.
-        if (this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId).status === 'absent') {
-            await this.deps.sendMessage(session.id, { text, localId })
+        const markPending = () => {
+            const now = this.now()
+            const nextRunAt = task.kind === 'repeat'
+                ? nextRepeatRunAt(task.nextRunAt as number, task.intervalMs, now)
+                : null
+            if (!store.markSent(task.id, { localId, expectedPending: task.pendingLocalId, nextRunAt, now })) throw new TaskSuperseded()
+            this.recordRun(task, { runNumber, localId, outcome: 'sent', preview, now })
+        }
+        const lookup = () => this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId)
+        if (lookup().status === 'absent') {
+            try {
+                await this.deps.sendMessage(session.id, { text, localId }, () => {
+                    // Translation or an upgrade may have awaited for seconds. The
+                    // insert, pending marker and history now commit or roll back together.
+                    const current = store.getById(task.id)
+                    const live = this.deps.getSession(session.id)
+                    if (!current || current.sessionId !== session.id || current.state !== 'active'
+                        || current.runCount !== task.runCount || current.nextRunAt !== task.nextRunAt
+                        || nextPrompt(current) !== text || current.intervalMs !== task.intervalMs
+                        || !live || live.stopped || live.archived || this.held.has(task.id)
+                        || this.deps.promptHeld?.(localId)
+                        || (task.pendingLocalId !== null && !this.canAdvance(current, live, task.pendingLocalId))) {
+                        throw new TaskSuperseded()
+                    }
+                    markPending()
+                })
+            } catch (error) {
+                if (error instanceof TaskSuperseded || lookup().status === 'absent') throw error
+                // A post-commit exception (e.g. publish failed) is not a failed send.
+                this.log('reconciled after insert', error, task)
+            }
         }
 
-        // The insert took time (an input translation is an LLM call): the task
-        // may have been deleted or paused while the prompt was on its way. An
-        // untracked prompt must not go out on its own: take it back.
         const current = store.getById(task.id)
+        if (current?.pendingLocalId === localId) {
+            if (task.pendingLocalId !== null) {
+                this.forgetPrompt(task.pendingLocalId)
+                this.deps.log?.('[session-task] independent repeat slot', {
+                    taskId: task.id, sessionId: task.sessionId, runNumber, code: 'previous_prompt_indeterminate'
+                })
+            }
+            this.changed(current)
+            return
+        }
+        if (current && current.runCount !== task.runCount) return
         if (!current || current.state !== 'active') {
             await this.takeBack(task, localId)
             return
         }
-
-        const sentAt = this.now()
-        const nextRunAt = task.kind === 'repeat'
-            ? nextRepeatRunAt(task.nextRunAt as number, task.intervalMs, sentAt)
-            : null
-        if (!store.markSent(task.id, { localId, nextRunAt, now: sentAt })) {
-            // Another run counted this send in the meantime.
-            await this.takeBack(task, localId)
-            return
-        }
-        this.recordRun(task, { runNumber, localId, outcome: 'sent', preview, now: sentAt })
+        // Legacy senders and pre-existing rows do not run the insert callback.
+        // No durable row means there is no evidence of an accepted prompt.
+        if (lookup().status === 'absent') throw new Error('Missing task message')
+        if (task.pendingLocalId !== null && !this.canAdvance(current, session, task.pendingLocalId)) return
+        markPending()
         this.changed(task)
     }
 
@@ -408,10 +515,12 @@ export class SessionTaskRunner {
         if (attempts >= SESSION_TASK_MAX_PENDING_WAKE_ATTEMPTS) {
             // Woken that many times and the agent never took the prompt: stop
             // waking, show why, and let the user decide.
-            if (this.deps.store.sessionTasks.setError(task.id, 'prompt_not_taken', now)) this.changed(task)
+            this.pendingError(task, 'prompt_not_taken', now)
             return
         }
         const outcome = await this.deps.wake(sessionId)
+        const current = this.deps.store.sessionTasks.getById(task.id)
+        if (!current || current.state !== 'active' || current.pendingLocalId !== localId || this.held.has(task.id)) return
         if (outcome.type === 'active') {
             this.pendingWakeAttempts.set(localId, attempts + 1)
         } else if (outcome.type === 'refused') {
@@ -462,6 +571,12 @@ export class SessionTaskRunner {
             // The prompt this run was about (the next one of a queue), when the caller did not pass it.
             preview: run.preview ?? sessionTaskRunPreview(nextPrompt(task) ?? task.items[0] ?? '')
         }, run.now)
+        this.deps.observe?.(task.sessionId, run.localId ?? task.pendingLocalId ?? undefined, {
+            kind: run.outcome === 'sent' ? 'task_queued' : run.outcome === 'skipped' ? 'task_waiting' : 'task_failed',
+            outcome: run.outcome === 'sent' ? 'waiting' : run.outcome,
+            attempt:run.runNumber ?? task.runCount,
+            durationMs:Math.max(0,run.now - (run.scheduledFor ?? task.nextRunAt ?? run.now)),
+        })
     }
 
     private changed(task: StoredSessionTask, storeChanged: boolean = true): void {
@@ -470,8 +585,8 @@ export class SessionTaskRunner {
 
     private log(message: string, error: unknown, task?: StoredSessionTask): void {
         this.deps.log?.(`[session-task] ${message}`, {
-            ...(task ? { taskId: task.id, sessionId: task.sessionId } : {}),
-            error: error instanceof Error ? error.message : String(error)
+            ...(task ? { taskId: task.id, sessionId: task.sessionId, runNumber: task.runCount + (task.pendingLocalId ? 0 : 1) } : {}),
+            errorType: error instanceof Error ? 'error' : 'unknown'
         })
     }
 

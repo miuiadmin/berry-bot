@@ -85,6 +85,18 @@ export function createTelemetryRoutes(store: Store, dataDir: string): Hono<WebAp
 
     // ux/diag event aggregation (read-time SQL; ~800 rows/day makes a
     // materialized summary unnecessary — ruling §3.4 #4).
+    app.get('/telemetry/operations', (c) => {
+        const namespace = c.get('namespace')
+        if (namespace !== 'default') return c.json({error: OWNER_ONLY_ERROR}, 403)
+        const { sessionId, machineId, trace } = c.req.query()
+        const limit = parsePositiveInt(c.req.query('limit'), 100, 200)
+        const since = parseTimestamp(c.req.query('since')) ?? (c.req.query('since') === undefined ? Date.now() - 86400000 : null)
+        if (!limit || since === null || since < 0 || (trace !== undefined && !/^[0-9a-f]{32}$/.test(trace))
+            || [sessionId, machineId].some(id => id !== undefined && (!id || id.length > 256))) return c.json({ error: 'Invalid filter' }, 400)
+        c.header('Cache-Control','no-store')
+        return c.json({enabled: store.telemetry.observationsEnabled(), rows: store.telemetry.observations(namespace, {sessionId,machineId,trace,limit,since})})
+    })
+
     app.get('/telemetry/summary', (c) => {
         if (c.get('namespace') !== 'default') {
             return c.json({ error: OWNER_ONLY_ERROR }, 403)

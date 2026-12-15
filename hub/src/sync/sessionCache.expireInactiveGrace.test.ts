@@ -40,6 +40,42 @@ function createActiveSession(cache: SessionCache, id: string, thinking: boolean)
 }
 
 describe('expireInactive thinking grace', () => {
+    it('requires fresh explicit idle after the prompt from the same process, never grace expiry', () => {
+        withMockedClock(() => {
+            const cache = new SessionCache(new Store(':memory:'), createPublisher([]))
+            const session = cache.getOrCreateSession('idle-evidence', {
+                path: '/tmp/project', host: 'localhost', flavor: 'claude', machineId: 'machine', hostPid: 123, hostStartMarker: 'marker'
+            }, null, 'default')
+            const sid = session.id
+            const confirmed = () => cache.hasConfirmedIdleAfter(sid, baseTime)
+            cache.handleSessionAlive({ sid, time: baseTime, thinking: false })
+            expect(confirmed()).toBe(false)
+            cache.markMessageQueued(sid, baseTime)
+            Date.now = () => baseTime + 10_000
+            cache.handleSessionAlive({ sid, time: Date.now(), thinking: false })
+            Date.now = () => baseTime + 16_000
+            cache.expireInactive(Date.now())
+            expect(confirmed()).toBe(false)
+            cache.handleSessionAlive({ sid, time: Date.now() })
+            expect(confirmed()).toBe(false)
+            cache.handleSessionAlive({ sid, time: Date.now(), thinking: false })
+            expect(confirmed()).toBe(true)
+            const meta = cache.getSession(sid)!.metadata!
+            meta.hostStartMarker = 'replacement'
+            expect(confirmed()).toBe(false)
+            cache.handleSessionAlive({ sid, time: Date.now(), thinking: false })
+            meta.hostPid = 456
+            expect(confirmed()).toBe(false)
+            cache.handleSessionAlive({ sid, time: Date.now(), thinking: false })
+            expect(confirmed()).toBe(true)
+            Date.now = () => baseTime + 62_000
+            expect(confirmed()).toBe(false)
+            cache.handleSessionAlive({ sid, time: Date.now(), thinking: false })
+            cache.markMessageQueued(sid)
+            expect(confirmed()).toBe(false)
+        })
+    })
+
     it('keeps a thinking session active past the plain keepalive timeout', () => {
         withMockedClock(() => {
             const store = new Store(':memory:')
@@ -136,7 +172,7 @@ describe('expireInactive thinking grace', () => {
             ])
             const turns = store.turns.list('default', 0, baseTime + 60_000)
             expect(turns).toHaveLength(1)
-            expect(turns[0]).toMatchObject({ trigger: 'hub_prompt', endReason: 'idle', endedAt: baseTime + 15_000 })
+            expect(turns[0]).toMatchObject({ trigger: 'hub_prompt', endReason: 'expired', endedAt: baseTime + 15_000 })
 
             // Now idle, so the session expires on the 45s keepalive timeout instead of 300s.
             events.length = 0

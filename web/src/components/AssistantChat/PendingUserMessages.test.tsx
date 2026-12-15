@@ -74,7 +74,7 @@ function mount(options: Options = {}) {
 
 function userRow(id: string, localId: string, text: string, overrides: Partial<DecryptedMessage> = {}): DecryptedMessage {
     return {
-        id, localId, seq: 3, createdAt: 1_000, invokedAt: null, scheduledAt: null,
+        id, localId, seq: 3, createdAt: Date.now() - 1000, invokedAt: null, scheduledAt: null,
         content: { role: 'user', content: { type: 'text', text } },
         ...overrides,
     } as DecryptedMessage
@@ -232,7 +232,7 @@ describe('PendingUserMessages', () => {
     it('marks a message that arrives while nothing else is waiting: that is what the thread animates', () => {
         const view = mount()
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'just sent' }))
+            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'just sent' }))
         })
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
@@ -248,11 +248,11 @@ describe('PendingUserMessages', () => {
         expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
     })
 
-    it('does not animate a row a second time when a refused cancel puts it back', async () => {
+    it('keeps the same row mounted while cancel fails', async () => {
         mocks.cancelMessage.mockRejectedValue(new Error('offline'))
         mount()
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'just sent' }))
+            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'just sent' }))
         })
         expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // The hub's copy takes the place of this device's, and the request settles; then the user
@@ -263,14 +263,14 @@ describe('PendingUserMessages', () => {
         // menu opened on it, are read again when it does — the cancel is the hub's to take now.
         const menu = await menuBack('just sent')
         await waitFor(() => expect(menu.getByRole('button', { name: 'queuedMessages.cancel' })).toBeEnabled())
+        const original = waitingRows()[0]
         fireEvent.click(menu.getByRole('button', { name: 'queuedMessages.cancel' }))
-        await waitFor(() => expect(waitingRows()).toHaveLength(0))
-        await waitFor(() => expect(waitingRows()).toHaveLength(1))
-        expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
+        await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.cancelFailed' })))
+        expect(waitingRows()[0]).toBe(original)
     })
 
     it('keeps the first of several waiting messages: the ones behind it are the queue panel\'s, not the thread\'s', () => {
-        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: 2_000, seq: 4 }])
+        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: Date.now(), seq: 4 }])
         mount()
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveTextContent('first')
@@ -278,7 +278,7 @@ describe('PendingUserMessages', () => {
     })
 
     it('while the agent is working, draws none of them: they are all the queue panel\'s', () => {
-        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: 2_000, seq: 4 }])
+        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: Date.now(), seq: 4 }])
         const view = mount({ agentBusy: true })
         expect(waitingRows()).toHaveLength(0)
         expect(screen.queryByText('first')).toBeNull()
@@ -292,7 +292,7 @@ describe('PendingUserMessages', () => {
     it('does not draw a message sent while the agent is working, and draws it as an arrival once the agent is free', () => {
         const view = mount({ agentBusy: true })
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'typed during the turn', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'typed during the turn' }))
+            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'typed during the turn', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'typed during the turn' }))
         })
         // It left the composer, but it is not on its way into anything until the turn ends: the pending panel has it.
         expect(waitingRows()).toHaveLength(0)
@@ -306,7 +306,7 @@ describe('PendingUserMessages', () => {
     it('keeps in the thread a message it drew while the agent was free, when the agent turns busy', async () => {
         const view = mount()
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'just sent' }))
+            appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'just sent' }))
         })
         // Its own send is what makes the agent look busy (the hub marks a session as thinking the moment
         // a prompt is queued); the row stays, and keeps saying it is sending: nothing is ahead of it.
@@ -322,7 +322,7 @@ describe('PendingUserMessages', () => {
     })
 
     it('forgets a row once the agent has taken it: the next one does not inherit its place', async () => {
-        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: 2_000, seq: 4 }])
+        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: Date.now(), seq: 4 }])
         const view = mount()
         expect(waitingRows()[0]).toHaveTextContent('first')
         // The agent takes the first and starts on it; the second now waits for that turn to end.
@@ -340,10 +340,10 @@ describe('PendingUserMessages', () => {
     it('keeps the first in the thread when the hub stamps it later than the second typed behind it', () => {
         const view = mount()
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-a', 'local-a', 'first', { seq: null, createdAt: 1_000, status: 'sending', originalText: 'first' }))
+            appendOptimisticMessage(sid, userRow('local-a', 'local-a', 'first', { seq: null, createdAt: Date.now() - 1000, status: 'sending', originalText: 'first' }))
         })
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-b', 'local-b', 'second', { seq: null, createdAt: 2_000, status: 'sending', originalText: 'second' }))
+            appendOptimisticMessage(sid, userRow('local-b', 'local-b', 'second', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'second' }))
         })
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveTextContent('first')
@@ -351,7 +351,7 @@ describe('PendingUserMessages', () => {
 
         // The hub's copy of the first takes over from this device's. Its request was on its way
         // while the second was typed, so the hub's clock says it is the newer.
-        act(() => { ingestIncomingMessages(sid, [userRow('server-a', 'local-a', 'first', { seq: 7, createdAt: 9_000 })]) })
+        act(() => { ingestIncomingMessages(sid, [userRow('server-a', 'local-a', 'first', { seq: 7, createdAt: Date.now() + 7000 })]) })
         view.show({ agentBusy: true })
         expect(waitingRows()).toHaveLength(1)
         expect(waitingRows()[0]).toHaveTextContent('first')
@@ -359,7 +359,7 @@ describe('PendingUserMessages', () => {
     })
 
     it('hands the thread\'s place to the next one when the one before it is taken, and that is when it arrives', async () => {
-        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: 2_000, seq: 4 }])
+        ingestIncomingMessages(sid, [serverRow('first', 'local-a'), { ...serverRow('second', 'local-b'), createdAt: Date.now(), seq: 4 }])
         mount()
         expect(waitingRows()[0]).not.toHaveAttribute('data-berry-local-send')
         act(() => { markMessagesConsumed(sid, ['local-a'], 9_000) })
@@ -375,14 +375,14 @@ describe('PendingUserMessages', () => {
     it('keeps no more than the last few dozen drawn rows in mind', async () => {
         mount()
         act(() => {
-            appendOptimisticMessage(sid, userRow('local-old', 'local-old', 'drawn long ago', { seq: null, createdAt: 1_000, status: 'sending', originalText: 'drawn long ago' }))
+            appendOptimisticMessage(sid, userRow('local-old', 'local-old', 'drawn long ago', { seq: null, createdAt: Date.now() - 1000, status: 'sending', originalText: 'drawn long ago' }))
         })
         expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
         // It leaves the list — a cancel the hub refuses puts such a row back — and 32 others are drawn after it.
         act(() => { markSendAborted(sid, 'local-old') })
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
         for (let index = 0; index < 32; index += 1) {
-            act(() => { appendOptimisticMessage(sid, userRow(`local-${index}`, `local-${index}`, `row ${index}`, { seq: null, createdAt: 3_000 + index, status: 'sending', originalText: `row ${index}` })) })
+            act(() => { appendOptimisticMessage(sid, userRow(`local-${index}`, `local-${index}`, `row ${index}`, { seq: null, createdAt: Date.now() + index, status: 'sending', originalText: `row ${index}` })) })
             act(() => { markMessagesConsumed(sid, [`local-${index}`], 10_000 + index) })
         }
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
@@ -409,7 +409,7 @@ describe('PendingUserMessages', () => {
         rowAction('take this', 'queuedMessages.cancel')
         await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.cancelFailed', body: 'offline', sessionId: sid })))
         // useCancelQueuedMessage put it back, and its cancel is there for another try.
-        const menu = await menuBack('take this')
+        const menu = within(screen.getByTestId('pending-row-menu-content'))
         await waitFor(() => expect(menu.getByRole('button', { name: 'queuedMessages.cancel' })).toBeEnabled())
     })
 
@@ -437,15 +437,15 @@ describe('PendingUserMessages', () => {
         await waitFor(() => expect(waitingRows()).toHaveLength(0))
     })
 
-    it('does not say it could not confirm a cancel of a row that already was one whose outcome is unknown: the row is let go, as asked', async () => {
-        // The second cancel of such a row drops it from the list, as it always did (#1839); nothing is left to resolve.
+    it('keeps a second busy cancel visible and unconfirmed', async () => {
         mocks.cancelMessage.mockResolvedValue({ status: 'busy', localId: 'local-1' })
         ingestIncomingMessages(sid, [{ ...serverRow(), deliveryState: 'indeterminate' }])
         mount()
         rowAction('take this', 'queuedMessages.cancel')
         await waitFor(() => expect(mocks.cancelMessage).toHaveBeenCalledWith(sid, 'server-1', {}))
         await act(async () => { await Promise.resolve(); await Promise.resolve() })
-        expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.cancelBusy' }))
+        expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.cancelBusy' }))
+        expect(waitingRows()).toHaveLength(1)
     })
 
     it('asks the hub when the request settled in the breath between the tap and the stop', async () => {
@@ -513,7 +513,7 @@ describe('PendingUserMessages', () => {
     it('says so when the agent took the message before the cancel arrived', async () => {
         mocks.cancelMessage.mockResolvedValue({
             status: 'invoked',
-            message: { id: 'server-1', seq: null, localId: 'local-1', content: {}, createdAt: 1_000, invokedAt: 9_500 },
+            message: { id: 'server-1', seq: null, localId: 'local-1', content: {}, createdAt: Date.now() - 1000, invokedAt: 9_500 },
         })
         ingestIncomingMessages(sid, [serverRow()])
         mount()
@@ -587,7 +587,7 @@ describe('PendingUserMessages', () => {
     })
 
     it('and not when the hub says the agent had already taken it: the message is sent, and its row says so', async () => {
-        mocks.cancelMessage.mockResolvedValue({ status: 'invoked', message: { id: 'server-1', seq: 7, localId: 'local-1', content: { role: 'user', content: { type: 'text', text: 'said too soon' } }, createdAt: 1_000, invokedAt: 9_500 } })
+        mocks.cancelMessage.mockResolvedValue({ status: 'invoked', message: { id: 'server-1', seq: 7, localId: 'local-1', content: { role: 'user', content: { type: 'text', text: 'said too soon' } }, createdAt: Date.now() - 1000, invokedAt: 9_500 } })
         const onEdit = vi.fn()
         mount({ onCancelSending: onTheWire(), onEdit })
         rowAction('said too soon', 'queuedMessages.edit')

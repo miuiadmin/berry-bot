@@ -40,6 +40,7 @@ import app.berry.protocol.wire.SessionRestartPlanCounts
 import app.berry.protocol.wire.SessionRestartStaleJob
 import app.berry.protocol.wire.countsWithMeters
 import app.berry.protocol.wire.SessionRestartCurrentRun
+import app.berry.protocol.wire.SessionRestartOutcomes
 import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
@@ -1760,6 +1761,16 @@ class BerryApi internal constructor(
     // out itself and this only watches. The hub's own budget for one session is 90 s, so the writes
     // are exempt from the client's callTimeout, as the web's `timeoutMs: null` is.
 
+    private fun singleUse(body: RequestBody): RequestBody {
+        // A 503 with Retry-After: 0 can replay even with connection retries disabled.
+        return object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+    }
+
     /**
      * `POST /api/sessions/:id/restart` — the session's process is ended and the
      * session opened again in a process of the build its machine's runner starts
@@ -1768,13 +1779,25 @@ class BerryApi internal constructor(
     suspend fun restartSession(
         sessionId: String,
         request: SessionRestartRequest = SessionRestartRequest(),
-    ): SessionRestartResponse =
-        this.request(
-            "POST",
-            url("api", "sessions", sessionId, "restart").build(),
-            request.toJsonBody(),
-            tier = CallTimeoutTier.EXEMPT,
-        )
+    ): SessionRestartResponse {
+        val text = try {
+            executeRawWith(
+                "POST", url("api", "sessions", sessionId, "restart").build(), singleUse(request.toJsonBody()),
+                client, CallTimeoutTier.EXEMPT, cancellableBodyRead = false, singleAttempt = true,
+                read = { response ->
+                    // An accepted (202) command is not a terminal receipt.
+                    if (response.isSuccessful && response.code != 200) throw IOException("Missing final restart receipt")
+                    readResponseText(response)
+                },
+            )
+        } catch (error: ApiError) {
+            // A structured skip is an outcome, distinct from a run_in_progress refusal on the same status.
+            if (error.status != 409) throw error
+            val receipt = error.body?.let { runCatching { BerryJson.decodeFromString<SessionRestartResponse>(it) }.getOrNull() }
+            return receipt?.takeIf { !it.ok && it.outcome == SessionRestartOutcomes.SKIPPED } ?: throw error
+        }
+        return BerryJson.decodeFromString(text)
+    }
 
     /**
      * `POST /api/maintenance/sessions/restart-all` — starts a run (202) and
@@ -2455,16 +2478,8 @@ class BerryApi internal constructor(
      */
     suspend fun spawnSession(machineId: String, spawn: SpawnSessionRequest): SpawnResponse {
         val withRequestId = if (spawn.requestId != null) spawn else spawn.copy(requestId = UUID.randomUUID().toString())
-        val body = withRequestId.toJsonBody()
-        // A 503 with Retry-After: 0 can replay even with connection retries disabled.
-        val oneShot = object : RequestBody() {
-            override fun contentType() = body.contentType()
-            override fun contentLength() = body.contentLength()
-            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
-            override fun isOneShot() = true
-        }
         val text = executeRawWith(
-            "POST", url("api", "machines", machineId, "spawn").build(), oneShot,
+            "POST", url("api", "machines", machineId, "spawn").build(), singleUse(withRequestId.toJsonBody()),
             client, CallTimeoutTier.DEFAULT, cancellableBodyRead = false, singleAttempt = true,
             read = ::readResponseText,
         )

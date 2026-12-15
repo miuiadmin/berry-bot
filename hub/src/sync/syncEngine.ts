@@ -95,6 +95,8 @@ import {
     type SessionTaskRun,
     type UpdateSessionTaskRequest
 } from '@berry/protocol'
+import { coreObservation } from '../store/observations'
+import type { ObservationEvent } from '@berry/protocol/observation'
 import { SessionTaskRunner, taskErrorCodeFor } from './sessionTaskRunner'
 import type {
     CreateSessionTaskResult,
@@ -123,6 +125,7 @@ import {
     planRestartSessions,
     runBuildChanged,
     type MachineView,
+    type RestartBusyBy,
     type RestartCandidate,
     type RestartPlan,
     type SessionView,
@@ -149,6 +152,18 @@ export type RestartSessionOutcome = {
     ms: number
     beforeHostPid?: number
     afterHostPid?: number
+    /**
+     * The restart was a forced one (`force: true`): the caller took the interruption for the busy markers of this
+     * one session. Echoed on every receipt of a forced ask, whatever came of it, so a page can tell which way the
+     * restart was asked for. Never set by a run of many: a batch never forces.
+     */
+    forced?: true
+    /**
+     * The busy markers that were on the row when a forced restart was asked for and that it took responsibility
+     * for ending, in `busyReasonOf`'s order — the whole group, not only the first, so the receipt does not
+     * undercount what was cut. Present only on a forced restart that had something to release.
+     */
+    releasedBusy?: RestartBusyBy[]
 }
 
 /** One session of a restart run, as the run reports it. */
@@ -1158,6 +1173,12 @@ export class SyncEngine {
                 if (!dataDir) return false
                 const settings = await readSettingsOrThrowCached(getSettingsFile(dataDir))
                 return settings.translateInputByDefault === true
+            },
+            (sid, localId) => {
+                const prompt = taskPromptOf(localId)
+                if (!prompt) return false
+                const task = this.store.sessionTasks.getById(prompt.taskId)
+                return !!task && task.sessionId === sid && task.state !== 'active'
             }
         )
         this.titleSuggestionService = createTitleSuggestionService(store)
@@ -2026,7 +2047,11 @@ export class SyncEngine {
         if (payload.thinking === true && armedAbortAt !== null) {
             this.abortBeforeQueueReplay(payload.sid, armedAbortAt)
         }
-        if (!this.stops.abortBeforeReplay.has(payload.sid)) this.messageService.replayImmediateQueuedMessages(payload.sid)
+        if (reported?.active && reported.metadata?.lifecycleState !== 'archived'
+            && !this.stops.abortBeforeReplay.has(payload.sid) && !this.stops.stopping.has(payload.sid)
+            && !this.stops.requests.has(payload.sid) && !this.recovery?.stopFenced(reported.namespace, payload.sid)) {
+            this.messageService.replayImmediateQueuedMessages(payload.sid)
+        }
         this.triggerDedupIfNeeded(payload.sid)
         // First inactive → active: catch toggles while inactive (fanout is
         // active-only). Also retry sessions whose prior fanout/rollback RPC failed.
@@ -2686,7 +2711,8 @@ export class SyncEngine {
             namespace: session.namespace,
             active: session.active,
             archived: session.metadata?.lifecycleState === 'archived',
-            stopped: this.recovery?.stopFenced(session.namespace, session.id) ?? false
+            stopped: this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)
+                || (this.recovery?.stopFenced(session.namespace, session.id) ?? false)
         }
     }
 
@@ -2716,18 +2742,48 @@ export class SyncEngine {
         return total
     }
 
+    private observeOperation(sid: string, localId: string | undefined, detail: Omit<ObservationEvent,'id'|'at'|'trace'>): void {
+        try {
+            if (!this.store.telemetry?.observationsEnabled?.()) return
+            const session = this.sessionCache.getSession(sid)
+            const machineId = session?.metadata?.machineId
+            if (!session || !machineId) return
+            this.store.telemetry.saveObservations({namespace:session.namespace, sessionId:sid, machineId, source:'core'},
+                [coreObservation(sid,localId,detail)])
+        } catch { /* Diagnostic storage is never a prerequisite for dispatch. */ }
+    }
+
     private get sessionTaskRunner(): SessionTaskRunner {
         this.taskRunner ??= new SessionTaskRunner({
             store: this.store,
             getSession: (sessionId) => this.wakeableSession(sessionId),
             wake: (sessionId) => this.deliveryWakeGate.wake(sessionId),
-            sendMessage: (sessionId, payload) => this.sendMessage(sessionId, { ...payload, sentFrom: 'webapp' }),
+            sendMessage: (sessionId, payload, accept) => this.sendMessage(sessionId, { ...payload, sentFrom: 'webapp' }, accept),
+            canAdvanceIndeterminate: (sessionId, localId, nextLocalId) => {
+                const live = this.sessionCache.getSession(sessionId)
+                if (!live?.active || live.thinking || live.activeTurnStartedAt != null || !live.metadata?.machineId
+                    || live.metadata.lifecycleState === 'archived' || this.historyActionsInFlight.has(sessionId)
+                    || this.stops.abortBeforeReplay.has(sessionId) || this.stops.stopping.has(sessionId)
+                    || this.stops.requests.has(sessionId) || this.recovery?.stopFenced(live.namespace, sessionId)) return false
+                const work = sessionWork(live)
+                if (work.blocked || work.background) return false
+                const machine = this.machineCache.getMachineByNamespace(live.metadata.machineId, live.namespace)
+                if (!machine?.active || machine.runnerState?.status !== 'running') return false
+                const cli = this.io.of('/cli')
+                const members = cli.adapter.rooms.get(`session:${sessionId}`)
+                if (members?.size !== 1) return false
+                const socket = cli.sockets.get([...members][0]!)
+                if (!socket?.connected || socket.data.namespace !== live.namespace || socket.handshake.auth?.sessionId !== sessionId) return false
+                const created = this.store.repeatIdleBoundary(live.namespace, sessionId, localId, nextLocalId)
+                return created !== null && this.sessionCache.hasConfirmedIdleAfter(sessionId, created)
+            },
             // A prompt the runner inserted whose task stopped counting it (deleted or paused while the insert
             // was under way). The ask is as patient as any task's cancel, and when no CLI confirms it, the
             // hub keeps asking: nobody else tracks that prompt any more.
             cancelMessage: (sessionId, localId, task) => this.takeBackUntrackedPrompt(task, sessionId, localId),
             promptHeld: (localId) => this.promptHeld(localId),
             onTasksChanged: (sessionId) => this.emitSessionTasksChanged(sessionId),
+            observe: (sid, localId, detail) => this.observeOperation(sid, localId, detail),
             log: (message, detail) => console.warn(message, detail)
         })
         return this.taskRunner
@@ -5218,6 +5274,22 @@ export class SyncEngine {
     }
 
     /**
+     * Every busy marker a session's row carries, in `busyReasonOf`'s own order — the whole group, not the first
+     * one, because a forced restart's receipt (`releasedBusy`) names everything it took responsibility for
+     * ending, and the first gate alone would undercount what was cut. Read off the row before anything is done
+     * to it. Only a forced restart asks (`force: true`, `restartSessionNow`); a zombie job row is not a marker
+     * here either — the live read is the same one the gate uses.
+     */
+    private busyMarkersOf(session: Session): RestartBusyBy[] {
+        const markers: RestartBusyBy[] = []
+        if (session.thinking === true) markers.push('thinking')
+        if (Object.keys(session.agentState?.requests ?? {}).length > 0) markers.push('requests')
+        if (session.derivedToolWork === true) markers.push('derived_tool_work')
+        if (this.store.sessionJobs.getPrimaryLiveRunning(session.id) !== null) markers.push('session_job')
+        return markers
+    }
+
+    /**
      * Ends the process of a dsh session of an earlier build, so that the
      * session runs next in a process of the build installed now — the one its
      * machine's runner starts. Only where that can only go well: the session
@@ -5250,6 +5322,11 @@ export class SyncEngine {
      * - `busy: 'turn'` — the caller ends a turn itself first: a turn and a
      *   waiting request may be there, a background job and the work an agent's
      *   tools left may not (an Abort does not end those).
+     * - `busy: 'force'` — the caller took the whole interruption for this one
+     *   session (`force: true`, the endpoint's double-confirmed word): the busy
+     *   gate is not asked at all, and every marker it names is the caller's to
+     *   cut. The single-session endpoint's word only — the plan never forces,
+     *   because a batch has no one to confirm each session's cut.
      * - `busy: 'none'` — nothing runs in the session: what is left on a row with
      *   no process behind it is not work a restart would cut.
      *
@@ -5262,7 +5339,7 @@ export class SyncEngine {
      */
     private restartBlockedBy(
         session: Session,
-        opts: { busy: 'all' | 'turn' | 'none'; allowStopped?: boolean; witness?: PermissionWitnessSource } = { busy: 'all' }
+        opts: { busy: 'all' | 'turn' | 'force' | 'none'; allowStopped?: boolean; witness?: PermissionWitnessSource } = { busy: 'all' }
     ): string | null {
         if (session.active !== true && opts.allowStopped !== true) return 'not_running'
         if (session.metadata?.lifecycleState === 'archived') return 'archived'
@@ -5280,7 +5357,7 @@ export class SyncEngine {
         // A stop, an abort, an archive or a delete a person asked for is durable until they open the session again
         // (C6: 人工停止优先). The fence is retired by `resumeSession`, which reopens the session by a hand.
         if (this.recovery?.stopFenced(session.namespace, session.id)) return 'user_stopped'
-        if (opts.busy !== 'none') {
+        if (opts.busy !== 'none' && opts.busy !== 'force') {
             // The plan's word for what holds it, not one broad `busy`: the page has a sentence per gate, and the two
             // `includeBusy` does not release are the two it must not be told are released (2026-12-11 audit, R-05).
             const busy = this.busyReasonOf(session, opts.busy === 'turn')
@@ -5325,12 +5402,17 @@ export class SyncEngine {
      * - `markReplaced` — take the session as opened again for this build in this hub's run, once (see
      *   `dshProcessesReplaced`), and take that back when the attempt does not come off. A restart that a person asked
      *   for is not held to once per build.
+     * - `force` — the caller's double-confirmed word that the busy markers may be cut with the process: the gates are
+     *   asked with `busy: 'force'` (the whole busy group released) instead of `busy: 'turn'`. Nothing else about the
+     *   end changes — the identity gates (`not_runner_started`, `pty`, `shared_process`), the resume target, the stop
+     *   and history gates and the machine all still hold, so a forced restart still ends only a process the hub can
+     *   name as the session's own.
      *
      * Whether the session's process is gone.
      */
     private async endProcessForReopen(
         session: Session,
-        opts: { requireIdle: boolean; requireOldBuild: boolean; markReplaced: boolean; backoff: boolean; witness?: PermissionWitnessSource }
+        opts: { requireIdle: boolean; requireOldBuild: boolean; markReplaced: boolean; backoff: boolean; force?: boolean; witness?: PermissionWitnessSource }
     ): Promise<EndForReopenResult> {
         const sessionId = session.id
         const namespace = session.namespace
@@ -5351,7 +5433,7 @@ export class SyncEngine {
             // was under way itself, the ones a turn does not decide.
             const blocked = opts.requireIdle
                 ? (this.dshProcessMayBeEndedNow(live) ? null : 'blocked')
-                : this.restartBlockedBy(live, { busy: 'turn', ...(opts.witness === undefined ? {} : { witness: opts.witness }) })
+                : this.restartBlockedBy(live, { busy: opts.force === true ? 'force' : 'turn', ...(opts.witness === undefined ? {} : { witness: opts.witness }) })
             if (blocked !== null) return { ended: false, reason: blocked }
             const meta = live.metadata
             if (!meta || !meta.machineId) return { ended: false, reason: 'no_machine' }
@@ -5787,12 +5869,30 @@ export class SyncEngine {
      * (`dshProcessMayBeEndedNow`), said as a reason instead of a silence; a turn under way is ended first when the
      * caller takes the interruption (`includeBusy`); a recycle already on its way for the session is waited for and
      * not done twice. A stop the hub cannot tell from a restart is left alone: `stop_in_flight`.
+     *
+     * A forced restart (`force: true`) is the caller's double-confirmed word that the whole busy group of this one
+     * session may be cut — a turn, a waiting request, the work its tools left, a job of its own — the case the
+     * reopen of a session that reports "background tasks cannot be paused" ends in. It is the single-session
+     * endpoint's word only (a run of many never forces: a batch has no one to confirm each session's cut), and it
+     * changes nothing else about the restart: the process is still ended only where the hub can name it as the
+     * session's own (`endProcessOfRecord`'s number and start marker), still opened again by the runner from the
+     * row's resume target, and still answered "restarted" only for a process that came (`cameAfterEndedProcess`).
+     * A job's row is neither settled nor cleared here — it says what it said (a supervisor that survives the end
+     * keeps reporting; one that does not leaves a stale meter the operator clears by hand, the way the plan
+     * already says). The interval (`restart_too_soon`) and the one-restart-at-a-time join hold for a forced
+     * restart exactly as for any other: two ends of one process is what this exists to prevent.
      */
     async restartSessionNow(
         sessionId: string,
         namespace: string,
         opts: {
             includeBusy?: boolean
+            /**
+             * The caller's double-confirmed word that the busy markers of this one session may be cut (the four
+             * `busyReasonOf` names): the Abort goes out first, and what outlives it is ended with the process.
+             * Implies `includeBusy`; single-session only — a run of many never forces.
+             */
+            force?: boolean
             permissionMode?: PermissionMode
             runId?: string
             onPhase?: (phase: 'ending' | 'resuming') => void
@@ -5820,7 +5920,15 @@ export class SyncEngine {
         const attempt = this.restartSessionOnce(sessionId, namespace, opts, startedAt)
         this.restartInFlight.set(sessionId, attempt)
         try {
-            return await attempt
+            const answer = await attempt
+            this.observeOperation(sessionId, undefined, {kind:'session_restart',forced:opts.force === true,
+                outcome:answer.outcome === 'restarted' ? 'ok' : answer.outcome === 'skipped' ? 'skipped' : 'failed',
+                durationMs:this.restartConfig.now() - startedAt})
+            return answer
+        } catch (error) {
+            this.observeOperation(sessionId, undefined, {kind:'session_restart',forced:opts.force === true,
+                outcome:'rejected',durationMs:this.restartConfig.now() - startedAt})
+            throw error
         } finally {
             if (this.restartInFlight.get(sessionId) === attempt) this.restartInFlight.delete(sessionId)
         }
@@ -5831,6 +5939,7 @@ export class SyncEngine {
         namespace: string,
         opts: {
             includeBusy?: boolean
+            force?: boolean
             permissionMode?: PermissionMode
             runId?: string
             onPhase?: (phase: 'ending' | 'resuming') => void
@@ -5851,9 +5960,19 @@ export class SyncEngine {
                 `session ${sessionId} was restarted ${startedAt - last} ms ago; the same session is restarted at most every ${this.restartConfig.minIntervalMs} ms`
             )
         }
-        const done = (outcome: Omit<RestartSessionOutcome, 'ms'>): RestartSessionOutcome => ({ ...outcome, ms: this.restartConfig.now() - startedAt })
         const live = this.sessionCache.getSessionByNamespace(sessionId, namespace)
         const before = live ? this.processOfRecord(live) : {}
+        // What a forced restart takes responsibility for ending, read off the row before anything is done to it: the
+        // receipt names what was cut, not what the cut left. A restart that is not forced names nothing.
+        const releasedBusy = opts.force === true && live ? this.busyMarkersOf(live) : undefined
+        const done = (outcome: Omit<RestartSessionOutcome, 'ms'>): RestartSessionOutcome => ({
+            ...outcome,
+            ms: this.restartConfig.now() - startedAt,
+            // The ask is echoed whichever way it went: a page reading a refused forced restart wants to know it was
+            // one, and the outcome field says what came of it.
+            ...(opts.force === true ? { forced: true as const } : {}),
+            ...(releasedBusy !== undefined && releasedBusy.length > 0 ? { releasedBusy } : {}),
+        })
 
         // A recycle on its way for this session is the one that ends the process: this joins it rather than racing it
         // (two ends of one process is the one thing that would leave a session with none).
@@ -5876,7 +5995,11 @@ export class SyncEngine {
         // background job or the work an agent's tools left outlives the Abort, and a restart is not to cut it
         // (2026-12-11 audit: `includeBusy` queued those in the plan, aborted the turn anyway, and then skipped the
         // session — the work cut and nothing restarted).
-        const busy: 'all' | 'turn' = opts.includeBusy === true ? 'turn' : 'all'
+        // A forced restart releases the whole busy group — a turn, a waiting request, the work the tools left and a
+        // job of the session's own — because the caller said so with the double confirmation `force` stands for.
+        // `includeBusy` without it releases the two a turn's end frees, as ever: the four are the one group an Abort
+        // was never claimed to end, and force is the only word that claims it.
+        const busy: 'all' | 'turn' | 'force' = opts.force === true ? 'force' : opts.includeBusy === true ? 'turn' : 'all'
         // One index for both times this restart asks the gates (before the Abort and after it), and the run's own when
         // it was handed one: a restart asks the same question twice, and each ask used to walk every session of the
         // hub (2026-12-11 audit, R2-04). Built on the first ask, so a session the earlier gates refuse costs nothing.
@@ -5890,7 +6013,7 @@ export class SyncEngine {
         // The interval starts here — before the first await of the teardown — so that a second path that reads it while
         // this one is ending a process sees it and stands back.
         this.lastRestartAt.set(sessionId, this.restartConfig.now())
-        if (opts.includeBusy === true && (live.thinking || Object.keys(live.agentState?.requests ?? {}).length > 0)) {
+        if ((opts.force === true || opts.includeBusy === true) && (live.thinking || Object.keys(live.agentState?.requests ?? {}).length > 0)) {
             said(`something is under way in it; an Abort goes out first`)
             await this.abortOnceMore(sessionId).catch(() => false)
         }
@@ -5904,8 +6027,10 @@ export class SyncEngine {
             return done({ outcome: 'skipped', reason: blocked, ...(before.hostPid === undefined ? {} : { beforeHostPid: before.hostPid }) })
         }
         // The turn the caller asked to interrupt did not end: ending the process now would cut it in half with the
-        // caller believing it was ended on purpose.
-        if (opts.includeBusy === true && running && current.thinking === true) {
+        // caller believing it was ended on purpose. A forced restart was told exactly that — the cut is the point, the
+        // process end is what stops the turn — so it goes on; anything else that came in while the Abort was out is
+        // still a gate above.
+        if (opts.force !== true && opts.includeBusy === true && running && current.thinking === true) {
             said(`skipped (busy_turn)`)
             return done({ outcome: 'skipped', reason: 'busy_turn', ...(before.hostPid === undefined ? {} : { beforeHostPid: before.hostPid }) })
         }
@@ -5920,7 +6045,16 @@ export class SyncEngine {
         try {
             if (running) {
                 said(`its process is ended`)
-                const end = await this.endProcessForReopen(current, { requireIdle: false, requireOldBuild: false, markReplaced: false, backoff: false, witness })
+                const end = await this.endProcessForReopen(current, {
+                    requireIdle: false,
+                    requireOldBuild: false,
+                    markReplaced: false,
+                    backoff: false,
+                    witness,
+                    // A forced restart ends the process through the same ask as any other: the identity gates inside
+                    // hold either way, and only the busy markers are the caller's to cut.
+                    ...(opts.force === true ? { force: true } : {}),
+                })
                 if (!end.ended) {
                     // Nothing was taken: the session keeps the process it has. The sweep's backoff is not written for a
                     // restart a person asked for — it would lock them out of the session over one transient failure.

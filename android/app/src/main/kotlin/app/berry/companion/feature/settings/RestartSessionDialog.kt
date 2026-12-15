@@ -2,18 +2,28 @@ package app.berry.companion.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import app.berry.companion.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.berry.companion.R
+import app.berry.companion.feature.newsession.WebCheckbox
 import app.berry.companion.ui.components.BerryAlertDialog
 import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonVariant
@@ -21,7 +31,6 @@ import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.berry
 import app.berry.companion.ui.theme.berryTokens
-import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRunResult
 
 /**
@@ -42,11 +51,16 @@ internal fun RestartSessionDialog(
     state: SingleRestartState,
     /** The session's name for the question; the id's tail when the page has none (web `sessionName`). */
     sessionName: String,
-    onConfirm: () -> Unit,
+    onConfirm: (forceFor: String?, includeBusy: Boolean) -> Unit,
+    onAskForce: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!state.showing) return
     val starting = state.stage == SingleRestartStage.STARTING
+    val force = state.stage == SingleRestartStage.FORCE_CONFIRM
+    val confirming = state.stage == SingleRestartStage.CONFIRM
+    val settled = !starting && !confirming && !force
+    var includeBusy by remember(state.sessionId, state.stage) { mutableStateOf(false) }
     val outcome = state.outcome
     val row = outcome?.let { answer ->
         SessionRestartRunResult(
@@ -60,10 +74,42 @@ internal fun RestartSessionDialog(
     }
     BerryAlertDialog(
         onDismissRequest = { if (!starting) onDismiss() },
-        title = { Text(stringResource(R.string.restart_one_title)) },
-        text = { Text(stringResource(R.string.restart_one_description, sessionName)) },
+        title = {
+            val title = when {
+                settled -> R.string.restart_one_result
+                force -> R.string.restart_one_force_title
+                else -> R.string.restart_one_title
+            }
+            Text(stringResource(title))
+        },
+        text = {
+            when (state.stage) {
+                SingleRestartStage.UNKNOWN -> Text(stringResource(R.string.restart_one_unknown))
+                SingleRestartStage.FORCE_UNSUPPORTED -> Text(stringResource(R.string.restart_one_force_unsupported))
+                SingleRestartStage.SETTLED -> Text(sessionName)
+                SingleRestartStage.FORCE_CONFIRM -> Text(stringResource(R.string.restart_one_force_description, sessionName))
+                else -> Text(stringResource(R.string.restart_one_description, sessionName))
+            }
+        },
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (confirming) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(
+                            value = includeBusy,
+                            enabled = !state.busy,
+                            role = Role.Checkbox,
+                            onValueChange = { includeBusy = it },
+                        ).testTag("restart-one-include-busy"),
+                    ) {
+                        WebCheckbox(includeBusy, Modifier.padding(top = 2.dp))
+                        Text(
+                            stringResource(R.string.restart_one_interrupt),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
                 if (state.busy) {
                     // A run of every session is going: the hub would refuse this one, and the run itself is ending this
                     // session's process. Said where the question is, not as a failure of the click.
@@ -109,15 +155,24 @@ internal fun RestartSessionDialog(
             }
         },
         confirmButton = {
-            BerryButton(
-                label = stringResource(
-                    if (starting) R.string.restart_one_confirming else R.string.restart_one_confirm,
-                ),
-                onClick = onConfirm,
-                // The hub would refuse it while a run is going, and a settled answer needs no second ask.
-                enabled = !starting && !state.busy && outcome == null,
+            if (!settled || state.canOfferForce) BerryButton(
+                label = stringResource(when {
+                    starting -> R.string.restart_one_confirming
+                    state.canOfferForce -> R.string.restart_one_force_offer
+                    force -> R.string.restart_one_force_confirm
+                    else -> R.string.restart_one_confirm
+                }),
+                onClick = {
+                    if (state.canOfferForce) onAskForce(state.sessionId)
+                    else onConfirm(state.sessionId.takeIf { force }, confirming && includeBusy)
+                },
+                enabled = !state.busy && !starting,
                 variant = BerryButtonVariant.Destructive,
-                modifier = Modifier.testTag("restart-one-confirm"),
+                modifier = Modifier.testTag(when {
+                    force -> "restart-one-force-confirm"
+                    state.canOfferForce -> "restart-one-force-offer"
+                    else -> "restart-one-confirm"
+                }),
             )
         },
         dismissButton = {

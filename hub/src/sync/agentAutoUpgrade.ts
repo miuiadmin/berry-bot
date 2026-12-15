@@ -95,6 +95,7 @@ export class AgentAutoUpgradeLoop {
     private readonly attempts = new Map<string, { version: string; attempts: number; nextAt: number }>()
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
+    private checking = false
 
     constructor(private readonly options: AgentAutoUpgradeLoopOptions) {}
 
@@ -105,7 +106,7 @@ export class AgentAutoUpgradeLoop {
         if (this.timer !== null || this.stopped) return
         const tick = async () => {
             this.timer = null
-            await this.pass()
+            try { await this.pass() } catch { this.log('[AUTO-UPGRADE] settings or inventory unavailable; pass deferred') }
             if (!this.stopped) this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_INTERVAL_MS)
         }
         // A first pass after a moment: a hub that just started is still taking registrations.
@@ -120,25 +121,36 @@ export class AgentAutoUpgradeLoop {
 
     /** One convergence pass. Exported through the instance so a test (or an operator) can run it on demand. */
     async pass(): Promise<AutoUpgradeOutcome[]> {
+        if (this.stopped || this.checking) return []
+        this.checking = true
+        try { return await this.reconcile() } finally { this.checking = false }
+    }
+
+    private async reconcile(): Promise<AutoUpgradeOutcome[]> {
         if (!(await this.options.enabled())) return []
         const outcomes: AutoUpgradeOutcome[] = []
         for (const machine of this.options.machines()) {
-            const record = this.attempts.get(machine.id)
+            if (this.stopped) break
+            const key = JSON.stringify([machine.namespace, machine.id])
+            const record = this.attempts.get(key)
             const decision = autoUpgradeDecision(machine, this.now(), record, this.options.target)
             if (!decision.act) continue
+            // A lost response is not a refusal. Stop asking for this build during
+            // this Core lifetime; an operator can reconcile it. Never log an RPC payload.
             const result = await this.options.upgrade(decision.machineId, decision.namespace)
-            const key = `${machine.id}`
+                .catch(() => ({type:'error' as const, code:'unknown_outcome'}))
             if (result.type === 'success') {
                 // Accepted, not yet reported: the device registers its new build when the hand-off lands. Until then it
                 // still says the old version, so the pause is what keeps the same upgrade from being asked for twice.
-                this.attempts.set(key, { version: decision.to, attempts: 0, nextAt: this.now() + AUTO_UPGRADE_RETRY_MS })
+                this.attempts.set(key, { version: decision.to, attempts: AUTO_UPGRADE_MAX_ATTEMPTS, nextAt: Infinity })
                 this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}`)
                 outcomes.push('upgraded')
                 continue
             }
-            const attempts = (record?.version === decision.to ? record.attempts : 0) + 1
+            const attempts = result.code === 'unknown_outcome' ? AUTO_UPGRADE_MAX_ATTEMPTS
+                : (record?.version === decision.to ? record.attempts : 0) + 1
             this.attempts.set(key, { version: decision.to, attempts, nextAt: this.now() + AUTO_UPGRADE_RETRY_MS })
-            this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}: ${result.message ?? ''}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
+            this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
             outcomes.push(attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'skipped' : 'failed')
         }
         return outcomes
@@ -151,7 +163,7 @@ export function createAgentAutoUpgradeLoop(engine: SyncEngine, readEnabled: () =
         enabled: readEnabled,
         machines: () => (engine as unknown as { machineCache: { getMachines(): AutoUpgradeMachine[] } }).machineCache.getMachines(),
         upgrade: async (machineId, namespace) => {
-            const result = await engine.upgradeMachineRunner(machineId, namespace, {})
+            const result = await engine.upgradeMachineRunner(machineId, namespace, {version: APP_VERSION})
             return result.type === 'success'
                 ? { type: 'success' as const }
                 : { type: 'error' as const, code: result.code, message: result.message }

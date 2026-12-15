@@ -670,15 +670,12 @@ type PrefetchedPage = {
 type ListResponse = MessagesResponse & { page: { rowHashes: NonNullable<MessagesResponse['page']['rowHashes']> } }
 
 /** What a restart of one session asks of the hub (`POST /api/sessions/:id/restart`). */
-export type SessionRestartRequest = {
-    /** Restart even if a turn is in flight: the turn is interrupted. */
-    includeBusy?: boolean
-    /** The permission mode the restarted process comes back in. */
-    permissionMode?: PermissionMode
-}
+export type SessionRestartRequest = import('@berry/protocol/schemas').SingleSessionRestartRequest
 
 /** What a restart of one session came to: restarted, or left alone with the hub's reason. */
 export type SessionRestartResponse = {
+    forced?: true
+    releasedBusy?: ('thinking' | 'requests' | 'derived_tool_work' | 'session_job')[]
     ok: boolean
     outcome: 'restarted' | 'skipped' | 'failed'
     reason?: string

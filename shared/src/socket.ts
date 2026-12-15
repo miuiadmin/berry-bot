@@ -280,6 +280,7 @@ export type MachineUpdateStateAck = {
 }
 
 export interface ServerToClientEvents {
+    'observation-ready': () => void
     update: (data: Update, ack?: (response: CancelQueuedMessageAck & { accepted?: boolean }) => void) => void
     'rpc-request': (data: { method: string; params: string; callId?: string }, callback: (response: string) => void) => void
     'rpc-cancel': (data: { callId: string }) => void
@@ -330,6 +331,8 @@ export interface ClientToServerEvents {
   /** CLI agent finished session/load (or equivalent) and can accept prompts. */
     'session-ready': (data: { sid: string; time: number }) => void
     'session-end': (data: { sid: string; time: number; reason?: SessionEndReason }) => void
+    /** CLI-only, optional diagnostic channel. Empty batch negotiates collection. */
+    'observation-batch': (events: import('./observation').ObservationEvent[], ack: (reply: import('./observation').ObservationAck) => void) => void
     /**
      * Machine-scoped notice that a runner's child process for a Berry Bot session
      * exited without going through the normal session-end handshake (crash,

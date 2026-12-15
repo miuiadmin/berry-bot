@@ -1557,7 +1557,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
     // A bot lives in its home chat: archiving that conversation archives the bot too, so it is never the one-click archive and the confirmation names the bot.
     const botHomeChat = useBotHomeChatGuard(api, s.id)
     const holdPanel = useContext(CollapsiblePanelHoldContext)
-    const overlayOpen = menuOpen || renameOpen || linkPrOpen || exportOpen || archiveOpen || forkFlowOpen
+    const overlayOpen = menuOpen || renameOpen || linkPrOpen || exportOpen || archiveOpen || forkFlowOpen || restart.stage !== 'idle'
     useEffect(() => {
         if (!overlayOpen || !holdPanel) return
         holdPanel(true)

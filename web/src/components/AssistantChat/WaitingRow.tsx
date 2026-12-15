@@ -2,6 +2,7 @@ import type { DecryptedMessage } from '@/types/api'
 import type { QueuedRowActions } from '@/components/AssistantChat/queuedMessageActions'
 import { useTranslation } from '@/lib/use-translation'
 import { getQueuedMessagePreview } from '@/lib/queuedMessageRules'
+import { DeliveryNotice, useDeliveryNotice } from './DeliveryNotice'
 import { FromTaskChip } from '@/components/AssistantChat/messages/user-bubble'
 import {
     CANCEL_BUTTON_CLASS,
@@ -31,6 +32,7 @@ import {
 export function WaitingRow(props: { msg: DecryptedMessage; position: number; actions: QueuedRowActions | undefined }) {
     const { t } = useTranslation()
     const { msg, actions } = props
+    const notice = useDeliveryNotice(msg, actions)
     const { text, attachmentNames } = getQueuedMessagePreview(msg)
     const fromTask = actions?.fromTask ?? false
     const cancelLabel = fromTask
@@ -59,7 +61,7 @@ export function WaitingRow(props: { msg: DecryptedMessage; position: number; act
                         {text}
                     </span>
                 ) : null}
-                {actions?.steerPending && !unsettled ? (
+                {actions?.steerPending && !unsettled && !notice ? (
                     <div className="mt-1 flex items-center gap-1 text-xs text-[var(--app-hint)]">
                         <svg className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
@@ -68,7 +70,7 @@ export function WaitingRow(props: { msg: DecryptedMessage; position: number; act
                         {t('queuedMessages.steerRequesting')}
                     </div>
                 ) : null}
-                {unsettled ? (
+                {notice ? <DeliveryNotice notice={notice} actions={actions} /> : unsettled ? (
                     <div className={`mt-1 text-xs ${actions?.waitingForCompaction ? 'text-[var(--app-hint)]' : 'text-[var(--app-warning-text)]'}`}>
                         {t(actions?.waitingForCompaction
                             ? 'queuedMessages.compactionPending'
@@ -104,7 +106,7 @@ export function WaitingRow(props: { msg: DecryptedMessage; position: number; act
                 ) : null}
             </div>
             <div className={ROW_BUTTON_GROUP_CLASS}>
-                {actions?.needsResolution && !actions.waitingForCompaction ? (
+                {actions?.needsResolution && !fromTask && !actions.waitingForCompaction ? (
                     <button
                         type="button"
                         aria-label={t('queuedMessages.retryOutcome')}

@@ -72,6 +72,11 @@ import { ModelCallAudit } from './modelCallAudit'
  *   · a runner that connects again while its old socket still answers calls
  *     keeps that socket until they end — a minute at most: a runner being
  *     replaced, by a newer build of itself, must not lose the calls under way;
+ *   · a call that finds no holder — a machine online by its heartbeat whose
+ *     runner is only replacing its relay socket, and is back within a second
+ *     or so — waits a short bounded while for it: only a call nothing was
+ *     sent for yet (one handed to a runner is the runner's, never replayed),
+ *     and off at once when the caller hangs up or the token stops being live;
  *   · one audit row per call and per refusal — never a key, a token, or content;
  *   · nothing is sent to a runner without looking at what Bun did with it: a
  *     message the server could not queue is gone (it answers 0), so the call it
@@ -235,6 +240,14 @@ class Counters {
 const RELAY_SILENT_MS = 60_000
 /** A replaced runner socket keeps answering the calls under way on it for this long at most. */
 const MODEL_RELAY_DRAIN_TIMEOUT_MS = 60_000
+/**
+ * How long a call that found no holder connected may wait for one to come back: the gap while a
+ * runner replaces its relay socket — an agent handoff, a restart of its own — is a second at
+ * most. `BERRY_MODEL_RELAY_RECONNECT_WAIT_MS` says otherwise.
+ */
+const MODEL_RELAY_RECONNECT_WAIT_MS = 1_500
+/** At most this many calls wait for a holder at once; past it, a call that found none is refused outright. */
+const MODEL_RELAY_MAX_HOLDER_WAITERS = 128
 const DEFAULT_STREAM_HIGH_WATER_MARK_BYTES = 4 * 1024 * 1024
 const DEFAULT_MAX_WS_BUFFERED_BYTES = 16 * 1024 * 1024
 const DEFAULT_SAVE_DEBOUNCE_MS = 250
@@ -293,6 +306,14 @@ export interface ModelRelayDeps {
     tokenIdleMs?: number
     /** How long a replaced runner socket goes on answering the calls under way on it. */
     drainTimeoutMs?: number
+    /**
+     * How long a call not yet handed to any runner may wait for the holder's relay socket to come
+     * back — the gap of a runner replacing its socket (an agent handoff, a restart of its own);
+     * only for a machine online by its heartbeat. Zero waits for no one.
+     */
+    reconnectWaitMs?: number
+    /** At most this many calls wait for a holder at once. */
+    maxHolderWaiters?: number
     /** How often each runner socket is pinged. */
     pingMs?: number
     /**
@@ -343,6 +364,8 @@ export class ModelRelayService {
     private readonly sendQueues = new Map<RelaySocket, SocketSendQueue>()
     /** A replaced runner socket that still answers calls, and when it is let go of. */
     private readonly draining = new Map<RelaySocket, ReturnType<typeof setTimeout>>()
+    /** Calls waiting for a machine's runner to connect its relay socket again, by machine. */
+    private readonly holderWaiters = new Map<string, Set<() => void>>()
     private readonly sessions = new Map<string, SessionRecord>()
     private readonly byHash = new Map<string, { sessionId: string; token: SessionToken }>()
     private readonly streams = new Map<number, Stream>()
@@ -378,6 +401,10 @@ export class ModelRelayService {
     private readonly maxCallMs: number
     private readonly tokenIdleMs: number
     private readonly drainTimeoutMs: number
+    private readonly reconnectWaitMs: number
+    private readonly maxHolderWaiters: number
+    /** Calls waiting for a holder right now: kept to `maxHolderWaiters`. */
+    private holderWaitCount = 0
     private readonly pingMs: number
     private readonly pongTimeoutMs: number
     private readonly enforceAppPong: boolean
@@ -408,6 +435,10 @@ export class ModelRelayService {
         this.summaryEveryMs = deps.summaryEveryMs ?? SUMMARY_EVERY_MS
         this.notify = deps.notify
         this.drainTimeoutMs = deps.drainTimeoutMs ?? MODEL_RELAY_DRAIN_TIMEOUT_MS
+        this.reconnectWaitMs = deps.reconnectWaitMs !== undefined
+            ? Math.max(0, Math.floor(deps.reconnectWaitMs))
+            : parsePositiveMsEnv('BERRY_MODEL_RELAY_RECONNECT_WAIT_MS') ?? MODEL_RELAY_RECONNECT_WAIT_MS
+        this.maxHolderWaiters = Math.max(0, Math.floor(deps.maxHolderWaiters ?? MODEL_RELAY_MAX_HOLDER_WAITERS))
         this.pingMs = deps.pingMs ?? MODEL_RELAY_PING_MS
         this.pongTimeoutMs = deps.pongTimeoutMs ?? MODEL_RELAY_PONG_TIMEOUT_MS
         this.enforceAppPong = deps.pongTimeoutMs !== undefined
@@ -629,6 +660,8 @@ export class ModelRelayService {
             this.byHash.delete(dropped.hash)
             for (const ws of this.sockets.values()) this.tell(ws, { t: 'revoke', session: input.sessionId, tokenHash: dropped.hash })
         }
+        // A call waiting for a holder on one of those tokens is off it now.
+        this.wakeAllHolderWaiters()
         this.register(input.sessionId, next, minted)
         this.saveTokens()
         this.log(`token issued for session ${input.sessionId} on machine ${input.machine} (${keys.length} gateway(s))`)
@@ -670,6 +703,8 @@ export class ModelRelayService {
         this.sessions.delete(sessionId)
         for (const token of record.tokens) this.byHash.delete(token.hash)
         for (const ws of this.sockets.values()) this.tell(ws, { t: 'revoke', session: sessionId })
+        // A call waiting for a holder on one of the session's tokens is off it now, not kept till its wait runs out.
+        this.wakeAllHolderWaiters()
         this.saveTokens()
         return true
     }
@@ -719,6 +754,8 @@ export class ModelRelayService {
         this.window.opened += 1
         this.relayDownSince.delete(ws.data.machineId)
         ws.data.heardFrom = this.now()
+        // A call waiting for this machine's runner to bring its relay socket back has it now.
+        this.wakeHolderWaiters(ws.data.machineId)
         if (previous && previous !== ws) {
             // The old socket goes on answering the calls under way on it — no longer than `drainTimeoutMs` — and is let go of as soon as they end.
             if (this.hasActiveStreams(previous)) this.startDraining(previous)
@@ -968,7 +1005,23 @@ export class ModelRelayService {
             const [reason, reasonCode, provider] = this.noHolderConnected(key)
             return refuse(503, reason, reasonCode, provider)
         }
-        const ws = this.holderOf(key)
+        let ws = this.holderOf(key)
+        // One wait for a holder per call, not one per check: what the first wait spent of it is gone.
+        let reconnectLeft = this.reconnectWaitMs
+        if (!ws && this.holderReconnectExpected(key) && this.holderWaitCount < this.maxHolderWaiters) {
+            // The holder's runner is replacing its relay socket — an agent handoff, a restart of its own —
+            // and is back within a second or so; a call nothing has been sent for yet may wait that long
+            // instead of being refused outright. A call handed to a runner never comes here.
+            const waitBegan = this.now()
+            const waited = await this.waitForHolder(key, found.token, reconnectLeft, req.signal)
+            if (waited === 'withdrawn') return refuse(401, 'not a token of any live session', 'token-unknown')
+            if (waited === undefined) return noHolder()
+            // The wait ended; the token, the caller and the holder are taken as they stand now.
+            if (this.byHash.get(found.token.hash)?.token !== found.token) return refuse(401, 'not a token of any live session', 'token-unknown')
+            if (req.signal.aborted) return noHolder()
+            ws = this.holderOf(key)
+            reconnectLeft = Math.max(0, reconnectLeft - (this.now() - waitBegan))
+        }
         if (!ws) return noHolder()
         // Too much is already waiting on that socket (kernel send buffer + queued
         // round-robin body chunks): refuse new calls so frames of another call are
@@ -1011,7 +1064,18 @@ export class ModelRelayService {
         // What was so before the body was read may not be any more: the session may have ended, the runner
         // closed its socket (a restart, the hub's own restart a moment ago). Look again.
         if (this.byHash.get(found.token.hash)?.token !== found.token) return refuse(401, 'not a token of any live session', 'token-unknown')
-        const holder = this.holderOf(key)
+        let holder = this.holderOf(key)
+        if (!holder && reconnectLeft > 0 && this.holderReconnectExpected(key) && this.holderWaitCount < this.maxHolderWaiters) {
+            // The holder went away while the body was read: the same short wait, for what is left of it.
+            const waited = await this.waitForHolder(key, found.token, reconnectLeft, req.signal)
+            if (waited === 'withdrawn') return refuse(401, 'not a token of any live session', 'token-unknown')
+            if (waited !== undefined) {
+                // The wait ended; the token, the caller and the holder are taken as they stand now.
+                if (this.byHash.get(found.token.hash)?.token !== found.token) return refuse(401, 'not a token of any live session', 'token-unknown')
+                if (req.signal.aborted) return noHolder()
+                holder = this.holderOf(key)
+            }
+        }
         if (!holder) return noHolder()
         // Re-check holder socket backpressure after reading the request body in case
         // another concurrent call filled the socket queue while awaiting arrayBuffer().
@@ -1237,6 +1301,80 @@ export class ModelRelayService {
             if (ws && ws.readyState === 1) return ws
         }
         return undefined
+    }
+
+    /**
+     * Whether a call that found no holder connected should wait for one: only when a machine that
+     * holds the key is online by its heartbeat — a runner replacing its relay socket — never when
+     * the hub cannot say, nor when the machine is simply not online.
+     */
+    private holderReconnectExpected(key: string): boolean {
+        if (this.reconnectWaitMs <= 0) return false
+        const holders = this.holders.get(key) ?? []
+        return this.machineOnline !== undefined && holders.some((machineId) => this.machineOnline!(machineId))
+    }
+
+    /** A machine's runner connected its relay socket: the calls waiting for it look again. */
+    private wakeHolderWaiters(machineId: string): void {
+        const waiting = this.holderWaiters.get(machineId)
+        if (!waiting) return
+        for (const check of [...waiting]) check()
+        if (waiting.size === 0) this.holderWaiters.delete(machineId)
+    }
+
+    /** Every call that waits for a holder looks again: a token may have stopped being live, which ends its wait. */
+    private wakeAllHolderWaiters(): void {
+        for (const machineId of [...this.holderWaiters.keys()]) this.wakeHolderWaiters(machineId)
+    }
+
+    /**
+     * The wait for a holder: bounded by `waitMs` of real time, woken when a machine that holds the
+     * key connects its relay socket, and over at once when the caller hangs up or the token stops
+     * being live — such a call is refused, never sent. Answers the socket to hand the call to,
+     * `'withdrawn'` when the token is no longer live, `undefined` when no holder came back. A call
+     * already handed to a runner never comes here: that one is the runner's, never replayed.
+     */
+    private waitForHolder(key: string, token: SessionToken, waitMs: number, signal: AbortSignal | undefined): Promise<RelaySocket | 'withdrawn' | undefined> {
+        return new Promise((resolve) => {
+            let settled = false
+            const wakes: Array<[string, Set<() => void>]> = []
+            const live = (): boolean => this.byHash.get(token.hash)?.token === token
+            let check!: () => void
+            const done = (answer: RelaySocket | 'withdrawn' | undefined): void => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                signal?.removeEventListener('abort', onAbort)
+                this.holderWaitCount -= 1
+                for (const [machineId, waiting] of wakes) {
+                    waiting.delete(check)
+                    if (waiting.size === 0) this.holderWaiters.delete(machineId)
+                }
+                resolve(answer)
+            }
+            // The wait's own end takes one last look, so a socket that arrived with the tick is not lost to it.
+            const timer = setTimeout(() => done(live() ? this.holderOf(key) : 'withdrawn'), waitMs)
+            timer.unref?.()
+            const onAbort = (): void => done(undefined)
+            signal?.addEventListener('abort', onAbort, { once: true })
+            check = (): void => {
+                if (!live()) return done('withdrawn')
+                if (signal?.aborted) return done(undefined)
+                const ws = this.holderOf(key)
+                if (ws !== undefined) done(ws)
+            }
+            for (const machineId of this.holders.get(key) ?? []) {
+                let waiting = this.holderWaiters.get(machineId)
+                if (waiting === undefined) {
+                    waiting = new Set()
+                    this.holderWaiters.set(machineId, waiting)
+                }
+                waiting.add(check)
+                wakes.push([machineId, waiting])
+            }
+            this.holderWaitCount += 1
+            check()
+        })
     }
 
     /** Tell the runners that hold one of the gateways' keys the token's hash — one runner only when `only` is named. */

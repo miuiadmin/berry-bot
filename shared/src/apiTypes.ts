@@ -111,7 +111,8 @@ export const HubSettingsResponseSchema = z.object({
      * The hub upgrades a device's Agent by itself once it reports an older build than the hub's (default on).
      * Off keeps every Agent upgrade a person's decision on that host.
      */
-    agentAutoUpgrade: z.boolean(),
+    // Pre-0.2.5 Core has no fleet updater. Never advertise it as enabled there.
+    agentAutoUpgrade: z.boolean().default(false),
     /** Developer-mode telemetry level. 0 = off (DEFAULT, opt-in only) — users must explicitly enable sharing. */
     telemetryLevel: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
     /** Where the effective level came from: env pin / settings.json / built-in default. */

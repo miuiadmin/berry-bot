@@ -884,13 +884,146 @@ describe('DshRemoteLauncher', () => {
         ])
     })
 
-    it('keeps the ordinary failure surface when a session-gone rejection arrives without a prior cancel', async () => {
-        // Without an armed cancel the same rejection is NOT an implicit
-        // session end: attributing it to a cancel that never happened would
-        // restart healthy sessions. Ordinary surface-and-continue only.
-        harness.supportsCancel = true
+    it('restores only the pinned native session after its explicit rejection without cancel', async () => {
         harness.supportsResume = true
         harness.promptErrorQueue = [new Error('Session not found: dsh-session-1')]
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('failed', {}, 'a')
+        queue.push('next', { imageAttachments: [] }, 'b')
+        queue.close()
+        const session = createSession(queue)
+        await new DshRemoteLauncher(session as never).launch()
+
+        expect(harness.resumeCalls).toEqual([expect.objectContaining({ sessionId: 'dsh-session-1' })])
+        expect(harness.newSessionCalls).toHaveLength(1)
+        expect(harness.promptSessionIds).toEqual(['dsh-session-1', 'dsh-session-1'])
+        expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'failed' }], [{ type: 'text', text: 'next' }]])
+        expect(consumed.mock.calls).toEqual([[['a']], [['b']]])
+        expect(session.onThinkingChange).toHaveBeenLastCalledWith(false)
+        expect(session.sendSessionEvent).toHaveBeenLastCalledWith({ type: 'ready' })
+    })
+
+    it('does not retry an ambiguous write even if its error text reads as transient', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('unknown', {}, 'a')
+        queue.push('next', { imageAttachments: [] }, 'b')
+        queue.close()
+        const session = createSession(queue)
+        harness.afterPromptWrite = async () => {
+            harness.afterPromptWrite = null
+            throw new Error('server_error: please retry')
+        }
+        await new DshRemoteLauncher(session as never, { turnRetries: 1, waitBeforeTurnRetry: async () => {} }).launch()
+        expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'unknown' }], [{ type: 'text', text: 'next' }]])
+        expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+        expect(consumed.mock.calls).toEqual([[['b']]])
+    })
+
+    it('requeues a refused reservation after the hub re-confirms queued, then sends it once', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        const session = createSession(queue)
+        let reserveAttempts = 0
+        session.client.reserveDshPromptDelivery = vi.fn(async () => {
+            reserveAttempts += 1
+            return reserveAttempts > 1
+        })
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'held' }]]))
+            expect(reserveAttempts).toBe(2)
+            expect(waits).toEqual([1_000])
+            // Evidence was requested on this connection before the requeue.
+            expect(session.client.setSteerDeliveryState).toHaveBeenCalledWith(['a'], 'queued')
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('consumed')
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('trying again in 1s (1/3)')
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('marks a refused reservation indeterminate once the retry budget is spent', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            // One original attempt plus the three budgeted retries.
+            expect(session.client.reserveDshPromptDelivery.mock.calls.filter(call => (call[0] as string[]).includes('a'))).toHaveLength(4)
+            expect(waits).toEqual([1_000, 4_000, 15_000])
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+            // Not dropped un-ACKed: the row is explicitly cancellable/retryable.
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: 'DSH prompt failed: Could not confirm the queued message is reserved for DSH; not sending'
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('does not retry a refused reservation the hub did not re-confirm as queued', async () => {
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('held', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
+        session.client.setSteerDeliveryState = vi.fn(async () => false)
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
+        })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            expect(session.client.reserveDshPromptDelivery.mock.calls.filter(call => (call[0] as string[]).includes('a'))).toHaveLength(1)
+            expect(waits).toEqual([])
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledTimes(1)
+            expect(session.client.emitSteerIndeterminate).toHaveBeenCalledWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe('indeterminate')
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('keeps the ordinary failure surface for a different native session id', async () => {
+        harness.supportsCancel = true
+        harness.supportsResume = true
+        harness.promptErrorQueue = [new Error('Session not found: other-session')]
         // Distinct modes keep the two messages as separate queue batches (an
         // empty image list is inert here — it only changes the mode hash).
         const session = createSessionWithBatches([
@@ -903,7 +1036,7 @@ describe('DshRemoteLauncher', () => {
 
         expect(session.sendSessionEvent).toHaveBeenCalledWith({
             type: 'message',
-            message: 'DSH prompt failed: Session not found: dsh-session-1'
+            message: 'DSH prompt failed: Session not found: other-session'
         })
         expect(harness.resumeCalls).toEqual([])
         expect(harness.newSessionCalls).toHaveLength(1)

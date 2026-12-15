@@ -31,7 +31,8 @@ export function RestartSessionDialog(props: {
     const { t } = useTranslation()
     const { restart } = props
     const [interruptBusy, setInterruptBusy] = useState(false)
-    const settled = restart.stage === 'settled'
+    const forcing = restart.forcing
+    const settled = restart.stage === 'settled' || restart.stage === 'unknown' || restart.stage === 'unsupported'
 
     // A destructive default that is remembered is one click away from cutting a turn: the box goes back to "off"
     // whenever the question is asked again, however the last one was closed (the same rule the batch confirm follows).
@@ -56,11 +57,13 @@ export function RestartSessionDialog(props: {
 
     return (
         <ConfirmDialog
+            key={forcing ? 'force' : 'normal'}
             isOpen={restart.stage !== 'idle'}
             onClose={restart.dismiss}
-            title={t('dialog.sessionRestart.title')}
-            description={t('dialog.sessionRestart.description', { name: props.sessionName })}
-            confirmLabel={t('dialog.sessionRestart.confirm')}
+            title={t(settled ? 'dialog.sessionRestart.result' : forcing ? 'dialog.sessionRestart.forceTitle' : 'dialog.sessionRestart.title')}
+            description={settled ? props.sessionName : t(forcing ? 'dialog.sessionRestart.forceDescription' : 'dialog.sessionRestart.description', { name: props.sessionName })}
+            hideConfirm={settled}
+            confirmLabel={t(forcing ? 'dialog.sessionRestart.forceConfirm' : 'dialog.sessionRestart.confirm')}
             confirmingLabel={t('dialog.sessionRestart.confirming')}
             isPending={restart.stage === 'starting'}
             isConfirmDisabled={restart.busy}
@@ -74,16 +77,20 @@ export function RestartSessionDialog(props: {
             destructive
             onConfirm={() => restart.start(interruptBusy)}
         >
-            <label className="flex items-start gap-2 text-sm text-[var(--app-fg)]">
-                <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={interruptBusy}
-                    disabled={restart.stage === 'starting'}
-                    onChange={(event) => setInterruptBusy(event.target.checked)}
-                />
-                <span>{t('dialog.sessionRestart.interruptBusy')}</span>
-            </label>
+            {!settled && !forcing ? (
+                <label className="flex items-start gap-2 text-sm text-[var(--app-fg)]">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={interruptBusy}
+                        disabled={restart.stage === 'starting'}
+                        onChange={(event) => setInterruptBusy(event.target.checked)}
+                    />
+                    <span>{t('dialog.sessionRestart.interruptBusy')}</span>
+                </label>
+            ) : null}
+            {restart.stage === 'unsupported' ? <p role="alert">{t('dialog.sessionRestart.unsupported')}</p> : null}
+            {restart.stage === 'unknown' ? <p role="alert">{t('dialog.sessionRestart.unknown')}</p> : null}
             {restart.busy ? (
                 <p className="mt-2 text-sm leading-snug text-[var(--app-hint)]">
                     {t('dialog.sessionRestart.busy')}
@@ -94,7 +101,7 @@ export function RestartSessionDialog(props: {
                     {restartErrorText(t, restart.error)}
                 </p>
             ) : null}
-            {outcomeWords ? (
+            {settled && outcomeWords ? (
                 <p
                     role="status"
                     className={`mt-2 text-sm leading-snug ${asResult?.status === 'failed'
@@ -105,6 +112,15 @@ export function RestartSessionDialog(props: {
                 >
                     {outcomeWords}
                 </p>
+            ) : null}
+            {restart.askForce ? (
+                <button
+                    type="button"
+                    className="mt-2 min-h-11 max-w-full whitespace-normal text-left text-sm text-red-600 underline dark:text-red-400"
+                    onClick={restart.askForce}
+                >
+                    {t('dialog.sessionRestart.force')}
+                </button>
             ) : null}
         </ConfirmDialog>
     )

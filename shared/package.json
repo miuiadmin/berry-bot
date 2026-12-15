@@ -1,7 +1,7 @@
 {
     "name": "@berry/protocol",
     "private": true,
-    "version": "0.2.5",
+    "version": "0.2.6",
     "type": "module",
     "main": "./src/index.ts",
     "types": "./src/index.ts",
@@ -37,6 +37,7 @@
         "./usage": "./src/usage.ts",
         "./usageQuery": "./src/usageQuery.ts",
         "./settingsFileLock": "./src/settingsFileLock.ts",
+        "./observation": "./src/observation.ts",
         "./telemetry": "./src/telemetry.ts",
         "./agentCliSpawnLease": "./src/agentCliSpawnLease.ts",
         "./agentModelConfig": "./src/agentModelConfig.ts",

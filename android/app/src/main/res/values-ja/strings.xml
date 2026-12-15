@@ -1273,7 +1273,11 @@
     <string name="chat_notice_send_cancel_not_reached">キャンセルをサーバーに届けられませんでした。もう一度試します</string>
     <string name="chat_notice_send_cancel_too_late">エージェントがすでにこのメッセージを取り込んだため、キャンセルできませんでした。</string>
     <string name="chat_notice_send_cancel_failed">キャンセルできませんでした。メッセージは残っています</string>
-    <string name="chat_notice_send_cancel_busy">キャンセルを確認できませんでした。メッセージは残っています。少ししてからもう一度試してください</string>
+    <string name="chat_notice_send_cancel_busy">キャンセルは未確認です。再送せず配信状態を確認してください。</string>
+    <string name="queued_awaiting_pickup">サーバーは受信しましたが、エージェントの受信は未確認です。</string>
+    <string name="queued_delivery_uncertain">配信結果は未確認です。エージェントが受信済みの可能性があります。</string>
+    <string name="queued_pickup_guidance">再送せず、停止したままならセッションメニューから再起動してください。バックグラウンド処理で止まる場合は強制再起動の確認内容を確認してください。</string>
+    <string name="queued_pickup_confirmed">エージェントの受信を確認しました。タスク完了を意味しません。</string>
     <string name="chat_notice_send_cancelled_unconfirmed">キューから削除しましたが、エージェントに接続できません。すでに受け取っている場合は実行されることがあります。</string>
     <string name="chat_notice_send_cancel_unconfirmed">キャンセルを確認できませんでした。会話を確認してください</string>
     <string name="chat_notice_send_edit_draft_kept">入力欄に下書きがあるため、このメッセージは元のまま残しました。</string>

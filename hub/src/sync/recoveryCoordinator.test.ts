@@ -6,7 +6,7 @@ import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore } from '../store/recoveryStore'
 import { RecoveryCoordinator } from './recoveryCoordinator'
 
-function fixture(probe: () => Promise<boolean | 'native_ready'> = async () => true, resumeIdle?: () => Promise<boolean>, resumeBlocked?: () => boolean) {
+function fixture(probe: () => Promise<boolean | 'native_ready'> = async () => true, resumeIdle?: () => Promise<boolean>, resumeBlocked?: () => boolean, store = new RecoveryStore(':memory:')) {
     let now = 1_000
     let authorized = true
     let probes = 0
@@ -15,7 +15,6 @@ function fixture(probe: () => Promise<boolean | 'native_ready'> = async () => tr
         metadata: { machineId: 'm', path: '/fixture', flavor: 'dsh', startedBy: 'runner', hostStartMarker: 'start-1', dshSessionId: 'native' }
     } as Session
     const machine = { namespace: 'ns', id: 'm', active: true, runnerState: { status: 'running', startedAt: 10 } } as Machine
-    const store = new RecoveryStore(':memory:')
     const coordinator = new RecoveryCoordinator(store, {
         resumeIdle, resumeBlocked, now: () => now, session: () => session, machine: () => machine,
         authorized: () => authorized, nativeId: s => s.metadata?.dshSessionId,
@@ -63,6 +62,8 @@ describe('recovery coordinator', () => {
         await f.coordinator.tick()
         expect(f.item()).toMatchObject({ status: 'waiting', reason: 'device_offline' })
         expect(f.item().nextCheckAt).toBeGreaterThan(1000)
+        for (let i = 0; i < 10; i++) f.coordinator.heartbeat(f.machine, ['s'], true)
+        expect(f.item().attempts).toBe(1)
         f.machine.active = true
         f.coordinator.heartbeat(f.machine, ['s'], true)
         await new Promise<void>(resolve => setImmediate(resolve))
@@ -214,6 +215,110 @@ describe('recovery coordinator', () => {
     })
 })
 
+
+describe('read-only verification backoff', () => {
+    it('ramps repeated superseded runs, caps at 15 minutes and keeps uncertainty across missing evidence', async () => {
+        const f = fixture()
+        try {
+            f.session.activeTurnStartedAt = 100
+            f.coordinator.heartbeat(f.machine, ['s'], false)
+            f.coordinator.record([f.session], 'disconnect')
+            f.session.activeTurnStartedAt = 200
+            for (let attempt = 1; attempt <= 26; attempt++) {
+                f.coordinator.heartbeat(f.machine, ['s'], false)
+                await f.coordinator.tick()
+                const row = f.item()
+                expect(row).toMatchObject({ attempts: attempt, reason: 'run_superseded', status: 'uncertain' })
+                const delay = row.nextCheckAt! - row.updatedAt
+                if (attempt === 9) expect(delay).toBe(30_000)
+                if (attempt === 10 || attempt === 14) {
+                    const base = attempt === 10 ? 60_000 : 120_000
+                    expect(delay).toBeGreaterThanOrEqual(base)
+                    expect(delay).toBeLessThanOrEqual(base * 1.2)
+                }
+                if (attempt === 26) expect(delay).toBe(900_000)
+                f.advance(delay - 1)
+                await f.coordinator.tick()
+                expect(f.item()).toEqual(row)
+                f.advance(1)
+            }
+            await f.coordinator.tick()
+            expect(f.item()).toMatchObject({ reason: 'inventory_required', status: 'uncertain' })
+            expect(f.item().nextCheckAt! - f.item().updatedAt).toBe(30_000)
+            expect(f.probes()).toBe(0)
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+
+    it('adopts a persisted 0.2.2 schedule and coalesces repeated registrations until fresh evidence', async () => {
+        const dir = mkdtempSync(join(import.meta.dir, '.recovery-test-'))
+        const path = join(dir, 'legacy.db')
+        const first = fixture(undefined, undefined, undefined, new RecoveryStore(path))
+        first.coordinator.record([first.session], 'disconnect')
+        const original = first.item()
+        first.coordinator.stop()
+        first.store.close()
+        const db = new Database(path)
+        db.run(`UPDATE recovery_item SET attempts=301, reason='identity_unverified', status='uncertain', nextCheckAt=31000`)
+        db.close()
+        const f = fixture(undefined, undefined, undefined, new RecoveryStore(path))
+        try {
+            f.advance(30_000)
+            f.session.metadata!.hostPid = 99
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            await Bun.sleep(0)
+            expect(f.item()).toMatchObject({ actionId: original.actionId, attempts: 302, status: 'uncertain', nextCheckAt: 931_000 })
+            f.coordinator.checkpoint(f.session)
+            expect(f.item().nextCheckAt).toBe(931_000)
+            for (let i = 0; i < 10; i++) {
+                f.coordinator.registered('ns', 'm')
+                f.coordinator.heartbeat(f.machine, ['s'], true)
+                await Bun.sleep(0)
+            }
+            expect(f.item()).toMatchObject({ attempts: 302, reason: 'identity_unverified', nextCheckAt: 61_000 })
+            expect(f.probes()).toBe(0)
+            delete f.session.metadata!.hostPid
+            f.advance(30_000)
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            await Bun.sleep(0)
+            expect(f.item()).toMatchObject({ status: 'recovered', nextCheckAt: null })
+            expect(f.probes()).toBe(1)
+        } finally { f.coordinator.stop(); f.store.close(); rmSync(dir, { recursive: true, force: true }) }
+    })
+
+    it('wakes a live-only busy check on matching idle but never revives a stopped row', async () => {
+        const f = fixture()
+        try {
+            f.coordinator.heartbeat(f.machine, ['s'], false)
+            f.coordinator.record([f.session], 'disconnect')
+            f.session.thinking = true
+            await f.coordinator.tick()
+            f.session.thinking = false
+            f.coordinator.checkpoint(f.session)
+            expect(f.item()).toMatchObject({ status: 'uncertain', nextCheckAt: 1000 })
+            f.coordinator.cancel('s', 'stopped')
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            await f.coordinator.tick()
+            expect(f.item()).toMatchObject({ status: 'cancelled', reason: 'stopped', nextCheckAt: null })
+            expect(f.probes()).toBe(0)
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+
+    it('clips the final interval and never wakes terminal review', async () => {
+        const f = fixture()
+        try {
+            f.coordinator.record([f.session], 'disconnect')
+            f.advance(86_399_999)
+            await f.coordinator.tick()
+            expect(f.item().nextCheckAt).toBe(f.item().deadlineAt)
+            f.advance(1)
+            await f.coordinator.tick()
+            f.coordinator.heartbeat(f.machine, ['s'], true)
+            await f.coordinator.tick()
+            expect(f.item()).toMatchObject({ status: 'attention', nextCheckAt: null, attempts: 2 })
+            expect(f.probes()).toBe(0)
+        } finally { f.coordinator.stop(); f.store.close() }
+    })
+})
 
 describe('automatic recovery requires positive exit proof', () => {
     it('leaves the lease untouched while blocked, then keeps wrapper-only replies uncertain', async () => {

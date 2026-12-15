@@ -258,6 +258,8 @@ export interface RunnerRelayDeps {
 }
 
 export interface RunnerRelay {
+    /** A planned upgrade must not abort an accepted call, including partially received bodies. */
+    hasPendingCalls: () => boolean
     stop: () => Promise<void>
     connected: () => boolean
     /**
@@ -1066,6 +1068,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
         .catch(() => audit({ event: 'keys-read', gateways: 0 }))
     connect()
     return {
+        hasPendingCalls: () => busy() || pendingZeroBody.size > 0 || (ws?.bufferedAmount ?? 0) > 0,
         connected: () => ws !== null && ws.readyState === 1,
         hubSocket: (event, entry) => {
             if (event === 'disconnected') {

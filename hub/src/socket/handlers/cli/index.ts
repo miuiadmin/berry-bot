@@ -6,6 +6,7 @@ import type { TerminalRegistry } from '../../terminalRegistry'
 import type { CliSocketWithData, SocketServer } from '../../socketTypes'
 import type { AccessErrorReason, AccessResult } from './types'
 import type { MachineAlivePayload, SessionChildExitedHandler } from './machineHandlers'
+import { registerObservations } from './observations'
 import { registerMachineHandlers } from './machineHandlers'
 import { registerRpcHandlers } from './rpcHandlers'
 import { registerSessionHandlers } from './sessionHandlers'
@@ -188,6 +189,7 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
         }
         : undefined
     )
+    registerObservations(socket, store)
     registerSessionHandlers(socket, {
         store,
         resolveSessionAccess,

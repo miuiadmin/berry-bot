@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,6 +49,7 @@ import app.berry.companion.ui.components.rememberSpinnerTurns
 import app.berry.companion.ui.theme.BerryPalette
 import app.berry.companion.ui.theme.BerryTypography
 import app.berry.companion.ui.theme.berryTokens
+import kotlinx.coroutines.delay
 
 /** What is happening to a row the agent does not have yet (web `UserSendPhase`, plus the words it says while a delivery is still settling). */
 internal enum class SendPhase(@StringRes val label: Int) {
@@ -101,6 +104,61 @@ internal fun sendPhaseOf(
     row.parked -> SendPhase.Parked
     row.queued && agentBusy -> SendPhase.Waiting
     else -> SendPhase.Sending
+}
+
+/** Elapsed time changes wording only. Neither pickup nor failure is inferred from the deadline. */
+internal fun QueuedRowUi.pickupDeadline(): Long? {
+    val created = createdAt ?: return null
+    if (parked || waitingForCompaction) return null
+    return maxOf(created, scheduledAt ?: 0L).coerceAtMost(Long.MAX_VALUE - 60_000L) + 60_000L
+}
+
+@StringRes
+internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
+    if (cancelUnconfirmed) return R.string.chat_notice_send_cancel_busy
+    if (parked || waitingForCompaction || isScheduledLater(now)) return null
+    if (indeterminate && fromTask) return R.string.queued_delivery_uncertain
+    if (now < (pickupDeadline() ?: return null)) return null
+    return if (indeterminate || deliveryPending || sending || steerPending || id == localId) {
+        R.string.queued_delivery_uncertain
+    } else R.string.queued_awaiting_pickup
+}
+
+@Composable
+internal fun rememberDeliveryNotice(row: QueuedRowUi): Int? {
+    val deadline = row.pickupDeadline()
+    if (deadline == null || row.cancelUnconfirmed || (row.indeterminate && row.fromTask)) return row.deliveryNoticeAt(System.currentTimeMillis())
+    // One wake-up per mounted row, not a polling loop or a transcript-wide clock.
+    val due by produceState(System.currentTimeMillis() >= deadline, deadline, row.id) {
+        val remaining = deadline - System.currentTimeMillis()
+        value = remaining <= 0
+        if (remaining > 0) {
+            delay(remaining)
+            value = true
+        }
+    }
+    return if (due) row.deliveryNoticeAt(deadline) else null
+}
+
+@Composable
+internal fun DeliveryNotice(row: QueuedRowUi, @StringRes notice: Int, onCheck: ((String) -> Unit)?) {
+    Column(Modifier.padding(top = 4.dp).testTag("queued-delivery-notice")) {
+        Text(
+            text = stringResource(notice) + " " + stringResource(R.string.queued_pickup_guidance),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.berryTokens.fg,
+        )
+        if (onCheck != null && row.localId != null) {
+            Text(
+                text = stringResource(R.string.send_receipt_check),
+                style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                color = MaterialTheme.berryTokens.link,
+                modifier = Modifier.testTag("queued-delivery-check")
+                    .clickable(enabled = !row.queuedOperationPending, role = Role.Button) { onCheck(row.id) }
+                    .padding(vertical = 10.dp),
+            )
+        }
+    }
 }
 
 /** Which surface the line is drawn on: a prompt's bubble in its own colours, or the pending panel's row. */
@@ -372,6 +430,7 @@ internal fun RowScope.WaitingRowActions(
     val ink = sendLineInk(surface)
     val requestingSteer = !row.sending && row.steerPending && !row.waitingForCompaction && !row.deliveryPending
     when {
+        row.fromTask -> Unit // The task owns delivery. Skip and a read-only check are the only choices.
         row.indeterminate -> SendLineButton(
             stringResource(R.string.pending_action_retry), row.canAct && !row.steerPending, { onRetry(row.id) }, "pending-row-retry", ink, overhang,
         ) {

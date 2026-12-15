@@ -468,3 +468,21 @@ describe('telemetry level via hub-settings patch', () => {
         }
     })
 })
+
+it('exposes the bounded operational timeline only to the authenticated owner namespace', async () => {
+    const store = new Store(':memory:')
+    try {
+        const {app,dataDir} = await createApp(store)
+        await store.telemetry.refreshLevel(dataDir)
+        const path='/api/telemetry/operations'
+        expect((await app.request(path)).status).toBe(401)
+        expect((await app.request(path,{headers:await authHeaders('sibling')})).status).toBe(403)
+        const headers=await authHeaders()
+        for (const query of ['limit=201','limit=0','since=never','trace=not-a-digest']) {
+            expect((await app.request(`${path}?${query}`,{headers})).status).toBe(400)
+        }
+        const response=await app.request(path,{headers})
+        expect(response.headers.get('Cache-Control')).toBe('no-store')
+        expect(await response.json()).toEqual({enabled:true,rows:[]})
+    } finally { store.close() }
+})

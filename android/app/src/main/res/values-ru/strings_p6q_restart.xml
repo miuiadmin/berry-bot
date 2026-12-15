@@ -9,9 +9,17 @@
 <resources>
     <string name="restart_one_menu">Перезапустить сессию</string>
     <string name="restart_one_title">Перезапустить эту сессию?</string>
-    <string name="restart_one_description">Процесс «%1$s» будет завершён, и сессия откроется заново на той сборке, которую сейчас запускает runner её машины. Идущий ход будет прерван.</string>
+    <string name="restart_one_description">Процесс «%1$s» завершится. Сессия откроется на том же устройстве.</string>
+    <string name="restart_one_interrupt">Разрешить прервать текущий ход</string>
+    <string name="restart_one_result">Результат перезапуска</string>
     <string name="restart_one_confirm">Перезапустить</string>
     <string name="restart_one_confirming">Перезапускаем…</string>
+    <string name="restart_one_force_title">Принудительно перезапустить сессию?</string>
+    <string name="restart_one_force_description">Перезапустится только «%1$s». Текущий ход прервётся. Фоновые задачи могут остановиться или продолжить работу. Запрос не будет отправлен повторно.</string>
+    <string name="restart_one_force_confirm">Принудительно</string>
+    <string name="restart_one_unknown">Перезапуск мог состояться. Проверьте состояние сессии и фоновых задач перед новой попыткой.</string>
+    <string name="restart_one_force_unsupported">Сервер не поддерживает принудительный перезапуск. Обновите сервер и проверьте сессию.</string>
+    <string name="restart_one_force_offer">Принудительно…</string>
     <string name="restart_one_busy">В этом namespace уже идёт прогон перезапуска. Дождитесь его окончания или остановите его на странице настроек.</string>
 
     <string name="restart_all_skip_restart_too_soon">его перезапускали мгновение назад; этот раз пропущен</string>

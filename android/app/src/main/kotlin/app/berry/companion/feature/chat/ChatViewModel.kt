@@ -131,6 +131,7 @@ import app.berry.protocol.chat.ToolCallBlock
 import app.berry.protocol.chat.UserTextBlock
 import app.berry.protocol.chat.ThreadGoal
 import app.berry.protocol.wire.SessionRestartOutcomes
+import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
 import app.berry.protocol.wire.SessionRestartRun
 import app.berry.protocol.chat.VisibleChatBlock
@@ -928,6 +929,9 @@ data class QueuedRowUi(
     val canBeParked: Boolean = false,
     /** This row's Steer POST is awaiting its receipt, rather than agent delivery. */
     val steerPending: Boolean = false,
+    val createdAt: Long? = null,
+    val cancelUnconfirmed: Boolean = false,
+    val queuedOperationPending: Boolean = false,
 ) {
     /**
      * Web `isScheduledForLater`: due at a time still ahead of [now]. One whose
@@ -1183,6 +1187,9 @@ sealed interface ChatNotice {
 
     /** The hub could not confirm cancel because delivery is still busy (`cancelBusy`). */
     data object SendCancelBusy : ChatNotice
+    data object PickupConfirmed : ChatNotice
+    data object AwaitingPickup : ChatNotice
+    data object DeliveryUncertain : ChatNotice
 
     /** Underlying message deletion refused because the agent is currently responding. */
     data object DeleteMessageBusy : ChatNotice
@@ -1544,7 +1551,7 @@ class ChatViewModel internal constructor(
      * `POST /api/sessions/:id/restart` (web `api.restartSession`): this session onto the build its machine's runner
      * starts now. Null ⇒ the ⋮ menu carries no restart row (tests and previews without a hub's routes).
      */
-    private val restartSession: (suspend (String) -> SessionRestartResponse)? = null,
+    private val restartSession: (suspend (String, SessionRestartRequest) -> SessionRestartResponse)? = null,
     /**
      * `GET /api/maintenance/sessions/restart-all` (web `getCurrentSessionRestartRun`): the run of the moment in this
      * namespace — the gate the restart row says its reason with, since a single restart would race that run's own work.
@@ -2399,6 +2406,8 @@ class ChatViewModel internal constructor(
      */
     private val composerTouches = AtomicInteger(0)
     private val queuedOpPending = MutableStateFlow(false)
+    // Only presentation state; queued-state and SSE remain authoritative for pickup.
+    private val unconfirmedSkips = MutableStateFlow<Set<String>>(emptySet())
     private val steerRequestKey = MutableStateFlow<String?>(null)
 
     /** True while a queued-message cancel/edit/retry/deliver-now is in flight; keeps [PendingPanelHost] open. */
@@ -2571,8 +2580,8 @@ class ChatViewModel internal constructor(
         } else {
             SingleSessionRestart(
                 gateway = object : SingleSessionRestartGateway {
-                    override suspend fun restart(sessionId: String): SessionRestartResponse =
-                        restartSession.invoke(sessionId)
+                    override suspend fun restart(sessionId: String, request: SessionRestartRequest): SessionRestartResponse =
+                        restartSession.invoke(sessionId, request)
 
                     override suspend fun currentRun(): SessionRestartRun? = currentRestartRun.invoke()
                 },
@@ -2966,7 +2975,7 @@ class ChatViewModel internal constructor(
     internal val waiting: StateFlow<WaitingModel> = windowStore
         .filterNotNull()
         .flatMapLatest { store ->
-            val steerAndQueue = combine(queueTicks, steerRequestKey) { _, steer -> steer }
+            val steerAndQueue = combine(queueTicks, steerRequestKey, unconfirmedSkips) { _, steer, _ -> steer }
             combine(store.state, queuedOpPending, sessionStateFlow(), parkedTick, steerAndQueue) { window, opPending, session, _, steer ->
                 buildWaiting(window, opPending, session, steer)
             }
@@ -7688,6 +7697,10 @@ class ChatViewModel internal constructor(
         restartMachine?.probeRun()
     }
 
+    fun askForceRestart(target: String) {
+        restartMachine?.askForce(target)
+    }
+
     /** Closes the dialog; the hub's own work (if any) is its own. */
     fun dismissRestart() {
         restartMachine?.dismiss()
@@ -7703,10 +7716,10 @@ class ChatViewModel internal constructor(
      * operator's language and by the code the hub gave, and never as a toast:
      * `429 restart_too_soon` is a sentence about waiting.
      */
-    fun startRestart() {
+    fun startRestart(forceFor: String? = null, includeBusy: Boolean = false) {
         val machine = restartMachine ?: return
         scope.launch {
-            val answer = machine.start() ?: return@launch
+            val answer = machine.start(forceFor, includeBusy) ?: return@launch
             if (answer.outcome != SessionRestartOutcomes.RESTARTED) return@launch
             try {
                 sessionStore.loadSessionDetail(sessionId)
@@ -8143,6 +8156,11 @@ class ChatViewModel internal constructor(
     private suspend fun cancelRow(messageId: String) {
         val store = awaitWindowStore()
         val row = store.state.value.messages.firstOrNull { it.id == messageId } ?: return
+        if (isSessionTaskMessageLocalId(row.localId)) {
+            // Keep the row mounted throughout DELETE: concurrent pickup/cancel SSE must have a target.
+            if (row.isQueuedForInvocation && !row.isOptimistic) skipTaskPrompt(store, row)
+            return
+        }
         val localId = row.localId ?: row.id
         val hasServerEcho = row.localId == null || row.id != row.localId
         // An attempt of this message still on this device is stopped first, whatever the hub holds of it.
@@ -8260,14 +8278,10 @@ class ChatViewModel internal constructor(
      *
      * @return the hub's verdict, or null on guard/error. With [announce], how
      * a cancel of the user's own went is said out loud, as the web's does.
-     * [automatic] is the page's own request (web `automatic: true`): a `busy`
-     * answer then leaves an already unknown row for the reader to decide on,
-     * instead of taking it off the selector.
      */
     private suspend fun cancelQueuedInternal(
         row: WindowMessage,
         announce: Boolean,
-        automatic: Boolean = false,
     ): String? {
         if (queuedOpPending.value) return null
         if (!queuedOpPending.compareAndSet(expect = false, update = true)) return null
@@ -8280,11 +8294,7 @@ class ChatViewModel internal constructor(
             if (response.status == "invoked" && invokedMessage != null) {
                 store.appendOptimistic(invokedMessage.asWindowMessage(MessageStatus.Sent))
             } else if (response.status == "busy") {
-                // Web #1839: a row the reader could not settle either — it was
-                // already an unknown delivery when this cancel was asked — is
-                // taken off the selector (its second cancel clears the bar)
-                // before the read-back below, while the conversation keeps it.
-                if (!automatic && row.deliveryUnconfirmed) store.dismissQueuedRow(localId)
+                // Repeated busy answers are still not cancellation receipts. Never dismiss a waiting row.
                 holdBusyCancel(store, row)
             }
             // The outcome is said out loud, except a `cancelled` that is only the first half of an edit.
@@ -8332,10 +8342,94 @@ class ChatViewModel internal constructor(
         }
     }
 
+    private suspend fun skipTaskPrompt(store: MessageWindowStore, row: WindowMessage) {
+        val key = row.localId ?: return
+        if (!queuedOpPending.compareAndSet(false, true)) return
+        try {
+            val result = try {
+                api.cancelMessage(sessionId, row.id)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null // Lost response is not proof of cancellation. Read only; never repeat DELETE.
+            }
+            val current = store.state.value.messages.firstOrNull { it.localId == key }
+            val invoked = result?.message?.takeIf { it.localId == key }?.invokedAtOrNull
+            when {
+                current?.invokedAtOrNull != null -> notice(ChatNotice.SendCancelTooLate)
+                result?.status == "invoked" && invoked != null -> {
+                    store.markConsumed(listOf(key), invoked)
+                    notice(ChatNotice.SendCancelTooLate)
+                }
+                result?.status == "cancelled" && (result.localId == null || result.localId == key) -> {
+                    if (current?.id == row.id && current.isQueuedForInvocation) store.removeMessage(row.id)
+                    notice(if (result.isUnconfirmedCancel) ChatNotice.SendCancelledUnconfirmed else ChatNotice.SendCancelled)
+                }
+                else -> {
+                    if (current == null) return
+                    val pending = store.state.value.messages.filter { it.isQueuedForInvocation }.mapNotNull { it.localId }.toSet()
+                    unconfirmedSkips.update { it.intersect(pending) + key }
+                    val checked = checkQueuedDelivery(store, current)
+                    notice(if (checked == ChatNotice.PickupConfirmed) ChatNotice.SendCancelTooLate else ChatNotice.SendCancelBusy)
+                }
+            }
+        } finally {
+            queuedOpPending.value = false
+        }
+    }
+
+    fun verifyQueuedDelivery(messageId: String) {
+        if (!queuedOpPending.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                val store = awaitWindowStore()
+                val snapshot = store.state.value.messages.firstOrNull { it.id == messageId && it.isQueuedForInvocation }
+                    ?: return@launch
+                notice(checkQueuedDelivery(store, snapshot))
+            } finally {
+                queuedOpPending.value = false
+            }
+        }
+    }
+
+    /** Read a single local id, never resubmit. Only a matching invocation proves pickup (not completion). */
+    private suspend fun checkQueuedDelivery(store: MessageWindowStore, snapshot: WindowMessage): ChatNotice {
+        val key = snapshot.localId ?: return ChatNotice.DeliveryUncertain
+        val ids = listOf(key)
+        val result = try {
+            withTimeoutOrNull(5_000L) { api.getQueuedState(sessionId, ids) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        val current = store.state.value.messages.firstOrNull { it.localId == key }
+        if (current?.invokedAtOrNull != null) return ChatNotice.PickupConfirmed
+        val invoked = result?.invokedLocalMessages?.firstOrNull { it.localId == key }
+        if (invoked != null) {
+            store.markConsumed(ids, invoked.invokedAt)
+            return ChatNotice.PickupConfirmed
+        }
+        if (current !== snapshot) return ChatNotice.DeliveryUncertain
+        val guard = mapOf(key to snapshot)
+        when {
+            key in result?.dispatchingLocalIds.orEmpty() -> store.markDispatching(ids, onlyIf = guard)
+            key in result?.indeterminateLocalIds.orEmpty() -> store.markIndeterminate(ids, onlyIf = guard)
+            key in result?.queuedLocalIds.orEmpty() -> {
+                val written = store.markRequeued(ids, onlyIf = guard)[key] ?: snapshot
+                if (store.state.value.messages.any { it === written }) return ChatNotice.AwaitingPickup
+            }
+            !snapshot.deliveryPending && !snapshot.isOptimistic -> store.markIndeterminate(ids, onlyIf = guard)
+        }
+        return ChatNotice.DeliveryUncertain
+    }
+
     fun retryIndeterminateMessage(messageId: String) {
         if (!queuedOpPending.compareAndSet(expect = false, update = true)) return
         scope.launch {
             try {
+                val row = awaitWindowStore().state.value.messages.firstOrNull { it.id == messageId } ?: return@launch
+                if (isSessionTaskMessageLocalId(row.localId) || !row.isQueuedForInvocation || !row.deliveryUnconfirmed) return@launch
                 val response = api.retryIndeterminateMessage(sessionId, messageId)
                 val message = response.message
                 if (response.status == "invoked" && message != null) {
@@ -8896,6 +8990,9 @@ class ChatViewModel internal constructor(
                 queued = row.status == MessageStatus.Queued,
                 canBeParked = canBeParked,
                 steerPending = key == steerKey,
+                createdAt = row.createdAt,
+                cancelUnconfirmed = key in unconfirmedSkips.value,
+                queuedOperationPending = opPending,
             )
         }
     }

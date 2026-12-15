@@ -282,6 +282,24 @@ export class Store {
         return runTextSnapshotBackfill(this.db)
     }
 
+    /** Return the unresolved prompt timestamp only after a recorded idle boundary.
+     * A later independent repeat slot must also have fresh CLI idle evidence. The
+     * transaction rechecks this after inserting nextLocalId but before commit. */
+    repeatIdleBoundary(namespace: string, sessionId: string, localId: string, nextLocalId?: string): number | null {
+        const row = this.db.query<{ created_at: number }, [string, string, string, string | null]>(`
+            SELECT m.created_at FROM messages m
+            JOIN sessions s ON s.id=m.session_id
+            WHERE s.namespace=?1 AND s.id=?2 AND m.local_id=?3 AND m.invoked_at IS NULL
+              AND m.delivery_state='indeterminate'
+              AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.session_id=s.id AND q.invoked_at IS NULL
+                AND q.local_id IS NOT NULL AND q.local_id!=?3 AND (?4 IS NULL OR q.local_id!=?4))
+              AND NOT EXISTS (SELECT 1 FROM session_turns t WHERE t.session_id=s.id AND t.ended_at IS NULL)
+              AND (SELECT t.end_reason='idle' AND t.ended_at>m.created_at FROM session_turns t
+                WHERE t.session_id=s.id AND t.namespace=s.namespace ORDER BY t.started_at DESC,t.id DESC LIMIT 1)
+            LIMIT 1`).get(namespace, sessionId, localId, nextLocalId ?? null)
+        return row?.created_at ?? null
+    }
+
     /** Create an opt-in gentle online message/FTS/events pruner bound to this SQLite handle (`R3-15`). */
     createOnlineMessagePruner(options?: OnlineMessagePrunerOptions): OnlineMessagePruner {
         return new OnlineMessagePruner(this.db, options)
@@ -337,6 +355,10 @@ export class Store {
                 // same row. Acknowledge the resulting state, not just a write.
                 // Never authorize only part of a multi-message ACP prompt.
                 if (ids.length === 0 || rows.length !== ids.length || rows.some(row => row.invokedAt !== null)) return false
+                // A late wrapper rollback or reservation is not a user Retry. A real
+                // Retry first claims this exact row as dispatching inside Core.
+                // Reject the whole batch so a stale ACK cannot re-enable auto replay.
+                if (state !== 'indeterminate' && rows.some(row => row.deliveryState === 'indeterminate')) return false
             }
             const changes = this.messages.setMessagesDeliveryState(sessionId, ids, state)
             if (changes > 0) this.sessions.touchSessionUpdatedAt(sessionId, Date.now(), namespace)

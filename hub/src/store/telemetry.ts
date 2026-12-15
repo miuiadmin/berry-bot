@@ -7,6 +7,8 @@ import {
     type TelemetryBatch,
     type TelemetryLevel
 } from '@berry/protocol/telemetry'
+import { saveObservations, queryObservations, type ObservationScope } from './observations'
+import type { ObservationEvent } from '@berry/protocol/observation'
 import { prepareCached } from './statementCache'
 
 /**
@@ -1284,6 +1286,16 @@ export class TelemetryStore {
         } catch {
             // Fresh/odd databases must never fail Store construction.
         }
+    }
+
+    observationsEnabled(): boolean { return stateFor(this.db).cachedLevel > 0 }
+
+    saveObservations(scope: ObservationScope, events: ObservationEvent[]): void {
+        if (this.observationsEnabled()) saveObservations(this.db, scope, events, resolveHubVersion())
+    }
+
+    observations(namespace: string, filter: Parameters<typeof queryObservations>[2]) {
+        return queryObservations(this.db, namespace, filter)
     }
 
     insertBatch(options: TelemetryIngestOptions, batch: TelemetryBatch): TelemetryIngestResult {

@@ -34,9 +34,9 @@ const sid = 'steer-feedback'
 const localId = 'local-one'
 const pendingState = { queuedLocalIds: ['local-two'], indeterminateLocalIds: [localId], dispatchingLocalIds: [localId], invokedLocalMessages: [] }
 let finishRequest: (() => void) | undefined
-function setup() {
+function setup(ageMs = 0) {
     ingestIncomingMessages(sid, ['one', 'two'].map((id, i) => ({
-        id: `server-${id}`, localId: `local-${id}`, seq: i + 1, createdAt: 1000 + i,
+        id: `server-${id}`, localId: `local-${id}`, seq: i + 1, createdAt: Date.now() - ageMs + i,
         invokedAt: null, status: 'sent', content: { role: 'user', content: { type: 'text', text: `Correction ${id}` } },
     } as DecryptedMessage)))
     let resolve!: (result: unknown) => void
@@ -150,4 +150,47 @@ it.each(['failed', 'network'])('clears request feedback after %s without claimin
     expect(within(screen.getByTestId('pending-row-menu-content')).getByRole('button', { name: 'queuedMessages.steer' })).toBeEnabled()
     expect(getMessageWindowState(sid).messages.find(message => message.localId === localId)!.invokedAt).toBeNull()
     expect(addToast).toHaveBeenCalledTimes(1)
+})
+
+
+it('stops spinning after one minute without a new event and keeps the queue visible', () => {
+    vi.useFakeTimers()
+    try {
+        const view = setup()
+        act(() => markMessagesDispatching(sid, [localId, 'local-two']))
+        expect(view.first().getByTestId('user-send-status').querySelector('.animate-spin')).toBeTruthy()
+        act(() => { vi.advanceTimersByTime(60_100) })
+        expect(view.first().getByTestId('user-send-status').querySelector('.animate-spin')).toBeNull()
+        expect(view.first().getByText(/queuedMessages.pickupGuidance/)).toBeVisible()
+        expect(view.second.getByText(/queuedMessages.pickupGuidance/)).toBeVisible()
+        expect(view.getQueuedState).not.toHaveBeenCalled()
+        expect(view.steerMessage).not.toHaveBeenCalled()
+    } finally {
+        vi.useRealTimers()
+    }
+})
+
+it('checks a 3.5-hour dispatch without resending and only reports actual pickup', async () => {
+    const view = setup(3.5 * 60 * 60_000)
+    act(() => markMessagesDispatching(sid, [localId]))
+    await waitFor(() => expect(view.first().getByTestId('user-send-status')).toHaveTextContent('queuedMessages.verifyOutcome'))
+    expect(view.first().getByTestId('user-send-status').querySelector('.animate-spin')).toBeNull()
+    view.getQueuedState.mockResolvedValueOnce({ queuedLocalIds: [], invokedLocalMessages: [{ localId, invokedAt: 123 }] })
+    fireEvent.click(view.first().getByRole('button', { name: 'queuedMessages.checkDelivery' }))
+    await waitFor(() => expect(view.getQueuedState).toHaveBeenCalledWith(sid, [localId]))
+    await waitFor(() => expect(screen.queryByText('Correction one')).toBeNull())
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.pickupConfirmed' }))
+    expect(view.steerMessage).not.toHaveBeenCalled()
+})
+
+it('preserves a newer dispatch when an older queue snapshot arrives', async () => {
+    const view = setup(3.5 * 60 * 60_000)
+    let resolve!: (value: unknown) => void
+    view.getQueuedState.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    fireEvent.click(view.second.getByRole('button', { name: 'queuedMessages.checkDelivery' }))
+    expect(view.getQueuedState).toHaveBeenCalledWith(sid, ['local-two'])
+    act(() => markMessagesDispatching(sid, ['local-two']))
+    await act(async () => resolve({ queuedLocalIds: ['local-two'], invokedLocalMessages: [] }))
+    expect(getMessageWindowState(sid).messages.find(row => row.localId === 'local-two')?.deliveryPending).toBe(true)
+    expect(view.steerMessage).not.toHaveBeenCalled()
 })

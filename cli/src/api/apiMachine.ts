@@ -2,6 +2,7 @@
  * WebSocket client for machine/runner communication with berry-hub
  */
 
+import { OperationObserver } from './observe'
 import { io, type Socket } from 'socket.io-client'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -200,6 +201,9 @@ const MACHINE_UPDATE_ACK_TIMEOUT_MS = 5_000
 export const MACHINE_UPDATE_DEADLINE_MS = 30_000
 
 export class ApiMachineClient {
+    private readonly observer = new OperationObserver()
+    // Reconnecting a socket is not a new process generation.
+    private readonly processStartedAt = Math.max(1, Math.floor(Date.now() - process.uptime() * 1000))
     private socket!: Socket<ServerToClientEvents, ClientToServerEvents>
     private keepAliveInterval: NodeJS.Timeout | null = null
     private keepAliveStartTimeout: ReturnType<typeof setTimeout> | null = null
@@ -234,7 +238,7 @@ export class ApiMachineClient {
      *   relay socket is opened again on the entry the runner is on now. Optional in the type only
      *   so that a relay without it still fits; `runnerRelay.ts` has it.
      */
-    private relay: Pick<RunnerRelay, 'stop' | 'connected' | 'hubSocket'> & { reconnect?: () => void } | null = null
+    private relay: Pick<RunnerRelay, 'stop' | 'connected' | 'hubSocket'> & Partial<Pick<RunnerRelay, 'reconnect' | 'hasPendingCalls'>> | null = null
     /** Aborted on shutdown() so in-flight versioned state/metadata writes never hang exit. */
     private readonly shutdownAbortController = new AbortController()
 
@@ -921,6 +925,7 @@ export class ApiMachineClient {
                 }
             }
             const { performRunnerUpgrade } = await import('@/runner/upgrade')
+            const upgradeStarted = Date.now()
             const result = await performRunnerUpgrade({
                 version: parsed.data.version,
                 force: parsed.data.force === true,
@@ -928,6 +933,9 @@ export class ApiMachineClient {
                 restart: false,
                 quiet: true,
             })
+            this.observer.record({kind:'agent_upgrade', durationMs:Date.now() - upgradeStarted,
+                outcome: result.status === 'error' ? 'failed' : result.status === 'upgraded' ? 'waiting' : 'ok',
+                ...(result.status === 'error' ? {reason: /certificate|TLS/i.test(result.message) ? 'tls' : 'other'} : {})})
             if (result.status !== 'upgraded') {
                 return result
             }
@@ -1256,6 +1264,12 @@ export class ApiMachineClient {
             ...buildSocketIoExtraHeaderOptions()
         })
 
+        const observationSocket = this.socket
+        this.socket.on('observation-ready', () => {
+            if (this.socket === observationSocket && !this.shutdownAbortController.signal.aborted) {
+                this.observer.start('agent', this.machine.id, this.token, () => this.socket)
+            }
+        })
         this.socket.on('connect', () => {
             logger.debug('[API MACHINE] Connected to bot')
             // The relay socket follows this one (see `RunnerRelay.hubSocket`).
@@ -1270,7 +1284,7 @@ export class ApiMachineClient {
                 status: 'running',
                 pid: process.pid,
                 httpPort: this.machine.runnerState?.httpPort,
-                startedAt: Date.now(),
+                startedAt: this.processStartedAt,
                 capabilities: { ...RUNNER_CAPABILITIES }
             })).catch((error) => {
                 logger.debug('[API MACHINE] Failed to update runner state on connect', error)
@@ -1307,6 +1321,7 @@ export class ApiMachineClient {
         })
 
         this.socket.on('disconnect', (reason) => {
+            if (this.socket === observationSocket) this.observer.disconnect()
             logger.debug('[API MACHINE] Disconnected from bot', reason)
             // Said before the entry manager is told: a short-lived disconnect may rotate the entry,
             // and the relay socket is told of this one on the entry it was on.
@@ -1505,7 +1520,12 @@ export class ApiMachineClient {
         this.relay?.reconnect?.()
     }
 
+    hasPendingRelayCalls(): boolean {
+        return this.relay?.hasPendingCalls?.() ?? false
+    }
+
     shutdown(): void {
+        this.observer.close()
         this.shutdownAbortController.abort()
         this.wakeDetector.stop()
         void this.relay?.stop().catch(() => undefined)

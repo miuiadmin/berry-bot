@@ -78,13 +78,40 @@ type DshPreparedBackend = {
     catalogRevision: number | null
 }
 
+/**
+ * A hub reservation that could not be confirmed is retried only with
+ * evidence (the hub positively moved the row back to 'queued' on this
+ * connection) and only this many times, with these backoff delays, inside
+ * the same batch: no requeue, so sibling messages never merge into the
+ * retry and the budget never resets. Each retry re-asks the hub before any
+ * native write, so a row the hub no longer holds is never re-sent. After
+ * the budget the row is marked indeterminate — explicitly cancellable and
+ * retryable from the hub — instead of being dropped un-ACKed, which would
+ * orphan it there.
+ */
+const DSH_RESERVE_RETRY_DELAYS_MS = [1_000, 4_000, 15_000]
+
+/** The hub did not confirm this turn's reservation; nothing was written to
+ * the native session. Marked with a private symbol, not matched by text: a
+ * provider's own error prose must never read as this signal. */
+const DSH_RESERVE_REFUSED_SYMBOL = Symbol('dsh-reserve-refused')
+
+function markReserveRefused(error: Error): Error {
+    Object.defineProperty(error, DSH_RESERVE_REFUSED_SYMBOL, { value: true })
+    return error
+}
+
+function isReserveRefused(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && DSH_RESERVE_REFUSED_SYMBOL in error
+}
+
 export class DshRemoteLauncher extends RemoteLauncherBase {
     private backend: ReturnType<typeof createDshBackend> | null = null
     private permissionHandler: AcpPermissionHandler | null = null
     private abortController = new AbortController()
     /** Set when abort closed the ACP session (close-path cancels only — the
      * standard session/cancel notification keeps the session alive), or when
-     * a terminal session-gone prompt rejection after a cancel is detected as
+     * a terminal session-gone rejection for the current binding is detected as
      * an implicit session end (see the prompt catch in runMainLoop). */
     private acpSessionEnded = false
     /** A session/cancel was issued on the current ACP session's life and no
@@ -800,10 +827,20 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             this.session.onThinkingChange(true)
 
             const stopped = () => signal.aborted || generationAtDequeue !== this.abortGeneration || this.shouldExit
+            const observePrompt = (event: import('@/api/observe').ObservationInput) => {
+                for (const localId of localIds.slice(0, 32)) this.session.client.observer?.record({ ...event,
+                    count: localIds.length, queueDepth: this.session.queue.size() }, localId)
+            }
+            let writeUnconfirmed = false
+            /** Positive hub ACK that it moved this batch's rows back to
+             * 'queued' on this connection — the only evidence a retry may
+             * run on (nothing was written to the native session). */
+            let reserveRestoreEvidence = false
             const sendPrompt = async (target: NonNullable<typeof this.backend>, id: string) => {
                 let guarded = false
-                let mayHaveWritten = false
+                writeUnconfirmed = false
                 try {
+                    observePrompt({kind:'prompt_started',outcome:'waiting'})
                     return await target.prompt(id, prompt, message => this.handleAgentMessage(message), {
                         beforeHandlerSwap: async () => {
                             if (stopped() || batchSettled || localIds.length === 0) return
@@ -812,15 +849,17 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             // Persist before touching stdin: a wrapper crash between
                             // the write and ACK must not turn the row into plain queued.
                             if (!await this.session.client.reserveDshPromptDelivery(localIds)) {
-                                throw new Error('Could not confirm the queued message is reserved for DSH; not sending')
+                                throw markReserveRefused(new Error('Could not confirm the queued message is reserved for DSH; not sending'))
                             }
                         },
                         shouldSend: () => {
                             if (stopped()) return false
-                            mayHaveWritten = true
+                            writeUnconfirmed = true
                             return true
                         },
                         timing: { onSent: () => {
+                            writeUnconfirmed = false
+                            observePrompt({kind:'prompt_sent',outcome:'committed'})
                             if (batchSettled) return
                             batchSettled = true
                             this.session.queue.commitBatch(batch)
@@ -828,13 +867,21 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         } },
                     })
                 } catch (error) {
-                    if (isAcpNotDispatchedError(error)) mayHaveWritten = false
+                    if (isAcpNotDispatchedError(error)) writeUnconfirmed = false
+                    // The native session can expire without a preceding cancel. Only
+                    // trust an exact rejection for this binding, not provider prose.
+                    if (!writeUnconfirmed && batchSettled && !isAcpIndeterminateError(error)
+                        && target === this.backend && id === this.acpSessionId && error instanceof Error
+                        && isPinnedSessionGone(error.message, id)) {
+                        this.acpSessionEnded = true
+                    }
                     throw error
                 } finally {
                     if (guarded && !batchSettled) {
                         batchDeliverySettled = true
-                        if (!mayHaveWritten) {
+                        if (!writeUnconfirmed) {
                             const restored = await this.session.client.setSteerDeliveryState(localIds, 'queued')
+                            reserveRestoreEvidence = restored
                             this.session.queue.finishBatchDispatch(batch, !restored)
                             if (!restored) this.session.client.emitSteerIndeterminate(localIds)
                         } else {
@@ -854,6 +901,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // the failed attempt issued no tool call: nothing happened that a
             // second run would repeat (utils/dshTurnFailure).
             let turnRetriesUsed = 0
+            /** Refused-reservation retries spent on THIS batch. The retry
+             * stays inside the batch: sibling messages never merge in and the
+             * budget never resets. */
+            let reserveRetriesUsed = 0
             for (;;) {
                 this.attemptIssuedToolCall = false
                 // The controller this iteration started with, captured before its
@@ -872,7 +923,14 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     }
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error)
-                    logger.warn('[dsh-acp] prompt failed', { message })
+                    observePrompt({kind:'prompt_failed', outcome:writeUnconfirmed ? 'unknown' : batchSettled ? 'failed' : 'not_sent',
+                        reason: this.acpSessionEnded ? 'session_ended' : isAcpIndeterminateError(error) ? 'transport_lost' : 'provider',
+                        durationMs: this.now() - attemptStartedAt, attempt: turnRetriesUsed})
+                    logger.warn('[dsh-acp] prompt failed', {
+                        dispatch: writeUnconfirmed ? 'unknown' : batchSettled ? 'committed' : 'not_sent',
+                        transportLost: isAcpIndeterminateError(error), sessionEnded: this.acpSessionEnded,
+                        queued: this.session.queue.size(), retries: turnRetriesUsed
+                    })
                     if (isAcpIndeterminateError(error) && !stopped()) {
                         // A dead transport does not prove the previous request
                         // was never processed. Only replay if this request was
@@ -899,6 +957,48 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             logger.warn('[dsh-acp] reconnect failed', { message: detail })
                             failureMessage = failureMessage ? `${failureMessage} Reconnect failed: ${detail}` : `DSH reconnect failed: ${detail}`
                         }
+                    } else if (isReserveRefused(error)) {
+                        // The hub did not confirm the reservation, so nothing was
+                        // written to the native session. This batch owns the row:
+                        // dropping it un-ACKed would orphan it on the hub (still
+                        // 'queued', invoked null) while this CLI's dedup rejects
+                        // every later replay of it.
+                        const retryable = reserveRestoreEvidence
+                            && reserveRetriesUsed < DSH_RESERVE_RETRY_DELAYS_MS.length
+                            && !stopped()
+                        if (retryable) {
+                            reserveRetriesUsed += 1
+                            const delay = DSH_RESERVE_RETRY_DELAYS_MS[reserveRetriesUsed - 1]!
+                            observePrompt({kind:'prompt_retry', outcome:'waiting', reason:'unavailable', attempt: reserveRetriesUsed})
+                            logger.warn('[dsh-acp] prompt reservation not confirmed; trying again', {
+                                restored: true, attempt: reserveRetriesUsed,
+                                budget: DSH_RESERVE_RETRY_DELAYS_MS.length,
+                                queued: this.session.queue.size()
+                            })
+                            const notice = `DSH could not confirm the queued message with the hub; trying again in ${Math.round(delay / 100) / 10}s (${reserveRetriesUsed}/${DSH_RESERVE_RETRY_DELAYS_MS.length})…`
+                            this.session.sendSessionEvent({ type: 'message', message: notice })
+                            this.messageBuffer.addMessage(notice, 'status')
+                            await this.waitBeforeTurnRetry(delay, signal)
+                            // A stop during the wait reset the queue: the user saw
+                            // 'Session aborted'; the held row must not run on
+                            // whatever session comes next.
+                            if (!signal.aborted && !stopped()) {
+                                continue
+                            }
+                        } else {
+                            failureMessage = `DSH prompt failed: ${message}`
+                            if (reserveRestoreEvidence && !stopped()) {
+                                // Budget spent with the hub row back in 'queued':
+                                // mark it indeterminate so the hub offers an
+                                // explicit retry or cancel instead of an eternal
+                                // queued row nobody holds.
+                                this.session.queue.markBatchIndeterminate(batch)
+                                this.session.client.emitSteerIndeterminate(localIds)
+                                observePrompt({kind:'prompt_failed', outcome:'not_sent', reason:'unavailable', attempt: reserveRetriesUsed})
+                            }
+                        }
+                    } else if (writeUnconfirmed) {
+                        failureMessage = 'DSH did not confirm prompt delivery; check what ran before retrying.'
                     } else if (this.cancelSinceEstablishment && isSessionGoneRejection(message)) {
                         // Implicit session-end detection. The official dsh server
                         // keeps the session alive across session/cancel, but
@@ -918,11 +1018,13 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         // A stop that landed while the failure was still on its way
                         // here leaves the turn as it was: failed, reported, not
                         // repeated.
-                        const delayMs = stopped() ? null : this.turnRetryDelay(message, turnRetriesUsed, this.now() - attemptStartedAt)
+                        const delayMs = stopped() || this.acpSessionEnded || !batchSettled
+                            ? null : this.turnRetryDelay(message, turnRetriesUsed, this.now() - attemptStartedAt)
                         if (delayMs === null) {
                             failureMessage = `DSH prompt failed: ${message}`
                         } else {
                             turnRetriesUsed += 1
+                            observePrompt({kind:'prompt_retry', outcome:'waiting', attempt:turnRetriesUsed})
                             const notice = `DSH turn failed (${describeDshTurnFailure(message)}); sending it again (${turnRetriesUsed}/${this.turnRetries})…`
                             this.session.sendSessionEvent({ type: 'message', message: notice })
                             this.messageBuffer.addMessage(notice, 'status')
@@ -943,7 +1045,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             if (failureMessage !== null) {
                 // What to do about it, when the cause is known: the line above is the
                 // provider's own text, a JSON blob with the reason buried in it.
-                const hint = /^DSH prompt failed(?: after reconnect)?: /.test(failureMessage)
+                const hint = !this.acpSessionEnded && /^DSH prompt failed(?: after reconnect)?: /.test(failureMessage)
                     ? dshTurnFailureHint(failureMessage.replace(/^DSH prompt failed(?: after reconnect)?: /, ''))
                     : null
                 this.session.sendSessionEvent({ type: 'message', message: failureMessage })
@@ -1116,7 +1218,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // fires this listener on the close-fallback path — but registered
             // regardless so flipping the mode needs no launcher change.)
             backend.onSessionClosedByCancel(() => {
-                this.acpSessionEnded = true
+                if (this.backend === backend) this.acpSessionEnded = true
             })
             const handoffId = this.pendingHandoffSessionId
             const resumeSessionId = handoffId ?? this.session.sessionId
@@ -1869,13 +1971,10 @@ function toAcpMcpServers(config: Record<string, { command: string; args: string[
 }
 
 /** Terminal session-gone JSON-RPC rejection phrasings, matched on the error
- * message: the ACP transport drops the JSON-RPC error code and rejects with
- * `new Error(message)`, so the phrasing is the only identity available.
+ * message: generic JSON-RPC error codes alone do not identify a closed session.
  * These are the answers a server gives when the targeted session no longer
  * exists — e.g. a custom dsh wrapper (BERRY_DSH_ACP_COMMAND) that closed the
- * session on session/cancel. Used only for the implicit session-end
- * detection in runMainLoop, gated on a cancel having been issued earlier in
- * the same session's life. */
+ * session on session/cancel. Broad substring matching is only for that path. */
 const SESSION_GONE_REJECTION_PATTERNS = [
     'session not found',
     'unknown session',
@@ -1886,6 +1985,12 @@ const SESSION_GONE_REJECTION_PATTERNS = [
     'session already closed',
     'session is closed'
 ]
+
+function isPinnedSessionGone(message: string, id: string): boolean {
+    const text = message.trim()
+    const suffix = `: ${id}`
+    return text.endsWith(suffix) && SESSION_GONE_REJECTION_PATTERNS.includes(text.slice(0, -suffix.length).toLowerCase())
+}
 
 function isSessionGoneRejection(message: string): boolean {
     const normalized = message.toLowerCase()

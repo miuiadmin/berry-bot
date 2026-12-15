@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage } from '@/types/api'
 import { appendOptimisticMessage, removeOptimisticMessage } from '@/lib/message-window-store'
-import { holdRowAsIndeterminate, useCancelQueuedMessage } from '@/hooks/mutations/useCancelQueuedMessage'
+import { checkQueuedDelivery, holdRowAsIndeterminate, useCancelQueuedMessage } from '@/hooks/mutations/useCancelQueuedMessage'
 import { keepSendAsFailed, keepStoppedSend, letGoOfKeptSend, sendIsAwaitingCancel } from '@/hooks/mutations/useSendMessage'
 import { forgetSendAborted, getAbortedSendWordsVersion, markSendAborted, noteAbortedSendWord, subscribeAbortedSendWords } from '@/lib/abortedSends'
 import { clearSendFailure } from '@/lib/sendFailures'
@@ -102,6 +102,7 @@ export type QueuedRowActions = {
     waitingForCompaction: boolean
     /** A steer is out and the agent has not confirmed it. */
     deliveryPending: boolean
+    checkDelivery?: () => void
     retryOutcome: () => void
     retryPending: boolean
 }
@@ -294,7 +295,7 @@ function useQueuedMessageActions(input: {
             })
         }
 
-        /** Cancel = DELETE /sessions/:id/messages/:messageId with optimistic removal. The hub
+        /** Cancel = DELETE /sessions/:id/messages/:messageId with confirmed removal. The hub
          *  knows a row by its local id too, so this works before it has echoed the row.
          *  The outcome is said out loud, except `cancelled` when the cancel is only the first half
          *  of an edit (the text coming back is that one's result). */
@@ -307,11 +308,7 @@ function useQueuedMessageActions(input: {
             if (result.status === 'invoked') {
                 // The agent took the message before the cancel arrived; the mutation put it back as sent.
                 addToastNow({ title: tNow('queuedMessages.cancelTooLate'), body: '', sessionId, url: window.location.href })
-            } else if (result.status === 'busy' && options.announceCancelled && msg.deliveryState !== 'indeterminate') {
-                // The hub asked the agent's side whether it still holds the message, and was not answered in
-                // time: not a cancel that failed, and not one that stands. The mutation puts the row back
-                // as one whose outcome is the user's to resolve — it looked, for a moment, dropped. (A row
-                // that already was such a one is let go instead, as asked: nothing is left to resolve.)
+            } else if (result.status === 'busy' && options.announceCancelled) {
                 addToastNow({ title: tNow('queuedMessages.cancelBusy'), body: '', sessionId, url: window.location.href })
             } else if (cancelWasUnconfirmed(result) && options.announceCancelled) {
                 // The hub has no row of it any more, but no agent side was there to say it dropped the prompt:
@@ -322,7 +319,7 @@ function useQueuedMessageActions(input: {
             }
             return result
         }, (error: unknown) => {
-            // useCancelQueuedMessage put the row back; say why it is still there.
+            // The row remains until confirmed. Explain why.
             addToastNow({
                 title: tNow('queuedMessages.cancelFailed'),
                 body: requestFailureMessage(error, '', tNow),
@@ -431,8 +428,6 @@ function useQueuedMessageActions(input: {
                 run(() => requestCancel({ announceCancelled: false }).then((result) => {
                     if (result.status === 'cancelled') forgetSend(sessionId, localId)
                     else if (result.status === 'busy') {
-                        // The hub could not make out whether it cancelled it: the row is put back, as one whose
-                        // outcome is the user's to resolve. Said, because for a moment it looked dropped.
                         addToastNow({ title: tNow('queuedMessages.cancelBusy'), body: '', sessionId, url: window.location.href })
                     }
                 }))
@@ -638,11 +633,8 @@ function useQueuedMessageActions(input: {
                 // A 'busy' cancel means the row is inside an async steer / live
                 // dispatch — it was NOT cancelled. Never prefill (the
                 // instruction may still be delivered; prefilling invites a duplicate send).
-                // Cancel still force-dismisses an already-indeterminate row (#1839);
-                // Edit clears the stuck chip but waits for a confirmed cancel before
-                // restoring composer text.
                 if (result.status === 'busy') {
-                    if (msg.deliveryState === 'indeterminate' && mountedRef.current) {
+                    if (mountedRef.current) {
                         addToastNow({
                             title: tNow('queuedMessages.editBusyNotRestored'),
                             body: '',
@@ -791,6 +783,14 @@ function useQueuedMessageActions(input: {
             needsResolution,
             waitingForCompaction,
             deliveryPending,
+            checkDelivery: inputRef.current.api && msg.localId && !queuedOperationPending ? () => run(async () => {
+                const api = inputRef.current.api
+                if (!api) return
+                const result = await checkQueuedDelivery(api, sessionId, localId)
+                const key = result.status === 'invoked' ? 'queuedMessages.pickupConfirmed'
+                    : result.status === 'queued' ? 'queuedMessages.awaitingPickup' : 'queuedMessages.verifyOutcome'
+                addToastNow({ title: tNow(key), body: '', sessionId, url: window.location.href })
+            }) : undefined,
             retryOutcome: () => run(() => retry.mutateAsync({ sessionId, messageId: msg.id })),
             retryPending,
         }

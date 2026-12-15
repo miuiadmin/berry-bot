@@ -152,6 +152,8 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
 
     const store = new Store(config.dbPath)
+    // Resolve policy before an Agent can interpret a cold default as revocation.
+    await store.telemetry.refreshLevel(config.dataDir)
     // The hub's last line of defence against a lock error nothing catches (store/lockSafetyNet.ts): in from here, out when the hub stops.
     const removeLockSafetyNet = installLockSafetyNet(store.writeGate)
     // Telemetry deploy mark: one perf_deploy_marks row per hub start so perf
