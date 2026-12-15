@@ -135,6 +135,8 @@ jobs:
             - name: Verify guarded cutover and rollback in temporary fixtures
               run: |
                   python3 deploy/scripts/check-cutover.test.py
+                  python3 -B deploy/scripts/test-ota-delta.py
+                  bash -n deploy/scripts/ota-distribute.sh
                   bash deploy/scripts/swap-hub.test.sh
                   bash deploy/scripts/acceptance-restart.test.sh
             - name: Verify opposite approvals with lost acknowledgements and Core reopen
