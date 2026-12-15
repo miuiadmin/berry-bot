@@ -4,6 +4,12 @@
 
 背景：一次 OTA 交接后，会话看起来被暂停、重开请求 `499`、消息 `409`，中枢却是健康的；同时签名 OTA 镜像卡在旧版本、launchd 的输出文件涨到 376MB。这五件事是同一类问题的五个面：**证据存在于一端，却不被另一端当做证据**。
 
+## 0. 与 0.2.6 / 0.2.7 的关系（本人核对后的现状）
+
+并行工作已在 0.2.6–0.2.7 落地了**签名分发的传输层**：`ota-distribute.yml`（workflow_run 触发、离线校验 delta 重建、按平台优先级 reconcile）、`deploy/scripts/ota-delta.py` / `ota-distribute.py`、`cli/src/runner/otaDownload.ts` 的**有界多源竞速**与首字节停滞冷却。也就是说“镜像靠 VPS 自己拉 GitHub”这条烂链路已经被替换，本文件 §2 的排期因此去掉“镜像喂包”一项——它不再是缺口。
+
+仍未落地的五个缺口（本次 grep 核实，仓库里 0 命中）：`attendedUpgrade`（老 Agent 的人工命令）、`runnerEpoch` / `handoff_lost`（交接归属）、`resumingSince`（恢复中持久化）、`stdioCap` / `launchAgent`（stdout 上限）、Android 侧 `agentAutoUpgrade` 契约字段。中枢自动升级循环（`hub/src/sync/agentAutoUpgrade.ts`）已在 0.2.5 落地并被 0.2.6–0.2.7 保留。
+
 ## 1. 缺口总表
 
 | gap | 根因 | 工作量 | 依赖 |
