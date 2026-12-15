@@ -282,7 +282,7 @@ fun BerryDateRangePickerPanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 // One line of 12/16: the line's box is 16px whatever the script's font (CJK at 12px is taller).
-                modifier = Modifier.testTag("date-picker-hint"),
+                modifier = Modifier.weight(1f, fill = false).testTag("date-picker-hint"),
             )
             if (start != null) {
                 Text(
