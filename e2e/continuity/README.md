@@ -33,3 +33,7 @@ git worktree remove "$base"
 ## 相反审批与回执丢失
 
 在仓库根目录运行 `bun e2e/continuity/approval-race.mjs`。真实 Hono 鉴权路由、SQLite、SyncEngine、RpcGateway 与 CLI `BasePermissionHandler` 之间，用内存传输注入首条回执超时。两个独立 JWT 分别提交相反答案，交换先后顺序再测。每组须看到并发者 409、已履约却丢回执者 503；Core 重新开库后迟到答复仍被拒，真实处理器只向合成适配器交付一个决策。此项不需要真实模型或生产权限。
+
+## 已消费、尚未返回结果时升级 Core
+
+提供上面的 `BERRY_CONTINUITY_BASE`（实测 `81d755d`），再设置 `BERRY_CONTINUITY_LIVE_CUTOVER=1`。旧版 Core 上的合成适配器收到第六轮输入后暂停返回，只有数据库已有消费确认、原轮次仍未结束时才向旧 Core 发送 SIGTERM。新版接管同一库，原设备重连后释放响应。两个客户端必须读到唯一的结果，第七轮仍在原进程执行。这个用例不涵盖消费回执未知、未决审批或旧客户端离线队列；不据此清除这些保护。

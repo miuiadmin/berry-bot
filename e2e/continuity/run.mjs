@@ -292,14 +292,40 @@ async function run() {
         await startCore()
         await until('old Core reattachment', async () => (await a(session)).session.active)
         await turn(a, b, 'after-downgrade')
+        const liveCutover = process.env.BERRY_CONTINUITY_LIVE_CUTOVER === '1'
+        if (liveCutover) {
+            const input = { text: 'during-cutover', localId: randomUUID() }
+            inputs.push(input)
+            await a(messages, input)
+            await until('adapter entered long-running turn', () => events().some(e => e.text === input.text))
+            const { DatabaseSync } = await import('node:sqlite')
+            const db = new DatabaseSync(`${home}/core/db.sqlite`, { readOnly: true })
+            try {
+                const ack = db.prepare('SELECT invoked_at FROM messages WHERE session_id=? AND local_id=?')
+                const live = db.prepare('SELECT started_at FROM session_turns WHERE session_id=? AND ended_at IS NULL')
+                await until('durable consumption and open turn before maintenance', () =>
+                    !!ack.get(sid, input.localId)?.invoked_at && !!live.get(sid))
+                assert.equal(events().filter(e => e.text === input.text).length, 1)
+            } finally { db.close() }
+        }
         // The legacy Core has no checkpoint protocol, so its live session is proven by the paired clients.
         const exited = once(core, 'exit')
-        core.kill('SIGKILL')
+        core.kill(liveCutover ? 'SIGTERM' : 'SIGKILL')
         await exited
         useOldCore = false
         await startCore()
         await until('new Core reattachment', async () => (await b(session)).session.active)
         assert.equal((await a(receipt)).sessionId, sid)
+        if (liveCutover) {
+            const held = inputs.at(-1)
+            assert.equal(events().filter(e => e.text === held.text).length, 1)
+            assert(!(JSON.stringify(await b(messages))).includes(`done:${inputs.length}:${held.text}`))
+            writeFileSync(`${home}/resume-turn`, 'release')
+            await until('live turn completes on new Core', async () =>
+                JSON.stringify(await b(messages)).includes(`done:${inputs.length}:${held.text}`))
+            await verify()
+            console.log('PASS: running turn survived graceful Core replacement without replay')
+        }
         await turn(b, a, 'after-upgrade')
     }
     if (supervise) {

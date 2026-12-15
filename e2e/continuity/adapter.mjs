@@ -1,5 +1,5 @@
 // Copied into the per-run bin directory as the only Claude executable.
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 
@@ -24,6 +24,13 @@ if (process.argv.includes('--version')) {
         const content = event.message.content
         const text = typeof content === 'string' ? content : content.map(part => part.text).join('')
         record({ type: 'execute', text })
+        if (text === 'during-cutover') {
+            const deadline = Date.now() + 90_000
+            while (!existsSync(`${process.env.HOME}/resume-turn`)) {
+                if (Date.now() >= deadline) throw Error('test did not release the live turn')
+                await new Promise(resolve => setTimeout(resolve, 100))
+            }
+        }
         if (++turn === 1) emit({ type: 'system', subtype: 'init', session_id, tools: [], slash_commands: [] })
         emit({ type: 'assistant', session_id, message: { id: `msg-${turn}`, role: 'assistant', model: 'sonnet',
             content: [{ type: 'text', text: `done:${turn}:${text}` }] } })
