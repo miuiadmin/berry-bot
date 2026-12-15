@@ -133,6 +133,27 @@ class InspectionReadersTest {
         waitForDisplayed("inspection-notice")
     }
 
+    // Preserve the full UTF-16/CRLF boundary fixture without allocating another
+    // megabyte-sized String (and intermediate buffers) on small API 29 heaps.
+    private fun assertExport(uri: Uri, vararg chunks: CharSequence) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.contentResolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { reader ->
+            val buffer = CharArray(4096)
+            for (chunk in chunks) {
+                var offset = 0
+                while (offset < chunk.length) {
+                    val size = reader.read(buffer, 0, minOf(buffer.size, chunk.length - offset))
+                    assertTrue("unexpected end at $offset", size > 0)
+                    for (index in 0 until size) {
+                        if (chunk[offset + index] != buffer[index]) throw AssertionError("mismatch at ${offset + index}")
+                    }
+                    offset += size
+                }
+            }
+            assertEquals(-1, reader.read())
+        }
+    }
+
     @Test fun fullContentUsesExactClipboardTextOrAReadableGrantedUri() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -159,8 +180,14 @@ class InspectionReadersTest {
             compose.onNodeWithContentDescription(context.getString(R.string.chat_copy_full_content)).performClick()
             compose.runOnIdle {
                 assertEquals(source.value, context.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
-                source.value = "x".repeat(app.berry.companion.ui.components.TEXT_EXPORT_BUFFER_CHARS - 1) +
-                    "👩🏽‍💻\r\n" + "exact export 👩🏽‍💻\r\n".repeat(50_000)
+                val prefix = app.berry.companion.ui.components.TEXT_EXPORT_BUFFER_CHARS - 1
+                val joiner = "👩🏽‍💻\r\n"
+                val segment = "exact export 👩🏽‍💻\r\n"
+                source.value = buildString(prefix + joiner.length + segment.length * 50_000) {
+                    repeat(prefix) { append('x') }
+                    append(joiner)
+                    repeat(50_000) { append(segment) }
+                }
             }
             compose.onNodeWithContentDescription(context.getString(R.string.chat_export_full_content)).performClick()
             compose.waitUntil(10_000) { launched.get() != null }
@@ -174,7 +201,7 @@ class InspectionReadersTest {
             assertEquals(uri, send.clipData!!.getItemAt(0).uri)
             assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
             assertFalse(send.hasExtra(Intent.EXTRA_TEXT))
-            assertEquals(source.value, context.contentResolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            assertExport(uri, source.value)
 
             compose.runOnIdle {
                 launched.set(null)
@@ -191,8 +218,8 @@ class InspectionReadersTest {
             @Suppress("DEPRECATION")
             val groupedUri = groupedSend.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
             assertFalse(groupedSend.hasExtra(Intent.EXTRA_TEXT))
-            assertEquals(source.value.trim() + "\n\nsecond part",
-                context.contentResolver.openInputStream(groupedUri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            // The fixture ends with exactly one CRLF; trim it using a zero-copy view.
+            assertExport(groupedUri, java.nio.CharBuffer.wrap(source.value, 0, source.value.length - 2), "\n\nsecond part")
         } finally {
             instrumentation.removeMonitor(monitor)
         }

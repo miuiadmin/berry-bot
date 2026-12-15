@@ -6,7 +6,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
-const env = { ...process.env }
+assert.ok(!process.env.ADB_SERVER_SOCKET && !process.env.ANDROID_ADB_SERVER_ADDRESS, 'local emulator only')
+const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_SERIAL', 'LANG']
+    .filter(key => process.env[key]).map(key => [key, process.env[key]]))
 assert.match(env.ANDROID_SERIAL ?? '', /^emulator-\d+$/)
 async function run(...cmd) {
     const child = Bun.spawn(cmd, { env, stdout: 'pipe', stderr: 'pipe' })
@@ -101,7 +103,7 @@ try {
             '-e', 'fixtureCert', new X509Certificate(readFileSync(cert)).raw.toString('base64url'),
             `${pkg}.test/androidx.test.runner.AndroidJUnitRunner`)
         assert.match(output.replaceAll(token, '[fixture]').slice(0, 1200), name === 'verify' ? /OK \(1 test\)/ : /Process crashed|Process died|shortMsg=Process/i)
-        console.log(name, output.slice(-120))
+        console.log(name, name === 'verify' ? 'verified' : 'process interrupted')
     }
     await phase('create')
     assert.equal(launches, 1)
