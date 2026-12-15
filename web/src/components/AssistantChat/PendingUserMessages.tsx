@@ -9,7 +9,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { useOptionalQueuedMessageActions } from '@/components/AssistantChat/queuedMessageActions'
 import { getUserBubbleClassName, FromTaskChip, UserBubbleContent } from '@/components/AssistantChat/messages/user-bubble'
 import { MessageAttachments } from '@/components/AssistantChat/messages/MessageAttachments'
-import { getUserSendPhase, UserSendStatus } from '@/components/AssistantChat/messages/UserSendState'
+import { getUserSendPhase, UserBubbleRow } from '@/components/AssistantChat/messages/UserSendState'
 import { PendingRowMenu } from '@/components/AssistantChat/PendingRowMenu'
 
 /** What a row offers outside a session (a test that renders it on its own): its state, and a menu whose every
@@ -70,7 +70,7 @@ function PendingUserMessage(props: {
     const { text, attachments } = readUserContent(row)
     const fromTask = isSessionTaskMessageLocalId(row.localId)
     const sendState = {
-        sessionId: props.sessionId, row, actions, agentBusy: props.agentBusy, tone: 'hint' as const,
+        sessionId: props.sessionId, row, actions, agentBusy: props.agentBusy,
     }
     // Whether the message arrived, decided once, as this row was first drawn: the thread animates it
     // through this attribute (see HappyThread), which stays for as long as the row does.
@@ -84,28 +84,26 @@ function PendingUserMessage(props: {
             data-berry-local-send={arrived ? 'true' : undefined}
             data-berry-send-phase={getUserSendPhase(row, props.agentBusy)}
         >
-            <div className={getUserBubbleClassName(row.status)}>
-                {fromTask ? (
-                    <div className="mb-1.5">
-                        <FromTaskChip label={t('queuedMessages.fromTask')} />
-                    </div>
-                ) : null}
-                <div className="min-w-0">
-                    {text.length > 0 ? <UserBubbleContent text={text} /> : null}
-                    {attachments.length > 0 ? (
-                        // A preview the page left out is fetched by the hub's row id, which a send still on this device has not got.
-                        <MessageAttachments
-                            attachments={attachments}
-                            messageId={row.id === row.localId ? undefined : row.id}
-                        />
+            <UserBubbleRow state={sendState}>
+                <div className={getUserBubbleClassName(row.status)}>
+                    {fromTask ? (
+                        <div className="mb-1.5">
+                            <FromTaskChip label={t('queuedMessages.fromTask')} />
+                        </div>
                     ) : null}
+                    <div className="min-w-0">
+                        {text.length > 0 ? <UserBubbleContent text={text} /> : null}
+                        {attachments.length > 0 ? (
+                            // A preview the page left out is fetched by the hub's row id, which a send still on this device has not got.
+                            <MessageAttachments
+                                attachments={attachments}
+                                messageId={row.id === row.localId ? undefined : row.id}
+                            />
+                        ) : null}
+                    </div>
                 </div>
-            </div>
-            {/* The settled message's own footprint: one right-aligned actions row (`h-5`) under the
-                bubble (`mt-1`), where the time and actions sit once the agent has it. While it is on
-                its way the row says so quietly, with the actions behind the menu (PendingRowMenu). */}
+            </UserBubbleRow>
             <div className="mt-1 flex h-5 items-center gap-1 justify-end" data-berry-pending-footer="true">
-                <UserSendStatus {...sendState} />
                 <PendingRowMenu actions={actions} />
             </div>
         </div>
@@ -129,7 +127,7 @@ function readUserContent(row: DecryptedMessage): { text: string; attachments: At
  * The row is the settled message's shape from the moment it leaves the composer: the same bubble
  * body, and under it the one actions row the message's time and actions take once the agent has it
  * — the same height, the same place — so nothing of the row moves as it is processed. While it is
- * on its way that row says so, quietly (a spinner or clock and where the message stands); what can
+ * on its way the indicator sits to the left of the bubble; what can
  * be done with it — stopping the send, taking the text back, steering, sending a parked row — is
  * behind the menu at the row's end (PendingRowMenu), opened on purpose rather than drawn in the
  * row's footprint, where it came and went with the send's state.

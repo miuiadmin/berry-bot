@@ -819,9 +819,12 @@ describe('PendingUserMessages', () => {
         const footer = message.querySelector<HTMLElement>('[data-berry-pending-footer]')!
         expect(message.lastElementChild).toBe(footer)
         expect(footer.className.split(/\s+/)).toEqual(['mt-1', 'flex', 'h-5', 'items-center', 'gap-1', 'justify-end'])
-        // A small, quiet indicator where the time will be — the page's hint colour, not the bubble's —
-        // and the row's actions behind one quiet button at its end, the row's only button.
-        const indicator = within(footer).getByTestId('user-send-status')
+        // Status is left of the bubble, with no delivery sentence in the footer.
+        const indicator = within(message).getByTestId('user-send-status')
+        expect(bubble.previousElementSibling).toBe(indicator)
+        expect(indicator.querySelector('svg')).toHaveClass('animate-spin')
+        expect(within(indicator).getByRole('status')).toHaveClass('sr-only')
+        expect(within(footer).queryByTestId('user-send-status')).toBeNull()
         expect(indicator.className.split(/\s+/)).toContain('text-[var(--app-hint)]')
         expect(within(footer).getByTestId('pending-row-menu')).toHaveAttribute('aria-label', 'queuedMessages.rowActions')
         expect(message.querySelectorAll('button')).toHaveLength(1)

@@ -4,7 +4,7 @@ import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
 import { useOptionalQueuedMessageActions } from '@/components/AssistantChat/queuedMessageActions'
-import { usePendingMessageRow, UserSendLine } from '@/components/AssistantChat/messages/UserSendState'
+import { usePendingMessageRow, UserBubbleRow, FailedSendActions, FailedEditAction } from '@/components/AssistantChat/messages/UserSendState'
 import { MessageAttachments } from '@/components/AssistantChat/messages/MessageAttachments'
 import { FromTaskChip, UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
@@ -102,13 +102,13 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
     // here (see PendingUserMessages); `invokedAt` is null for a row the agent took before the
     // device heard of it, and that one is simply a sent message.
     const showSendState = invokedAt == null && shouldShowMessageStatus(status)
-    const failedRow = usePendingMessageRow(ctx.sessionId, localId, showSendState)
+    const sendRow = usePendingMessageRow(ctx.sessionId, localId, showSendState)
     const queuedActions = useOptionalQueuedMessageActions()
-    const failedState = showSendState && failedRow && queuedActions
+    const sendState = showSendState && sendRow && sendRow.invokedAt == null && shouldShowMessageStatus(sendRow.status) && queuedActions
         ? {
             sessionId: ctx.sessionId,
-            row: failedRow,
-            actions: queuedActions.row(failedRow),
+            row: sendRow,
+            actions: queuedActions.row(sendRow),
             agentBusy: threadIsRunning,
             onRetry,
         }
@@ -187,59 +187,61 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
             data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
             className="happy-message flex flex-col items-end scroll-mt-4"
         >
-            <div className={getUserBubbleClassName(status)}>
-                {fromTask ? (
-                    <div className="mb-1.5">
-                        <FromTaskChip label={t('queuedMessages.fromTask')} />
+            <UserBubbleRow state={sendState}>
+                <div className={getUserBubbleClassName(status)}>
+                    {fromTask ? (
+                        <div className="mb-1.5">
+                            <FromTaskChip label={t('queuedMessages.fromTask')} />
+                        </div>
+                    ) : null}
+                    <div className="min-w-0">
+                        {hasText ? <UserBubbleContent text={visibleText} /> : null}
+                        {importedReference ? <details className="mt-2 text-xs">
+                            <summary className="cursor-pointer">{t('branch.importedReference')}</summary>
+                            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words">{importedReference}</pre>
+                        </details> : null}
+                        {hasAttachments ? <MessageAttachments attachments={attachments} messageId={sourceMessageId} /> : null}
                     </div>
-                ) : null}
-                <div className="min-w-0">
-                    {hasText ? <UserBubbleContent text={visibleText} /> : null}
-                    {importedReference ? <details className="mt-2 text-xs">
-                        <summary className="cursor-pointer">{t('branch.importedReference')}</summary>
-                        <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words">{importedReference}</pre>
-                    </details> : null}
-                    {hasAttachments ? <MessageAttachments attachments={attachments} messageId={sourceMessageId} /> : null}
+                    {isTranslated ? (
+                        <button
+                            type="button"
+                            aria-pressed={showSentText}
+                            onClick={() => setShowSentText((value) => !value)}
+                            className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)] hover:underline"
+                        >
+                            <span>{t('chat.translated.label')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{t(showSentText ? 'chat.translated.showOriginal' : 'chat.translated.showSent')}</span>
+                        </button>
+                    ) : translationFailed ? (
+                        <span
+                            title={t('chat.translated.failedTitle')}
+                            className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
+                        >
+                            {t('chat.translated.failed')}
+                        </span>
+                    ) : status === 'sending' && ctx.inputTranslationEnabled && !text.trimStart().startsWith('/') ? (
+                        <span
+                            role="status"
+                            className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
+                        >
+                            {t('chat.translated.pending')}
+                        </span>
+                    ) : null}
+                    {steered ? (
+                        <span
+                            title={t('queuedMessages.steeredBadgeTitle')}
+                            className="mt-1 inline-flex items-center gap-0.5 text-[10px] leading-none text-[var(--app-hint)]"
+                        >
+                            {t('queuedMessages.steeredBadge')}
+                        </span>
+                    ) : null}
                 </div>
-                {/* A send that failed says so under the text, with what can be done about it at the end of the line. */}
-                {failedState ? <UserSendLine {...failedState} /> : null}
-                {isTranslated ? (
-                    <button
-                        type="button"
-                        aria-pressed={showSentText}
-                        onClick={() => setShowSentText((value) => !value)}
-                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)] hover:underline"
-                    >
-                        <span>{t('chat.translated.label')}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{t(showSentText ? 'chat.translated.showOriginal' : 'chat.translated.showSent')}</span>
-                    </button>
-                ) : translationFailed ? (
-                    <span
-                        title={t('chat.translated.failedTitle')}
-                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
-                    >
-                        {t('chat.translated.failed')}
-                    </span>
-                ) : status === 'sending' && ctx.inputTranslationEnabled && !text.trimStart().startsWith('/') ? (
-                    <span
-                        role="status"
-                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
-                    >
-                        {t('chat.translated.pending')}
-                    </span>
-                ) : null}
-                {steered ? (
-                    <span
-                        title={t('queuedMessages.steeredBadgeTitle')}
-                        className="mt-1 inline-flex items-center gap-0.5 text-[10px] leading-none text-[var(--app-hint)]"
-                    >
-                        {t('queuedMessages.steeredBadge')}
-                    </span>
-                ) : null}
-            </div>
+            </UserBubbleRow>
             <MessageActions
                 align="end"
+                beforeShare={sendState?.actions.failed ? <FailedEditAction {...sendState} /> : null}
+                sendActions={sendState?.actions.failed ? <FailedSendActions {...sendState} /> : null}
                 copyText={hasText ? (isTranslated ? visibleText : text) : undefined}
                 messageElementId={elementId}
                 onBranch={!historyLocked && ctx.onBranchConversation && !isTranscriptEcho && (localId || sourceMessageId) && invokedAt != null

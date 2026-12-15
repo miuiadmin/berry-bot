@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PropsWithChildren } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,10 +60,8 @@ vi.mock('./user-bubble', () => ({
     getUserBubbleClassName: () => 'happy-user-bubble',
     shouldShowMessageStatus: (status?: string) => status === 'failed',
 }))
-vi.mock('@/components/AssistantChat/messages/MessageActions', () => ({
-    MessageActions: () => null,
-    isConversationHistoryBlocked: () => false,
-}))
+vi.mock('./ShareTurnButton', () => ({ ShareTurnButton: () => <button>share</button> }))
+vi.mock('./MessageTimestamp', () => ({ MessageTimestamp: () => <span>time</span> }))
 
 function failedRow(overrides: Partial<DecryptedMessage> = {}): DecryptedMessage {
     return {
@@ -116,7 +114,28 @@ describe('a send that failed, in the thread', () => {
         expect(status).toHaveTextContent('queuedMessages.failed')
         expect(status).toHaveTextContent('HTTP 502 Bad Gateway')
 
-        fireEvent.click(screen.getByRole('button', { name: 'queuedMessages.retry' }))
+        const bubble = screen.getByText('did not get through').closest('.happy-user-bubble')!
+        expect(bubble.previousElementSibling).toBe(status)
+        expect(status).toHaveAttribute('data-berry-share-action', 'true')
+        expect(within(status).getByRole('button', { name: 'queuedMessages.retry' })).toHaveClass('text-red-500')
+        expect(screen.queryByTestId('user-send-line')).toBeNull()
+        const footer = screen.getByText('time').parentElement!.parentElement!
+        expect(footer).toHaveClass('happy-message-actions')
+        expect(footer).toHaveAttribute('data-send-failed', 'true')
+        const buttons = within(footer).getAllByRole('button')
+        expect(buttons.map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
+            'queuedMessages.edit', 'share', 'queuedMessages.dismissFailed', 'queuedMessages.retry', 'message.copy',
+        ])
+        fireEvent.click(within(status).getByRole('button', { name: 'queuedMessages.retry' }))
+        expect(mocks.onRetryMessage).toHaveBeenCalledTimes(1)
+        expect(mocks.onRetryMessage).toHaveBeenCalledWith(localId)
+    })
+
+    it('retries the same failed message from the footer', () => {
+        mount()
+        const footer = screen.getByTestId('user-send-cancel').parentElement!
+        fireEvent.click(within(footer).getByRole('button', { name: 'queuedMessages.retry' }))
+        expect(mocks.onRetryMessage).toHaveBeenCalledTimes(1)
         expect(mocks.onRetryMessage).toHaveBeenCalledWith(localId)
     })
 
@@ -138,7 +157,7 @@ describe('a send that failed, in the thread', () => {
             expect(screen.getByRole('button', { name: 'queuedMessages.dismissFailed' })).toBeEnabled()
             // The hub says the cancel stands: the message can be sent again, or edited.
             act(() => { noteAbortedSendWord(sid, original, 'accepted') })
-            expect(screen.getByRole('button', { name: 'queuedMessages.retry' })).toBeEnabled()
+            expect(screen.getAllByRole('button', { name: 'queuedMessages.retry' })).toHaveLength(2)
             expect(screen.getByRole('button', { name: 'queuedMessages.edit' })).toBeEnabled()
             expect(screen.getByTestId('user-send-status')).not.toHaveTextContent('queuedMessages.editAwaitingCancel')
         } finally {
@@ -154,7 +173,7 @@ describe('a send that failed, in the thread', () => {
         }))
         mount()
         expect(screen.getByRole('button', { name: 'queuedMessages.edit' })).toBeDisabled()
-        expect(screen.getByRole('button', { name: 'queuedMessages.retry' })).toBeEnabled()
+        expect(screen.getAllByRole('button', { name: 'queuedMessages.retry' })).toHaveLength(2)
         expect(screen.getByRole('button', { name: 'queuedMessages.dismissFailed' })).toBeEnabled()
     })
 
