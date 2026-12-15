@@ -52,7 +52,7 @@ const fixture = await vi.hoisted(async () => {
     vi.stubEnv('HOME', home)
     vi.stubEnv('BERRY_HOME', `${home}/berry`)
     vi.stubEnv('BERRY_AGENT_DISTRIBUTION', 'desktop')
-    return { home, verifyDetached: false, binary: `${home}/Test.app/Contents/Helpers/berry-bot`, ctl: vi.fn<(action: string) => number>() }
+    return { home, output: undefined as string | undefined, verifyDetached: false, binary: `${home}/Test.app/Contents/Helpers/berry-bot`, ctl: vi.fn<(action: string) => number>() }
 })
 
 vi.mock('node:os', async importOriginal => ({
@@ -70,7 +70,18 @@ vi.mock('node:child_process', async importOriginal => {
             }
             if (binary === '/usr/bin/plutil') return actual.spawnSync(binary, args, options)
             if (binary === '/usr/bin/codesign') return { status: 0 }
-            if (binary === '/bin/launchctl') return { status: fixture.ctl(args[0]), stdout: '' }
+            if (binary === '/bin/launchctl') {
+                const status = fixture.ctl(args[0])
+                if (args[0] !== 'print' || status !== 0 || !existsSync(plistPath)) return { status, stdout: '' }
+                const result = actual.spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistPath], { encoding: 'utf8' })
+                const manifest = JSON.parse(result.stdout)
+                const argv = manifest.ProgramArguments.map((value: string) => `\t\t${value}`)
+                const env = Object.entries(manifest.EnvironmentVariables).map(([k, v]) => `\t\t${k} => ${v}`)
+                return { status, stdout: fixture.output ?? [
+                    `\tpath = ${plistPath}`, `\tprogram = ${manifest.ProgramArguments[0]}`,
+                    '\targuments = {', ...argv, '\t}', '\tenvironment = {', ...env, '\t}'
+                ].join('\n') }
+            }
             throw new Error('Unexpected executable')
         }
     }
@@ -102,6 +113,7 @@ describe.runIf(process.platform === 'darwin')('desktop service transactions', ()
         process.execPath = fixture.binary
         vi.spyOn(console, 'error').mockImplementation(() => {})
         vi.spyOn(console, 'log').mockImplementation(() => {})
+        fixture.output = undefined
         fixture.ctl.mockReset().mockReturnValue(113)
         const machineId = 'test-machine'
         writeFileSync(configuration.settingsFile, JSON.stringify({ machineId, apiUrl: configuration.apiUrl, cliApiToken: configuration.cliApiToken }))
@@ -186,10 +198,48 @@ describe.runIf(process.platform === 'darwin')('desktop service transactions', ()
     it('unloads only the managed service and verifies removal', async () => {
         mkdirSync(dirname(plistPath), { recursive: true })
         writeFileSync(plistPath, serviceManifest(fixture.binary, fixture.home, configuration.happyHomeDir), { mode: 0o600 })
-        fixture.ctl.mockReturnValueOnce(0).mockReturnValueOnce(0)
+        fixture.ctl.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0)
         await invoke('stop')
-        expect(fixture.ctl.mock.calls.flat()).toEqual(['print', 'bootout', 'print'])
+        expect(fixture.ctl.mock.calls.flat()).toEqual(['print', 'print', 'bootout', 'print'])
         expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it.each(['path', 'program', 'arguments', 'home', 'generation', 'ambiguous'])('refuses a loaded service with mismatched %s before stopping', async mismatch => {
+        mkdirSync(dirname(plistPath), { recursive: true })
+        const activation = '14040111-1111-4111-8111-111111111111'
+        writeFileSync(plistPath, serviceManifest(fixture.binary, fixture.home, configuration.happyHomeDir, activation), { mode: 0o600 })
+        fixture.output = [
+            mismatch === 'path' ? `\t\tpath = ${plistPath}` : `\tpath = ${plistPath}`,
+            mismatch === 'ambiguous' ? `\tpath = ${plistPath}` : '',
+            `\tprogram = ${mismatch === 'program' ? '/other' : fixture.binary}`,
+            '\targuments = {', `\t\t${fixture.binary}`, '\t\trunner', '\t\tstart-sync', '\t\t--workspace-root',
+            `\t\t${mismatch === 'arguments' ? '/other' : fixture.home}`, '\t}', '\tenvironment = {',
+            `\t\tBERRY_HOME => ${mismatch === 'home' ? '/other' : configuration.happyHomeDir}`,
+            '\t\tBERRY_AGENT_DISTRIBUTION => desktop',
+            `\t\tBERRY_DESKTOP_ACTIVATION => ${mismatch === 'generation' ? 'older' : activation}`, '\t}'
+        ].join('\n')
+        fixture.ctl.mockReturnValue(0)
+        await invoke('stop')
+        expect(fixture.ctl.mock.calls.flat()).toEqual(['print'])
+        expect(console.error).toHaveBeenCalledWith('未知的服务注册。')
+        expect(existsSync(plistPath)).toBe(true)
+        expect(existsSync(`${configuration.runnerStateFile}.stopped`)).toBe(false)
+    })
+
+    it('never unloads a replacement plist during bootstrap rollback', async () => {
+        fixture.ctl.mockImplementation(action => {
+            if (action === 'print') return 113
+            if (action === 'bootstrap') {
+                writeFileSync(plistPath, serviceManifest(fixture.binary, fixture.home, configuration.happyHomeDir))
+                return 5
+            }
+            throw new Error('Unexpected service operation')
+        })
+        await invoke('start', '--workspace-root', fixture.home)
+        expect(fixture.ctl.mock.calls.flat()).toEqual(['print', 'bootstrap'])
+        expect(existsSync(plistPath)).toBe(true)
+        expect(existsSync(`${configuration.runnerStateFile}.installation.json.start-rollback`)).toBe(true)
+        expect(console.log).not.toHaveBeenCalled()
     })
 
     it('preserves the plist and recovery journal when bootstrap and its verification fail', async () => {

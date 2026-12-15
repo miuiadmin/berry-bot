@@ -36,7 +36,7 @@ export function parseRegistration(text: string) {
 
 const invalidPathCharacters = /[\p{Cc}\p{Cf}\p{Cs}\uFFFE\uFFFF]/u
 
-export function serviceManifest(binary: string, root: string, home: string) {
+export function serviceManifest(binary: string, root: string, home: string, activation?: string) {
     if ([binary, root, home].some(path => !isAbsolute(path) || invalidPathCharacters.test(path)) || root === '/') throw new Error('Invalid service path')
     const args = [binary, 'runner', 'start-sync', '--workspace-root', root]
     // launchd starts only the background agent. No credentials are put in the manifest or argv.
@@ -48,6 +48,7 @@ export function serviceManifest(binary: string, root: string, home: string) {
 <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 <key>BERRY_HOME</key><string>${esc(home)}</string>
 <key>BERRY_AGENT_DISTRIBUTION</key><string>desktop</string>
+${activation ? `<key>BERRY_DESKTOP_ACTIVATION</key><string>${esc(activation)}</string>` : ''}
 <key>BERRY_RUNNER_SUPERVISED</key><string>1</string>
 <key>BERRY_DISABLE_VERSION_HANDOFF</key><string>1</string>
 </dict>
@@ -80,12 +81,37 @@ function launchctl(...args: string[]) {
     return result
 }
 
-function serviceLoaded(): boolean {
+type Registration = { args: string[]; activation?: string }
+
+function serviceLoaded(expected?: Registration): boolean {
     const { status, stdout } = launchctl('print', `${domain}/${label}`)
     if (status === 113) return false // launchd: service not found; other failures are not absence.
     if (status !== 0) throw new Error('后台注册状态未知，请核对后重试。')
-    const path = stdout.match(/^\s*path = (.+)$/m)?.[1]
-    if (path && path !== plist) throw new Error('未知的服务注册。')
+    // Read only top-level fields: a nested resource may also contain a path/program.
+    const lines = stdout.split(/\r?\n/)
+    const field = (name: string) => {
+        const prefix = `\t${name} = `
+        const matches = lines.filter(line => line.startsWith(prefix))
+        return matches.length === 1 ? matches[0].slice(prefix.length) : undefined
+    }
+    const block = (name: string) => {
+        const start = lines.indexOf(`\t${name} = {`)
+        const end = lines.indexOf('\t}', start + 1)
+        return start >= 0 && end > start && start === lines.lastIndexOf(`\t${name} = {`)
+            ? lines.slice(start + 1, end).map(line => line.replace(/^\t\t/, '')) : []
+    }
+    const env = block('environment')
+    const matches = (key: string, value: string) => {
+        const entries = env.filter(line => line.startsWith(`${key} => `))
+        return entries.length === 1 && entries[0] === `${key} => ${value}`
+    }
+    if (!expected || field('path') !== plist || field('program') !== expected.args[0]
+        || JSON.stringify(block('arguments')) !== JSON.stringify(expected.args)
+        || !matches('BERRY_HOME', configuration.happyHomeDir) || !matches('BERRY_AGENT_DISTRIBUTION', 'desktop')
+        || (expected.activation ? !matches('BERRY_DESKTOP_ACTIVATION', expected.activation)
+            : env.some(line => line.startsWith('BERRY_DESKTOP_ACTIVATION => ')))) {
+        throw new Error('未知的服务注册。')
+    }
     return true
 }
 
@@ -98,14 +124,14 @@ function bundleBinary() {
     return path
 }
 
-function hasManagedPlist(): boolean {
+function managedPlist(): Registration | undefined {
     const dir = lstatSync(base, { throwIfNoEntry: false })
-    if (!dir) return false
+    if (!dir) return undefined
     if (!dir.isDirectory() || dir.uid !== process.getuid?.() || (dir.mode & 0o022)) {
         throw new Error('请核对 LaunchAgents 目录及权限。')
     }
     const file = lstatSync(plist, { throwIfNoEntry: false })
-    if (!file) return false
+    if (!file) return undefined
     if (!file.isFile() || file.uid !== dir.uid || (file.mode & 0o022)) throw new Error('未知的服务文件。')
     const parsed = spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8', timeout: 5000 })
     const manifest: unknown = parsed.status === 0 ? JSON.parse(parsed.stdout) : null
@@ -117,20 +143,23 @@ function hasManagedPlist(): boolean {
             z.literal('runner'), z.literal('start-sync'), z.literal('--workspace-root'), z.string().refine(isAbsolute)
         ]),
         EnvironmentVariables: z.object({
-            BERRY_HOME: z.literal(configuration.happyHomeDir), BERRY_AGENT_DISTRIBUTION: z.literal('desktop')
+            BERRY_HOME: z.literal(configuration.happyHomeDir), BERRY_AGENT_DISTRIBUTION: z.literal('desktop'),
+            BERRY_DESKTOP_ACTIVATION: z.string().uuid().optional()
         })
     })
-    if (!managed.safeParse(manifest).success) throw new Error('未知的服务注册。')
-    return true
+    const parsedManifest = managed.safeParse(manifest)
+    if (!parsedManifest.success) throw new Error('未知的服务注册。')
+    return { args: parsedManifest.data.ProgramArguments, activation: parsedManifest.data.EnvironmentVariables.BERRY_DESKTOP_ACTIVATION }
 }
 
-function unload() {
-    const installed = hasManagedPlist()
-    if (serviceLoaded()) {
-        if (!installed) throw new Error('未知的服务注册。')
+function unload(activation?: string) {
+    const installed = managedPlist()
+    if (activation && installed?.activation !== activation) throw new Error('服务已变化，请核对后重试。')
+    if (serviceLoaded(installed)) {
         const result = launchctl('bootout', `${domain}/${label}`)
-        if (result.status !== 0 || serviceLoaded()) throw new Error('无法卸载后台注册，请复查。')
+        if (result.status !== 0 || serviceLoaded(installed)) throw new Error('无法卸载后台注册，请复查。')
     }
+    if (JSON.stringify(managedPlist()) !== JSON.stringify(installed)) throw new Error('服务已变化，请核对后重试。')
     if (installed) rmSync(plist)
 }
 
@@ -184,6 +213,7 @@ async function run(args: string[]) {
         if (state?.owner !== 'desktop') throw new Error('该设备不由桌面版管理。')
         await withRunnerUpdate('desktop', async () => {
             if (readRunnerInstallation()?.generation !== state.generation) throw new Error('服务已变化，请核对后重试。')
+            serviceLoaded(managedPlist())
             await stopRunner()
             if (await checkIfRunnerRunningAndCleanupStaleState()) throw new Error('停止尚未确认。')
             unload()
@@ -209,7 +239,7 @@ async function run(args: string[]) {
         return
     }
     if (action === 'detach') {
-        if (!state || state.owner !== 'desktop' || !runnerManuallyStopped() || hasManagedPlist() || serviceLoaded()) throw new Error('请先停止桌面后台服务。')
+        if (!state || state.owner !== 'desktop' || !runnerManuallyStopped() || managedPlist() || serviceLoaded()) throw new Error('请先停止桌面后台服务。')
         const targetDir = join(configuration.happyHomeDir, 'headless', randomUUID())
         const target = join(targetDir, 'berry-bot')
         mkdirSync(targetDir, { recursive: true, mode: 0o700 })
@@ -230,7 +260,9 @@ async function run(args: string[]) {
         return
     }
     if (action !== 'start' || !root) throw new Error('请重新选择有效的工作目录。')
-    const manifest = serviceManifest(binary, root, configuration.happyHomeDir)
+    const activation = randomUUID()
+    let published = false
+    const manifest = serviceManifest(binary, root, configuration.happyHomeDir, activation)
     if (state?.owner === 'headless' && !state.desktopConsent) throw new Error('已有独立安装，请先确认交接。')
     process.env.BERRY_AGENT_DISTRIBUTION = 'desktop'
     await withDesktopStart({ scope, generation: state?.generation ?? 0, root }, async generation => {
@@ -240,6 +272,7 @@ async function run(args: string[]) {
         try {
             writeFileSync(tmp, manifest, { mode: 0o600, flag: 'wx', flush: true })
             renameSync(tmp, plist)
+            published = true
         } finally {
             rmSync(tmp, { force: true })
         }
@@ -256,12 +289,16 @@ async function run(args: string[]) {
                 && 'installationGeneration' in current && current.installationGeneration === generation
                 && JSON.stringify(current.startedWithArgv) === JSON.stringify(['runner', 'start-sync', '--workspace-root', root])
                 && await checkIfRunnerRunningAndCleanupStaleState()) {
+                const installed = managedPlist()
+                if (installed?.activation !== activation || !serviceLoaded(installed)) {
+                    throw new Error('服务已变化，请核对后重试。')
+                }
                 if (state?.updateRequest?.version === version) await acknowledgeDesktopUpdate(state.updateRequest.id)
                 return
             }
         }
         throw new Error('后台启动未确认，已停止本次交接，请核对设备状态。')
-    }, async () => { unload() })
+    }, async () => { if (published) unload(activation) })
     console.log('后台进程已启动，请在设备列表核实与 Core 的连接。')
 }
 
