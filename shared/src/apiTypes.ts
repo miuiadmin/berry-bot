@@ -274,6 +274,11 @@ export const ReopenSessionResponseSchema = z.object({
     ok: z.literal(true),
     sessionId: z.string(),
     resumed: z.boolean(),
+    /**
+     * The session's own reopen was already in flight when this ask arrived: the hub is opening it and
+     * the row reports the outcome (`active`), so the caller watches rather than waiting on this request.
+     */
+    resuming: z.literal(true).optional(),
     cursorSessionProtocol: z.enum(['acp', 'stream-json']).optional()
 })
 
