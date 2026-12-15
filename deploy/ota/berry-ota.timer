@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the Berry Agent verified OTA mirror
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=30s
+Unit=berry-ota.service
+
+[Install]
+WantedBy=timers.target
