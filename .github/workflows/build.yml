@@ -32,12 +32,15 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release commit is on main and the version tag agrees
+        id: source
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
         run: |
@@ -48,7 +51,25 @@ jobs:
           tag="v$version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
           if [[ -n "$DISPATCH_TAG" ]]; then test "$DISPATCH_TAG" = "$tag"; fi
-          test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$(git rev-parse HEAD)"
+          sha="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && -n "$DISPATCH_TAG" ]]; then
+            # Retry a failed immutable tag with corrected CI. No product changes
+            # are allowed and every job builds and tests the original tag, not HEAD.
+            git merge-base --is-ancestor "$sha" HEAD
+            git diff --exit-code "$sha" HEAD -- . ':(exclude).github/workflows/**'
+          else
+            test "$sha" = "$(git rev-parse HEAD)"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Never overwrite an existing release during a retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          test "$status" = 404 || { echo "Release lookup returned $status, stopping"; exit 1; }
 
   release-continuity:
     needs: release-source
@@ -56,6 +77,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/architecture.yml
+    with:
+      source_sha: ${{ needs.release-source.outputs.sha }}
 
   # Release-line only (see the `pull_request:` note above): a PR never builds the
   # seven executables, because only `release` consumes them.
@@ -68,6 +91,8 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-source.outputs.sha }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -126,6 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.release-source.outputs.sha }}
           # The app's build derives versionCode from the commit count
           # (android/app/build.gradle.kts); a one-commit clone makes it 1.
           fetch-depth: 0
@@ -224,6 +250,8 @@ jobs:
   # `release` waits for it: all three legs held on a GitHub runner on 2026-12-01 (core 1.5 min,
   # web 3 min, cli 3.5 min), and a release is not published from a line whose suites are red.
   tests:
+    needs: release-source
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.release-source.result == 'success') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -233,6 +261,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.release-source.outputs.sha || github.sha }}
           # The whole history: web's icon tests read what an earlier commit holds
           # (web/src/hooks/designIcons.test.ts), and a one-commit clone cannot.
           fetch-depth: 0
@@ -352,14 +381,14 @@ jobs:
           ls -la
       - uses: softprops/action-gh-release@v2
         with:
-          fail_on_unmatched_files: true
           tag_name: ${{ needs.binaries.outputs.tag }}
           name: Berry Bot ${{ needs.binaries.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.release-source.outputs.sha }}
+          fail_on_unmatched_files: true
           body: |
             **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
 
-            - Commit: `${{ github.repository }}` `${{ github.ref_name }}` @ `${{ github.sha }}`
+            - Commit: `${{ github.repository }}` `${{ needs.binaries.outputs.tag }}` @ `${{ needs.release-source.outputs.sha }}`
             - Unified App Version: `v${{ needs.binaries.outputs.v }}`
             - API Contract Version: `v1`
 

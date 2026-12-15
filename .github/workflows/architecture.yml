@@ -1,6 +1,10 @@
 name: Architecture
 on:
     workflow_call:
+        inputs:
+            source_sha:
+                type: string
+                required: true
     pull_request:
     push:
         branches: [main]
@@ -16,6 +20,7 @@ jobs:
             - uses: actions/checkout@v4
               with:
                   fetch-depth: 0
+                  ref: ${{ inputs.source_sha || github.sha }}
                   persist-credentials: false
             - uses: oven-sh/setup-bun@v2
               with:
@@ -31,7 +36,7 @@ jobs:
             - run: bun test scripts/architecture/graph.test.ts
             - run: bun scripts/architecture/check.ts
               env:
-                  ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '809fa30' }}
+                  ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '809fa30fec2ed110815d29659163445817b18b54' }}
 
     headless-continuity:
         runs-on: ubuntu-latest
@@ -39,6 +44,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
+                  ref: ${{ inputs.source_sha || github.sha }}
                   persist-credentials: false
             - uses: oven-sh/setup-bun@v2
               with:
@@ -62,6 +68,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
+                  ref: ${{ inputs.source_sha || github.sha }}
                   persist-credentials: false
             - uses: oven-sh/setup-bun@v2
               with:
