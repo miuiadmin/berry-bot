@@ -2539,4 +2539,7 @@
     <string name="chat_inactive_resuming">Restoring this session…</string>
     <string name="tasks_error_session_stopped">Stopped by its owner; reopen the session and the task carries on</string>
     <string name="tasks_paused_with_reason">Paused · %1$s</string>
+    <string name="queued_delivery_held">The agent has this in its queue; waiting to run.</string>
+    <string name="queued_delivery_absent">The agent never received this. Resend or delete it — it will not go out again by itself.</string>
+    <string name="queued_delivery_unknown">The agent cannot say whether it received this. Resend only if it should run twice.</string>
 </resources>

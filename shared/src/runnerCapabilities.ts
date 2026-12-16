@@ -47,6 +47,8 @@ export const MACHINE_CAPABILITIES = {
     AgentModelConfig: RPC_METHODS.ApplyAgentModelConfig,
     /** Read this machine's gateways and models, probe gateways from it, and start sessions from a launch plan (a runner of the previous build sends keys in its answers). */
     ModelCatalog: RPC_METHODS.CollectModelSetup,
+    /** The agent process answers `verify-delivery`: it can say whether it holds, took, or never saw a prompt localId. */
+    DeliveryVerify: 'delivery-verify-v1',
     /** The runner holds its machine's keys itself: it answers the keyless read, probes with its own keys, starts sessions from a keyless launch plan, and answers other machines' sessions through its relay socket. */
     ModelRelay: 'model-relay',
     /**
@@ -90,6 +92,7 @@ export const CURRENT_MACHINE_CAPABILITIES: readonly MachineCapability[] = [
     MACHINE_CAPABILITIES.LocalSessionImport,
     MACHINE_CAPABILITIES.AgentModelConfig,
     MACHINE_CAPABILITIES.ModelCatalog,
+    MACHINE_CAPABILITIES.DeliveryVerify,
     MACHINE_CAPABILITIES.ModelRelay,
     MACHINE_CAPABILITIES.ModelCatalogBesideOwnRoutes,
 ]

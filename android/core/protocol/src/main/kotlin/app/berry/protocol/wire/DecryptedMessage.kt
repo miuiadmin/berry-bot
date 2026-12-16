@@ -61,6 +61,14 @@ data class DecryptedMessage(
      * the wire — decoded only when literally true, written only when true.
      */
     val deliveryPending: Boolean? = null,
+    /**
+     * What the agent said when the Core asked whether it holds this row (`verify-delivery`; web
+     * `deliveryVerdict`). `held` = still in the agent's own queue, `absent` = proved never received (a person
+     * releases it), `unknown` = asked and it cannot say. Null on ordinary rows and on a Core that never asked.
+     */
+    val deliveryVerdict: String? = null,
+    /** When that answer was recorded (epoch ms), or null. */
+    val deliveryVerifiedAt: Long? = null,
     val contentRevision: Long? = null,
     /** Server-computed content fingerprint when requested with `withRowHashes=1`. */
     val rowHash: String? = null,
@@ -100,6 +108,8 @@ internal object DecryptedMessageSerializer : KSerializer<DecryptedMessage> {
             scheduledAt = obj["scheduledAt"].longOrNull,
             deliveryState = obj["deliveryState"].stringOrNull,
             deliveryPending = if (obj["deliveryPending"].boolOrNull == true) true else null,
+            deliveryVerdict = obj["deliveryVerdict"].stringOrNull,
+            deliveryVerifiedAt = obj["deliveryVerifiedAt"].longOrNull,
             rowHash = obj["rowHash"].stringOrNull,
             truncatedContent = parseTruncatedContent(obj["truncatedContent"]),
         )
@@ -129,6 +139,8 @@ internal object DecryptedMessageSerializer : KSerializer<DecryptedMessage> {
             }
             value.scheduledAt?.let { put("scheduledAt", JsonPrimitive(it)) }
             value.deliveryState?.let { put("deliveryState", JsonPrimitive(it)) }
+            value.deliveryVerdict?.let { put("deliveryVerdict", JsonPrimitive(it)) }
+            value.deliveryVerifiedAt?.let { put("deliveryVerifiedAt", JsonPrimitive(it)) }
             if (value.deliveryPending == true) put("deliveryPending", JsonPrimitive(true))
             value.rowHash?.let { put("rowHash", JsonPrimitive(it)) }
             value.truncatedContent?.let { meta ->

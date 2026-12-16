@@ -1,0 +1,54 @@
+import { z } from 'zod'
+
+/**
+ * "Did you actually receive this prompt?" — the hub asking the agent, because nothing else can answer it.
+ *
+ * A steer whose transport ended ambiguously is stored as `indeterminate`: the hub refuses to claim a delivery it cannot
+ * prove (correct), but until now no path out of that state existed — the row stayed uninvoked forever, the chat showed
+ * "delivery unverified, do not resend", and the only offered action re-read the same row. The evidence that settles it
+ * lives in exactly one place, the agent process holding the queue, so there has to be a question it can answer.
+ *
+ * Answers are deliberately coarse, and `unknown` is a first-class answer: the CLI must never say `absent` when it merely
+ * cannot tell (a record rolled out of its bounded map, an older build, a runtime without a queue). `absent` is what
+ * permits a person to resend, so a guess there would risk running a prompt twice.
+ */
+export const DELIVERY_VERDICTS = ['invoked', 'held', 'absent', 'unknown'] as const
+export type DeliveryVerdict = (typeof DELIVERY_VERDICTS)[number]
+
+/** Capability a runner advertises when its CLI answers `verify-delivery` at all. */
+export const DELIVERY_VERIFY_CAPABILITY = 'delivery-verify-v1'
+/** Socket event the hub emits into a session room; answered with an ack. */
+export const DELIVERY_VERIFY_EVENT = 'verify-delivery'
+/** How long the hub waits for that answer before treating the session as unable to reply. */
+export const DELIVERY_VERIFY_TIMEOUT_MS = 5_000
+
+export const DeliveryVerifyRequestSchema = z.object({
+    sid: z.string().min(1),
+    localIds: z.array(z.string().min(1)).min(1).max(200),
+})
+export type DeliveryVerifyRequest = z.infer<typeof DeliveryVerifyRequestSchema>
+
+export const DeliveryVerdictSchema = z.object({
+    localId: z.string().min(1),
+    state: z.enum(DELIVERY_VERDICTS),
+    /** Set with `invoked`: when the agent took it, if it can say. */
+    invokedAt: z.number().optional(),
+})
+export type DeliveryVerdictEntry = z.infer<typeof DeliveryVerdictSchema>
+
+export const DeliveryVerifyResponseSchema = z.object({
+    verdicts: z.array(DeliveryVerdictSchema),
+})
+export type DeliveryVerifyResponse = z.infer<typeof DeliveryVerifyResponseSchema>
+
+/** One verdict per asked id: an id the agent did not mention is `unknown`, never `absent`. */
+export function normalizeVerdicts(
+    asked: readonly string[],
+    answered: readonly DeliveryVerdictEntry[] | null | undefined
+): DeliveryVerdictEntry[] {
+    const byId = new Map<string, DeliveryVerdictEntry>()
+    for (const entry of answered ?? []) {
+        if (asked.includes(entry.localId)) byId.set(entry.localId, entry)
+    }
+    return asked.map((localId) => byId.get(localId) ?? { localId, state: 'unknown' as const })
+}

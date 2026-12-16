@@ -787,8 +787,14 @@ function useQueuedMessageActions(input: {
                 const api = inputRef.current.api
                 if (!api) return
                 const result = await checkQueuedDelivery(api, sessionId, localId)
+                // One answer, applied to the row: `invoked` is a delivery, `held` a queued prompt, `absent`/`unknown` a
+                // settled state a person can act on. The row stops being unsettled, so this cannot ask forever.
                 const key = result.status === 'invoked' ? 'queuedMessages.pickupConfirmed'
-                    : result.status === 'queued' ? 'queuedMessages.awaitingPickup' : 'queuedMessages.verifyOutcome'
+                    : result.status === 'queued' ? 'queuedMessages.awaitingPickup'
+                        : result.verdict === 'held' ? 'queuedMessages.deliveryHeld'
+                            : result.verdict === 'absent' ? 'queuedMessages.deliveryAbsent'
+                                : result.verdict === 'unknown' ? 'queuedMessages.deliveryUnknown'
+                                    : 'queuedMessages.verifyOutcome'
                 addToastNow({ title: tNow(key), body: '', sessionId, url: window.location.href })
             }) : undefined,
             retryOutcome: () => run(() => retry.mutateAsync({ sessionId, messageId: msg.id })),

@@ -488,6 +488,30 @@ export class MessageQueue2<T> {
     }
 
     /**
+     * Read-only answer to "do you hold this prompt?" (`verify-delivery`), with the same evidence `cancelByLocalId`
+     * reads but without touching it: a verification must never cancel anything.
+     *
+     * - `invoked`: the queue settled it as consumed and the hub may already know (the caller checks its own record too);
+     * - `held`: still in the queue, in a deferred-ACK window, or inside an async steer — the process owns it;
+     * - `unknown`: an outcome this queue already marked ambiguous, or a reservation in a state it cannot vouch for;
+     * - `absent`: nothing here ever saw it.
+     */
+    verifyLocalId(localId: string): 'invoked' | 'held' | 'absent' | 'unknown' {
+        if (!localId) return 'unknown'
+        if (this.dispatchedUnacknowledgedLocalIds.has(localId)) return 'held'
+        if (this.indeterminateBatchLocalIds.has(localId)) return 'unknown'
+        if (this.queue.some(item => item.localId === localId)) return 'held'
+        if (this.inFlightLocalIds.has(localId)) return 'held'
+        const reservation = this.reservations.get(localId)
+        if (reservation) {
+            if (reservation.state === 'dispatching') return 'held'
+            if (reservation.state === 'indeterminate') return 'unknown'
+            return 'absent'
+        }
+        return this.consumedReservations.has(localId) ? 'invoked' : 'absent'
+    }
+
+    /**
      * Look up a queued item by localId without removing it.
      */
     peekByLocalId(localId: string): QueueItem<T> | null {

@@ -375,6 +375,35 @@ export class Store {
     }
 
     /** Persist an ambiguous agent steer without stamping it delivered. */
+    /**
+     * What the agent said about rows the hub could not vouch for (`verify-delivery`). `invoked` is not one of these: it
+     * takes the same durable path a `messages-consumed` does (`markMessagesInvoked`).
+     */
+    applyDeliveryVerdicts(
+        sessionId: string,
+        verdicts: ReadonlyArray<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }>,
+        namespace: string,
+        now: number
+    ): number {
+        return this.db.transaction(() => {
+            let changed = 0
+            for (const verdict of verdicts) {
+                if (verdict.state === 'invoked') {
+                    changed += this.messages.markMessagesInvoked(sessionId, [verdict.localId], verdict.invokedAt ?? now)
+                    continue
+                }
+                if (this.messages.markMessagesVerified(sessionId, verdict.localId, verdict.state, now)) changed += 1
+            }
+            if (changed > 0) this.sessions.touchSessionUpdatedAt(sessionId, now, namespace)
+            return changed
+        })()
+    }
+
+    /** The rows the hub has not settled and may still ask about, oldest first (bounded by the caller). */
+    listUnverifiedLocalIds(sessionId: string, limit: number): string[] {
+        return this.messages.listUnverifiedLocalIds(sessionId, limit)
+    }
+
     recordMessagesIndeterminate(
         sessionId: string,
         localIds: string[],

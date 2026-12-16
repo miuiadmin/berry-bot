@@ -469,6 +469,24 @@ data class UpdateHubSettingsRequest(
 )
 
 /**
+ * `POST /api/sessions/:id/messages/verify-delivery`: what the agent said about each row (`shared/src/deliveryVerify.ts`).
+ * `unsupported` means this Core could not ask at all — an older Agent — and the client must say so, never guess.
+ */
+@Serializable
+data class DeliveryVerifyVerdictWire(
+    val localId: String,
+    /** `invoked` | `held` | `absent` | `unknown`. */
+    val state: String,
+    val invokedAt: Long? = null,
+)
+
+@Serializable
+data class DeliveryVerifyResponseWire(
+    val verdicts: List<DeliveryVerifyVerdictWire> = emptyList(),
+    val unsupported: Boolean = false,
+)
+
+/**
  * `GET /api/machines/attended-upgrade`: the devices this hub cannot upgrade over the wire, with the command that fixes
  * each. The version to show comes from `targetVersion` — never from this app's own build, which can be older than the
  * hub it talks to.

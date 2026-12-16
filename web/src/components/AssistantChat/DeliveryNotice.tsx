@@ -16,6 +16,10 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
         return () => window.clearTimeout(timer)
     }, [deadline, now])
     if (!eligible || deadline === null) return null
+    // What the agent answered, if it has been asked: a settled row says what is known instead of asking again.
+    if (row.deliveryVerdict === 'held') return 'queuedMessages.deliveryHeld'
+    if (row.deliveryVerdict === 'absent') return 'queuedMessages.deliveryAbsent'
+    if (row.deliveryVerdict === 'unknown') return 'queuedMessages.deliveryUnknown'
     // An old fault's leftover row: the delivery state itself is what could not be made out.
     // Say so immediately — not after a pickup deadline that already passed long ago.
     if (row.deliveryState === 'indeterminate' && !row.deliveryPending) return 'queuedMessages.verifyOutcome'
@@ -33,6 +37,8 @@ export function DeliveryNotice({ notice, actions }: {
         <div data-berry-share-action="true" className="mt-1 min-w-0 max-w-full text-xs leading-relaxed text-[var(--app-warning-text)] [overflow-wrap:anywhere]">
             <span role="status">{t(notice)} {t('queuedMessages.pickupGuidance')}</span>
             {actions?.checkDelivery ? (
+                // The action now really asks and settles the row (`verify-delivery`); a row the agent already answered
+                // says so in its own sentence, so pressing it again is idempotent rather than a repeat of the same hope.
                 <button type="button" className="ml-1 min-h-9 max-w-full whitespace-normal text-[var(--app-link)] underline"
                     onClick={actions.checkDelivery}>{t('queuedMessages.checkDelivery')}</button>
             ) : null}

@@ -117,6 +117,12 @@ internal fun QueuedRowUi.pickupDeadline(): Long? {
 internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
     if (cancelUnconfirmed) return R.string.chat_notice_send_cancel_busy
     if (parked || waitingForCompaction || isScheduledLater(now)) return null
+    // A settled answer (web `deliveryVerdict`): the row says what is known instead of asking the same question again.
+    when (deliveryVerdict) {
+        "held" -> return R.string.queued_delivery_held
+        "absent" -> return R.string.queued_delivery_absent
+        "unknown" -> return R.string.queued_delivery_unknown
+    }
     if (indeterminate) return R.string.queued_delivery_uncertain
     if (now < (pickupDeadline() ?: return null)) return null
     return if (indeterminate || deliveryPending || sending || steerPending || id == localId) {

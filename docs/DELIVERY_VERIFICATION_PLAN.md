@@ -132,3 +132,20 @@
 
 - 循环任务的「会话暂时无法恢复，正在重试」（0.2.10）：**同源不同面** —— 都是"把'只有人能解开的原因'包装成'正在重试'"。已按"说真话 + 停止自欺"修掉。
 - 本轮这件事的同类错误是"把'无法判断'包装成'正在核验'"，而核验根本没有实现。方案 A/B 就是把它真的实现出来。
+
+## 9. 落地记录（0.2.11）
+
+与方案的两处**有意偏离**，都是为了少一个状态、少一次迁移：
+
+1. 不新增 `needs-verification`：`indeterminate` 本身已经是"还没问过"的状态，worker 交接时照旧先降级（安全），随后扫描来问。多一个中间态只会多一条没人读的分支。
+2. 不新增数据库列：`messages.delivery_state` 是 TEXT，两个终态写在同一列（`unverified` = 问过、答不出；`absent` = 证明没收到），客户端由 `deliveryVerdict` 区分。因此**没有迁移**，存量 `indeterminate` 行由扫描直接接手。
+
+落地内容：
+
+- `shared/src/deliveryVerify.ts`：`DeliveryVerifyRequest/Response`、`normalizeVerdicts`（未回答的 id 一律 `unknown`）、事件名与 5s 超时；`MACHINE_CAPABILITIES.DeliveryVerify = 'delivery-verify-v1'`。
+- CLI：`MessageQueue2.verifyLocalId`（只读，四态，`cancelByLocalId` 的证据但不改队列）；`ApiSessionClient` 监听 `verify-delivery` 并作答（先查自己已消费的 localId，再问 launcher 装的 verifier）；dsh 启动时安装该 verifier。
+- 中枢：`SyncEngine.verifyDelivery` + `askDeliveryVerification`（只问房间内唯一的会话 socket）+ `sweepUnverifiedDeliveries`（随空闲节拍，60s/会话、20 条/次）；`POST /api/sessions/:id/messages/verify-delivery`；`Store.applyDeliveryVerdicts` 落四态；**任何路径都不自动重发**，`absent` 停在不可投递状态等人。
+- Web：`api.verifyDelivery`、`markMessagesVerified`、SSE `delivery-verified`、横幅四态（`deliveryHeld/deliveryAbsent/deliveryUnknown`），「核验状态」按钮现在真的会得到答案。
+- Android：`DecryptedMessage.deliveryVerdict/VerifiedAt`、`QueuedRowUi.deliveryVerdict`、`deliveryNoticeAt` 四态、`BerryApi.verifyDelivery`、四语言文案。
+
+未做（下一轮）：Android 行内的「核验」按钮（现在只有文案与模型；动作仍是 ↻ 重试语义），以及把 `absent` 的手动重发做成显式入口（当前用删除后重发）。

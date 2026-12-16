@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage } from '@/types/api'
 import type { CancelMessageResponse } from '@berry/protocol/schemas'
-import {
+import { markMessagesVerified,
     appendOptimisticMessage,
     getMessageWindowState,
     markMessagesConsumed,
@@ -43,6 +43,13 @@ export async function holdRowAsIndeterminate(
 }
 
 /** Read only this row. A missing entry after busy is not evidence of cancellation. */
+/**
+ * Ask the agent what it knows about this row and settle the row on the answer.
+ *
+ * `getQueuedState` alone could only report the state the row was already in — which is why the old action repeated
+ * itself forever. The verdict from `verify-delivery` is what ends the question; the returned `verdict` is `undefined`
+ * when the hub could not ask (an older agent), and the caller says exactly that instead of pretending to retry.
+ */
 export async function checkQueuedDelivery(api: ApiClient, sessionId: string, localId: string) {
     const current = () => getMessageWindowState(sessionId).messages.find(row => row.localId === localId)
     const before = current()
@@ -60,6 +67,22 @@ export async function checkQueuedDelivery(api: ApiClient, sessionId: string, loc
     }
     // A newer SSE, including cancellation, wins over this nonterminal snapshot.
     if (before !== row) return { status: 'unknown' } as const
+    let verdict: 'invoked' | 'held' | 'absent' | 'unknown' | undefined
+    try {
+        const verified = await api.verifyDelivery(sessionId, [localId])
+        verdict = verified.verdicts.find((entry) => entry.localId === localId)?.state
+        if (verdict === 'invoked') {
+            const invokedAt = verified.verdicts.find((entry) => entry.localId === localId)?.invokedAt ?? Date.now()
+            markMessagesConsumed(sessionId, [localId], invokedAt)
+            return { status: 'invoked', invokedAt, verdict } as const
+        }
+        if (verdict === 'held' || verdict === 'absent' || verdict === 'unknown') {
+            markMessagesVerified(sessionId, [{ localId, state: verdict }])
+            return { status: verdict === 'held' ? 'queued' : 'unknown', verdict } as const
+        }
+    } catch {
+        // The answer could not be had; the row keeps its state and the caller says the check did not land.
+    }
     if (state?.dispatchingLocalIds?.includes(localId)) {
         markMessagesDispatching(sessionId, [localId])
     } else if (state?.indeterminateLocalIds?.includes(localId)) {

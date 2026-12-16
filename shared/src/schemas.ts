@@ -703,6 +703,15 @@ export const DecryptedMessageSchema = z.object({
     deliveryState: z.literal('indeterminate').optional(),
     // A live dispatch is still unconfirmed, but is not an invitation to resend.
     deliveryPending: z.literal(true).optional(),
+    /**
+     * When the agent was asked whether it holds this row, and what it said (`verify-delivery`).
+     *
+     * Durable so a client that reloads shows the answer instead of offering the same question again. `unknown` is a
+     * real answer (an older agent, a record out of its bounded map) and must read as "cannot be verified", never as
+     * "not received".
+     */
+    deliveryVerdict: z.enum(['invoked', 'held', 'absent', 'unknown']).optional(),
+    deliveryVerifiedAt: z.number().optional(),
     // Live signal via messages-consumed (steered:true); not persisted by the hub.
     steered: z.boolean().optional(),
     /**
@@ -1173,6 +1182,18 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
     SessionChangedSchema.extend({
         type: z.literal('messages-requeued'),
         localIds: z.array(z.string())
+    }),
+    /**
+     * The agent answered `verify-delivery` (`shared/src/deliveryVerify.ts`). One entry per row, and the state it settled
+     * to: `invoked` rows also arrive as `messages-consumed`; this event is what tells the others apart.
+     */
+    SessionChangedSchema.extend({
+        type: z.literal('delivery-verified'),
+        verdicts: z.array(z.object({
+            localId: z.string(),
+            state: z.enum(['invoked', 'held', 'absent', 'unknown']),
+            invokedAt: z.number().optional()
+        }))
     }),
     SessionChangedSchema.extend({
         type: z.literal('message-cancelled'),

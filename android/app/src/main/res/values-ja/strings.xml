@@ -2512,4 +2512,7 @@
     <string name="chat_inactive_resuming">このセッションを復元しています…</string>
     <string name="tasks_error_session_stopped">所有者が停止しました。セッションを再開するとタスクは続きます</string>
     <string name="tasks_paused_with_reason">一時停止 · %1$s</string>
+    <string name="queued_delivery_held">エージェントのローカルキューにあり、実行待ちです。</string>
+    <string name="queued_delivery_absent">エージェントはこれを受け取っていません。再送または削除できます（自動では再送しません）。</string>
+    <string name="queued_delivery_unknown">エージェントは受信を確認できません。二重実行が許される場合のみ再送してください。</string>
 </resources>

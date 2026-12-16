@@ -32,6 +32,9 @@ object RunnerSkew {
     /** `MACHINE_CAPABILITIES.UpgradeRunner` (`shared/src/runnerCapabilities.ts`). */
     const val CAPABILITY_UPGRADE_RUNNER = "upgrade-runner"
 
+    /** `MACHINE_CAPABILITIES.DeliveryVerify`: the agent can answer whether it holds a prompt (`delivery-verify-v1`). */
+    const val CAPABILITY_DELIVERY_VERIFY = "delivery-verify-v1"
+
     /**
      * Capabilities required on every connected runner. Kept as a `val` list
      * (not a set) so missing-capability reporting stays deterministic.

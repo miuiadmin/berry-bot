@@ -2514,4 +2514,7 @@
     <string name="chat_inactive_resuming">正在恢复这个会话…</string>
     <string name="tasks_error_session_stopped">会话已被停止，重开该会话后循环任务会继续</string>
     <string name="tasks_paused_with_reason">已暂停 · %1$s</string>
+    <string name="queued_delivery_held">Agent 已把它放进本机队列，等待执行。</string>
+    <string name="queued_delivery_absent">Agent 从未收到这条消息。可以重发或删除——它不会自己再发一次。</string>
+    <string name="queued_delivery_unknown">Agent 无法确认是否收到。只有在允许重复执行时才重发。</string>
 </resources>

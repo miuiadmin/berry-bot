@@ -305,6 +305,11 @@ export interface ServerToClientEvents {
     /** Ask a capable CLI to stream a raw binary blob directly to `/cli/blob-transfer/:ticket`. */
     'blob-push-request': (data: BlobPushRequestPayload) => void
     error: (data: { message: string; code?: SocketErrorReason; scope?: 'session' | 'machine'; id?: string }) => void
+    /**
+     * The hub asking the only process that can answer whether it holds a prompt (`shared/src/deliveryVerify.ts`). One
+     * verdict per asked id; an id this process cannot speak to is `unknown`, never `absent`.
+     */
+    'verify-delivery': (data: { sid: string; localIds: string[] }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }> }) => void) => void
 }
 
 export interface ClientToServerEvents {

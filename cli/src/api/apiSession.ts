@@ -402,6 +402,12 @@ export class ApiSessionClient extends EventEmitter {
      */
     private readonly consumedLocalIds = new Map<string, { clearQueuedThinkingGrace?: boolean; steered?: boolean }>()
     /**
+     * What this process's launcher can say about a prompt id (`verify-delivery`): the queue knows what it still holds,
+     * the native transcript knows what it took. Installed by the launcher; without it every answer is `unknown`, which
+     * is the honest answer for a runtime that has no such record.
+     */
+    private deliveryVerifier: ((localIds: string[]) => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null = null
+    /**
      * Unacknowledged `messages-consumed` localIds awaiting hub receipt. Retained
      * on disconnect, ack timeout, or `{ ok: false }` and flushed automatically on reconnect.
      */
@@ -610,6 +616,31 @@ export class ApiSessionClient extends EventEmitter {
             timeout: DEFAULT_SOCKET_CONNECT_TIMEOUT_MS,
             ...sessionSocketReconnectOptions(),
             ...buildSocketIoExtraHeaderOptions()
+        })
+
+        // "Do you hold this prompt?" — the hub's only way out of a delivery it could not prove (see
+        // `shared/src/deliveryVerify.ts`). An id this process cannot speak to is `unknown`, never `absent`.
+        socket.on('verify-delivery', (data, ack) => {
+            const reply = typeof ack === 'function' ? ack : () => {}
+            const asked = Array.isArray(data?.localIds) ? data.localIds.filter((id): id is string => typeof id === 'string') : []
+            if (data?.sid !== this.sessionId || asked.length === 0) {
+                reply({ verdicts: [] })
+                return
+            }
+            const fromQueue = (() => {
+                try {
+                    return this.deliveryVerifier?.(asked) ?? {}
+                } catch (error) {
+                    logger.debug('[API] delivery verifier failed', error)
+                    return {}
+                }
+            })()
+            const verdicts = asked.map((localId) => {
+                if (this.consumedLocalIds.has(localId)) return { localId, state: 'invoked' as const }
+                const state = fromQueue[localId]
+                return state ? { localId, state } : { localId, state: 'unknown' as const }
+            })
+            reply({ verdicts })
         })
 
         socket.on('observation-ready', () => {
@@ -2389,6 +2420,13 @@ export class ApiSessionClient extends EventEmitter {
         if (this.state === 'active' && this.socket.connected) {
             void this.sendMessagesConsumedWithAck(normalized, options)
         }
+    }
+
+    /** Install the launcher's read-only answer to `verify-delivery` (see `MessageQueue2.verifyLocalId`). */
+    setDeliveryVerifier(
+        verifier: ((localIds: string[]) => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null
+    ): void {
+        this.deliveryVerifier = verifier
     }
 
     /** Persist the durable pre-dispatch/restore state with a hub ACK. */

@@ -2535,4 +2535,7 @@
     <string name="chat_inactive_resuming">Восстанавливаю сеанс…</string>
     <string name="tasks_error_session_stopped">Остановлен владельцем; откройте сеанс — и задача продолжится</string>
     <string name="tasks_paused_with_reason">Приостановлено · %1$s</string>
+    <string name="queued_delivery_held">Агент держит это в своей очереди; ждёт выполнения.</string>
+    <string name="queued_delivery_absent">Агент это не получал. Отправьте снова или удалите — сам он не отправит.</string>
+    <string name="queued_delivery_unknown">Агент не может подтвердить получение. Отправляйте снова, только если повторное выполнение допустимо.</string>
 </resources>

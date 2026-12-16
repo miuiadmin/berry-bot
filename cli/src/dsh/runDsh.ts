@@ -281,6 +281,14 @@ export async function runDsh(opts: {
             localId
         )
     })
+    // The hub's `verify-delivery` ask is answered by the queue that actually holds the prompts: read-only, one verdict
+    // per id, `unknown` where this process cannot vouch (see `MessageQueue2.verifyLocalId`).
+    // A stand-in session (a test of a neighbouring behaviour) may not carry the hook; the answer is then `unknown`.
+    session.setDeliveryVerifier?.((localIds) => {
+        const verdicts: Record<string, 'invoked' | 'held' | 'absent' | 'unknown'> = {}
+        for (const localId of localIds) verdicts[localId] = queue.verifyLocalId(localId)
+        return verdicts
+    })
     session.onCancelQueuedMessage((localId) => queue.cancelByLocalId(localId))
     session.onRetryQueuedMessage((localId) => queue.releaseIndeterminateBatchLocalId(localId))
     session.onBeforeReuseLocalId((localId) => queue.canReuseLocalId(localId))

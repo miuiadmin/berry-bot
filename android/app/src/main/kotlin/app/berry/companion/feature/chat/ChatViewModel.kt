@@ -888,6 +888,8 @@ data class QueuedRowUi(
     val canDeliverNow: Boolean = false,
     /** A delivery whose outcome could not be made out: the row offers ↻ and nothing else (web `needsResolution`). */
     val indeterminate: Boolean = false,
+    /** Web `deliveryVerdict`: what the agent answered about this row (`held` / `absent` / `unknown`), if asked. */
+    val deliveryVerdict: String? = null,
     /**
      * Web `waitingForCompaction`: the row's `deliveryState` is
      * `indeterminate`, but the Codex CLI's live compaction holds it
@@ -8986,6 +8988,7 @@ class ChatViewModel internal constructor(
                 canDeliverNow = !fromTask && (resumeToSend ||
                     (canAct && !canSteer && !session.deliveryActive && !session.sharedNative && !unsettled)),
                 indeterminate = needsResolution,
+                deliveryVerdict = row.wire.deliveryVerdict,
                 waitingForCompaction = waitingForCompaction,
                 deliveryPending = deliveryPending,
                 fromTask = fromTask,

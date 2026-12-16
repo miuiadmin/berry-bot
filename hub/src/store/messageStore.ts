@@ -38,6 +38,8 @@ import {
     markMessagesInvoked,
     markMessagesIndeterminate,
     markDispatchingMessagesIndeterminate,
+    markMessagesVerified,
+    listUnverifiedLocalIds,
     setMessagesDeliveryState,
     markUninvokedImmediateMessages,
     mergeSessionMessages,
@@ -317,6 +319,21 @@ export class MessageStore {
 
     markMessagesIndeterminate(sessionId: string, localIds: string[]): number {
         return markMessagesIndeterminate(this.db, sessionId, localIds)
+    }
+
+    /** What a verification settled on one row (`verify-delivery`); `invoked` goes through `markMessagesInvoked`. */
+    markMessagesVerified(
+        sessionId: string,
+        localId: string,
+        verdict: 'held' | 'absent' | 'unknown',
+        now: number
+    ): boolean {
+        return markMessagesVerified(this.db, sessionId, localId, verdict, now)
+    }
+
+    /** Rows still waiting for an answer, oldest first (bounded by the caller). */
+    listUnverifiedLocalIds(sessionId: string, limit: number): string[] {
+        return listUnverifiedLocalIds(this.db, sessionId, limit)
     }
 
     setMessagesDeliveryState(sessionId: string, localIds: string[], state: 'queued' | 'dispatching' | 'indeterminate'): number {

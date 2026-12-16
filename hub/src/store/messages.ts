@@ -49,7 +49,12 @@ export type MessagePosition = {
     seq: number
 }
 
-export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate'
+/**
+ * Where an uninvoked row stands. `indeterminate` is "nobody has asked the agent"; `unverified` is "asked, and it cannot
+ * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
+ * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
+ */
+export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent'
 
 export class ImportedMessageConflictError extends Error {
     constructor(readonly localId: string) {
@@ -153,7 +158,11 @@ function toStoredMessage(row: DbMessageRow): StoredMessage {
         invokedAt: row.invoked_at ?? null,
         scheduledAt: row.scheduled_at ?? null,
         ...(row.delivery_state && row.delivery_state !== 'queued' ? { deliveryState: 'indeterminate' as const } : {}),
-        ...(row.delivery_state === 'dispatching' ? { deliveryPending: true as const } : {})
+        ...(row.delivery_state === 'dispatching' ? { deliveryPending: true as const } : {}),
+        // What a verification settled on: `unknown` (asked, cannot say) and `absent` (proved never received) both stay
+        // unsettled rows — only a person releases one — but they read differently and offer different actions.
+        ...(row.delivery_state === 'unverified' ? { deliveryVerdict: 'unknown' as const } : {}),
+        ...(row.delivery_state === 'absent' ? { deliveryVerdict: 'absent' as const } : {})
     }
 }
 
@@ -1720,10 +1729,11 @@ export function setMessagesDeliveryState(
 ): number {
     if (localIds.length === 0) return 0
     const placeholders = localIds.map(() => '?').join(', ')
+    // Only a person's retry moves a row back to deliverable, and it says so by passing `queued` explicitly.
     const fromStates = state === 'queued'
-        ? "'dispatching', 'indeterminate'"
+        ? "'dispatching', 'indeterminate', 'unverified', 'absent'"
         : state === 'dispatching'
-            ? "'queued', 'indeterminate'"
+            ? "'queued', 'indeterminate', 'unverified'"
             : "'queued', 'dispatching'"
     prepareCached(db,
         `UPDATE messages
@@ -1734,6 +1744,42 @@ export function setMessagesDeliveryState(
            AND delivery_state IN (${fromStates})`
     ).run(state, sessionId, ...localIds)
     return directChanges(db)
+}
+
+/**
+ * What a verification settled on a row (`verify-delivery`). `invoked` is not here — it goes through
+ * `markMessagesInvoked`, the same durable path a `messages-consumed` takes.
+ */
+export function markMessagesVerified(
+    db: Database,
+    sessionId: string,
+    localId: string,
+    verdict: 'held' | 'absent' | 'unknown',
+    now: number
+): boolean {
+    const state: SteerDeliveryState = verdict === 'held' ? 'dispatching' : verdict === 'absent' ? 'absent' : 'unverified'
+    void now
+    const result = prepareCached(db, `
+        UPDATE messages SET delivery_state = ?
+        WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
+    `).run(state, sessionId, localId)
+    return (result as { changes?: number }).changes ? (result as { changes: number }).changes > 0 : false
+}
+
+/**
+ * The rows waiting for an answer, oldest first: what the hub's sweep asks about. Bounded, because a session with a
+ * thousand stale rows must not turn one sweep pass into a thousand asks.
+ */
+export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: number): string[] {
+    const rows = prepareCached(db, `
+        SELECT local_id FROM messages
+        WHERE session_id = ? AND invoked_at IS NULL
+          AND delivery_state IN ('indeterminate', 'unverified')
+          AND local_id IS NOT NULL
+        ORDER BY seq ASC
+        LIMIT ?
+    `).all(sessionId, limit) as Array<{ local_id: string }>
+    return rows.map((row) => row.local_id)
 }
 
 /** Release confirmation-only state when the owning OpenCode worker ends or is replaced. */

@@ -4351,6 +4351,34 @@ function markUnconfirmedDelivery(sessionId: string, localIds: string[], dispatch
     }, true)
 }
 
+/**
+ * What the agent answered about a row (`verify-delivery`). `invoked` goes through `markMessagesConsumed`; the rest become
+ * a *settled* state: `held` (still in the process's queue), `absent` (proved never received — a person releases it) and
+ * `unknown` (asked, cannot say). Settling is the point: an unsettled row is what shows "check delivery" forever.
+ */
+export function markMessagesVerified(
+    sessionId: string,
+    verdicts: ReadonlyArray<{ localId: string; state: 'held' | 'absent' | 'unknown' }>
+): void {
+    if (verdicts.length === 0) return
+    const byId = new Map(verdicts.map((verdict) => [verdict.localId, verdict.state]))
+    updateState(sessionId, (previous) => {
+        let changed = false
+        const messages = previous.messages.map((message) => {
+            if (!message.localId || typeof message.invokedAt === 'number') return message
+            const state = byId.get(message.localId)
+            if (!state) return message
+            changed = true
+            const { deliveryPending: _deliveryPending, ...rest } = message
+            return state === 'held'
+                // The process owns it: a normal queued state, not a fault.
+                ? { ...rest, deliveryState: 'indeterminate' as const, deliveryPending: true as const, deliveryVerdict: 'held' as const }
+                : { ...rest, deliveryState: 'indeterminate' as const, deliveryVerdict: state }
+        })
+        return changed ? buildState(previous, { messages }) : previous
+    }, true)
+}
+
 export function markMessagesRequeued(sessionId: string, localIds: string[]): void {
     if (localIds.length === 0) return
     const idSet = new Set(localIds)
@@ -4443,6 +4471,7 @@ registerMessageWindowBridge({
     markMessagesConsumed,
     markMessagesDispatching,
     markMessagesIndeterminate,
+    markMessagesVerified,
     markMessagesRequeued,
     noteSessionTap,
     observeTimelineStamp,

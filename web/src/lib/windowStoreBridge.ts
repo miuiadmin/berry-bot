@@ -38,6 +38,11 @@ export type MessageWindowBridge = {
     markMessagesConsumed: (sessionId: string, localIds: string[], invokedAt: number, steered?: boolean) => void
     markMessagesDispatching: (sessionId: string, localIds: string[]) => void
     markMessagesIndeterminate: (sessionId: string, localIds: string[]) => void
+    /** What the agent said about a row: `held` (still queued), `absent` (proved never received), `unknown` (cannot say). */
+    markMessagesVerified: (
+        sessionId: string,
+        verdicts: ReadonlyArray<{ localId: string; state: 'held' | 'absent' | 'unknown' }>
+    ) => void
     markMessagesRequeued: (sessionId: string, localIds: string[]) => void
     noteSessionTap: (sessionId: string) => void
     observeTimelineStamp: (api: ApiClient, sessionId: string, stamp: unknown, current: () => boolean) => Promise<void>
@@ -156,6 +161,13 @@ export function markMessagesDispatching(sessionId: string, localIds: string[]): 
 
 export function markMessagesIndeterminate(sessionId: string, localIds: string[]): void {
     bridge?.markMessagesIndeterminate(sessionId, localIds)
+}
+
+export function markMessagesVerified(
+    sessionId: string,
+    verdicts: ReadonlyArray<{ localId: string; state: 'held' | 'absent' | 'unknown' }>
+): void {
+    bridge?.markMessagesVerified(sessionId, verdicts)
 }
 
 export function markMessagesRequeued(sessionId: string, localIds: string[]): void {

@@ -7,7 +7,7 @@ import { TimelineReadQuerySchema } from '@berry/protocol/timeline'
 import { timelineIndexEnabled, timelinePatchEnabled, timelineReadEnabled, timelineRangeEnabled } from '../timelinePolicy'
 import { createTimelineBatchRoutes } from './timelineBatch'
 import { TimelineViews } from '../timelineViews'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, DeleteMessageRequestSchema, isObject, MessagesQuerySchema, QueuedStateRequestSchema, SendMessageRequestSchema } from '@berry/protocol'
+import { DeliveryVerifyRequestSchema, AGENT_MESSAGE_PAYLOAD_TYPE, DeleteMessageRequestSchema, isObject, MessagesQuerySchema, QueuedStateRequestSchema, SendMessageRequestSchema } from '@berry/protocol'
 import type { MessagesQuery, MessagesResponse } from '@berry/protocol/apiTypes'
 import type { MessagePageRowHashes } from '../../sync/messageService'
 import type { SyncEngine } from '../../sync/syncEngine'
@@ -698,6 +698,33 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             return c.json({ queuedLocalIds: [], indeterminateLocalIds: [], invokedLocalMessages: [] })
         }
         return c.json(engine.getQueuedState(sessionId, localIds))
+    })
+
+    /**
+     * Ask the agent whether it holds these rows (`verify-delivery`) and settle them.
+     *
+     * This is the real "check delivery": before it, the button re-read the same unresolved state it was asked about, so
+     * pressing it could only repeat the sentence (`docs/DELIVERY_VERIFICATION_PLAN.md`). It never resends anything — a
+     * row the agent proves it never saw is parked for a person to release.
+     */
+    app.post('/sessions/:id/messages/verify-delivery', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = DeliveryVerifyRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body', issues: parsed.error.flatten() }, 400)
+        }
+        const result = await engine.verifyDelivery(
+            sessionResult.sessionId,
+            c.get('namespace'),
+            parsed.data.localIds
+        )
+        return c.json({ verdicts: result.verdicts, unsupported: result.unsupported })
     })
 
     app.post('/sessions/:id/messages', async (c) => {

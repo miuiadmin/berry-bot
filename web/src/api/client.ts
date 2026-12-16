@@ -3048,6 +3048,21 @@ export class ApiClient {
         return answer && typeof answer === 'object' ? answer : undefined
     }
 
+    /**
+     * Ask the agent whether it holds these rows, and let the hub settle them (`verify-delivery`). This is what the
+     * "check delivery" action calls: before it, the action re-read the same unresolved state and could only repeat
+     * itself. Nothing here resends.
+     */
+    async verifyDelivery(
+        sessionId: string,
+        localIds: string[]
+    ): Promise<{ verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }>; unsupported: boolean }> {
+        return await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/messages/verify-delivery`, {
+            method: 'POST',
+            body: JSON.stringify({ sid: sessionId, localIds }),
+        })
+    }
+
     async getQueuedState(sessionId: string, localIds: string[]): Promise<QueuedStateResponse> {
         return await this.request<QueuedStateResponse>(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/queued-state`,

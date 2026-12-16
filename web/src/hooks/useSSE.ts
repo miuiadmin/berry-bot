@@ -43,6 +43,7 @@ import {
     ingestIncomingMessages,
     markMessagesConsumed,
     markMessagesIndeterminate,
+    markMessagesVerified,
     markMessagesDispatching,
     markMessagesRequeued,
     observeTimelineStamp,
@@ -87,6 +88,7 @@ const MESSAGE_STREAM_EVENT_TYPES = new Set<SyncEvent['type']>([
     'message-received',
     'messages-consumed',
     'messages-indeterminate',
+    'delivery-verified',
     'messages-requeued',
     'message-cancelled',
     'scheduled-matured'
@@ -1187,6 +1189,13 @@ export function useSSE(options: {
                         ? markMessagesDispatching(event.sessionId, event.localIds)
                         : markMessagesIndeterminate(event.sessionId, event.localIds)
                 }
+                if (event.type === 'delivery-verified') {
+                    // A settled answer: `invoked` already arrived as `messages-consumed`; the others stop being unsettled.
+                    markMessagesVerified(
+                        event.sessionId,
+                        event.verdicts.filter((verdict) => verdict.state !== 'invoked') as Array<{ localId: string; state: 'held' | 'absent' | 'unknown' }>
+                    )
+                }
                 if (event.type === 'messages-requeued') {
                     markMessagesRequeued(event.sessionId, event.localIds)
                 }
@@ -1219,6 +1228,12 @@ export function useSSE(options: {
                         : markMessagesIndeterminate(event.sessionId, event.localIds)
             }
 
+            if (event.type === 'delivery-verified') {
+                markMessagesVerified(
+                    event.sessionId,
+                    event.verdicts.filter((verdict) => verdict.state !== 'invoked') as Array<{ localId: string; state: 'held' | 'absent' | 'unknown' }>
+                )
+            }
             if (event.type === 'messages-requeued') {
                 markMessagesRequeued(event.sessionId, event.localIds)
             }

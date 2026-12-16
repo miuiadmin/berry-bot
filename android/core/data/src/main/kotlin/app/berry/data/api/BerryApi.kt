@@ -104,6 +104,7 @@ import app.berry.protocol.wire.MachinePathsExistsRequest
 import app.berry.protocol.wire.MachinePathsExistsResponse
 import app.berry.protocol.wire.MachineRecoveryResponse
 import app.berry.protocol.wire.AttendedUpgradesResponse
+import app.berry.protocol.wire.DeliveryVerifyResponseWire
 import app.berry.protocol.wire.MachinesResponse
 import app.berry.protocol.wire.RestartRunnerResponse
 import app.berry.protocol.wire.MessagesResponse
@@ -253,6 +254,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -2498,6 +2500,20 @@ class BerryApi internal constructor(
      * fixes each. A separate read from [getMachines] on purpose: that payload is ETagged, and a version change is
      * exactly what makes a row appear.
      */
+    /**
+     * `POST /api/sessions/:id/messages/verify-delivery` — ask the agent whether it holds these rows and let the Core
+     * settle them (web `api.verifyDelivery`). It never resends: a row proved never received waits for a person.
+     */
+    suspend fun verifyDelivery(sessionId: String, localIds: List<String>): DeliveryVerifyResponseWire =
+        request(
+            "POST",
+            url("api", "sessions", sessionId, "messages", "verify-delivery").build(),
+            body = jsonBody(buildJsonObject {
+                put("sid", sessionId)
+                put("localIds", JsonArray(localIds.map { JsonPrimitive(it) }))
+            })
+        )
+
     suspend fun getAttendedUpgrades(): AttendedUpgradesResponse =
         request("GET", url("api", "machines", "attended-upgrade").build())
 

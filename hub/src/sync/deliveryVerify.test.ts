@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'bun:test'
+import { Store } from '../store'
+import { SyncEngine } from './syncEngine'
+import { RpcRegistry } from '../socket/rpcRegistry'
+
+/**
+ * `verifyDelivery` is the only way out of `indeterminate`, and the one rule it must never break: the hub does not claim a
+ * delivery it cannot prove, and it never resends on a guess. Each verdict is pinned here, as is the capability gate and
+ * the absence of any automatic resend.
+ */
+function engineWithSession(options: { capable?: boolean; active?: boolean } = {}) {
+    const store = new Store(':memory:')
+    const engine = new SyncEngine(store, { of: () => ({ adapter: { rooms: new Map() }, sockets: new Map(), to: () => ({ emit() {} }) }) } as never, new RpcRegistry(), { broadcast() {} } as never)
+    const session = store.sessions.getOrCreateSession('dv', { path: '/tmp', flavor: 'dsh', machineId: 'm-1', host: 'h' }, null, 'default')
+    // The engine reads its own cache: a row inserted straight into the store is not visible to it until read once.
+    engine.getSession(session.id)
+    engine.getOrCreateMachine('m-1', {
+        host: 'h', platform: 'linux', happyCliVersion: '0.2.10',
+        capabilities: options.capable === false ? ['workspace-file-access'] : ['delivery-verify-v1'],
+    }, { status: 'running' }, 'default')
+    engine.handleMachineAlive({ machineId: 'm-1', time: Date.now() })
+    if (options.active !== false) {
+        // A live process: the hub only asks a session that has one (`handleSessionAlive` is what marks it active).
+        engine.handleSessionAlive({ sid: session.id, time: Date.now() })
+    }
+    return { store, engine, sessionId: session.id }
+}
+
+function queueRow(store: Store, sessionId: string, localId: string) {
+    // A row the hub could not prove: inserted, then parked exactly as `messages-indeterminate` parks it.
+    store.messages.addMessage(sessionId, { role: 'user', content: { type: 'text', text: 'ping' } }, localId)
+    store.messages.markMessagesIndeterminate(sessionId, [localId])
+}
+
+describe('verifyDelivery', () => {
+    it('asks nobody when the runner cannot answer, and says the rows are unverified', async () => {
+        const { engine, store, sessionId } = engineWithSession({ capable: false })
+        queueRow(store, sessionId, 'lid-1')
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-1'])
+        expect(result.unsupported).toBe(true)
+        expect(result.verdicts).toEqual([{ localId: 'lid-1', state: 'unknown' }])
+    })
+
+    it('leaves a session with no process alone rather than inventing an answer', async () => {
+        const { engine, store, sessionId } = engineWithSession({ active: false })
+        queueRow(store, sessionId, 'lid-1')
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-1'])
+        expect(result.unsupported).toBe(false)
+        expect(result.verdicts[0]?.state).toBe('unknown')
+        // Still indeterminate in storage: nobody was asked, so nothing was decided.
+        expect(store.messages.getLocalMessageStates(sessionId, ['lid-1'])[0]?.deliveryState).toBe('indeterminate')
+    })
+
+    it('settles every verdict durably, and never makes a row deliverable on its own', async () => {
+        const { engine, store, sessionId } = engineWithSession()
+        for (const localId of ['lid-invoked', 'lid-held', 'lid-absent', 'lid-unknown']) queueRow(store, sessionId, localId)
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({
+            localId,
+            state: localId === 'lid-invoked' ? 'invoked' : localId === 'lid-held' ? 'held' : localId === 'lid-absent' ? 'absent' : 'unknown',
+            ...(localId === 'lid-invoked' ? { invokedAt: 1_700_000_000_000 } : {}),
+        }))
+
+        await engine.verifyDelivery(sessionId, 'default', ['lid-invoked', 'lid-held', 'lid-absent', 'lid-unknown'])
+
+        const states = store.messages.getLocalMessageStates(sessionId, ['lid-invoked', 'lid-held', 'lid-absent', 'lid-unknown'])
+        const byId = new Map(states.map((state) => [state.localId, state]))
+        // Invoked is the durable fact a `messages-consumed` writes — the row is delivered, not parked.
+        expect(byId.get('lid-invoked')?.invokedAt).toBe(1_700_000_000_000)
+        // Held stays with the process that owns it; absent and unknown stay non-deliverable until a person acts.
+        expect(byId.get('lid-held')?.deliveryState).toBe('dispatching')
+        expect(byId.get('lid-absent')?.deliveryState).toBe('absent')
+        expect(byId.get('lid-unknown')?.deliveryState).toBe('unverified')
+        for (const id of ['lid-held', 'lid-absent', 'lid-unknown']) {
+            expect(byId.get(id)?.invokedAt ?? null).toBeNull()
+        }
+    })
+
+    it('names the rows the sweep should ask about, oldest first and bounded', () => {
+        const { store, sessionId } = engineWithSession()
+        for (const localId of ['a', 'b', 'c']) queueRow(store, sessionId, localId)
+        expect(store.listUnverifiedLocalIds(sessionId, 2)).toEqual(['a', 'b'])
+        expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['a', 'b', 'c'])
+    })
+})
