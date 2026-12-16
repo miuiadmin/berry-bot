@@ -156,11 +156,22 @@ class SendEntranceTranscriptTest {
                 emptyList(),
             )
         }
-        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly", useUnmergedTree = true).assertIsDisplayed()
+        // An unresolved old row now shows the shared uncertain notice (with its
+        // do-not-resend guidance) instead of the panel's own verdict line.
+        compose.onNodeWithText("Delivery is uncertain. The Agent may have received this message. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("send-spinner", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("chat-waiting-actions").performClick()
         compose.runOnIdle { assertEquals(1, menusOpened) }
-        assertEquals(before, footprint(WAITING))
+        // The notice adds one guidance line under the row's words: the bubble
+        // itself and the footer's own baseline are unchanged (footerY moved by
+        // exactly the notice's height; footerRight stays at the row's edge).
+        val after = footprint(WAITING)
+        assertEquals(before.bubble, after.bubble)
+        assertEquals(before.footerRight, after.footerRight)
+        // The notice pushes the footer down by its own height; the footer row
+        // itself keeps its 60px height.
+        assertEquals(60f, after.footerY.second - after.footerY.first)
+        assertTrue(after.footerY.first > before.footerY.first)
     }
 
     @Test fun `long thread stays pinned through echo and delayed render with no inline cancel`() {

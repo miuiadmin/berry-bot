@@ -16,7 +16,9 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
         return () => window.clearTimeout(timer)
     }, [deadline, now])
     if (!eligible || deadline === null) return null
-    if (actions?.needsResolution) return 'queuedMessages.verifyOutcome'
+    // An old fault's leftover row: the delivery state itself is what could not be made out.
+    // Say so immediately — not after a pickup deadline that already passed long ago.
+    if (row.deliveryState === 'indeterminate' && !row.deliveryPending) return 'queuedMessages.verifyOutcome'
     if (now < deadline) return null
     return row.deliveryState === 'indeterminate' || row.deliveryPending || row.id === row.localId || actions?.steerPending
         ? 'queuedMessages.verifyOutcome' : 'queuedMessages.awaitingPickup'

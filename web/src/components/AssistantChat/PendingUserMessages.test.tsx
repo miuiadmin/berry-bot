@@ -160,6 +160,23 @@ describe('PendingUserMessages', () => {
         expect(screen.queryByText(translated)).not.toBeInTheDocument()
     })
 
+    it('shows an old unresolved delivery immediately instead of spinning as sending', async () => {
+        const view = mount()
+        act(() => {
+            appendOptimisticMessage(sid, serverRow('older unresolved row', 'local-old'))
+            ingestIncomingMessages(sid, [{ ...serverRow('older unresolved row', 'local-old'), deliveryState: 'indeterminate' }])
+        })
+        const status = statusOf('older unresolved row')
+        expect(status).toHaveAttribute('data-phase', 'unsettled')
+        expect(status).toHaveTextContent('queuedMessages.steerOutcomeUnknown')
+        expect(status.querySelector('.animate-spin')).toBeNull()
+        expect(screen.getByText('queuedMessages.steerOutcomeUnknown')).toBeTruthy()
+        expect(screen.getByText(/queuedMessages\.verifyOutcome\s*queuedMessages\.pickupGuidance/)).toBeTruthy()
+
+        await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
+        view.unmount()
+    })
+
     it('says it is sending until the agent takes it: the agent being busy alone does not make it queued', () => {
         ingestIncomingMessages(sid, [serverRow()])
         const view = mount()
