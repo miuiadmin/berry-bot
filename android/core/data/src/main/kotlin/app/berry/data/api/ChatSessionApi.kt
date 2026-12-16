@@ -175,10 +175,6 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
     /** `POST /api/sessions/:id/messages/:messageId/retry` — explicit unknown-delivery retry. */
     suspend fun retryIndeterminateMessage(sessionId: String, messageId: String): RetryIndeterminateMessageResponse
 
-    /** `POST /api/sessions/:id/messages/verify-delivery` — ask the agent whether it holds these rows. */
-    suspend fun verifyDelivery(sessionId: String, localIds: List<String>): DeliveryVerifyResponseWire =
-        DeliveryVerifyResponseWire()
-
     /** `POST /api/sessions/:id/messages/:messageId/steer` — `steered`/`invoked`/`failed`. */
     suspend fun steerMessage(sessionId: String, messageId: String): SteerQueuedMessageResponse
 

@@ -8403,6 +8403,7 @@ class ChatViewModel internal constructor(
     private suspend fun checkQueuedDelivery(store: MessageWindowStore, snapshot: WindowMessage): ChatNotice {
         val key = snapshot.localId ?: return ChatNotice.DeliveryUncertain
         val ids = listOf(key)
+        val guard = mapOf(key to snapshot)
         // Ask the only process that can answer first (`verify-delivery`, web `api.verifyDelivery`): reading the row back
         // could only repeat the state it was in, which is what made this action feel like it did nothing.
         val asked = try {
@@ -8412,21 +8413,17 @@ class ChatViewModel internal constructor(
         } catch (_: Exception) {
             null
         }
-        val verdict = asked?.verdicts?.firstOrNull { it.localId == key }?.state
-        if (asked != null && !asked.unsupported) {
-            when (verdict) {
+        val askedVerdict = asked?.verdicts?.firstOrNull { it.localId == key }
+        if (asked != null && !asked.unsupported && askedVerdict != null) {
+            when (askedVerdict.state) {
                 "invoked" -> {
-                    val invokedAt = asked.verdicts.firstOrNull { it.localId == key }?.invokedAt ?: System.currentTimeMillis()
+                    val invokedAt = askedVerdict.invokedAt ?: System.currentTimeMillis()
                     store.markConsumed(ids, invokedAt)
                     return ChatNotice.PickupConfirmed
                 }
-                "held" -> {
-                    store.markDispatching(ids, onlyIf = mapOf(key to snapshot))
-                    return ChatNotice.AwaitingPickup
-                }
-                "absent", "unknown" -> {
-                    store.markIndeterminate(ids, onlyIf = mapOf(key to snapshot))
-                    return ChatNotice.DeliveryUncertain
+                "held", "absent", "unknown" -> {
+                    store.markDeliveryVerified(mapOf(key to askedVerdict.state), onlyIf = guard)
+                    return if (askedVerdict.state == "held") ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain
                 }
             }
         }
@@ -8445,28 +8442,7 @@ class ChatViewModel internal constructor(
             return ChatNotice.PickupConfirmed
         }
         if (current !== snapshot) return ChatNotice.DeliveryUncertain
-        val guard = mapOf(key to snapshot)
-        val verified = try {
-            withTimeoutOrNull(7_000L) { api.verifyDelivery(sessionId, ids) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            null
-        }
-        val verdict = verified?.verdicts?.firstOrNull { it.localId == key }
-        if (verdict != null) {
-            when (verdict.state) {
-                "invoked" -> {
-                    store.markConsumed(ids, verdict.invokedAt ?: System.currentTimeMillis())
-                    return ChatNotice.PickupConfirmed
-                }
-                "held", "absent", "unknown" -> {
-                    store.markDeliveryVerified(mapOf(key to verdict.state), onlyIf = guard)
-                    return if (verdict.state == "held") ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain
-                }
-            }
-        }
-        if (verified?.unsupported == true) {
+        if (asked?.unsupported == true) {
             store.markDeliveryVerified(mapOf(key to "unknown"), onlyIf = guard)
             return ChatNotice.DeliveryUncertain
         }
