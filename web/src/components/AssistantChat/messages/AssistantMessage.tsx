@@ -1,4 +1,5 @@
-import { memo } from 'react'
+import { SuppressReplyLightContext, ThinkingIndicator } from '../ThinkingIndicator'
+import { memo, useContext } from 'react'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { Reasoning, ReasoningGroup } from '@/components/assistant-ui/reasoning'
 import { HappyToolMessage } from '@/components/AssistantChat/messages/ToolMessage'
@@ -22,6 +23,14 @@ const MESSAGE_PART_COMPONENTS = {
     ReasoningGroup: ReasoningGroup,
     tools: TOOL_COMPONENTS
 } as const
+
+// Subscribe only the temporary slot to this transient state, not every
+// historical answer in the window.
+function WaitingForReply() {
+    const running = useAuiState(s => s.thread.isRunning && s.thread.messages.at(-1)?.id === s.message.id)
+    const suppressed = useContext(SuppressReplyLightContext)
+    return running && !suppressed ? <ThinkingIndicator className="h-5 self-start px-1" /> : null
+}
 
 // Message rows are rendered with no props (assistant-ui resolves data via
 // context), so memo() makes each row bail out when the surrounding thread
@@ -70,10 +79,9 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
     const turnCount = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.turnCount)
     const roundSummary = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.roundSummary)
 
-    // The runtime inserts an empty optimistic assistant after the taken prompt until real
-    // output exists. Keep it in the runtime (the turn is running), not in the transcript.
-    // Rendering its footer plus the list gap would move the bubble's landing at pickup.
-    if (isOptimisticPlaceholder) return null
+    // The first token has no timestamp or actions yet. Render just the live
+    // status in the runtime's temporary slot, never a synthetic message.
+    if (isOptimisticPlaceholder) return <WaitingForReply />
 
     const metadata = { durationMs, usage, model: messageModel ?? null, turnCount, roundSummary }
 

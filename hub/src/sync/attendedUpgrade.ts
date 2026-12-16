@@ -1,7 +1,7 @@
 import { APP_VERSION } from '@berry/protocol/buildInfo'
 import type { AttendedUpgradeNotice } from '@berry/protocol/apiTypes'
 import { attendedUpgradeCommand, canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
-import { isNewerVersion } from './agentAutoUpgrade'
+import { isNewerVersion } from './agentReleaseVersion'
 
 /**
  * The devices this hub cannot upgrade over the wire, and the one command that fixes each.

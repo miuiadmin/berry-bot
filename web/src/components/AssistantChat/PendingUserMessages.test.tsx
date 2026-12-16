@@ -303,11 +303,22 @@ describe('PendingUserMessages', () => {
         expect(waitingRows()[0]).toHaveAttribute('data-berry-local-send', 'true')
     })
 
+    it('stops the early light when sending fails', async () => {
+        mount()
+        act(() => appendOptimisticMessage(sid, userRow('new', 'new', 'hello', {
+            seq: null, createdAt: Date.now(), status: 'sending', originalText: 'hello',
+        })))
+        expect(screen.getAllByTestId('thinking-indicator')).toHaveLength(1)
+        act(() => updateMessageStatus(sid, 'new', 'failed'))
+        await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
+    })
+
     it('keeps in the thread a message it drew while the agent was free, when the agent turns busy', async () => {
         const view = mount()
         act(() => {
             appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'just sent' }))
         })
+        expect(screen.getByTestId('thinking-indicator')).toHaveTextContent('Thinking')
         // Its own send is what makes the agent look busy (the hub marks a session as thinking the moment
         // a prompt is queued); the row stays, and keeps saying it is sending: nothing is ahead of it.
         view.show({ agentBusy: true })
@@ -319,6 +330,9 @@ describe('PendingUserMessages', () => {
         expect(waitingRows()).toHaveLength(1)
         expect(statusOf('just sent')).toHaveAttribute('data-phase', 'sending')
         expect(statusOf('just sent')).toHaveTextContent('queuedMessages.sending')
+        expect(screen.getAllByTestId('thinking-indicator')).toHaveLength(1)
+        act(() => { markMessagesConsumed(sid, ['local-new'], Date.now()) })
+        await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
     })
 
     it('forgets a row once the agent has taken it: the next one does not inherit its place', async () => {

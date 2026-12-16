@@ -11,7 +11,9 @@ describe('ThinkingIndicator', () => {
         expect(dot.className).toContain('bg-[#007AFF]')
         expect(dot.className).toContain('animate-pulse')
         // The word alone: the dot breathes, the text does not trail off.
-        expect(indicator.textContent).toMatch(/^[a-z]+$/)
+        expect(indicator.textContent).toBe('Thinking')
+        expect(dot).toHaveClass('h-2.5', 'w-2.5')
+        expect(indicator.lastElementChild).toHaveClass('text-xs', 'font-sans')
     })
 
     it('carries no trailing ellipsis', () => {

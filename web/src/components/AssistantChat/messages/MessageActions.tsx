@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover'
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { useAuiState } from '@assistant-ui/react'
 import { CheckIcon, CopyIcon, ForkIcon, InfoIcon, RewindIcon } from '@/components/icons'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
@@ -8,7 +8,7 @@ import { MessageMetadata, buildMessageMetadataLabels, type MessageMetadataProps 
 import { MessageTimestamp } from './MessageTimestamp'
 import { cn } from '@/lib/utils'
 import { ShareTurnButton } from './ShareTurnButton'
-import { ThinkingIndicator } from '@/components/AssistantChat/ThinkingIndicator'
+import { SuppressReplyLightContext, replyCaption, ThinkingIndicator } from '@/components/AssistantChat/ThinkingIndicator'
 import { MessageActionButton } from './MessageActionButton'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import type { SessionMetadataSummary } from '@/types/api'
@@ -90,7 +90,7 @@ export function MessageActions({
     const currentMessageId = useAuiState((state) => state.message.id)
     const lastMessageId = useAuiState((state) => selectLastMessageId(state as MessageActionsThreadState))
     // The agent's own light: it belongs to the reply it is writing, so only that row carries it.
-    const showsThinking = threadIsRunning && lastMessageId !== null && lastMessageId === currentMessageId
+    const showsThinking = !useContext(SuppressReplyLightContext) && threadIsRunning && lastMessageId !== null && lastMessageId === currentMessageId
     const canCopy = Boolean(copyText)
     const hasMetadata = metadata ? buildMessageMetadataLabels(metadata).length > 0 : false
     const actionsLocked = historyActionPending
@@ -142,6 +142,7 @@ onClick={() => { void onFork() }}
     return (
         <>
             <div
+                data-thinking={align === 'start' && showsThinking ? 'true' : undefined}
                 data-send-failed={sendActions ? 'true' : undefined}
                 className={cn(
                     'happy-message-actions mt-1 flex h-5 items-center gap-1',
@@ -155,23 +156,21 @@ onClick={() => { void onFork() }}
                 {align === 'end' ? sendActions : null}
                 {align === 'end' ? historyButtons : null}
                 {align === 'end' ? copyButton : null}
-                {/* The working light leads, the time follows it, and share closes the row (the reader's ask): the
-                    light explains the reply, the time dates it, and the button they press most sits at the end. */}
                 {align === 'start' && showsThinking ? <ThinkingIndicator className="mr-1" /> : null}
-                {align === 'start' ? copyButton : null}
+                {align === 'start' ? <DesktopTimestamp reply /> : null}
                 {align === 'start' ? historyButtons : null}
                 {align === 'start' && hasMetadata && metadata ? <MessageInfoPopover metadata={metadata} /> : null}
-                {align === 'start' ? <DesktopTimestamp /> : null}
+                {align === 'start' ? copyButton : null}
                 {align === 'start' ? shareButton : null}
             </div>
         </>
     )
 }
 
-function DesktopTimestamp() {
+function DesktopTimestamp({ reply = false }: { reply?: boolean }) {
     return (
-        <span className="inline-flex ml-1 items-center">
-            <MessageTimestamp className="text-[10px] leading-none text-[var(--app-hint)]" />
+        <span className={cn('inline-flex items-center', reply ? 'mr-auto shrink-0' : 'ml-1')}>
+            <MessageTimestamp className={cn(reply ? replyCaption : 'text-[10px] leading-none', 'text-[var(--app-hint)]')} />
         </span>
     )
 }

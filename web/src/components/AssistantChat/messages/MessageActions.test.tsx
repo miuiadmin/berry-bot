@@ -317,6 +317,16 @@ describe('MessageActions', () => {
         expect(screen.queryByRole('button', { name: 'Rewind' })).toBeNull()
     })
 
+    it('keeps the assistant time on the left and Copy directly before Share on the right', () => {
+        renderActions({ align: 'start', copyText: 'body', messageElementId: 'message-1' })
+        const row = document.querySelector('.happy-message-actions')!
+        const parts = Array.from(row.querySelectorAll('time,button'))
+        expect(parts.map(part => part.getAttribute('aria-label') ?? part.tagName)).toEqual([
+            'TIME', 'Copy', 'Share turn as image',
+        ])
+        expect(parts[0]?.parentElement).toHaveClass('mr-auto')
+    })
+
     it('orders user actions as Share, Rewind, Fork, Copy', () => {
         renderActions({
             align: 'end',

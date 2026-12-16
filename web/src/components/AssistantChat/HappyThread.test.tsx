@@ -143,13 +143,13 @@ describe('ThreadMessagesById', () => {
             return <span data-testid="runtime-state" data-running={running} data-optimistic={optimistic} />
         }
 
-        function Harness({ messages }: { messages: ThreadMessageLike[] }) {
+        function Harness({ messages, running = true }: { messages: ThreadMessageLike[]; running?: boolean }) {
             // Use the real external-store runtime: it appends its own optimistic placeholder
             // when the running agent has accepted this user message but has not produced output.
             const runtime = useExternalStoreRuntime({
                 messages,
                 convertMessage: message => message,
-                isRunning: true,
+                isRunning: running,
                 onNew: async () => {},
             })
             return (
@@ -174,11 +174,10 @@ describe('ThreadMessagesById', () => {
         expect(list.children).toHaveLength(1)
         view.rerender(<Harness messages={[previous, taken]} />)
         await waitFor(() => expect(screen.getByTestId('runtime-state')).toHaveAttribute('data-optimistic', 'true'))
-        // Keep the run active (composer/Stop depend on it), but lay out no extra row or gap
-        // after the prompt. Previously the placeholder's empty body still had a timestamp/footer.
         expect(screen.getByTestId('runtime-state')).toHaveAttribute('data-running', 'true')
-        expect(list.children).toHaveLength(2)
-        expect(list.lastElementChild).toHaveTextContent('Taken prompt')
+        expect(screen.getAllByTestId('thinking-indicator')).toHaveLength(1)
+        expect(list.lastElementChild).toHaveAttribute('data-testid', 'thinking-indicator')
+        expect(list.lastElementChild?.querySelector('time,button')).toBeNull()
 
         view.rerender(<Harness messages={[previous, taken, reply]} />)
         await waitFor(() => expect(list.lastElementChild).toHaveTextContent('Real reply'))
@@ -190,6 +189,12 @@ describe('ThreadMessagesById', () => {
         expect(screen.getByTestId('thinking-indicator').closest('[data-testid="loaded-tail"]')).not.toBeNull()
         expect(list.children).toHaveLength(3)
         expect(list.lastElementChild).toHaveAttribute('data-berry-message-role', 'assistant')
+        const bar = screen.getByTestId('thinking-indicator').closest('.happy-message-actions')!
+        expect(bar).toHaveAttribute('data-thinking', 'true')
+        expect(bar.children[1]?.querySelector('time')).toHaveClass('text-xs', 'font-sans')
+        expect(bar.children[1]).toHaveClass('mr-auto')
+        view.rerender(<Harness messages={[previous, taken, reply]} running={false} />)
+        await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
     })
 })
 

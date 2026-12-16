@@ -3,8 +3,10 @@ package app.berry.companion.feature.chat
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -41,10 +43,18 @@ import app.berry.companion.ui.components.BerryIcons
 
 /**
  * The row under a message (web `MessageActions`): 20px tall, 4px between its
- * items, each a 20px button with a 14px glyph in the hint color. An agent
- * response's row reads copy, the fork options, share-a-turn, details, time; a
- * user message's runs the other way (web `align="end"`): the time, share,
- * the fork options, copy. An item with nothing to show is left out.
+ * items, each a 20px button with a 14px glyph in the hint color. A user
+ * message's row runs the web's right-aligned way (`align="end"`): the
+ * time/status, share, the fork options, branch, delete, resend, edit, copy —
+ * or, while the reply it awaits has not put a word on screen, the light at
+ * the left of that same row. An agent response's row spans the whole message
+ * instead: the working light and the time it dates lead at the left, where
+ * the reply's own text is, and the operations — the fork options, branch,
+ * delete, details, then the copy right beside the share that closes the row —
+ * hug the right edge, under the reader's thumb. The time and the copy trade
+ * places in that move (the light explains the reply, the time dates it; the
+ * buttons are what the reader does with it). An item with nothing to show is
+ * left out.
  *
  * @param copyText a user message's own words, already materialized: the row
  * gates on them directly and copies them as they are.
@@ -74,10 +84,17 @@ internal fun MessageActionsRow(
     /** Reserved in the same row as the delivered timestamp/actions. */
     sendStatus: (@Composable () -> Unit)? = null,
     /**
-     * The agent is writing this reply right now: the blue breathing light rides the row, at its start — the left of
-     * the share button and the timestamp, where the reader is already looking.
+     * The agent is writing this reply right now: the blue breathing light rides the row, at its
+     * start — ahead of the time and the operations — where the reader is already looking.
      */
     thinking: Boolean = false,
+    /**
+     * This row is the prompt the agent has not answered yet — a waiting row, or the taken
+     * prompt's own message — and the reply's first word has not landed: the light takes the
+     * row's left while its own items keep the right (web `PendingUserMessage`'s footer). The
+     * row is already there, so nothing moves when the light appears or hands over to the reply.
+     */
+    awaitingReply: Boolean = false,
 ) {
     val copy: FullTextCopyState? = when {
         copyText != null && copyText.isNotBlank() -> rememberFullTextCopy(copyText, revertAfterMs = 1_500)
@@ -89,10 +106,15 @@ internal fun MessageActionsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         // web: `mt-1` over a 20px row, unless the block above already ends
-        // with a margin at least that wide.
+        // with a margin at least that wide. An agent response's row spans its
+        // message so its operations can hug the right edge; a user message's
+        // row wraps its content for the parent to align — unless the reply's
+        // light is taking its left, when it spans too, its items keeping the
+        // right they already had.
         modifier = modifier
             .padding(top = (4.dp - afterEndMargin).coerceAtLeast(0.dp))
             .height(20.dp)
+            .then(if (alignEnd && !awaitingReply) Modifier else Modifier.fillMaxWidth())
             .testTag("chat-response-actions"),
     ) {
         val copyButton: @Composable () -> Unit = {
@@ -156,10 +178,16 @@ internal fun MessageActionsRow(
         }
         val time: @Composable () -> Unit = {
             if (timestamp != null) {
-                // web: the time is 10px in the hint color, 4px further in (`ml-1`).
+                // web: the time is 10px in the hint color on a user row (`ml-1`); an agent
+                // response's row sets it in the reply caption instead (web `replyCaption`,
+                // 12px regular tabular-nums) — the light's own face and size beside it.
                 Text(
                     text = timestamp,
-                    style = BerryTypography.caption.copy(fontSize = 10.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum"),
+                    style = if (alignEnd) {
+                        BerryTypography.caption.copy(fontSize = 10.sp, lineHeight = 10.sp, fontFeatureSettings = "tnum")
+                    } else {
+                        ReplyCaptionStyle
+                    },
                     color = MaterialTheme.berry.hint,
                     modifier = Modifier
                         .padding(start = 4.dp)
@@ -168,8 +196,13 @@ internal fun MessageActionsRow(
             }
         }
         if (alignEnd) {
-            // A user message's row (right-aligned): time/status, share, branch, fork/rewind,
-            // delete, resend, edit, copy.
+            // A user message's row (right-aligned): the light of the reply it is waiting for
+            // takes the left (web `PendingUserMessage`'s footer, `mr-auto px-1`), then
+            // time/status, share, branch, fork/rewind, delete, resend, edit, copy.
+            if (awaitingReply) {
+                MessageThinkingLight(Modifier.testTag("chat-awaiting-reply"))
+                Spacer(Modifier.weight(1f))
+            }
             if (sendStatus != null) sendStatus() else time()
             shareButton()
             branchButton()
@@ -179,16 +212,20 @@ internal fun MessageActionsRow(
             editButton()
             copyButton()
         } else {
-            // An agent response's row: the working light, copy, fork/rewind, branch, delete, details, time,
-            // then share to close it — the light explains the reply, the time dates it, and the button the
-            // reader presses most sits at the end.
+            // An agent response's row: the working light and the time it dates lead at the left,
+            // where the reply's own text is; the operations — the fork options, branch, delete,
+            // details, then the copy right beside the share that closes the row — hug the right
+            // edge (web order among them). The time and the copy trade places in that move: the
+            // light explains the reply, the time dates it, and the buttons are what the reader
+            // does with it.
             if (thinking) MessageThinkingLight(Modifier.testTag("chat-response-thinking"))
-            copyButton()
+            time()
+            Spacer(Modifier.weight(1f))
             historyActions()
             branchButton()
             deleteButton()
             infoButton()
-            time()
+            copyButton()
             shareButton()
         }
     }
