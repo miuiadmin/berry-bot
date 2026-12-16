@@ -710,7 +710,7 @@ export const DecryptedMessageSchema = z.object({
      * real answer (an older agent, a record out of its bounded map) and must read as "cannot be verified", never as
      * "not received".
      */
-    deliveryVerdict: z.enum(['invoked', 'held', 'absent', 'unknown']).optional(),
+    deliveryVerdict: z.enum(['invoked', 'held', 'absent', 'lost', 'unknown']).optional(),
     deliveryVerifiedAt: z.number().optional(),
     // Live signal via messages-consumed (steered:true); not persisted by the hub.
     steered: z.boolean().optional(),
@@ -1191,7 +1191,7 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
         type: z.literal('delivery-verified'),
         verdicts: z.array(z.object({
             localId: z.string(),
-            state: z.enum(['invoked', 'held', 'absent', 'unknown']),
+            state: z.enum(['invoked', 'held', 'absent', 'lost', 'unknown']),
             invokedAt: z.number().optional()
         }))
     }),

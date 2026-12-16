@@ -211,3 +211,26 @@ CLI 对"记录里没有这个 id"直接答 `absent`。但升级后的新进程�
   补上时钟、自报与审计三条边，让自动化与人都能继续走。
 
 一句话：**投递的不确定性必须被记账，不能被继承成阻塞。**
+## 8. 落地记录（0.2.16，与方案的对齐）
+
+已落地（每一条都在代码里，不是文档承诺）：
+
+| 律 | 实现 | 证据 |
+|---|---|---|
+| 1 纪元可判死 | `sessions_epochs` 表（`ensureDeliveryOwnership`，幂等加列/建表，无版本门）；`observeDeliveryEpoch` 在每次心跳记录 `pid/marker`，变化即结案 | `hub/src/sync/syncEngine.ts`、`hub/src/store/messages.ts` |
+| 2 绝对到期 | 取消跟进 `requestedAt` + `SESSION_TASK_CANCEL_FOLLOW_UP_MAX_MS = 5min`；待发提示 `pending_since` + 宽限 `advanceGraceFor(interval) = max(30min, 2×interval)` → `releaseUnresolved` | `syncEngine.ts`、`sessionTaskRunner.ts:releaseUnresolved` |
+| 3 自报差集 | 以纪元代替逐条询问：旧于当前纪元且未 invoked 的行 **不可能** 被任何活着的进程持有 → `settleAbandonedDeliveries` 批量结案 | `store/messages.ts:settleAbandonedDeliveries` |
+| 4 不阻塞活性 | 新终态 `lost`；任务记 `skipped: delivery_unresolved` 并取下一槽；**任何路径都不自动重发** | `sessionTaskRunner.ts`、`sessionTasks.releaseUnresolved` |
+| 5 闭合状态机 | `getQueuedState` 不再把 `unverified/absent/lost` 当作"可投递"；`lost` 只能由人重发（走探测重发） | `messageService.getQueuedState` |
+| 5 客户端 | Web `queuedMessages.deliveryLost` / `tasks.run.skippedWith`；Android `queued_delivery_lost`；四语言 | 两端文案 + 测试 |
+
+未做（明确记账）：CLI 主动 push `claimedLocalIds`（当前用"纪元 + 时间"等价替代，少一条事件、少一处可能不同步的推送）；Android 任务历史里 `delivery_unresolved` 的专有措辞（现在落到通用 skipped 文案）。
+
+## 9. 验收
+
+- `hub/src/sync/deliveryClock.test.ts`：宽限按容量取大、宽限到期释放并继续、纪元变化结案（3 例）。
+- 既有 4103 例全部通过，其中包括被本轮改写为"新契约"的用例：
+  - 取消跟进的计时改为绝对时钟（`syncEngine.sessionTasks.test.ts`）；
+  - 纪元替换后行由 `indeterminate` 变 `lost`（`steerDeliveryLifecycle.test.ts`）；
+  - 未定行现在会唤醒会话一次（`sessionTaskRunner.test.ts`）。
+- Web 7666、Android protocol/data/app 全绿。

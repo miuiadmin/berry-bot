@@ -314,7 +314,7 @@ export interface ServerToClientEvents {
         localIds: string[]
         /** When each row was created: a process may only prove absence for a row it could have seen (`deliveryVerify.ts`). */
         createdAtByLocalId?: Record<string, number>
-    }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }> }) => void) => void
+    }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'lost' | 'unknown'; invokedAt?: number }> }) => void) => void
 }
 
 export interface ClientToServerEvents {

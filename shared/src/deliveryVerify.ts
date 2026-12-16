@@ -8,11 +8,15 @@ import { z } from 'zod'
  * "delivery unverified, do not resend", and the only offered action re-read the same row. The evidence that settles it
  * lives in exactly one place, the agent process holding the queue, so there has to be a question it can answer.
  *
+ * `lost` is the hub's own verdict, not the agent's: the process that owned the row is gone, so it may or may not have
+ * run, and nothing will resend it on its own. It exists so that "cannot be resolved" is still a state the system can
+ * reach — a blocked loop that nobody can unblock is worse than a recorded ambiguity.
+ *
  * Answers are deliberately coarse, and `unknown` is a first-class answer: the CLI must never say `absent` when it merely
  * cannot tell (a record rolled out of its bounded map, an older build, a runtime without a queue). `absent` is what
  * permits a person to resend, so a guess there would risk running a prompt twice.
  */
-export const DELIVERY_VERDICTS = ['invoked', 'held', 'absent', 'unknown'] as const
+export const DELIVERY_VERDICTS = ['invoked', 'held', 'absent', 'lost', 'unknown'] as const
 export type DeliveryVerdict = (typeof DELIVERY_VERDICTS)[number]
 
 /** Capability a runner advertises when its CLI answers `verify-delivery` at all. */

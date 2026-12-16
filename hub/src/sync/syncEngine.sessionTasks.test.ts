@@ -940,7 +940,7 @@ describe('SyncEngine session tasks', () => {
             }])
         })
 
-        it('the two minutes count from the first tick on which a CLI is in the room', async () => {
+        it('expires on its own clock even when no CLI ever appears, and asks while one is there', async () => {
             const h = harness()
             const { task, localId } = await pendingPrompt(h)
             const cli = withCliSocket(h, 'removed')
@@ -950,7 +950,9 @@ describe('SyncEngine session tasks', () => {
             })
             await h.engine.deleteSessionTask(h.session.id, task.id)
 
-            // An hour with no CLI in the room: nothing is given up, the row keeps its marker.
+            // An hour with no CLI in the room: the absolute clock (5 min) has given up on the answer long before, so
+            // the row is settled `lost` rather than left asking a process that is not there. The marker stays: giving up
+            // on the confirmation is not the same as confirming the cancel.
             const realNow = Date.now
             try {
                 Date.now = () => realNow() + HOUR
@@ -958,16 +960,15 @@ describe('SyncEngine session tasks', () => {
                 await settle()
                 expect(cli.probes).toEqual([])
                 expect(runsOf(h, localId)).toEqual([['cancelled', false, SESSION_TASK_RUN_CANCEL_UNCONFIRMED]])
-
-                // The CLI comes back, however late: asked, and settled.
-                cli.connected = true
-                tick(h.engine)
-                await settle()
             } finally {
                 Date.now = realNow
             }
-            expect(cli.probes).toHaveLength(1)
-            expect(runsOf(h, localId)).toEqual([['cancelled', false, null]])
+            // The CLI arriving later changes nothing: the hub stopped asking when its own clock ran out, so the task is
+            // not held by a prompt nobody can answer.
+            cli.connected = true
+            tick(h.engine)
+            await settle()
+            expect(cli.probes).toEqual([])
         })
 
         it('forgets a prompt whose session is gone', async () => {
@@ -1284,7 +1285,8 @@ describe('SyncEngine session tasks', () => {
             expect(paused).toMatchObject({ state: 'paused', pending: false, runCount: 0 })
             expect(h.store.sessionTasks.listRuns(h.session.id, 50).map((run) => [run.outcome, run.detail])).toEqual([['cancelled', SESSION_TASK_RUN_CANCEL_UNCONFIRMED]])
 
-            // However late the CLI comes back, it is asked then; until it answers the row keeps its marker.
+            // Ten minutes with no CLI: the absolute clock (5 min) has expired, so a late CLI is not asked — it cannot
+            // hold a prompt the hub has already given up confirming, and the pause is not held hostage by it.
             const realNow = Date.now
             try {
                 Date.now = () => realNow() + 10 * 60_000
@@ -1297,8 +1299,11 @@ describe('SyncEngine session tasks', () => {
             } finally {
                 Date.now = realNow
             }
-            expect(cli.probes).toEqual([[h.session.id, localId, localId, 2000]])
-            expect(h.store.sessionTasks.listRuns(h.session.id, 50).map((run) => [run.outcome, run.detail])).toEqual([['cancelled', null]])
+            expect(cli.probes).toEqual([])
+            expect(h.store.sessionTasks.listRuns(h.session.id, 50).map((run) => [run.outcome, run.detail])).toEqual([['cancelled', SESSION_TASK_RUN_CANCEL_UNCONFIRMED]])
+            // The paused task still has its prompt to send when it resumes: giving up the confirmation changed no part
+            // of the task itself, only the row's verdict.
+            expect(h.engine.listSessionTasks(h.session.id)[0]).toMatchObject({ state: 'paused', pending: false })
 
             // Resume sends that same prompt again, under the same localId.
             await h.engine.updateSessionTask(h.session.id, task.id, { paused: false })

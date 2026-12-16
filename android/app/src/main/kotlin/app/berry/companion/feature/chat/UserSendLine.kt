@@ -122,6 +122,8 @@ internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
         "held" -> return R.string.queued_delivery_held
         "absent" -> return R.string.queued_delivery_absent
         "unknown" -> return R.string.queued_delivery_unknown
+        // The process that held it is gone: it may have run, and it is not resent unless a person resends it.
+        "lost" -> return R.string.queued_delivery_lost
     }
     if (indeterminate) return R.string.queued_delivery_uncertain
     if (now < (pickupDeadline() ?: return null)) return null

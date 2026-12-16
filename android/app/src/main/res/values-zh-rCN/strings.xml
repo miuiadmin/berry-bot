@@ -2518,4 +2518,5 @@
     <string name="queued_delivery_absent">Agent 从未收到这条消息。可以重发或删除——它不会自己再发一次。</string>
     <string name="queued_delivery_unknown">Agent 无法确认是否收到。只有在允许重复执行时才重发。</string>
     <string name="pending_action_resend">重发</string>
+    <string name="queued_delivery_lost">它的 Agent 进程在确认前结束了。可能已执行；除非你手动重发，否则不会再发。</string>
 </resources>

@@ -40,6 +40,10 @@ import {
     markDispatchingMessagesIndeterminate,
     markMessagesVerified,
     listUnverifiedLocalIds,
+    settleAbandonedDeliveries,
+    createdAtOf,
+    recordSessionEpoch,
+    sessionEpochStart,
     getLocalMessageCreatedAt,
     setMessagesDeliveryState,
     markUninvokedImmediateMessages,
@@ -326,10 +330,32 @@ export class MessageStore {
     markMessagesVerified(
         sessionId: string,
         localId: string,
-        verdict: 'held' | 'absent' | 'unknown',
+        verdict: 'held' | 'absent' | 'lost' | 'unknown',
         now: number
     ): boolean {
         return markMessagesVerified(this.db, sessionId, localId, verdict, now)
+    }
+
+    createdAtOf(sessionId: string, localId: string): number | null {
+        return createdAtOf(this.db, sessionId, localId)
+    }
+
+    /** Rows whose owning process is gone: uninvoked, older than the current epoch, and not claimed by it. */
+    settleAbandonedDeliveries(sessionId: string, before: number, limit: number): string[] {
+        return settleAbandonedDeliveries(this.db, sessionId, before, limit)
+    }
+
+    recordSessionEpoch(
+        sessionId: string,
+        namespace: string,
+        epoch: { pid: number | null; startMarker: string | null; startedAt: number },
+        now: number
+    ): boolean {
+        return recordSessionEpoch(this.db, sessionId, namespace, epoch, now)
+    }
+
+    sessionEpochStart(sessionId: string): number | null {
+        return sessionEpochStart(this.db, sessionId)
     }
 
     /** Rows still waiting for an answer, oldest first (bounded by the caller). */

@@ -144,6 +144,7 @@ export const SESSION_TASKS_TABLE_SQL = `
         run_count INTEGER NOT NULL DEFAULT 0,
         next_run_at INTEGER,
         pending_local_id TEXT,
+        pending_since INTEGER,
         last_run_at INTEGER,
         last_consumed_at INTEGER,
         last_error TEXT,
@@ -440,17 +441,44 @@ export class SessionTaskStore {
      * the expected pending id (normally null, or a previous indeterminate
      * repeat slot), so overlapping runs cannot both count a send. `nextRunAt` is ignored while the task is paused.
      */
+    /** When the task's pending prompt was handed out, or null (nothing pending). */
+    pendingSince(taskId: string): number | null {
+        const row = prepareCached(this.db, 'SELECT pending_since FROM session_tasks WHERE id = ?').get(taskId) as
+            { pending_since: number | null } | undefined
+        return row?.pending_since ?? null
+    }
+
     markSent(taskId: string, params: { localId: string; expectedPending?: string | null; nextRunAt: number | null; now: number }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = ?,
+                 pending_since = ?,
                  run_count = run_count + 1,
                  last_run_at = ?,
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
                  last_error = NULL,
                  updated_at = ?
              WHERE id = ? AND pending_local_id IS ?`
-        ).run(params.localId, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
+        ).run(params.localId, params.now, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
+        return result.changes > 0
+    }
+
+    /**
+     * Let go of a prompt nobody could account for: the row keeps its own record (`lost`), the task takes the next slot.
+     *
+     * This is the clock's edge — the one that does not need the agent to answer anything. It is what keeps an
+     * unresolvable delivery from stopping automation, which is worse than a recorded ambiguity.
+     */
+    releaseUnresolved(taskId: string, params: { nextRunAt: number | null; now: number }): boolean {
+        const result = prepareCached(this.db,
+            `UPDATE session_tasks
+             SET pending_local_id = NULL,
+                 pending_since = NULL,
+                 next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
+                 last_error = NULL,
+                 updated_at = ?
+             WHERE id = ? AND pending_local_id IS NOT NULL`
+        ).run(params.nextRunAt, params.now, taskId)
         return result.changes > 0
     }
 
@@ -464,6 +492,7 @@ export class SessionTaskStore {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = NULL,
+                 pending_since = NULL,
                  last_consumed_at = COALESCE(?, last_consumed_at),
                  next_run_at = COALESCE(?, next_run_at),
                  last_error = NULL,

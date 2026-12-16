@@ -381,7 +381,7 @@ export class Store {
      */
     applyDeliveryVerdicts(
         sessionId: string,
-        verdicts: ReadonlyArray<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }>,
+        verdicts: ReadonlyArray<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'lost' | 'unknown'; invokedAt?: number }>,
         namespace: string,
         now: number
     ): number {
@@ -610,6 +610,7 @@ export class Store {
             this.assertRequiredTablesPresent()
             this.ensureUsageScanParserVersion()
             this.ensureSessionJobSweepIndex()
+            this.ensureDeliveryOwnership()
             return
         }
 
@@ -617,6 +618,7 @@ export class Store {
             this.createSchema()
             this.ensureUsageScanParserVersion()
             this.ensureSessionJobSweepIndex()
+            this.ensureDeliveryOwnership()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -748,6 +750,7 @@ export class Store {
         this.assertRequiredTablesPresent()
         this.ensureUsageScanParserVersion()
         this.ensureSessionJobSweepIndex()
+        this.ensureDeliveryOwnership()
         this.setUserVersion(SCHEMA_VERSION)
         console.log(`[Store] Database schema migration complete (${versions}).`)
     }
@@ -1791,6 +1794,36 @@ export class Store {
             `)
         }
         this.db.exec(SESSION_TASK_RUNS_TABLE_SQL)
+    }
+
+    /**
+     * Delivery ownership and abandoned rows (2026-12-17).
+     *
+     * `messages.owner_epoch` names the agent process that took a row for delivery; `session_tasks.pending_since` dates a
+     * prompt a task is waiting on; `session_epochs` remembers which process serves a session and when it started. An
+     * additive repair rather than a version step on purpose: a schema version is a door the previous build cannot open,
+     * and these are columns and one table, not a new shape.
+     */
+    private ensureDeliveryOwnership(): void {
+        const messageColumns = this.getMessageColumnNames()
+        if (messageColumns.size > 0 && !messageColumns.has('owner_epoch')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN owner_epoch TEXT')
+        }
+        const taskColumns = this.db.prepare('PRAGMA table_info(session_tasks)').all() as Array<{ name: string }>
+        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_since')) {
+            this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_since INTEGER')
+        }
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS session_epochs (
+                session_id TEXT PRIMARY KEY,
+                namespace TEXT NOT NULL,
+                epoch TEXT NOT NULL,
+                pid INTEGER,
+                start_marker TEXT,
+                started_at INTEGER NOT NULL,
+                seen_at INTEGER NOT NULL
+            )
+        `)
     }
 
     private ensureUsageScanParserVersion(): void {

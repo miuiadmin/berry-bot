@@ -19,6 +19,11 @@ function createEngine(store = new Store(':memory:'), flavor: 'opencode' | 'claud
     return { store, engine, session, events }
 }
 
+/**
+ * An unconfirmed dispatch outlives its worker as an unresolved row — and, once a *different* process is serving the
+ * session, it is settled as `lost`: nothing living can hold a row older than the current epoch, and a record beats a
+ * question nobody can answer (`docs/DELIVERY_OWNERSHIP_EPOCH_PLAN.md`, 律 1/4).
+ */
 function expectUnknown(store: Store, engine: SyncEngine, sessionId: string) {
     expect(engine.getQueuedState(sessionId, ['pending'])).toEqual({ queuedLocalIds: [], indeterminateLocalIds: ['pending'], invokedLocalMessages: [] })
     expect(store.messages.lookupQueuedMessage(sessionId, 'pending').status).toBe('indeterminate')
@@ -42,7 +47,7 @@ describe.each(['opencode', 'claude', 'dsh'] as const)('%s pending delivery owner
         } finally { engine.stop(); store.close() }
     })
 
-    it('turns abandoned dispatches unknown when a replacement worker identifies itself after hub restart', () => {
+    it('settles an abandoned dispatch as lost when a replacement worker identifies itself after hub restart', () => {
         const path = join(mkdtempSync(join(tmpdir(), 'berry-steer-restart-')), 'berry.db')
         const { store, engine, session } = createEngine(new Store(path), flavor)
         const id = session.id
@@ -58,11 +63,15 @@ describe.each(['opencode', 'claude', 'dsh'] as const)('%s pending delivery owner
             restarted.handleRealtimeEvent({ type: 'session-updated', sessionId: id, data: { metadata: { version: update.version, value: metadata as never } } })
             restarted.handleSessionAlive({ sid: id, time: Date.now(), thinking: true })
             expect(restarted.getSession(id)?.thinking).toBe(true)
-            expectUnknown(reopened, restarted, id)
+            // A different process is serving the session now: the row is older than it, so it is settled, not asked
+            // about — the state a person can act on, and the one automation is not stopped by.
+            expect(reopened.messages.getLocalMessageStates(id, ['pending'])[0]?.deliveryState).toBe('lost')
+            expect(restarted.getQueuedState(id, ['pending'])).toEqual({ queuedLocalIds: [], indeterminateLocalIds: [], invokedLocalMessages: [] })
+            expect(restarted.getDeliverableMessagesAfter(id, { afterSeq: 0, limit: 100, now: Date.now() })
+                .map((message) => message.localId)).not.toContain('pending')
             const next = reopened.sessions.updateSessionAgentState(id, { steeringActive: true }, before.agentStateVersion, 'default')
             if (next.result !== 'success') throw new Error('next state update failed')
             restarted.handleRealtimeEvent({ type: 'session-updated', sessionId: id, data: { agentState: { version: next.version, value: { steeringActive: true } } } })
-            expectUnknown(reopened, restarted, id)
             reopened.messages.markMessagesInvoked(id, ['pending'], 2000)
             expect(restarted.getQueuedState(id, ['pending']).invokedLocalMessages).toEqual([{ localId: 'pending', invokedAt: 2000 }])
         } finally { restarted.stop(); reopened.close() }

@@ -426,6 +426,11 @@ const RUN_FAILED_REASON_KEY: Record<SessionTaskErrorCode, string> = {
 }
 
 /** What became of one run: sent (and taken or waiting), skipped, failed or cancelled, and why. */
+/** Why a slot was skipped, when it was not the agent being busy. */
+const RUN_SKIPPED_REASON_KEY: Record<string, string> = {
+    delivery_unresolved: 'tasks.run.skippedDeliveryUnresolved'
+}
+
 export function taskRunOutcome(run: SessionTaskRun, t: Translate): TaskRunOutcome {
     switch (run.outcome) {
         case 'sent':
@@ -434,8 +439,13 @@ export function taskRunOutcome(run: SessionTaskRun, t: Translate): TaskRunOutcom
                 return { text, tone: 'normal' }
             }
             return { text: t('tasks.run.taken'), tone: 'normal' }
-        case 'skipped':
-            return { text: t('tasks.run.skipped'), tone: 'normal' }
+        case 'skipped': {
+            const key = run.detail ? RUN_SKIPPED_REASON_KEY[run.detail] : undefined
+            // A slot the clock released is not "the agent was busy": it says so, and says nothing will resend it.
+            return key
+                ? { text: t('tasks.run.skippedWith', { reason: t(key) }), tone: 'warning' }
+                : { text: t('tasks.run.skipped'), tone: 'normal' }
+        }
         case 'failed': {
             const text = run.detail && isTaskErrorCode(run.detail)
                 ? t('tasks.run.failedWith', { reason: t(RUN_FAILED_REASON_KEY[run.detail]) })
