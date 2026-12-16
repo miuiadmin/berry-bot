@@ -568,6 +568,20 @@ internal fun ChatTranscript(
     val pending = waitingRow?.takeUnless { it.presentationKey in rowIDs }
     val currentWaiting by rememberUpdatedState(pending)
     val waitingItemKey = pending?.presentationKey
+    // The agent's working light, placed from the real send state (the hub's flag alone is not
+    // enough: it reads thinking from the moment a prompt is merely queued). While a reply has
+    // rows on screen, the light rides the window's last one; until its first word lands — from
+    // the moment a message is sent — the same light takes the left of the prompt's own footer
+    // row, so it is never missing in that gap, never doubled when the word arrives, and never
+    // adds a row of its own that would move the bubble above it. Both belong to the live tail
+    // only: an older search window's last row is not the reply being written, and its prompt is
+    // not the one being answered.
+    val tailRow = rows.lastOrNull()
+    val tailRole = tailRow?.let { visibleBlockRole(it) }
+    val tailFailed = (tailRow as? UserTextBlock)?.status == "failed"
+    val atLiveTail = !state.hasMoreNewer
+    val lightRidesTail = atLiveTail && ridesReplyBeingWritten(state.header.thinking, tailRole, pending?.phase)
+    val lightAwaitsFirstWord = atLiveTail && awaitsFirstWord(state.header.thinking, tailRole, tailFailed, pending?.phase)
     val lastItemIndex = rows.size + if (pending != null) 1 else 0
     val hasTimelineContent = lastItemIndex > 0
     var entryPositionRequested by remember(state.sessionId, listState) { mutableStateOf(false) }
@@ -1199,8 +1213,12 @@ internal fun ChatTranscript(
                             onShowMessageInfo = onShowMessageInfo,
                             onBranchMessage = onBranchMessage,
                             // The agent's light belongs to the reply it is writing: the newest row, and only
-                            // while the hub says it is thinking.
-                            thinking = state.header?.thinking == true && index == rows.lastIndex,
+                            // while the real send state says that row is the one being written — not a
+                            // settled earlier reply sitting behind a merely queued prompt.
+                            thinking = lightRidesTail && index == rows.lastIndex,
+                            // The newest row can instead be the prompt whose answer has not put a word on
+                            // screen yet: its own footer's left carries the light then.
+                            awaitingReply = pending == null && lightAwaitsFirstWord && index == rows.lastIndex,
                         )
                     }
                 }
@@ -1216,6 +1234,10 @@ internal fun ChatTranscript(
                             waiting = waiting,
                             header = state.header,
                             onOpenActions = onOpenWaitingActions,
+                            // A prompt on its way lights the left of its own footer row — a row that is
+                            // already there, so the bubble does not move — and hands the light over to
+                            // the reply's own row once its first word lands.
+                            awaitingReply = lightAwaitsFirstWord,
                             modifier = Modifier.padding(top = if (rows.isEmpty()) 0.dp else 12.dp),
                         )
                     }
@@ -1286,6 +1308,8 @@ private fun TranscriptWaitingRow(
     header: ChatHeaderUi,
     onOpenActions: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** The reply this row awaits has not put a word on screen: its light takes the footer's left. */
+    awaitingReply: Boolean = false,
 ) {
     app.berry.companion.ui.theme.ReadingColumn(
         modifier = modifier.testTag("chat-row-waiting"),
@@ -1305,7 +1329,7 @@ private fun TranscriptWaitingRow(
             if (deliveryNotice != null) {
                 DeliveryNotice(waiting.row, deliveryNotice, LocalChatInteractions.current?.verifyQueuedDelivery)
             }
-            MessageActionsRow(alignEnd = true, sendStatus = {
+            MessageActionsRow(alignEnd = true, awaitingReply = awaitingReply, sendStatus = {
                 WaitingMessageStatus(waiting, onOpenActions, showStatus = deliveryNotice == null)
             })
         }

@@ -3577,12 +3577,14 @@ export const HappyThread = memo(function HappyThread(props: {
                                 </>
                             )}
                             <div ref={messageListRef} className="happy-thread-messages flex flex-col gap-3">
-                                <ThreadMessagesById components={THREAD_MESSAGE_COMPONENTS} />
                                 <PendingUserMessages
                                     sessionId={props.sessionId}
                                     agentBusy={props.session.thinking}
+                                    liveTail={!props.hasMoreNewerMessages && !props.disabled}
                                     onRowShown={pendingRowShown}
-                                />
+                                >
+                                    <ThreadMessagesById components={THREAD_MESSAGE_COMPONENTS} />
+                                </PendingUserMessages>
                             </div>
                         </div>
                     </div>

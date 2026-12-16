@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isObject, isSessionTaskMessageLocalId } from '@berry/protocol'
 import type { AttachmentMetadata, DecryptedMessage } from '@/types/api'
 import type { QueuedRowActions } from '@/components/AssistantChat/queuedMessageActions'
@@ -10,6 +10,8 @@ import { useOptionalQueuedMessageActions } from '@/components/AssistantChat/queu
 import { getUserBubbleClassName, FromTaskChip, UserBubbleContent } from '@/components/AssistantChat/messages/user-bubble'
 import { MessageAttachments } from '@/components/AssistantChat/messages/MessageAttachments'
 import { getUserSendPhase, UserBubbleRow } from '@/components/AssistantChat/messages/UserSendState'
+import { SuppressReplyLightContext, ThinkingIndicator } from './ThinkingIndicator'
+import { useDeliveryNotice } from './DeliveryNotice'
 import { PendingRowMenu } from '@/components/AssistantChat/PendingRowMenu'
 
 /** What a row offers outside a session (a test that renders it on its own): its state, and a menu whose every
@@ -57,6 +59,7 @@ function PendingUserMessage(props: {
     sessionId: string
     agentBusy: boolean
     arrived: boolean
+    awaitingReply: boolean
     actions: QueuedRowActions
     /** Set once the row is in the list: the thread follows its tail and plays the row's arrival. */
     onShown: (row: HTMLDivElement) => void
@@ -103,7 +106,8 @@ function PendingUserMessage(props: {
                     </div>
                 </div>
             </UserBubbleRow>
-            <div className="mt-1 flex h-5 items-center gap-1 justify-end" data-berry-pending-footer="true">
+            <div className={`mt-1 flex h-5 items-center gap-1 justify-end${props.awaitingReply ? ' w-full' : ''}`} data-berry-pending-footer="true">
+                {props.awaitingReply ? <ThinkingIndicator className="mr-auto px-1" /> : null}
                 <PendingRowMenu actions={actions} />
             </div>
         </div>
@@ -153,6 +157,8 @@ function readUserContent(row: DecryptedMessage): { text: string; attachments: At
  * drawn here before (a row the window drops for a tick and puts back), does not.
  */
 export function PendingUserMessages(props: {
+    children?: ReactNode
+    liveTail?: boolean
     sessionId: string
     agentBusy: boolean
     /** A waiting row was just drawn in the thread. */
@@ -181,17 +187,36 @@ export function PendingUserMessages(props: {
         }
     }, [headKey])
 
-    if (!head) return null
+    const actions = head ? queuedActions?.row(head) ?? NO_ACTIONS : NO_ACTIONS
+    const notice = useDeliveryNotice(head ?? undefined, actions)
+    // Only a fresh direct send from this view can anticipate a response. A
+    // restored queue, a later follow-up, or a parked task never starts a light.
+    const direct = useRef<string | null>(null)
+    const justSent = arrived && !props.agentBusy && head?.status === 'sending'
+    const ownsTail = headKey !== null && (justSent || direct.current === headKey)
+    const awaitingReply = Boolean(props.liveTail !== false && head && ownsTail
+        && (head.status === 'sending' || head.status === 'sent') && head.scheduledAt == null && !isSessionTaskMessageLocalId(head.localId)
+        && !notice && !actions.awaitingCancel && !actions.parked && !actions.waitingForCompaction
+        && !actions.needsResolution && !queuedActions?.sessionOffline && head.deliveryState !== 'indeterminate')
+    useLayoutEffect(() => {
+        direct.current = ownsTail ? headKey : null
+    }, [ownsTail, headKey])
     return (
-        <PendingUserMessage
-            key={headKey}
-            row={head}
-            sessionId={props.sessionId}
-            agentBusy={props.agentBusy}
-            arrived={arrived}
-            actions={queuedActions?.row(head) ?? NO_ACTIONS}
-            onShown={props.onRowShown ?? noop}
-        />
+        <SuppressReplyLightContext.Provider value={ownsTail || props.liveTail === false}>
+            {props.children}
+            {head ? (
+                <PendingUserMessage
+                    key={headKey}
+                    row={head}
+                    sessionId={props.sessionId}
+                    agentBusy={props.agentBusy}
+                    arrived={arrived}
+                    awaitingReply={awaitingReply}
+                    actions={actions}
+                    onShown={props.onRowShown ?? noop}
+                />
+            ) : null}
+        </SuppressReplyLightContext.Provider>
     )
 }
 

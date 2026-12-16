@@ -52,6 +52,11 @@ internal fun TranscriptMessageContent(
     onBranchMessage: ((localId: String?, messageId: String?) -> Unit)? = null,
     /** The agent is working on this row — the transcript sets it for the last row only. */
     thinking: Boolean = false,
+    /**
+     * This row is the prompt whose answer has not put a word on screen yet (the transcript sets
+     * it for the last row only): the reply's light takes the footer's left, on this row alone.
+     */
+    awaitingReply: Boolean = false,
 ) {
     // History actions ride under EVERY top-level row, not
     // just text blocks: the latest completed boundary can
@@ -208,6 +213,9 @@ internal fun TranscriptMessageContent(
                 timestamp = (footer?.timestamp ?: userTime)?.let { rememberMessageTimestamp(it) },
                 afterEndMargin = endMarginOf(block),
                 thinking = thinking && !isUserRow,
+                // Only the operator's own row can be the prompt awaiting its answer; the reply's
+                // own row (an agent row) carries the working light instead.
+                awaitingReply = awaitingReply && isUserRow,
             )
         }
     }
