@@ -113,7 +113,11 @@ class PendingRowUnsettledWordsTest {
     @Test
     fun `with none of those, the outcome is the user's to resolve`() {
         mount(row(indeterminate = true))
-        compose.onNodeWithText("Delivery outcome unknown — retry or cancel explicitly").assertExists()
+        // The panel row keeps its own wording (pending_row_unknown); the send
+        // line beneath the bubble now says the shared uncertain-notice too.
+        // The old fault's leftover row says what to do at once: the shared
+        // uncertain notice and its guidance, joined as the notice's one line.
+        compose.onNodeWithText("Delivery is uncertain. The Agent may have received this message. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.").assertExists()
     }
 
     @Test

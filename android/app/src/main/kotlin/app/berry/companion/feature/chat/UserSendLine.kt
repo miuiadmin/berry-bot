@@ -117,7 +117,7 @@ internal fun QueuedRowUi.pickupDeadline(): Long? {
 internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
     if (cancelUnconfirmed) return R.string.chat_notice_send_cancel_busy
     if (parked || waitingForCompaction || isScheduledLater(now)) return null
-    if (indeterminate && fromTask) return R.string.queued_delivery_uncertain
+    if (indeterminate) return R.string.queued_delivery_uncertain
     if (now < (pickupDeadline() ?: return null)) return null
     return if (indeterminate || deliveryPending || sending || steerPending || id == localId) {
         R.string.queued_delivery_uncertain
@@ -127,7 +127,7 @@ internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
 @Composable
 internal fun rememberDeliveryNotice(row: QueuedRowUi): Int? {
     val deadline = row.pickupDeadline()
-    if (deadline == null || row.cancelUnconfirmed || (row.indeterminate && row.fromTask)) return row.deliveryNoticeAt(System.currentTimeMillis())
+    if (deadline == null || row.cancelUnconfirmed || row.indeterminate) return row.deliveryNoticeAt(System.currentTimeMillis())
     // One wake-up per mounted row, not a polling loop or a transcript-wide clock.
     val due by produceState(System.currentTimeMillis() >= deadline, deadline, row.id) {
         val remaining = deadline - System.currentTimeMillis()

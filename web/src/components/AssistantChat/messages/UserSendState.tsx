@@ -110,10 +110,12 @@ function UserSendStatus({ sessionId, row, actions, agentBusy, onRetry, notice }:
         ? (actions.awaitingCancel ? t('queuedMessages.editAwaitingCancel') : getSendFailure(sessionId, row.localId))
         : null
     const label = reason ? `${t(key)} · ${reason}` : t(key)
-    const spinning = key === 'queuedMessages.sending' || key === 'queuedMessages.deliveryPending'
-        || key === 'queuedMessages.steerRequesting'
+    const oldUnsettled = key === 'queuedMessages.verifyOutcome' || key === 'queuedMessages.steerOutcomeUnknown'
+    const spinning = !oldUnsettled && (key === 'queuedMessages.sending' || key === 'queuedMessages.deliveryPending'
+        || key === 'queuedMessages.steerRequesting')
     return (
-        <div data-testid="user-send-status" data-berry-share-action="true" data-phase={notice ? 'waiting' : phase} title={label}
+        <div data-testid="user-send-status" data-berry-share-action="true"
+            data-phase={notice ? (actions.needsResolution || row.deliveryState === 'indeterminate' ? 'unsettled' : 'waiting') : phase} title={label}
             className="flex size-7 shrink-0 items-center justify-center text-[var(--app-hint)]">
             <span role="status" className="sr-only">{label}</span>
             {failed && onRetry && !actions.awaitingCancel ? (
