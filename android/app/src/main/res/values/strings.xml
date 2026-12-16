@@ -2500,4 +2500,5 @@
     <string name="machines_auto_upgrade_title">Automatic upgrades</string>
     <string name="machines_auto_upgrade_label">Let the hub upgrade agents on its own</string>
     <string name="machines_auto_upgrade_description">When a device reports an older build than this hub, the hub asks it to take this build over signed OTA — no operator on that host, no session.</string>
+    <string name="chat_inactive_resuming">Restoring this session…</string>
 </resources>

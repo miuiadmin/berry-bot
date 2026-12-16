@@ -1,5 +1,6 @@
 import { isKnownFlavor } from '@berry/protocol'
 import { ApiError, apiErrorMessage, type ApiTimeoutError } from '@/api/client'
+import { SESSION_LIFECYCLE_RESUMING } from '@berry/protocol/sessionLifecycle'
 import type { Session } from '@/types/api'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
@@ -74,9 +75,21 @@ export function resumeFailure(error: unknown, t: Translate): ResumeFailure {
 }
 
 /** Transport liveness alone cannot tell whether the agent process has stopped. */
+/**
+ * Whether the hub is opening this session right now (`metadata.resumingSince`, `SESSION_LIFECYCLE_RESUMING`).
+ *
+ * The fact used to exist only in the response of the request that started the resume, so a page that reloaded while the
+ * hub was working called the session stopped. It is durable now, which is what this reads.
+ */
+export function isResumeInFlight(metadata: Session['metadata'] | null | undefined): boolean {
+    return typeof metadata?.resumingSince === 'number'
+        || metadata?.lifecycleState === SESSION_LIFECYCLE_RESUMING
+}
+
 export function inactiveSessionBannerKey(session: Pick<Session, 'active' | 'metadata'>, checking: boolean, resumable: boolean) {
     if (session.active) return null
     if (checking) return 'session.inactive.checking'
+    if (isResumeInFlight(session.metadata)) return 'session.inactive.resuming'
     if (session.metadata?.lifecycleState === 'archived') {
         return resumable ? 'session.inactive.autoResume' : 'session.inactive.cannotResume'
     }

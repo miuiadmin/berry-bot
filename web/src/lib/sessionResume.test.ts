@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError, ApiTimeoutError } from '@/api/client'
 import type { Session } from '@/types/api'
-import {
+import { isResumeInFlight,
     inactiveSessionCanResume,
     inactiveSessionBannerKey,
     resolveAgentSessionIdFromMetadata,
@@ -550,5 +550,24 @@ describe('what is said of a resume that did not happen', () => {
             message: 'chat.sendError.resumeFailed',
             code: 'resume_failed',
         })
+    })
+})
+
+describe('a resume the hub is running', () => {
+    const base = { active: false, metadata: { path: '/tmp/p' } } as never
+
+    it('is read from the row, so a reloaded page says restoring instead of stopped', () => {
+        expect(isResumeInFlight({ resumingSince: 1_700_000_000_000 } as never)).toBe(true)
+        expect(isResumeInFlight({ lifecycleState: 'resuming' } as never)).toBe(true)
+        expect(isResumeInFlight({ lifecycleState: 'running' } as never)).toBe(false)
+        expect(isResumeInFlight(null)).toBe(false)
+        expect(inactiveSessionBannerKey({ ...(base as object), metadata: { path: '/tmp/p', resumingSince: 1 } } as never, false, true))
+            .toBe('session.inactive.resuming')
+    })
+
+    it('lets a definitive check win, and says nothing about a live session', () => {
+        expect(inactiveSessionBannerKey({ ...(base as object), metadata: { path: '/tmp/p', resumingSince: 1 } } as never, true, true))
+            .toBe('session.inactive.checking')
+        expect(inactiveSessionBannerKey({ active: true, metadata: { resumingSince: 1 } } as never, false, true)).toBeNull()
     })
 })

@@ -1,5 +1,5 @@
 import { mergeClaudeSessionIdHistory, mergeReadState } from '@berry/protocol'
-import { SESSION_LIFECYCLE_IDLE, SESSION_LIFECYCLE_RUNNING } from '@berry/protocol'
+import { SESSION_LIFECYCLE_IDLE, SESSION_LIFECYCLE_RESUMING, SESSION_LIFECYCLE_RUNNING } from '@berry/protocol'
 import { AgentStateSchema, ExternalRefsSchema, MetadataSchema, SessionPatchSchema, TeamStateSchema } from '@berry/protocol/schemas'
 import type { BackgroundTask, CodexCollaborationMode, CopilotAgentMode, ExternalRef, PermissionMode, Session, SessionPatch } from '@berry/protocol/types'
 import type { SessionTurnEndReason, SessionTurnTrigger, Store } from '../store'
@@ -3274,6 +3274,71 @@ export class SessionCache {
         }
         session.metadata = parsed.data
         session.metadataVersion = result.version
+    }
+
+    /**
+     * That a resume of this session is under way (`since`), or that it is not any more (`null`).
+     *
+     * Durable on purpose: the answer used to live only in the HTTP response of the request that started the resume, so a
+     * reloaded page called a session the hub was opening "stopped". The lifecycle value moves with it
+     * (`SESSION_LIFECYCLE_RESUMING`) so archive-as-stale and migration cannot read the row as dead while it is opening.
+     */
+    setResuming(sessionId: string, since: number | null): void {
+        const session = this.getSession(sessionId)
+        const currentMetadata = session?.metadata
+        if (!session || !currentMetadata) return
+        // A live session has nothing to announce: a resume of one is the hub making sure, not opening anything, and
+        // writing here would touch a row (and a version) for no reader's benefit.
+        if (since !== null && session.active) return
+        const nextMetadata: Record<string, unknown> = { ...currentMetadata }
+        if (since === null) {
+            if (nextMetadata.resumingSince === undefined) return
+            delete nextMetadata.resumingSince
+            // Only a value this marker wrote is taken back, and it is taken back to what the row had (nothing): the
+            // ordinary keepalive path is what says a live session is `running`, and this marker must not pre-empt it.
+            if (currentMetadata.lifecycleState === SESSION_LIFECYCLE_RESUMING) {
+                delete nextMetadata.lifecycleState
+                delete nextMetadata.lifecycleStateSince
+            }
+        } else {
+            nextMetadata.resumingSince = since
+            // A row that never had a lifecycle value gets one, so `isLiveLifecycleState` and the archive sweep agree that
+            // it is being opened. A row that has one keeps it: an archived session is archived until it actually opens.
+            if (nextMetadata.lifecycleState == null) {
+                nextMetadata.lifecycleState = SESSION_LIFECYCLE_RESUMING
+                nextMetadata.lifecycleStateSince = since
+            }
+        }
+        const result = this.store.sessions.updateSessionMetadata(
+            session.id,
+            nextMetadata,
+            session.metadataVersion,
+            session.namespace,
+            { touchUpdatedAt: false, preservePreallocation: true }
+        )
+        if (result.result === 'error') return
+        const parsed = MetadataSchema.safeParse(result.value)
+        if (!parsed.success) return
+        session.metadata = parsed.data
+        session.metadataVersion = result.version
+        // Emitted like every other row change here: a client that reloaded learns the state from the row, not from a
+        // response it no longer has.
+        this.publisher.emit({ type: 'session-updated', sessionId: session.id, data: { ...session } })
+    }
+
+    /**
+     * Clear markers whose attempt can no longer be running (a hub restarted mid-resume, a runner that never answered).
+     * Called by the hub's own sweep, so "restoring" can never be permanent.
+     */
+    clearStaleResumingMarkers(now: number, maxAgeMs: number): string[] {
+        const cleared: string[] = []
+        for (const session of this.getSessions()) {
+            const since = session.metadata?.resumingSince
+            if (typeof since !== 'number' || now - since < maxAgeMs) continue
+            this.setResuming(session.id, null)
+            cleared.push(session.id)
+        }
+        return cleared
     }
 
     /** That the catalog changed under a running session in a way its process could not be given (`null`: it is current again). */

@@ -455,6 +455,7 @@ export default {
   'session.modelError.listIndicator': 'Ошибка модели — нажмите для просмотра',
 
   // Неактивная сессия
+  'session.inactive.resuming': 'Восстанавливаю сеанс…',
   'session.inactive.checking': 'Проверяем соединение…',
   'session.inactive.disconnectedResume': 'Агент не подключён. При отправке сообщения будет выполнена попытка переподключения.',
   'session.inactive.disconnected': 'Агент не подключён.',

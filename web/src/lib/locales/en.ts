@@ -460,6 +460,7 @@ export default {
   'session.modelError.listIndicator': 'Model error \u2014 click to view',
 
   // Session inactive
+  'session.inactive.resuming': 'Restoring this session…',
   'session.inactive.checking': 'Checking the session connection…',
   'session.inactive.disconnectedResume': 'The agent is not connected. Sending a message will attempt to reconnect it.',
   'session.inactive.disconnected': 'The agent is not connected.',

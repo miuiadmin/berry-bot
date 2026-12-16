@@ -2479,4 +2479,5 @@
     <string name="machines_auto_upgrade_title">自動アップグレード</string>
     <string name="machines_auto_upgrade_label">ハブにエージェントを自動で更新させる</string>
     <string name="machines_auto_upgrade_description">デバイスのビルドがこのハブより古い場合、署名付き OTA で更新します。そのホストでの操作もセッションも不要です。</string>
+    <string name="chat_inactive_resuming">このセッションを復元しています…</string>
 </resources>

@@ -37,7 +37,7 @@ import { useUnseenBlockCount } from '@/hooks/useUnseenBlockCount'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { sendVoiceMessage } from '@/lib/dictationSend'
-import { inactiveSessionBannerKey, inactiveSessionCanResume } from '@/lib/sessionResume'
+import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
 import { useStopSession } from '@/hooks/useStopSession'
 import { getDshReasoningEffortSourceOptions, getHermesReasoningEffortSourceOptions } from '@/components/AssistantChat/codexReasoningEffortOptions'
@@ -904,7 +904,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     // archive, so it shows here whoever started it). The interface treats the
     // click as done: the stopped notice goes at once and a floating banner says
     // what is happening until the hub answers.
-    const restoring = useIsMutating({ mutationKey: sessionReopenMutationKey(props.session.id), exact: true }) > 0
+    const reopenMutationPending = useIsMutating({ mutationKey: sessionReopenMutationKey(props.session.id), exact: true }) > 0
+    // The hub's own marker counts too: a page that reloaded has no mutation of its own to look at, and the row is what
+    // says a resume is under way (web `isResumeInFlight`).
+    const restoring = reopenMutationPending || isResumeInFlight(props.session.metadata)
     const inactiveCanResume = inactiveSessionCanResume(
         props.session,
         props.messages.length,

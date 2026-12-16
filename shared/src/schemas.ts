@@ -488,6 +488,14 @@ export const MetadataSchema = z.object({
         reasonCode: z.string().max(64),
         at: z.number(),
     }).optional(),
+    /**
+     * When the hub began opening this session (`SESSION_LIFECYCLE_RESUMING`), and until it is answered.
+     *
+     * Written before the resume starts and cleared when a process reports alive or the attempt fails, so every client —
+     * including one that reloaded — can say "restoring" instead of "stopped". A marker that outlives its attempt is
+     * cleared by the hub's own stale sweep, not left to pin the row forever.
+     */
+    resumingSince: z.number().optional(),
     // Structured session↔contribution links (e.g. GitHub PRs). tiann/hapi#1160.
     externalRefs: ExternalRefsSchema.optional(),
     lastModelError: z.object({

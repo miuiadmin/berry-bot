@@ -38,6 +38,9 @@ internal enum class InactiveSessionBanner(val label: Int) {
 
     /** Disconnected, and nothing here can bring it back. */
     DISCONNECTED(R.string.chat_inactive_disconnected),
+
+    /** The hub is opening it (`metadata.resumingSince`): the same copy a reloaded page shows, not "stopped". */
+    RESUMING(R.string.chat_inactive_resuming),
 }
 
 /**
@@ -54,9 +57,11 @@ internal fun inactiveSessionBanner(
     archived: Boolean,
     canResume: Boolean,
     checking: Boolean = false,
+    resuming: Boolean = false,
 ): InactiveSessionBanner? = when {
     active -> null
     checking -> InactiveSessionBanner.CHECKING
+    resuming -> InactiveSessionBanner.RESUMING
     archived -> if (canResume) InactiveSessionBanner.AUTO_RESUME else InactiveSessionBanner.CANNOT_RESUME
     canResume -> InactiveSessionBanner.DISCONNECTED_RESUME
     else -> InactiveSessionBanner.DISCONNECTED

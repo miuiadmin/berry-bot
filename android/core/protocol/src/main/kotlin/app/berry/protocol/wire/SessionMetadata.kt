@@ -42,6 +42,11 @@ data class SessionMetadata(
     /** `'local' | 'remote' | 'pty'`. */
     val startingMode: String? = null,
     val lifecycleState: String? = null,
+    /**
+     * When the hub began opening this session, and until it answers (`metadata.resumingSince`, web
+     * `isResumeInFlight`): durable so a phone that reconnects says "restoring" instead of "stopped".
+     */
+    val resumingSince: Long? = null,
     /** Hub-owned: when a Codex session was imported (a CLI's update-metadata cannot forge or erase it). */
     val codexImportedAt: Long? = null,
     /** The last model error the agent hit: the chat shows its banner, the list row its amber mark. */

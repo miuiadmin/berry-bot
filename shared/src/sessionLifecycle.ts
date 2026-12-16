@@ -22,6 +22,15 @@
 export const SESSION_LIFECYCLE_RUNNING = 'running'
 export const SESSION_LIFECYCLE_IDLE = 'idle'
 export const SESSION_LIFECYCLE_ARCHIVED = 'archived'
+/**
+ * A resume of this session is under way, asked for by someone and not yet answered by a live process.
+ *
+ * It is a *live* state on purpose: the hub is opening the session, so an archive-as-stale sweep or a migration must not
+ * read it as a dead row (`isLiveLifecycleState`). The marker is durable (`metadata.resumingSince`) so a page that was
+ * closed and reopened sees the same thing the caller who asked does — the answer used to exist only in the HTTP response
+ * of the request that started it, and a reload called a session the hub was opening "stopped".
+ */
+export const SESSION_LIFECYCLE_RESUMING = 'resuming'
 
 /**
  * True for the lifecycle values that mean "a CLI still owns this session".
@@ -31,5 +40,7 @@ export const SESSION_LIFECYCLE_ARCHIVED = 'archived'
  * dead row and becomes eligible for archive-as-stale / migrate-over paths.
  */
 export function isLiveLifecycleState(value: unknown): boolean {
-    return value === SESSION_LIFECYCLE_RUNNING || value === SESSION_LIFECYCLE_IDLE
+    return value === SESSION_LIFECYCLE_RUNNING
+        || value === SESSION_LIFECYCLE_IDLE
+        || value === SESSION_LIFECYCLE_RESUMING
 }

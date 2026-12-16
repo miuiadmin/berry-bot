@@ -682,6 +682,11 @@ data class ChatUiState(
      */
     val inactiveArchived: Boolean = false,
     /**
+     * The hub is opening this session right now (`metadata.resumingSince`). Durable, so a phone that reconnected
+     * mid-resume says "restoring" instead of "stopped" — the same fact web reads with `isResumeInFlight`.
+     */
+    val inactiveResuming: Boolean = false,
+    /**
      * The conversation could be picked up again were its process ended now
      * (web `canEndProcess`): only then may a stop end it — the session is
      * offline until its next message, and that message resumes it.
@@ -10894,6 +10899,8 @@ class ChatViewModel internal constructor(
             requiresLatestReset = window.requiresLatestReset,
             inactiveCanResume = buildInactiveCanResume(inputs, normalization.visibleMessageCount),
             inactiveArchived = inputs.detail?.metadata?.lifecycleState == "archived",
+            inactiveResuming = inputs.detail?.metadata?.resumingSince != null
+                || inputs.detail?.metadata?.lifecycleState == "resuming",
             canEndProcess = buildCanEndProcess(inputs, normalization.visibleMessageCount),
             historyGate = buildHistoryGate(inputs, visibleBlocks),
             canDeleteMessages = buildCanDeleteMessages(inputs),

@@ -300,6 +300,12 @@ export type ResumeSessionResult =
     | { type: 'success'; sessionId: string }
     | { type: 'error'; message: string; code: 'session_not_found' | 'access_denied' | 'no_machine_online' | 'resume_unavailable' | 'resume_failed' | 'rpc_target_missing' | 'engine_unresponsive' | 'user_stopped'; rollbackSafe?: boolean }
 
+/**
+ * How long a resume marker may stand before the hub's sweep clears it. Generous on purpose: a spawn gets 30s (60s for
+ * Codex) plus readiness, and a hub that restarted mid-resume needs a pass to notice the marker it inherited.
+ */
+export const RESUMING_MARKER_MAX_MS = 10 * 60_000
+
 export type ReopenSessionResult =
     /**
      * `resuming: true` is the answer to a reopen asked while this session's own reopen is already in
@@ -2028,6 +2034,12 @@ export class SyncEngine {
             ? this.sessionCache.getQueuedThinkingGraceDeadline(payload.sid)
             : null
         this.sessionCache.handleSessionAlive(payload)
+        // The process this row was being opened for has answered: the marker (and the lifecycle value that came with it)
+        // has done its job, and every client that reloaded stops saying "restoring".
+        const reported0 = this.sessionCache.getSession(payload.sid)
+        if (reported0?.metadata?.resumingSince !== undefined && reported0.active) {
+            this.safeSetResuming(payload.sid, null)
+        }
         // Every heartbeat is the session reporting itself; receipts may only conclude from these.
         const reported = this.sessionCache.getSession(payload.sid)
         if (reported?.active) this.recovery?.checkpoint(reported)
@@ -4578,6 +4590,14 @@ export class SyncEngine {
             // socket went quiet. Keepalive-only zombies keep `activeAt` fresh
             // forever, so reconcile their agent-health signal separately.
             this.sessionCache.reconcileKeepaliveIdle()
+            // A marker outliving its attempt (a hub restart, a runner that never answered) is cleared here; the row is
+            // never left saying "restoring" for a resume nobody is running.
+            try {
+                const cleared = this.sessionCache.clearStaleResumingMarkers(Date.now(), RESUMING_MARKER_MAX_MS)
+                for (const sessionId of cleared) console.warn(`[SYNC] cleared a stale resuming marker on ${sessionId}`)
+            } catch {
+                // A cache without the sweep (a stand-in in a test) is not a reason to fail the idle tick.
+            }
         }
         // Piggybacked on the inactivity tick; not a logical part of expireInactive
         // but shares its 5s cadence (avoids a second timer).
@@ -11170,6 +11190,9 @@ export class SyncEngine {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
         }
         this.historyActionsInFlight.add(sessionId)
+        // Named before the work starts, so a page that reloads while the hub is opening the session can say so. The
+        // response used to be the only place this fact lived.
+        this.safeSetResuming(sessionId, Date.now())
         const promise = (async (): Promise<ResumeSessionResult> => {
             try {
                 const stopVersion = this.recovery?.stopFenceVersion(namespace, sessionId)
@@ -11189,12 +11212,23 @@ export class SyncEngine {
             } finally {
                 this.historyActionsInFlight.delete(sessionId)
                 this.resumeTails.delete(sessionId)
+                // Answered, one way or the other: an attempt that failed must not pin the row at "restoring" forever.
+                this.safeSetResuming(sessionId, null)
             }
         })()
         if (!isPty) {
             this.resumeTails.set(sessionId, promise)
         }
         return await promise
+    }
+
+    /** The marker is a courtesy to readers: a cache that cannot record one never fails the resume itself. */
+    private safeSetResuming(sessionId: string, since: number | null): void {
+        try {
+            this.sessionCache.setResuming(sessionId, since)
+        } catch {
+            // Nothing to say: the row simply does not carry the marker.
+        }
     }
 
     private async resumeSessionUnlocked(sessionId: string, namespace: string, opts?: { permissionMode?: PermissionMode }): Promise<ResumeSessionResult> {
@@ -11715,12 +11749,14 @@ export class SyncEngine {
             return { type: 'error', message: 'Archived fork is in progress; retry the fork before reopening', code: 'resume_failed' }
         }
         this.historyActionsInFlight.add(sessionId)
+        this.safeSetResuming(sessionId, Date.now())
         const promise = (async () => {
             try {
                 return await this.reopenSessionUnlocked(sessionId, namespace)
             } finally {
                 this.historyActionsInFlight.delete(sessionId)
                 this.reopenTails.delete(sessionId)
+                this.safeSetResuming(sessionId, null)
             }
         })()
         if (!isPty) {

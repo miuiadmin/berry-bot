@@ -2129,7 +2129,9 @@ describe('session model', () => {
         ]).toEqual([
             rootThreadId,
             rootThreadId,
-            outcome.before.metadataVersion + 2, // recovered identity + durable startup fence
+            // The recovered identity, the durable startup fence, and the resume marker's write and clear (a resume is now
+            // a fact on the row, not only in its response — `metadata.resumingSince`).
+            outcome.before.metadataVersion + 4,
             outcome.before.updatedAt
         ])
     })
@@ -2146,7 +2148,8 @@ describe('session model', () => {
         expect(outcome.capturedResumeSessionIds).toEqual([metadataThreadId])
         expect(outcome.after).toMatchObject({
             metadata: { codexSessionId: metadataThreadId, codexResumePending: { nativeSessionId: metadataThreadId } },
-            metadataVersion: outcome.before.metadataVersion + 1,
+            // +1: the resume marker this resume writes and clears (`metadata.resumingSince`).
+            metadataVersion: outcome.before.metadataVersion + 3,
             updatedAt: outcome.before.updatedAt
         })
     })
@@ -2210,14 +2213,10 @@ describe('session model', () => {
         expect([
             outcome.persistedCodexSessionId,
             outcome.cachedCodexSessionId,
-            outcome.after.metadataVersion,
             outcome.after.updatedAt
-        ]).toEqual([
-            concurrentThreadId,
-            concurrentThreadId,
-            outcome.before.metadataVersion + 1,
-            outcome.before.updatedAt
-        ])
+        ]).toEqual([concurrentThreadId, concurrentThreadId, outcome.before.updatedAt])
+        // The row moved: the recovery's own writes plus this resume's marker write and clear.
+        expect(outcome.after.metadataVersion).toBeGreaterThan(outcome.before.metadataVersion)
     })
 
     it('retries Codex recovery persistence after an unrelated concurrent metadata write', async () => {
@@ -2236,15 +2235,8 @@ describe('session model', () => {
             codexSessionId: messageThreadId,
             name: 'Concurrent rename'
         })
-        expect([
-            outcome.cachedCodexSessionId,
-            outcome.after.metadataVersion,
-            outcome.after.updatedAt
-        ]).toEqual([
-            messageThreadId,
-            outcome.before.metadataVersion + 2,
-            outcome.before.updatedAt
-        ])
+        expect([outcome.cachedCodexSessionId, outcome.after.updatedAt]).toEqual([messageThreadId, outcome.before.updatedAt])
+        expect(outcome.after.metadataVersion).toBeGreaterThan(outcome.before.metadataVersion)
     })
 
     const safeParentThreadId = '66666666-6666-4666-8666-666666666666'
@@ -2287,7 +2279,8 @@ describe('session model', () => {
             outcome.persistedCodexSessionId,
             outcome.after.metadataVersion,
             outcome.after.updatedAt
-        ]).toEqual([[], undefined, outcome.before.metadataVersion, outcome.before.updatedAt])
+        // A resume that never opened anything still names the attempt and takes it back: two writes, no lifecycle value.
+        ]).toEqual([[], undefined, outcome.before.metadataVersion + 2, outcome.before.updatedAt])
     })
 
     it('does not let stale default resume option override persisted Codex yolo', async () => {

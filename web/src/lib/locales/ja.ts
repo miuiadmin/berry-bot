@@ -416,6 +416,7 @@ export default {
   'session.modelError.listIndicator': 'モデルエラー — クリックして表示',
 
   // セッション非アクティブ
+  'session.inactive.resuming': 'このセッションを復元しています…',
   'session.inactive.checking': '接続を確認中…',
   'session.inactive.disconnectedResume': 'エージェントは未接続です。メッセージを送ると再接続を試みます。',
   'session.inactive.disconnected': 'エージェントは未接続です。',

@@ -460,6 +460,7 @@ export default {
   'session.modelError.listIndicator': '模型错误 — 点击查看',
 
   // Session inactive
+  'session.inactive.resuming': '正在恢复这个会话…',
   'session.inactive.checking': '正在确认会话连接…',
   'session.inactive.disconnectedResume': '智能体尚未连接。发送消息时会尝试恢复连接。',
   'session.inactive.disconnected': '智能体尚未连接。',

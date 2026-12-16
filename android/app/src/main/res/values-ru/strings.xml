@@ -2502,4 +2502,5 @@
     <string name="machines_auto_upgrade_title">Автообновление</string>
     <string name="machines_auto_upgrade_label">Разрешить хабу обновлять агентов самому</string>
     <string name="machines_auto_upgrade_description">Если устройство сообщает сборку старше этой, хаб просит его перейти на неё по подписанному OTA — без оператора на хосте и без сессии.</string>
+    <string name="chat_inactive_resuming">Восстанавливаю сеанс…</string>
 </resources>

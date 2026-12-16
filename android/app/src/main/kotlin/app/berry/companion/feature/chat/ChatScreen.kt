@@ -1612,6 +1612,9 @@ internal fun ChatScreen(
                             archived = state.inactiveArchived,
                             canResume = state.inactiveCanResume,
                             checking = inactiveChecking,
+                            // The hub's own marker: a phone that reconnected mid-resume shows the same thing a reloaded
+                            // page does, instead of calling the session stopped.
+                            resuming = state.inactiveResuming,
                         )?.let { InactiveSessionBanner(it) }
                     }
                     // Search, outbox and load failures share the measured space above the transcript.
