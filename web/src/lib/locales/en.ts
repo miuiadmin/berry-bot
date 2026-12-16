@@ -1235,6 +1235,7 @@ export default {
   'queuedMessages.steerOutcomeUnknown': 'Check delivery before retrying to avoid duplicates.',
   'queuedMessages.compactionPending': 'Compacting context — waiting for message acceptance',
   'queuedMessages.retryOutcome': 'Retry uncertain delivery',
+  'queuedMessages.resendAbsent': 'Send this again (the agent never received it)',
   'queuedMessages.fromTask': 'From task',
   'queuedMessages.skipTaskPrompt': 'Skip this message',
   'queuedMessages.retryFailed': 'Retry failed',

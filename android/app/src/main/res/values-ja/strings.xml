@@ -2515,4 +2515,5 @@
     <string name="queued_delivery_held">エージェントのローカルキューにあり、実行待ちです。</string>
     <string name="queued_delivery_absent">エージェントはこれを受け取っていません。再送または削除できます（自動では再送しません）。</string>
     <string name="queued_delivery_unknown">エージェントは受信を確認できません。二重実行が許される場合のみ再送してください。</string>
+    <string name="pending_action_resend">再送信</string>
 </resources>

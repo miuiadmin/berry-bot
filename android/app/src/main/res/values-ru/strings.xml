@@ -2538,4 +2538,5 @@
     <string name="queued_delivery_held">Агент держит это в своей очереди; ждёт выполнения.</string>
     <string name="queued_delivery_absent">Агент это не получал. Отправьте снова или удалите — сам он не отправит.</string>
     <string name="queued_delivery_unknown">Агент не может подтвердить получение. Отправляйте снова, только если повторное выполнение допустимо.</string>
+    <string name="pending_action_resend">Отправить снова</string>
 </resources>
