@@ -318,6 +318,10 @@ export async function downloadVerifiedOta(
             if (performance.now() >= deadline) throw new InvalidDownload('OTA total timeout')
             failure = error instanceof ProbeFailure ? error.message
                 : error === EXPIRED ? 'OTA idle timeout' : 'OTA network error'
+            // The total budget outranks any in-flight classification: a stalled
+            // fetch that wakes late must report the deadline, not a transport
+            // word, or a caller would retry something already over time.
+            if (performance.now() >= deadline) failure = 'OTA total timeout'
             // Without EOF, even a full buffer is not evidence of a bounded response.
             if (offset === size) offset = 0
         } finally {
