@@ -198,6 +198,9 @@ GUARD
   <array><string>/bin/bash</string><string>$GUARD_DIR/guard.sh</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <!-- One sink for everything a supervisor starts, and it is capped: a page of launchd stdout once grew to 376 MB
+       because the runner wrote to a descriptor launchd had opened once and appended to forever. The runner caps it
+       itself at start and on every heartbeat (cli/src/ui/stdioCap.ts); the guard's own log stays beside its script. -->
   <key>StandardOutPath</key><string>$GUARD_DIR/guard.log</string>
   <key>StandardErrorPath</key><string>$GUARD_DIR/guard.log</string>
 </dict></plist>

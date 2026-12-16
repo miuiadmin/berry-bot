@@ -40,7 +40,11 @@
 - Android：`android/core/protocol/.../wire/RunnerSkew.kt:33` 镜像 `attendedUpgrade(metadata, targetVersion)`，在 `MachinesScreen.kt` 行内与 `RunnerSkewBanner.kt` 呈现。
 - 证明：`shared/src/runnerCapabilities.test.ts`（`0.2.9 < 0.2.10`、前导 `v`、不可解析输入给裸命令）、`hub/src/sync/attendedUpgrade.test.ts`、`hub/src/web/routes/machines.test.ts`（`no-store` 且改版本号不 304）、`web/src/routes/settings/machines.test.tsx`、`android/.../MachinesUpgradeTest.kt`。
 
-### 3.2 log-rotation：让共享 fd 有上限
+### 3.2 log-rotation：让共享 fd 有上限（**已落地 2026-12-15**）
+
+落地内容：`cli/src/ui/stdioCap.ts` 的 `adoptInheritedStdio()`（inode 比对认出 supervisor sink → 末 64KiB 搬进会话日志 → `ftruncate`）与 `enforceSinkCap()`（运行期超过 8MB 同样收敛），在 `cli/src/runner/run.ts` 启动时与每次心跳各调一次；本机遗留 `com.hapi.runner.plist` 的 `StandardOutPath/StandardErrorPath` 已迁到 `~/.hapi/logs/launchd-bootstrap.out`（改动只在下次 spawn 生效，**没有重启进程**，备份 `*.bak-pre-stdio-cap-*`）；Linux 用 `deploy/systemd/berry-runner.service.d/40-log-cap.conf` 交给 journald。证明：`cli/src/ui/stdioCap.test.ts` 5 例。
+
+原设计说明保留如下（含未采纳的可选项）：
 
 - `cli/src/ui/stdioCap.ts`（新）：`adoptInheritedStdio()` —— `fstat` fd1/fd2，inode 与 sink 路径一致时先把末尾 64KiB 追加进当前会话日志，再 `ftruncate` 归零；超过上限后改写 `process.stdout.write/stderr.write` 转投自管日志（旧 fd 仍合法，当前会话日志不断）。
 - `cli/src/runner/run.ts`：在 `ensureWatchdogInstalled()`（`:2137`）之前调用它，遗留 376MB 描述符在本次启动内回收，无需重启机器。
@@ -73,12 +77,15 @@
 - `MachinesScreen.kt`：`MachineListContent` 上方 owner-gated 开关（Berry Design 的 `SettingsSwitchRow`），`MachineRow` 的版本旁加 `machine-behind-badge`（仅 `isDeviceBehind && 有 upgrade-runner`）。
 - 证明：`MachinesAutoUpgradeTest.kt`、`RunnerSkewDeviceBehindTest.kt`、扩充 `HubSettingsDecodingTest`、`MachinesSpecimenTest`（视觉对比）。
 
-## 4. 需要操作者拍板的四件事
+## 4. 操作者已拍板（2026-12-15）
 
-1. `processEnded` 名字冲突（`syncEngine.ts:475` 已占用）——改用 `handoffLost`？
-2. **已修**：`hub/src/web/routes/hubSettings.ts` 的单字段计数器漏了 `agentAutoUpgrade`，多字段请求可绕过纪律；本次已补进计数器并加两条测试（多字段 400 / 单字段 200）。
-3. 遗留 `com.hapi.runner.plist` 是旧标签、现仓库不再生成：授权 `launchctl bootout` 并迁移到统一 sink？
-4. `resuming` 是否纳入 `isLiveLifecycleState`、超时阈值取多少（建议对齐会话 idle 超时）。
+1. **命名**：会话元数据里表示进程终止原因的字段用 `handoffLost`，不动 `syncEngine.ts:475` 的 `ForceStopUnderWay.processEnded`。
+2. **遗留 plist**：授权迁移 —— 已迁到统一 `launchd-bootstrap.out`（下次 spawn 生效，未重启进程）。
+3. **恢复中**：`resuming` 纳入 `isLiveLifecycleState`，超时清理阈值 = 会话 idle 超时。
+4. **连续失败可见性**：三次失败后投影到设备页（"需人工处理 + 原因"），不只写日志。
+5. **顺序**：先做 log-rotation（已完成），随后 legacy-agents → resuming-metadata → handoff-ownership → Android UI。
+
+已修（评审发现）：`hub/src/web/routes/hubSettings.ts` 的单字段计数器漏了 `agentAutoUpgrade`，多字段请求可绕过纪律；已补进计数器并加两条测试（多字段 400 / 单字段 200）。
 
 ## 5. 端到端验收
 

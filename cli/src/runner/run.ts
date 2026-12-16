@@ -16,7 +16,8 @@ import {
 import { TrackedSession } from './types';
 import { RunnerState, Metadata } from '@/api/types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/rpcTypes';
-import { logger } from '@/ui/logger';
+import { logger } from '@/ui/logger'
+import { adoptInheritedStdio, describeAdoption, enforceSinkCap } from '@/ui/stdioCap';
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
 import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
@@ -2150,6 +2151,19 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // a full heartbeat interval away), and install the watchdog LaunchAgent.
     // Fire-and-forget: the watchdog is best-effort and must never block
     // runner startup.
+    // The supervisor's stdout is a file it opened once and appends to for as long as this runner (and every runner it
+    // restarts) lives: cap it before anything else can write to it, keeping its bounded tail in this session's log.
+    try {
+        const adoption = adoptInheritedStdio({
+            logDir: configuration.logsDir,
+            sessionLogPath: logger.logFilePath,
+        })
+        const described = describeAdoption(adoption)
+        if (described) logger.debug(described)
+    } catch (error) {
+        logger.debug(`[STDIO] could not cap the supervisor sink: ${error instanceof Error ? error.message : String(error)}`)
+    }
+
     touchRunnerHeartbeat();
     void ensureWatchdogInstalled().catch(() => {
       // Swallowed inside ensureWatchdogInstalled too; belt and braces so an
@@ -2661,6 +2675,12 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         return;
       }
       touchRunnerHeartbeat();
+
+      // A job that inherited the supervisor's stdout writes to it for hours; the cap is checked here as well as at
+      // start, so the file stays bounded without waiting for the next restart.
+      for (const capped of enforceSinkCap({ logDir: configuration.logsDir, sessionLogPath: logger.logFilePath })) {
+        logger.debug(`[STDIO] capped supervisor sink mid-run: ${capped.sink} ${capped.truncatedFrom} bytes → session log ${capped.copiedBytes} bytes`)
+      }
 
       if (heartbeatRunning) {
         return;
