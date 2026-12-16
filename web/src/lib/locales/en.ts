@@ -1268,6 +1268,8 @@ export default {
   'queuedMessages.verifyOutcome': 'Delivery is uncertain. The Agent may have received this message.',
   'queuedMessages.pickupGuidance': 'Do not resend. If stuck, choose Restart session in the session menu. If work blocks it, review the force restart confirmation.',
   'queuedMessages.checkDelivery': 'Check delivery',
+  'queuedMessages.deliveryUnsupported': 'This session process is too old to answer delivery checks. Resend only if it may run twice, or restart the session from its menu.',
+  'queuedMessages.resend': 'Resend',
   'queuedMessages.pickupConfirmed': 'The Agent received the message. Task completion is not confirmed.',
   'queuedMessages.cancelUnconfirmed': 'Could not confirm the message was cancelled — check the conversation',
   'queuedMessages.edit': 'Edit message',

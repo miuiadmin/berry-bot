@@ -25,6 +25,12 @@ export const DELIVERY_VERIFY_TIMEOUT_MS = 5_000
 export const DeliveryVerifyRequestSchema = z.object({
     sid: z.string().min(1),
     localIds: z.array(z.string().min(1)).min(1).max(200),
+    /**
+     * When each row was created (ms since epoch), so the agent process never
+     * claims `absent` for a message that arrived before this process started —
+     * an earlier worker may have already run it.
+     */
+    createdAtByLocalId: z.record(z.string().min(1), z.number()).optional(),
 })
 export type DeliveryVerifyRequest = z.infer<typeof DeliveryVerifyRequestSchema>
 

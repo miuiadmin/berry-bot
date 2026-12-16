@@ -28,6 +28,7 @@ import app.berry.protocol.wire.ClaudeModelsResponse
 import app.berry.protocol.wire.PiModelsResponse
 import app.berry.protocol.wire.FeaturesResponse
 import app.berry.protocol.wire.QueuedStateResponse
+import app.berry.protocol.wire.DeliveryVerifyResponseWire
 import app.berry.protocol.wire.FileSearchResponse
 import app.berry.protocol.wire.HubSettingsResponse
 import app.berry.protocol.wire.ResumeSessionResponse
@@ -163,6 +164,10 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
 
     /** `POST /api/sessions/:id/messages/:messageId/retry` — explicit unknown-delivery retry. */
     suspend fun retryIndeterminateMessage(sessionId: String, messageId: String): RetryIndeterminateMessageResponse
+
+    /** `POST /api/sessions/:id/messages/verify-delivery` — ask the agent whether it holds these rows. */
+    suspend fun verifyDelivery(sessionId: String, localIds: List<String>): DeliveryVerifyResponseWire =
+        DeliveryVerifyResponseWire()
 
     /** `POST /api/sessions/:id/messages/:messageId/steer` — `steered`/`invoked`/`failed`. */
     suspend fun steerMessage(sessionId: String, messageId: String): SteerQueuedMessageResponse

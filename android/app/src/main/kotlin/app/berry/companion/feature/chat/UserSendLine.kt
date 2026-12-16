@@ -148,13 +148,15 @@ internal fun rememberDeliveryNotice(row: QueuedRowUi): Int? {
 
 @Composable
 internal fun DeliveryNotice(row: QueuedRowUi, @StringRes notice: Int, onCheck: ((String) -> Unit)?) {
+    val isHeld = notice == R.string.queued_delivery_held
+    val settled = isHeld || notice == R.string.queued_delivery_absent || notice == R.string.queued_delivery_unknown
     Column(Modifier.padding(top = 4.dp).testTag("queued-delivery-notice")) {
         Text(
-            text = stringResource(notice) + " " + stringResource(R.string.queued_pickup_guidance),
+            text = if (settled) stringResource(notice) else stringResource(notice) + " " + stringResource(R.string.queued_pickup_guidance),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.berryTokens.fg,
+            color = if (isHeld) MaterialTheme.berryTokens.hint else MaterialTheme.berryTokens.fg,
         )
-        if (onCheck != null && row.localId != null) {
+        if (!settled && onCheck != null && row.localId != null) {
             Text(
                 text = stringResource(R.string.send_receipt_check),
                 style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),

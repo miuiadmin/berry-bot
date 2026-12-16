@@ -75,10 +75,36 @@ describe('verifyDelivery', () => {
         }
     })
 
-    it('names the rows the sweep should ask about, oldest first and bounded', () => {
+    it('names the rows the sweep should ask about, oldest first and bounded, and stops re-sweeping settled unverified rows', () => {
         const { store, sessionId } = engineWithSession()
         for (const localId of ['a', 'b', 'c']) queueRow(store, sessionId, localId)
         expect(store.listUnverifiedLocalIds(sessionId, 2)).toEqual(['a', 'b'])
         expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['a', 'b', 'c'])
+        store.applyDeliveryVerdicts(sessionId, [{ localId: 'a', state: 'unknown' }, { localId: 'b', state: 'absent' }], 'default', Date.now())
+        expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['c'])
+    })
+
+    it('reports unsupported without asking when the session process is older than 0.2.13 even on a 0.2.13+ runner', async () => {
+        const store = new Store(':memory:')
+        const engine = new SyncEngine(store, { of: () => ({ adapter: { rooms: new Map() }, sockets: new Map(), to: () => ({ emit() {} }) }) } as never, new RpcRegistry(), { broadcast() {} } as never)
+        const session = store.sessions.getOrCreateSession('dv-old', { path: '/tmp', flavor: 'dsh', machineId: 'm-1', host: 'h', version: '0.2.10' }, null, 'default')
+        engine.getSession(session.id)
+        engine.getOrCreateMachine('m-1', {
+            host: 'h', platform: 'linux', happyCliVersion: '0.2.13',
+            capabilities: ['delivery-verify-v1'],
+        }, { status: 'running' }, 'default')
+        engine.handleMachineAlive({ machineId: 'm-1', time: Date.now() })
+        engine.handleSessionAlive({ sid: session.id, time: Date.now() })
+        queueRow(store, session.id, 'lid-old')
+
+        let asked = false
+        ;(engine as any).askDeliveryVerification = async () => { asked = true; return [] }
+
+        const result = await engine.verifyDelivery(session.id, 'default', ['lid-old'])
+        expect(asked).toBe(false)
+        expect(result.unsupported).toBe(true)
+        expect(result.verdicts).toEqual([{ localId: 'lid-old', state: 'unknown' }])
+        // Storage keeps indeterminate rather than forging an answer from a timed-out ask.
+        expect(store.messages.getLocalMessageStates(session.id, ['lid-old'])[0]?.deliveryState).toBe('indeterminate')
     })
 })

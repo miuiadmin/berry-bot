@@ -1272,6 +1272,8 @@ export default {
   'queuedMessages.verifyOutcome': '投递结果待核验，Agent 可能已接收。',
   'queuedMessages.pickupGuidance': '请勿重发。若会话卡住，可在会话菜单选「重启会话」，遇到任务阻塞时再确认强制重开。',
   'queuedMessages.checkDelivery': '核验状态',
+  'queuedMessages.deliveryUnsupported': '当前会话进程版本较旧，无法核验是否收到。只有在允许重复执行时才重发；若会话卡住，请在菜单选「重启会话」。',
+  'queuedMessages.resend': '重发',
   'queuedMessages.pickupConfirmed': 'Agent 已接收，不代表任务已完成。',
   'queuedMessages.cancelUnconfirmed': '没能确认这条消息是否取消了，请回对话里看一眼',
   'queuedMessages.edit': '编辑这条消息',

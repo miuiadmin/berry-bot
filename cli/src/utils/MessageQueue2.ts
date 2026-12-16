@@ -69,6 +69,9 @@ export class MessageQueue2<T> {
     modeHasher: (mode: T) => string;
     private readonly reservations = new Map<string, QueueReservation<T>>();
     private readonly consumedReservations = new Set<string>();
+    /** True once an entry rolled out of `consumedReservations`, or `reset()` dropped queued work; an absent lookup after that is `unknown`, never `absent`. */
+    private consumedReservationEvicted = false;
+    private resetDroppedItems = false;
     /** localIds dequeued in a deferred-ACK window and not yet settled. */
     private readonly inFlightLocalIds = new Set<string>();
     /** localIds whose transport dispatch has begun but whose ACK has not run
@@ -493,8 +496,9 @@ export class MessageQueue2<T> {
      *
      * - `invoked`: the queue settled it as consumed and the hub may already know (the caller checks its own record too);
      * - `held`: still in the queue, in a deferred-ACK window, or inside an async steer — the process owns it;
-     * - `unknown`: an outcome this queue already marked ambiguous, or a reservation in a state it cannot vouch for;
-     * - `absent`: nothing here ever saw it.
+     * - `unknown`: an outcome this queue already marked ambiguous, a reservation in a state it cannot vouch for,
+     *   or a missing record after eviction/reset (never return `absent` when memory may have rolled over);
+     * - `absent`: nothing here ever saw it, and nothing rolled out of memory.
      */
     verifyLocalId(localId: string): 'invoked' | 'held' | 'absent' | 'unknown' {
         if (!localId) return 'unknown'
@@ -508,7 +512,9 @@ export class MessageQueue2<T> {
             if (reservation.state === 'indeterminate') return 'unknown'
             return 'absent'
         }
-        return this.consumedReservations.has(localId) ? 'invoked' : 'absent'
+        if (this.consumedReservations.has(localId)) return 'invoked'
+        if (this.consumedReservationEvicted || this.resetDroppedItems) return 'unknown'
+        return 'absent'
     }
 
     /**
@@ -680,6 +686,7 @@ export class MessageQueue2<T> {
             const oldest = this.consumedReservations.values().next().value;
             if (oldest === undefined) break;
             this.consumedReservations.delete(oldest);
+            this.consumedReservationEvicted = true;
         }
     }
 
@@ -699,6 +706,9 @@ export class MessageQueue2<T> {
      */
     reset(options?: { preserveDispatchingReservations?: boolean }): void {
         logger.debug(`[MessageQueue2] reset() called. Clearing ${this.queue.length} messages`);
+        if (this.queue.length > 0 || this.inFlightLocalIds.size > 0) {
+            this.resetDroppedItems = true;
+        }
         this.queue = [];
         this.inFlightLocalIds.clear();
         // Intentionally NOT clearing dispatchedUnacknowledgedLocalIds: reset

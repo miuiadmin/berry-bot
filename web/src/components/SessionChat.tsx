@@ -2776,6 +2776,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                     && !controlledByUser}
                 sharedNative={props.session.metadata?.capabilities?.concurrentClients === true}
                 sessionOffline={!props.session.active}
+                sessionVersion={props.session.metadata?.version}
                 resumeSession={props.resolveSessionIdForUpload}
                 compactionPendingMessageIds={agentFlavor === 'codex' && props.session.active
                     && props.session.agentState?.steeringActive === true

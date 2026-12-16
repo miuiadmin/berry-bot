@@ -40,6 +40,7 @@ import {
     markDispatchingMessagesIndeterminate,
     markMessagesVerified,
     listUnverifiedLocalIds,
+    getLocalMessageCreatedAt,
     setMessagesDeliveryState,
     markUninvokedImmediateMessages,
     mergeSessionMessages,
@@ -334,6 +335,10 @@ export class MessageStore {
     /** Rows still waiting for an answer, oldest first (bounded by the caller). */
     listUnverifiedLocalIds(sessionId: string, limit: number): string[] {
         return listUnverifiedLocalIds(this.db, sessionId, limit)
+    }
+
+    getLocalMessageCreatedAt(sessionId: string, localIds: readonly string[]): Record<string, number> {
+        return getLocalMessageCreatedAt(this.db, sessionId, localIds)
     }
 
     setMessagesDeliveryState(sessionId: string, localIds: string[], state: 'queued' | 'dispatching' | 'indeterminate'): number {

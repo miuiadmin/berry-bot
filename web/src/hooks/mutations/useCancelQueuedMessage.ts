@@ -70,6 +70,10 @@ export async function checkQueuedDelivery(api: ApiClient, sessionId: string, loc
     let verdict: 'invoked' | 'held' | 'absent' | 'unknown' | undefined
     try {
         const verified = await api.verifyDelivery(sessionId, [localId])
+        if (verified.unsupported) {
+            markMessagesVerified(sessionId, [{ localId, state: 'unknown' }])
+            return { status: 'unsupported', verdict: 'unknown' as const } as const
+        }
         verdict = verified.verdicts.find((entry) => entry.localId === localId)?.state
         if (verdict === 'invoked') {
             const invokedAt = verified.verdicts.find((entry) => entry.localId === localId)?.invokedAt ?? Date.now()

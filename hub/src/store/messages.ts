@@ -1335,6 +1335,25 @@ export function getLocalMessageStates(
     }))
 }
 
+export function getLocalMessageCreatedAt(
+    db: Database,
+    sessionId: string,
+    localIds: readonly string[]
+): Record<string, number> {
+    if (localIds.length === 0) return {}
+    const placeholders = localIds.map(() => '?').join(', ')
+    const rows = prepareCached(db, `
+        SELECT local_id, created_at
+        FROM messages
+        WHERE session_id = ? AND local_id IN (${placeholders})
+    `).all(sessionId, ...localIds) as Array<{ local_id: string; created_at: number }>
+    const out: Record<string, number> = {}
+    for (const row of rows) {
+        if (typeof row.created_at === 'number') out[row.local_id] = row.created_at
+    }
+    return out
+}
+
 /** Returns scheduled messages across all sessions whose scheduled_at <= beforeTime
  *  and have not yet been invoked.  Used by the hub tick to emit mature messages to CLI.
  *  Ordered by scheduled_at ASC (oldest first). */
@@ -1583,7 +1602,7 @@ export type LookupQueuedMessageResult =
     | { status: 'invoked'; message: StoredMessage }
     | { status: 'queued'; localId: string | null; resolvedId: string; scheduledAt: number | null }
     | { status: 'dispatching'; localId: string | null; resolvedId: string; scheduledAt: number | null }
-    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null }
+    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null; verifiedVerdict?: 'unknown' | 'absent' }
 
 /** Look up a queued message without deleting it.
  *
@@ -1619,6 +1638,12 @@ export function lookupQueuedMessage(
     if (row.delivery_state === 'indeterminate') {
         return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
     }
+    if (row.delivery_state === 'unverified') {
+        return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'unknown' as const }
+    }
+    if (row.delivery_state === 'absent') {
+        return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'absent' as const }
+    }
 
     return { status: 'queued' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
 }
@@ -1641,7 +1666,7 @@ export function claimIndeterminateMessage(
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
-              AND delivery_state = 'indeterminate'
+              AND delivery_state IN ('indeterminate', 'unverified', 'absent')
         `).run(sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `
@@ -1767,14 +1792,15 @@ export function markMessagesVerified(
 }
 
 /**
- * The rows waiting for an answer, oldest first: what the hub's sweep asks about. Bounded, because a session with a
- * thousand stale rows must not turn one sweep pass into a thousand asks.
+ * The rows waiting for an answer (`indeterminate`), oldest first: what the hub's sweep asks about.
+ * Rows already settled as `unverified` (`unknown`) or `absent` stay parked until a person acts,
+ * so the sweep never re-asks the same unanswerable row every minute forever.
  */
 export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: number): string[] {
     const rows = prepareCached(db, `
         SELECT local_id FROM messages
         WHERE session_id = ? AND invoked_at IS NULL
-          AND delivery_state IN ('indeterminate', 'unverified')
+          AND delivery_state = 'indeterminate'
           AND local_id IS NOT NULL
         ORDER BY seq ASC
         LIMIT ?

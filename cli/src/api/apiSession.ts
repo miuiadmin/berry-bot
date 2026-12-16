@@ -401,6 +401,9 @@ export class ApiSessionClient extends EventEmitter {
      * hub's later replay matches here: never re-enqueue, and re-emit the ACK.
      */
     private readonly consumedLocalIds = new Map<string, { clearQueuedThinkingGrace?: boolean; steered?: boolean }>()
+    /** True once an entry rolled out of `consumedLocalIds`; a missing lookup after that cannot prove `absent`. */
+    private consumedLocalIdsEvicted = false
+    private readonly processStartedAt = Date.now()
     /**
      * What this process's launcher can say about a prompt id (`verify-delivery`): the queue knows what it still holds,
      * the native transcript knows what it took. Installed by the launcher; without it every answer is `unknown`, which
@@ -608,7 +611,8 @@ export class ApiSessionClient extends EventEmitter {
             auth: {
                 token: this.token,
                 clientType: 'session-scoped' as const,
-                sessionId: this.sessionId
+                sessionId: this.sessionId,
+                deliveryVerify: true,
             },
             path: '/socket.io/',
             transports: ['websocket'],
@@ -627,6 +631,10 @@ export class ApiSessionClient extends EventEmitter {
                 reply({ verdicts: [] })
                 return
             }
+            const createdAtByLocalId = data && typeof data === 'object' && 'createdAtByLocalId' in data
+                && data.createdAtByLocalId && typeof data.createdAtByLocalId === 'object'
+                ? data.createdAtByLocalId as Record<string, unknown>
+                : null
             const fromQueue = (() => {
                 try {
                     return this.deliveryVerifier?.(asked) ?? {}
@@ -636,9 +644,20 @@ export class ApiSessionClient extends EventEmitter {
                 }
             })()
             const verdicts = asked.map((localId) => {
-                if (this.consumedLocalIds.has(localId)) return { localId, state: 'invoked' as const }
+                if (this.consumedLocalIds.has(localId) || this.pendingConsumedAcks.has(localId)) {
+                    return { localId, state: 'invoked' as const }
+                }
                 const state = fromQueue[localId]
-                return state ? { localId, state } : { localId, state: 'unknown' as const }
+                if (!state) return { localId, state: 'unknown' as const }
+                if (state === 'absent') {
+                    const createdAt = createdAtByLocalId?.[localId]
+                    const preProcess = typeof createdAt === 'number' && Number.isFinite(createdAt)
+                        && createdAt < this.processStartedAt - 30_000
+                    if (this.consumedLocalIdsEvicted || preProcess) {
+                        return { localId, state: 'unknown' as const }
+                    }
+                }
+                return { localId, state }
             })
             reply({ verdicts })
         })
@@ -1374,6 +1393,7 @@ export class ApiSessionClient extends EventEmitter {
                 const oldest = this.consumedLocalIds.keys().next().value
                 if (oldest === undefined) break
                 this.consumedLocalIds.delete(oldest)
+                this.consumedLocalIdsEvicted = true
             }
         }
     }

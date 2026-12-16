@@ -35,4 +35,24 @@ describe('MessageQueue2.verifyLocalId', () => {
         q.finishBatchDispatch({ items: [{ localId: 'lid-ambiguous' } as never] }, true)
         expect(q.verifyLocalId('lid-ambiguous')).toBe('unknown')
     })
+
+    it('never returns absent after consumedReservations evicts older entries', async () => {
+        const q = queue()
+        for (let i = 0; i <= 260; i += 1) {
+            const lid = `lid-${i}`
+            q.push(`m-${i}`, { text: `m-${i}` }, lid)
+            const batch = await q.waitForDeferredBatch()
+            q.markBatchDispatched(batch!)
+            q.commitBatch(batch!)
+        }
+        expect(q.verifyLocalId('lid-0')).toBe('unknown')
+        expect(q.verifyLocalId('never-seen')).toBe('unknown')
+    })
+
+    it('never returns absent after reset() dropped queued items', () => {
+        const q = queue()
+        q.push('stopped', { text: 'stopped' }, 'lid-stopped')
+        q.reset()
+        expect(q.verifyLocalId('lid-stopped')).toBe('unknown')
+    })
 })

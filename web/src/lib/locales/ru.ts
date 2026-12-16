@@ -1268,6 +1268,8 @@ export default {
   'queuedMessages.verifyOutcome': 'Доставка не подтверждена. Агент мог получить сообщение.',
   'queuedMessages.pickupGuidance': 'Не отправляйте повторно. При зависании выберите перезапуск в меню сессии. Если мешают задачи, проверьте условия принудительного перезапуска.',
   'queuedMessages.checkDelivery': 'Проверить доставку',
+  'queuedMessages.deliveryUnsupported': 'Процесс сеанса устарел и не отвечает на проверку доставки. Отправляйте снова, только если повтор допустим, или перезапустите сеанс в меню.',
+  'queuedMessages.resend': 'Отправить снова',
   'queuedMessages.pickupConfirmed': 'Агент принял сообщение. Завершение задачи не подтверждено.',
   'queuedMessages.cancelUnconfirmed': 'Не удалось подтвердить отмену — проверите разговор',
   'queuedMessages.edit': 'Изменить сообщение',

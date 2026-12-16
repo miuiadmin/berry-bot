@@ -8,6 +8,7 @@
  */
 
 import { DELIVERY_VERIFY_EVENT, DELIVERY_VERIFY_TIMEOUT_MS, normalizeVerdicts, type DeliveryVerdictEntry } from '@berry/protocol/deliveryVerify'
+import { isNewerVersion } from './agentReleaseVersion'
 import { RecoveryStore, type RecoveryItem } from '../store/recoveryStore'
 import { RecoveryCoordinator } from './recoveryCoordinator'
 import { readHubEnv } from '../config/environment'
@@ -11175,12 +11176,36 @@ export class SyncEngine {
     }
 
     /**
+     * Whether this session's own process can answer `verify-delivery`.
+     *
+     * Checked on the session process (socket auth or `session.metadata.version`), NOT only on the machine's runner:
+     * a runner can auto-upgrade to 0.2.13+ while an older long-lived session process (0.2.10, 0.2.2) stays alive on
+     * the same machine without `verify-delivery`. Asking that session anyway just times out for 5s every minute.
+     */
+    private isSessionDeliveryVerifyCapable(session: Session): boolean {
+        const socket = this.cliSocketOf(session.id)
+        if ((socket?.handshake?.auth as { deliveryVerify?: unknown } | undefined)?.deliveryVerify === true) {
+            return true
+        }
+        const sessionVersion = session.metadata?.version
+        if (typeof sessionVersion === 'string' && sessionVersion.length > 0) {
+            return !isNewerVersion('0.2.13', sessionVersion)
+        }
+        const machine = session.metadata?.machineId
+            ? this.machineCache.getMachine(session.metadata.machineId)
+            : undefined
+        const advertised = machine?.metadata?.capabilities
+        return Array.isArray(advertised) && advertised.includes(MACHINE_CAPABILITIES.DeliveryVerify)
+    }
+
+    /**
      * Ask the agent whether it holds these rows (`verify-delivery`), and settle each one.
      *
      * This is the only path out of `indeterminate`: the hub never claims a delivery it cannot prove, and it never
      * resends on a guess. `invoked` becomes the same durable fact a `messages-consumed` writes; `held` leaves the row
      * with the process that owns it; `absent` parks the row for a person to release; `unknown` says so plainly. A
-     * session whose runner does not advertise the capability answers `unknown` for everything and is not asked at all.
+     * session whose own process does not support the ask answers `unknown` immediately (`unsupported: true`) and is
+     * never queried over the socket.
      */
     async verifyDelivery(
         sessionId: string,
@@ -11189,11 +11214,7 @@ export class SyncEngine {
     ): Promise<{ verdicts: DeliveryVerdictEntry[]; unsupported: boolean }> {
         const session = this.sessionCache.getSessionByNamespace(sessionId, namespace)
         if (!session) return { verdicts: localIds.map((localId) => ({ localId, state: 'unknown' as const })), unsupported: false }
-        const machine = session.metadata?.machineId
-            ? this.machineCache.getMachine(session.metadata.machineId)
-            : undefined
-        const advertised = machine?.metadata?.capabilities
-        const capable = Array.isArray(advertised) && advertised.includes(MACHINE_CAPABILITIES.DeliveryVerify)
+        const capable = this.isSessionDeliveryVerifyCapable(session)
         const ids = [...new Set(localIds)].slice(0, 200)
         if (!capable || !session.active || ids.length === 0) {
             const verdicts = ids.map((localId) => ({ localId, state: 'unknown' as const }))
@@ -11201,7 +11222,8 @@ export class SyncEngine {
             // A stopped session has nobody to ask: leave the rows as they are rather than inventing an answer.
             return { verdicts, unsupported: false }
         }
-        const answer = await this.askDeliveryVerification(sessionId, ids)
+        const createdAtByLocalId = this.store.messages.getLocalMessageCreatedAt(sessionId, ids)
+        const answer = await this.askDeliveryVerification(sessionId, ids, createdAtByLocalId)
         const verdicts = normalizeVerdicts(ids, answer)
         const now = Date.now()
         this.store.applyDeliveryVerdicts(
@@ -11217,7 +11239,8 @@ export class SyncEngine {
     /** The socket ask itself: one question to the process that holds the queue, bounded in time. */
     private async askDeliveryVerification(
         sessionId: string,
-        localIds: readonly string[]
+        localIds: readonly string[],
+        createdAtByLocalId?: Record<string, number>
     ): Promise<DeliveryVerdictEntry[] | null> {
         const socket = this.cliSocketOf(sessionId)
         if (!socket) return null
@@ -11225,6 +11248,7 @@ export class SyncEngine {
             const response = await socket.timeout(DELIVERY_VERIFY_TIMEOUT_MS).emitWithAck(DELIVERY_VERIFY_EVENT, {
                 sid: sessionId,
                 localIds: [...localIds],
+                ...(createdAtByLocalId && Object.keys(createdAtByLocalId).length > 0 ? { createdAtByLocalId } : {}),
             })
             const answered = response as { verdicts?: unknown } | undefined
             return Array.isArray(answered?.verdicts) ? answered.verdicts as never : null
@@ -11235,19 +11259,28 @@ export class SyncEngine {
     }
 
     /** The session's own socket, when it is the only member of its room (a shared process is not asked). */
-    private cliSocketOf(sessionId: string): { timeout: (ms: number) => { emitWithAck: (event: string, payload: unknown) => Promise<unknown> } } | null {
-        const cli = this.io.of('/cli')
-        const members = cli.adapter.rooms.get(`session:${sessionId}`)
+    private cliSocketOf(sessionId: string): {
+        handshake?: { auth?: Record<string, unknown> }
+        timeout: (ms: number) => { emitWithAck: (event: string, payload: unknown) => Promise<unknown> }
+    } | null {
+        const io = this.io as unknown as {
+            of?: (ns: string) => {
+                adapter?: { rooms?: Map<string, Set<string>> }
+                sockets?: Map<string, { connected?: boolean; handshake?: { auth?: Record<string, unknown> } }>
+            }
+        } | null | undefined
+        if (typeof io?.of !== 'function') return null
+        const cli = io.of('/cli')
+        const members = cli?.adapter?.rooms?.get(`session:${sessionId}`)
         if (members?.size !== 1) return null
-        const socket = cli.sockets.get([...members][0]!)
+        const socket = cli.sockets?.get([...members][0]!)
         if (!socket?.connected || (socket.handshake?.auth as { sessionId?: string } | undefined)?.sessionId !== sessionId) return null
         return socket as never
     }
 
     /**
-     * The sweep: rows the hub never settled are asked about whenever their session has a process to answer, bounded per
-     * session and paced so a long-offline machine costs nothing. This is what makes the state self-healing instead of a
-     * button a person has to press.
+     * The sweep: rows the hub never settled are asked about whenever their session has a capable process to answer,
+     * bounded per session and paced so a long-offline or legacy session costs nothing.
      */
     sweepUnverifiedDeliveries(): void {
         // A stand-in cache (a test of a neighbouring behaviour) has no sessions to sweep; that is not an error.
@@ -11257,6 +11290,7 @@ export class SyncEngine {
         const now = Date.now()
         for (const session of this.sessionCache.getSessions()) {
             if (!session.active || session.metadata?.lifecycleState === 'archived') continue
+            if (!this.isSessionDeliveryVerifyCapable(session)) continue
             const last = this.deliverySweeps.get(session.id) ?? 0
             if (now - last < DELIVERY_SWEEP_INTERVAL_MS) continue
             const localIds = this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH)

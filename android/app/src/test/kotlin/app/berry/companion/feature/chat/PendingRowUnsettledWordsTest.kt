@@ -136,4 +136,12 @@ class PendingRowUnsettledWordsTest {
         compose.onNodeWithText("Compacting context — waiting for message acceptance").assertDoesNotExist()
         compose.onNodeWithContentDescription("Cancel message").assertExists()
     }
+
+    @Test
+    fun `settled delivery verdicts never append do-not-resend or offer check-delivery`() {
+        mount(row(indeterminate = true).copy(deliveryVerdict = "unknown"))
+        compose.onNodeWithText("The agent cannot say whether it received this. Resend only if it should run twice.").assertExists()
+        compose.onNodeWithText("Do not resend", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("queued-delivery-check").assertDoesNotExist()
+    }
 }

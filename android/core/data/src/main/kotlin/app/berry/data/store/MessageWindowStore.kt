@@ -1663,6 +1663,12 @@ class MessageWindowStore(
             // `markMessagesRequeued` drops `queueDismissed`).
             .also { written -> clearDismissedQueued(written.keys) }
 
+    /** Settle unconfirmed rows with `held` / `absent` / `unknown` from `verify-delivery`. */
+    suspend fun markDeliveryVerified(verdicts: Map<String, String>, onlyIf: Map<String, WindowMessage>? = null): Map<String, WindowMessage> =
+        applyGuardedMark(verdicts.keys.toList(), onlyIf) { current, _, guard ->
+            MessageWindowLogic.markDeliveryVerified(current, verdicts, guard)
+        }
+
     /** A busy cancel restores an unknown-delivery row, but never overwrites a row received while DELETE was in flight. */
     suspend fun holdAfterBusyCancel(snapshot: WindowMessage): WindowMessage? {
         val held = WindowMessage(

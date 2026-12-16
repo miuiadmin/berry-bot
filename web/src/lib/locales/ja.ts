@@ -1198,6 +1198,8 @@ export default {
   'queuedMessages.verifyOutcome': '配信結果は未確認です。Agent が受信済みの可能性があります。',
   'queuedMessages.pickupGuidance': '再送しないでください。停止した場合はメニューからセッションを再起動し、タスクでブロックされたら強制再起動の確認画面をご覧ください。',
   'queuedMessages.checkDelivery': '状態を確認',
+  'queuedMessages.deliveryUnsupported': 'このセッションのプロセスが古いため配信確認に応答できません。二重実行が許される場合のみ再送するか、メニューから再起動してください。',
+  'queuedMessages.resend': '再送',
   'queuedMessages.pickupConfirmed': 'Agent が受信しました。タスクの完了は未確認です。',
   'queuedMessages.cancelUnconfirmed': 'キャンセルを確認できませんでした。会話を確認してください',
   'queuedMessages.edit': 'このメッセージを編集',

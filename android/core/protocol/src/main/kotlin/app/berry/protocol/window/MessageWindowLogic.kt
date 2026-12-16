@@ -1686,6 +1686,41 @@ object MessageWindowLogic {
         return if (changed) previous.withMessages(messages) else previous
     }
 
+    /** Settle unconfirmed rows with the agent's verification answer (`held` | `absent` | `unknown`). */
+    fun markDeliveryVerified(
+        previous: MessageWindowState,
+        verdicts: Map<String, String>,
+        onlyIf: Map<String, WindowMessage>? = null,
+    ): MessageWindowState {
+        if (verdicts.isEmpty()) return previous
+        var changed = false
+        val messages = previous.messages.map { message ->
+            val lid = message.localId
+            val verdict = if (lid != null) verdicts[lid] else null
+            if (lid == null
+                || verdict == null
+                || (verdict != "held" && verdict != "absent" && verdict != "unknown")
+                || message.invokedAtOrNull != null
+                || (onlyIf != null && message !== onlyIf[lid])
+                || (message.deliveryUnconfirmed && message.wire.deliveryVerdict == verdict)
+            ) {
+                message
+            } else {
+                changed = true
+                message.copy(
+                    status = if (message.status == MessageStatus.Failed) MessageStatus.Failed else MessageStatus.Indeterminate,
+                    wire = message.wire.copy(
+                        deliveryState = "indeterminate",
+                        deliveryPending = if (verdict == "held") true else null,
+                        deliveryVerdict = verdict,
+                    ),
+                    steerReceiptHold = false,
+                )
+            }
+        }
+        return if (changed) previous.withMessages(messages) else previous
+    }
+
     /** `message-cancelled` / optimistic DELETE removal: matches localId OR id; idempotent. */
     fun removeByLocalIdOrId(previous: MessageWindowState, localId: String): MessageWindowState {
         if (localId.isEmpty()) return previous

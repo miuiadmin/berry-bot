@@ -26,6 +26,7 @@ import { countConversationRows } from './conversationRows'
 import { MESSAGES_PAGE_MAX } from '@berry/protocol/apiTypes'
 import { extractInlineImagePreview, type InlineImagePreview } from './attachmentPreviews'
 import { JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX } from './sessionJobWake'
+import { isNewerVersion } from './agentReleaseVersion'
 import type { InputTranslationService } from './inputTranslation'
 
 type StoredMessageForDelivery = ReturnType<Store['messages']['getMessages']>[number]
@@ -547,10 +548,19 @@ export class MessageService {
             ...(dispatchingLocalIds.length ? { dispatchingLocalIds } : {}),
             ...(cancelledBeforeArrivalLocalIds.length ? { cancelledBeforeArrivalLocalIds } : {}),
             queuedLocalIds: states
-                .filter((state) => state.invokedAt === null && state.deliveryState !== 'indeterminate' && state.deliveryState !== 'dispatching')
+                .filter((state) => state.invokedAt === null
+                    && state.deliveryState !== 'indeterminate'
+                    && state.deliveryState !== 'unverified'
+                    && state.deliveryState !== 'absent'
+                    && state.deliveryState !== 'dispatching')
                 .map((state) => state.localId),
             indeterminateLocalIds: states
-                .filter((state) => state.invokedAt === null && (state.deliveryState === 'indeterminate' || state.deliveryState === 'dispatching'))
+                .filter((state) => state.invokedAt === null && (
+                    state.deliveryState === 'indeterminate'
+                    || state.deliveryState === 'unverified'
+                    || state.deliveryState === 'absent'
+                    || state.deliveryState === 'dispatching'
+                ))
                 .map((state) => state.localId),
             invokedLocalMessages: states.flatMap((state) => state.invokedAt === null
                 ? []
@@ -1135,10 +1145,16 @@ export class MessageService {
                 // agent consumed the message (above), settles it.
                 return { status: 'busy', localId }
             }
-            if (ackResult === 'in-flight' || ackResult === 'indeterminate' || (ackResult === 'timeout' && cliCount > 0)
-                || (shared && ackResult !== 'removed')) {
+            const sessionVersion = (this.store.sessions.getSession(sessionId)?.metadata as Metadata | null)?.version
+            const isLegacySession = typeof sessionVersion === 'string' && sessionVersion.length > 0 && isNewerVersion('0.2.13', sessionVersion)
+            const allowSettledDiscard = lookup.verifiedVerdict !== undefined || isLegacySession
+            if (ackResult === 'in-flight' || (shared && ackResult !== 'removed')) {
                 return { status: 'busy', localId }
             }
+            if (!allowSettledDiscard && (ackResult === 'indeterminate' || (ackResult === 'timeout' && cliCount > 0))) {
+                return { status: 'busy', localId }
+            }
+            const unconfirmed = ackResult === 'timeout' && cliCount > 0
             removeRow()
             const recheck = this.store.messages.lookupQueuedMessage(sessionId, resolvedId)
             if (recheck.status === 'invoked') {
@@ -1154,7 +1170,7 @@ export class MessageService {
             const moved = await this.cancelRowWhereItWent(sessionId, messageId, automatic)
             if (moved) return moved
             this.publisher.emit({ type: 'message-cancelled', sessionId, messageId, localId })
-            return { status: 'cancelled', localId }
+            return unconfirmed ? { status: 'cancelled', localId, unconfirmed: true } : { status: 'cancelled', localId }
         }
 
         // Phase 2b: future-scheduled messages were never emitted to the CLI, so they

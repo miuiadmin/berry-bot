@@ -16,16 +16,22 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
         return () => window.clearTimeout(timer)
     }, [deadline, now])
     if (!eligible || deadline === null) return null
+    const unsupported = actions?.deliveryVerifyUnsupported === true
     // What the agent answered, if it has been asked: a settled row says what is known instead of asking again.
     if (row.deliveryVerdict === 'held') return 'queuedMessages.deliveryHeld'
     if (row.deliveryVerdict === 'absent') return 'queuedMessages.deliveryAbsent'
-    if (row.deliveryVerdict === 'unknown') return 'queuedMessages.deliveryUnknown'
+    if (row.deliveryVerdict === 'unknown') {
+        return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.deliveryUnknown'
+    }
     // An old fault's leftover row: the delivery state itself is what could not be made out.
     // Say so immediately — not after a pickup deadline that already passed long ago.
-    if (row.deliveryState === 'indeterminate' && !row.deliveryPending) return 'queuedMessages.verifyOutcome'
+    if (row.deliveryState === 'indeterminate' && !row.deliveryPending) {
+        return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.verifyOutcome'
+    }
     if (now < deadline) return null
-    return row.deliveryState === 'indeterminate' || row.deliveryPending || row.id === row.localId || actions?.steerPending
-        ? 'queuedMessages.verifyOutcome' : 'queuedMessages.awaitingPickup'
+    const unconfirmed = row.deliveryState === 'indeterminate' || row.deliveryPending || row.id === row.localId || actions?.steerPending
+    if (!unconfirmed) return 'queuedMessages.awaitingPickup'
+    return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.verifyOutcome'
 }
 
 export function DeliveryNotice({ notice, actions }: {
@@ -33,14 +39,37 @@ export function DeliveryNotice({ notice, actions }: {
     actions?: QueuedRowActions
 }) {
     const { t } = useTranslation()
+    const isHeld = notice === 'queuedMessages.deliveryHeld'
+    const isResolvable = notice === 'queuedMessages.deliveryAbsent'
+        || notice === 'queuedMessages.deliveryUnknown'
+        || notice === 'queuedMessages.deliveryUnsupported'
+    const settled = isHeld || isResolvable
     return (
-        <div data-berry-share-action="true" className="mt-1 min-w-0 max-w-full text-xs leading-relaxed text-[var(--app-warning-text)] [overflow-wrap:anywhere]">
-            <span role="status">{t(notice)} {t('queuedMessages.pickupGuidance')}</span>
-            {actions?.checkDelivery ? (
-                // The action now really asks and settles the row (`verify-delivery`); a row the agent already answered
-                // says so in its own sentence, so pressing it again is idempotent rather than a repeat of the same hope.
+        <div
+            data-berry-share-action="true"
+            className={`mt-1 min-w-0 max-w-full text-xs leading-relaxed [overflow-wrap:anywhere] ${
+                isHeld ? 'text-[var(--app-hint)]' : 'text-[var(--app-warning-text)]'
+            }`}
+        >
+            <span role="status">
+                {settled ? t(notice) : `${t(notice)} ${t('queuedMessages.pickupGuidance')}`}
+            </span>
+            {!settled && actions?.checkDelivery ? (
+                // The action asks the live agent process (`verify-delivery`); once settled or unsupported, the row stops offering it.
                 <button type="button" className="ml-1 min-h-9 max-w-full whitespace-normal text-[var(--app-link)] underline"
                     onClick={actions.checkDelivery}>{t('queuedMessages.checkDelivery')}</button>
+            ) : null}
+            {isResolvable && actions?.needsResolution && !actions.fromTask && !actions.waitingForCompaction ? (
+                <button type="button" disabled={actions.retryPending}
+                    className="ml-2 min-h-9 max-w-full whitespace-normal text-[var(--app-link)] underline disabled:opacity-40"
+                    onClick={actions.retryOutcome}>{t('queuedMessages.resend')}</button>
+            ) : null}
+            {isResolvable && actions?.canCancel ? (
+                <button type="button"
+                    className="ml-2 min-h-9 max-w-full whitespace-normal text-[var(--app-link)] underline"
+                    onClick={actions.cancel}>
+                    {actions.fromTask ? t('queuedMessages.skipTaskPrompt') : t('queuedMessages.cancel')}
+                </button>
             ) : null}
         </div>
     )

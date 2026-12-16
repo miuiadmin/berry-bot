@@ -3619,3 +3619,65 @@ describe('MessageService active cancel suppresses replay and backfill', () => {
     })
 })
 
+describe('verified indeterminate rows (unverified / absent) cancel and retry', () => {
+    it('classifies unverified and absent rows as indeterminate, allows retry claim, and lets explicit cancel discard wedged rows', async () => {
+        const store = makeStore()
+        try {
+            const session = makeSession(store, 'verified-cancel')
+            store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'u' } }, 'lid-unverified')
+            store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'a' } }, 'lid-absent')
+            store.messages.markMessagesVerified(session.id, 'lid-unverified', 'unknown', Date.now())
+            store.messages.markMessagesVerified(session.id, 'lid-absent', 'absent', Date.now())
+
+            expect(store.messages.lookupQueuedMessage(session.id, 'lid-unverified').status).toBe('indeterminate')
+            expect(store.messages.lookupQueuedMessage(session.id, 'lid-absent').status).toBe('indeterminate')
+
+            const wedgedIo = makeIo((ack) => ack(new Error('timeout'), []))
+            const publisher = makePublisher()
+            const service = new MessageService(store, wedgedIo, publisher as any)
+
+            expect(service.getQueuedState(session.id, ['lid-unverified', 'lid-absent'])).toEqual({
+                queuedLocalIds: [],
+                indeterminateLocalIds: ['lid-unverified', 'lid-absent'],
+                invokedLocalMessages: [],
+            })
+
+            // Explicit user skip/cancel on a wedged online CLI discards the stuck row as unconfirmed instead of trapping the user in busy.
+            const resUnverified = await service.cancelQueuedMessage(session.id, 'lid-unverified')
+            expect(resUnverified).toEqual({ status: 'cancelled', localId: 'lid-unverified', unconfirmed: true })
+            expect(store.messages.lookupQueuedMessage(session.id, 'lid-unverified')).toEqual({ status: 'absent' })
+
+            // An unverified/absent row can also be claimed for explicit resend.
+            const claimed = store.messages.claimIndeterminateMessage(session.id, 'lid-absent')
+            expect(claimed?.localId).toBe('lid-absent')
+            expect(store.messages.lookupQueuedMessage(session.id, 'lid-absent').status).toBe('dispatching')
+        } finally {
+            store.close()
+        }
+    })
+
+    it('lets explicit cancel discard an indeterminate row when CLI answers indeterminate, while preserving automatic=true guard', async () => {
+        const store = makeStore()
+        try {
+            const session = makeSession(store, 'indeterminate-ack')
+            store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'x' } }, 'lid-indet')
+            store.messages.markMessagesVerified(session.id, 'lid-indet', 'unknown', Date.now())
+
+            const io = makeIo((ack) => ack(null, [{ removed: false, indeterminate: true }]))
+            const service = new MessageService(store, io, makePublisher() as any)
+
+            expect(await service.cancelQueuedMessage(session.id, 'lid-indet', { automatic: true })).toEqual({
+                status: 'busy',
+                localId: 'lid-indet',
+            })
+            expect(await service.cancelQueuedMessage(session.id, 'lid-indet')).toEqual({
+                status: 'cancelled',
+                localId: 'lid-indet',
+            })
+            expect(store.messages.lookupQueuedMessage(session.id, 'lid-indet')).toEqual({ status: 'absent' })
+        } finally {
+            store.close()
+        }
+    })
+})
+

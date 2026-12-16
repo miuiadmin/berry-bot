@@ -36,6 +36,19 @@ import {
     pendingSchedulesEqual,
 } from '@/lib/queuedMessageRules'
 
+/** Sessions older than 0.2.13 have no `verify-delivery` listener; never offer a check they cannot answer. */
+function isLegacyVerifySessionVersion(version: string | null | undefined): boolean {
+    if (typeof version !== 'string') return false
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim())
+    if (!match) return false
+    const major = Number(match[1])
+    const minor = Number(match[2])
+    const patch = Number(match[3])
+    if (major !== 0) return major < 0
+    if (minor !== 2) return minor < 2
+    return patch < 13
+}
+
 /** How long Edit waits for the hub's word on a send stopped on the wire. */
 const EDIT_CONFIRM_WAIT_MS = 8_000
 
@@ -102,6 +115,8 @@ export type QueuedRowActions = {
     waitingForCompaction: boolean
     /** A steer is out and the agent has not confirmed it. */
     deliveryPending: boolean
+    /** The running session process is too old to answer `verify-delivery`. */
+    deliveryVerifyUnsupported?: boolean
     checkDelivery?: () => void
     retryOutcome: () => void
     retryPending: boolean
@@ -140,6 +155,7 @@ function useQueuedMessageActions(input: {
     sharedNative?: boolean
     /** The session is not online. A parked row is sent by resuming it (the hub replays its queue to the session once it is back). */
     sessionOffline?: boolean
+    sessionVersion?: string | null
     resumeSession?: (sessionId: string) => Promise<string>
     onCancelSending?: (localId: string) => 'dropped' | 'dropped-again' | 'aborted' | 'aborted-again' | false
 }): QueuedMessageActions {
@@ -758,6 +774,7 @@ function useQueuedMessageActions(input: {
         const canSendRow = canDeliverNowRow || canResumeToSend
 
         const retryPending = retry.isPending && retry.variables?.messageId === msg.id
+        const deliveryVerifyUnsupported = isLegacyVerifySessionVersion(inputRef.current.sessionVersion)
 
         return {
             fromTask,
@@ -783,18 +800,20 @@ function useQueuedMessageActions(input: {
             needsResolution,
             waitingForCompaction,
             deliveryPending,
-            checkDelivery: inputRef.current.api && msg.localId && !queuedOperationPending ? () => run(async () => {
+            deliveryVerifyUnsupported,
+            checkDelivery: !deliveryVerifyUnsupported && inputRef.current.api && msg.localId && !queuedOperationPending ? () => run(async () => {
                 const api = inputRef.current.api
                 if (!api) return
                 const result = await checkQueuedDelivery(api, sessionId, localId)
                 // One answer, applied to the row: `invoked` is a delivery, `held` a queued prompt, `absent`/`unknown` a
                 // settled state a person can act on. The row stops being unsettled, so this cannot ask forever.
                 const key = result.status === 'invoked' ? 'queuedMessages.pickupConfirmed'
-                    : result.status === 'queued' ? 'queuedMessages.awaitingPickup'
-                        : result.verdict === 'held' ? 'queuedMessages.deliveryHeld'
-                            : result.verdict === 'absent' ? 'queuedMessages.deliveryAbsent'
-                                : result.verdict === 'unknown' ? 'queuedMessages.deliveryUnknown'
-                                    : 'queuedMessages.verifyOutcome'
+                    : result.status === 'unsupported' ? 'queuedMessages.deliveryUnsupported'
+                        : result.status === 'queued' ? 'queuedMessages.awaitingPickup'
+                            : result.verdict === 'held' ? 'queuedMessages.deliveryHeld'
+                                : result.verdict === 'absent' ? 'queuedMessages.deliveryAbsent'
+                                    : result.verdict === 'unknown' ? 'queuedMessages.deliveryUnknown'
+                                        : 'queuedMessages.verifyOutcome'
                 addToastNow({ title: tNow(key), body: '', sessionId, url: window.location.href })
             }) : undefined,
             retryOutcome: () => run(() => retry.mutateAsync({ sessionId, messageId: msg.id })),
@@ -835,6 +854,7 @@ export function QueuedMessageActionsProvider(props: {
     deliveryActive?: boolean
     sharedNative?: boolean
     sessionOffline?: boolean
+    sessionVersion?: string | null
     resumeSession?: (sessionId: string) => Promise<string>
     onCancelSending?: (localId: string) => 'dropped' | 'dropped-again' | 'aborted' | 'aborted-again' | false
 }) {
