@@ -5,6 +5,7 @@ import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.RunnerUpgrade
 import app.berry.protocol.wire.RunnerUpgradePhase
 import app.berry.protocol.wire.RunnerUpgradeState
+import app.berry.protocol.wire.UpgradeModes
 import app.berry.protocol.wire.UpgradeRunnerResponse
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,8 +35,13 @@ import kotlinx.coroutines.launch
  */
 class AgentUpgradeCoordinator(
     private val machines: StateFlow<List<Machine>>,
-    /** `POST /api/machines/:id/upgrade-runner`. */
-    private val upgradeRunner: suspend (machineId: String) -> UpgradeRunnerResponse,
+    /**
+     * `POST /api/machines/:id/upgrade-runner` — the mode rides the request
+     * body (`null`/[UpgradeModes.IDLE] = the quiet-window takeover every
+     * older sender asked for; [UpgradeModes.FORCED] = stop the busy
+     * conversations first).
+     */
+    private val upgradeRunner: suspend (machineId: String, mode: String?) -> UpgradeRunnerResponse,
     private val scope: CoroutineScope,
     /** Fire-and-forget device-list re-read (web `invalidateQueries(machines)`); read-only. */
     private val refreshMachines: () -> Unit = {},
@@ -86,8 +92,8 @@ class AgentUpgradeCoordinator(
         scope.launch { watchLoop() }
     }
 
-    /** One guarded upgrade request per machine (web `start`). */
-    override fun start(machineId: String) {
+    /** One guarded upgrade request per machine (web `start`), in the mode the caller asked for. */
+    override fun start(machineId: String, mode: String?) {
         val machine = machines.value.firstOrNull { it.id == machineId } ?: return
         val current = RunnerUpgrade.generation(machine)
         // Everything the fold says now, read synchronously — the guards must
@@ -133,7 +139,7 @@ class AgentUpgradeCoordinator(
         attempts.update { it + (machineId to request) }
         scope.launch {
             try {
-                val result = upgradeRunner(machineId)
+                val result = upgradeRunner(machineId, mode)
                 val next = request.copy(
                     stage = when (result.status) {
                         "up-to-date" -> AgentUpgradeAttempt.Stage.CHECKED

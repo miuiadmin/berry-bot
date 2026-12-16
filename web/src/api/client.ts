@@ -98,6 +98,8 @@ import type {
     SlashCommandsResponse,
     SkillsResponse,
     SpawnResponse,
+    HubUpgradeRequest,
+    HubUpgradeStatus,
     UpgradeRunnerRequest,
     UpgradeRunnerResponse,
     VisibilityPayload,
@@ -3950,6 +3952,46 @@ export class ApiClient {
                 signal: options?.signal,
             }
         )
+    }
+
+    /**
+     * The Core's own upgrade, owner-only: `check` reads the target the signed
+     * manifest names; without it the mode (`idle` waits for a quiet window,
+     * `forced` stops the busy conversations) starts one upgrade.
+     */
+    async hubUpgrade(
+        request: HubUpgradeRequest,
+        options?: { signal?: AbortSignal }
+    ): Promise<HubUpgradeStatus> {
+        return await this.request<HubUpgradeStatus>(
+            '/api/maintenance/hub-upgrade',
+            {
+                method: 'POST',
+                body: JSON.stringify(request),
+                timeoutMs: 60_000,
+                signal: options?.signal,
+            }
+        )
+    }
+
+    /**
+     * One upgrade's progress: live while it runs, the executor's status file
+     * across the restart, the last receipt after it. A request that fails while
+     * the Core is switching is the "switching" signal, not an error to surface.
+     */
+    async hubUpgradeStatus(options?: { signal?: AbortSignal }): Promise<HubUpgradeStatus> {
+        return await this.request<HubUpgradeStatus>('/api/maintenance/hub-upgrade', {
+            cache: 'no-store',
+            signal: options?.signal,
+        })
+    }
+
+    /** Takes back an idle upgrade that is still only waiting. */
+    async cancelHubUpgrade(options?: { signal?: AbortSignal }): Promise<void> {
+        await this.request<unknown>('/api/maintenance/hub-upgrade/cancel', {
+            method: 'POST',
+            signal: options?.signal,
+        })
     }
 
     async listMachineDirectory(

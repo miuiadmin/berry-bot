@@ -68,7 +68,7 @@ class AgentUpgradeCoordinatorTest {
 
     private fun TestScope.coordinator(
         machines: MutableStateFlow<List<Machine>>,
-        gateway: suspend (String) -> UpgradeRunnerResponse,
+        gateway: suspend (String, String?) -> UpgradeRunnerResponse,
         refreshes: MutableList<Long> = mutableListOf(),
     ): AgentUpgradeCoordinator = AgentUpgradeCoordinator(
         machines = machines,
@@ -85,7 +85,7 @@ class AgentUpgradeCoordinatorTest {
     fun `an own request answers with the hub's own sentence and re-reads the device list`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
         val refreshes = mutableListOf<Long>()
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             UpgradeRunnerResponse(
                 status = "upgraded",
                 currentVersion = "0.1.7",
@@ -111,7 +111,7 @@ class AgentUpgradeCoordinatorTest {
     fun `a second tap in the same frame sends exactly one request`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
         val calls = mutableListOf<String>()
-        val coordinator = coordinator(machines, { id ->
+        val coordinator = coordinator(machines, { id, _ ->
             calls += id
             UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok")
         })
@@ -142,7 +142,7 @@ class AgentUpgradeCoordinatorTest {
             ),
         )
         val calls = mutableListOf<String>()
-        val coordinator = coordinator(machines, { id -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { id, _ -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
 
         val state = view(coordinator)!!
@@ -168,7 +168,7 @@ class AgentUpgradeCoordinatorTest {
             ),
         )
         val calls = mutableListOf<String>()
-        val coordinator = coordinator(machines, { id -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { id, _ -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
 
         val state = view(coordinator)!!
@@ -198,7 +198,7 @@ class AgentUpgradeCoordinatorTest {
         )
         val calls = mutableListOf<String>()
         val refreshes = mutableListOf<Long>()
-        val coordinator = coordinator(machines, { id -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") }, refreshes)
+        val coordinator = coordinator(machines, { id, _ -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") }, refreshes)
         runCurrent()
 
         assertEquals(AgentUpgradeNote.Installing, view(coordinator)!!.note)
@@ -223,7 +223,7 @@ class AgentUpgradeCoordinatorTest {
         val machines = MutableStateFlow(
             listOf(machine(upgrade = RunnerUpgradeState(phase = "installing", startedAt = 0, updatedAt = stamp, pid = 4242))),
         )
-        val coordinator = coordinator(machines, { UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { _, _ -> UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
 
         // Every 90 seconds the record moves: the anchor follows it, so the
@@ -257,7 +257,7 @@ class AgentUpgradeCoordinatorTest {
                 ),
             ),
         )
-        val coordinator = coordinator(machines, { UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { _, _ -> UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
 
         advanceTimeBy(30 * 60_000)
@@ -284,7 +284,7 @@ class AgentUpgradeCoordinatorTest {
                 ),
             ),
         )
-        val coordinator = coordinator(machines, { UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { _, _ -> UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
         assertEquals(AgentUpgradeNote.Switching, view(coordinator)!!.note)
 
@@ -317,7 +317,7 @@ class AgentUpgradeCoordinatorTest {
                 ),
             ),
         )
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "Runner 0.1.8 owns the service lock")
         })
         runCurrent()
@@ -334,7 +334,7 @@ class AgentUpgradeCoordinatorTest {
     @Test
     fun `an error answer keeps the hub's sentence and classifies its wording`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             UpgradeRunnerResponse(status = "error", currentVersion = "0.1.7", message = "unable to verify the update certificate")
         })
         runCurrent()
@@ -354,8 +354,8 @@ class AgentUpgradeCoordinatorTest {
         val machines = MutableStateFlow(listOf(machine()))
         val refreshes = mutableListOf<Long>()
         val calls = mutableListOf<String>()
-        val coordinator = coordinator(machines, {
-            calls += it
+        val coordinator = coordinator(machines, { id, _ ->
+            calls += id
             UpgradeRunnerResponse(status = "up-to-date", currentVersion = "0.1.7", message = "Installed 0.1.7; release does not require an upgrade")
         }, refreshes)
         runCurrent()
@@ -379,7 +379,7 @@ class AgentUpgradeCoordinatorTest {
     @Test
     fun `an attempt of a replaced generation does not speak for the new row`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok")
         })
         runCurrent()
@@ -400,7 +400,7 @@ class AgentUpgradeCoordinatorTest {
     fun `a transport failure records its classified words and a plain failure may be retried`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
         var calls = 0
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             calls += 1
             if (calls == 1) throw IllegalStateException("HTTP 503: {\"error\":\"machine_not_found\"}")
             UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "second answer")
@@ -425,7 +425,7 @@ class AgentUpgradeCoordinatorTest {
     fun `an unconfirmed transport failure keeps the gate closed against a resend`() = runTest {
         val machines = MutableStateFlow(listOf(machine()))
         var calls = 0
-        val coordinator = coordinator(machines, {
+        val coordinator = coordinator(machines, { _, _ ->
             calls += 1
             throw IllegalStateException("HTTP 504: upstream timed out")
         })
@@ -469,7 +469,7 @@ class AgentUpgradeCoordinatorTest {
         )
         val refreshes = mutableListOf<Long>()
         val calls = mutableListOf<String>()
-        val coordinator = coordinator(machines, { id -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") }, refreshes)
+        val coordinator = coordinator(machines, { id, _ -> calls += id; UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") }, refreshes)
         runCurrent()
         val watched = refreshes.size
 
@@ -499,7 +499,7 @@ class AgentUpgradeCoordinatorTest {
         val machines = MutableStateFlow(
             listOf(machine(upgrade = RunnerUpgradeState(phase = "future-phase", startedAt = 0, updatedAt = 0, pid = 4242))),
         )
-        val coordinator = coordinator(machines, { UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
+        val coordinator = coordinator(machines, { _, _ -> UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok") })
         runCurrent()
 
         val state = view(coordinator)!!

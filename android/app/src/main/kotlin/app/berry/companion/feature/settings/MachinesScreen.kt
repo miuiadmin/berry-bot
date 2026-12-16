@@ -42,6 +42,8 @@ import app.berry.companion.R
 import app.berry.companion.ui.components.BerryButton
 import app.berry.companion.ui.components.BerryButtonSize
 import app.berry.companion.ui.components.BerryButtonVariant
+import app.berry.companion.ui.components.BerryAlertDialog
+import app.berry.companion.ui.components.BerryDialogDismissButton
 import app.berry.companion.ui.components.BerryTextField
 import app.berry.companion.ui.components.BerryTextFieldSize
 import app.berry.companion.ui.theme.BerryPalette
@@ -58,6 +60,7 @@ import app.berry.protocol.wire.RunnerSkew
 import app.berry.protocol.wire.SessionRestartStaleJob
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -94,12 +97,19 @@ fun MachinesScreen(
     val upgradeViews by viewModel.upgradeViews.collectAsState()
     val recoveryStates by viewModel.recoveryStates.collectAsState()
     val attended by viewModel.attended.collectAsState()
+    val coreUpgradeMachine = viewModel.coreUpgrade
+    val coreUpgrade by (coreUpgradeMachine?.state ?: remember { MutableStateFlow(CoreUpgradeState()) })
+        .collectAsState()
     val autoUpgradeEnabled by viewModel.autoUpgradeEnabled.collectAsState()
     val autoUpgradeBusy by viewModel.autoUpgradeBusy.collectAsState()
     val autoUpgradeError by viewModel.autoUpgradeError.collectAsState()
     LaunchedEffect(viewModel, isOwner) {
         // The switch is the owner's, like the restart controls: a tenant's token cannot change a hub-wide setting.
         if (isOwner) viewModel.loadAutoUpgrade()
+        // The Core's own upgrade card is the owner's too, and it opens by
+        // asking what an upgrade would move the Core to and whether one is
+        // already going (a start another page or client made).
+        if (isOwner) coreUpgradeMachine?.load()
     }
     val scope = rememberCoroutineScope()
 
@@ -130,6 +140,21 @@ fun MachinesScreen(
         recoveryStates = recoveryStates,
         onCheckRecovery = viewModel::checkRecovery,
         attended = attended,
+        coreUpgrade = if (isOwner && coreUpgradeMachine != null) {
+            val machine = coreUpgradeMachine
+            {
+                CoreUpgradeSection(
+                    state = coreUpgrade,
+                    onCheck = machine::load,
+                    onIdle = machine::startIdle,
+                    onForced = machine::startForced,
+                    onCancel = { scope.launch { machine.cancel() } },
+                    onClose = machine::dismiss,
+                )
+            }
+        } else {
+            null
+        },
         autoUpgrade = if (isOwner && viewModel.hasAutoUpgrade) {
             {
                 AutoUpgradeSwitch(
@@ -175,7 +200,8 @@ internal fun MachinesScreenContent(
     onClearStaleMeter: (SessionRestartStaleJob) -> Unit = {},
     onDismiss: () -> Unit = {},
     upgradeViews: Map<String, AgentUpgradeView> = emptyMap(),
-    onUpgradeRunner: ((String) -> Unit)? = null,
+    /** Starts one machine's Agent upgrade; the Boolean is the mode's `forced` half (null hides both buttons). */
+    onUpgradeRunner: ((machineId: String, forced: Boolean) -> Unit)? = null,
     /** The four-minute note's exit: re-reads the device list, never resends an install. */
     onRecheckUpgrade: ((String) -> Unit)? = null,
     /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
@@ -186,6 +212,8 @@ internal fun MachinesScreenContent(
     onCheckRecovery: ((String) -> Unit)? = null,
     /** Devices no OTA can reach, by machine id (web `useAttendedUpgrades`). */
     attended: Map<String, AttendedUpgradeNotice> = emptyMap(),
+    /** The Core's own upgrade card, drawn above the list; null hides it (a non-owner, or a build without the reads). */
+    coreUpgrade: (@Composable () -> Unit)? = null,
     /** The fleet-wide switch, drawn above the list; null hides it. */
     autoUpgrade: (@Composable () -> Unit)? = null,
 ) {
@@ -204,6 +232,7 @@ internal fun MachinesScreenContent(
                 onRestartAll = onAskAll,
             )
         }
+        coreUpgrade?.invoke()
         MachineListContent(
             machines = machines,
             onRename = onRename,
@@ -288,7 +317,8 @@ internal fun MachineListContent(
     /** Whether that button may be pressed now: false while a run (or a confirm) of this page's own is open. */
     restartEnabled: Boolean = true,
     upgradeViews: Map<String, AgentUpgradeView> = emptyMap(),
-    onUpgradeRunner: ((String) -> Unit)? = null,
+    /** Starts one machine's Agent upgrade; the Boolean is the mode's `forced` half (null hides both buttons). */
+    onUpgradeRunner: ((machineId: String, forced: Boolean) -> Unit)? = null,
     /** The four-minute note's exit: re-reads the device list, never resends an install. */
     onRecheckUpgrade: ((String) -> Unit)? = null,
     /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
@@ -330,7 +360,7 @@ internal fun MachineListContent(
                             && machine.active
                             && RunnerSkew.CAPABILITY_UPGRADE_RUNNER in (machine.metadata?.capabilities ?: emptyList())
                         ) {
-                            { onUpgradeRunner(machine.id) }
+                            { forced -> onUpgradeRunner(machine.id, forced) }
                         } else {
                             null
                         },
@@ -418,7 +448,13 @@ internal fun MachineRow(
     restartEnabled: Boolean = true,
     /** The folded upgrade view (live `runnerState.upgrade` + this app's request); null when nothing is known. */
     upgradeView: AgentUpgradeView? = null,
-    onUpgradeRunner: (() -> Unit)? = null,
+    /**
+     * Starts this machine's Agent upgrade; `false` (the idle button) keeps
+     * every conversation running, `true` (the forced button) stops the busy
+     * ones first — the confirm below is the forced half's gate. Null hides
+     * both buttons.
+     */
+    onUpgradeRunner: ((forced: Boolean) -> Unit)? = null,
     /** The four-minute note's exit: re-reads the device list, never resends; null hides the control. */
     onRecheckUpgrade: (() -> Unit)? = null,
     /** Drops this app's own upgrade note when nothing blocks it; null hides the control. */
@@ -436,6 +472,8 @@ internal fun MachineRow(
     var draft by rememberSaveable(machine.id) { mutableStateOf("") }
     var error by rememberSaveable(machine.id) { mutableStateOf(false) }
     var saving by remember(machine.id) { mutableStateOf(false) }
+    /** The forced upgrade's confirm: the destructive action never sends without it. */
+    var askForcedUpgrade by rememberSaveable(machine.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun startEditing() {
@@ -588,26 +626,42 @@ internal fun MachineRow(
             // One machine's sessions only: the same dialog, asked about this machine (web `MachineRow`).
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onUpgradeRunner != null) {
-                    // Web: disabled while anything owns the upgrade (a live
-                    // manager on the device — another client's or the Core's
-                    // auto loop — or this app's own unconfirmed request). The
-                    // label only says "Upgrading…" while it is truly busy; a
-                    // verification prompt keeps the honest label.
-                    val blocked = upgradeView?.blocked == true
-                    val verify = upgradeView?.verify == true
-                    val ver = machine.metadata?.happyCliVersion?.takeIf { it.isNotBlank() }
-                    BerryButton(
-                        label = if (blocked && !verify) {
-                            stringResource(R.string.machines_upgrading_runner)
-                        } else {
-                            stringResource(R.string.machines_upgrade_runner) + (ver?.let { " ($it)" } ?: "")
-                        },
-                        onClick = onUpgradeRunner,
-                        enabled = !saving && !blocked,
-                        variant = BerryButtonVariant.Outline,
-                        size = BerryButtonSize.Small,
-                        modifier = Modifier.testTag("upgrade-runner-button"),
-                    )
+                    // The two modes a runner upgrade can take (the same
+                    // `mode` field the Core's own upgrade posts): the plain
+                    // upgrade waits for the machine to go quiet, and the
+                    // destructive one next to it stops the busy
+                    // conversations first — which is why it asks for a
+                    // confirm before it sends anything.
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.End) {
+                        // Web: disabled while anything owns the upgrade (a live
+                        // manager on the device — another client's or the Core's
+                        // auto loop — or this app's own unconfirmed request). The
+                        // label only says "Upgrading…" while it is truly busy; a
+                        // verification prompt keeps the honest label.
+                        val blocked = upgradeView?.blocked == true
+                        val verify = upgradeView?.verify == true
+                        val ver = machine.metadata?.happyCliVersion?.takeIf { it.isNotBlank() }
+                        BerryButton(
+                            label = if (blocked && !verify) {
+                                stringResource(R.string.machines_upgrading_runner)
+                            } else {
+                                stringResource(R.string.machines_upgrade_runner) + (ver?.let { " ($it)" } ?: "")
+                            },
+                            onClick = { onUpgradeRunner(false) },
+                            enabled = !saving && !blocked,
+                            variant = BerryButtonVariant.Outline,
+                            size = BerryButtonSize.Small,
+                            modifier = Modifier.testTag("upgrade-runner-button"),
+                        )
+                        BerryButton(
+                            label = stringResource(R.string.machines_upgrade_runner_now),
+                            onClick = { askForcedUpgrade = true },
+                            enabled = !saving && !blocked,
+                            variant = BerryButtonVariant.Destructive,
+                            size = BerryButtonSize.Small,
+                            modifier = Modifier.testTag("upgrade-runner-forced-button"),
+                        )
+                    }
                 }
                 if (onRestart != null && onlineCount > 0) {
                     BerryButton(
@@ -684,6 +738,35 @@ internal fun MachineRow(
                 modifier = Modifier.padding(top = 4.dp).testTag("machine-rename-error"),
             )
         }
+    }
+
+    // The forced upgrade's confirm: the mode stops the conversations running
+    // on this device, so the destructive action says that and asks before it
+    // sends anything (the idle button needs no confirm — it waits by design).
+    if (askForcedUpgrade && onUpgradeRunner != null) {
+        val upgrade = onUpgradeRunner
+        BerryAlertDialog(
+            onDismissRequest = { askForcedUpgrade = false },
+            title = { Text(stringResource(R.string.machines_upgrade_forced_title)) },
+            text = { Text(stringResource(R.string.machines_upgrade_forced_text)) },
+            confirmButton = {
+                BerryButton(
+                    label = stringResource(R.string.machines_upgrade_forced_confirm),
+                    onClick = {
+                        askForcedUpgrade = false
+                        upgrade(true)
+                    },
+                    variant = BerryButtonVariant.Destructive,
+                    modifier = Modifier.testTag("upgrade-runner-forced-confirm"),
+                )
+            },
+            dismissButton = {
+                BerryDialogDismissButton(
+                    label = stringResource(R.string.settings_cancel),
+                    onClick = { askForcedUpgrade = false },
+                )
+            },
+        )
     }
 }
 

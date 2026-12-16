@@ -377,7 +377,7 @@ describe('SettingsMachinesPage', () => {
         const button = screen.getByRole('button', { name: 'Upgrade runner: workstation.local' })
         fireEvent.click(button)
 
-        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota', {}))
         expect(await screen.findByText(/Update acknowledged/)).toBeTruthy()
     })
 
@@ -407,7 +407,7 @@ describe('SettingsMachinesPage', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Upgrade runner: workstation.local' }))
 
-        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota'))
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('machine-ota', {}))
         expect(await screen.findByText(/Waiting for the device to reconnect/)).toBeTruthy()
     })
 

@@ -74,6 +74,7 @@ import app.berry.protocol.wire.SessionSummary
 import app.berry.protocol.wire.TelemetryDeviceWire
 import app.berry.protocol.wire.TelemetryLevel
 import app.berry.protocol.wire.UpdateFeaturesRequest
+import app.berry.protocol.wire.UpgradeRunnerRequest
 import coil.ImageLoader
 import coil.decode.Decoder
 import coil.decode.GifDecoder
@@ -588,7 +589,9 @@ class HubGraph(
      */
     val agentUpgrade: AgentUpgradeCoordinator = AgentUpgradeCoordinator(
         machines = machineStore.machines,
-        upgradeRunner = { machineId -> session.api.upgradeMachineRunner(machineId) },
+        // The mode rides the request body: null is the quiet-window takeover,
+        // "forced" stops the device's busy conversations first.
+        upgradeRunner = { machineId, mode -> session.api.upgradeMachineRunner(machineId, UpgradeRunnerRequest(mode = mode)) },
         scope = scope,
         refreshMachines = machineStore::scheduleRefresh,
     )

@@ -63,6 +63,11 @@ import app.berry.protocol.wire.ModelErrorBridgeResponse
 import app.berry.protocol.wire.RetryIndeterminateMessageResponse
 import app.berry.protocol.wire.UpgradeRunnerRequest
 import app.berry.protocol.wire.UpgradeRunnerResponse
+import app.berry.protocol.wire.HubUpgradeCancelResponse
+import app.berry.protocol.wire.HubUpgradeCheck
+import app.berry.protocol.wire.HubUpgradeRequest
+import app.berry.protocol.wire.HubUpgradeStatus
+import app.berry.protocol.wire.UpgradeModes
 import app.berry.protocol.wire.DeliverQueuedMessageNowResponse
 import app.berry.protocol.wire.ForceStopRequest
 import app.berry.protocol.wire.ForceStopResponse
@@ -1885,6 +1890,64 @@ class BerryApi internal constructor(
         request(
             "POST",
             url("api", "maintenance", "sessions", "restart-all", runId, "cancel").build(),
+            EMPTY_JSON,
+            tier = CallTimeoutTier.EXEMPT,
+        )
+
+    // ---------------------------------------------------------- hub upgrade --
+
+    /**
+     * `POST /api/maintenance/hub-upgrade` with `check: true` — what an upgrade
+     * would move the Core to, and nothing started: the running version, the
+     * release the signed OTA manifest names (null when none was reachable —
+     * which is "no target", never "already current"), and the hub's own
+     * sentence. Owner-only: anyone else gets `403 namespace_forbidden`.
+     */
+    suspend fun hubUpgradeCheck(version: String? = null): HubUpgradeCheck =
+        request(
+            "POST",
+            url("api", "maintenance", "hub-upgrade").build(),
+            HubUpgradeRequest(version = version, check = true).toJsonBody(),
+            tier = CallTimeoutTier.EXEMPT,
+        )
+
+    /**
+     * `POST /api/maintenance/hub-upgrade` — starts the Core's own upgrade in
+     * one of the two modes ([UpgradeModes]): `idle` stages the swap for the
+     * first quiet window, `forced` stops the busy conversations first. Answers
+     * `202` with the [HubUpgradeStatus] to watch — which is a receipt of the
+     * ask, never the upgrade's outcome (the detached executor's status is read
+     * through [hubUpgradeStatus]). A refusal throws [ApiError]: 400
+     * `invalid_request`, 409 `busy`/`already_running`, 502
+     * `no_target`/`not_newer`.
+     */
+    suspend fun startHubUpgrade(mode: String, version: String? = null): HubUpgradeStatus =
+        request(
+            "POST",
+            url("api", "maintenance", "hub-upgrade").build(),
+            HubUpgradeRequest(version = version, mode = mode).toJsonBody(),
+            tier = CallTimeoutTier.EXEMPT,
+        )
+
+    /**
+     * `GET /api/maintenance/hub-upgrade` — one upgrade's progress (the live
+     * phase while it runs), the last one's receipt, or `idle`. Owner-only
+     * (`403` for another namespace). The GET failing while the Core is
+     * restarting is itself the "switching" signal — the caller keeps asking
+     * rather than reading it as a failure.
+     */
+    suspend fun hubUpgradeStatus(): HubUpgradeStatus =
+        request("GET", url("api", "maintenance", "hub-upgrade").build())
+
+    /**
+     * `POST /api/maintenance/hub-upgrade/cancel` — takes back an idle upgrade
+     * that is still only waiting; a forced one is past deciding. `409
+     * not_waiting` (as [ApiError]) when nothing is waiting.
+     */
+    suspend fun cancelHubUpgrade(): HubUpgradeCancelResponse =
+        request(
+            "POST",
+            url("api", "maintenance", "hub-upgrade", "cancel").build(),
             EMPTY_JSON,
             tier = CallTimeoutTier.EXEMPT,
         )

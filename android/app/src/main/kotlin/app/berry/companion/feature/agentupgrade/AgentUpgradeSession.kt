@@ -7,6 +7,7 @@ import app.berry.protocol.wire.Machine
 import app.berry.protocol.wire.RunnerUpgrade
 import app.berry.protocol.wire.RunnerUpgradePhase
 import app.berry.protocol.wire.RunnerUpgradeState
+import app.berry.protocol.wire.UpgradeModes
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -30,8 +31,14 @@ interface AgentUpgradeSession {
      * One guarded upgrade request for [machineId]. Refuses (no request, no
      * resend) while anything already owns the upgrade; otherwise POSTs
      * `upgrade-runner` and refreshes the device list when the answer lands.
+     *
+     * [mode] is how the takeover after the install waits: null (or
+     * [UpgradeModes.IDLE]) keeps every conversation running and swaps in the
+     * first quiet window; [UpgradeModes.FORCED] stops the device's busy
+     * conversations first — the operator chose interruption over waiting, so
+     * the caller asks for that with a confirm of its own.
      */
-    fun start(machineId: String)
+    fun start(machineId: String, mode: String? = null)
 
     /**
      * Verification only: re-reads the device list and recomputes the view.

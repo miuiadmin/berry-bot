@@ -14,6 +14,7 @@ import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.protocol.wire.MachineRecoveryResponse
 import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.SessionSummary
+import app.berry.protocol.wire.UpgradeModes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -249,6 +250,13 @@ class MachinesViewModel(
     private val attendedGateway: AttendedUpgradeGateway? = null,
     /** `GET`/`PUT /api/hub-settings`: the one switch that decides whether the hub upgrades behind devices itself. */
     private val autoUpgradeGateway: AutoUpgradeGateway? = null,
+    /**
+     * The three hub-upgrade endpoints (`POST/GET
+     * /api/maintenance/hub-upgrade` + its cancel): the Core's own upgrade,
+     * in the same two modes an Agent's takes. Null keeps the card off the
+     * page (a build that has not wired the reads).
+     */
+    private val coreUpgradeGateway: CoreUpgradeGateway? = null,
 ) {
 
     val machines = machineStore.machines
@@ -345,12 +353,27 @@ class MachinesViewModel(
         upgradeSession?.views ?: MutableStateFlow(emptyMap())
 
     /**
+     * The Core's own upgrade card (the `hub-upgrade` endpoints): the check,
+     * the two modes, the poll while one is live, and the cancel of an idle
+     * wait. Null when this build wired no gateway — the card is simply not
+     * the page's then.
+     */
+    val coreUpgrade: CoreUpgradeMachine? = coreUpgradeGateway?.let { gateway ->
+        CoreUpgradeMachine(gateway, scope)
+    }
+
+    /**
      * One guarded upgrade request for [machineId] — the session's synchronous
      * per-device lock and live-manager guard decide whether a request leaves
      * at all; a device another manager is already upgrading is never re-asked.
+     *
+     * [forced] picks the mode: false (the default) is the idle takeover —
+     * every conversation keeps running and the swap lands in the first quiet
+     * window; true stops the device's busy conversations first, which is why
+     * the row's forced button asks for a confirm before it lands here.
      */
-    fun upgradeRunner(machineId: String) {
-        upgradeSession?.start(machineId)
+    fun upgradeRunner(machineId: String, forced: Boolean = false) {
+        upgradeSession?.start(machineId, if (forced) UpgradeModes.FORCED else null)
     }
 
     /** Verification only (the four-minute note's "recheck"): re-reads the device list, never resends. */

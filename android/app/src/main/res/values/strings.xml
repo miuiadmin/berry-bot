@@ -2500,6 +2500,42 @@
     <string name="machines_auto_upgrade_title">Automatic upgrades</string>
     <string name="machines_auto_upgrade_label">Let the hub upgrade agents on its own</string>
     <string name="machines_auto_upgrade_description">When a device reports an older build than this hub, the hub asks it to take this build over signed OTA — no operator on that host, no session.</string>
+    <!-- Agent upgrade modes (web `upgrade-runner` `mode`): the plain button is the
+         idle takeover (every conversation keeps running); the destructive one stops
+         the device's busy conversations first, so it asks before it sends. -->
+    <string name="machines_upgrade_runner_now">Upgrade now (interrupts)</string>
+    <string name="machines_upgrade_forced_title">Upgrade this device now?</string>
+    <string name="machines_upgrade_forced_text">The conversations running on this device will be stopped and interrupted. The new Agent takes over immediately.</string>
+    <string name="machines_upgrade_forced_confirm">Upgrade now</string>
+    <!-- The Core's own upgrade (POST /api/maintenance/hub-upgrade): the machines
+         page's "Berry Core" card. Two modes — idle stages the swap for the first
+         quiet window (recommended); forced stops the busy conversations first. -->
+    <string name="core_upgrade_title">Berry Core</string>
+    <string name="core_upgrade_checking">Checking for a Core update…</string>
+    <string name="core_upgrade_current">Running %1$s</string>
+    <string name="core_upgrade_target">%1$s is available</string>
+    <string name="core_upgrade_no_target">No newer Core release was reachable.</string>
+    <string name="core_upgrade_idle_button">Upgrade when idle (recommended)</string>
+    <string name="core_upgrade_forced_button">Upgrade now</string>
+    <string name="core_upgrade_forced_confirm_title">Upgrade the Core now?</string>
+    <string name="core_upgrade_forced_confirm_text">The conversations running on this Core will be stopped and interrupted. The new Core takes over immediately.</string>
+    <string name="core_upgrade_forced_confirm_ok">Upgrade now</string>
+    <string name="core_upgrade_cancel">Cancel upgrade</string>
+    <string name="core_upgrade_cancelling">Cancelling…</string>
+    <string name="core_upgrade_dismiss">OK</string>
+    <string name="core_upgrade_phase_idle">No upgrade is running.</string>
+    <string name="core_upgrade_phase_planning">Planning the upgrade…</string>
+    <string name="core_upgrade_phase_downloading">Downloading and verifying the new Core…</string>
+    <string name="core_upgrade_phase_verifying">Verifying the new Core…</string>
+    <string name="core_upgrade_phase_waiting_idle">Waiting for a quiet window — conversations keep running…</string>
+    <string name="core_upgrade_phase_stopping">Stopping the running conversations…</string>
+    <string name="core_upgrade_phase_switching">Restarting the Core…</string>
+    <string name="core_upgrade_phase_starting">Starting the new Core…</string>
+    <string name="core_upgrade_phase_verifying_public">Verifying the new Core is reachable…</string>
+    <string name="core_upgrade_phase_done">The Core upgrade is complete.</string>
+    <string name="core_upgrade_phase_failed">The Core upgrade failed.</string>
+    <string name="core_upgrade_phase_rolled_back">The Core upgrade was rolled back.</string>
+    <string name="core_upgrade_phase_unknown">The Core is upgrading (this build does not know this phase).</string>
     <string name="chat_inactive_resuming">Restoring this session…</string>
     <string name="tasks_error_session_stopped">Stopped by its owner; reopen the session and the task carries on</string>
     <string name="tasks_paused_with_reason">Paused · %1$s</string>

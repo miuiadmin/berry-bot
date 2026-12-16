@@ -19,6 +19,8 @@ import { SessionRestartRefused } from '../../sync/syncEngine'
 import { DEFAULT_RESTART_MAX } from '../../sync/restartPlan'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
+import { HubUpgradeRequestSchema, type HubUpgradeStatus } from '@berry/protocol/apiTypes'
+import type { HubUpgradeService } from '../../hubUpgrade/service'
 
 const OWNER_ONLY_ERROR = 'Restarting every session is only available to the hub owner'
 
@@ -46,7 +48,7 @@ function maintenance(c: Context<WebAppEnv>, getSyncEngine: () => SyncEngine | nu
     return requireSyncEngine(c, getSyncEngine)
 }
 
-export function createMaintenanceRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
+export function createMaintenanceRoutes(getSyncEngine: () => SyncEngine | null, hubUpgrade?: HubUpgradeService): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     /**
@@ -152,6 +154,63 @@ export function createMaintenanceRoutes(getSyncEngine: () => SyncEngine | null):
             return c.json({ error: 'Run is not running', code: 'run_not_running' }, 409)
         }
         return c.json({ cancelling: true })
+    })
+
+
+    /**
+     * The Core's own upgrade, in one of two modes. `idle` (the default) stages
+     * the swap for the first quiet window; `forced` stops the busy
+     * conversations through the same stop a user presses, then swaps at once.
+     * Both hand off to a detached executor whose receipt — not this endpoint —
+     * is what says the upgrade happened.
+     */
+    app.post('/hub-upgrade', async (c) => {
+        if (!hubUpgrade) return c.json({ error: 'Hub upgrade is not available on this deployment', code: 'upgrade_unavailable' }, 503)
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+        const raw = await c.req.json().catch(() => null)
+        const parsed = HubUpgradeRequestSchema.safeParse(raw ?? {})
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid hub upgrade request', code: 'invalid_request' }, 400)
+        }
+        if (parsed.data.check) {
+            const check = await hubUpgrade.check(parsed.data)
+            return c.json(check)
+        }
+        const result = await hubUpgrade.start(parsed.data)
+        if (result.type === 'refused') {
+            const status = result.code === 'already_running' ? 409
+                : result.code === 'no_target' ? 502
+                    : 409
+            return c.json({ error: result.message, code: result.code }, status)
+        }
+        return c.json(result.status, 202)
+    })
+
+    /**
+     * One upgrade's progress: the live phase while it runs, the executor's
+     * status file across the restart, the last receipt after it. The GET
+     * failing while the Core is down is itself the "switching" signal.
+     */
+    app.get('/hub-upgrade', (c) => {
+        if (!hubUpgrade) return c.json({ error: 'Hub upgrade is not available on this deployment', code: 'upgrade_unavailable' }, 503)
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+        return c.json(hubUpgrade.status() satisfies HubUpgradeStatus)
+    })
+
+    /** Takes back an idle upgrade that is still only waiting; a forced one is past deciding. */
+    app.post('/hub-upgrade/cancel', (c) => {
+        if (!hubUpgrade) return c.json({ error: 'Hub upgrade is not available on this deployment', code: 'upgrade_unavailable' }, 503)
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+        if (!hubUpgrade.cancel()) {
+            return c.json({ error: 'No waiting upgrade to cancel', code: 'not_waiting' }, 409)
+        }
+        return c.json({ cancelled: true })
     })
 
     return app

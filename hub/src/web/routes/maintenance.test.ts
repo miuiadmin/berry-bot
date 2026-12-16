@@ -40,19 +40,51 @@ type StartCall = { namespace: string; opts: Record<string, unknown> }
  */
 const JWT_SECRET = new TextEncoder().encode('test-secret')
 
+/** A hub-upgrade service stand-in: what the routes may ask of it, recorded. */
+function createHubUpgradeServiceFake() {
+    const started: Array<Record<string, unknown>> = []
+    const cancelled: number[] = []
+    const fake = {
+        inFlight: false,
+        start: async (request: Record<string, unknown>) => {
+            started.push(request)
+            if (request.mode === 'forced') {
+                return { type: 'accepted', status: { phase: 'stopping', mode: 'forced', currentVersion: '0.2.10', targetVersion: '0.2.11', startedAt: 1, updatedAt: 1, message: 'Stopping' } }
+            }
+            return { type: 'accepted', status: { phase: 'waiting_idle', mode: 'idle', currentVersion: '0.2.10', targetVersion: '0.2.11', startedAt: 1, updatedAt: 1, message: 'Waiting' } }
+        },
+        check: async () => ({ currentVersion: '0.2.10', targetVersion: '0.2.11', message: 'A newer release 0.2.11 is available' }),
+        cancel: () => {
+            cancelled.push(cancelled.length)
+            return true
+        },
+        status: () => ({ phase: 'idle', mode: 'idle', currentVersion: '0.2.10', targetVersion: null, startedAt: 0, updatedAt: 0, message: 'No upgrade has run' }),
+    }
+    return { fake, started, cancelled }
+}
+
 /** The same table behind the hub's real auth middleware. */
-function createAuthedApp() {
+function createAuthedApp(opts?: { hubUpgrade?: unknown }) {
     const run = createRun()
     const engine = {
         currentSessionRestartRun: () => run
     } as unknown as SyncEngine
     const app = new Hono<WebAppEnv>()
     app.use('/api/*', createAuthMiddleware(JWT_SECRET))
-    app.route('/api/maintenance', createMaintenanceRoutes(() => engine))
+    app.route('/api/maintenance', createMaintenanceRoutes(() => engine, opts?.hubUpgrade as never))
     return { app }
 }
 
+async function token(): Promise<string> {
+    return await new SignJWT({ uid: 1, ns: 'default' })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setIssuedAt()
+        .setExpirationTime('1h')
+        .sign(JWT_SECRET)
+}
+
 function createApp(opts?: {
+    hubUpgrade?: unknown
     namespace?: string
     plan?: RestartPlan
     runs?: RestartRun[]
@@ -102,7 +134,7 @@ function createApp(opts?: {
         c.set('namespace', opts?.namespace ?? 'default')
         await next()
     })
-    app.route('/api/maintenance', createMaintenanceRoutes(() => engine))
+    app.route('/api/maintenance', createMaintenanceRoutes(() => engine, opts?.hubUpgrade as never))
     return { app, runs, tombstones, startCalls, cancelCalls }
 }
 
@@ -342,5 +374,67 @@ describe('maintenance routes', () => {
             const response = await cancel(app, 'restart-run-1')
             expect(response.status).toBe(403)
         })
+    })
+})
+
+describe('hub upgrade routes', () => {
+    it('answers a check with the target the signed manifest names', async () => {
+        const { fake } = createHubUpgradeServiceFake()
+        const { app } = createApp({ hubUpgrade: fake })
+        const response = await app.request('/api/maintenance/hub-upgrade', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ check: true }),
+        })
+        expect(response.status).toBe(200)
+        const body = await response.json() as { currentVersion: string; targetVersion: string }
+        expect(body).toMatchObject({ currentVersion: '0.2.10', targetVersion: '0.2.11' })
+    })
+
+    it('accepts a forced upgrade and reports its stopping phase', async () => {
+        const { fake, started } = createHubUpgradeServiceFake()
+        const { app } = createApp({ hubUpgrade: fake })
+        const response = await app.request('/api/maintenance/hub-upgrade', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ mode: 'forced' }),
+        })
+        expect(response.status).toBe(202)
+        const body = await response.json() as { phase: string }
+        expect(body.phase).toBe('stopping')
+        expect(started[0]).toEqual({ mode: 'forced' })
+    })
+
+    it('refuses an invalid mode rather than guessing one', async () => {
+        const { fake, started } = createHubUpgradeServiceFake()
+        const { app } = createApp({ hubUpgrade: fake })
+        const response = await app.request('/api/maintenance/hub-upgrade', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ mode: 'whenever' }),
+        })
+        expect(response.status).toBe(400)
+        expect(started).toHaveLength(0)
+    })
+
+    it('says 503 when the deployment carries no upgrade service', async () => {
+        const { app } = createApp()
+        const response = await app.request('/api/maintenance/hub-upgrade', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ mode: 'idle' }),
+        })
+        expect(response.status).toBe(503)
+    })
+
+    it('cancels a waiting idle upgrade through its own endpoint', async () => {
+        const { fake, cancelled } = createHubUpgradeServiceFake()
+        const { app } = createApp({ hubUpgrade: fake })
+        const response = await app.request('/api/maintenance/hub-upgrade/cancel', {
+            method: 'POST',
+            headers: { authorization: `Bearer ${await token()}` },
+        })
+        expect(response.status).toBe(200)
+        expect(cancelled).toHaveLength(1)
     })
 })

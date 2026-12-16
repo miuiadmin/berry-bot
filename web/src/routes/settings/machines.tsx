@@ -9,6 +9,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
 import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
 import { useAgentUpgrade } from '@/hooks/useAgentUpgrade'
+import { useHubUpgrade } from '@/hooks/useHubUpgrade'
+import { HubUpgradeCard } from '@/components/settings/HubUpgradeCard'
 import { publishedAgentVersion } from './agentUpdate'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { Machine } from '@/types/api'
@@ -569,6 +571,8 @@ export default function SettingsMachinesPage() {
     const batchButtonRef = useRef<HTMLButtonElement | null>(null)
     // The hub's model configuration is the owner's to see; anyone else gets no badge and no request.
     const isOwner = getNamespaceFromToken(token ?? '') === 'default'
+    const hubUpgrade = useHubUpgrade(api, isOwner)
+
     const queryClient = useQueryClient()
     const attended = useAttendedUpgrades()
     const hubSettingsQuery = useQuery({
@@ -670,6 +674,9 @@ export default function SettingsMachinesPage() {
                     }}
                 />
             </SettingsSection>
+            {isOwner ? (
+                <HubUpgradeCard controller={hubUpgrade} />
+            ) : null}
             <SettingsSection title={t('settings.machines.section')}>
                 {machines.length === 0 ? (
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.empty')}</div>

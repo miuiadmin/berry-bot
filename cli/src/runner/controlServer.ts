@@ -29,7 +29,7 @@ export function startRunnerControlServer({
   stopSession: (sessionId: string) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   requestShutdown: () => void;
-  requestHandoff?: () => Promise<'started' | 'already_current' | 'disabled' | 'busy'>;
+  requestHandoff?: (mode?: 'idle' | 'forced') => Promise<'started' | 'already_current' | 'disabled' | 'busy'>;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata) => void;
 }): Promise<{ port: number; stop: () => Promise<void> }> {
   return new Promise((resolve) => {

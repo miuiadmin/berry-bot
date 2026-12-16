@@ -305,7 +305,7 @@ class MachinesRecoveryTest {
         try {
             val session = AgentUpgradeCoordinator(
                 machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER)))),
-                upgradeRunner = {
+                upgradeRunner = { _, _ ->
                     UpgradeRunnerResponse(
                         status = "upgraded",
                         currentVersion = "0.1.7",
@@ -342,7 +342,7 @@ class MachinesRecoveryTest {
             val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
             val session = AgentUpgradeCoordinator(
                 machines = machines,
-                upgradeRunner = { _ ->
+                upgradeRunner = { _, _ ->
                     UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true, UpgradeRunnerResponse.PHASE_PENDING)
                 },
                 scope = scope,
@@ -369,7 +369,7 @@ class MachinesRecoveryTest {
             val machines = MutableStateFlow(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
             val session = AgentUpgradeCoordinator(
                 machines = machines,
-                upgradeRunner = { _ ->
+                upgradeRunner = { _, _ ->
                     UpgradeRunnerResponse("error", "0.1.7", null, "download failed")
                 },
                 scope = scope,
