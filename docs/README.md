@@ -18,7 +18,6 @@ Berry Bot 独立仓库（`miuiadmin/berry-bot`）的开发与架构文档索引�
 | [ROADMAP.md](ROADMAP.md) | 当前阶段目标、明确边界与后续候选方向。 |
 | [android-chat-render-pipeline-v2.md](android-chat-render-pipeline-v2.md) | Android 聊天渲染与双游标同步管线 RFC 与实施设计。 |
 | 连续性与 OTA 收口路线图（五缺口方案与验收） | [CONTINUITY_OTA_ROADMAP.md](CONTINUITY_OTA_ROADMAP.md) |
-| 「投递结果待核验」永久悬挂的根因与方案 | [DELIVERY_VERIFICATION_PLAN.md](DELIVERY_VERIFICATION_PLAN.md) |
 
 ## 主分支模型
 

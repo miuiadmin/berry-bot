@@ -14,6 +14,9 @@ class ProbeFailure extends Error {}
 
 const EXPIRED = new Error('timeout')
 
+/** One setTimeout grain: the slop between a deadline timer firing and the clock reading it. */
+const TIMER_SLOP_MS = 1
+
 /**
  * A download source. Plain strings keep the strict same-origin redirect rule.
  * A spec with `httpsRedirects: true` (release CDNs such as GitHub's, whose
@@ -132,6 +135,11 @@ export async function downloadVerifiedOta(
     })
     if (!sources.length) throw new InvalidDownload('Missing OTA source')
     const deadline = performance.now() + timeoutMs
+    // A timer that fired is the truth; the clock read after it can lag the deadline by a
+    // sub-millisecond of scheduler slop, which once let a spent budget be retried and
+    // reclassified as a transport error (CI, 2026-12-16). The budget is spent when the
+    // clock is within one timer grain of it, not only past it.
+    const totalBudgetSpent = () => performance.now() >= deadline - TIMER_SLOP_MS
     const bytes = new Uint8Array(size)
     let offset = 0
     let failure = 'OTA download truncated'
@@ -211,7 +219,7 @@ export async function downloadVerifiedOta(
                     return { ticket, reader, first, start, limit }
                 } catch (error) {
                     if (error instanceof InvalidDownload || error instanceof ProbeFailure) throw error
-                    if (performance.now() >= deadline) throw new InvalidDownload('OTA total timeout')
+                    if (totalBudgetSpent()) throw new InvalidDownload('OTA total timeout')
                     throw new ProbeFailure(error === EXPIRED ? 'OTA idle timeout' : 'OTA network error')
                 }
             }
@@ -257,6 +265,7 @@ export async function downloadVerifiedOta(
     // attempt, then allow it back if the alternatives also failed.
     let cooling: typeof sources[number] | undefined
     for (let attempt = 0; attempt < MAX_REQUESTS; attempt++) {
+        if (totalBudgetSpent()) break
         const firstByteDeadline = performance.now() + firstByteTimeoutMs
         const attemptStart = performance.now()
         let idleDeadline = performance.now() + idleTimeoutMs
@@ -306,7 +315,7 @@ export async function downloadVerifiedOta(
                     continue
                 }
                 const digest = createHash('sha256').update(bytes).digest('hex')
-                if (performance.now() >= deadline) throw new InvalidDownload('OTA total timeout')
+                if (totalBudgetSpent()) throw new InvalidDownload('OTA total timeout')
                 if (digest !== sha256.toLowerCase()) throw new InvalidDownload('OTA SHA256 mismatch')
                 return bytes
             }
@@ -315,13 +324,13 @@ export async function downloadVerifiedOta(
             if (offset === size) offset = 0
         } catch (error) {
             if (error instanceof InvalidDownload) throw error
-            if (performance.now() >= deadline) throw new InvalidDownload('OTA total timeout')
+            if (totalBudgetSpent()) throw new InvalidDownload('OTA total timeout')
             failure = error instanceof ProbeFailure ? error.message
                 : error === EXPIRED ? 'OTA idle timeout' : 'OTA network error'
             // The total budget outranks any in-flight classification: a stalled
             // fetch that wakes late must report the deadline, not a transport
             // word, or a caller would retry something already over time.
-            if (performance.now() >= deadline) failure = 'OTA total timeout'
+            if (totalBudgetSpent()) failure = 'OTA total timeout'
             // Without EOF, even a full buffer is not evidence of a bounded response.
             if (offset === size) offset = 0
         } finally {
