@@ -81,7 +81,7 @@ describe('the delivery clock', () => {
         h.store.messages.setMessagesDeliveryState(h.sessionId, [localId], 'dispatching')
 
         // A different process now serves the session (an upgrade, a recycle): the old row is older than it.
-        h.store.messages.recordSessionEpoch(h.sessionId, 'default', { pid: 2, startMarker: 'after-upgrade', startedAt: h.taskNow().pendingSince ?? T0 }, T0 + MINUTE)
+        h.store.messages.recordSessionEpoch(h.sessionId, 'default', { pid: 2, startMarker: 'after-upgrade', startedAt: T0 + MINUTE }, T0 + MINUTE)
         expect(h.store.messages.settleAbandonedDeliveries(h.sessionId, T0 + MINUTE, 100)).toEqual([localId])
         expect(h.store.messages.getLocalMessageStates(h.sessionId, [localId])[0]?.deliveryState).toBe('lost')
     })

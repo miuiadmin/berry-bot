@@ -11368,6 +11368,20 @@ export class SyncEngine {
             if (!this.isSessionDeliveryVerifyCapable(session)) continue
             const last = this.deliverySweeps.get(session.id) ?? 0
             if (now - last < DELIVERY_SWEEP_INTERVAL_MS) continue
+            // What no living process can hold is settled before anything is asked: a row older than the epoch serving
+            // the session is not a question, it is a record (`lost`). This is also how rows stuck before this build
+            // existed are picked up — no separate migration pass, no ask that cannot be answered.
+            const epochStart = this.store.messages.sessionEpochStart(session.id)
+            if (epochStart !== null) {
+                const settled = this.store.messages.settleAbandonedDeliveries(session.id, epochStart, DELIVERY_ABANDONED_BATCH)
+                if (settled.length > 0) {
+                    this.eventPublisher.emit({
+                        type: 'delivery-verified',
+                        sessionId: session.id,
+                        verdicts: settled.map((localId) => ({ localId, state: 'lost' as const })),
+                    })
+                }
+            }
             const localIds = this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH)
             if (localIds.length === 0) continue
             this.deliverySweeps.set(session.id, now)
