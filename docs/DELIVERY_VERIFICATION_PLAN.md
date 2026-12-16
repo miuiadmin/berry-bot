@@ -103,12 +103,28 @@
 4. Web/Android：四种横幅各自的文案与动作；老 CLI 下没有「核验状态」；点过之后不再重复弹同一句。
 5. 存量迁移：一条 indeterminate 行 + 一个能回答的新 worker → 一次扫描后定态。
 
-## 7. 需要你拍板
+## 7. 已拍板（2026-12-16）
 
-1. `absent`（Agent 明确没有这条）时：只提供手动「重发」，还是允许"一次确认后自动重发"？（建议前者）
-2. 扫描节奏与配额：每会话 60s / 20 条 / 退避 10min 是否合适？
-3. `held` 的展示：警告色还是普通色（它是正常排队，不是故障）？（建议普通色，文案"已在本机队列"）
-4. 老 CLI 的文案是否直接建议升级该设备（与 attended-upgrade 的入口合并）。
+| 问题 | 决定 |
+|---|---|
+| `absent` 的处置 | **只给手动「重发」**：退回可投递，重发必须是人的一次动作，绝不自动重发 |
+| 扫描节奏与配额 | **60s / 每会话 20 条 / 退避 10min**（问不到就退，不追着问） |
+| `held` 的展示 | **普通色**："已在本机队列，等待执行"（它是正常排队，不是故障） |
+| 老 Agent（无 `deliveryVerify`） | **引导升级**，文案与设备页的 attended-upgrade 入口合并（同一条命令，同一个理由） |
+| 落地范围 | **A+B+C+D 四块一次做完，全平台（Web + Android + 中枢 + CLI）** |
+
+## 8. 排期（一次交付，六步，后四步可并行）
+
+| 步 | 内容 | 证明 | 依赖 |
+|---|---|---|---|
+| 1 | `shared`：`DeliveryVerifyRequest/Response` schema、`DecryptedMessage.verifiedAt/verdict` 可选字段、能力常量 `deliveryVerify` | `shared` 契约测试（含旧端忽略新字段） | — |
+| 2 | CLI：`verify-delivery` 回答器（consumed → queue → transcript → `unknown`）+ 能力上报 | `cli` 单测：四种判定、记录滚出→unknown、非 dsh→unknown | 1 |
+| 3 | 中枢：`POST /api/sessions/:id/delivery/verify` 裁决落库（invoked/held/absent/unknown）+ `needs-verification` 取代盲目 indeterminate | `hub` 测试：四种裁决、**断言无自动重发**、能力门禁 | 1,2 |
+| 4 | 中枢：扫描（session-alive / machine-alive / 60s，20 条/会话，退避 10min）+ 存量迁移一次扫描 | `hub` 测试：批量上限、退避、交接演练（派发中杀 worker → 两个心跳定态） | 3 |
+| 5 | Web：四种横幅、真「核验状态」、老 Agent 升级引导（并入 attended-upgrade）、`verifiedAt` 去重不再反复弹 | `web` 测试 + 手工演练脚本 | 3 |
+| 6 | Android：`DeliveryRow` 四态与文案、老 Agent 引导、四语言 | Android `:app:testDebugUnitTest` | 3,5 |
+
+交付顺序内的一句约束：**第 3 步合入时，第 4 步必须同时在线**——否则按钮修好了、悬挂行仍在，只是把"永远失败"换成"永远无人问"。
 
 ---
 
