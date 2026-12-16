@@ -425,6 +425,11 @@ data class HubSettings(
     val peerSpawnDefaults: PeerSpawnDefaults? = null,
     /** Whether passive quota reads may probe runners. Null means the hub did not report this setting. */
     val agentQuotaAutoRefresh: Boolean? = null,
+    /**
+     * Whether the hub upgrades a device's Agent by itself when it reports an older build (default on; a hub that
+     * predates it omits the field, and the switch then reads as on).
+     */
+    val agentAutoUpgrade: Boolean? = null,
 )
 
 /**
@@ -459,6 +464,30 @@ data class UpdateHubSettingsRequest(
      */
     val peerSpawnDefaults: PeerSpawnDefaults? = null,
     val agentQuotaAutoRefresh: Boolean? = null,
+    /** One setting per request, like every other field here (the hub refuses a multi-field body). */
+    val agentAutoUpgrade: Boolean? = null,
+)
+
+/**
+ * `GET /api/machines/attended-upgrade`: the devices this hub cannot upgrade over the wire, with the command that fixes
+ * each. The version to show comes from `targetVersion` — never from this app's own build, which can be older than the
+ * hub it talks to.
+ */
+@Serializable
+data class AttendedUpgradeNotice(
+    val machineId: String,
+    /** Null when the device cannot report a usable version; it is still a device to visit. */
+    val fromVersion: String? = null,
+    val targetVersion: String,
+    /** `no-upgrade-runner`: the Agent predates remote upgrade, so one attended command is the only way forward. */
+    val reason: String,
+    val command: String,
+)
+
+@Serializable
+data class AttendedUpgradesResponse(
+    val targetVersion: String,
+    val machines: List<AttendedUpgradeNotice> = emptyList(),
 )
 
 @Serializable

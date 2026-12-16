@@ -98,6 +98,7 @@ import app.berry.protocol.wire.MachineListDirectoryResponse
 import app.berry.protocol.wire.MachinePathsExistsRequest
 import app.berry.protocol.wire.MachinePathsExistsResponse
 import app.berry.protocol.wire.MachineRecoveryResponse
+import app.berry.protocol.wire.AttendedUpgradesResponse
 import app.berry.protocol.wire.MachinesResponse
 import app.berry.protocol.wire.RestartRunnerResponse
 import app.berry.protocol.wire.MessagesResponse
@@ -2428,6 +2429,14 @@ class BerryApi internal constructor(
     /** `GET /api/machines` — online machines in the caller's namespace. */
     suspend fun getMachines(): MachinesResponse =
         request("GET", url("api", "machines").build())
+
+    /**
+     * `GET /api/machines/attended-upgrade` — the devices this hub cannot upgrade over the wire, with the command that
+     * fixes each. A separate read from [getMachines] on purpose: that payload is ETagged, and a version change is
+     * exactly what makes a row appear.
+     */
+    suspend fun getAttendedUpgrades(): AttendedUpgradesResponse =
+        request("GET", url("api", "machines", "attended-upgrade").build())
 
     /** `PATCH /api/machines/:id` — empty [displayName] clears back to the hostname. */
     suspend fun renameMachine(machineId: String, displayName: String) {

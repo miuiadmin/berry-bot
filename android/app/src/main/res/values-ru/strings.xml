@@ -2496,4 +2496,10 @@
     <string name="machines_recovery_status_attention">Требует внимания</string>
     <string name="machines_recovery_status_cancelled">Отменено</string>
     <string name="machines_recovery_status_unknown">Неизвестно</string>
+    <string name="machines_attended_title">Нужно однократное обновление на месте</string>
+    <string name="machines_attended_transition">%1$s → %2$s: этот Agent старше удалённого обновления, поэтому нужна одна команда на той машине.</string>
+    <string name="machines_attended_version_unknown">Этот Agent не сообщает пригодную версию; обновите его до %1$s одной командой на той машине.</string>
+    <string name="machines_auto_upgrade_title">Автообновление</string>
+    <string name="machines_auto_upgrade_label">Разрешить хабу обновлять агентов самому</string>
+    <string name="machines_auto_upgrade_description">Если устройство сообщает сборку старше этой, хаб просит его перейти на неё по подписанному OTA — без оператора на хосте и без сессии.</string>
 </resources>

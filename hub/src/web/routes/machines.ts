@@ -16,6 +16,8 @@ import {
 } from '@berry/protocol/peerSpawnDefaults'
 import { getPermissionModesForFlavor } from '@berry/protocol/modes'
 import { RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol/rpcMethods'
+import { APP_VERSION } from '@berry/protocol/buildInfo'
+import { attendedUpgradeNotices } from '../../sync/attendedUpgrade'
 import { readPeerSpawnDefaults } from '../../config/peerSpawnDefaults'
 import { readAgentQuotaAutoRefreshEnabled } from '../../config/agentQuotaAutoRefresh'
 import type { Machine, SyncEngine } from '../../sync/syncEngine'
@@ -100,6 +102,26 @@ export function createMachinesRoutes(
         const machines = engine.getOnlineMachinesByNamespace(namespace)
         const etagMachines = machines.map(({ activeAt: _volatileActiveAt, ...stable }) => stable)
         return jsonWithWeakEtag(c, { machines }, { etagSource: etagMachines })
+    })
+
+    /**
+     * The devices this hub cannot upgrade over the wire, and the command that fixes each.
+     *
+     * A separate read rather than a field inside `{ machines }`: that payload carries a weak ETag and is mirrored by
+     * `bootstrap`, so folding a version-sensitive fact into it would let a 304 hide an upgrade that just became
+     * possible. Nothing here issues an RPC — being listed is not an attempt to upgrade.
+     */
+    app.get('/machines/attended-upgrade', (c) => {
+        c.header('Cache-Control', 'no-store')
+        const engine = getSyncEngine()
+        if (!engine) {
+            return c.json({ error: 'Not connected' }, 503)
+        }
+        const machines = engine.getOnlineMachinesByNamespace(c.get('namespace'))
+        return c.json({
+            targetVersion: APP_VERSION,
+            machines: attendedUpgradeNotices(machines, APP_VERSION),
+        })
     })
 
     app.get('/machines/:id/usage-query/settings', async (c) => {

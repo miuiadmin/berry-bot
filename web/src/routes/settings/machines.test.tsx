@@ -14,6 +14,7 @@ import SettingsMachinesPage, {
 const renameMachineMock = vi.fn()
 const upgradeMachineRunnerMock = vi.fn()
 const getMachineRecoveryMock = vi.fn()
+const getAttendedUpgradesMock = vi.fn()
 const machinesMock = vi.fn()
 const navigateMock = vi.fn()
 // What the app context hands the page beyond renaming; only the model-config tests fill it in.
@@ -30,6 +31,7 @@ vi.mock('@/lib/app-context', () => ({
             renameMachine: renameMachineMock,
             upgradeMachineRunner: upgradeMachineRunnerMock,
             getMachineRecovery: getMachineRecoveryMock,
+            getAttendedUpgrades: getAttendedUpgradesMock,
             ...(extraContext.getAgentModelConfig ? { getAgentModelConfig: extraContext.getAgentModelConfig } : {}),
         },
         token: extraContext.token,
@@ -106,6 +108,7 @@ describe('SettingsMachinesPage', () => {
         sessionsMock.mockReturnValue([])
         // The hub holding nothing open is the ordinary answer; recovery tests override it.
         getMachineRecoveryMock.mockResolvedValue({ items: [] })
+        getAttendedUpgradesMock.mockResolvedValue({ targetVersion: '0.2.8', machines: [] })
     })
 
     afterEach(() => {
@@ -450,6 +453,7 @@ describe('the machine recovery report (RFC 002)', () => {
         machinesMock.mockReturnValue([makeMachine()])
         sessionsMock.mockReturnValue([])
         getMachineRecoveryMock.mockResolvedValue({ items: [] })
+        getAttendedUpgradesMock.mockResolvedValue({ targetVersion: '0.2.8', machines: [] })
     })
 
     afterEach(() => {
@@ -520,6 +524,7 @@ describe('the machine recovery report (RFC 002)', () => {
 
     it('shows no recovery line when the hub holds nothing open', async () => {
         getMachineRecoveryMock.mockResolvedValue({ items: [] })
+        getAttendedUpgradesMock.mockResolvedValue({ targetVersion: '0.2.8', machines: [] })
         renderPage()
         await screen.findByRole('button', { name: 'Rename workstation.local' })
 
@@ -597,4 +602,69 @@ describe('reading the hub’s recovery items', () => {
     function item(sessionId: string, status: MachineRecoveryItem['status']): MachineRecoveryItem {
         return { sessionId, status, reason: 'device_offline', attempts: 0, nextCheckAt: null, updatedAt: 0 }
     }
+})
+
+describe('a device no OTA can reach', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        extraContext.token = undefined
+        extraContext.getAgentModelConfig = undefined
+        extraContext.api = undefined
+        renameMachineMock.mockResolvedValue(undefined)
+        machinesMock.mockReturnValue([makeMachine({ id: 'old-machine', metadata: { happyCliVersion: '0.1.9', capabilities: [] } as never })])
+        sessionsMock.mockReturnValue([])
+        getMachineRecoveryMock.mockResolvedValue({ items: [] })
+    })
+
+    afterEach(() => {
+        cleanup()
+    })
+
+    it('names the release and the one command, instead of a version with no next step', async () => {
+        getAttendedUpgradesMock.mockResolvedValue({
+            targetVersion: '0.2.8',
+            machines: [{
+                machineId: 'old-machine',
+                fromVersion: '0.1.9',
+                targetVersion: '0.2.8',
+                reason: 'no-upgrade-runner',
+                command: 'berry-bot runner upgrade --version 0.2.8',
+            }],
+        })
+        renderPage()
+
+        const block = await screen.findByTestId('machine-attended-old-machine')
+        expect(block.textContent).toContain('0.1.9 → 0.2.8')
+        expect(block.textContent).toContain('berry-bot runner upgrade --version 0.2.8')
+        // No upgrade button for a device that cannot take one; the row would otherwise offer a request the hub refuses.
+        expect(screen.queryByRole('button', { name: /Upgrade runner/i })).toBeNull()
+    })
+
+    it('copies the command, because a command on a phone screen is a screenshot', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        Object.assign(navigator, { clipboard: { writeText } })
+        getAttendedUpgradesMock.mockResolvedValue({
+            targetVersion: '0.2.8',
+            machines: [{
+                machineId: 'old-machine',
+                fromVersion: null,
+                targetVersion: '0.2.8',
+                reason: 'no-upgrade-runner',
+                command: 'berry-bot runner upgrade --version 0.2.8',
+            }],
+        })
+        renderPage()
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Copy command' }))
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('berry-bot runner upgrade --version 0.2.8'))
+        // An unreadable version is still a device to visit: the row says so rather than pretending it is current.
+        expect((await screen.findByTestId('machine-attended-old-machine')).textContent).toContain('0.2.8')
+    })
+
+    it('shows nothing when the hub lists nothing', async () => {
+        getAttendedUpgradesMock.mockResolvedValue({ targetVersion: '0.2.8', machines: [] })
+        renderPage()
+        await screen.findByTestId('machine-row-old-machine').catch(() => undefined)
+        expect(screen.queryByTestId('machine-attended-old-machine')).toBeNull()
+    })
 })

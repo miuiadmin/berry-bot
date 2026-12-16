@@ -20,6 +20,8 @@ export const queryKeys = {
     botItemEvents: (botId: string, itemId: string) => ['bot-item-events', botId, itemId] as const,
     sessionContentSearch: (sessionId: string, query: string) => ['session-content-search', sessionId, query] as const,
     machines: ['machines'] as const,
+    /** Under `['machines']` on purpose: an upgrade invalidates the machines prefix and this read is refreshed with it. */
+    attendedUpgrades: ['machines', 'attended-upgrade'] as const,
     sqliteStorage: ['sqlite-storage'] as const,
     hubSettings: ['hub-settings'] as const,
     agentModelConfig: ['agent-model-config'] as const,

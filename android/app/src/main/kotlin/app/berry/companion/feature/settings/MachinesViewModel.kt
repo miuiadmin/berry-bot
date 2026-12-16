@@ -6,7 +6,11 @@ import app.berry.companion.feature.agentupgrade.AgentUpgradeView
 import app.berry.data.store.MachineListStore
 import app.berry.data.store.SessionListStore
 import app.berry.protocol.wire.Machine
+import app.berry.protocol.wire.AttendedUpgradeNotice
+import app.berry.protocol.wire.AttendedUpgradesResponse
+import app.berry.protocol.wire.HubSettings
 import app.berry.protocol.wire.MachineRecoveryItem
+import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.protocol.wire.MachineRecoveryResponse
 import app.berry.protocol.wire.RecoveryItemStatus
 import app.berry.protocol.wire.SessionSummary
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Transport seam over `PATCH /api/machines/:id` (fake in JVM tests). */
@@ -27,6 +32,22 @@ fun interface RenameMachineGateway {
      * (hence no min-length). Throws on transport/hub failure.
      */
     suspend fun rename(machineId: String, displayName: String)
+}
+
+/** How often the attended list is re-asked: often while something is listed, rarely when nothing is. */
+private const val ATTENDED_POLL_MS = 60_000L
+private const val ATTENDED_IDLE_MS = 5 * 60_000L
+
+/** Transport seam over `GET /api/machines/attended-upgrade` (fake in JVM tests). */
+fun interface AttendedUpgradeGateway {
+    /** The devices no OTA can reach, and the command each needs. A failed read says nothing about the devices. */
+    suspend fun load(): AttendedUpgradesResponse
+}
+
+/** Transport seam over `GET`/`PUT /api/hub-settings` for the one fleet-wide switch (fake in JVM tests). */
+interface AutoUpgradeGateway {
+    suspend fun read(): HubSettings
+    suspend fun write(enabled: Boolean): HubSettings
 }
 
 /** Transport seam over `GET /api/machines/:id/recovery` (fake in JVM tests). */
@@ -221,9 +242,103 @@ class MachinesViewModel(
      */
     private val upgradeSession: AgentUpgradeSession? = null,
     private val recoveryGateway: MachineRecoveryGateway? = null,
+    /**
+     * `GET /api/machines/attended-upgrade`: the devices this hub cannot upgrade over the wire, with the command that
+     * fixes each. Null keeps the row as it was (a caller that has not wired the read yet).
+     */
+    private val attendedGateway: AttendedUpgradeGateway? = null,
+    /** `GET`/`PUT /api/hub-settings`: the one switch that decides whether the hub upgrades behind devices itself. */
+    private val autoUpgradeGateway: AutoUpgradeGateway? = null,
 ) {
 
     val machines = machineStore.machines
+
+    /**
+     * Devices an operator has to visit, by machine id. Recomputed from the hub on every load: being listed is a fact
+     * about a build, not a record of an attempt.
+     */
+    val attended: StateFlow<Map<String, AttendedUpgradeNotice>> = run {
+        val state = MutableStateFlow<Map<String, AttendedUpgradeNotice>>(emptyMap())
+        val gateway = attendedGateway ?: return@run state
+        scope.launch {
+            while (true) {
+                state.value = try {
+                    gateway.load().machines.associateBy { it.machineId }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // A read that fails says nothing about the devices; keep what we had and ask again.
+                    state.value
+                }
+                delay(if (state.value.isEmpty()) ATTENDED_IDLE_MS else ATTENDED_POLL_MS)
+            }
+        }
+        state
+    }
+
+    /** The hub's own release, so a row never names a version from this app's build. */
+    val attendedTargetVersion: StateFlow<String?> = run {
+        val state = MutableStateFlow<String?>(null)
+        val gateway = attendedGateway ?: return@run state
+        scope.launch {
+            state.value = try {
+                gateway.load().targetVersion
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+        }
+        state
+    }
+
+    /** Whether this build wired the hub-settings read at all: false hides the switch rather than showing a dead one. */
+    val hasAutoUpgrade: Boolean get() = autoUpgradeGateway != null
+
+    /**
+     * Whether the hub upgrades a behind device on its own. `null` until the hub answers; an older hub omits the field and
+     * the switch then reads as on, which is the hub's default.
+     */
+    private val _autoUpgradeEnabled = MutableStateFlow<Boolean?>(null)
+    val autoUpgradeEnabled: StateFlow<Boolean?> = _autoUpgradeEnabled
+    private val _autoUpgradeBusy = MutableStateFlow(false)
+    val autoUpgradeBusy: StateFlow<Boolean> = _autoUpgradeBusy
+    private val _autoUpgradeError = MutableStateFlow<String?>(null)
+    val autoUpgradeError: StateFlow<String?> = _autoUpgradeError
+
+    fun loadAutoUpgrade() {
+        val gateway = autoUpgradeGateway ?: return
+        scope.launch {
+            try {
+                _autoUpgradeEnabled.value = gateway.read().agentAutoUpgrade != false
+                _autoUpgradeError.value = null
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                _autoUpgradeError.value = error.message
+            }
+        }
+    }
+
+    /** One setting per request: the hub refuses a body carrying two. */
+    fun setAutoUpgrade(enabled: Boolean) {
+        val gateway = autoUpgradeGateway ?: return
+        if (_autoUpgradeBusy.value) return
+        _autoUpgradeBusy.value = true
+        scope.launch {
+            try {
+                _autoUpgradeEnabled.value = gateway.write(enabled).agentAutoUpgrade != false
+                _autoUpgradeError.value = null
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // The switch shows the hub's answer, not the tap: a refusal leaves it where the hub says it is.
+                _autoUpgradeError.value = error.message
+            } finally {
+                _autoUpgradeBusy.value = false
+            }
+        }
+    }
 
     /** The upgrade state each machine row renders (live record + own request). */
     val upgradeViews: StateFlow<Map<String, AgentUpgradeView>> =

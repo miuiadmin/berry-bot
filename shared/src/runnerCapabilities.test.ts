@@ -3,6 +3,9 @@ import {
     CURRENT_MACHINE_CAPABILITIES,
     MACHINE_CAPABILITIES,
     REQUIRED_MACHINE_CAPABILITIES,
+    ATTENDED_UPGRADE_COMMAND,
+    attendedUpgradeCommand,
+    canUpgradeRunnerOverWire,
     cliBinaryUpdatedOnDisk,
     isMachineCapabilitySkewed,
     missingRequiredCapabilities,
@@ -49,5 +52,23 @@ describe('runnerCapabilities', () => {
         })).toBe(false)
         expect(cliBinaryUpdatedOnDisk({})).toBe(false)
         expect(cliBinaryUpdatedOnDisk(null)).toBe(false)
+    })
+})
+
+describe('a device no OTA can reach', () => {
+    it('is one whose Agent predates the upgrade RPC', () => {
+        expect(canUpgradeRunnerOverWire([MACHINE_CAPABILITIES.UpgradeRunner])).toBe(true)
+        expect(canUpgradeRunnerOverWire(['workspace-file-access'])).toBe(false)
+        expect(canUpgradeRunnerOverWire([])).toBe(false)
+        expect(canUpgradeRunnerOverWire(null)).toBe(false)
+        expect(canUpgradeRunnerOverWire(undefined)).toBe(false)
+    })
+
+    it('gets a copyable command naming a stable release, never a placeholder', () => {
+        expect(attendedUpgradeCommand('0.2.8')).toBe('berry-bot runner upgrade --version 0.2.8')
+        expect(attendedUpgradeCommand('v0.2.8')).toBe('berry-bot runner upgrade --version 0.2.8')
+        expect(attendedUpgradeCommand('latest')).toBe(ATTENDED_UPGRADE_COMMAND)
+        expect(attendedUpgradeCommand(null)).toBe(ATTENDED_UPGRADE_COMMAND)
+        expect(attendedUpgradeCommand('')).toBe(ATTENDED_UPGRADE_COMMAND)
     })
 })

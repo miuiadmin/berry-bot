@@ -1,4 +1,6 @@
 import { APP_VERSION } from '@berry/protocol/buildInfo'
+import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
+import { AttendedUpgradeReporter, attendedUpgradeNotice } from './attendedUpgrade'
 import type { SyncEngine } from './syncEngine'
 
 /**
@@ -45,6 +47,7 @@ export type AutoUpgradeMachine = {
     active?: boolean
     metadata?: {
         happyCliVersion?: string
+        /** What the runner advertised; `unknown` here only because a stored row is validated elsewhere. */
         capabilities?: unknown
     } | null
 }
@@ -65,9 +68,10 @@ export function autoUpgradeDecision(
 ): AutoUpgradeDecision {
     const from = machine.metadata?.happyCliVersion
     if (machine.active !== true) return { act: false, reason: 'offline' }
-    const capabilities = machine.metadata?.capabilities
-    // Older Agents cannot be upgraded over the wire at all; they take one attended `runner upgrade`.
-    if (!Array.isArray(capabilities) || !capabilities.includes('upgrade-runner')) {
+    // Older Agents cannot be upgraded over the wire at all; they take one attended `runner upgrade` (named by
+    // `attendedUpgradeNotice`, never silently skipped — see `hub/src/sync/attendedUpgrade.ts`).
+    const advertised = machine.metadata?.capabilities
+    if (!canUpgradeRunnerOverWire(Array.isArray(advertised) ? advertised.map(String) : null)) {
         return { act: false, reason: 'unsupported' }
     }
     if (!isNewerVersion(target, from)) return { act: false, reason: 'up-to-date' }
@@ -93,6 +97,7 @@ export type AgentAutoUpgradeLoopOptions = {
 
 export class AgentAutoUpgradeLoop {
     private readonly attempts = new Map<string, { version: string; attempts: number; nextAt: number }>()
+    private readonly attended = new AttendedUpgradeReporter()
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
     private checking = false

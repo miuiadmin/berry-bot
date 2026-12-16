@@ -1,6 +1,10 @@
 import { MachineRecoveryStatusSchema, type MachineRecoveryItem, type MachineRecoveryStatus, type UpdateHubSettingsRequest } from '@berry/protocol/apiTypes'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
+import { safeCopyToClipboard } from '@/lib/clipboard'
+import type { AttendedUpgradeNotice } from '@berry/protocol/apiTypes'
+import { useAttendedUpgrades } from '@/hooks/queries/useAttendedUpgrades'
 import { useNavigate } from '@tanstack/react-router'
 import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@berry/protocol'
 import type { AgentModelConfigMachineStatus } from '@berry/protocol/agentModelConfig'
@@ -284,6 +288,35 @@ function MachineRecoveryReport(props: {
     )
 }
 
+/**
+ * Copy a command an operator has to run elsewhere. A command that cannot be selected on a phone is a screenshot; the
+ * clipboard is what makes the row actionable, and the confirmation is what makes it trustworthy.
+ */
+function CopyCommandButton(props: { command: string }) {
+    const { t } = useTranslation()
+    const [copied, setCopied] = useState(false)
+    return (
+        <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+                void (async () => {
+                    try {
+                        await safeCopyToClipboard(props.command)
+                        setCopied(true)
+                        window.setTimeout(() => setCopied(false), 2_000)
+                    } catch {
+                        setCopied(false)
+                    }
+                })()
+            }}
+        >
+            {copied ? t('settings.machines.attended.copied') : t('settings.machines.attended.copy')}
+        </Button>
+    )
+}
+
 function MachineRow(props: {
     api: ApiClient | null
     machine: Machine
@@ -294,6 +327,8 @@ function MachineRow(props: {
     /** A restart of many is under way: the row's button is here, but not for pressing. */
     restartDisabled?: boolean
     canUpgradeRunner?: boolean
+    /** This device cannot be upgraded over the wire: the row states it and carries the one command that does. */
+    attended?: AttendedUpgradeNotice
     sessionTitleOf: (sessionId: string) => string | undefined
 }) {
     const { t } = useTranslation()
@@ -429,6 +464,31 @@ function MachineRow(props: {
                         <span className="font-medium tabular-nums">Berry Agent · {cliVersion}</span>
                         {atPublishedVersion && !upgrade.blocked ? <span className="text-[var(--app-hint)]">{t('settings.machines.ota.current')}</span> : null}
                     </div> : null}
+                    {/* A device no OTA can reach: say which release it should take and give the command, instead of a
+                        version number with no owner and no next step. */}
+                    {props.attended ? (
+                        <div
+                            className="mt-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-1.5 text-xs"
+                            data-testid={`machine-attended-${props.machine.id}`}
+                        >
+                            <div className="font-medium text-[var(--app-fg)]">{t('settings.machines.attended.title')}</div>
+                            <div className="mt-0.5 text-[var(--app-hint)]">
+                                {props.attended.fromVersion
+                                    ? t('settings.machines.attended.transition', {
+                                        from: props.attended.fromVersion,
+                                        to: props.attended.targetVersion,
+                                    })
+                                    : t('settings.machines.attended.versionUnknown', { to: props.attended.targetVersion })}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <code className="break-all rounded bg-[var(--app-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--app-fg)]">
+                                    {props.attended.command}
+                                </code>
+                                <CopyCommandButton command={props.attended.command} />
+                            </div>
+                            <div className="mt-0.5 text-[var(--app-hint)]">{t('settings.machines.attended.hint')}</div>
+                        </div>
+                    ) : null}
                 </div>
                 {/* One machine's sessions only: the same dialog, asked about this machine. The button is here whatever
                     the run is doing and says so with `disabled` — a button that vanishes moves the row and takes the
@@ -510,6 +570,7 @@ export default function SettingsMachinesPage() {
     // The hub's model configuration is the owner's to see; anyone else gets no badge and no request.
     const isOwner = getNamespaceFromToken(token ?? '') === 'default'
     const queryClient = useQueryClient()
+    const attended = useAttendedUpgrades()
     const hubSettingsQuery = useQuery({
         queryKey: queryKeys.hubSettings,
         queryFn: async ({ signal }) => {
@@ -625,8 +686,9 @@ export default function SettingsMachinesPage() {
                             canUpgradeRunner={Boolean(
                                 isOwner
                                 && machine.active
-                                && machine.metadata?.capabilities?.includes('upgrade-runner')
+                                && canUpgradeRunnerOverWire(machine.metadata?.capabilities)
                             )}
+                            attended={attended.byMachineId.get(machine.id)}
                             // The same name the session list and the session's own page show a
                             // recovery item's session under; a session this list no longer holds is
                             // named by no one here (2026-12-11 audit).

@@ -1,4 +1,4 @@
-import type { MachineRecoveryResponse } from '@berry/protocol/apiTypes'
+import type { AttendedUpgradesResponse, MachineRecoveryResponse } from '@berry/protocol/apiTypes'
 import type { AgentDirectory, AgentProfile } from '@berry/protocol/agentDirectory'
 import { HUB_CLOCK_HEADER, HubClock, parseHubClockHeader } from '@/lib/hubClock'
 import { getConfiguredEndpointPool, isTransportFailureStatus, type EndpointPool } from '@/lib/endpointPool'
@@ -3918,6 +3918,14 @@ export class ApiClient {
      * nothing. A hub from before the route answers `404`, which is "this hub cannot say", never
      * "nothing is outstanding": the caller must not turn that into a zero-count success.
      */
+    /**
+     * The devices this hub cannot upgrade over the wire, with the command that fixes each. `no-store`: a version change
+     * is exactly what makes a row appear, and a cached answer would hide it.
+     */
+    async getAttendedUpgrades(options?: { signal?: AbortSignal }): Promise<AttendedUpgradesResponse> {
+        return await this.request('/api/machines/attended-upgrade', { signal: options?.signal, cache: 'no-store' })
+    }
+
     async getMachineRecovery(
         machineId: string,
         options?: { signal?: AbortSignal }

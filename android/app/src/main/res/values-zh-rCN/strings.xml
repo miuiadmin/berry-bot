@@ -2475,4 +2475,10 @@
     <string name="machines_recovery_status_attention">需处理</string>
     <string name="machines_recovery_status_cancelled">已取消</string>
     <string name="machines_recovery_status_unknown">未知</string>
+    <string name="machines_attended_title">需要一次现场升级</string>
+    <string name="machines_attended_transition">%1$s → %2$s：这个 Agent 早于远程升级能力，需要在它那台机器上执行一条命令。</string>
+    <string name="machines_attended_version_unknown">这个 Agent 报不出可用版本；请在它那台机器上执行命令升到 %1$s。</string>
+    <string name="machines_auto_upgrade_title">自动升级</string>
+    <string name="machines_auto_upgrade_label">让中枢自动升级设备上的 Agent</string>
+    <string name="machines_auto_upgrade_description">设备上报的版本落后于中枢时，中枢会直接让它走签名 OTA 升到中枢这一版，不需要在那台机器上开操作、也不需要开会话。</string>
 </resources>

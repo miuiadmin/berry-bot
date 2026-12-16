@@ -1966,3 +1966,22 @@ export const MachineRecoveryResponseSchema = z.object({ items: z.array(MachineRe
 export type MachineRecoveryStatus = z.infer<typeof MachineRecoveryStatusSchema>
 export type MachineRecoveryItem = z.infer<typeof MachineRecoveryItemSchema>
 export type MachineRecoveryResponse = z.infer<typeof MachineRecoveryResponseSchema>
+
+/**
+ * A device this hub cannot upgrade over the wire: its Agent predates `upgrade-runner`, so the only way forward is one
+ * command run on that host. The hub knows the release the device should take, so it names it — a client must never
+ * fill the version in from its own bundle, which can be older than the hub it talks to.
+ */
+export const AttendedUpgradeNoticeSchema = z.object({
+    machineId: z.string().min(1),
+    fromVersion: z.string().nullable(),
+    targetVersion: z.string().min(1),
+    reason: z.literal('no-upgrade-runner'),
+    command: z.string().min(1),
+})
+export const AttendedUpgradesResponseSchema = z.object({
+    targetVersion: z.string().min(1),
+    machines: z.array(AttendedUpgradeNoticeSchema),
+})
+export type AttendedUpgradeNotice = z.infer<typeof AttendedUpgradeNoticeSchema>
+export type AttendedUpgradesResponse = z.infer<typeof AttendedUpgradesResponseSchema>

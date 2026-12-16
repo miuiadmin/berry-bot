@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import app.berry.companion.ui.components.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.font.FontFamily
+import app.berry.companion.ui.components.BerrySwitch
+import app.berry.protocol.wire.AttendedUpgradeNotice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -89,6 +93,14 @@ fun MachinesScreen(
     val restart by viewModel.restart.state.collectAsState()
     val upgradeViews by viewModel.upgradeViews.collectAsState()
     val recoveryStates by viewModel.recoveryStates.collectAsState()
+    val attended by viewModel.attended.collectAsState()
+    val autoUpgradeEnabled by viewModel.autoUpgradeEnabled.collectAsState()
+    val autoUpgradeBusy by viewModel.autoUpgradeBusy.collectAsState()
+    val autoUpgradeError by viewModel.autoUpgradeError.collectAsState()
+    LaunchedEffect(viewModel, isOwner) {
+        // The switch is the owner's, like the restart controls: a tenant's token cannot change a hub-wide setting.
+        if (isOwner) viewModel.loadAutoUpgrade()
+    }
     val scope = rememberCoroutineScope()
 
     MachinesScreenContent(
@@ -117,6 +129,19 @@ fun MachinesScreen(
         onDismissUpgrade = viewModel::dismissUpgrade,
         recoveryStates = recoveryStates,
         onCheckRecovery = viewModel::checkRecovery,
+        attended = attended,
+        autoUpgrade = if (isOwner && viewModel.hasAutoUpgrade) {
+            {
+                AutoUpgradeSwitch(
+                    enabled = autoUpgradeEnabled != false,
+                    busy = autoUpgradeBusy,
+                    error = autoUpgradeError,
+                    onChange = viewModel::setAutoUpgrade,
+                )
+            }
+        } else {
+            null
+        },
     )
 }
 
@@ -159,6 +184,10 @@ internal fun MachinesScreenContent(
     recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
     /** Asks the hub for one machine's report again (a probe, never a rerun); null hides the check. */
     onCheckRecovery: ((String) -> Unit)? = null,
+    /** Devices no OTA can reach, by machine id (web `useAttendedUpgrades`). */
+    attended: Map<String, AttendedUpgradeNotice> = emptyMap(),
+    /** The fleet-wide switch, drawn above the list; null hides it. */
+    autoUpgrade: (@Composable () -> Unit)? = null,
 ) {
     // The restart controls stand down while a run of this page's own is open (web `restart.stage === 'idle'`).
     val idle = restart.stage == RestartStage.IDLE
@@ -266,9 +295,14 @@ internal fun MachineListContent(
     onDismissUpgrade: ((String) -> Unit)? = null,
     recoveryStates: Map<String, MachineRecoveryUiState> = emptyMap(),
     onCheckRecovery: ((String) -> Unit)? = null,
+    /** Devices no OTA can reach, by machine id (web `useAttendedUpgrades`). */
+    attended: Map<String, AttendedUpgradeNotice> = emptyMap(),
+    /** The fleet-wide switch, drawn above the list; null hides it (a non-owner, or a build without the read). */
+    autoUpgrade: (@Composable () -> Unit)? = null,
     /** A session's name for the recovery report's rows, when the list still holds it. */
     sessionName: (String) -> String? = { null },
 ) {
+    autoUpgrade?.invoke()
     SettingsSection(title = stringResource(R.string.machines_your)) {
         if (machines.isEmpty()) {
             // web: `px-3 py-3 text-sm` in the hint color
@@ -304,10 +338,52 @@ internal fun MachineListContent(
                         onDismissUpgrade = onDismissUpgrade?.let { dismiss -> { dismiss(machine.id) } },
                         recoveryState = recoveryStates[machine.id],
                         onCheckRecovery = onCheckRecovery?.let { check -> { check(machine.id) } },
+                        attended = attended[machine.id],
                         sessionName = sessionName,
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Web `settings.machines.autoUpgrade`: the hub upgrades a device that is behind on its own, through the signed OTA a
+ * manual upgrade takes. One switch, one request — a body carrying two settings is refused by the hub.
+ */
+@Composable
+fun AutoUpgradeSwitch(
+    enabled: Boolean,
+    busy: Boolean,
+    error: String?,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingsSection(title = stringResource(R.string.machines_auto_upgrade_title)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.machines_auto_upgrade_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.berryTokens.fg,
+                )
+                Text(
+                    text = error ?: stringResource(R.string.machines_auto_upgrade_description),
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
+                    color = MaterialTheme.berry.hint,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            BerrySwitch(
+                checked = enabled,
+                onCheckedChange = onChange,
+                enabled = !busy,
+                modifier = Modifier.testTag("machines-auto-upgrade-switch"),
+            )
         }
     }
 }
@@ -351,6 +427,8 @@ internal fun MachineRow(
     recoveryState: MachineRecoveryUiState? = null,
     /** Asks the hub for the report again; null hides the check entirely. */
     onCheckRecovery: (() -> Unit)? = null,
+    /** This device predates remote upgrade: say which release it needs and give the command, instead of a button. */
+    attended: AttendedUpgradeNotice? = null,
     /** A session's name as the report's rows say it, when the list still holds it. */
     sessionName: (String) -> String? = { null },
 ) {
@@ -469,6 +547,37 @@ internal fun MachineRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
                     )
+                }
+                // A device no OTA can reach: the release it should take and the one command that does it. The web's
+                // row says the same thing (`settings.machines.attended`), with a copy button.
+                attended?.let { notice ->
+                    Column(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .testTag("machine-attended-${machine.id}"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.machines_attended_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.berryTokens.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = notice.fromVersion?.let { from ->
+                                stringResource(R.string.machines_attended_transition, from, notice.targetVersion)
+                            } ?: stringResource(R.string.machines_attended_version_unknown, notice.targetVersion),
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.5.sp),
+                            color = MaterialTheme.berry.hint,
+                        )
+                        Text(
+                            text = notice.command,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.berryTokens.fg,
+                            modifier = Modifier.testTag("machine-attended-command-${machine.id}"),
+                        )
+                    }
                 }
                 // Web `ModelConfigBadge`: under the subtitle, one read-only line
                 // of how far this machine is with the hub's model configuration.

@@ -88,6 +88,11 @@ import app.berry.companion.feature.settings.isWideSettings
 import app.berry.companion.feature.settings.settingsCategoryRoute
 import app.berry.companion.feature.settings.RenameMachineGateway
 import app.berry.companion.feature.settings.MachineRecoveryGateway
+import app.berry.companion.feature.settings.AttendedUpgradeGateway
+import app.berry.companion.feature.settings.AutoUpgradeGateway
+import app.berry.protocol.wire.AttendedUpgradesResponse
+import app.berry.protocol.wire.HubSettings
+import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.companion.feature.settings.MachinesViewModel
 import app.berry.companion.feature.settings.SessionRestartGateway
 import app.berry.companion.feature.settings.SettingsChatScreen
@@ -3127,6 +3132,18 @@ private class MachinesViewModelHolder(hubGraph: HubGraph) : ViewModel() {
         // hub; a 404 stays an answer ("no report from this Core"), never a
         // clean one.
         recoveryGateway = MachineRecoveryGateway { machineId -> hubGraph.session.api.getMachineRecovery(machineId) },
+        // The devices no OTA can reach: a read, not an attempt (web `useAttendedUpgrades`).
+        attendedGateway = object : AttendedUpgradeGateway {
+            override suspend fun load(): AttendedUpgradesResponse =
+                hubGraph.session.api.getAttendedUpgrades()
+        },
+        // One fleet-wide switch, written one field at a time (the hub refuses a body carrying two).
+        autoUpgradeGateway = object : AutoUpgradeGateway {
+            override suspend fun read(): HubSettings = hubGraph.session.api.getHubSettings()
+
+            override suspend fun write(enabled: Boolean): HubSettings =
+                hubGraph.session.api.updateHubSettings(UpdateHubSettingsRequest(agentAutoUpgrade = enabled))
+        },
     )
 
     override fun onCleared() {

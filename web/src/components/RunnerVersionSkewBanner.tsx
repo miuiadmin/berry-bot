@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { isMachineCapabilitySkewed, cliBinaryUpdatedOnDisk } from '@/lib/protocolLite'
+import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
+import { safeCopyToClipboard } from '@/lib/clipboard'
+import type { AttendedUpgradeNotice } from '@berry/protocol/apiTypes'
+import { useAttendedUpgrades } from '@/hooks/queries/useAttendedUpgrades'
 import type { Machine } from '@/types/api'
 import { useAgentUpgrade } from '@/hooks/useAgentUpgrade'
 import { useMachines } from '@/hooks/queries/useMachines'
@@ -40,6 +44,8 @@ export function RunnerVersionSkewBanner() {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
     const skewed = listSkewedMachines(machines)
+    // One cached read shared with the devices page: which of these hosts no OTA can reach, and the command that does.
+    const attended = useAttendedUpgrades()
     const [minimized, setMinimized] = useState(() => isRunnerSkewMinimized())
     const [dismissed, setDismissed] = useState(() => isRunnerSkewTempDismissed())
     const [restartingId, setRestartingId] = useState<string | null>(null)
@@ -165,6 +171,7 @@ export function RunnerVersionSkewBanner() {
             <ul className="mt-2 space-y-2">
                 {skewed.map(machine => (
                     <SkewRow key={machine.id} machine={machine} restartBusy={restartingId === machine.id}
+                        attended={attended.byMachineId.get(machine.id)}
                         onRestart={onRestart} clearError={() => setRestartError(null)} />
                 ))}
             </ul>
@@ -182,11 +189,37 @@ export function RunnerVersionSkewBanner() {
     )
 }
 
-function SkewRow({ machine, restartBusy, onRestart, clearError }: {
+/** Copy a command the operator has to run on that host; the banner is often where they meet it first. */
+function CopyAttendedCommand(props: { command: string }) {
+    const { t } = useTranslation()
+    const [copied, setCopied] = useState(false)
+    return (
+        <button
+            type="button"
+            onClick={() => {
+                void (async () => {
+                    try {
+                        await safeCopyToClipboard(props.command)
+                        setCopied(true)
+                        window.setTimeout(() => setCopied(false), 2_000)
+                    } catch {
+                        setCopied(false)
+                    }
+                })()
+            }}
+            className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 dark:bg-amber-100 dark:text-amber-950"
+        >
+            {copied ? t('settings.machines.attended.copied') : t('settings.machines.attended.copy')}
+        </button>
+    )
+}
+
+function SkewRow({ machine, restartBusy, onRestart, clearError, attended }: {
     machine: Machine
     restartBusy: boolean
     onRestart: (machine: Machine) => Promise<void>
     clearError: () => void
+    attended?: AttendedUpgradeNotice
 }) {
     const { api } = useAppContext()
     const { t } = useTranslation()
@@ -196,7 +229,7 @@ function SkewRow({ machine, restartBusy, onRestart, clearError }: {
     const version = machine.metadata?.happyCliVersion
     const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)
     const supervised = machine.metadata?.supervisedRestart === true
-    const canUpgradeOta = !newerOnDisk && machine.metadata?.capabilities?.includes('upgrade-runner') === true
+    const canUpgradeOta = !newerOnDisk && canUpgradeRunnerOverWire(machine.metadata?.capabilities)
     const canRestart = newerOnDisk && supervised
     const restartTitle = !newerOnDisk
         ? t('runner.skew.banner.restartNeedsNewerBinary')
@@ -240,6 +273,13 @@ function SkewRow({ machine, restartBusy, onRestart, clearError }: {
                             ? t('settings.machines.upgradingRunner')
                             : t('settings.machines.upgradeRunner')}
                     </button>
+                ) : !canUpgradeRunnerOverWire(machine.metadata?.capabilities) && attended ? (
+                    <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid={`runner-version-skew-attended-${machine.id}`}>
+                        <code className="break-all rounded bg-amber-950/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-950 dark:bg-amber-50/10 dark:text-amber-50">
+                            {attended.command}
+                        </code>
+                        <CopyAttendedCommand command={attended.command} />
+                    </div>
                 ) : (
                     <button
                         type="button"

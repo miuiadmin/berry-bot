@@ -2473,4 +2473,10 @@
     <string name="machines_recovery_status_attention">要対応</string>
     <string name="machines_recovery_status_cancelled">キャンセル済み</string>
     <string name="machines_recovery_status_unknown">不明</string>
+    <string name="machines_attended_title">1 回だけ手元での更新が必要</string>
+    <string name="machines_attended_transition">%1$s → %2$s：この Agent は遠隔更新より前のビルドなので、そのマシンで 1 回コマンドを実行します。</string>
+    <string name="machines_attended_version_unknown">この Agent は有効なバージョンを報告できません。そのマシンでコマンドを実行し %1$s に更新してください。</string>
+    <string name="machines_auto_upgrade_title">自動アップグレード</string>
+    <string name="machines_auto_upgrade_label">ハブにエージェントを自動で更新させる</string>
+    <string name="machines_auto_upgrade_description">デバイスのビルドがこのハブより古い場合、署名付き OTA で更新します。そのホストでの操作もセッションも不要です。</string>
 </resources>

@@ -53,6 +53,39 @@ object RunnerSkew {
         missingRequiredCapabilities(advertised).isNotEmpty()
 
     /**
+     * Whether this Agent can take its own upgrade over the wire
+     * (`canUpgradeRunnerOverWire` in `shared/src/runnerCapabilities.ts`). A build older than the one that introduced
+     * the RPC cannot: the only way forward is one command on that host, which [attendedUpgradeCommand] spells out.
+     */
+    fun canUpgradeRunnerOverWire(advertised: List<String>?): Boolean =
+        advertised?.contains(CAPABILITY_UPGRADE_RUNNER) == true
+
+    /**
+     * The command that upgrades a runner no OTA can reach (`attendedUpgradeCommand`). A copyable command never carries a
+     * placeholder version: an operator who pastes the wrong one gets a refusal instead of an upgrade.
+     */
+    fun attendedUpgradeCommand(version: String?): String {
+        val stable = version?.trim()?.removePrefix("v").orEmpty()
+        val bare = "berry-bot runner upgrade"
+        return if (Regex("^\\d+\\.\\d+\\.\\d+$").matches(stable)) "$bare --version $stable" else bare
+    }
+
+    /** True when [runnerVersion] is older than [hubVersion]; an unreadable pair is never a verdict. */
+    fun isDeviceBehind(runnerVersion: String?, hubVersion: String?): Boolean {
+        val runner = parseStable(runnerVersion) ?: return false
+        val hub = parseStable(hubVersion) ?: return false
+        for (index in 0 until 3) {
+            if (runner[index] != hub[index]) return hub[index] > runner[index]
+        }
+        return false
+    }
+
+    private fun parseStable(version: String?): List<Int>? {
+        val match = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$").find(version?.trim() ?: return null) ?: return null
+        return match.groupValues.drop(1).mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 }
+    }
+
+    /**
      * True when the running process started from a different CLI binary than
      * what is installed now (mtime drift). Both stamps must be present —
      * the reference's `Number.isFinite` guards are vacuous for `Long`.

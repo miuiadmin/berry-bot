@@ -111,6 +111,28 @@ export function missingRequiredCapabilities(
     return REQUIRED_MACHINE_CAPABILITIES.filter((cap) => !set.has(cap))
 }
 
+/**
+ * Whether this runner can take its own upgrade over the wire.
+ *
+ * A build older than the one that introduced `upgrade-runner` cannot: it answers no such RPC, so the only way forward is
+ * a person on that host running one command. Split out of every call site that used to test the string itself
+ * (`hub/src/sync/agentAutoUpgrade.ts`, the Web devices page, the skew banner, Android's `RunnerSkew.kt`) so all of them
+ * agree, and so "cannot upgrade remotely" can be *reported* instead of silently skipped (`attendedUpgradeCommand`).
+ */
+export function canUpgradeRunnerOverWire(advertised: readonly string[] | null | undefined): boolean {
+    return Array.isArray(advertised) && advertised.includes(MACHINE_CAPABILITIES.UpgradeRunner)
+}
+
+/** The command that upgrades a runner no OTA can reach; `--version` is added when a stable version is known. */
+export const ATTENDED_UPGRADE_COMMAND = 'berry-bot runner upgrade'
+
+export function attendedUpgradeCommand(version: string | null | undefined): string {
+    const stable = typeof version === 'string' ? version.trim().replace(/^v/, '') : ''
+    // A copyable command never carries a placeholder version: an operator who pastes `--version latest` gets a wrong
+    // answer, and one who pastes a garbage tag gets a refusal instead of an upgrade.
+    return /^\d+\.\d+\.\d+$/.test(stable) ? `${ATTENDED_UPGRADE_COMMAND} --version ${stable}` : ATTENDED_UPGRADE_COMMAND
+}
+
 export function isMachineCapabilitySkewed(
     advertised: readonly string[] | null | undefined,
 ): boolean {
