@@ -39,7 +39,11 @@
 
 ## 3. 每个缺口的具体改动
 
-### 3.1 legacy-agents：把“远程升不了”变成可执行的一条命令
+### 3.1 legacy-agents：把“远程升不了”变成可执行的一条命令（**已落地**）
+
+落地内容：`shared/src/runnerCapabilities.ts` 的 `canUpgradeRunnerOverWire` / `attendedUpgradeCommand` / `ATTENDED_UPGRADE_COMMAND`；`shared/src/apiTypes.ts` 的 `AttendedUpgradeNotice(s)`；`hub/src/sync/attendedUpgrade.ts` 纯投影 + `AttendedUpgradeReporter`（每设备每版本只点名一次）；`GET /api/machines/attended-upgrade`（`no-store`，不并入 ETag 负载）；Web 设备行与版本横幅显示“需要一次现场升级 + 可复制命令”，Android 同步（`RunnerSkew.canUpgradeRunnerOverWire/attendedUpgradeCommand/isDeviceBehind`、行内说明、`agentAutoUpgrade` 开关）。证明：`hub/src/sync/attendedUpgrade.test.ts`、`hub/src/web/routes/machines.attendedUpgrade.test.ts`、`web/src/routes/settings/machines.test.tsx`、`shared/src/runnerCapabilities.test.ts`、`android/core/protocol/.../RunnerSkewAttendedTest.kt`。
+
+原设计说明保留如下：
 
 - `shared/src/runnerCapabilities.ts`：邻 `missingRequiredCapabilities` 新增 `needsAttendedUpgrade(machine, target)` 与 `attendedUpgradeCommand(version)`；把 `isNewerVersion` 从 `hub/src/sync/agentAutoUpgrade.ts:32` 移进来，Hub/Web/Android 共用一条规则。
 - 新建 `hub/src/sync/attendedUpgrade.ts`：纯函数 `attendedUpgrade({id,active,metadata}, target)` → `{machineId,fromVersion,targetVersion,command} | null`，键为 `MACHINE_CAPABILITIES.UpgradeRunner`；同文件 `logAttendedUpgradeOnce(machineId,from,target)` 用模块级 `id@version` 去重，避免每轮刷日志。
@@ -61,7 +65,11 @@
 - 证明：`cli/src/ui/stdioCap.test.ts`（真临时 fd 验 inode 校验/尾部搬迁/ftruncate）、`cli/src/runner/launchAgent.test.ts`（plist 只含 bootstrap sink）、扩展 `logger.test.ts`、`runSessionJob.test.ts`。
 - 风险：launchd 打开 `StandardOutPath` 未必带 `O_APPEND`，`ftruncate` 后旧 offset 会产生稀疏空洞——所以用 inode 校验 + 超限切换自有 append fd，而不是只 truncate。
 
-### 3.3 resuming-metadata：把“正在恢复”变成持久事实
+### 3.3 resuming-metadata：把“正在恢复”变成持久事实（**已落地**）
+
+落地内容：`metadata.resumingSince` + `SESSION_LIFECYCLE_RESUMING`（纳入 `isLiveLifecycleState`，但只在原本没有生命周期值时写入、清理时还原原状）；`SessionCache.setResuming` 写并推行，`clearStaleResumingMarkers` 由中枢 idle 扫描以 10 分钟为界清理（Hub 重启不留悬挂）；`resumeSession`/`reopenSession` 开工前写入、`finally` 清除，活会话的 `session-alive` 也清除；Web `isResumeInFlight` + `session.inactive.resuming`，Android `SessionMetadata.resumingSince` + `RESUMING` 横幅分支。证明：`hub/src/sync/resumingMarker.test.ts`、`web/src/lib/sessionResume.test.ts`、`Android InactiveSessionBannerResumingTest.kt`。
+
+原设计说明保留如下：
 
 - `shared/src/schemas.ts:197` 加 `resumingSince: z.number().optional()`；`shared/src/sessionLifecycle.ts` 导出 `SESSION_LIFECYCLE_RESUMING = 'resuming'` 并让 `isLiveLifecycleState` 接受它（否则 `canArchive`、归档路由、`cursorLegacyMigrator.ts:737` 会把正在打开的会话当死行）。
 - `hub/src/sync/syncEngine.ts`：仿 `writePtyResumeAttempt` 加 `writeResumingMarker(sessionId, namespace, since|null)`，在设 `resumeTails`/`reopenTails` 处写入、`finally` 清除；`handleSessionAlive`（`:1964`）见到 `active` 立即清；`sessionCache.clearStaleResumingMarkers` 由 `expireInactive`（`:4473`）调用，防止 Hub 重启把“恢复中”永远钉住。
