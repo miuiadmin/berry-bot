@@ -977,6 +977,9 @@ export class ApiMachineClient {
                 version: parsed.data.version,
                 force: parsed.data.force === true,
                 check: parsed.data.check === true,
+                // The hub this machine is on right now: its GitHub proxy leads
+                // the OTA race, so a machine with no GitHub reach still updates.
+                hubEntry: this.currentHubEntry(),
                 onProgress: (phase, version) => {
                     if (isInstall) this.publishUpgrade(phase, version)
                 },

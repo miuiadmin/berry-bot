@@ -8,8 +8,41 @@ MCowBQYDK2VwAyEAArj9hBSRUEeiSIKMaTBB3owJuRyPoQg+W4vpCj0YjM0=
 -----END PUBLIC KEY-----
 `
 
-export const OTA_MIRROR_ORIGIN = 'https://berry.ucyy.cn/ota'
+/**
+ * The GitHub reverse proxy is the ONE mirror-related function the Core carries
+ * (2026-12-16): machines that cannot reach GitHub download release assets
+ * through the hub they are already connected to, which fetches upstream live
+ * and streams the bytes through — nothing is stored, nothing is republished.
+ * The path is `/gh/<owner>/<repo>/releases/...` on the hub's own origin.
+ */
+export const OTA_GH_PROXY_PATH = '/gh'
+/** Legacy repo-releases origin retained for display and diagnostics; compose downloads from `https://github.com` + a download path instead. */
 export const OTA_GITHUB_ORIGIN = 'https://github.com/miuiadmin/berry-bot/releases'
+
+export const GITHUB_HOST = 'https://github.com'
+
+/** A hub's GitHub proxy origin: `<hub origin>/gh`, or null when no hub is known. */
+export function otaHubProxyOrigin(hubOrigin: string | null | undefined): string | null {
+    const base = hubOrigin?.trim().replace(/\/+$/, '')
+    if (!base || !/^https?:\/\/[a-zA-Z0-9.:-]+$/i.test(base)) return null
+    return `${base}${OTA_GH_PROXY_PATH}`
+}
+
+/**
+ * Release-download paths are github.com-rooted (they begin with the owner):
+ * direct fetches compose `https://github.com<path>`, and the hub's proxy is
+ * `<hub origin>/gh<path>` — the same bytes either way, one signed digest.
+ */
+export function otaReleaseDownloadPath(version: string, assetName: string): string {
+    return `/miuiadmin/berry-bot/releases/download/v${version}/${assetName}`
+}
+
+/** The release-download path of the signed manifest, github.com-rooted. */
+export function otaManifestDownloadPath(version?: string): string {
+    return version
+        ? `/miuiadmin/berry-bot/releases/download/v${version}/ota.json`
+        : '/miuiadmin/berry-bot/releases/latest/download/ota.json'
+}
 
 export const OTA_TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-x64-baseline', 'linux-arm64', 'windows-x64'] as const
 

@@ -19,8 +19,9 @@ import { join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
 import {
-    OTA_GITHUB_ORIGIN,
-    OTA_MIRROR_ORIGIN,
+    GITHUB_HOST,
+    otaManifestDownloadPath,
+    otaReleaseDownloadPath,
     otaAssetNameForThisProcess,
     parseOta,
     type OtaManifest,
@@ -311,7 +312,9 @@ export class HubUpgradeService {
             const assetName = otaAssetNameForThisProcess(manifest.version)
             const asset = manifest.assets[assetName]
             if (!asset) throw new Error(`the release has no asset for this platform (${assetName})`)
-            const archive = await this.fetchAll(`${OTA_MIRROR_ORIGIN}/${manifest.version}/${assetName}`, asset.size)
+            // The Core is by definition the side with GitHub reach (it is the
+            // side machines proxy through); it stages straight from the release.
+            const archive = await this.fetchAll(`${GITHUB_HOST}${otaReleaseDownloadPath(manifest.version, assetName)}`, asset.size)
             if (createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
                 throw new Error('the downloaded archive does not match its signed digest')
             }
@@ -362,10 +365,8 @@ export class HubUpgradeService {
 
     private async discoverManifest(requested?: string): Promise<OtaManifest | null> {
         const version = requested?.replace(/^v/, '')
-        const urls = [
-            `${OTA_MIRROR_ORIGIN}/${version ?? 'latest'}/ota.json`,
-            `${OTA_GITHUB_ORIGIN}/${version ? `download/v${version}` : 'latest/download'}/ota.json`,
-        ]
+        const paths = [otaManifestDownloadPath(version), version ? undefined : otaManifestDownloadPath()].filter((x): x is string => x !== undefined)
+        const urls = paths.map(p => `${GITHUB_HOST}${p}`)
         const results: OtaManifest[] = []
         for (const url of urls) {
             try {

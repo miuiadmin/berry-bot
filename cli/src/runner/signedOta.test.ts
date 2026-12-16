@@ -24,19 +24,19 @@ describe('official OTA', () => {
         expect(() => parseOta(envelope(), '0.2.3', key)).toThrow(/version/)
         expect(() => parseOta(envelope('../3'), undefined, key)).toThrow(/version/)
     })
-    it('discovers a signed mirror even when GitHub TLS is unavailable', async () => {
+    it('discovers a signed release through the hub proxy even when GitHub TLS is unavailable', async () => {
         const read = vi.fn(async (url: string) => {
             if (url.startsWith('https://github.com/')) throw new Error('TLS')
             return Buffer.from(envelope())
         })
-        expect((await discoverOta('v0.2.2', read, key)).version).toBe('0.2.2')
-        expect(read).toHaveBeenCalledWith('https://berry.ucyy.cn/ota/0.2.2/ota.json', expect.any(Number), expect.any(Number))
-        await expect(discoverOta('0.2.3', read, key)).rejects.toThrow(/verified/)
+        expect((await discoverOta('v0.2.2', read, key, 'https://hub.example')).version).toBe('0.2.2')
+        expect(read).toHaveBeenCalledWith('https://hub.example/gh/miuiadmin/berry-bot/releases/download/v0.2.2/ota.json', expect.any(Number), expect.any(Number))
+        await expect(discoverOta('0.2.3', read, key, 'https://hub.example')).rejects.toThrow(/verified/)
     })
     it('refuses a conflicting release and chooses the newer valid release over stale cache', async () => {
         const read = async (url: string) => Buffer.from(envelope(url.startsWith('https://github.com/') ? '0.2.10' : '0.2.9'))
-        expect((await discoverOta(undefined, read, key)).version).toBe('0.2.10')
-        await expect(discoverOta(undefined, async url => Buffer.from(envelope('0.2.2', Buffer.from(url))), key)).rejects.toThrow(/Conflicting/)
+        expect((await discoverOta(undefined, read, key, 'https://hub.example')).version).toBe('0.2.10')
+        await expect(discoverOta(undefined, async url => Buffer.from(envelope('0.2.2', Buffer.from(url))), key, 'https://hub.example')).rejects.toThrow(/Conflicting/)
     })
     it('switches sources while enforcing one immutable hash', async () => {
         const manifest = parseOta(envelope(), undefined, key)
@@ -48,22 +48,32 @@ describe('official OTA', () => {
         await expect(acquireOta(manifest, '../'+target, wrong, fallback)).rejects.toThrow(/asset/)
     })
 
-    it('races the static mirror first with GitHub in the same ranged download', async () => {
+    it('races the hub proxy first with GitHub in the same ranged download', async () => {
         const manifest = parseOta(envelope(), undefined, key)
-        const mirror = 'https://berry.ucyy.cn/ota/0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
+        const proxy = 'https://hub.example/gh/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
         const github = 'https://github.com/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
         const resume = vi.fn(async (urls: string | readonly OtaSourceInput[],
             expectedArg: { size: number, sha256: string }, options?: DownloadVerifiedOtaOptions) => good)
         const read = vi.fn(async () => { throw new Error('fallback transports stay idle when the race succeeds') })
-        expect(await acquireOta(manifest, target, resume, read)).toEqual(good)
+        expect(await acquireOta(manifest, target, resume, read, 'https://hub.example')).toEqual(good)
         expect(read).not.toHaveBeenCalled()
-        // The static mirror leads and wins ties; GitHub joins the race under
-        // HTTPS redirect following, and both answer to the one signed digest.
+        // The hub's GitHub proxy leads (a machine with no GitHub reach still
+        // updates); GitHub joins the race under HTTPS redirect following, and
+        // both answer to the one signed digest.
         const raced = resume.mock.calls[0]![0]
         const list = Array.isArray(raced) ? raced : [raced]
-        expect(list[0]).toBe(mirror)
+        expect(list[0]).toBe(proxy)
         expect(list[1]).toEqual({ url: github, httpsRedirects: true })
         expect(resume.mock.calls[0]![2]).toMatchObject({ concurrency: 2, minBytesPerSecond: expect.any(Number) })
+    })
+
+    it('races GitHub alone when no hub entry is known', async () => {
+        const manifest = parseOta(envelope(), undefined, key)
+        const github = 'https://github.com/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
+        const resume = vi.fn(async (urls: string | readonly OtaSourceInput[]) => good)
+        expect(await acquireOta(manifest, target, resume, vi.fn(async () => { throw new Error('idle') }))).toEqual(good)
+        const raced = resume.mock.calls[0]![0]
+        expect(raced).toEqual([{ url: github, httpsRedirects: true }])
     })
 
     it('falls back to the bounded GitHub transport when the raced download fails', async () => {
@@ -71,7 +81,7 @@ describe('official OTA', () => {
         const github = 'https://github.com/miuiadmin/berry-bot/releases/download/v0.2.2/berry-bot-darwin-arm64-0.2.2.tar.gz'
         const resume = async () => { throw new Error('raced download failed') }
         const read = vi.fn(async () => good)
-        expect(await acquireOta(manifest, target, resume, read)).toEqual(good)
+        expect(await acquireOta(manifest, target, resume, read, 'https://hub.example')).toEqual(good)
         expect(read).toHaveBeenCalledWith(github, good.length, 20)
     })
 })

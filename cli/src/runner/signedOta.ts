@@ -1,12 +1,20 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { downloadVerifiedOta } from './otaDownload'
-import { OTA_GITHUB_ORIGIN, OTA_KEY, OTA_MIRROR_ORIGIN, OTA_TARGETS, parseOta, type OtaManifest } from '@berry/protocol/otaManifest'
+import {
+    GITHUB_HOST,
+    OTA_KEY,
+    OTA_TARGETS,
+    otaHubProxyOrigin,
+    otaManifestDownloadPath,
+    otaReleaseDownloadPath,
+    parseOta,
+    type OtaManifest,
+} from '@berry/protocol/otaManifest'
 
 export { OTA_KEY, parseOta } from '@berry/protocol/otaManifest'
 
-const origin = OTA_MIRROR_ORIGIN
-const github = OTA_GITHUB_ORIGIN
+const github = GITHUB_HOST
 const maxManifest = 16384
 const stable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 
@@ -44,12 +52,18 @@ async function readBounded(url: string, limit: number, seconds: number): Promise
     }
 }
 
-export async function discoverOta(requested?: string, read = readBounded, key = OTA_KEY): Promise<OtaManifest> {
+export async function discoverOta(requested?: string, read = readBounded, key = OTA_KEY, hubOrigin?: string): Promise<OtaManifest> {
     const version = requested?.replace(/^v/, '')
     if (requested !== undefined && (!version || !stable.test(version))) throw new Error('Expected a stable OTA version')
-    // Query both: an out-of-date cache must not hide a newer signed release.
-    const urls = [`${origin}/${version ?? 'latest'}/ota.json`,
-        `${github}/${version ? `download/v${version}` : 'latest/download'}/ota.json`]
+    // Query both: an out-of-date hub proxy must not hide a newer signed release, and
+    // a machine that cannot reach GitHub at all still sees one through the hub. The
+    // hub fetches the release live and streams it through — the machine's own view
+    // of GitHub, when it has none.
+    const proxy = otaHubProxyOrigin(hubOrigin)
+    const urls = [
+        ...(proxy ? [`${proxy}${otaManifestDownloadPath(version)}`] : []),
+        `${github}${otaManifestDownloadPath(version)}`,
+    ]
     const checks = await Promise.allSettled(urls.map(async url => parseOta((await read(url, maxManifest, 6)).toString(), version, key)))
     const results = checks.flatMap(item => item.status === 'fulfilled' ? [item.value] : [])
     if (!results.length) throw new Error('No verified OTA manifest from Berry or GitHub; nothing installed')
@@ -82,19 +96,24 @@ export async function acquireOta(
     name: string,
     resume: typeof downloadVerifiedOta = downloadVerifiedOta,
     read = readBounded,
+    hubOrigin?: string,
 ): Promise<Uint8Array> {
     const expected = manifest.assets[name]
     if (!expected || !OTA_TARGETS.some(t => name === `berry-bot-${t}-${manifest.version}.tar.gz`)) throw new Error('Unexpected OTA asset')
-    const mirror = `${origin}/${manifest.version}/${name}`
-    const githubAsset = `${github}/download/v${manifest.version}/${name}`
-    // Static mirror first (it wins probe ties), GitHub in the same race so a
-    // slow mirror is replaced within one first-byte budget instead of a full
-    // sequential retry. GitHub release downloads redirect cross-origin over
-    // HTTPS, which that source opts into explicitly; the mirror keeps the
-    // strict same-origin rule. Both serve the same signed size + SHA256.
+    const githubAsset = `${github}${otaReleaseDownloadPath(manifest.version, name)}`
+    // The hub's GitHub proxy leads the race when the runner knows its hub:
+    // same-origin, streaming, resumable — the machine needs no GitHub reach
+    // at all. GitHub direct rides the same race so a slow proxy is replaced
+    // within one first-byte budget; release downloads redirect cross-origin
+    // over HTTPS, which that source opts into explicitly. Both serve the
+    // same signed size + SHA256, so whichever wins, the digest decides.
+    const proxy = otaHubProxyOrigin(hubOrigin)
+    const proxyAsset = proxy ? `${proxy}${otaReleaseDownloadPath(manifest.version, name)}` : null
     const sources: Array<() => Promise<Uint8Array>> = [
-        () => resume([mirror, { url: githubAsset, httpsRedirects: true }], expected, racedDownloadOptions),
-        ...(process.platform === 'darwin' && read === readBounded ? [() => systemRead(mirror, expected.size, 55)] : []),
+        () => resume(proxyAsset
+            ? [proxyAsset, { url: githubAsset, httpsRedirects: true }]
+            : [{ url: githubAsset, httpsRedirects: true }], expected, racedDownloadOptions),
+        ...(proxyAsset && process.platform === 'darwin' && read === readBounded ? [() => systemRead(proxyAsset, expected.size, 55)] : []),
         () => read(githubAsset, expected.size, 20),
     ]
     for (const source of sources) {

@@ -53,6 +53,12 @@ export type RunnerUpgradeOptions = {
     force?: boolean
     quiet?: boolean
     mirror?: string
+    /**
+     * The hub this runner is connected to, when the caller knows it: OTA
+     * downloads then lead through the hub's GitHub proxy, so a machine with
+     * no GitHub reach still updates. The direct release remains in the race.
+     */
+    hubEntry?: string
     /** Fires once when real install work (download and swap) for a target begins; a resumed hand-off never installs, so it never fires. */
     onProgress?: (phase: 'installing', targetVersion: string) => void
 }
@@ -445,10 +451,10 @@ export type InflightUpgradeState = {
 const normalizeRequestedVersion = (version: string | undefined): string | null => version?.replace(/^v/, '') || null
 
 /** The latest signed release version, or null when it cannot be resolved right now. */
-async function resolveLatestOtaVersion(): Promise<string | null> {
+async function resolveLatestOtaVersion(hubEntry?: string): Promise<string | null> {
     if (RELEASE_REPO !== 'miuiadmin/berry-bot') return null
     try {
-        return (await discoverOta()).version
+        return (await discoverOta(undefined, undefined, undefined, hubEntry)).version
     } catch {
         return null
     }
@@ -531,7 +537,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}, infl
     const wantsLater = (candidate: string) => options.force || isNewer(candidate, APP_VERSION)
 
     const official = RELEASE_REPO === 'miuiadmin/berry-bot' && !options.asset
-    const manifest = official ? await discoverOta(options.version) : undefined
+    const manifest = official ? await discoverOta(options.version, undefined, undefined, options.hubEntry) : undefined
     if (options.check) {
         const latest = manifest?.version ?? ((await fetchRelease(options.version, options.mirror)).tag_name ?? '').replace(/^v/, '')
         log(`installed: ${APP_VERSION}`)
@@ -616,7 +622,7 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}, infl
             const { downloadVerifiedOta } = await import('./otaDownload')
             loadArchive = () => downloadVerifiedOta(rewriteMirrorUrl(url, explicitMirror), signed, { timeoutMs: 120000 })
         } else {
-            loadArchive = () => acquireOta(manifest, archiveName)
+            loadArchive = () => acquireOta(manifest, archiveName, undefined, undefined, options.hubEntry)
         }
         checksums = `${signed.sha256}  ${archiveName}`
         evidenceEligible = true
