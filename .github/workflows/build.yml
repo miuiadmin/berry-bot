@@ -461,8 +461,6 @@ jobs:
           sparse-checkout: |
             deploy/scripts
             cli/src/runner
-      - name: Test OTA publication offline
-        run: node --test release-source/deploy/scripts/ota-*.test.mjs
       - name: Sign Agent OTA and verify against the pinned release key
         env:
           VERSION: ${{ needs.binaries.outputs.v }}

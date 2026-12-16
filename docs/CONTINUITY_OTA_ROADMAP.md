@@ -14,6 +14,8 @@
 
 并行工作已在 0.2.6–0.2.7 落地了**签名分发的传输层**：`ota-distribute.yml`（workflow_run 触发、离线校验 delta 重建、按平台优先级 reconcile）、`deploy/scripts/ota-delta.py` / `ota-distribute.py`、`cli/src/runner/otaDownload.ts` 的**有界多源竞速**与首字节停滞冷却。也就是说“镜像靠 VPS 自己拉 GitHub”这条烂链路已经被替换，本文件 §2 的排期因此去掉“镜像喂包”一项——它不再是缺口。
 
+> **2026-12-16（0.2.12）更新**：上一段所述“签名分发的传输层”里的**静态镜像已整体移除**（`ota-distribute.yml`、`ota-delta.py`、`ota-mirror.mjs`、`deploy/ota/` 服务与 Nginx include 全部删除）。hub 从此不做镜像网站，只保留**一个功能：GitHub 反向代理**（`GET <hub>/gh/<owner>/<repo>/releases/download/...`，实时代理、Range 透传、路径与重定向白名单、不落盘不缓存）。Agent 的 OTA 竞速以所在 hub 的代理为首源、GitHub 直连同赛，同一签名摘要裁决——连不上 GitHub 的机器经由 hub 照常升级。有界多源竞速与首字节冷却（`otaDownload.ts`）继续生效。
+
 仍未落地的五个缺口（本次 grep 核实，仓库里 0 命中）：`attendedUpgrade`（老 Agent 的人工命令）、`runnerEpoch` / `handoff_lost`（交接归属）、`resumingSince`（恢复中持久化）、`stdioCap` / `launchAgent`（stdout 上限）、Android 侧 `agentAutoUpgrade` 契约字段。中枢自动升级循环（`hub/src/sync/agentAutoUpgrade.ts`）已在 0.2.5 落地并被 0.2.6–0.2.7 保留。
 
 ## 1. 缺口总表

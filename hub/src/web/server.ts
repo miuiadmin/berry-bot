@@ -56,6 +56,7 @@ import { createAgentModelConfigRoutes } from './routes/agentModelConfig'
 import { createModelCatalogRoutes } from './routes/modelCatalog'
 import { createMaintenanceRoutes } from './routes/maintenance'
 import { HubUpgradeService } from '../hubUpgrade/service'
+import { createGithubProxyRoutes } from './routes/githubProxy'
 import { createModelCallRoutes, type ClientOf } from './routes/modelRelay'
 import { MODEL_RELAY_MAX_BODY_BYTES, MODEL_RELAY_RUNNER_PATH } from '@berry/protocol/modelCatalog'
 import type { ModelRelayService } from '../relay/modelRelay'
@@ -680,6 +681,16 @@ export function createWebApp(options: {
     app.route('/api', createModelCatalogRoutes(options.getSyncEngine))
     // Under /api like the rest, but in its own subtree: `/sessions/restart-all` at the top would be read as a session
     // named `restart-all` by the `/sessions/:id` routes mounted before these.
+    // The GitHub reverse proxy — the Core's one mirror-related function:
+    // machines that cannot reach GitHub fetch release assets through the hub
+    // they are already connected to, live-streamed, nothing stored. It sits
+    // outside /api/* on purpose: a release asset is public, and the runner's
+    // OTA fetch carries no web session. A relay-only deployment does not
+    // carry it; its role is answering calls, not fetching for others.
+    if (options.relayMode !== true) {
+        app.route('/', createGithubProxyRoutes())
+    }
+
     // The Core's own upgrade service: owner-only routes, staged from the
     // signed OTA manifest and executed detached. Relay-only deployments do not
     // carry their own Core swap.
