@@ -117,16 +117,46 @@
 - 任何 unsettled 行必须至少有一个"人可结案"的动作，并写明代价（可能重复执行）。
 - 当前「跳过」依赖同一个不在场的进程，属于反例。
 
+## 4.5 现场复核：四个缺口里有两个是我上一轮漏掉的（已用生产库确认）
+
+拿到真实数据后，上一版的"取消跟进"推断只对了一半。真正让循环停摆的是另外两条：
+
+**(a) 会话根本没有进程，而没有任何东西负责把它叫起来。**
+`c7e1e627` 在生产库里 `sessions.active = 0`、`metadata.hostPid = 49350`（升级前的进程，已死）、
+没有 CLI socket。而 `settle()` 的唤醒只在 `lookup.status === 'queued'` 时发生
+（`sessionTaskRunner.ts:318`）；待核验的行不是 `queued`，于是**没有任何组件会为它启动会话**。
+任务每个槽位只是在跳过，历史一行一小时。
+
+**(b) 推进证据是一个自指循环。**
+`canAdvanceIndeterminate` 要求"本进程上报过 idle"（`hasConfirmedIdleAfter`，且 `hostPid`/`hostStartMarker`
+必须与 metadata 一致），`repeatIdleBoundary` 还要求最近一轮 turn 的 `end_reason='idle'` 且其结束时间
+晚于卡住那行的创建时间（`hub/src/store/index.ts:288`）。升级后 `d65b95d2` 最近一轮的 `end_reason` 是
+**`expired`**，此后没有新 prompt 投递 → 没有新 turn → 永远不会有"晚于该行的 idle" → 永远不能推进。
+**"卡住"与"证据"互为前提，谁都不先动。**
+
+**(c) 我自己上一轮引入的一个错误语义。**
+CLI 对"记录里没有这个 id"直接答 `absent`。但升级后的新进程天然什么都没有；于是**一行从未被它经手过的
+消息被判为"证明没收到"**，而 `absent` 正是允许人重发的那个终态 —— 方向危险。
+已修：`verifyLocalIdCovered` 只在"行创建时本进程已经在服务"时才允许说 `absent`，否则 `unknown`；
+中枢把 `createdAt` 随询问一起下发（`MessageRequest.createdAtByLocalId` → `verify-delivery` 事件）。
+
 ## 5. 落地切分（按依赖排序，每步都可独立验收）
 
+0. **（已落地，0.2.16）`absent` 必须可证明**：CLI 用进程启动时刻判断覆盖度，中枢下发 `createdAtByLocalId`。
+   这一条单独就消除了"升级后每条旧消息都变成可重发"的错误。
 1. **数据**：`messages.owner_epoch`、`delivery_state` 增 `lost`、`session_tasks.pending_since`、
    `session_metadata.delivery_epoch`。无需历史回填。
 2. **中枢：时钟边**（律 2）——`cancelFollowUps` 绝对到期、`promptHeld` 随到期释放、
    `pending_since` 超时跳过。**这一步单独的止血价值最大**：今天的死锁里 ⑥ 和 ⑤ 立刻解开。
 3. **中枢：纪元判死 + 自报差集**（律 1、3）——CLI 心跳带 epoch，启动自报 claimed-set，
    差集批量结案。
-4. **中枢：唤醒补洞**——`indeterminate` 行也要能触发一次 resume（当前 :318 只放行 `queued`），
-   因为"行在等进程"而"进程没人叫"是最荒诞的一环。
+4. **中枢：唤醒补洞**——`indeterminate` / `unverified` / `absent` 行也要能触发一次 resume（当前 :318 只放行
+   `queued`），因为"行在等进程，而没人叫进程"是最荒诞的一环。
+4b. **中枢：推进证据不再自指**——`repeatIdleBoundary` 在"最近一轮 turn 以 `expired`/`agent` 结束"时不得
+   把整个任务判死；缺的证据改由"时钟 + 人"补：`SESSION_TASK_ADVANCE_GRACE_MS`（如 2×间隔，最少 30 分钟）
+   到期即允许推进，并记一行 `skipped: evidence_unavailable`。
+4c. **turn 泄漏清理**——升级杀死进程会留下 `session_turns.ended_at IS NULL` 或 `end_reason='expired'` 的
+   尾巴；纪元死亡时必须把这些 turn 收口（`end_reason='epoch_died'`），否则它会永久否决后续推进。
 5. **客户端**（Web + Android）：`lost` 的文案与动作、任务面板显示"本槽未确认已跳过"、
    强制结案按钮；四语言。
 6. **迁移**：上线后第一次扫描按差集批量结案存量 unsettled 行。

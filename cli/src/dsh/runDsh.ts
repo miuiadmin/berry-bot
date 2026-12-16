@@ -239,6 +239,8 @@ export async function runDsh(opts: {
     }))
 
     const queue = new MessageQueue2<DshMode>((mode) => hashObject(mode))
+    /** When this process began: the anchor for whether its records can speak for a row (`verifyLocalIdCovered`). */
+    const processStartedAt = Date.now()
     const sessionRef: { current: DshSession | null } = { current: null }
     const launcherRef: { current: DshRemoteLauncher | null } = { current: null }
     // Three-state preference: undefined = nothing requested yet (ordinary
@@ -284,9 +286,15 @@ export async function runDsh(opts: {
     // The hub's `verify-delivery` ask is answered by the queue that actually holds the prompts: read-only, one verdict
     // per id, `unknown` where this process cannot vouch (see `MessageQueue2.verifyLocalId`).
     // A stand-in session (a test of a neighbouring behaviour) may not carry the hook; the answer is then `unknown`.
-    session.setDeliveryVerifier?.((localIds) => {
+    session.setDeliveryVerifier?.((localIds, createdAtByLocalId) => {
         const verdicts: Record<string, 'invoked' | 'held' | 'absent' | 'unknown'> = {}
-        for (const localId of localIds) verdicts[localId] = queue.verifyLocalId(localId)
+        for (const localId of localIds) {
+            // Only absence this process can prove: a row that predates it is `unknown`, not "never received".
+            verdicts[localId] = queue.verifyLocalIdCovered(localId, {
+                createdAt: createdAtByLocalId?.[localId],
+                startedAt: processStartedAt,
+            })
+        }
         return verdicts
     })
     session.onCancelQueuedMessage((localId) => queue.cancelByLocalId(localId))

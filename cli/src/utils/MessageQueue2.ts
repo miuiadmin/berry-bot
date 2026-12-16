@@ -518,6 +518,23 @@ export class MessageQueue2<T> {
     }
 
     /**
+     * The same answer, but it only claims absence it can prove: a process that started after the row was created cannot
+     * speak for it — an upgrade's replacement, a recycle — and answers `unknown`, because "I don't remember it" is not
+     * "it never arrived", and `absent` is what lets a person resend.
+     */
+    verifyLocalIdCovered(
+        localId: string,
+        options: { createdAt?: number; startedAt: number }
+    ): 'invoked' | 'held' | 'absent' | 'unknown' {
+        const verdict = this.verifyLocalId(localId)
+        if (verdict !== 'absent') return verdict
+        const createdAt = options.createdAt
+        if (createdAt === undefined || !Number.isFinite(createdAt)) return 'unknown'
+        // The row must have been born while this process was serving: a millisecond of slack for the two clocks.
+        return createdAt >= options.startedAt - 1 ? 'absent' : 'unknown'
+    }
+
+    /**
      * Look up a queued item by localId without removing it.
      */
     peekByLocalId(localId: string): QueueItem<T> | null {
