@@ -55,6 +55,7 @@ import { createHubSettingsRoutes } from './routes/hubSettings'
 import { createAgentModelConfigRoutes } from './routes/agentModelConfig'
 import { createModelCatalogRoutes } from './routes/modelCatalog'
 import { createMaintenanceRoutes } from './routes/maintenance'
+import { HubUpgradeService } from '../hubUpgrade/service'
 import { createModelCallRoutes, type ClientOf } from './routes/modelRelay'
 import { MODEL_RELAY_MAX_BODY_BYTES, MODEL_RELAY_RUNNER_PATH } from '@berry/protocol/modelCatalog'
 import type { ModelRelayService } from '../relay/modelRelay'
@@ -679,7 +680,24 @@ export function createWebApp(options: {
     app.route('/api', createModelCatalogRoutes(options.getSyncEngine))
     // Under /api like the rest, but in its own subtree: `/sessions/restart-all` at the top would be read as a session
     // named `restart-all` by the `/sessions/:id` routes mounted before these.
-    app.route('/api/maintenance', createMaintenanceRoutes(options.getSyncEngine))
+    // The Core's own upgrade service: owner-only routes, staged from the
+    // signed OTA manifest and executed detached. Relay-only deployments do not
+    // carry their own Core swap.
+    const hubUpgrade = options.relayMode === true ? undefined : new HubUpgradeService({
+        dataDir: configuration.dataDir,
+        publicBaseUrl: configuration.publicUrl,
+        healthUrl: `http://127.0.0.1:${configuration.listenPort}/health`,
+        binaryPath: process.execPath,
+        serviceName: readHubEnv('BERRY_HUB_UPGRADE_SERVICE') ?? 'hapi-hub',
+        gateFile: readHubEnv('BERRY_HUB_UPGRADE_GATE_FILE') || null,
+        store: options.store,
+        abortSession: (sessionId) => {
+            const engine = options.getSyncEngine()
+            if (!engine) throw new Error('The sync engine is not connected')
+            return engine.abortSession(sessionId)
+        },
+    })
+    app.route('/api/maintenance', createMaintenanceRoutes(options.getSyncEngine, hubUpgrade))
     app.route('/api', createUsageRoutes(options.store, options.getSyncEngine, configuration.dataDir))
     app.route('/api', createActivityRoutes(options.store))
     app.route('/api', createGitRoutes(options.getSyncEngine, { blobRendezvous }))

@@ -286,10 +286,37 @@ data class VisibilityRequest(
     val visibility: String,
 )
 
-/** `POST /api/machines/:id/upgrade-runner`. */
+/**
+ * `POST /api/machines/:id/upgrade-runner` (`UpgradeRunnerRequestSchema`).
+ *
+ * [mode] is how the takeover after the install waits: `idle` (the default —
+ * and what an omitted field means, so older senders stay compatible) keeps
+ * every conversation running and swaps in the first quiet window; `forced`
+ * stops the active conversations first, the operator having chosen
+ * interruption over waiting. Sent as the wire words [UpgradeModes.IDLE] /
+ * [UpgradeModes.FORCED]; null leaves the field off the body entirely.
+ */
 @Serializable
 data class UpgradeRunnerRequest(
     val version: String? = null,
     val force: Boolean? = null,
+    val check: Boolean? = null,
+    /** `'idle' | 'forced'` ([UpgradeModeSchema]); absent = `idle`. */
+    val mode: String? = null,
+)
+
+/**
+ * `POST /api/maintenance/hub-upgrade` (`HubUpgradeRequestSchema`, strict):
+ * move the Core itself to a release. With [check] the hub answers what an
+ * upgrade would move it to and starts nothing; otherwise the ask is one of
+ * the two [mode]s (absent = `idle`) and the answer is a 202 with the
+ * [HubUpgradeStatus] to watch, or a refusal (400 `invalid_request`, 409
+ * `busy`/`already_running`, 502 `no_target`/`not_newer`).
+ */
+@Serializable
+data class HubUpgradeRequest(
+    val version: String? = null,
+    /** `'idle' | 'forced'` ([UpgradeModeSchema]); absent = `idle`. */
+    val mode: String? = null,
     val check: Boolean? = null,
 )

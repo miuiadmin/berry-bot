@@ -90,8 +90,12 @@ import app.berry.companion.feature.settings.RenameMachineGateway
 import app.berry.companion.feature.settings.MachineRecoveryGateway
 import app.berry.companion.feature.settings.AttendedUpgradeGateway
 import app.berry.companion.feature.settings.AutoUpgradeGateway
+import app.berry.companion.feature.settings.CoreUpgradeGateway
 import app.berry.protocol.wire.AttendedUpgradesResponse
 import app.berry.protocol.wire.HubSettings
+import app.berry.protocol.wire.HubUpgradeCancelResponse
+import app.berry.protocol.wire.HubUpgradeCheck
+import app.berry.protocol.wire.HubUpgradeStatus
 import app.berry.protocol.wire.UpdateHubSettingsRequest
 import app.berry.companion.feature.settings.MachinesViewModel
 import app.berry.companion.feature.settings.SessionRestartGateway
@@ -3144,10 +3148,25 @@ private class MachinesViewModelHolder(hubGraph: HubGraph) : ViewModel() {
             override suspend fun write(enabled: Boolean): HubSettings =
                 hubGraph.session.api.updateHubSettings(UpdateHubSettingsRequest(agentAutoUpgrade = enabled))
         },
+        // The Core's own upgrade, in the same two modes an Agent's takes: the
+        // card's check, its two starts, the poll while one is going.
+        coreUpgradeGateway = object : CoreUpgradeGateway {
+            override suspend fun check(): HubUpgradeCheck = hubGraph.session.api.hubUpgradeCheck()
+
+            override suspend fun start(mode: String): HubUpgradeStatus =
+                hubGraph.session.api.startHubUpgrade(mode)
+
+            override suspend fun status(): HubUpgradeStatus =
+                hubGraph.session.api.hubUpgradeStatus()
+
+            override suspend fun cancel(): HubUpgradeCancelResponse =
+                hubGraph.session.api.cancelHubUpgrade()
+        },
     )
 
     override fun onCleared() {
         viewModel.restart.close()
+        viewModel.coreUpgrade?.close()
         scope.cancel()
     }
 }

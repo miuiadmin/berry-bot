@@ -2069,7 +2069,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       if (persistedResumeProcesses.delete(pid)) persistResumeProcesses();
     };
 
-    let requestVersionHandoff: ((trigger: 'control' | 'rpc') => Promise<'started' | 'already_current' | 'disabled' | 'busy'>) | null = null;
+    let requestVersionHandoff: ((trigger: 'control' | 'rpc', mode?: 'idle' | 'forced') => Promise<'started' | 'already_current' | 'disabled' | 'busy'>) | null = null;
 
     // Start control server
     const controlGeneration = randomUUID();
@@ -2080,7 +2080,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       stopSession: managed(stopSession),
       spawnSession: managed(spawnSession),
       requestShutdown: () => requestShutdown('berry-bot-cli'),
-      requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('control') : Promise.resolve('disabled'),
+      requestHandoff: (mode?: 'idle' | 'forced') => requestVersionHandoff ? requestVersionHandoff('control', mode) : Promise.resolve('disabled'),
       onHappySessionWebhook
     });
 
@@ -2352,7 +2352,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         spawnSession: managed(spawnSession),
         stopSession: managed(stopSession),
         requestShutdown: (reason?: 'upgrade' | 'restart') => requestShutdown(reason ?? 'berry-bot-app'),
-        requestHandoff: () => requestVersionHandoff ? requestVersionHandoff('rpc') : Promise.resolve('disabled'),
+        requestHandoff: (mode?: 'idle' | 'forced') => requestVersionHandoff ? requestVersionHandoff('rpc', mode) : Promise.resolve('disabled'),
       });
       apiMachine.connect();
     };
@@ -2623,7 +2623,39 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       process.exit(0);
     };
 
-    requestVersionHandoff = async (trigger) => {
+    /**
+     * A forced upgrade interrupts rather than waits: every live session is
+     * stopped through the same path a user's stop takes (receipts, recovery
+     * markers and all), and the streams are given a bounded window to drain.
+     * Returns how many conversations were stopped, or null when there was
+     * nothing to stop — the caller decides what that means for the takeover.
+     */
+    const stopSessionsForForcedHandoff = async (): Promise<number | null> => {
+      const liveSessionIds = new Set<string>();
+      for (const session of pidToTrackedSession.values()) {
+        if (session.happySessionId) liveSessionIds.add(session.happySessionId);
+        else if (session.requestedHappySessionId) liveSessionIds.add(session.requestedHappySessionId);
+      }
+      for (const sessionId of pidToRequestedSessionId.values()) liveSessionIds.add(sessionId);
+      for (const sessionId of pidToConfirmedSessionId.values()) liveSessionIds.add(sessionId);
+      if (liveSessionIds.size === 0) return null;
+      let stopped = 0;
+      for (const sessionId of liveSessionIds) {
+        try {
+          const outcome = await stopSession(sessionId);
+          if (outcome === 'stopped' || outcome === 'already_gone') stopped += 1;
+        } catch (error) {
+          logger.debug(`[RUNNER RUN] Forced handoff could not stop session ${sessionId}: ${String(error)}`);
+        }
+      }
+      const drainDeadline = Date.now() + 30_000;
+      while (pidToAwaiter.size > 0 && Date.now() < drainDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return stopped;
+    };
+
+    requestVersionHandoff = async (trigger, mode: 'idle' | 'forced' = 'idle') => {
       if (process.env.BERRY_DISABLE_VERSION_HANDOFF === '1') {
         return 'disabled';
       }
@@ -2632,6 +2664,28 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         // Busy: ONE intent is kept and the quiet window is watched for, so 'busy' no
         // longer means "ask again later" — the handoff follows the streams on its
         // own. The answer itself stays 'busy' exactly as before.
+        if (mode === 'forced' && !cleanupStarted) {
+          // A forced upgrade interrupts instead of waiting: stop the live
+          // sessions through the same stop a user presses, then hand over as
+          // soon as their streams have drained. If anything still holds the
+          // runner after the bounded window, the idle intent takes over — the
+          // machine is never left offline for an upgrade's sake.
+          const stopped = await stopSessionsForForcedHandoff();
+          if (stopped) {
+            logger.debug(`[RUNNER RUN] Forced handoff stopped ${stopped} conversation(s); taking over now`);
+          }
+          if (!(heartbeatRunning || activeRequests || pidToAwaiter.size || cleanupStarted || apiMachine.hasPendingRelayCalls?.())) {
+            logger.debug(`[RUNNER RUN] Immediate forced version handoff requested via ${trigger}`);
+            heartbeatRunning = true;
+            setTimeout(() => {
+              void performVersionHandoff(trigger).catch((error) => {
+                logger.debug('[RUNNER RUN] Forced version handoff attempt failed unexpectedly', error);
+                heartbeatRunning = false;
+              });
+            }, 20);
+            return 'started';
+          }
+        }
         handoffIntent.arm(trigger);
         return 'busy';
       }

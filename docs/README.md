@@ -14,6 +14,7 @@ Berry Bot 独立仓库（`miuiadmin/berry-bot`）的开发与架构文档索引�
 | [DESIGN.md](DESIGN.md) | Android 客户端设计定位与交互总则（明确 **Android 与 Web 设计语言分叉不同步，但功能必须同步**）。 |
 | [../android/docs/BERRY_DESIGN_SPEC.md](../android/docs/BERRY_DESIGN_SPEC.md) | **Berry Design 正式规范（Android 专属）**：圆角/色彩/动效/组件分层与右对齐不变量。 |
 | [RELEASE.md](RELEASE.md) | 统一发版、签名身份、GitHub Release 产物与构建门禁。 |
+| [UPGRADE_MODES.md](UPGRADE_MODES.md) | Core 升级的 idle / forced 两种模式、脱离执行器与部署写闸门。 |
 | [ROADMAP.md](ROADMAP.md) | 当前阶段目标、明确边界与后续候选方向。 |
 | [android-chat-render-pipeline-v2.md](android-chat-render-pipeline-v2.md) | Android 聊天渲染与双游标同步管线 RFC 与实施设计。 |
 | 连续性与 OTA 收口路线图（五缺口方案与验收） | [CONTINUITY_OTA_ROADMAP.md](CONTINUITY_OTA_ROADMAP.md) |

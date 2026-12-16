@@ -14,6 +14,8 @@ import app.berry.protocol.wire.PreviewBatchItem
 import app.berry.protocol.wire.PreviewBatchQuery
 import app.berry.protocol.wire.UpdateFeaturesRequest
 import app.berry.protocol.wire.UpdateHubSettingsRequest
+import app.berry.protocol.wire.UpgradeModes
+import app.berry.protocol.wire.UpgradeRunnerRequest
 import app.berry.protocol.wire.SendMessageRequest
 import app.berry.protocol.wire.SpawnSessionRequest
 import kotlin.test.AfterTest
@@ -732,6 +734,153 @@ class BerryApiTest {
         assertEquals("/api/machines/m9/upgrade-runner", request.path)
         assertEquals("pending", response.phase)
         assertEquals("upgraded", response.status)
+    }
+
+    @Test
+    fun `a forced upgrade-runner request posts its mode and nothing else`() {
+        server.enqueue(
+            ok("""{"status":"upgraded","currentVersion":"0.1.7","targetVersion":"0.1.8","message":"ok"}"""),
+        )
+
+        runBlocking {
+            session.api.upgradeMachineRunner(
+                "m9",
+                UpgradeRunnerRequest(mode = UpgradeModes.FORCED),
+            )
+        }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/machines/m9/upgrade-runner", request.path)
+        assertEquals("""{"mode":"forced"}""", request.body.readUtf8())
+    }
+
+    // ----------------------------------------------------------- hub upgrade --
+
+    @Test
+    fun `hub upgrade check posts check true and decodes the answer`() {
+        server.enqueue(
+            ok(
+                """{"currentVersion":"0.2.10","targetVersion":"0.2.11",
+                    "message":"A newer release 0.2.11 is available"}""",
+            ),
+        )
+
+        val check = runBlocking { session.api.hubUpgradeCheck() }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/maintenance/hub-upgrade", request.path)
+        assertEquals("""{"check":true}""", request.body.readUtf8())
+        assertEquals("0.2.10", check.currentVersion)
+        assertEquals("0.2.11", check.targetVersion)
+    }
+
+    @Test
+    fun `hub upgrade check carries a named version`() {
+        server.enqueue(
+            ok("""{"currentVersion":"0.2.10","targetVersion":"0.2.11","message":"m"}"""),
+        )
+
+        runBlocking { session.api.hubUpgradeCheck(version = "0.2.11") }
+
+        assertEquals("""{"version":"0.2.11","check":true}""", server.takeRequest().body.readUtf8())
+    }
+
+    @Test
+    fun `starting a hub upgrade posts the mode and decodes the 202 status`() {
+        server.enqueue(
+            ok(
+                """{"phase":"waiting_idle","mode":"idle","currentVersion":"0.2.10",
+                    "targetVersion":"0.2.11","startedAt":1737000000000,"updatedAt":1737000000000,
+                    "message":"Waiting for a quiet window (2 open turn(s))"}""",
+            ).setResponseCode(202),
+        )
+
+        val status = runBlocking { session.api.startHubUpgrade(UpgradeModes.IDLE) }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/maintenance/hub-upgrade", request.path)
+        assertEquals("""{"mode":"idle"}""", request.body.readUtf8())
+        assertTrue(status.live)
+        assertTrue(status.waitingIdle)
+        assertEquals("0.2.11", status.targetVersion)
+    }
+
+    @Test
+    fun `a refused hub upgrade start surfaces as the hub's coded ApiError`() {
+        server.enqueue(
+            MockResponse().setResponseCode(409)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"An upgrade is already waiting_idle","code":"already_running"}""")
+        )
+
+        val error = assertFailsWith<ApiError> {
+            runBlocking { session.api.startHubUpgrade(UpgradeModes.FORCED) }
+        }
+        assertEquals(409, error.status)
+        assertEquals("already_running", error.code)
+        assertEquals("""{"mode":"forced"}""", server.takeRequest().body.readUtf8())
+    }
+
+    @Test
+    fun `hub upgrade status reads the live phase the core published`() {
+        server.enqueue(
+            ok(
+                """{"phase":"switching","mode":"forced","currentVersion":"0.2.10",
+                    "targetVersion":"0.2.11","startedAt":1,"updatedAt":2,
+                    "message":"The executor is switching the Core"}""",
+            ),
+        )
+
+        val status = runBlocking { session.api.hubUpgradeStatus() }
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/maintenance/hub-upgrade", request.path)
+        assertEquals(0, request.bodySize)
+        assertEquals("switching", status.phase)
+        assertTrue(status.live)
+        assertEquals("forced", status.modeVerdict)
+    }
+
+    @Test
+    fun `a non-owner's hub upgrade reads stay the hub's 403`() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"Restarting every session is only available to the hub owner","code":"namespace_forbidden"}""")
+        )
+
+        val error = assertFailsWith<ApiError> { runBlocking { session.api.hubUpgradeStatus() } }
+        assertEquals(403, error.status)
+        assertEquals("namespace_forbidden", error.code)
+    }
+
+    @Test
+    fun `cancel hub upgrade posts empty and decodes the taken-back answer`() {
+        server.enqueue(ok("""{"cancelled":true}"""))
+
+        val answer = runBlocking { session.api.cancelHubUpgrade() }
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/maintenance/hub-upgrade/cancel", request.path)
+        assertTrue(answer.cancelled)
+    }
+
+    @Test
+    fun `cancel hub upgrade with nothing waiting is the hub's 409 not_waiting`() {
+        server.enqueue(
+            MockResponse().setResponseCode(409)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"No waiting upgrade to cancel","code":"not_waiting"}""")
+        )
+
+        val error = assertFailsWith<ApiError> { runBlocking { session.api.cancelHubUpgrade() } }
+        assertEquals(409, error.status)
+        assertEquals("not_waiting", error.code)
     }
 
     @Test

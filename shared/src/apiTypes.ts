@@ -1929,10 +1929,21 @@ export type AgentActivityResponse = {
     sessions: AgentActivitySession[]
 }
 
+/**
+ * How an upgrade takes the machine over. `idle` (the default, and what an
+ * omitted field means — older senders never sent one) keeps every conversation
+ * running and swaps in the first quiet window. `forced` stops the active
+ * conversations first: the operator chose interruption over waiting.
+ */
+export const UpgradeModeSchema = z.enum(['idle', 'forced'])
+export type UpgradeMode = z.infer<typeof UpgradeModeSchema>
+
 export const UpgradeRunnerRequestSchema = z.object({
     version: z.string().trim().min(1).max(64).optional(),
     force: z.boolean().optional(),
     check: z.boolean().optional(),
+    /** How the takeover after the install waits: quietly for the agents to go idle, or by stopping their work now. */
+    mode: UpgradeModeSchema.optional(),
 }).strict()
 
 export type UpgradeRunnerRequest = z.infer<typeof UpgradeRunnerRequestSchema>
@@ -1985,3 +1996,29 @@ export const AttendedUpgradesResponseSchema = z.object({
 })
 export type AttendedUpgradeNotice = z.infer<typeof AttendedUpgradeNoticeSchema>
 export type AttendedUpgradesResponse = z.infer<typeof AttendedUpgradesResponseSchema>
+
+/** POST /api/maintenance/hub-upgrade: move the Core itself to a release. */
+export const HubUpgradeRequestSchema = z.object({
+    version: z.string().trim().min(1).max(64).optional(),
+    mode: UpgradeModeSchema.optional(),
+    check: z.boolean().optional(),
+}).strict()
+export type HubUpgradeRequest = z.infer<typeof HubUpgradeRequestSchema>
+
+export const HubUpgradePhaseSchema = z.enum([
+    'planning', 'downloading', 'verifying', 'waiting_idle', 'stopping',
+    'switching', 'starting', 'verifying_public', 'done', 'failed', 'rolled_back',
+])
+export type HubUpgradePhase = z.infer<typeof HubUpgradePhaseSchema>
+
+/** GET /api/maintenance/hub-upgrade: one upgrade's progress, or the last one's receipt. */
+export const HubUpgradeStatusSchema = z.object({
+    phase: z.enum(['idle', ...HubUpgradePhaseSchema.options]),
+    mode: UpgradeModeSchema,
+    currentVersion: z.string(),
+    targetVersion: z.string().nullable(),
+    startedAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+    message: z.string(),
+})
+export type HubUpgradeStatus = z.infer<typeof HubUpgradeStatusSchema>

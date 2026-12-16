@@ -106,7 +106,7 @@ class MachinesUpgradeTest {
             val sessionStore = FakeSessionStore()
             val session = AgentUpgradeCoordinator(
                 machines = machineStore.machines,
-                upgradeRunner = {
+                upgradeRunner = { _, _ ->
                     UpgradeRunnerResponse(
                         status = "upgraded",
                         currentVersion = "0.1.7",
@@ -139,6 +139,46 @@ class MachinesUpgradeTest {
     }
 
     @Test
+    fun `a forced upgrade sends the mode the operator confirmed`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val machineStore = FakeMachineStore(listOf(sampleMachine(listOf(RunnerSkew.CAPABILITY_UPGRADE_RUNNER))))
+            val modes = mutableListOf<String?>()
+            val session = AgentUpgradeCoordinator(
+                machines = machineStore.machines,
+                upgradeRunner = { _, mode ->
+                    // The first answer settles as "checked" (no upgrade owed),
+                    // so the second, forced ask is allowed to leave at all.
+                    modes += mode
+                    if (mode == null) {
+                        UpgradeRunnerResponse(status = "up-to-date", currentVersion = "0.1.7", message = "Installed 0.1.7")
+                    } else {
+                        UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
+                    }
+                },
+                scope = scope,
+            )
+            val vm = MachinesViewModel(
+                machineStore = machineStore,
+                renameGateway = RenameMachineGateway { _, _ -> },
+                scope = scope,
+                sessionStore = FakeSessionStore(),
+                restartGateway = noopRestart,
+                upgradeSession = session,
+            )
+            // The idle button (the row's default) asks for the quiet-window
+            // takeover; the destructive one, after its confirm, asks for the
+            // stop-everything one — the same guarded flow either way.
+            vm.upgradeRunner("m-1")
+            vm.upgradeRunner("m-1", forced = true)
+            runCurrent()
+            assertEquals(listOf<String?>(null, "forced"), modes)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `skew banner enables OTA upgrade when machine advertises upgrade-runner`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
@@ -146,7 +186,7 @@ class MachinesUpgradeTest {
             var calledWith: String? = null
             val session = AgentUpgradeCoordinator(
                 machines = machines,
-                upgradeRunner = { id ->
+                upgradeRunner = { id, _ ->
                     calledWith = id
                     UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
                 },
@@ -195,7 +235,7 @@ class MachinesUpgradeTest {
             var posted = 0
             val session = AgentUpgradeCoordinator(
                 machines = machines,
-                upgradeRunner = {
+                upgradeRunner = { _, _ ->
                     posted += 1
                     UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
                 },
@@ -226,7 +266,7 @@ class MachinesUpgradeTest {
             var posted = 0
             val session = AgentUpgradeCoordinator(
                 machines = machines,
-                upgradeRunner = {
+                upgradeRunner = { _, _ ->
                     posted += 1
                     UpgradeRunnerResponse("upgraded", "0.1.7", "0.1.8", "ok", true)
                 },

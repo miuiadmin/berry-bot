@@ -143,7 +143,7 @@ type MachineRpcHandlers = {
         opts?: { processStartMarker?: string }
     ) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>
     requestShutdown: (reason?: 'upgrade' | 'restart') => void
-    requestHandoff?: () => Promise<'started' | 'already_current' | 'disabled' | 'busy'>
+    requestHandoff?: (mode?: 'idle' | 'forced') => Promise<'started' | 'already_current' | 'disabled' | 'busy'>
 }
 
 interface PathExistsRequest {
@@ -1001,8 +1001,9 @@ export class ApiMachineClient {
             }
             if (process.env.BERRY_DISABLE_VERSION_HANDOFF !== '1' && requestHandoff) {
                 this.publishUpgrade('switching', result.targetVersion)
+                const handoffMode = parsed.data.mode === 'forced' ? 'forced' : 'idle'
                 setTimeout(() => {
-                    void requestHandoff().then(status => {
+                    void requestHandoff(handoffMode).then(status => {
                         if (status === 'busy') this.reportHandoff('waiting_idle', 'busy')
                         if (status === 'disabled') this.reportHandoff('manual')
                         if (status === 'already_current') this.reportHandoff('unknown')
@@ -1015,7 +1016,9 @@ export class ApiMachineClient {
                     ...result,
                     handoffTriggered: true,
                     phase: 'pending',
-                    message: `Runner installed ${result.targetVersion}; handing over cleanly`,
+                    message: handoffMode === 'forced'
+                        ? `Runner installed ${result.targetVersion}; stopping conversations and handing over now`
+                        : `Runner installed ${result.targetVersion}; handing over cleanly`,
                 }
             }
             if (process.env.BERRY_RUNNER_SUPERVISED === '1') {

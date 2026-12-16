@@ -1,39 +1,14 @@
 import { execFile } from 'node:child_process'
-import { createHash, verify } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { downloadVerifiedOta } from './otaDownload'
+import { OTA_GITHUB_ORIGIN, OTA_KEY, OTA_MIRROR_ORIGIN, OTA_TARGETS, parseOta, type OtaManifest } from '@berry/protocol/otaManifest'
 
-// Also pinned by the publisher and the server-side cache. Replacing the key requires
-// a release signed by the existing key first; no key material comes from the network.
-export const OTA_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAArj9hBSRUEeiSIKMaTBB3owJuRyPoQg+W4vpCj0YjM0=
------END PUBLIC KEY-----
-`
-const origin = 'https://berry.ucyy.cn/ota'
-const github = 'https://github.com/miuiadmin/berry-bot/releases'
-const stable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
+export { OTA_KEY, parseOta } from '@berry/protocol/otaManifest'
+
+const origin = OTA_MIRROR_ORIGIN
+const github = OTA_GITHUB_ORIGIN
 const maxManifest = 16384
-const maxArchive = 512 * 1024 * 1024
-const targets = ['darwin-arm64', 'darwin-x64', 'linux-x64-baseline', 'linux-arm64', 'windows-x64']
-type Asset = { size: number; sha256: string }
-type Manifest = { version: string; assets: Record<string, Asset> }
-
-export function parseOta(text: string, version?: string, key = OTA_KEY): Manifest {
-    if (Buffer.byteLength(text) > maxManifest) throw new Error('Oversized OTA manifest')
-    const { payload, signature } = JSON.parse(text)
-    if (typeof payload !== 'string' || typeof signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
-        || !verify(null, Buffer.from(payload), key, Buffer.from(signature, 'base64'))) throw new Error('Invalid OTA signature')
-    const data: Manifest = JSON.parse(payload)
-    if (typeof data.version !== 'string' || !stable.test(data.version) || (version && data.version !== version)) {
-        throw new Error('Unexpected OTA version')
-    }
-    if (Object.keys(data.assets).length !== targets.length) throw new Error('Incomplete OTA release')
-    for (const target of targets) {
-        const asset = data.assets[`berry-bot-${target}-${data.version}.tar.gz`]
-        if (!asset || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maxArchive
-            || typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256)) throw new Error('Invalid OTA asset')
-    }
-    return data
-}
+const stable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 
 // macOS system curl uses the managed system trust store. No shell, .curlrc, user
 // credential headers, certificate exceptions, redirected HTTP or arbitrary URLs.
@@ -69,7 +44,7 @@ async function readBounded(url: string, limit: number, seconds: number): Promise
     }
 }
 
-export async function discoverOta(requested?: string, read = readBounded, key = OTA_KEY): Promise<Manifest> {
+export async function discoverOta(requested?: string, read = readBounded, key = OTA_KEY): Promise<OtaManifest> {
     const version = requested?.replace(/^v/, '')
     if (requested !== undefined && (!version || !stable.test(version))) throw new Error('Expected a stable OTA version')
     // Query both: an out-of-date cache must not hide a newer signed release.
@@ -103,13 +78,13 @@ const racedDownloadOptions = {
 }
 
 export async function acquireOta(
-    manifest: Manifest,
+    manifest: OtaManifest,
     name: string,
     resume: typeof downloadVerifiedOta = downloadVerifiedOta,
     read = readBounded,
 ): Promise<Uint8Array> {
     const expected = manifest.assets[name]
-    if (!expected || !targets.some(t => name === `berry-bot-${t}-${manifest.version}.tar.gz`)) throw new Error('Unexpected OTA asset')
+    if (!expected || !OTA_TARGETS.some(t => name === `berry-bot-${t}-${manifest.version}.tar.gz`)) throw new Error('Unexpected OTA asset')
     const mirror = `${origin}/${manifest.version}/${name}`
     const githubAsset = `${github}/download/v${manifest.version}/${name}`
     // Static mirror first (it wins probe ties), GitHub in the same race so a

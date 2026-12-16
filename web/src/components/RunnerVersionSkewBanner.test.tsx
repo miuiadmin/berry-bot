@@ -384,7 +384,7 @@ describe('RunnerVersionSkewBanner', () => {
 
         fireEvent.click(screen.getByTestId('runner-version-skew-upgrade-old'))
 
-        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('old'))
+        await waitFor(() => expect(upgradeMachineRunnerMock).toHaveBeenCalledWith('old', {}))
         expect(await screen.findByText(/Waiting for the device to reconnect/)).toBeInTheDocument()
         expect(screen.getByTestId('runner-version-skew-upgrade-old')).toBeDisabled()
         expect(screen.queryByTestId('runner-version-skew-restart-error')).not.toBeInTheDocument()

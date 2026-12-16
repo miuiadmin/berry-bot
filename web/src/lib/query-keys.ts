@@ -22,6 +22,8 @@ export const queryKeys = {
     machines: ['machines'] as const,
     /** Under `['machines']` on purpose: an upgrade invalidates the machines prefix and this read is refreshed with it. */
     attendedUpgrades: ['machines', 'attended-upgrade'] as const,
+    /** The Core's own upgrade: live phase while it runs, the last receipt after. */
+    hubUpgrade: ['hub-upgrade'] as const,
     sqliteStorage: ['sqlite-storage'] as const,
     hubSettings: ['hub-settings'] as const,
     agentModelConfig: ['agent-model-config'] as const,
