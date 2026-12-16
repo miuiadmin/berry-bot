@@ -110,3 +110,20 @@
 3. 该设备有活跃会话时触发 OTA 重启（跨交接）：轮询 `/sessions/<id>` 全程 `active:true`，`resumingSince` 有写入有清除，无 `handoffLost`；期间 Web 与 Android 各发一条消息都落在原会话。
 4. Android：behind 标记与开关同现；关掉后下一轮不再升级（抓包确认 PUT 只带一个字段）；横幅文案与 Web 一致。
 5. 日志封顶：72 小时后 `launchd-bootstrap.out` 不超上限，遗留 fd 启动即回收且末 64KiB 已进会话日志。
+
+## 6. 循环任务「会话暂时无法恢复，正在重试」永不复原（2026-12-16，0.2.9）
+
+**现象**：一个每 10 分钟的循环任务在会话被停止后，一直显示「会话暂时无法恢复，正在重试」，整段时间都是这一句。
+
+**根因**（两处叠加）：
+1. `hub/src/sync/sessionWakeGate.ts` 对 `session.stopped` 直接拒绝（`user_stopped`）——「主人停掉的会话只有人手能重开」，这是对的；
+2. 但 `hub/src/sync/sessionTaskRunner.ts` 的 `taskErrorCodeFor` 把 `user_stopped` 折进 `session_unavailable`，而那句话是「正在重试」。于是任务每个周期都在宣告一次"正在重试"，而重试永远不会成功。
+
+另外 `sleep` 中的暂停态会把原因藏起来（`taskStatus` 先看 `paused`），所以即便停下来也看不到为什么。
+
+**修法**：
+- 新增任务错误码 `session_stopped`（`shared/src/sessionTasks.ts`），`user_stopped` 映射到它；`session_unavailable` 只留给真正瞬时的复活失败。文案四语两端同步（Web `tasks.sessionStopped`、Android `tasks_error_session_stopped`）。
+- 只能人手解开的原因（`session_stopped` / `session_archived`）连续拒绝 3 次、且该任务没有已排队待发提示时，任务**自行暂停**并带上原因（`SESSION_TASK_HAND_ONLY_PAUSE_AFTER`）——循环不再假装在重试；有排队提示的任务保持既有行为（跳过槽位、按小时记一行），不误伤。
+- 暂停态也显示原因（Web `tasks.pausedWithReason`、Android `tasks_paused_with_reason`），否则「已暂停」会藏掉唯一可操作的信息。
+
+**证明**：`hub/src/sync/sessionTaskHandOnly.test.ts`（映射 + 3 次后暂停 + 归档保留自身原因 + 未达次数仍 active）、`web/src/lib/sessionTasks.test.ts`、Android `taskErrorText` 映射。

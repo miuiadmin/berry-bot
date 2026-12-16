@@ -2482,4 +2482,6 @@
     <string name="machines_auto_upgrade_label">让中枢自动升级设备上的 Agent</string>
     <string name="machines_auto_upgrade_description">设备上报的版本落后于中枢时，中枢会直接让它走签名 OTA 升到中枢这一版，不需要在那台机器上开操作、也不需要开会话。</string>
     <string name="chat_inactive_resuming">正在恢复这个会话…</string>
+    <string name="tasks_error_session_stopped">会话已被停止，重开该会话后循环任务会继续</string>
+    <string name="tasks_paused_with_reason">已暂停 · %1$s</string>
 </resources>

@@ -91,10 +91,13 @@ export function taskErrorCodeFor(wakeCode: string): SessionTaskErrorCode {
             return 'machine_offline'
         case 'session_archived':
             return 'session_archived'
+        case 'user_stopped':
+            // Only a hand reopens a session its owner stopped. Saying "retrying" here was a promise nothing could keep:
+            // the loop re-armed every interval and said it again, for as long as the stop stood (2026-12-16).
+            return 'session_stopped'
         case 'resume_unavailable':
         case 'resume_failed':
         case 'session_not_found':
-        case 'user_stopped':
         case 'access_denied':
             return 'session_unavailable'
         default:
@@ -106,6 +109,12 @@ export function taskErrorCodeFor(wakeCode: string): SessionTaskErrorCode {
 function nextPrompt(task: StoredSessionTask): string | undefined {
     return task.kind === 'queue' ? task.items[task.runCount] : task.items[0]
 }
+
+/**
+ * How many refusals in a row, whose cause only a person can clear, a task stays active through before it is paused.
+ * Three: long enough that a reopen already under way is not raced, short enough that a dead loop stops repeating itself.
+ */
+export const SESSION_TASK_HAND_ONLY_PAUSE_AFTER = 3
 
 /** A stop, edit or competing delivery won before the insert committed. */
 class TaskSuperseded extends Error {}
@@ -124,6 +133,12 @@ export class SessionTaskRunner {
     private readonly pendingWakeAttempts = new Map<string, number>()
     /** Continuous observation only: an explicit Retry starts its own grace. */
     private readonly waitingSince = new Map<string, { localId: string; at: number }>()
+    /**
+     * Refusals in a row whose cause only a hand can clear (a session its owner stopped, an archived one). A task that
+     * can never run must not keep announcing a retry: after `SESSION_TASK_HAND_ONLY_PAUSE_AFTER` it is paused with the
+     * reason, which is a state a person can act on (and one they can resume).
+     */
+    private readonly handOnlyRefusals = new Map<string, number>()
     /** Per task: the prompt that was waiting and the time of the last skipped slot written to the history. */
     private readonly skipRecordedAt = new Map<string, { pendingLocalId: string; at: number }>()
     private lastPruneAt = 0
@@ -343,6 +358,23 @@ export class SessionTaskRunner {
         this.recordWakeFailure(task, {
             type: 'refused', failure: { code: session.archived ? 'session_archived' : 'user_stopped', message: '' }
         })
+        // Nothing on this side can lift a stop or an archive. Saying "retrying" every interval, for hours, is the notice
+        // the loop task used to carry (2026-12-16): after a few refusals it is paused with the reason instead. A task
+        // whose prompt is already queued (`pendingLocalId`) is not that case — it is waiting for that prompt, its grid
+        // keeps moving and its history records the skipped slots, which is the established behaviour.
+        if (task.pendingLocalId !== null) return true
+        const refusals = (this.handOnlyRefusals.get(task.id) ?? 0) + 1
+        this.handOnlyRefusals.set(task.id, refusals)
+        if (refusals >= SESSION_TASK_HAND_ONLY_PAUSE_AFTER && task.state === 'active') {
+            const now = this.now()
+            this.deps.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, now)
+            const code: SessionTaskErrorCode = session.archived ? 'session_archived' : 'session_stopped'
+            this.deps.store.sessionTasks.setError(task.id, code, now)
+            this.deps.log?.('[session-task] paused: only a hand can open this session', {
+                taskId: task.id, sessionId: task.sessionId, code, refusals
+            })
+            this.changed(task)
+        }
         return true
     }
 
@@ -519,6 +551,7 @@ export class SessionTaskRunner {
             return
         }
         const outcome = await this.deps.wake(sessionId)
+        if (outcome.type === 'active' || outcome.type === 'deferred') this.clearHandOnlyRefusals(task.id)
         const current = this.deps.store.sessionTasks.getById(task.id)
         if (!current || current.state !== 'active' || current.pendingLocalId !== localId || this.held.has(task.id)) return
         if (outcome.type === 'active') {
@@ -577,6 +610,10 @@ export class SessionTaskRunner {
             attempt:run.runNumber ?? task.runCount,
             durationMs:Math.max(0,run.now - (run.scheduledFor ?? task.nextRunAt ?? run.now)),
         })
+    }
+
+    private clearHandOnlyRefusals(taskId: string): void {
+        this.handOnlyRefusals.delete(taskId)
     }
 
     private changed(task: StoredSessionTask, storeChanged: boolean = true): void {

@@ -2503,4 +2503,6 @@
     <string name="machines_auto_upgrade_label">Разрешить хабу обновлять агентов самому</string>
     <string name="machines_auto_upgrade_description">Если устройство сообщает сборку старше этой, хаб просит его перейти на неё по подписанному OTA — без оператора на хосте и без сессии.</string>
     <string name="chat_inactive_resuming">Восстанавливаю сеанс…</string>
+    <string name="tasks_error_session_stopped">Остановлен владельцем; откройте сеанс — и задача продолжится</string>
+    <string name="tasks_paused_with_reason">Приостановлено · %1$s</string>
 </resources>

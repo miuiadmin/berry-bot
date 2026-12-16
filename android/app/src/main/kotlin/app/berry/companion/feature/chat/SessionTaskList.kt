@@ -173,6 +173,7 @@ internal fun taskErrorText(code: String): String = when (code) {
     SessionTaskError.MACHINE_OFFLINE -> stringResource(R.string.tasks_error_machine_offline)
     SessionTaskError.SESSION_UNAVAILABLE -> stringResource(R.string.tasks_error_session_unavailable)
     SessionTaskError.SESSION_ARCHIVED -> stringResource(R.string.tasks_error_session_archived)
+    SessionTaskError.SESSION_STOPPED -> stringResource(R.string.tasks_error_session_stopped)
     SessionTaskError.PROMPT_INDETERMINATE -> stringResource(R.string.tasks_error_prompt_indeterminate)
     SessionTaskError.PROMPT_NOT_TAKEN -> stringResource(R.string.tasks_error_prompt_not_taken)
     else -> stringResource(R.string.tasks_error_send_failed)
@@ -262,7 +263,11 @@ private fun SessionTaskRow(
                     // The visible line counts down every minute.
                     val kind = taskStatusKind(task, now)
                     val text = when (kind) {
-                        TaskStatusKind.PAUSED -> stringResource(R.string.tasks_paused)
+                        // A pause the hub made *for a reason* says the reason (web `tasks.pausedWithReason`): "paused"
+                        // alone hides the only thing a person can act on.
+                        TaskStatusKind.PAUSED -> task.lastError?.let { code ->
+                            stringResource(R.string.tasks_paused_with_reason, taskErrorText(code))
+                        } ?: stringResource(R.string.tasks_paused)
                         TaskStatusKind.HELD_UP -> taskErrorText(task.lastError.orEmpty())
                         TaskStatusKind.WAITING -> stringResource(R.string.tasks_sent_waiting)
                         TaskStatusKind.STARTING -> stringResource(R.string.tasks_starting)

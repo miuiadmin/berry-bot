@@ -88,6 +88,11 @@ object SessionTaskError {
     const val SESSION_UNAVAILABLE = "session_unavailable"
     /** The session is archived; nothing wakes an archived session. */
     const val SESSION_ARCHIVED = "session_archived"
+    /**
+     * Its owner stopped it: no wake reopens one, only a hand does. Not a retry in progress — the task waits for that hand
+     * (web `session_stopped`). Folding this into [SESSION_UNAVAILABLE] made a loop task say "retrying" forever.
+     */
+    const val SESSION_STOPPED = "session_stopped"
     /** The prompt was sent, but whether the agent took it is unknown. */
     const val PROMPT_INDETERMINATE = "prompt_indeterminate"
     /** The prompt was sent and the session was woken repeatedly, but the agent never took it. */

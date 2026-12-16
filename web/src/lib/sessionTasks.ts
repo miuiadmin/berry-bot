@@ -342,7 +342,15 @@ export type TaskStatus = { text: string; tone: 'normal' | 'warning'; /** What a 
 
 /** One line under a task: when it runs next, or what is holding it up. */
 export function taskStatus(task: SessionTask, t: Translate, now: number = Date.now()): TaskStatus {
-    if (task.state === 'paused') return { text: t('tasks.paused'), tone: 'normal', live: t('tasks.paused') }
+    if (task.state === 'paused') {
+        // A task the hub paused *because of a reason* says the reason: "paused" alone would hide why, and why is the
+        // only thing a person can act on (the hub pauses a loop whose session only a hand can open).
+        if (task.lastError) {
+            const text = t('tasks.pausedWithReason', { reason: taskErrorText(task.lastError, t) })
+            return { text, tone: 'warning', live: text }
+        }
+        return { text: t('tasks.paused'), tone: 'normal', live: t('tasks.paused') }
+    }
     if (task.lastError) {
         const text = taskErrorText(task.lastError, t)
         return { text, tone: 'warning', live: text }
@@ -376,6 +384,9 @@ export function taskErrorText(code: SessionTaskErrorCode, t: Translate): string 
             return t('tasks.sessionUnavailable')
         case 'session_archived':
             return t('tasks.sessionArchived')
+        case 'session_stopped':
+            // Not a retry: no wake reopens a session its owner stopped. The task waits for the hand that does.
+            return t('tasks.sessionStopped')
         case 'prompt_indeterminate':
             return t('tasks.promptIndeterminate')
         case 'prompt_not_taken':
@@ -408,6 +419,7 @@ const RUN_FAILED_REASON_KEY: Record<SessionTaskErrorCode, string> = {
     machine_offline: 'tasks.run.failedReason.machine_offline',
     session_unavailable: 'tasks.run.failedReason.session_unavailable',
     session_archived: 'tasks.run.failedReason.session_archived',
+    session_stopped: 'tasks.run.failedReason.session_stopped',
     prompt_indeterminate: 'tasks.run.failedReason.prompt_indeterminate',
     prompt_not_taken: 'tasks.run.failedReason.prompt_not_taken',
     send_failed: 'tasks.run.failedReason.send_failed'
@@ -439,6 +451,7 @@ const TASK_ERROR_CODES: readonly SessionTaskErrorCode[] = [
     'machine_offline',
     'session_unavailable',
     'session_archived',
+    'session_stopped',
     'prompt_indeterminate',
     'prompt_not_taken',
     'send_failed'

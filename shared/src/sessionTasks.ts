@@ -43,8 +43,10 @@ export type SessionTaskState = z.infer<typeof SessionTaskStateSchema>
  * and shows the reason, so it goes on by itself once the cause is gone.
  *
  * - `machine_offline`: the session's machine has no runner.
- * - `session_unavailable`: the session cannot be resumed right now.
+ * - `session_unavailable`: the session cannot be resumed right now (a transient resume failure).
  * - `session_archived`: the session is archived; nothing wakes an archived session.
+ * - `session_stopped`: its owner stopped it. No wake opens it again — only a hand does — so this one is not a retry in
+ *   progress, and a task carrying it waits for that hand instead of claiming it is trying.
  * - `prompt_indeterminate`: the prompt was sent, but whether the agent took it is unknown;
  *   the queued-message bar offers Retry or Discard.
  * - `prompt_not_taken`: the prompt was sent and the session was woken repeatedly, but the
@@ -55,6 +57,13 @@ export const SessionTaskErrorCodeSchema = z.enum([
     'machine_offline',
     'session_unavailable',
     'session_archived',
+    /**
+     * The owner stopped this session (`user_stopped`): a wake never resumes it, so the task waits for a hand.
+     *
+     * It used to be folded into `session_unavailable`, whose copy says "retrying" — which was a promise nothing could
+     * keep: the loop task re-armed every interval and said it again, for as long as the stop stood.
+     */
+    'session_stopped',
     'prompt_indeterminate',
     'prompt_not_taken',
     'send_failed'

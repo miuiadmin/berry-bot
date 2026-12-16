@@ -42,6 +42,7 @@ const t = (key: string, params?: Record<string, string | number>) => {
         'tasks.dueNow': 'Due now',
         'tasks.waitingForMachine': 'waiting for machine',
         'tasks.sessionUnavailable': 'cannot resume; retrying',
+        'tasks.sessionStopped': 'stopped; reopen to continue',
         'tasks.sessionArchived': 'archived',
         'tasks.promptIndeterminate': 'take unknown',
         'tasks.promptNotTaken': 'not taken',
@@ -58,6 +59,7 @@ const t = (key: string, params?: Record<string, string | number>) => {
         'tasks.run.failedWith': 'failed: {reason}',
         'tasks.run.failedReason.machine_offline': 'reason: machine was offline',
         'tasks.run.failedReason.session_unavailable': 'reason: session could not be resumed',
+        'tasks.run.failedReason.session_stopped': 'reason: its owner stopped the session',
         'tasks.run.failedReason.session_archived': 'reason: session was archived',
         'tasks.run.failedReason.prompt_indeterminate': 'reason: take unknown',
         'tasks.run.failedReason.prompt_not_taken': 'reason: not taken',
@@ -361,6 +363,8 @@ describe('taskStatus', () => {
     it('has its own sentence for every reason the hub records', () => {
         expect(taskErrorText('machine_offline', t)).toBe('waiting for machine')
         expect(taskErrorText('session_unavailable', t)).toBe('cannot resume; retrying')
+        // Not a retry: a stop its owner made is only lifted by hand, so the task says what it is waiting for.
+        expect(taskErrorText('session_stopped', t)).toBe('stopped; reopen to continue')
         expect(taskErrorText('session_archived', t)).toBe('archived')
         expect(taskErrorText('prompt_indeterminate', t)).toBe('take unknown')
         expect(taskErrorText('prompt_not_taken', t)).toBe('not taken')
@@ -416,6 +420,7 @@ describe('run history lines', () => {
             machine_offline: 'reason: machine was offline',
             session_unavailable: 'reason: session could not be resumed',
             session_archived: 'reason: session was archived',
+            session_stopped: 'reason: its owner stopped the session',
             prompt_indeterminate: 'reason: take unknown',
             prompt_not_taken: 'reason: not taken',
             send_failed: 'reason: send failed'
@@ -426,6 +431,8 @@ describe('run history lines', () => {
         }
         // The row keeps its own sentence for the same code.
         expect(taskErrorText('session_unavailable', t)).toBe('cannot resume; retrying')
+        // Not a retry: a stop its owner made is only lifted by hand, so the task says what it is waiting for.
+        expect(taskErrorText('session_stopped', t)).toBe('stopped; reopen to continue')
     })
 
     it('numbers a queue run and names a repeat task', () => {
