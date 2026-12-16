@@ -438,7 +438,11 @@ internal fun RowScope.WaitingRowActions(
     when {
         row.fromTask -> Unit // The task owns delivery. Skip and a read-only check are the only choices.
         row.indeterminate -> SendLineButton(
-            stringResource(R.string.pending_action_retry), row.canAct && !row.steerPending, { onRetry(row.id) }, "pending-row-retry", ink, overhang,
+            // A row the agent proved it never received is resent by hand — the same guarded action, named for what it is.
+            stringResource(
+                if (row.deliveryVerdict == "absent") R.string.pending_action_resend else R.string.pending_action_retry
+            ),
+            row.canAct && !row.steerPending, { onRetry(row.id) }, "pending-row-retry", ink, overhang,
         ) {
             // The web's ↻: the font's own glyph, as on it.
             Text(text = "↻", style = sendGlyphStyle, color = ink)

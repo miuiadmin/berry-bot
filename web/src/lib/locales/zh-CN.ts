@@ -1239,6 +1239,7 @@ export default {
   'queuedMessages.steerOutcomeUnknown': '接收状态未确认，请先核验，避免重复发送。',
   'queuedMessages.compactionPending': '正在压缩上下文，等待消息接收确认',
   'queuedMessages.retryOutcome': '重试不确定的消息发送',
+  'queuedMessages.resendAbsent': '重新发送（Agent 从未收到）',
   'queuedMessages.fromTask': '来自任务',
   'queuedMessages.skipTaskPrompt': '跳过这条消息',
   'queuedMessages.retryFailed': '重试失败',

@@ -1165,6 +1165,7 @@ export default {
   'queuedMessages.steerOutcomeUnknown': '重複送信を避けるため、まず配信状態を確認してください。',
   'queuedMessages.compactionPending': 'コンテキストを圧縮中 — メッセージの受け付け待ち',
   'queuedMessages.retryOutcome': '不確かな配信を再試行',
+  'queuedMessages.resendAbsent': '再送信（エージェントは受け取っていません）',
   'queuedMessages.fromTask': 'タスクから',
   'queuedMessages.skipTaskPrompt': 'このメッセージをスキップ',
   'queuedMessages.retryFailed': '再試行に失敗しました',

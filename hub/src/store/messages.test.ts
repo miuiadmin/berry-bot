@@ -1649,3 +1649,19 @@ describe('tool-call upsert memo (callId→rowId LRU)', () => {
     })
 })
 
+
+describe('a row the agent proved it never received', () => {
+    it('is still a row a person may resend — the retry path sees it as unresolved, not as queued', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('resend', { path: '/tmp', flavor: 'dsh' }, null, 'default')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'ping' } }, 'lid-absent')
+        store.messages.markMessagesIndeterminate(session.id, ['lid-absent'])
+        store.messages.markMessagesVerified(session.id, 'lid-absent', 'absent', Date.now())
+
+        // The explicit resend is the retry path: it looks the row up as unresolved (never as deliverable), probes the
+        // agent, and only then re-sends. `absent` must be visible to it, or the verified row would have no way out.
+        const lookup = store.messages.lookupQueuedMessage(session.id, 'lid-absent')
+        expect(lookup.status).toBe('indeterminate')
+        expect(store.messages.getLocalMessageStates(session.id, ['lid-absent'])[0]?.deliveryState).toBe('absent')
+    })
+})

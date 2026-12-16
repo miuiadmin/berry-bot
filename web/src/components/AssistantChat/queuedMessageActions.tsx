@@ -104,6 +104,8 @@ export type QueuedRowActions = {
     deliveryPending: boolean
     checkDelivery?: () => void
     retryOutcome: () => void
+    /** The row's own word for that action: "resend" for a delivery the agent proved it never received. */
+    retryLabelKey?: 'queuedMessages.retryOutcome' | 'queuedMessages.resendAbsent'
     retryPending: boolean
 }
 
@@ -798,6 +800,7 @@ function useQueuedMessageActions(input: {
                 addToastNow({ title: tNow(key), body: '', sessionId, url: window.location.href })
             }) : undefined,
             retryOutcome: () => run(() => retry.mutateAsync({ sessionId, messageId: msg.id })),
+            retryLabelKey: msg.deliveryVerdict === 'absent' ? 'queuedMessages.resendAbsent' : 'queuedMessages.retryOutcome',
             retryPending,
         }
     }, [assistantApi, sessionId, queuedOperationPending, abortedSendWordsVersion])

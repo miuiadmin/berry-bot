@@ -1235,6 +1235,7 @@ export default {
   'queuedMessages.steerOutcomeUnknown': 'Проверьте доставку перед повтором, чтобы избежать дубликатов.',
   'queuedMessages.compactionPending': 'Сжатие контекста — ожидание подтверждения приёма сообщения',
   'queuedMessages.retryOutcome': 'Повторить неопределённую доставку',
+  'queuedMessages.resendAbsent': 'Отправить снова (агент это не получал)',
   'queuedMessages.fromTask': 'Из задачи',
   'queuedMessages.skipTaskPrompt': 'Пропустить это сообщение',
   'queuedMessages.retryFailed': 'Повтор не удался',

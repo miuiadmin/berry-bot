@@ -148,4 +148,7 @@
 - Web：`api.verifyDelivery`、`markMessagesVerified`、SSE `delivery-verified`、横幅四态（`deliveryHeld/deliveryAbsent/deliveryUnknown`），「核验状态」按钮现在真的会得到答案。
 - Android：`DecryptedMessage.deliveryVerdict/VerifiedAt`、`QueuedRowUi.deliveryVerdict`、`deliveryNoticeAt` 四态、`BerryApi.verifyDelivery`、四语言文案。
 
-未做（下一轮）：Android 行内的「核验」按钮（现在只有文案与模型；动作仍是 ↻ 重试语义），以及把 `absent` 的手动重发做成显式入口（当前用删除后重发）。
+补完（本轮）：
+
+- **`absent` 的一键重发**：`lookupQueuedMessage` 与 `claimIndeterminateMessage` 现在把 `unverified`/`absent` 当作"未解决、可由人释放"的行，于是既有的重发通道（先向 CLI 取消探测，证明没被持有/挪用，再重发）可以服务它们——**仍然只有人点它才会发生**。Web 行内 ↻ 在 `absent` 时改称"重新发送（Agent 从未收到）"。
+- **Android 行内核验**：`ChatViewModel.checkQueuedDelivery` 先调 `api.verifyDelivery`（8s 上限），按裁决落地（invoked → 消费；held → 保持派发中；absent/unknown → 未定），Core 答 `unsupported` 或超时才退回旧的队列状态读取；`absent` 行的动作改称"重发"。

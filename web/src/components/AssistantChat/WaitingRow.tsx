@@ -109,8 +109,10 @@ export function WaitingRow(props: { msg: DecryptedMessage; position: number; act
                 {actions?.needsResolution && !fromTask && !actions.waitingForCompaction ? (
                     <button
                         type="button"
-                        aria-label={t('queuedMessages.retryOutcome')}
-                        title={t('queuedMessages.retryOutcome')}
+                        // The same primitive, named for what it is here: a row the agent proved it never received is
+                        // resent by hand, and the hub still probes the agent before it re-sends.
+                        aria-label={t(actions.retryLabelKey ?? 'queuedMessages.retryOutcome')}
+                        title={t(actions.retryLabelKey ?? 'queuedMessages.retryOutcome')}
                         disabled={actions.retryPending}
                         onClick={actions.retryOutcome}
                         onMouseDown={(e) => e.preventDefault()}

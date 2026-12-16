@@ -8403,6 +8403,33 @@ class ChatViewModel internal constructor(
     private suspend fun checkQueuedDelivery(store: MessageWindowStore, snapshot: WindowMessage): ChatNotice {
         val key = snapshot.localId ?: return ChatNotice.DeliveryUncertain
         val ids = listOf(key)
+        // Ask the only process that can answer first (`verify-delivery`, web `api.verifyDelivery`): reading the row back
+        // could only repeat the state it was in, which is what made this action feel like it did nothing.
+        val asked = try {
+            withTimeoutOrNull(8_000L) { api.verifyDelivery(sessionId, ids) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        val verdict = asked?.verdicts?.firstOrNull { it.localId == key }?.state
+        if (asked != null && !asked.unsupported) {
+            when (verdict) {
+                "invoked" -> {
+                    val invokedAt = asked.verdicts.firstOrNull { it.localId == key }?.invokedAt ?: System.currentTimeMillis()
+                    store.markConsumed(ids, invokedAt)
+                    return ChatNotice.PickupConfirmed
+                }
+                "held" -> {
+                    store.markDispatching(ids, onlyIf = mapOf(key to snapshot))
+                    return ChatNotice.AwaitingPickup
+                }
+                "absent", "unknown" -> {
+                    store.markIndeterminate(ids, onlyIf = mapOf(key to snapshot))
+                    return ChatNotice.DeliveryUncertain
+                }
+            }
+        }
         val result = try {
             withTimeoutOrNull(5_000L) { api.getQueuedState(sessionId, ids) }
         } catch (cancel: CancellationException) {

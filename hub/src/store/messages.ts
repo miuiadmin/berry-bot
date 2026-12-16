@@ -1616,7 +1616,9 @@ export function lookupQueuedMessage(
     if (row.delivery_state === 'dispatching') {
         return { status: 'dispatching' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
     }
-    if (row.delivery_state === 'indeterminate') {
+    // `unverified` (asked, the agent cannot say) and `absent` (proved never received) are both unresolved rows whose
+    // release is a person's: the retry path probes the agent before it re-sends, so it can serve them the same way.
+    if (row.delivery_state === 'indeterminate' || row.delivery_state === 'unverified' || row.delivery_state === 'absent') {
         return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
     }
 
@@ -1641,7 +1643,7 @@ export function claimIndeterminateMessage(
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
-              AND delivery_state = 'indeterminate'
+              AND delivery_state IN ('indeterminate', 'unverified', 'absent')
         `).run(sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `

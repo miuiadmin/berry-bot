@@ -2504,7 +2504,7 @@ class BerryApi internal constructor(
      * `POST /api/sessions/:id/messages/verify-delivery` — ask the agent whether it holds these rows and let the Core
      * settle them (web `api.verifyDelivery`). It never resends: a row proved never received waits for a person.
      */
-    suspend fun verifyDelivery(sessionId: String, localIds: List<String>): DeliveryVerifyResponseWire =
+    override suspend fun verifyDelivery(sessionId: String, localIds: List<String>): DeliveryVerifyResponseWire =
         request(
             "POST",
             url("api", "sessions", sessionId, "messages", "verify-delivery").build(),

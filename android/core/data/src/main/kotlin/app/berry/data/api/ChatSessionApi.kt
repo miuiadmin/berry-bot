@@ -158,6 +158,16 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
     /** `POST /api/sessions/:id/messages` — `{ok:true}`; the row arrives via SSE. */
     suspend fun sendMessage(sessionId: String, message: SendMessageRequest)
 
+    /**
+     * `POST /api/sessions/:id/messages/verify-delivery` — ask the agent whether it holds these rows (web
+     * `api.verifyDelivery`). It never resends; a row it proves it never received waits for a person.
+     */
+    suspend fun verifyDelivery(
+        sessionId: String,
+        localIds: List<String>
+    ): app.berry.protocol.wire.DeliveryVerifyResponseWire =
+        app.berry.protocol.wire.DeliveryVerifyResponseWire()
+
     /** `DELETE /api/sessions/:id/messages/:messageId` — `cancelled` or `invoked` (too late). */
     suspend fun cancelMessage(sessionId: String, messageId: String): CancelMessageResponse
 
