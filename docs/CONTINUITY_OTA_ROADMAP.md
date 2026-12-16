@@ -4,7 +4,13 @@
 
 背景：一次 OTA 交接后，会话看起来被暂停、重开请求 `499`、消息 `409`，中枢却是健康的；同时签名 OTA 镜像卡在旧版本、launchd 的输出文件涨到 376MB。这五件事是同一类问题的五个面：**证据存在于一端，却不被另一端当做证据**。
 
-## 0. 与 0.2.6 / 0.2.7 的关系（本人核对后的现状）
+## 0. 与 0.2.6 / 0.2.7 / 0.2.8 的关系（本人核对后的现状）
+
+**0.2.8 已把“升级过程本身”做厚**：`cli/src/runner/handoffIntent.ts`（首个安静窗口交接）、`upgradePending`（重复安装合并）、`cli/src/api/apiMachine.ts` 的实时进度上报、`hub/src/sync/agentUpgradeGate.ts` 的中枢侧门禁，以及 Android 的 `AgentUpgradeCoordinator` / `AgentUpgradeSession` / 重写的 `RunnerSkewBanner`、`MachinesScreen`（含四语言 19 条新文案）。因此本文 §3.4 里“交接期间的进度与去重”部分**已由 0.2.8 覆盖**，剩下的是“会话归属与停止原因”（`runnerEpoch` / `handoffLost`，仓库 0 命中）。
+
+仍未落地（本轮 grep 核实 0 命中）：`attendedUpgrade`（老 Agent 的人工命令投影）、`runnerEpoch` / `handoffLost`（交接后的会话归属与停止原因）、`resumingSince`（恢复中持久化）、Android 侧 `agentAutoUpgrade` 契约字段与设备页开关（0.2.8 重写了升级 UI，但没有这个开关）。
+
+### 0.1 更早的传输层
 
 并行工作已在 0.2.6–0.2.7 落地了**签名分发的传输层**：`ota-distribute.yml`（workflow_run 触发、离线校验 delta 重建、按平台优先级 reconcile）、`deploy/scripts/ota-delta.py` / `ota-distribute.py`、`cli/src/runner/otaDownload.ts` 的**有界多源竞速**与首字节停滞冷却。也就是说“镜像靠 VPS 自己拉 GitHub”这条烂链路已经被替换，本文件 §2 的排期因此去掉“镜像喂包”一项——它不再是缺口。
 
@@ -14,6 +20,8 @@
 
 | gap | 根因 | 工作量 | 依赖 |
 |---|---|---|---|
+| ~~传输层（镜像喂包）~~ | 0.2.6/0.2.7 已用 `ota-distribute.yml` + delta + 有界多源竞速替换 | — | 已完成 |
+| ~~交接进度与安装去重~~ | 0.2.8 `handoffIntent` / `upgradePending` / `agentUpgradeGate` / 实时进度 | — | 已完成 |
 | legacy-agents | 老 Agent 无 `upgrade-runner`，`hub/src/sync/agentAutoUpgrade.ts:70-72` 静默 `unsupported`，Hub 与客户端都不产出人工命令；`web/src/routes/settings/machines.tsx:647-651` 反而把按钮藏掉 | M | 无 |
 | log-rotation | launchd 的 `StandardOutPath` 是无上限追加 fd；仓库 `install.sh:192-204` 只生成 guard plist（写 `guard.log`），`launchd-runner.out` 来自遗留 `com.hapi.runner.plist`，没有任何轮转 | M | 无 |
 | resuming-metadata | `resuming` 只回给发起方；`resumeTails`/`reopenTails`（`hub/src/sync/syncEngine.ts:1014`）只在内存，刷新后 `useIsMutating`（`web/src/components/SessionChat.tsx:907`）读 false | M | 无 |
