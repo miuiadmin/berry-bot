@@ -81,8 +81,27 @@ describe('no-else-on-delivery-verdict', () => {
         expect(hits('no-else-on-delivery-verdict', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(1)
     })
 
-    it('accepts a `when` that names every verdict', () => {
-        const kotlin = 'fun notice(v: String?) = when (deliveryVerdict) {\n    DeliveryVerdicts.HELD -> 1\n    DeliveryVerdicts.LOST -> 2\n}\n'
+    it('accepts a `when` that names every verdict, even with an else for unknown values', () => {
+        const kotlin = 'fun notice(v: String?) = when (deliveryVerdict) {\n'
+            + '    DeliveryVerdicts.INVOKED -> 0\n    DeliveryVerdicts.HELD -> 1\n    DeliveryVerdicts.ABSENT -> 2\n'
+            + '    DeliveryVerdicts.LOST -> 3\n    DeliveryVerdicts.UNKNOWN -> 4\n    else -> 5\n}\n'
         expect(hits('no-else-on-delivery-verdict', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
+    })
+})
+
+describe('no-else-on-task-error-code', () => {
+    it('catches a code `when` whose else would name a new code wrongly', () => {
+        const kotlin = 'fun words(code: String) = when (code) {\n'
+            + '    SessionTaskError.MACHINE_OFFLINE -> 1\n    else -> 2\n}\n'
+        expect(hits('no-else-on-task-error-code', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(1)
+    })
+
+    it('accepts a `when` that names every code the protocol defines', () => {
+        const kotlin = 'fun words(code: String) = when (code) {\n'
+            + '    SessionTaskError.MACHINE_OFFLINE -> 1\n    SessionTaskError.SESSION_UNAVAILABLE -> 2\n'
+            + '    SessionTaskError.SESSION_ARCHIVED -> 3\n    SessionTaskError.SESSION_STOPPED -> 4\n'
+            + '    SessionTaskError.PROMPT_INDETERMINATE -> 5\n    SessionTaskError.PROMPT_NOT_TAKEN -> 6\n'
+            + '    SessionTaskError.SEND_FAILED -> 7\n    else -> 8\n}\n'
+        expect(hits('no-else-on-task-error-code', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
     })
 })

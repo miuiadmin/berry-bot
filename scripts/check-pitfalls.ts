@@ -32,6 +32,32 @@ type Rule = {
     except?: (file: string) => boolean
 }
 
+
+/** The codes the protocol defines, read from shared so the gate never keeps its own list. */
+function protocolValues(file: string, marker: string): string[] {
+    const source = readFileSync(join(root, file), 'utf8')
+    const start = source.indexOf(marker)
+    if (start === -1) return []
+    const open = source.indexOf('[', start)
+    const close = source.indexOf(']', open)
+    return [...source.slice(open + 1, close).matchAll(/'([^']+)'/g)].map((match) => match[1]!)
+}
+
+const TASK_ERROR_CODES = protocolValues('shared/src/sessionTasks.ts', 'SessionTaskErrorCodeSchema = z.enum([')
+const DELIVERY_VERDICTS = protocolValues('shared/src/deliveryVerify.ts', 'export const DELIVERY_VERDICTS')
+
+/**
+ * Does this `else` belong to a `when` that already names every value of the protocol enum? If it does, the `else` is
+ * only for an unknown value and the rule lets it pass; if it does not, the `else` is hiding a case.
+ */
+function elseHidesACase(text: string, index: number, subject: string, all: string[]): boolean {
+    const head = text.lastIndexOf(`when (${subject})`, index)
+    if (head === -1 || index - head > 2000) return false
+    const block = text.slice(head, index)
+    return all.some((value) => !block.includes(`"${value}"`) && !block.includes(`'${value}'`)
+        && !block.includes(value.toUpperCase().replace(/-/g, '_')))
+}
+
 const isTest = (file: string) => /\.(test|spec)\.[a-z]+$/.test(file) || /\/test\//.test(file) || /\/__tests__\//.test(file)
 
 export const RULES: Rule[] = [
@@ -40,7 +66,10 @@ export const RULES: Rule[] = [
         why: 'a wait with no end is the class this project spent 14 releases fixing: "accepted" became permanent (`nextAt: Infinity`) and a lost receipt blocked the upgrade gate until the Core restarted',
         dirs: ['hub/src', 'cli/src', 'web/src', 'shared/src'],
         extensions: ['.ts', '.tsx'],
-        matches: (line) => /\b(nextAt|deadlineAt|expiresAt|retryAt|waitUntil)\s*:\s*Infinity\b/.test(line),
+        matches: (line) =>
+            /\b(nextAt|deadlineAt|expiresAt|retryAt|waitUntil|holdUntil|verifyAt)\s*:\s*Infinity\b/.test(line)
+            // Any field that reads as a moment, not only the ones that have been wrong so far.
+            || /\b\w*(At|Until)\s*:\s*Infinity\b/.test(line),
     },
     {
         id: 'no-literal-delivery-states',
@@ -72,15 +101,29 @@ export const RULES: Rule[] = [
         except: (file) => isTest(file),
     },
     {
+        id: 'no-else-on-task-error-code',
+        why: 'a `when` over the task error codes ended in `else -> send_failed`, so a code the hub started sending read "sending failed" on Android while the Web named it (the `session_stopped` case)',
+        dirs: ['android/app/src/main/kotlin'],
+        extensions: ['.kt'],
+        matches: (line, _file, context) => {
+            if (!/^\s*else\s*->/.test(line)) return false
+            // Only a `when` about the task codes, and only when it is missing one.
+            const index = context.text.indexOf(line)
+            const head = context.text.lastIndexOf('when (code)', index)
+            if (head === -1 || index - head > 2000) return false
+            if (!context.text.slice(head, index).includes('SessionTaskError.')) return false
+            return elseHidesACase(context.text, index, 'code', TASK_ERROR_CODES)
+        },
+    },
+    {
         id: 'no-else-on-delivery-verdict',
         why: 'a `when` over the protocol verdicts ended in `else ->`, so a verdict the hub started sending fell through to a sentence about something else (the Web said "delivery unverified" while Android said "it may have run")',
         dirs: ['android/app/src/main/kotlin', 'android/core'],
         extensions: ['.kt'],
         matches: (line, _file, context) => {
             if (!/^\s*else\s*->/.test(line)) return false
-            // Only inside a `when` whose subject is the verdict: look back for its header in the same text.
-            const head = context.text.lastIndexOf('when (deliveryVerdict)', context.text.indexOf(line))
-            return head !== -1 && context.text.indexOf(line) - head < 1200
+            // Only inside a `when` whose subject is the verdict, and only when it is missing one.
+            return elseHidesACase(context.text, context.text.indexOf(line), 'deliveryVerdict', DELIVERY_VERDICTS)
         },
     },
 ]

@@ -1791,7 +1791,9 @@ export function markMessagesVerified(
     sessionId: string,
     localId: string,
     verdict: 'held' | 'absent' | 'lost' | 'unknown',
-    now: number
+    now: number,
+    /** Who is writing: an answer to `verify-delivery`, or the clock closing a row nobody could account for. */
+    actor: DeliveryActor = 'verify'
 ): boolean {
     const state: SteerDeliveryState = verdict === 'held'
         ? 'dispatching'
@@ -1800,7 +1802,7 @@ export function markMessagesVerified(
     // From-states are the whole guard: a verdict answers a question about an *unresolved* row. Writing it over a row that
     // has moved on (`queued` — the only deliverable state — or `dispatching`) silently drops the prompt, and writing
     // `held` over a settled `lost` row reopens a case the hub already closed.
-    const fromStates = sqlList(deliveryFromStates(state, 'verify'))
+    const fromStates = sqlList(deliveryFromStates(state, actor))
     const result = prepareCached(db, `
         UPDATE messages SET delivery_state = ?
         WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL

@@ -331,9 +331,11 @@ export class MessageStore {
         sessionId: string,
         localId: string,
         verdict: 'held' | 'absent' | 'lost' | 'unknown',
-        now: number
+        now: number,
+        /** `verify` for an answer to `verify-delivery`, `clock` for a row the passage of time closed. */
+        actor: 'verify' | 'clock' = 'verify'
     ): boolean {
-        return markMessagesVerified(this.db, sessionId, localId, verdict, now)
+        return markMessagesVerified(this.db, sessionId, localId, verdict, now, actor)
     }
 
     createdAtOf(sessionId: string, localId: string): number | null {

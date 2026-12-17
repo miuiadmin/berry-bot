@@ -170,14 +170,23 @@ internal fun taskStatusKind(task: SessionTask, now: Long): TaskStatusKind {
 
 /** A sentence for every reason the hub records on a task (web `taskErrorText`); one it does not know reads as a failed send. */
 @Composable
-internal fun taskErrorText(code: String): String = when (code) {
-    SessionTaskError.MACHINE_OFFLINE -> stringResource(R.string.tasks_error_machine_offline)
-    SessionTaskError.SESSION_UNAVAILABLE -> stringResource(R.string.tasks_error_session_unavailable)
-    SessionTaskError.SESSION_ARCHIVED -> stringResource(R.string.tasks_error_session_archived)
-    SessionTaskError.SESSION_STOPPED -> stringResource(R.string.tasks_error_session_stopped)
-    SessionTaskError.PROMPT_INDETERMINATE -> stringResource(R.string.tasks_error_prompt_indeterminate)
-    SessionTaskError.PROMPT_NOT_TAKEN -> stringResource(R.string.tasks_error_prompt_not_taken)
-    else -> stringResource(R.string.tasks_error_send_failed)
+internal fun taskErrorText(code: String): String = stringResource(taskErrorRes(code))
+
+/**
+ * The sentence for a code, as a resource id so a test can walk `SessionTaskErrorCodes.ALL` without a device. The `else`
+ * is for an unknown code only: every code the protocol defines has its own branch, and `ContractCoverageTest` fails the
+ * build when a new one arrives without one (the old `else -> send_failed` made a new code read "sending failed").
+ */
+@androidx.annotation.StringRes
+internal fun taskErrorRes(code: String): Int = when (code) {
+    SessionTaskError.MACHINE_OFFLINE -> R.string.tasks_error_machine_offline
+    SessionTaskError.SESSION_UNAVAILABLE -> R.string.tasks_error_session_unavailable
+    SessionTaskError.SESSION_ARCHIVED -> R.string.tasks_error_session_archived
+    SessionTaskError.SESSION_STOPPED -> R.string.tasks_error_session_stopped
+    SessionTaskError.PROMPT_INDETERMINATE -> R.string.tasks_error_prompt_indeterminate
+    SessionTaskError.PROMPT_NOT_TAKEN -> R.string.tasks_error_prompt_not_taken
+    SessionTaskError.SEND_FAILED -> R.string.tasks_error_send_failed
+    else -> R.string.tasks_error_send_failed
 }
 
 /** The units an interval is read in; each has the word alone and the counted form (web `UNIT_PHRASE_KEY`). */

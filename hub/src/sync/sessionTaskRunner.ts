@@ -614,7 +614,7 @@ export class SessionTaskRunner {
     private releaseExpiredPrompts(now: number): void {
         const store = this.deps.store.sessionTasks
         for (const released of store.releaseExpired(now, { except: new Set(this.held.keys()) })) {
-            this.deps.store.messages.markMessagesVerified(released.sessionId, released.localId, 'lost', now)
+            this.deps.store.messages.markMessagesVerified(released.sessionId, released.localId, 'lost', now, 'clock')
             this.waitingSince.delete(released.taskId)
             this.pendingWakeAttempts.delete(released.localId)
             this.deps.log?.('[session-task] released a prompt nobody could account for', {

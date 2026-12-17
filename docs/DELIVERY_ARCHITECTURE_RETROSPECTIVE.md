@@ -128,3 +128,24 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 
 同时把最后两处 `delivery_state IN ('…')` 字面量收进迁移表（`messages.ts` 用 `deliveryFromStates('lost','clock')`，
 `sessionTasks.ts` 用 `UNRESOLVED_STATES + 'lost'`）。
+
+## 彻底（二）：不变量本身有测试，契约覆盖有第三条腿（0.2.25）
+
+**活性矩阵**（`hub/src/sync/livenessMatrix.test.ts`，24 例）：`{repeat, queue} × {queued, dispatching, indeterminate,
+unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断言三件事——
+
+1. 没人能说明的提示在宽限内**自己**被释放（不看 kind、不看会话是否运行、不问任何人）；
+2. 仍可投递的 `queued` **不**被释放（等 Agent 不是死锁，释放会让同一提示执行两次）；
+3. 没有任何自动路径把行写回 `queued`；释放后行是 `lost`，循环继续（repeat 取下一槽、queue 取下一条）。
+
+顺带把 `markMessagesVerified` 的 actor 变成参数：核验回答走 `verify`，时钟关闭走 `clock` —— 矩阵里 `unverified`
+单元第一次跑就红了，因为时钟用"核验"的边去关一条 `unverified` 行，迁移表拒绝了它。**这就是矩阵的意义：它抓到了
+一条只靠场景用例永远走不到的边。**
+
+**契约第三条腿**（`android/app/src/test/.../ContractCoverageTest.kt`）：`taskErrorRes(code)` 抽成可测的纯函数，
+测试遍历 `SessionTaskErrorCodes.ALL`，要求每个码都有自己的句子（不再与 `send_failed` 共用）；`DeliveryVerdicts.ALL`
+校验五个裁决齐全。`gen:contracts` 保证常量与 shared 一致，门禁保证 `when` 不漏，这条保证**有话说**。
+
+**门禁扩到 6 条**：`no-infinite-wait` 现在匹配任何 `*At/*Until: Infinity`；新增 `no-else-on-task-error-code`，并且
+两条 `else` 规则都改成**按协议覆盖度判定**——`when` 已点名全部取值时 `else` 只兜未知值、放行；漏一个就报。协议里
+加一个码，CI 直接红，不需要谁记得。
