@@ -1843,7 +1843,7 @@ export function settleAbandonedDeliveries(
             SELECT id FROM messages
             WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL
               AND created_at < ?
-              AND delivery_state IN ('dispatching', 'indeterminate', 'unverified', 'absent')
+              AND delivery_state IN (${sqlList(deliveryFromStates('lost', 'clock'))})
             ORDER BY seq ASC
             LIMIT ?
         )

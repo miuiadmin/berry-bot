@@ -48,6 +48,7 @@
         "gen:tokens": "cd web && bun scripts/generate-tokens.ts",
         "gen:icons": "cd web && bun scripts/generate-icons.ts",
         "gen:contracts": "bun scripts/generate-contracts.ts",
+        "check:pitfalls": "bun scripts/check-pitfalls.ts",
         "gen:contracts:check": "bun scripts/generate-contracts.ts --check",
         "clean-session": "bun run hub/scripts/cleanup-sessions.ts",
         "release-all": "cd cli && bun run release-all"

@@ -108,3 +108,23 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
    下载仍然直连 github.com，在同一个网络上照样失败。
 
 测试：`UpdateCheckerTest` 覆盖"Core 答 200 → 不再问 GitHub""Core 404 → 回落 GitHub""下载地址改写到 Core 代理"。
+
+## 防复发：把复盘变成门禁（0.2.24）
+
+复盘的三条形状不再靠"记得"：
+
+`bun run check:pitfalls`（`scripts/check-pitfalls.ts`，CI 里 `pitfalls gate` 一步，5 条规则，每条写明它拦的是哪一次事故）：
+
+| 规则 | 拦的是什么 | 那次事故 |
+|---|---|---|
+| `no-infinite-wait` | `nextAt/deadlineAt/expiresAt/retryAt/waitUntil: Infinity` | 一次"已接受"变成永久（`nextAt: Infinity`），公司设备停在 0.2.19 |
+| `no-literal-delivery-states` | `delivery_state IN ('…')` 字面量（迁移表除外） | 四个写入者各写一份清单，`lost` 被读成 `queued` |
+| `no-literal-capability` | `deliveryVerify: true` 字面量 | 机器级能力位对没装应答器的进程也为真 |
+| `no-cached-remote-origin` | 类体/构造参数里缓存的远程地址（lambda 与函数内 `val` 放行） | Core 地址在构图时取一次，冷启动为 null，"未能核对发布版本"复活 |
+| `no-else-on-delivery-verdict` | `when (deliveryVerdict)` 里的 `else ->` | Web 说"待核验"、Android 说"可能已执行" |
+
+门禁自己有测试（`scripts/check-pitfalls.test.ts`，10 例）：每条规则既断言**抓得到**违规形状，也断言**放得过**正确写法——
+只放行不拦的规则等于注释，乱拦的规则会被删掉。当前仓库 0 命中。
+
+同时把最后两处 `delivery_state IN ('…')` 字面量收进迁移表（`messages.ts` 用 `deliveryFromStates('lost','clock')`，
+`sessionTasks.ts` 用 `UNRESOLVED_STATES + 'lost'`）。

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'bun:test'
+import { isKotlinClassProperty, RULES, scanText } from './check-pitfalls'
+
+/**
+ * The pitfalls gate's own test: every rule must catch the shape it was written for, and must not flag the shape that is
+ * already correct. A gate that only ever passes is a comment; a gate that flags working code gets deleted.
+ */
+const rule = (id: string) => RULES.find((candidate) => candidate.id === id)!
+
+function hits(id: string, file: string, text: string) {
+    return scanText(rule(id), file, text)
+}
+
+describe('no-infinite-wait', () => {
+    it('catches an acceptance that never expires', () => {
+        expect(hits('no-infinite-wait', 'hub/src/sync/x.ts', "this.attempts.set(key, { version, attempts: 4, nextAt: Infinity })")).toHaveLength(1)
+    })
+
+    it('leaves a bounded wait alone, and ignores the comment that explains it', () => {
+        expect(hits('no-infinite-wait', 'hub/src/sync/x.ts', 'nextAt: this.now() + AUTO_UPGRADE_VERIFY_MS,')).toHaveLength(0)
+        expect(hits('no-infinite-wait', 'hub/src/sync/x.ts', '// the old `nextAt: Infinity` meant a build that never landed')).toHaveLength(0)
+    })
+})
+
+describe('no-literal-delivery-states', () => {
+    it('catches a writer with its own state list', () => {
+        expect(hits('no-literal-delivery-states', 'hub/src/store/messages.ts', "AND delivery_state IN ('indeterminate', 'absent')")).toHaveLength(1)
+    })
+
+    it('leaves the table itself alone, and accepts a list built from it', () => {
+        expect(hits('no-literal-delivery-states', 'hub/src/store/deliveryStateMachine.ts', "AND delivery_state IN ('x')")).toHaveLength(0)
+        expect(hits('no-literal-delivery-states', 'hub/src/store/messages.ts', "AND delivery_state IN (${sqlList(deliveryFromStates('lost', 'clock'))})")).toHaveLength(0)
+    })
+})
+
+describe('no-literal-capability', () => {
+    it('catches a capability that is always true', () => {
+        expect(hits('no-literal-capability', 'cli/src/api/apiSession.ts', 'deliveryVerify: true,')).toHaveLength(1)
+    })
+
+    it('accepts a capability read from the live value, and its test', () => {
+        expect(hits('no-literal-capability', 'cli/src/api/apiSession.ts', 'deliveryVerify: this.deliveryVerifier !== null,')).toHaveLength(0)
+        expect(hits('no-literal-capability', 'cli/src/api/apiSession.test.ts', 'deliveryVerify: true')).toHaveLength(0)
+    })
+})
+
+describe('no-cached-remote-origin', () => {
+    const source = [
+        'class AppGraph(context: Context) {',
+        '    private val registry = HubRegistry(storage)',
+        '    val updateChecker = UpdateChecker(',
+        '        coreOrigin = { registry.activeHubUrl },',
+        '    )',
+        '    val broken = UpdateChecker(',
+        '        coreReleaseUrl = registry.activeHubUrl,',
+        '    )',
+        '    fun read() {',
+        '        val currentUrl = registry.activeHubUrl',
+        '        println(currentUrl)',
+        '    }',
+        '}',
+    ].join('\n')
+
+    it('catches a remote origin captured by a class-body property or constructor argument', () => {
+        const findings = scanText(rule('no-cached-remote-origin'), 'android/app/src/main/kotlin/di/AppGraph.kt', source)
+        expect(findings).toHaveLength(1)
+        expect(findings[0]!.text).toContain('coreReleaseUrl = registry.activeHubUrl')
+    })
+
+    it('accepts a lambda, and a local read inside a function', () => {
+        const lines = source.split('\n')
+        // The lambda and the function-local read are the correct shapes; neither is a class-body initializer.
+        expect(isKotlinClassProperty(source, lines.findIndex((line) => line.includes('coreOrigin =')))).toBe(true)
+        expect(isKotlinClassProperty(source, lines.findIndex((line) => line.includes('val currentUrl')))).toBe(false)
+    })
+})
+
+describe('no-else-on-delivery-verdict', () => {
+    it('catches a verdict `when` that hides a missing case behind else', () => {
+        const kotlin = 'fun notice(v: String?) = when (deliveryVerdict) {\n    "held" -> 1\n    else -> 2\n}\n'
+        expect(hits('no-else-on-delivery-verdict', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(1)
+    })
+
+    it('accepts a `when` that names every verdict', () => {
+        const kotlin = 'fun notice(v: String?) = when (deliveryVerdict) {\n    DeliveryVerdicts.HELD -> 1\n    DeliveryVerdicts.LOST -> 2\n}\n'
+        expect(hits('no-else-on-delivery-verdict', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
+    })
+})

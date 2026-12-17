@@ -10,6 +10,13 @@ import {
     type SessionTaskState
 } from '@berry/protocol'
 import { prepareCached } from './statementCache'
+import { UNRESOLVED_STATES } from './deliveryStateMachine'
+
+/**
+ * The rows the clock may close: still a question, plus the ones already settled as lost. Built from the table so the
+ * list has one home (`deliveryStateMachine.ts`) instead of one per SQL statement (2026-12-17 retrospective).
+ */
+const SQL_UNRESOLVED_AND_LOST = [...UNRESOLVED_STATES, 'lost'].map((state) => `'${state}'`).join(', ')
 
 /**
  * Hub-owned schedules that send prompts into a session unattended:
@@ -518,7 +525,7 @@ export class SessionTaskStore {
                       SELECT 1 FROM messages m
                       WHERE m.session_id = t.session_id AND m.local_id = t.pending_local_id
                         AND m.invoked_at IS NULL
-                        AND m.delivery_state IN ('indeterminate', 'unverified', 'absent', 'lost')
+                        AND m.delivery_state IN (${SQL_UNRESOLVED_AND_LOST})
                   )
                   ${exceptClause}
             `).all(now, ...except) as Array<{ task_id: string; session_id: string; local_id: string; run_count: number }>
