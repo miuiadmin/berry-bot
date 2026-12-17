@@ -334,4 +334,38 @@ class UpdateCheckerTest {
             assertFailsWith<UpdateFailureException> { checker(currentVersionCode = 1797065597).check() }.failure,
         )
     }
+
+    /**
+     * A phone on a network that blocks GitHub asks the Core it is paired with, and gets GitHub's own answer shape. When
+     * the Core is too old to have the proxy it answers 404 — that must read as "ask GitHub", not "nothing is published".
+     */
+    @Test
+    fun `asks the paired Core first, and falls back to GitHub when it cannot answer`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("not found"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(releaseJson()))
+        val viaCore = UpdateChecker(
+            client = OkHttpClient(),
+            currentVersionCode = 3284,
+            userAgent = "berry-android/0.0.1 (3284)",
+            releaseUrl = server.url("/latest").toString(),
+            coreReleaseUrl = server.url("/gh/api/repos/miuiadmin/berry-bot/releases/latest").toString(),
+        )
+        assertIs<UpdateCheckResult.Available>(viaCore.check())
+        assertEquals(true, server.takeRequest().path!!.startsWith("/gh/api/repos/"))
+        assertEquals("/latest", server.takeRequest().path)
+    }
+
+    @Test
+    fun `answers from the Core without touching GitHub when the Core can answer`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(releaseJson()))
+        val viaCore = UpdateChecker(
+            client = OkHttpClient(),
+            currentVersionCode = 3284,
+            userAgent = "berry-android/0.0.1 (3284)",
+            releaseUrl = server.url("/latest").toString(),
+            coreReleaseUrl = server.url("/gh/api/repos/miuiadmin/berry-bot/releases/latest").toString(),
+        )
+        assertIs<UpdateCheckResult.Available>(viaCore.check())
+        assertEquals(1, server.requestCount)
+    }
 }
