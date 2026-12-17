@@ -3,6 +3,9 @@ import type { DshResumeBinding } from '@berry/protocol/rpcMethods'
 import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore, type RecoveryCause, type RecoveryItem, type RecoveryRow, type RecoveryTarget } from '../store/recoveryStore'
 
+/** How often the recovery coordinator looks for a due item. */
+const RECOVERY_TICK_MS = 1000
+
 type Sources = {
     session(id: string): Session | undefined
     machine(id: string): Machine | undefined
@@ -50,7 +53,7 @@ export class RecoveryCoordinator {
 
     start(): void {
         if (this.timer) return
-        this.timer = setInterval(() => this.schedule(), 1000)
+        this.timer = setInterval(() => this.schedule(), RECOVERY_TICK_MS)
         this.timer.unref?.()
         this.schedule()
     }

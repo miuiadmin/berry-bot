@@ -5,6 +5,9 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { CODEX_WEBSOCKET_MAX_PAYLOAD } from '../websocketLimits';
 
+/** How long a gateway drain may take before it is finished regardless. */
+const CODEX_GATEWAY_DRAIN_MS = 60_000
+
 export const EnvelopeSchema = z.object({
     id: z.union([z.string(), z.number()]).optional(),
     method: z.string().optional(), params: z.unknown().optional(),
@@ -125,7 +128,7 @@ export async function startCodexGateway(options: {
             // A terminal can exit after dispatching /new but before its reply.
             // Keep the upstream alive until binding finishes; never lose the
             // new root or treat transport loss as proof the mutation failed.
-            drainTimer = setTimeout(finish, 60_000); drainTimer.unref(); drained();
+            drainTimer = setTimeout(finish, CODEX_GATEWAY_DRAIN_MS); drainTimer.unref(); drained();
         });
     });
     await new Promise<void>((resolve, reject) => {

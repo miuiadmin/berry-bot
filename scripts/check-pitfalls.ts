@@ -72,6 +72,28 @@ export const RULES: Rule[] = [
             || /\b\w*(At|Until)\s*:\s*Infinity\b/.test(line),
     },
     {
+        id: 'no-long-literal-timer',
+        why: 'a long wait written as a number cannot be reviewed, named or reasoned about — the "wait with no end" class arrived as anonymous literals; a delay over a second must be a named constant so its purpose and bound are in one place',
+        dirs: ['hub/src', 'cli/src', 'shared/src'],
+        extensions: ['.ts'],
+        matches: (line) => /\b(setTimeout|setInterval)\([^,]+, *(?!0\b|\d{1,3}\b)[0-9][0-9_]*\)/.test(line),
+        except: (file) => isTest(file) || file.endsWith('fixture.ts'),
+    },
+    {
+        id: 'no-undated-retry-record',
+        why: 'a retry record that says how many attempts but not when they resume is a wait with no end in disguise; it carries a `Wait` (source, deadline, expiry action) so "until when" has an answer',
+        dirs: ['hub/src', 'cli/src'],
+        extensions: ['.ts'],
+        matches: (line, _file, context) => {
+            if (!/\battempts\s*:/.test(line) || /\bwait\s*:/.test(line)) return false
+            // The same object literal, a few lines either side, must carry the wait — and it is a *retry* record only
+            // when it names the build it is retrying.
+            const window = context.text.split('\n').slice(Math.max(0, context.index - 4), context.index + 5).join('\n')
+            return /\bversion\s*:/.test(window) && !/\bwait\s*:/.test(window)
+        },
+        except: (file) => isTest(file),
+    },
+    {
         id: 'no-literal-delivery-states',
         why: 'four writers each carried their own `delivery_state IN (...)` list and they disagreed — a `lost` row read back as `queued`, a stale verdict overwrote a live row; the lists live in hub/src/store/deliveryStateMachine.ts now',
         dirs: ['hub/src', 'cli/src'],

@@ -75,6 +75,32 @@ describe('no-cached-remote-origin', () => {
     })
 })
 
+describe('no-undated-retry-record', () => {
+    it('catches a retry record that never says when it resumes', () => {
+        const text = 'this.attempts.set(key, {\n    version: decision.to,\n    attempts: 3,\n    nextAt: this.now() + MS,\n})'
+        expect(hits('no-undated-retry-record', 'hub/src/sync/x.ts', text)).toHaveLength(1)
+    })
+
+    it('accepts one that carries a Wait, and a plain object that merely counts attempts', () => {
+        const dated = 'this.attempts.set(key, {\n    version: decision.to,\n    attempts: 3,\n    wait: waitUntil(\'x\', 1, \'retry\'),\n})'
+        expect(hits('no-undated-retry-record', 'hub/src/sync/x.ts', dated)).toHaveLength(0)
+        expect(hits('no-undated-retry-record', 'cli/src/x.ts', 'const claimService = async (attempts: number) => {')).toHaveLength(0)
+    })
+})
+
+describe('no-long-literal-timer', () => {
+    it('catches a long wait written as a bare number', () => {
+        expect(hits('no-long-literal-timer', 'hub/src/sync/x.ts', 'this.timer = setTimeout(() => void tick(), 30_000)')).toHaveLength(1)
+        expect(hits('no-long-literal-timer', 'cli/src/api/x.ts', 'this.timer = setInterval(() => this.flush(), 1000)')).toHaveLength(1)
+    })
+
+    it('accepts a named constant, a short tick, and a test fixture', () => {
+        expect(hits('no-long-literal-timer', 'hub/src/sync/x.ts', 'this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_FIRST_PASS_MS)')).toHaveLength(0)
+        expect(hits('no-long-literal-timer', 'hub/src/sync/x.ts', 'setTimeout(done, 50)')).toHaveLength(0)
+        expect(hits('no-long-literal-timer', 'hub/src/sync/x.test.ts', 'setTimeout(done, 30_000)')).toHaveLength(0)
+    })
+})
+
 describe('no-else-on-delivery-verdict', () => {
     it('catches a verdict `when` that hides a missing case behind else', () => {
         const kotlin = 'fun notice(v: String?) = when (deliveryVerdict) {\n    "held" -> 1\n    else -> 2\n}\n'

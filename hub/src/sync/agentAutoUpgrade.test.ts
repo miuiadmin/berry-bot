@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { waitUntil } from '@berry/protocol/wait'
 import {
     AUTO_UPGRADE_MAX_ATTEMPTS,
     AUTO_UPGRADE_RETRY_MS,
@@ -44,10 +45,10 @@ describe('agent auto upgrade', () => {
     })
 
     it('backs off after a refusal and gives up after a few tries', () => {
-        const record = { version: '0.2.4', attempts: 1, nextAt: 1_000 }
+        const record = { version: '0.2.4', attempts: 1, wait: waitUntil('auto-upgrade:retry', 1_000, 'retry') }
         expect(autoUpgradeDecision(machine(), 500, record, '0.2.4')).toEqual({ act: false, reason: 'cooling-down' })
         expect(autoUpgradeDecision(machine(), 2_000, record, '0.2.4').act).toBe(true)
-        expect(autoUpgradeDecision(machine(), 2_000, { version: '0.2.4', attempts: AUTO_UPGRADE_MAX_ATTEMPTS, nextAt: 0 }, '0.2.4'))
+        expect(autoUpgradeDecision(machine(), 2_000, { version: '0.2.4', attempts: AUTO_UPGRADE_MAX_ATTEMPTS, wait: waitUntil('auto-upgrade:retry', 0, 'attention') }, '0.2.4'))
             .toEqual({ act: false, reason: 'exhausted' })
     })
 

@@ -10,6 +10,9 @@ import { randomBytes } from 'node:crypto';
 import { logger } from '@/ui/logger';
 import { LOCAL_PERMISSION_TIMEOUT_SECONDS, PermissionRequestHookSchema, type PermissionRequestHook, type LocalPermissionDecision } from './localPermissionProtocol';
 
+/** How long a hook request body may take before the connection is dropped. */
+const HOOK_BODY_TIMEOUT_MS = 5000
+
 /**
  * Data received from Claude's SessionStart hook.
  */
@@ -125,7 +128,7 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
                 permissionRequests.add(controller);
                 const onClose = () => { if (!res.writableEnded) controller.abort(); };
                 res.once('close', onClose);
-                const bodyTimeout = setTimeout(() => req.destroy(), 5000);
+                const bodyTimeout = setTimeout(() => req.destroy(), HOOK_BODY_TIMEOUT_MS);
                 const decisionTimeout = setTimeout(() => controller.abort(), LOCAL_PERMISSION_TIMEOUT_SECONDS * 1000);
                 try {
                     const chunks: Buffer[] = [];

@@ -9,6 +9,9 @@ import { isWorkbenchBinary } from '@/runtime/compatibility'
 import psList from 'ps-list';
 import { killProcess } from '@/utils/process';
 
+/** Pause between two doctor probes. */
+const DOCTOR_PROBE_INTERVAL_MS = 1000
+
 /**
  * Find all Berry Bot CLI processes (including current process)
  */
@@ -96,7 +99,7 @@ export async function killRunawayHappyProcesses(): Promise<{ killed: number, err
       await killProcess(pid, false);
 
       // Wait a moment
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, DOCTOR_PROBE_INTERVAL_MS));
 
       // Check if still alive
       const processes = await psList();

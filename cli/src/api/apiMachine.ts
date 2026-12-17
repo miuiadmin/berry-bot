@@ -134,6 +134,9 @@ import {
 } from '@berry/protocol/modelCatalog'
 import { getAgentQuotasResponse } from '@/agent/agentQuotas'
 
+/** How often a machine tells the hub it is alive. */
+const MACHINE_KEEPALIVE_MS = 20_000
+
 export { normalizeWindowsDriveRoot } from './machinePathPolicy'
 
 type MachineRpcHandlers = {
@@ -1561,7 +1564,7 @@ export class ApiMachineClient {
         this.keepAliveStartTimeout = setTimeout(() => {
             this.keepAliveStartTimeout = null
             emitAlive()
-            this.keepAliveInterval = setInterval(emitAlive, 20_000)
+            this.keepAliveInterval = setInterval(emitAlive, MACHINE_KEEPALIVE_MS)
         }, 50)
     }
 

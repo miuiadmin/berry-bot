@@ -17,6 +17,11 @@ import { SharedCodexRoot } from './root';
 import { buildForkSessionSummary } from '@berry/protocol';
 import { BERRY_BOT_ID_ENV, BERRY_BOT_NAME_ENV } from '@/agent/berrySessionEnv';
 
+/** Pause before retrying a shared codex runtime call. */
+const CODEX_RUNTIME_RETRY_MS = 1_000
+/** How long a shared codex runtime is drained before it is given up on. */
+const CODEX_RUNTIME_DRAIN_MS = 5_000
+
 export type RuntimeReady = { sessionId: string; runtime: CodexRuntimeRecord };
 type Reservation = { root: SharedCodexRoot; resumeId?: string };
 
@@ -115,7 +120,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
                     return;
                 } catch (error) {
                     logger.debug('[Codex shared] control reconnect', error);
-                    await new Promise(resolve => setTimeout(resolve, 1_000));
+                    await new Promise(resolve => setTimeout(resolve, CODEX_RUNTIME_RETRY_MS));
                 }
             }
         })().finally(() => { reconnectingControl = false; });
@@ -137,7 +142,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
             try {
                 await Promise.race([
                     Promise.allSettled([...prepared].filter(root => !ending.has(root)).map(root => root.suspend())),
-                    new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })
+                    new Promise<void>(resolve => { timer = setTimeout(resolve, CODEX_RUNTIME_DRAIN_MS); })
                 ]);
             } finally { clearTimeout(timer); }
             await control.disconnect();

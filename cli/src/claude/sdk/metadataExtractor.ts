@@ -8,6 +8,9 @@ import type { SDKSystemMessage } from './types'
 import { logger } from '@/ui/logger'
 import type { SkillSummary } from '@/modules/common/skills'
 
+/** How long metadata extraction may run before it is aborted. */
+const METADATA_EXTRACT_TIMEOUT_MS = 10_000
+
 export interface SDKMetadata {
     tools?: string[]
     skills?: string[]
@@ -81,7 +84,7 @@ export async function extractSDKMetadata(options: {
     claudeArgs?: readonly string[]
 } = {}): Promise<SDKMetadata> {
     const abortController = new AbortController()
-    const timeout = setTimeout(() => abortController.abort(), 10_000)
+    const timeout = setTimeout(() => abortController.abort(), METADATA_EXTRACT_TIMEOUT_MS)
     
     try {
         logger.debug('[metadataExtractor] Starting SDK metadata extraction')

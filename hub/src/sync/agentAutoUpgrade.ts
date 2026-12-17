@@ -1,8 +1,12 @@
 import { isNewerVersion } from './agentReleaseVersion'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
+import { waitExpired, waitUntil, type Wait } from '@berry/protocol/wait'
 import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
 import { AttendedUpgradeReporter, type AttendedUpgradeMachine, attendedUpgradeNotice } from './attendedUpgrade'
 import type { SyncEngine } from './syncEngine'
+
+/** A hub that just started is still taking registrations; the first pass waits this long. */
+const AUTO_UPGRADE_FIRST_PASS_MS = 30_000
 
 /**
  * The fleet's convergence, without a person on each host.
@@ -32,6 +36,9 @@ export const AUTO_UPGRADE_MAX_ATTEMPTS = 3
 
 export { isNewerVersion } from './agentReleaseVersion'
 
+/** What the loop remembers about one device and one build: how many tries, and the wait that follows them. */
+export type AutoUpgradeRecord = { version: string; attempts: number; wait: Wait }
+
 export type AutoUpgradeMachine = {
     id: string
     namespace: string
@@ -54,7 +61,7 @@ export type AutoUpgradeDecision =
 export function autoUpgradeDecision(
     machine: AutoUpgradeMachine,
     now: number,
-    record: { version: string; attempts: number; nextAt: number } | undefined,
+    record: AutoUpgradeRecord | undefined,
     target: string = APP_VERSION,
 ): AutoUpgradeDecision {
     const from = machine.metadata?.happyCliVersion
@@ -68,7 +75,7 @@ export function autoUpgradeDecision(
     if (!isNewerVersion(target, from)) return { act: false, reason: 'up-to-date' }
     if (record && record.version === target) {
         if (record.attempts >= AUTO_UPGRADE_MAX_ATTEMPTS) return { act: false, reason: 'exhausted' }
-        if (now < record.nextAt) return { act: false, reason: 'cooling-down' }
+        if (!waitExpired(record.wait, now)) return { act: false, reason: 'cooling-down' }
     }
     return { act: true, machineId: machine.id, namespace: machine.namespace, from, to: target }
 }
@@ -87,7 +94,7 @@ export type AgentAutoUpgradeLoopOptions = {
 }
 
 export class AgentAutoUpgradeLoop {
-    private readonly attempts = new Map<string, { version: string; attempts: number; nextAt: number }>()
+    private readonly attempts = new Map<string, AutoUpgradeRecord>()
     private readonly attended = new AttendedUpgradeReporter()
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
@@ -106,7 +113,7 @@ export class AgentAutoUpgradeLoop {
             if (!this.stopped) this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_INTERVAL_MS)
         }
         // A first pass after a moment: a hub that just started is still taking registrations.
-        this.timer = setTimeout(() => void tick(), 30_000)
+        this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_FIRST_PASS_MS)
     }
 
     stop(): void {
@@ -142,7 +149,7 @@ export class AgentAutoUpgradeLoop {
                             this.log(line)
                             outcomes.push('skipped')
                         }
-                    } else if (decision.reason === 'exhausted' && record && this.now() >= record.nextAt) {
+                    } else if (decision.reason === 'exhausted' && record && waitExpired(record.wait, this.now())) {
                         this.log(`[AUTO-UPGRADE] ${machine.id} accepted ${record.version} and never reported it; `
                             + 'the install did not land — re-checking the device and trying again')
                         // Say it once, then give the device a fresh budget: "exhausted" is a fact about the attempts, not a
@@ -166,7 +173,7 @@ export class AgentAutoUpgradeLoop {
                 this.attempts.set(key, {
                     version: decision.to,
                     attempts: AUTO_UPGRADE_MAX_ATTEMPTS,
-                    nextAt: this.now() + AUTO_UPGRADE_VERIFY_MS,
+                    wait: waitUntil('auto-upgrade:verify', this.now() + AUTO_UPGRADE_VERIFY_MS, 'retry'),
                 })
                 this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}; re-reading in ${Math.round(AUTO_UPGRADE_VERIFY_MS / 60_000)}m`)
                 outcomes.push('upgraded')
@@ -174,7 +181,11 @@ export class AgentAutoUpgradeLoop {
             }
             const attempts = result.code === 'unknown_outcome' ? AUTO_UPGRADE_MAX_ATTEMPTS
                 : (record?.version === decision.to ? record.attempts : 0) + 1
-            this.attempts.set(key, { version: decision.to, attempts, nextAt: this.now() + AUTO_UPGRADE_RETRY_MS })
+            this.attempts.set(key, {
+                version: decision.to,
+                attempts,
+                wait: waitUntil('auto-upgrade:retry', this.now() + AUTO_UPGRADE_RETRY_MS, attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'attention' : 'retry'),
+            })
             this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
             outcomes.push(attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'skipped' : 'failed')
         }

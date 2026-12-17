@@ -149,3 +149,22 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 **门禁扩到 6 条**：`no-infinite-wait` 现在匹配任何 `*At/*Until: Infinity`；新增 `no-else-on-task-error-code`，并且
 两条 `else` 规则都改成**按协议覆盖度判定**——`when` 已点名全部取值时 `else` 只兜未知值、放行；漏一个就报。协议里
 加一个码，CI 直接红，不需要谁记得。
+
+## 彻底（三）：`Wait` 类型 + 长定时器命名 + 8 条门禁（0.2.26）
+
+**`Wait`（`shared/src/wait.ts`）**：`{ source, deadlineAt, onExpiry }`，`onExpiry ∈ retry | settle | attention`。
+`waitUntil()` 对 `Infinity`/`NaN` 直接抛错——**没有截止时间的等待无法构造**。升级循环的尝试记录和门禁条目都换成了
+`wait: Wait`（原来的 `nextAt: number`），于是"为什么卡住、卡到什么时候、到点做什么"由同一个对象回答；`waitExpired`
+是全项目唯一的过期判据。
+
+**长定时器全部命名**：`setTimeout/setInterval` 里 ≥1 秒的字面量（18 处，hub+cli）改成有名字的常量——`MACHINE_KEEPALIVE_MS`、
+`CODEX_SETTINGS_CONFIRM_MS`、`OBSERVATION_FLUSH_MS`、`DSH_FORK_RETRY_MS`… 每个都带一句"它是什么"的注释。
+
+**门禁 8 条**（新增两条）：
+
+| 新规则 | 拦的是什么 |
+|---|---|
+| `no-long-literal-timer` | `setTimeout(fn, 30000)` 这种匿名长等待——名字都没有，更谈不上界 |
+| `no-undated-retry-record` | 带 `version:` 与 `attempts:` 的重试记录却没有 `wait:`——"重试到什么时候"没有答案 |
+
+自测 16 例；仓库 8 规则 0 命中。

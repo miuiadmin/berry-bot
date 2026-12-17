@@ -1,4 +1,5 @@
 import type { UpgradeRunnerRequest, UpgradeRunnerResponse } from '@berry/protocol'
+import { waitExpired, waitUntil, type Wait } from '@berry/protocol/wait'
 import type { RunnerState } from '@berry/protocol/schemas'
 
 export type UpgradeOutcome =
@@ -10,8 +11,8 @@ type Entry = {
     start: number
     target?: string
     force: boolean
-    /** When the entry was made: a lost receipt blocks for `UNKNOWN_GATE_TTL_MS`, then the next caller re-reads. */
-    startedAt: number
+    /** How long a lost receipt blocks: `UNKNOWN_GATE_TTL_MS`, then the next caller re-reads live evidence. */
+    wait: Wait
     operation: Promise<UpgradeOutcome>
     dispatched: boolean
     settled: boolean
@@ -28,6 +29,8 @@ type Entry = {
 export const UNKNOWN_GATE_TTL_MS = 15 * 60_000
 
 export class AgentUpgradeGate {
+    // The entry's wait is a `Wait` (source, deadline, expiry action) rather than a bare timestamp, so "why is this
+    // blocking?" and "until when?" are answered by the same object (`shared/src/wait.ts`).
     private readonly entries = new Map<string, Entry>()
 
     run(namespace: string, id: string, state: RunnerState, current: string | undefined,
@@ -38,7 +41,7 @@ export class AgentUpgradeGate {
         const conflict = (message: string): Promise<UpgradeOutcome> => Promise.resolve({type:'error',code:'upgrade_failed',message})
         if (!pid || !startedAt) return conflict('Agent identity is not ready; verify the running process')
         const prior = this.entries.get(key)
-        if (prior && Date.now() - prior.startedAt >= UNKNOWN_GATE_TTL_MS) this.entries.delete(key)
+        if (prior && waitExpired(prior.wait, Date.now())) this.entries.delete(key)
         const held = this.entries.get(key)
         if (held && held.pid === pid && held.start === startedAt) {
             if ((target && target !== held.target) || held.force !== Boolean(request.force)) {
@@ -62,7 +65,7 @@ export class AgentUpgradeGate {
         }
         // Reserve before any await. A different generation can replace the slot
         // while the old reply is on the wire; cleanup is fenced by object identity.
-        const entry: Entry = { pid,start:startedAt,target,force:Boolean(request.force),startedAt:Date.now(),dispatched:false,settled:false,
+        const entry: Entry = { pid,start:startedAt,target,force:Boolean(request.force),wait:waitUntil('upgrade-gate', Date.now() + UNKNOWN_GATE_TTL_MS, 'retry'),dispatched:false,settled:false,
             operation: Promise.resolve().then(() => start(version => {
                 entry.target = version
                 entry.dispatched = true
