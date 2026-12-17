@@ -8,6 +8,7 @@ import type { WebAppEnv } from '../middleware/auth'
 import { createMachinesRoutes } from './machines'
 import { RpcTargetMissingError, RpcTimeoutError } from '../../sync/rpcGateway'
 import { DEFAULT_USAGE_QUERY_TEMPLATE, MACHINE_CAPABILITIES, RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol'
+import { APP_VERSION } from '@berry/protocol/buildInfo'
 
 function createMachine(overrides?: Partial<Machine>): Machine {
     return {
@@ -1529,5 +1530,61 @@ describe('machines routes', () => {
         } finally {
             await rm(dataDir, { recursive: true, force: true })
         }
+    })
+})
+
+describe('an upgrade check the Core can answer by itself', () => {
+    /**
+     * The device page's "check for updates" asked the release feed, so on a network that cannot reach GitHub it could not
+     * offer an upgrade at all — no target, therefore no button, not even the forced one that already exists. The Core
+     * knows which build its devices should be on: itself.
+     */
+    function postUpgrade(engine: { upgradeMachineRunner: unknown; calls: unknown[] }, machine: Partial<Machine>, body: unknown) {
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => { c.set('namespace', 'default'); await next() })
+        app.route('/api', createMachinesRoutes(() => ({
+            getMachine: () => machine,
+            ...engine,
+        }) as unknown as SyncEngine))
+        return app.request('/api/machines/m-1/upgrade-runner', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+    }
+
+    function engineFor(runnerVersion: string) {
+        const calls: Array<Record<string, unknown>> = []
+        return {
+            calls,
+            upgradeMachineRunner: async (_id: string, _ns: string, request: Record<string, unknown>) => {
+                calls.push(request)
+                return { type: 'success', result: { status: 'check', currentVersion: runnerVersion, targetVersion: '0.2.17', message: 'Update available' } }
+            },
+        }
+    }
+
+    const machine = { id: 'm-1', namespace: 'default', active: true, runnerState: { pid: 1, startedAt: 1 },
+        metadata: { happyCliVersion: '0.2.15', capabilities: [MACHINE_CAPABILITIES.UpgradeRunner] } } as unknown as Machine
+
+    it('asks for this Core build instead of whatever GitHub calls latest', async () => {
+        const engine = engineFor('0.2.15')
+        const response = await postUpgrade(engine, machine, { check: true })
+        expect(response.status).toBe(200)
+        expect(engine.calls[0]).toMatchObject({ check: true, version: APP_VERSION })
+    })
+
+    it('does not move a runner that is already at this Core back', async () => {
+        const atCore = { ...machine, metadata: { ...machine.metadata, happyCliVersion: APP_VERSION } } as unknown as Machine
+        const engine = engineFor(APP_VERSION)
+        const response = await postUpgrade(engine, atCore, {})
+        expect(await response.json()).toMatchObject({ status: 'up-to-date', targetVersion: APP_VERSION })
+        expect(engine.calls).toHaveLength(0)
+    })
+
+    it('keeps an explicitly pinned version', async () => {
+        const engine = engineFor('0.2.15')
+        await postUpgrade(engine, machine, { version: '0.2.99' })
+        expect(engine.calls[0]).toMatchObject({ version: '0.2.99' })
     })
 })
