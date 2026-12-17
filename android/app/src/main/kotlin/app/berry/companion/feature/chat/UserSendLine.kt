@@ -1,6 +1,7 @@
 package app.berry.companion.feature.chat
 
 import androidx.annotation.StringRes
+import app.berry.protocol.wire.DeliveryVerdicts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,12 +119,13 @@ internal fun QueuedRowUi.deliveryNoticeAt(now: Long): Int? {
     if (cancelUnconfirmed) return R.string.chat_notice_send_cancel_busy
     if (parked || waitingForCompaction || isScheduledLater(now)) return null
     // A settled answer (web `deliveryVerdict`): the row says what is known instead of asking the same question again.
+    // Keyed by the generated verdict constants: a sixth verdict fails the `when` and the contract gate at once.
     when (deliveryVerdict) {
-        "held" -> return R.string.queued_delivery_held
-        "absent" -> return R.string.queued_delivery_absent
-        "unknown" -> return R.string.queued_delivery_unknown
+        DeliveryVerdicts.HELD -> return R.string.queued_delivery_held
+        DeliveryVerdicts.ABSENT -> return R.string.queued_delivery_absent
+        DeliveryVerdicts.UNKNOWN -> return R.string.queued_delivery_unknown
         // The process that held it is gone: it may have run, and it is not resent unless a person resends it.
-        "lost" -> return R.string.queued_delivery_lost
+        DeliveryVerdicts.LOST -> return R.string.queued_delivery_lost
     }
     if (indeterminate) return R.string.queued_delivery_uncertain
     if (now < (pickupDeadline() ?: return null)) return null

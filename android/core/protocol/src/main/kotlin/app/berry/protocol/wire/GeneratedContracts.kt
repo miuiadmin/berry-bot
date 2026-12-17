@@ -1,0 +1,43 @@
+// GENERATED FILE — do not edit by hand.
+// Source: shared/src/deliveryVerify.ts (DELIVERY_VERDICTS), shared/src/sessionTasks.ts (limits and error codes).
+// Regenerate with `bun run gen:contracts`; CI runs `bun run gen:contracts:check` so a missing case fails the build instead
+// of falling through to a sentence about something else.
+package app.berry.protocol.wire
+
+/** The delivery verdicts of `shared/src/deliveryVerify.ts` (`DELIVERY_VERDICTS`). */
+object DeliveryVerdicts {
+    const val INVOKED = "invoked"
+    const val HELD = "held"
+    const val ABSENT = "absent"
+    const val LOST = "lost"
+    const val UNKNOWN = "unknown"
+
+    /** Every verdict, in protocol order: the one list a `when` must cover. */
+    val ALL: List<String> = listOf("invoked", "held", "absent", "lost", "unknown")
+}
+
+/** The task error codes of `shared/src/sessionTasks.ts` (`SessionTaskErrorCodeSchema`). */
+object SessionTaskErrorCodes {
+    const val MACHINE_OFFLINE = "machine_offline"
+    const val SESSION_UNAVAILABLE = "session_unavailable"
+    const val SESSION_ARCHIVED = "session_archived"
+    const val SESSION_STOPPED = "session_stopped"
+    const val PROMPT_INDETERMINATE = "prompt_indeterminate"
+    const val PROMPT_NOT_TAKEN = "prompt_not_taken"
+    const val SEND_FAILED = "send_failed"
+
+    val ALL: List<String> = listOf("machine_offline", "session_unavailable", "session_archived", "session_stopped", "prompt_indeterminate", "prompt_not_taken", "send_failed")
+}
+
+/** The task limits of `shared/src/sessionTasks.ts` — the hub enforces these; the client must offer the same bounds. */
+object SessionTaskLimits {
+    const val MIN_INTERVAL_MS: Int = 60_000
+    const val MAX_INTERVAL_MS: Long = 2_592_000_000
+    const val MAX_ITEMS: Int = 50
+    const val MAX_TEXT_LENGTH: Int = 20_000
+    const val MAX_RUNS: Int = 10_000
+    const val MAX_START_OFFSET_MS: Long = 31_622_400_000
+    const val START_GRACE_MS: Int = 60_000
+    const val MAX_ACTIVE_PER_SESSION: Int = 20
+    const val RUN_PREVIEW_LENGTH: Int = 120
+}

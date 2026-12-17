@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { directChanges, prepareCached } from './statementCache'
+import { deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
 import {
     dropCachedToolCallRow,
     dropCachedToolCallRowsForSession,
@@ -54,7 +55,12 @@ export type MessagePosition = {
  * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
  * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
  */
-export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost'
+export type SteerDeliveryState = DeliveryState
+
+/** `['a','b']` → `'a', 'b'` for an `IN (...)` clause; the table owns the members, this only formats them. */
+function sqlList(states: readonly DeliveryState[]): string {
+    return states.map((state) => `'${state}'`).join(', ') || "''"
+}
 
 export class ImportedMessageConflictError extends Error {
     constructor(readonly localId: string) {
@@ -1675,7 +1681,7 @@ export function claimIndeterminateMessage(
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
-              AND delivery_state IN ('indeterminate', 'unverified', 'absent', 'lost')
+              AND delivery_state IN (${sqlList(deliveryFromStates('dispatching'))})
         `).run(sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `
@@ -1764,11 +1770,7 @@ export function setMessagesDeliveryState(
     if (localIds.length === 0) return 0
     const placeholders = localIds.map(() => '?').join(', ')
     // Only a person's retry moves a row back to deliverable, and it says so by passing `queued` explicitly.
-    const fromStates = state === 'queued'
-        ? "'dispatching', 'indeterminate', 'unverified', 'absent'"
-        : state === 'dispatching'
-            ? "'queued', 'indeterminate', 'unverified'"
-            : "'queued', 'dispatching'"
+    const fromStates = sqlList(deliveryFromStates(state))
     prepareCached(db,
         `UPDATE messages
          SET delivery_state = ?
@@ -1798,9 +1800,7 @@ export function markMessagesVerified(
     // From-states are the whole guard: a verdict answers a question about an *unresolved* row. Writing it over a row that
     // has moved on (`queued` — the only deliverable state — or `dispatching`) silently drops the prompt, and writing
     // `held` over a settled `lost` row reopens a case the hub already closed.
-    const fromStates = verdict === 'held'
-        ? "'indeterminate','unverified','absent'"
-        : "'indeterminate','dispatching'"
+    const fromStates = sqlList(deliveryFromStates(state, 'verify'))
     const result = prepareCached(db, `
         UPDATE messages SET delivery_state = ?
         WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL

@@ -5,6 +5,15 @@ import type { QueuedRowActions } from './queuedMessageActions'
 
 const PICKUP_WAIT_MS = 60_000
 
+/** Every verdict the protocol defines, and the sentence for it. Exhaustive by type: a sixth verdict fails to compile. */
+const VERDICT_NOTICE_KEYS: Record<NonNullable<DecryptedMessage['deliveryVerdict']>, string> = {
+    invoked: 'queuedMessages.pickupConfirmed',
+    held: 'queuedMessages.deliveryHeld',
+    absent: 'queuedMessages.deliveryAbsent',
+    lost: 'queuedMessages.deliveryLost',
+    unknown: 'queuedMessages.deliveryUnknown',
+}
+
 /** Age changes presentation only. Never infer failure, pickup or permission to retry from time. */
 export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowActions) {
     const [now, setNow] = useState(Date.now)
@@ -17,12 +26,13 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
     }, [deadline, now])
     if (!eligible || deadline === null) return null
     const unsupported = actions?.deliveryVerifyUnsupported === true
-    // What the agent answered, if it has been asked: a settled row says what is known instead of asking again.
-    if (row.deliveryVerdict === 'held') return 'queuedMessages.deliveryHeld'
-    if (row.deliveryVerdict === 'absent') return 'queuedMessages.deliveryAbsent'
-    if (row.deliveryVerdict === 'unknown') {
-        return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.deliveryUnknown'
-    }
+    // What the agent answered, if it has been asked: a settled row says what is known instead of asking again. One table,
+    // typed by the protocol's own verdict union, so a new verdict cannot fall through to the old sentence
+    // (docs/DELIVERY_ARCHITECTURE_RETROSPECTIVE.md, category D).
+    // A session whose process cannot answer at all says so, rather than reporting the agent's silence as its opinion.
+    if (row.deliveryVerdict === 'unknown' && unsupported) return 'queuedMessages.deliveryUnsupported'
+    const verdictKey = row.deliveryVerdict ? VERDICT_NOTICE_KEYS[row.deliveryVerdict] : undefined
+    if (verdictKey) return verdictKey
     // `lost`: the process that held it is gone — it may have run, and it is not resent unless a person resends it. Android
     // has said exactly this since 0.2.16 (`queued_delivery_lost`); this file dropped the verdict onto the old sentence.
     if (row.deliveryVerdict === 'lost') return 'queuedMessages.deliveryLost'

@@ -68,3 +68,15 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 坑没被彻底消灭，但被逼进了三个形状里：**等待必须有时钟、不确定必须有终态、契约必须有单源**。已经关死的三个面
 （OTA 到期边、恢复状态机、待发提示 CAS）证明这三条在本仓库是能做到的；剩下的 22 条 patch 全部是"某一条边没跟上"，
 不是"没有这条边"。
+
+## 落地：三件事都做了（0.2.21）
+
+| 提案 | 实现 | 证据 |
+|---|---|---|
+| 把"到期"下沉成 store 不变量 | `SessionTaskStore.releaseExpired(now, {except})`：一条 SQL 判定 `pending_since + max(2×interval, 30min) <= now`，**与 kind 无关、与会话是否存活无关、不问任何人**；只释放"仍存在且未解决（indeterminate/unverified/absent/lost）"的行——`queued` 是可投递、`dispatching` 在途、行已删是取消，都不算死锁；`held`（引擎持有）在写入前排除 | `hub/src/store/sessionTasks.ts`、`hub/src/sync/sessionTaskRunner.ts:releaseExpiredPrompts` |
+| 状态迁移表 | `hub/src/store/deliveryStateMachine.ts`：21 条边，每条写明 from/to/actor/为什么；actor 分 `hub`（投递）、`verify`（核验回答）、`clock`（时钟）、`person`（人）；`setMessagesDeliveryState`、`markMessagesVerified`、`claimIndeterminateMessage`、`settleAbandonedDeliveries` 全部改为查表，**不再各自维护 `IN (...)`** | 矩阵测试 `hub/src/store/deliveryStateMachine.test.ts`：断言"只有人能回到 queued""settled 状态没有自动出口""每个状态可达""store 拒绝表外的边" |
+| 跨端契约门禁 | `scripts/generate-contracts.ts` 从 `shared/` 生成 `GeneratedContracts.kt`（5 个 verdict、7 个错误码、9 个上限），`bun run gen:contracts:check` 进 CI；Android 的 `SessionTaskError`/`SessionTaskLimits` 改为生成物的别名，`UserSendLine` 的 verdict 分支改用生成常量；Web 的 verdict→文案改成 `Record<verdict, key>` 穷尽表 + 协议与文案对照测试 | `.github/workflows/build.yml` 的 cross-end contract gate；`web/src/components/AssistantChat/DeliveryNotice.verdicts.test.tsx` |
+
+验证：hub **4118 例 0 失败**、web 7667、shared 842、Android 三个套件全绿；`gen:contracts:check` 在 CI 里拦漂移。
+
+仍然记在账上的（下一轮）：类别 C 的"能力门禁与实现同维度"（把 `deliveryVerify` 从机器维度下沉到会话握手）、类别 E 的"故障对外零证据"（等待原因与到期时间投影到界面）、类别 A 的升级侧"接受≠验证"。

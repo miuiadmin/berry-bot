@@ -27,6 +27,10 @@ import { prepareCached } from './statementCache'
  * themselves, their runs stay until the retention below drops them.
  */
 
+/** How long an unaccounted prompt holds its task: `2 ×` the task's own interval, never less than half an hour. */
+export const SESSION_TASK_GRACE_INTERVALS = 2
+export const SESSION_TASK_GRACE_MIN_MS = 30 * 60_000
+
 /** Run-history rows kept per session; the oldest go first when a new one exceeds this. */
 export const SESSION_TASK_RUNS_MAX_PER_SESSION = 500
 /** Run-history rows older than this are deleted (the scheduler checks at most once an hour). */
@@ -461,6 +465,64 @@ export class SessionTaskStore {
              WHERE id = ? AND pending_local_id IS ?`
         ).run(params.localId, params.now, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
         return result.changes > 0
+    }
+
+    /**
+     * The clock's edge, as one invariant rather than a branch inside the runner.
+     *
+     * Every task whose pending prompt has waited past its own grace is released here — whatever its `kind`, whether or not
+     * its session is running, and without asking anyone. The runner's old version of this was guarded by
+     * `kind === 'repeat' && session.active`, so a `queue` task on an offline machine waited forever (2026-12-17
+     * retrospective, category A).
+     *
+     * A row the agent still holds (`queued`) is *not* released: that row is deliverable, so waiting on it is the agent
+     * taking its time, not a deadlock — and releasing it would let the same prompt run twice.
+     */
+    releaseExpired(
+        now: number,
+        options: { except?: ReadonlySet<string> } = {}
+    ): Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> {
+        // A held task is deliberately not advancing (an upgrade, a merge, a delete in flight) — the caller knows that and
+        // says so *before* the write, because the write is what clears the pending marker.
+        const except = [...(options.except ?? [])]
+        const exceptClause = except.length > 0
+            ? `AND t.id NOT IN (${except.map(() => '?').join(', ')})`
+            : ''
+        return this.db.transaction(() => {
+            const rows = prepareCached(this.db, `
+                SELECT t.id AS task_id, t.session_id AS session_id, t.pending_local_id AS local_id,
+                       t.run_count AS run_count
+                FROM session_tasks t
+                WHERE t.pending_local_id IS NOT NULL
+                  AND t.pending_since IS NOT NULL
+                  AND t.pending_since + MAX(t.interval_ms * ${SESSION_TASK_GRACE_INTERVALS}, ${SESSION_TASK_GRACE_MIN_MS}) <= ?
+                  -- Only a row that still exists and is unresolved: a row that is gone is a cancellation the runner
+                  -- settles itself, and queued/dispatching rows are deliverable or in flight - not deadlocked.
+                  AND EXISTS (
+                      SELECT 1 FROM messages m
+                      WHERE m.session_id = t.session_id AND m.local_id = t.pending_local_id
+                        AND m.invoked_at IS NULL
+                        AND m.delivery_state IN ('indeterminate', 'unverified', 'absent', 'lost')
+                  )
+                  ${exceptClause}
+            `).all(now, ...except) as Array<{ task_id: string; session_id: string; local_id: string; run_count: number }>
+            if (rows.length === 0) return []
+            const release = prepareCached(this.db, `
+                UPDATE session_tasks
+                SET pending_local_id = NULL,
+                    pending_since = NULL,
+                    next_run_at = CASE WHEN state = 'active' THEN MAX(COALESCE(next_run_at, ?), ?) ELSE NULL END,
+                    last_error = NULL,
+                    updated_at = ?
+                WHERE id = ? AND pending_local_id IS NOT NULL
+            `)
+            const released: Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> = []
+            for (const row of rows) {
+                if (!release.run(now, now, now, row.task_id).changes) continue
+                released.push({ taskId: row.task_id, sessionId: row.session_id, localId: row.local_id, runNumber: row.run_count })
+            }
+            return released
+        })()
     }
 
     /**

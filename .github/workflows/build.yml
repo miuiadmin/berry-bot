@@ -338,6 +338,12 @@ jobs:
       - name: install
         run: bun install --frozen-lockfile
 
+      - name: cross-end contract gate
+        if: matrix.suite == 'core'
+        # A new delivery verdict or task error code must reach Kotlin, not fall through to an `else` that says something
+        # else (`docs/DELIVERY_ARCHITECTURE_RETROSPECTIVE.md`, category D).
+        run: bun run gen:contracts:check
+
       - name: typecheck
         if: matrix.suite == 'core'
         run: bun typecheck
