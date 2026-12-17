@@ -20,6 +20,9 @@ type Journal = { binding: string; result?: ForkResult }
 // DSH CLI; loading DSH's native addons inside Bun is not supported. stdin stays
 // open for the ACP profile. Dedicated private pipes keep its ACP stdout and
 // diagnostics separate. No native event or prompt goes back to the hub.
+/** Pause between two fork attempts. */
+const DSH_FORK_RETRY_MS = 1_000
+
 const workerSource = String.raw`
 import { createReadStream, createWriteStream } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -207,7 +210,7 @@ export async function runDshHistoricalFork(
                 if (timer) clearTimeout(timer)
                 child = undefined; exited = undefined; input = undefined; output = undefined; timer = undefined
                 interrupted = false
-                await new Promise(resolve => setTimeout(resolve, 1_000))
+                await new Promise(resolve => setTimeout(resolve, DSH_FORK_RETRY_MS))
             }
         }
         if (!snapshot || !lines || !input || !Array.isArray(snapshot.events)) throw new Error('DSH snapshot unavailable')

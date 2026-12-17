@@ -10,6 +10,13 @@ import {
     type SessionTaskState
 } from '@berry/protocol'
 import { prepareCached } from './statementCache'
+import { UNRESOLVED_STATES } from './deliveryStateMachine'
+
+/**
+ * The rows the clock may close: still a question, plus the ones already settled as lost. Built from the table so the
+ * list has one home (`deliveryStateMachine.ts`) instead of one per SQL statement (2026-12-17 retrospective).
+ */
+const SQL_UNRESOLVED_AND_LOST = [...UNRESOLVED_STATES, 'lost'].map((state) => `'${state}'`).join(', ')
 
 /**
  * Hub-owned schedules that send prompts into a session unattended:
@@ -26,6 +33,14 @@ import { prepareCached } from './statementCache'
  * failed, cancelled). A run outlives its task: finished tasks delete
  * themselves, their runs stay until the retention below drops them.
  */
+
+/** Why a task is not moving right now, and when that answer expires. */
+export const WAITING_REASONS = ['prompt_not_taken', 'cancel_unconfirmed', 'delivery_unresolved'] as const
+export type WaitingReason = typeof WAITING_REASONS[number]
+
+/** How long an unaccounted prompt holds its task: `2 ×` the task's own interval, never less than half an hour. */
+export const SESSION_TASK_GRACE_INTERVALS = 2
+export const SESSION_TASK_GRACE_MIN_MS = 30 * 60_000
 
 /** Run-history rows kept per session; the oldest go first when a new one exceeds this. */
 export const SESSION_TASK_RUNS_MAX_PER_SESSION = 500
@@ -65,6 +80,9 @@ export type StoredSessionTask = {
     lastRunAt: number | null
     lastConsumedAt: number | null
     lastError: SessionTaskErrorCode | null
+    /** Why this task is not moving right now, and when the wait is due to end — written with the wait, cleared with it. */
+    waitingReason: WaitingReason | null
+    deadlineAt: number | null
     createdAt: number
     updatedAt: number
 }
@@ -100,6 +118,9 @@ type DbTaskRow = {
     last_run_at: number | null
     last_consumed_at: number | null
     last_error: string | null
+    /** Why it is not moving, and when that ends (`WAITING_REASONS`). Null when nothing is waiting. */
+    waiting_reason: string | null
+    deadline_at: number | null
     start_at: number
     created_at: number
     updated_at: number
@@ -148,6 +169,8 @@ export const SESSION_TASKS_TABLE_SQL = `
         last_run_at INTEGER,
         last_consumed_at INTEGER,
         last_error TEXT,
+        waiting_reason TEXT,
+        deadline_at INTEGER,
         start_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
@@ -213,6 +236,8 @@ function toStored(row: DbTaskRow): StoredSessionTask {
         lastRunAt: row.last_run_at,
         lastConsumedAt: row.last_consumed_at,
         lastError: row.last_error as SessionTaskErrorCode | null,
+        waitingReason: (row.waiting_reason as WaitingReason | null) ?? null,
+        deadlineAt: row.deadline_at ?? null,
         createdAt: row.created_at,
         updatedAt: row.updated_at
     }
@@ -252,6 +277,8 @@ export function toSessionTask(task: StoredSessionTask): SessionTask {
         startAt: task.startAt,
         lastRunAt: task.lastRunAt,
         lastError: task.lastError,
+        waitingReason: task.waitingReason,
+        deadlineAt: task.deadlineAt,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt
     }
@@ -464,16 +491,91 @@ export class SessionTaskStore {
     }
 
     /**
+     * The clock's edge, as one invariant rather than a branch inside the runner.
+     *
+     * Every task whose pending prompt has waited past its own grace is released here — whatever its `kind`, whether or not
+     * its session is running, and without asking anyone. The runner's old version of this was guarded by
+     * `kind === 'repeat' && session.active`, so a `queue` task on an offline machine waited forever (2026-12-17
+     * retrospective, category A).
+     *
+     * A row the agent still holds (`queued`) is *not* released: that row is deliverable, so waiting on it is the agent
+     * taking its time, not a deadlock — and releasing it would let the same prompt run twice.
+     */
+    releaseExpired(
+        now: number,
+        options: { except?: ReadonlySet<string> } = {}
+    ): Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> {
+        // A held task is deliberately not advancing (an upgrade, a merge, a delete in flight) — the caller knows that and
+        // says so *before* the write, because the write is what clears the pending marker.
+        const except = [...(options.except ?? [])]
+        const exceptClause = except.length > 0
+            ? `AND t.id NOT IN (${except.map(() => '?').join(', ')})`
+            : ''
+        return this.db.transaction(() => {
+            const rows = prepareCached(this.db, `
+                SELECT t.id AS task_id, t.session_id AS session_id, t.pending_local_id AS local_id,
+                       t.run_count AS run_count
+                FROM session_tasks t
+                WHERE t.pending_local_id IS NOT NULL
+                  AND t.pending_since IS NOT NULL
+                  AND t.pending_since + MAX(t.interval_ms * ${SESSION_TASK_GRACE_INTERVALS}, ${SESSION_TASK_GRACE_MIN_MS}) <= ?
+                  -- Only a row that still exists and is unresolved: a row that is gone is a cancellation the runner
+                  -- settles itself, and queued/dispatching rows are deliverable or in flight - not deadlocked.
+                  AND EXISTS (
+                      SELECT 1 FROM messages m
+                      WHERE m.session_id = t.session_id AND m.local_id = t.pending_local_id
+                        AND m.invoked_at IS NULL
+                        AND m.delivery_state IN (${SQL_UNRESOLVED_AND_LOST})
+                  )
+                  ${exceptClause}
+            `).all(now, ...except) as Array<{ task_id: string; session_id: string; local_id: string; run_count: number }>
+            if (rows.length === 0) return []
+            const release = prepareCached(this.db, `
+                UPDATE session_tasks
+                SET pending_local_id = NULL,
+                    pending_since = NULL,
+                    waiting_reason = NULL,
+                    deadline_at = NULL,
+                    next_run_at = CASE WHEN state = 'active' THEN MAX(COALESCE(next_run_at, ?), ?) ELSE NULL END,
+                    last_error = NULL,
+                    updated_at = ?
+                WHERE id = ? AND pending_local_id IS NOT NULL
+            `)
+            const released: Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> = []
+            for (const row of rows) {
+                if (!release.run(now, now, now, row.task_id).changes) continue
+                released.push({ taskId: row.task_id, sessionId: row.session_id, localId: row.local_id, runNumber: row.run_count })
+            }
+            return released
+        })()
+    }
+
+    /**
      * Let go of a prompt nobody could account for: the row keeps its own record (`lost`), the task takes the next slot.
      *
      * This is the clock's edge — the one that does not need the agent to answer anything. It is what keeps an
      * unresolvable delivery from stopping automation, which is worse than a recorded ambiguity.
      */
+    /**
+     * Say what a task is waiting for and when that wait ends. Every place that parks a task calls this and every place
+     * that frees it clears it, so the answer to "why is this not running?" is a column instead of a console line.
+     */
+    setWaiting(taskId: string, waiting: { reason: WaitingReason; deadlineAt: number } | null, now: number): boolean {
+        const result = prepareCached(this.db, `
+            UPDATE session_tasks
+            SET waiting_reason = ?, deadline_at = ?, updated_at = ?
+            WHERE id = ?
+        `).run(waiting?.reason ?? null, waiting?.deadlineAt ?? null, now, taskId)
+        return Number(result.changes) > 0
+    }
+
     releaseUnresolved(taskId: string, params: { nextRunAt: number | null; now: number }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = NULL,
                  pending_since = NULL,
+                 waiting_reason = NULL,
+                 deadline_at = NULL,
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
                  last_error = NULL,
                  updated_at = ?

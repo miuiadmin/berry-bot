@@ -27,6 +27,11 @@ import { initializeSharedClient, type SharedLaunchOptions } from './launch';
 import { inheritedSandbox, settingsMatch } from './settings';
 import { planImplementationMessageId, planProposalForItem, planProposalForTurn } from './plan';
 
+/** Pause before reconnecting a shared codex session. */
+const CODEX_RECONNECT_DELAY_MS = 1_000
+/** How long a native settings update is awaited before it counts as unconfirmed. */
+const CODEX_SETTINGS_CONFIRM_MS = 15_000
+
 type RuntimeSettings = NonNullable<Parameters<ApiSessionClient['keepAlive']>[2]>;
 export type RootHost = {
     directory: string; generation: string; endpoint: string; token?: string;
@@ -579,7 +584,7 @@ export class SharedCodexRoot {
                     return;
                 } catch (error) {
                     this.permissions.close();
-                    logger.debug('[Codex shared] reconnect', error); await new Promise(resolve => setTimeout(resolve, 1_000));
+                    logger.debug('[Codex shared] reconnect', error); await new Promise(resolve => setTimeout(resolve, CODEX_RECONNECT_DELAY_MS));
                 }
             }
         } finally { this.reconnecting = false; this.publishSteering(); this.publishPlan(); }
@@ -619,7 +624,7 @@ export class SharedCodexRoot {
         const accepted = new Promise<void>((resolve, reject) => {
             changed = () => { if (this.settingsRevision > revision && settingsMatch(this.settingsNative, params)) resolve(); };
             this.settingsListeners.add(changed);
-            timer = setTimeout(() => reject(new Error('Native settings update is not confirmed; reconnect before retrying')), 15_000);
+            timer = setTimeout(() => reject(new Error('Native settings update is not confirmed; reconnect before retrying')), CODEX_SETTINGS_CONFIRM_MS);
         });
         void accepted.catch(() => {});
         try {

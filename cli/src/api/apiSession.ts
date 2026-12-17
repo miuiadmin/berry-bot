@@ -620,7 +620,10 @@ export class ApiSessionClient extends EventEmitter {
                 token: this.token,
                 clientType: 'session-scoped' as const,
                 sessionId: this.sessionId,
-                deliveryVerify: true,
+                // True only when this process really can answer `verify-delivery`: a runner that advertises the
+                // capability for a session whose launcher never installed an answerer made the hub ask a question that
+                // could only come back `unknown` (2026-12-17 retrospective, category C).
+                deliveryVerify: this.deliveryVerifier !== null,
             },
             path: '/socket.io/',
             transports: ['websocket'],
@@ -698,7 +701,8 @@ export class ApiSessionClient extends EventEmitter {
                 sid: this.sessionId,
                 time: Date.now(),
                 thinking: false,
-                ...this.latestKeepAlive
+                ...this.latestKeepAlive,
+                deliveryVerify: this.deliveryVerifier !== null
             })
 
             // Hub may have archived while we were offline (KillSession miss +
@@ -2462,6 +2466,17 @@ export class ApiSessionClient extends EventEmitter {
             => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null
     ): void {
         this.deliveryVerifier = verifier
+        // The heartbeat carries it from now on: the connect-time handshake was written before a launcher could install
+        // the answerer, so a later install has to be announced rather than assumed (the hub reads it off the socket).
+        if (this.state === 'active' && this.socket?.connected) {
+            this.socket.emit('session-alive', {
+                sid: this.sessionId,
+                time: Date.now(),
+                thinking: false,
+                ...this.latestKeepAlive,
+                deliveryVerify: verifier !== null,
+            })
+        }
     }
 
     /** Persist the durable pre-dispatch/restore state with a hub ACK. */

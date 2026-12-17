@@ -61,17 +61,15 @@ describe('the delivery clock', () => {
         await h.runner.tick()
         expect(h.taskNow().pendingLocalId).toBe(localId)
 
-        // Past the grace the clock lets it go: the row keeps a record (`lost`), the task takes its next slot.
+        // Past the grace the clock lets it go: the row keeps a record (`lost`), and the task is free to take its next
+        // slot — which it does in the same tick, because the release makes it due again.
         h.advance(SESSION_TASK_ADVANCE_GRACE_MIN_MS)
         await h.runner.tick()
-        expect(h.taskNow().pendingLocalId).toBeNull()
         expect(h.store.messages.getLocalMessageStates(h.sessionId, [localId])[0]?.deliveryState).toBe('lost')
         expect(h.runs().some((run) => run.detail === 'delivery_unresolved')).toBe(true)
-
-        // And the next run goes out: the loop is alive again, which is the whole point.
-        h.advance(10 * MINUTE)
-        await h.runner.tick()
+        // Released *and* continued: the loop is alive, which is the whole point (the new pending is the next slot).
         expect(h.sent).toHaveLength(2)
+        expect(h.taskNow().pendingLocalId).toBe(h.sent[1]!)
     })
 
     it('settles what a dead process left behind the moment another one is serving the session', async () => {

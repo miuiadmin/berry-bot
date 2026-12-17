@@ -1,0 +1,47 @@
+/**
+ * A wait, written down: what is being waited for, when the wait ends, and what happens when it does.
+ *
+ * Every recurrence in 0.2.9 → 0.2.25 was a wait that did not say one of those three things — a gate entry that blocked
+ * until the process restarted, an "accepted" install with no end, a follow-up whose clock only started when the other
+ * side showed up. Naming the three parts in a type means a new wait cannot be written without answering them, and the
+ * places that decide "has this expired?" ask this module instead of comparing numbers of their own.
+ */
+export type WaitExpiry =
+    /** Try again (the caller decides how many times). */
+    | 'retry'
+    /** Close the matter: settle the row, release the task, stop asking. */
+    | 'settle'
+    /** It is a person's turn: say so, visibly. */
+    | 'attention'
+
+export type Wait = {
+    /** Where the wait comes from, for a log line or a UI sentence (`auto-upgrade`, `upgrade-gate`, `task:prompt`). */
+    source: string
+    /** Epoch milliseconds. Never `Infinity`: see `check:pitfalls`' `no-infinite-wait`. */
+    deadlineAt: number
+    /** What the owner does when the deadline passes. */
+    onExpiry: WaitExpiry
+}
+
+export function waitUntil(source: string, deadlineAt: number, onExpiry: WaitExpiry): Wait {
+    if (!Number.isFinite(deadlineAt)) {
+        throw new Error(`wait: ${source} has no deadline (${deadlineAt})`)
+    }
+    return { source, deadlineAt, onExpiry }
+}
+
+export function waitExpired(wait: Wait, now: number): boolean {
+    return now >= wait.deadlineAt
+}
+
+export function waitRemainingMs(wait: Wait, now: number): number {
+    return Math.max(0, wait.deadlineAt - now)
+}
+
+/** One line for a log: `auto-upgrade wait ends in 15m (retry)`. */
+export function describeWait(wait: Wait, now: number): string {
+    const remaining = waitRemainingMs(wait, now)
+    const minutes = Math.round(remaining / 60_000)
+    const left = remaining < 60_000 ? `${Math.round(remaining / 1000)}s` : `${minutes}m`
+    return `${wait.source} wait ends in ${left} (${wait.onExpiry})`
+}

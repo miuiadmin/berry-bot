@@ -1,5 +1,6 @@
 package app.berry.companion.feature.chat
 
+import app.berry.companion.feature.chat.composer.ScheduleSend
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -169,14 +170,23 @@ internal fun taskStatusKind(task: SessionTask, now: Long): TaskStatusKind {
 
 /** A sentence for every reason the hub records on a task (web `taskErrorText`); one it does not know reads as a failed send. */
 @Composable
-internal fun taskErrorText(code: String): String = when (code) {
-    SessionTaskError.MACHINE_OFFLINE -> stringResource(R.string.tasks_error_machine_offline)
-    SessionTaskError.SESSION_UNAVAILABLE -> stringResource(R.string.tasks_error_session_unavailable)
-    SessionTaskError.SESSION_ARCHIVED -> stringResource(R.string.tasks_error_session_archived)
-    SessionTaskError.SESSION_STOPPED -> stringResource(R.string.tasks_error_session_stopped)
-    SessionTaskError.PROMPT_INDETERMINATE -> stringResource(R.string.tasks_error_prompt_indeterminate)
-    SessionTaskError.PROMPT_NOT_TAKEN -> stringResource(R.string.tasks_error_prompt_not_taken)
-    else -> stringResource(R.string.tasks_error_send_failed)
+internal fun taskErrorText(code: String): String = stringResource(taskErrorRes(code))
+
+/**
+ * The sentence for a code, as a resource id so a test can walk `SessionTaskErrorCodes.ALL` without a device. The `else`
+ * is for an unknown code only: every code the protocol defines has its own branch, and `ContractCoverageTest` fails the
+ * build when a new one arrives without one (the old `else -> send_failed` made a new code read "sending failed").
+ */
+@androidx.annotation.StringRes
+internal fun taskErrorRes(code: String): Int = when (code) {
+    SessionTaskError.MACHINE_OFFLINE -> R.string.tasks_error_machine_offline
+    SessionTaskError.SESSION_UNAVAILABLE -> R.string.tasks_error_session_unavailable
+    SessionTaskError.SESSION_ARCHIVED -> R.string.tasks_error_session_archived
+    SessionTaskError.SESSION_STOPPED -> R.string.tasks_error_session_stopped
+    SessionTaskError.PROMPT_INDETERMINATE -> R.string.tasks_error_prompt_indeterminate
+    SessionTaskError.PROMPT_NOT_TAKEN -> R.string.tasks_error_prompt_not_taken
+    SessionTaskError.SEND_FAILED -> R.string.tasks_error_send_failed
+    else -> R.string.tasks_error_send_failed
 }
 
 /** The units an interval is read in; each has the word alone and the counted form (web `UNIT_PHRASE_KEY`). */
@@ -269,7 +279,20 @@ private fun SessionTaskRow(
                             stringResource(R.string.tasks_paused_with_reason, taskErrorText(code))
                         } ?: stringResource(R.string.tasks_paused)
                         TaskStatusKind.HELD_UP -> taskErrorText(task.lastError.orEmpty())
-                        TaskStatusKind.WAITING -> stringResource(R.string.tasks_sent_waiting)
+                        // While a prompt is out, say what it waits for and when that wait ends: the hub records both with
+                        // the wait (web `tasks.waitingUntil`).
+                        TaskStatusKind.WAITING -> task.waitingReason?.let { reason ->
+                            val words = stringResource(
+                                when (reason) {
+                                    "prompt_not_taken" -> R.string.tasks_waiting_prompt_not_taken
+                                    "cancel_unconfirmed" -> R.string.tasks_waiting_cancel_unconfirmed
+                                    else -> R.string.tasks_waiting_delivery_unresolved
+                                }
+                            )
+                            task.deadlineAt?.let { deadline ->
+                                stringResource(R.string.tasks_waiting_until, words, ScheduleSend.formatScheduledTime(deadline))
+                            } ?: words
+                        } ?: stringResource(R.string.tasks_sent_waiting)
                         TaskStatusKind.STARTING -> stringResource(R.string.tasks_starting)
                         TaskStatusKind.DUE_NOW -> stringResource(R.string.tasks_due_now)
                         TaskStatusKind.NEXT_RUN -> stringResource(R.string.tasks_next_run, formatFutureRelativeTime(task.nextRunAt ?: now, now))

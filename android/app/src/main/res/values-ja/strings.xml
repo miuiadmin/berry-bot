@@ -2539,4 +2539,8 @@
     <string name="queued_delivery_unknown">エージェントは受信を確認できません。二重実行が許される場合のみ再送してください。</string>
     <string name="pending_action_resend">再送信</string>
     <string name="queued_delivery_lost">確認前にエージェントのプロセスが終了しました。実行済みの可能性があり、手動で再送しない限り再送されません。</string>
+    <string name="tasks_waiting_until">待機中 · %1$s · %2$s にスキップ</string>
+    <string name="tasks_waiting_prompt_not_taken">プロンプトはまだ受け取られていません</string>
+    <string name="tasks_waiting_cancel_unconfirmed">キャンセルの確認待ち</string>
+    <string name="tasks_waiting_delivery_unresolved">配信を確認できません</string>
 </resources>

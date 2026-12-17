@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { directChanges, prepareCached } from './statementCache'
+import { deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
 import {
     dropCachedToolCallRow,
     dropCachedToolCallRowsForSession,
@@ -54,7 +55,12 @@ export type MessagePosition = {
  * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
  * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
  */
-export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost'
+export type SteerDeliveryState = DeliveryState
+
+/** `['a','b']` → `'a', 'b'` for an `IN (...)` clause; the table owns the members, this only formats them. */
+function sqlList(states: readonly DeliveryState[]): string {
+    return states.map((state) => `'${state}'`).join(', ') || "''"
+}
 
 export class ImportedMessageConflictError extends Error {
     constructor(readonly localId: string) {
@@ -1604,7 +1610,7 @@ export type LookupQueuedMessageResult =
     | { status: 'invoked'; message: StoredMessage }
     | { status: 'queued'; localId: string | null; resolvedId: string; scheduledAt: number | null }
     | { status: 'dispatching'; localId: string | null; resolvedId: string; scheduledAt: number | null }
-    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null; verifiedVerdict?: 'unknown' | 'absent' }
+    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null; verifiedVerdict?: 'unknown' | 'absent' | 'lost' }
 
 /** Look up a queued message without deleting it.
  *
@@ -1648,6 +1654,11 @@ export function lookupQueuedMessage(
     if (row.delivery_state === 'absent') {
         return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'absent' as const }
     }
+    // A row the hub settled as lost (its process is gone) is unresolved, not queued: falling through to the branch below
+    // made `retryIndeterminateMessage` answer "already queued", so a person's resend did nothing at all (2026-12-17).
+    if (row.delivery_state === 'lost') {
+        return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'lost' as const }
+    }
 
     return { status: 'queued' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
 }
@@ -1670,7 +1681,7 @@ export function claimIndeterminateMessage(
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
-              AND delivery_state IN ('indeterminate', 'unverified', 'absent', 'lost')
+              AND delivery_state IN (${sqlList(deliveryFromStates('dispatching'))})
         `).run(sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `
@@ -1759,11 +1770,7 @@ export function setMessagesDeliveryState(
     if (localIds.length === 0) return 0
     const placeholders = localIds.map(() => '?').join(', ')
     // Only a person's retry moves a row back to deliverable, and it says so by passing `queued` explicitly.
-    const fromStates = state === 'queued'
-        ? "'dispatching', 'indeterminate', 'unverified', 'absent'"
-        : state === 'dispatching'
-            ? "'queued', 'indeterminate', 'unverified'"
-            : "'queued', 'dispatching'"
+    const fromStates = sqlList(deliveryFromStates(state))
     prepareCached(db,
         `UPDATE messages
          SET delivery_state = ?
@@ -1784,15 +1791,22 @@ export function markMessagesVerified(
     sessionId: string,
     localId: string,
     verdict: 'held' | 'absent' | 'lost' | 'unknown',
-    now: number
+    now: number,
+    /** Who is writing: an answer to `verify-delivery`, or the clock closing a row nobody could account for. */
+    actor: DeliveryActor = 'verify'
 ): boolean {
     const state: SteerDeliveryState = verdict === 'held'
         ? 'dispatching'
         : verdict === 'absent' ? 'absent' : verdict === 'lost' ? 'lost' : 'unverified'
     void now
+    // From-states are the whole guard: a verdict answers a question about an *unresolved* row. Writing it over a row that
+    // has moved on (`queued` — the only deliverable state — or `dispatching`) silently drops the prompt, and writing
+    // `held` over a settled `lost` row reopens a case the hub already closed.
+    const fromStates = sqlList(deliveryFromStates(state, actor))
     const result = prepareCached(db, `
         UPDATE messages SET delivery_state = ?
         WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
+          AND delivery_state IN (${fromStates})
     `).run(state, sessionId, localId)
     return (result as { changes?: number }).changes ? (result as { changes: number }).changes > 0 : false
 }
@@ -1831,7 +1845,7 @@ export function settleAbandonedDeliveries(
             SELECT id FROM messages
             WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL
               AND created_at < ?
-              AND delivery_state IN ('dispatching', 'indeterminate', 'unverified', 'absent')
+              AND delivery_state IN (${sqlList(deliveryFromStates('lost', 'clock'))})
             ORDER BY seq ASC
             LIMIT ?
         )

@@ -4,6 +4,11 @@ import type { DefaultEventsMap, Server, Socket } from 'socket.io'
 export type SocketData = {
     namespace?: string
     userId?: number
+    /**
+     * What this process last said it can do (its latest heartbeat), as opposed to what it said when it connected —
+     * a launcher installs `verify-delivery` after the socket exists.
+     */
+    deliveryVerify?: boolean
 }
 
 export type SocketServer = Server<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, SocketData>

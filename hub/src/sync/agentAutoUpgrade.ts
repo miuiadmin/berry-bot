@@ -1,8 +1,12 @@
 import { isNewerVersion } from './agentReleaseVersion'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
+import { waitExpired, waitUntil, type Wait } from '@berry/protocol/wait'
 import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
-import { AttendedUpgradeReporter, attendedUpgradeNotice } from './attendedUpgrade'
+import { AttendedUpgradeReporter, type AttendedUpgradeMachine, attendedUpgradeNotice } from './attendedUpgrade'
 import type { SyncEngine } from './syncEngine'
+
+/** A hub that just started is still taking registrations; the first pass waits this long. */
+const AUTO_UPGRADE_FIRST_PASS_MS = 30_000
 
 /**
  * The fleet's convergence, without a person on each host.
@@ -20,11 +24,20 @@ import type { SyncEngine } from './syncEngine'
  */
 export const AUTO_UPGRADE_INTERVAL_MS = 5 * 60_000
 /** After a failed attempt, the same device and version waits this long before the next try. */
+/**
+ * How long an accepted install is believed before the loop re-reads the device's version. Long enough for a hand-off on
+ * a busy machine, short enough that "accepted, never landed" is noticed inside one coffee break instead of never.
+ */
+export const AUTO_UPGRADE_VERIFY_MS = 15 * 60_000
+
 export const AUTO_UPGRADE_RETRY_MS = 30 * 60_000
 /** Attempts per device and version before the loop leaves it to a person (each logged). */
 export const AUTO_UPGRADE_MAX_ATTEMPTS = 3
 
 export { isNewerVersion } from './agentReleaseVersion'
+
+/** What the loop remembers about one device and one build: how many tries, and the wait that follows them. */
+export type AutoUpgradeRecord = { version: string; attempts: number; wait: Wait }
 
 export type AutoUpgradeMachine = {
     id: string
@@ -48,7 +61,7 @@ export type AutoUpgradeDecision =
 export function autoUpgradeDecision(
     machine: AutoUpgradeMachine,
     now: number,
-    record: { version: string; attempts: number; nextAt: number } | undefined,
+    record: AutoUpgradeRecord | undefined,
     target: string = APP_VERSION,
 ): AutoUpgradeDecision {
     const from = machine.metadata?.happyCliVersion
@@ -62,7 +75,7 @@ export function autoUpgradeDecision(
     if (!isNewerVersion(target, from)) return { act: false, reason: 'up-to-date' }
     if (record && record.version === target) {
         if (record.attempts >= AUTO_UPGRADE_MAX_ATTEMPTS) return { act: false, reason: 'exhausted' }
-        if (now < record.nextAt) return { act: false, reason: 'cooling-down' }
+        if (!waitExpired(record.wait, now)) return { act: false, reason: 'cooling-down' }
     }
     return { act: true, machineId: machine.id, namespace: machine.namespace, from, to: target }
 }
@@ -81,7 +94,7 @@ export type AgentAutoUpgradeLoopOptions = {
 }
 
 export class AgentAutoUpgradeLoop {
-    private readonly attempts = new Map<string, { version: string; attempts: number; nextAt: number }>()
+    private readonly attempts = new Map<string, AutoUpgradeRecord>()
     private readonly attended = new AttendedUpgradeReporter()
     private timer: ReturnType<typeof setTimeout> | null = null
     private stopped = false
@@ -100,7 +113,7 @@ export class AgentAutoUpgradeLoop {
             if (!this.stopped) this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_INTERVAL_MS)
         }
         // A first pass after a moment: a hub that just started is still taking registrations.
-        this.timer = setTimeout(() => void tick(), 30_000)
+        this.timer = setTimeout(() => void tick(), AUTO_UPGRADE_FIRST_PASS_MS)
     }
 
     stop(): void {
@@ -124,22 +137,55 @@ export class AgentAutoUpgradeLoop {
             const key = JSON.stringify([machine.namespace, machine.id])
             const record = this.attempts.get(key)
             const decision = autoUpgradeDecision(machine, this.now(), record, this.options.target)
-            if (!decision.act) continue
+            if (!decision.act) {
+                // Named, not silently skipped: a device that needs one attended `runner upgrade` used to be invisible here,
+                // and an install accepted but never registered used to end as "exhausted" with nothing said. Both are the
+                // same gap — a fact the loop knows and nobody could read (2026-12-17 retrospective, categories A and E).
+                if (decision.reason === 'unsupported' || decision.reason === 'exhausted') {
+                    const notice = attendedUpgradeNotice(machine as unknown as AttendedUpgradeMachine, this.options.target)
+                    if (notice) {
+                        const line = this.attended.take(notice)
+                        if (line) {
+                            this.log(line)
+                            outcomes.push('skipped')
+                        }
+                    } else if (decision.reason === 'exhausted' && record && waitExpired(record.wait, this.now())) {
+                        this.log(`[AUTO-UPGRADE] ${machine.id} accepted ${record.version} and never reported it; `
+                            + 'the install did not land — re-checking the device and trying again')
+                        // Say it once, then give the device a fresh budget: "exhausted" is a fact about the attempts, not a
+                        // verdict about the device. A build that never landed must not become permanent because the
+                        // counter ran out (2026-12-17 retrospective, category A).
+                        this.attempts.delete(key)
+                        outcomes.push('failed')
+                    }
+                }
+                continue
+            }
             // A lost response is not a refusal. Stop asking for this build during
             // this Core lifetime; an operator can reconcile it. Never log an RPC payload.
             const result = await this.options.upgrade(decision.machineId, decision.namespace)
                 .catch(() => ({type:'error' as const, code:'unknown_outcome'}))
+            // "Accepted" is not "installed": the only evidence this loop can act on is the device registering the new
+            // build (`happyCliVersion`), which is what `autoUpgradeDecision` reads on the next pass. So a success pauses
+            // the build for a bounded window and then re-reads; the old `nextAt: Infinity` meant a build that never
+            // landed was never asked about again for the life of the Core (2026-12-17 retrospective, category A).
             if (result.type === 'success') {
-                // Accepted, not yet reported: the device registers its new build when the hand-off lands. Until then it
-                // still says the old version, so the pause is what keeps the same upgrade from being asked for twice.
-                this.attempts.set(key, { version: decision.to, attempts: AUTO_UPGRADE_MAX_ATTEMPTS, nextAt: Infinity })
-                this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}`)
+                this.attempts.set(key, {
+                    version: decision.to,
+                    attempts: AUTO_UPGRADE_MAX_ATTEMPTS,
+                    wait: waitUntil('auto-upgrade:verify', this.now() + AUTO_UPGRADE_VERIFY_MS, 'retry'),
+                })
+                this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}; re-reading in ${Math.round(AUTO_UPGRADE_VERIFY_MS / 60_000)}m`)
                 outcomes.push('upgraded')
                 continue
             }
             const attempts = result.code === 'unknown_outcome' ? AUTO_UPGRADE_MAX_ATTEMPTS
                 : (record?.version === decision.to ? record.attempts : 0) + 1
-            this.attempts.set(key, { version: decision.to, attempts, nextAt: this.now() + AUTO_UPGRADE_RETRY_MS })
+            this.attempts.set(key, {
+                version: decision.to,
+                attempts,
+                wait: waitUntil('auto-upgrade:retry', this.now() + AUTO_UPGRADE_RETRY_MS, attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'attention' : 'retry'),
+            })
             this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
             outcomes.push(attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'skipped' : 'failed')
         }

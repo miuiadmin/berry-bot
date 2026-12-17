@@ -1,0 +1,94 @@
+/**
+ * Every edge a message's delivery state may take, in one place.
+ *
+ * Before this, each function carried its own `IN (...)` list — `setMessagesDeliveryState`, `markMessagesVerified`,
+ * `claimIndeterminateMessage`, `settleAbandonedDeliveries`, `markMessagesInvoked` — and they disagreed. A retrospective
+ * (docs/DELIVERY_ARCHITECTURE_RETROSPECTIVE.md) found three live bugs that were exactly a disagreement between two of
+ * those lists: `lost` read back as `queued`, a stale verdict overwriting a live `queued` row, and `held` reopening a
+ * settled one. The fix is not "add the missing string in three more places": it is one table, consulted by all of them,
+ * with the terminal states named.
+ *
+ * The rule the table encodes: a verdict answers a question about an *unresolved* row, and only a person's explicit act can
+ * make a row deliverable again. Nothing automatic ever moves a row back to `queued`.
+ */
+
+/** Where a row can be. `queued` is the only state any delivery query accepts. */
+export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost'
+
+/**
+ * Who caused an edge. `hub` is the Core's own hand-off, `verify` is an answer to `verify-delivery`, `clock` is the passage
+ * of time, `person` is a human act. Only `person` may reopen a settled row.
+ */
+export type DeliveryActor = 'hub' | 'verify' | 'clock' | 'person'
+
+export type DeliveryEdge = {
+    from: DeliveryState
+    to: DeliveryState
+    actor: DeliveryActor
+    /** Why this edge exists — read by the tests and by whoever adds the next one. */
+    why: string
+}
+
+export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
+    // The hub hands a row to the agent, and reports its own transport facts.
+    { from: 'queued', to: 'dispatching', actor: 'hub', why: 'reserve-dsh-prompt-delivery confirmed the row' },
+    { from: 'queued', to: 'indeterminate', actor: 'hub', why: 'messages-indeterminate: the transport outcome was ambiguous' },
+    { from: 'dispatching', to: 'indeterminate', actor: 'hub', why: 'the owning worker was replaced' },
+
+    // An answer to `verify-delivery`, about an unresolved row only. A settled row is closed to answers: a late verdict must
+    // not reopen it (2026-12-17 retrospective: `held` could pull a `lost` row back to `dispatching`).
+    { from: 'indeterminate', to: 'dispatching', actor: 'verify', why: 'the process says it still holds it' },
+    { from: 'indeterminate', to: 'unverified', actor: 'verify', why: 'the answer was unknown' },
+    { from: 'indeterminate', to: 'absent', actor: 'verify', why: 'the answer was absent, provably' },
+    { from: 'indeterminate', to: 'lost', actor: 'verify', why: 'the answer was lost' },
+
+    // The clock: a row nobody can account for is settled, and never resent on its own.
+    { from: 'dispatching', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
+    { from: 'indeterminate', to: 'lost', actor: 'clock', why: 'the grace expired and no process answered' },
+    { from: 'unverified', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
+    { from: 'absent', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
+
+    // A person's acts: the only way back to deliverable, and the only way out of a settled row.
+    { from: 'dispatching', to: 'queued', actor: 'person', why: 'a cancel the agent confirmed' },
+    { from: 'indeterminate', to: 'queued', actor: 'person', why: 'cancel answered removed / a retry re-sent it' },
+    { from: 'unverified', to: 'queued', actor: 'person', why: 'a retry after a settled unknown' },
+    { from: 'absent', to: 'queued', actor: 'person', why: 'a retry of a row proved never received' },
+    { from: 'lost', to: 'dispatching', actor: 'person', why: 'a person resent a settled row after a cancel probe' },
+    { from: 'absent', to: 'dispatching', actor: 'person', why: 'a person resent a row the agent proved it never received' },
+    { from: 'unverified', to: 'dispatching', actor: 'person', why: 'a person resent a row whose answer was unknown' },
+    { from: 'indeterminate', to: 'dispatching', actor: 'person', why: 'a person resent an unresolved row' },
+]
+/** Rows that are still asking a question: only these may take a new verdict. */
+export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified', 'absent']
+
+/** Rows a person has to release: no automatic path leaves them. */
+export const SETTLED_STATES: readonly DeliveryState[] = ['absent', 'lost']
+
+/**
+ * The states `to` may be entered from. With an actor, only that actor's edges; without one, the union — the generic writer
+ * (`setMessagesDeliveryState`) serves both the agent's telemetry and a person's actions, and asking it to pick an actor
+ * made one of them silently update nothing (2026-12-17).
+ */
+export function deliveryFromStates(to: DeliveryState, actor?: DeliveryActor): DeliveryState[] {
+    const states = DELIVERY_EDGES
+        .filter((edge) => edge.to === to && (actor === undefined || edge.actor === actor))
+        .map((edge) => edge.from)
+    return [...new Set(states)]
+}
+
+/**
+ * Throws when an edge is not in the table. Used by the writers' tests and by the (rare) code paths that want to fail
+ * loudly rather than silently doing nothing: a silently refused UPDATE is how `lost` came to be read as `queued`.
+ */
+export function assertDeliveryEdge(from: DeliveryState, to: DeliveryState, actor: DeliveryActor): void {
+    const allowed = deliveryFromStates(to, actor)
+    if (!allowed.includes(from)) {
+        throw new Error(`delivery: no ${actor} edge ${from} → ${to} (allowed from: ${allowed.join(', ') || 'none'})`)
+    }
+}
+
+/** Every ordered pair, for the matrix test: it asserts what is absent as much as what is present. */
+export function deliveryEdgeMatrix(): Array<{ from: DeliveryState; to: DeliveryState }> {
+    const states: DeliveryState[] = ['queued', 'dispatching', 'indeterminate', 'unverified', 'absent', 'lost']
+    return states.flatMap((from) => states.map((to) => ({ from, to })))
+}

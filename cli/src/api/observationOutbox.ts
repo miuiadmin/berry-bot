@@ -4,6 +4,11 @@ import { join } from 'node:path'
 import { ObservationEventSchema, type ObservationEvent } from '@berry/protocol/observation'
 import { withSettingsFileLock } from '@berry/protocol/settingsFileLock'
 
+/** How often queued observations are flushed. */
+const OBSERVATION_FLUSH_MS = 1000
+/** How long a cancel request may take before it is abandoned. */
+const OBSERVATION_CANCEL_TIMEOUT_MS = 8000
+
 type Reply = { ok: boolean; enabled: boolean }
 type Options = {
     home: string
@@ -59,7 +64,7 @@ export class ObservationOutbox {
         this.owner = owner
         this.probeAt = this.retryAt = 0
         this.delay = 1000
-        this.timer = setInterval(() => { void this.flush() }, 1000)
+        this.timer = setInterval(() => { void this.flush() }, OBSERVATION_FLUSH_MS)
         this.timer.unref()
         this.enqueue(async () => {
             await mkdir(this.dir, { recursive: true, mode: 0o700 })
@@ -168,7 +173,7 @@ export class ObservationOutbox {
         try {
             const deadline = new Promise<undefined>(resolve => {
                 this.cancel = () => resolve(undefined)
-                timeout = setTimeout(this.cancel, 8000)
+                timeout = setTimeout(this.cancel, OBSERVATION_CANCEL_TIMEOUT_MS)
                 timeout.unref()
             })
             return await Promise.race([deadline, this.send(structuredClone(events))])

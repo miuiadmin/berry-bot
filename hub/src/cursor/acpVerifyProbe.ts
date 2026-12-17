@@ -17,6 +17,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join, delimiter as pathDelimiter } from 'node:path'
 import { resolveHubHome } from '../config/paths'
 
+/** How long the probe waits for the cursor agent to answer a verify request. */
+const ACP_VERIFY_PROBE_TIMEOUT_MS = 5000
+
 export interface AcpProbeOptions {
     /** Path to the `agent` binary. Default 'agent'. */
     agentBinary?: string
@@ -360,7 +363,7 @@ export class AcpVerifyProbe {
                     // migrator's finally{} block forever. After this
                     // ceiling we fall through to releaseLock and accept
                     // the (now extremely rare) overlap window.
-                    setTimeout(done, 5000)
+                    setTimeout(done, ACP_VERIFY_PROBE_TIMEOUT_MS)
                 })
             }
             // Drain any remaining pending requests with a kill error so the caller

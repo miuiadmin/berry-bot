@@ -31,8 +31,14 @@ class UpdateChecker(
     private val currentVersionCode: Int,
     private val userAgent: String,
     private val releaseUrl: String = RELEASE_LATEST_URL,
-    /** Asked first when set: the Core answers for a network that cannot reach GitHub. */
-    private val coreReleaseUrl: String? = null,
+    /**
+     * Where the Core is, read at check time rather than when the graph was built.
+     *
+     * The paired hub is loaded from disk asynchronously, so a string captured in a constructor is null on a cold start —
+     * and the check then quietly asks GitHub, which is the one thing a blocked network cannot answer (2026-12-17: the
+     * "could not read the published version" panel outlived the fix that added the Core route).
+     */
+    private val coreOrigin: () -> String? = { null },
     private val coreClient: OkHttpClient? = client,
 ) {
 
@@ -61,10 +67,14 @@ class UpdateChecker(
      * that must read as "ask GitHub", not as "no release exists".
      */
     private suspend fun fetchLatestReleaseWithFallback(): LatestRelease {
-        val viaCore = coreReleaseUrl
-        if (viaCore != null) {
+        val origin = coreOrigin()?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        if (origin != null) {
             try {
-                return parseLatestRelease((coreClient ?: client).fetchText(coreReleaseRequest(viaCore)))
+                val release = parseLatestRelease((coreClient ?: client).fetchText(coreReleaseRequest(coreReleaseUrl(origin))))
+                // The APK itself is a GitHub asset. A phone that could not read the feed cannot download from
+                // `github.com` either, so every URL is pointed back through the Core that just answered
+                // (`/gh/<owner>/<repo>/releases/download/...`), which streams the same bytes live.
+                return release.throughCoreProxy(origin)
             } catch (_: UpdateFailureException) {
                 // Fall through: an older Core, or a network that answers neither.
             }
@@ -77,6 +87,14 @@ class UpdateChecker(
         .header("Accept", GITHUB_ACCEPT)
         .header("User-Agent", userAgent)
         .build()
+
+    /** Every asset URL rewritten to the Core's release proxy, so an install does not need GitHub either. */
+    private fun LatestRelease.throughCoreProxy(origin: String): LatestRelease = copy(
+        assets = assets.map { asset ->
+            val path = asset.url.substringAfter("https://github.com/", "").takeIf { it.isNotEmpty() }
+            if (path == null) asset else asset.copy(url = "$origin/gh/$path")
+        }
+    )
 
     /** The feed's newest published release, unparsed into a comparison. */
     suspend fun fetchLatestRelease(): LatestRelease {
@@ -100,11 +118,8 @@ class UpdateChecker(
          * network that cannot reach `api.github.com` cannot answer it at all — the check only ever said "could not read
          * the published version" (2026-12-17). The Core returns GitHub's own shape, so nothing else changes.
          */
-        fun coreReleaseUrl(coreBaseUrl: String): String? {
-            val base = coreBaseUrl.trim().trimEnd('/')
-            if (base.isEmpty()) return null
-            return "$base/gh/api/repos/miuiadmin/berry-bot/releases/latest"
-        }
+        fun coreReleaseUrl(coreBaseUrl: String): String =
+            "${coreBaseUrl.trim().trimEnd('/')}/gh/api/repos/miuiadmin/berry-bot/releases/latest"
     }
 }
 

@@ -1818,6 +1818,14 @@ export class Store {
         if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_since')) {
             this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_since INTEGER')
         }
+        // What a task is waiting for, and when that wait ends — the half a person could not see (retrospective, category E).
+        // Written by whoever creates the wait, cleared by whoever ends it, so six kinds of wait cannot each invent a shape.
+        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'waiting_reason')) {
+            this.db.exec('ALTER TABLE session_tasks ADD COLUMN waiting_reason TEXT')
+        }
+        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'deadline_at')) {
+            this.db.exec('ALTER TABLE session_tasks ADD COLUMN deadline_at INTEGER')
+        }
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS session_epochs (
                 session_id TEXT PRIMARY KEY,

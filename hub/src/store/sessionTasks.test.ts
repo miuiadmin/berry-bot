@@ -74,6 +74,8 @@ describe('session task store', () => {
             startAt: 900,
             pendingLocalId: null,
             lastError: null,
+            waitingReason: null,
+            deadlineAt: null,
             createdAt: 500,
             updatedAt: 500
         })
@@ -411,6 +413,8 @@ describe('session task store', () => {
             startAt: 1_500,
             lastRunAt: null,
             lastError: null,
+            waitingReason: null,
+            deadlineAt: null,
             createdAt: queue.createdAt,
             updatedAt: queue.createdAt
         })

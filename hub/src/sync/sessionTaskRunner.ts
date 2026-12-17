@@ -126,6 +126,12 @@ export const SESSION_TASK_HAND_ONLY_PAUSE_AFTER = 3
  * run unattended.
  */
 export const SESSION_TASK_ADVANCE_GRACE_MIN_MS = 30 * 60_000
+
+/**
+ * How long a cancel the agent never confirmed can hold a prompt. The follow-up asks this long, then gives up and the
+ * task is released — the hold and its end are one number, so the wait cannot outlive the question.
+ */
+export const SESSION_TASK_CANCEL_HOLD_MAX_MS = 5 * 60_000
 export function advanceGraceFor(intervalMs: number): number {
     return Math.max(SESSION_TASK_ADVANCE_GRACE_MIN_MS, intervalMs * 2)
 }
@@ -180,6 +186,7 @@ export class SessionTaskRunner {
     /** Look at every task that needs attention now. Safe to call on every tick. */
     async tick(): Promise<void> {
         const now = this.now()
+        this.releaseExpiredPrompts(now)
         this.pruneRuns(now)
         this.forgetEndedTasks()
         const runs: Array<Promise<void>> = []
@@ -327,23 +334,25 @@ export class SessionTaskRunner {
             }
         }
 
-        // The clock's edge: whatever the agent cannot account for after the grace is released with a record, so a
-        // loop is never starved by a delivery nobody can resolve (`SESSION_TASK_ADVANCE_GRACE_MS`).
-        if (task.kind === 'repeat' && task.state === 'active' && session?.active
-            && this.retryElapsed(task.id, now) && this.graceElapsed(task, localId, now)) {
-            await this.releaseUnresolved(task, localId, now)
-            return
-        }
-
         // The prompt is still waiting on a session that is not running: wake it
         // so the prompt is replayed to the agent, a bounded number of times. An unresolved row is woken for too: a
         // session that is not running is exactly the case where nobody else will start it (`promptHeld` excepted).
         // Woken for a prompt that is merely waiting (`queued`) and for one nobody could account for
         // (`indeterminate`/`unverified`/`absent`): a session that is not running is exactly the case where nobody else
         // will start it. A dispatch already under way needs no nudge, and a paused task wants none.
+        if (this.deps.promptHeld?.(localId)) {
+            // A cancel nobody confirmed holds this prompt. Say what it is waiting for and when that hold expires, instead
+            // of returning into a wait only a log line mentioned (retrospective, category E).
+            this.deps.store.sessionTasks.setWaiting(task.id, {
+                reason: 'cancel_unconfirmed',
+                deadlineAt: now + SESSION_TASK_CANCEL_HOLD_MAX_MS,
+            }, now)
+            this.changed(task)
+            return
+        }
         const wakeable = lookup.status === 'queued' || lookup.status === 'indeterminate'
         if (!wakeable || !session || task.state !== 'active'
-            || this.deps.promptHeld?.(localId) || this.fenced(task, session)) return
+            || this.fenced(task, session)) return
         const waiting = this.waitingSince.get(task.id)
         if (!session.active) {
             this.waitingSince.delete(task.id)
@@ -372,6 +381,12 @@ export class SessionTaskRunner {
 
     private pendingError(task: StoredSessionTask, code: SessionTaskErrorCode, now: number): void {
         if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
+        // The half a person could see: what it is waiting for, and when that wait runs out. Written with the wait, so it
+        // cannot drift from it; cleared by whatever frees the task (`settlePending`, `releaseUnresolved`, `markSent`).
+        this.deps.store.sessionTasks.setWaiting(task.id, {
+            reason: code === 'prompt_not_taken' ? 'prompt_not_taken' : 'cancel_unconfirmed',
+            deadlineAt: (task.nextRunAt ?? now) + advanceGraceFor(task.intervalMs),
+        }, now)
         this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
             outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
         this.deps.log?.('[session-task] awaiting consumption', {
@@ -588,32 +603,28 @@ export class SessionTaskRunner {
         }
     }
 
-    /** Whether a prompt has waited past the grace without anyone accounting for it. */
-    private graceElapsed(task: StoredSessionTask, localId: string, now: number): boolean {
-        const pendingSince = this.deps.store.sessionTasks.pendingSince(task.id)
-            ?? this.deps.store.messages.createdAtOf(this.promptSessionId(task), localId)
-        if (pendingSince === null) return false
-        return now - pendingSince >= (this.deps.advanceGraceMs ?? advanceGraceFor(task.intervalMs))
-    }
-
     /**
-     * Let an unaccounted prompt go: its row is settled as `lost` (it may have run; nothing will resend it), the task
-     * takes its next slot and its history says what happened. The old row stays visible — this is a record, not a delete.
+     * Apply the store's deadlocked-prompt invariant: every prompt past its grace is released here, with a record, so a
+     * loop is never starved by a delivery nobody can resolve.
+     *
+     * It runs before anything else in a tick because it must not depend on what this tick would have done: not the task's
+     * kind, not whether its session is running, not whether an agent answered. The store decides (one SQL statement); this
+     * only writes down what it decided.
      */
-    private async releaseUnresolved(task: StoredSessionTask, localId: string, now: number): Promise<void> {
+    private releaseExpiredPrompts(now: number): void {
         const store = this.deps.store.sessionTasks
-        this.deps.store.messages.markMessagesVerified(this.promptSessionId(task), localId, 'lost', now)
-        const nextRunAt = task.nextRunAt === null || task.nextRunAt <= now
-            ? nextRepeatRunAt(task.nextRunAt ?? now, task.intervalMs, now)
-            : task.nextRunAt
-        if (!store.releaseUnresolved(task.id, { nextRunAt, now })) return
-        this.waitingSince.delete(task.id)
-        this.deps.log?.('[session-task] released a prompt nobody could account for', {
-            taskId: task.id, sessionId: task.sessionId, localId, runNumber: task.runCount
-        })
-        this.recordRun(task, { outcome: 'skipped', scheduledFor: task.nextRunAt, detail: 'delivery_unresolved', now })
-        this.changed(task)
-        this.deps.onDeliveryLost?.(task.sessionId, [localId])
+        for (const released of store.releaseExpired(now, { except: new Set(this.held.keys()) })) {
+            this.deps.store.messages.markMessagesVerified(released.sessionId, released.localId, 'lost', now, 'clock')
+            this.waitingSince.delete(released.taskId)
+            this.pendingWakeAttempts.delete(released.localId)
+            this.deps.log?.('[session-task] released a prompt nobody could account for', {
+                taskId: released.taskId, sessionId: released.sessionId, localId: released.localId, runNumber: released.runNumber
+            })
+            const task = store.getById(released.taskId)
+            if (task) this.recordRun(task, { outcome: 'skipped', detail: 'delivery_unresolved', now })
+            this.deps.onDeliveryLost?.(released.sessionId, [released.localId])
+            if (task) this.changed(task)
+        }
     }
 
     /**

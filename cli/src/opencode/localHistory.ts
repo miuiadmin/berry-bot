@@ -2,6 +2,11 @@ import type { Metadata } from '@/api/types';
 import type { SessionStopPreparationLease } from '@berry/protocol/rpcMethods';
 import { monotonicTimeMs } from '@/utils/time';
 
+/** Pause before retrying a local history read. */
+const LOCAL_HISTORY_RETRY_MS = 1000
+/** How long a local history read may take before it is reported as missing. */
+const LOCAL_HISTORY_DEADLINE_MS = 5_000
+
 type LocalPublicationClient = {
     updateMetadata(handler: (metadata: Metadata) => Metadata): void;
     materialize(): Promise<boolean>;
@@ -56,7 +61,7 @@ export function createLocalHistoryPublisher(client: LocalPublicationClient, onEr
     const scheduleRetry = () => {
         if (stopped || closing || preparing || timer || queue.length === 0) return;
         // Match ApiSessionClient's initial Socket.IO reconnect cadence.
-        timer = setTimeout(() => { timer = undefined; retry(); }, 1000);
+        timer = setTimeout(() => { timer = undefined; retry(); }, LOCAL_HISTORY_RETRY_MS);
         timer.unref();
     };
     const markUncertain = (sessionId: string | null, error: unknown) => {
@@ -74,7 +79,7 @@ export function createLocalHistoryPublisher(client: LocalPublicationClient, onEr
         let deadline: ReturnType<typeof setTimeout> | undefined;
         try {
             return await Promise.race([client.materialize(), new Promise<boolean>((resolve) => {
-                deadline = setTimeout(() => resolve(false), 5_000);
+                deadline = setTimeout(() => resolve(false), LOCAL_HISTORY_DEADLINE_MS);
             })]);
         } finally { if (deadline) clearTimeout(deadline); }
     };

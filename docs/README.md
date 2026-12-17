@@ -19,6 +19,7 @@ Berry Bot 独立仓库（`miuiadmin/berry-bot`）的开发与架构文档索引�
 | [android-chat-render-pipeline-v2.md](android-chat-render-pipeline-v2.md) | Android 聊天渲染与双游标同步管线 RFC 与实施设计。 |
 | 连续性与 OTA 收口路线图（五缺口方案与验收） | [CONTINUITY_OTA_ROADMAP.md](CONTINUITY_OTA_ROADMAP.md) |
 | 投递所有权与纪元：升级为何卡死循环任务 | [DELIVERY_OWNERSHIP_EPOCH_PLAN.md](DELIVERY_OWNERSHIP_EPOCH_PLAN.md) |
+| 0.2.9→0.2.18 架构复盘：这些坑到底有没有被结构性解决 | [DELIVERY_ARCHITECTURE_RETROSPECTIVE.md](DELIVERY_ARCHITECTURE_RETROSPECTIVE.md) |
 
 ## 主分支模型
 

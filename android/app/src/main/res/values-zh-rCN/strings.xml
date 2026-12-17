@@ -2541,4 +2541,8 @@
     <string name="queued_delivery_unknown">Agent 无法确认是否收到。只有在允许重复执行时才重发。</string>
     <string name="pending_action_resend">重发</string>
     <string name="queued_delivery_lost">它的 Agent 进程在确认前结束了。可能已执行；除非你手动重发，否则不会再发。</string>
+    <string name="tasks_waiting_until">等待中 · %1$s · 到 %2$s 自动跳过</string>
+    <string name="tasks_waiting_prompt_not_taken">提示尚未被接走</string>
+    <string name="tasks_waiting_cancel_unconfirmed">等待取消确认</string>
+    <string name="tasks_waiting_delivery_unresolved">投递无法确认</string>
 </resources>

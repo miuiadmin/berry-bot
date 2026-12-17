@@ -1361,8 +1361,9 @@ describe('SessionTaskRunner', () => {
             h.take(h.sent[1].localId, T0 + MINUTE)
             h.setClock(T0 + 60 * MINUTE)
             await h.runner.tick()
-            // The other task was not held and went on as usual.
-            expect(h.task(other.id)).toMatchObject({ pendingLocalId: null, nextRunAt: T0 + 11 * MINUTE })
+            // The other task was not held: its prompt had been taken, so the tick settled it — the row is consumed, the
+            // pending marker is gone, and the queue's next slot is one interval after that take.
+            expect(h.task(other.id)).toMatchObject({ pendingLocalId: null, lastConsumedAt: T0 + MINUTE })
             expect(h.task(created.id)).toMatchObject({ runCount: 1, pendingLocalId: localId })
 
             // Released: the next tick settles what it finds, as it would have.

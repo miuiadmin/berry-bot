@@ -2562,4 +2562,8 @@
     <string name="queued_delivery_unknown">Агент не может подтвердить получение. Отправляйте снова, только если повторное выполнение допустимо.</string>
     <string name="pending_action_resend">Отправить снова</string>
     <string name="queued_delivery_lost">Процесс агента завершился до подтверждения. Возможно, выполнилось; само не отправится.</string>
+    <string name="tasks_waiting_until">Ожидание · %1$s · пропуск в %2$s</string>
+    <string name="tasks_waiting_prompt_not_taken">запрос ещё не принят</string>
+    <string name="tasks_waiting_cancel_unconfirmed">ждём подтверждения отмены</string>
+    <string name="tasks_waiting_delivery_unresolved">доставку подтвердить нельзя</string>
 </resources>

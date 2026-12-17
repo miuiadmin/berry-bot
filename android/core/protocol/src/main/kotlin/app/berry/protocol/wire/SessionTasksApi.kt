@@ -8,21 +8,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** The limits the hub keeps (`SESSION_TASK_*` in `shared/src/sessionTasks.ts`). */
-object SessionTaskLimits {
-    const val MIN_INTERVAL_MS: Long = 60_000L
-    const val MAX_INTERVAL_MS: Long = 30L * 24 * 60 * 60 * 1000
-    const val MAX_ITEMS: Int = 50
-    const val MAX_TEXT_LENGTH: Int = 20_000
-    const val MAX_RUNS: Int = 10_000
-    /** How far ahead a task's first run may be. */
-    const val MAX_START_OFFSET_MS: Long = 366L * 24 * 60 * 60 * 1000
-    /** Tolerance for a first-run time that is already in the past (clock skew, a slow request). */
-    const val START_GRACE_MS: Long = 60_000L
-    /** A session may not hold more active tasks than this; the hub answers `too_many_tasks`. */
-    const val MAX_ACTIVE_PER_SESSION: Int = 20
-}
-
 @Serializable
 data class SessionTaskItem(
     val text: String,
@@ -61,6 +46,9 @@ data class SessionTask(
     val lastRunAt: Long? = null,
     /** A [SessionTaskError]: why the last run did not go out. Clears on the next successful run. */
     val lastError: String? = null,
+    /** Why it is not moving, and when that wait ends (`shared/src/sessionTasks.ts`, `SESSION_TASK_WAITING_REASONS`). */
+    val waitingReason: String? = null,
+    val deadlineAt: Long? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 ) {
@@ -81,25 +69,6 @@ data class SessionTask(
  * them pauses the task by itself: the hub keeps a due task due and shows the
  * reason, so it goes on by itself once the cause is gone.
  */
-object SessionTaskError {
-    /** The session's machine has no runner. */
-    const val MACHINE_OFFLINE = "machine_offline"
-    /** The session cannot be resumed right now. */
-    const val SESSION_UNAVAILABLE = "session_unavailable"
-    /** The session is archived; nothing wakes an archived session. */
-    const val SESSION_ARCHIVED = "session_archived"
-    /**
-     * Its owner stopped it: no wake reopens one, only a hand does. Not a retry in progress — the task waits for that hand
-     * (web `session_stopped`). Folding this into [SESSION_UNAVAILABLE] made a loop task say "retrying" forever.
-     */
-    const val SESSION_STOPPED = "session_stopped"
-    /** The prompt was sent, but whether the agent took it is unknown. */
-    const val PROMPT_INDETERMINATE = "prompt_indeterminate"
-    /** The prompt was sent and the session was woken repeatedly, but the agent never took it. */
-    const val PROMPT_NOT_TAKEN = "prompt_not_taken"
-    /** Anything else that stopped a run. */
-    const val SEND_FAILED = "send_failed"
-}
 
 /**
  * `POST /api/sessions/:id/tasks` — a task to make (`CreateSessionTaskRequestSchema`):
@@ -238,3 +207,20 @@ const val SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = "hapi-task:"
 /** Whether [localId] names a message a session task inserted (web `isSessionTaskMessageLocalId`). */
 fun isSessionTaskMessageLocalId(localId: String?): Boolean =
     localId != null && localId.startsWith(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX)
+
+/**
+ * The task error codes, as the features have always named them — now derived from the generated
+ * [SessionTaskErrorCodes] so a new code cannot be silently missing here (retrospective, category D).
+ */
+object SessionTaskError {
+    const val MACHINE_OFFLINE = SessionTaskErrorCodes.MACHINE_OFFLINE
+    const val SESSION_UNAVAILABLE = SessionTaskErrorCodes.SESSION_UNAVAILABLE
+    const val SESSION_ARCHIVED = SessionTaskErrorCodes.SESSION_ARCHIVED
+    const val SESSION_STOPPED = SessionTaskErrorCodes.SESSION_STOPPED
+    const val PROMPT_INDETERMINATE = SessionTaskErrorCodes.PROMPT_INDETERMINATE
+    const val PROMPT_NOT_TAKEN = SessionTaskErrorCodes.PROMPT_NOT_TAKEN
+    const val SEND_FAILED = SessionTaskErrorCodes.SEND_FAILED
+
+    /** Every code the hub can send: a `when` over this must not rely on an `else` for a real case. */
+    val ALL: List<String> = SessionTaskErrorCodes.ALL
+}
