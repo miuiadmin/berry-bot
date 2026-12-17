@@ -552,6 +552,7 @@ export class MessageService {
                     && state.deliveryState !== 'indeterminate'
                     && state.deliveryState !== 'unverified'
                     && state.deliveryState !== 'absent'
+                    && state.deliveryState !== 'lost'
                     && state.deliveryState !== 'dispatching')
                 .map((state) => state.localId),
             indeterminateLocalIds: states

@@ -315,6 +315,12 @@ export const RESUMING_MARKER_MAX_MS = 10 * 60_000
 export const DELIVERY_SWEEP_INTERVAL_MS = 60_000
 export const DELIVERY_SWEEP_BATCH = 20
 
+/**
+ * How many abandoned rows one epoch change settles at once. A session that a thousand upgrades passed through must not
+ * turn one heartbeat into a thousand writes.
+ */
+export const DELIVERY_ABANDONED_BATCH = 200
+
 export type ReopenSessionResult =
     /**
      * `resuming: true` is the answer to a reopen asked while this session's own reopen is already in
@@ -410,6 +416,12 @@ export const SESSION_TASK_CANCEL_FOLLOW_UP_PROBE_MS = 2000
  * After that the history row keeps its marker and nothing more is asked.
  */
 export const SESSION_TASK_CANCEL_FOLLOW_UP_MS = 2 * 60_000
+
+/**
+ * The absolute budget a cancel has to be confirmed, counted from the request whether or not the agent ever answers.
+ * Five minutes: long enough for a live agent to reply, short enough that a loop is not stopped by one missing answer.
+ */
+export const SESSION_TASK_CANCEL_FOLLOW_UP_MAX_MS = 5 * 60_000
 export type { ForceStopOutcome }
 /** What every history action says while an OpenCode rewind is unresolved. */
 export const OPENCODE_REWIND_PENDING_MESSAGE = 'OpenCode rewind requires reconciliation'
@@ -541,6 +553,8 @@ type CancelFollowUp = {
     promptSessionId: string
     localId: string
     /** When a CLI was first seen in the room; null until then. */
+    /** When the hub started asking: the absolute clock, whether or not a CLI ever appears. */
+    requestedAt: number
     cliSeenAt: number | null
     /** A probe is under way: the tick leaves it alone. */
     probing: boolean
@@ -2045,6 +2059,7 @@ export class SyncEngine {
             ? this.sessionCache.getQueuedThinkingGraceDeadline(payload.sid)
             : null
         this.sessionCache.handleSessionAlive(payload)
+        this.observeDeliveryEpoch(payload.sid)
         // The process this row was being opened for has answered: the marker (and the lifecycle value that came with it)
         // has done its job, and every client that reloaded stops saying "restoring".
         const reported0 = this.sessionCache.getSession(payload.sid)
@@ -2809,6 +2824,14 @@ export class SyncEngine {
             // hub keeps asking: nobody else tracks that prompt any more.
             cancelMessage: (sessionId, localId, task) => this.takeBackUntrackedPrompt(task, sessionId, localId),
             promptHeld: (localId) => this.promptHeld(localId),
+            // The clock settled these: the clients hear a verdict instead of inferring that nothing happened.
+            onDeliveryLost: (sessionId, localIds) => {
+                this.eventPublisher.emit({
+                    type: 'delivery-verified',
+                    sessionId,
+                    verdicts: localIds.map((localId) => ({ localId, state: 'lost' as const })),
+                })
+            },
             onTasksChanged: (sessionId) => this.emitSessionTasksChanged(sessionId),
             observe: (sid, localId, detail) => this.observeOperation(sid, localId, detail),
             log: (message, detail) => console.warn(message, detail)
@@ -3271,6 +3294,7 @@ export class SyncEngine {
                 sessionId: run.sessionId,
                 promptSessionId: this.store.resolveMessageTarget(run.sessionId) ?? run.sessionId,
                 localId: run.localId,
+                requestedAt: Date.now(),
                 cliSeenAt: null,
                 probing: false
             })
@@ -3301,6 +3325,7 @@ export class SyncEngine {
             sessionId: task.sessionId,
             promptSessionId,
             localId,
+            requestedAt: Date.now(),
             cliSeenAt: null,
             probing: false
         })
@@ -3330,7 +3355,12 @@ export class SyncEngine {
                 continue
             }
             if (followUp.cliSeenAt === null && this.messageService.hasCliSocket(followUp.promptSessionId)) followUp.cliSeenAt = now
-            if (followUp.cliSeenAt !== null && now - followUp.cliSeenAt >= SESSION_TASK_CANCEL_FOLLOW_UP_MS) {
+            // Two clocks: the peer's patience once it is there, and an absolute one that expires even when it never is.
+            // Without the second, a session with no process kept a follow-up (and `promptHeld`) alive forever.
+            const gaveUp = (followUp.cliSeenAt !== null && now - followUp.cliSeenAt >= SESSION_TASK_CANCEL_FOLLOW_UP_MS)
+                || now - followUp.requestedAt >= SESSION_TASK_CANCEL_FOLLOW_UP_MAX_MS
+            if (gaveUp) {
+                this.settleAbandonedCancel(followUp, now)
                 this.dropCancelFollowUp(followUp)
                 console.warn('[session-task] gave up asking the CLI about a cancelled prompt', {
                     sessionId: followUp.sessionId,
@@ -3354,6 +3384,22 @@ export class SyncEngine {
                 followUp.probing = false
             }
         }))
+    }
+
+    /**
+     * A cancel nobody could confirm, settled by the clock: the row is recorded `lost` (it may have run; nothing will
+     * resend it), the run's `cancel_unconfirmed` clears, and `promptHeld` lets the task go on. The alternative — waiting
+     * for a process that never comes — is what stopped a loop task dead (2026-12-17).
+     */
+    private settleAbandonedCancel(followUp: CancelFollowUp, now: number): void {
+        // The run keeps its `cancel_unconfirmed` marker: giving up on the answer does not make the cancel confirmed, and
+        // a client that shows the hold must not be told otherwise. What changes is the row: `lost`, and not a question.
+        this.store.messages.markMessagesVerified(followUp.promptSessionId, followUp.localId, 'lost', now)
+        this.eventPublisher.emit({
+            type: 'delivery-verified',
+            sessionId: followUp.sessionId,
+            verdicts: [{ localId: followUp.localId, state: 'lost' }],
+        })
     }
 
     private dropCancelFollowUp(followUp: CancelFollowUp): void {
@@ -11231,6 +11277,35 @@ export class SyncEngine {
     }
 
     /**
+     * Note which process serves a session, and — when that changes — settle what the previous one left behind.
+     *
+     * A process starts with an empty queue and the hub re-sends through `queued`, so a row older than the current epoch
+     * that no living process has invoked cannot be held by anyone: the honest record is `lost` (may have run, will not
+     * be resent). This is what keeps one upgrade from leaving a row nobody can ever resolve.
+     */
+    private observeDeliveryEpoch(sessionId: string): void {
+        const session = this.sessionCache.getSession(sessionId)
+        if (!session?.active) return
+        const metadata = session.metadata
+        const changed = this.store.messages.recordSessionEpoch(sessionId, session.namespace, {
+            pid: typeof metadata?.hostPid === 'number' ? metadata.hostPid : null,
+            startMarker: metadata?.hostStartMarker ?? null,
+            startedAt: Date.now(),
+        }, Date.now())
+        if (!changed) return
+        const settled = this.store.messages.settleAbandonedDeliveries(sessionId, Date.now(), DELIVERY_ABANDONED_BATCH)
+        if (settled.length === 0) return
+        console.warn('[delivery] previous agent process left unresolved rows behind; settled as lost', {
+            sessionId, count: settled.length
+        })
+        this.eventPublisher.emit({
+            type: 'delivery-verified',
+            sessionId,
+            verdicts: settled.map((localId) => ({ localId, state: 'lost' as const })),
+        })
+    }
+
+    /**
      * Ask the agent whether it holds these rows (`verify-delivery`), and settle each one.
      *
      * This is the only path out of `indeterminate`: the hub never claims a delivery it cannot prove, and it never
@@ -11325,6 +11400,20 @@ export class SyncEngine {
             if (!this.isSessionDeliveryVerifyCapable(session)) continue
             const last = this.deliverySweeps.get(session.id) ?? 0
             if (now - last < DELIVERY_SWEEP_INTERVAL_MS) continue
+            // What no living process can hold is settled before anything is asked: a row older than the epoch serving
+            // the session is not a question, it is a record (`lost`). This is also how rows stuck before this build
+            // existed are picked up — no separate migration pass, no ask that cannot be answered.
+            const epochStart = this.store.messages.sessionEpochStart(session.id)
+            if (epochStart !== null) {
+                const settled = this.store.messages.settleAbandonedDeliveries(session.id, epochStart, DELIVERY_ABANDONED_BATCH)
+                if (settled.length > 0) {
+                    this.eventPublisher.emit({
+                        type: 'delivery-verified',
+                        sessionId: session.id,
+                        verdicts: settled.map((localId) => ({ localId, state: 'lost' as const })),
+                    })
+                }
+            }
             const localIds = this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH)
             if (localIds.length === 0) continue
             this.deliverySweeps.set(session.id, now)

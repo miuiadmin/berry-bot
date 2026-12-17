@@ -2543,4 +2543,5 @@
     <string name="queued_delivery_absent">The agent never received this. Resend or delete it — it will not go out again by itself.</string>
     <string name="queued_delivery_unknown">The agent cannot say whether it received this. Resend only if it should run twice.</string>
     <string name="pending_action_resend">Send again</string>
+    <string name="queued_delivery_lost">Its agent process ended before confirming. It may have run; it is not resent unless you resend it.</string>
 </resources>

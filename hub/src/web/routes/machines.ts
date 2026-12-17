@@ -17,6 +17,7 @@ import {
 import { getPermissionModesForFlavor } from '@berry/protocol/modes'
 import { RPC_TARGET_MISSING_ERROR_CODE } from '@berry/protocol/rpcMethods'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
+import { isNewerVersion } from '../../sync/agentReleaseVersion'
 import { attendedUpgradeNotices } from '../../sync/attendedUpgrade'
 import { readPeerSpawnDefaults } from '../../config/peerSpawnDefaults'
 import { readAgentQuotaAutoRefreshEnabled } from '../../config/agentQuotaAutoRefresh'
@@ -609,7 +610,25 @@ export function createMachinesRoutes(
             return c.json({ error: 'Invalid upgrade-runner request', code: 'invalid_request' }, 400)
         }
 
-        const outcome = await engine.upgradeMachineRunner(machineId, c.get('namespace'), parsed.data)
+        // A Core knows which build its devices should be on: itself. Without a version the probe would have to ask
+        // GitHub for "the latest release", which a network that cannot reach GitHub cannot answer — that is how the
+        // device page ended up with no upgrade to offer at all (2026-12-17). Pinning it to this Core's build makes both
+        // the check and the upgrade work from the Core alone; a caller that wants another version still says so.
+        // A runner already at or ahead of this Core is not moved backwards by a missing version: the answer is "nothing
+        // to do", decided here rather than by asking a release feed that may be unreachable.
+        const runnerVersion = machine.metadata?.happyCliVersion
+        if (parsed.data.version === undefined && runnerVersion && !isNewerVersion(APP_VERSION, runnerVersion)) {
+            return c.json({
+                status: 'up-to-date',
+                currentVersion: runnerVersion,
+                targetVersion: APP_VERSION,
+                message: `Already at ${runnerVersion} (this Core runs ${APP_VERSION})`,
+            })
+        }
+        const request = parsed.data.version === undefined
+            ? { ...parsed.data, version: APP_VERSION }
+            : parsed.data
+        const outcome = await engine.upgradeMachineRunner(machineId, c.get('namespace'), request)
         if (outcome.type === 'error') {
             const status = outcome.code === 'machine_not_found' ? 404
                 : outcome.code === 'upgrade_unsupported' ? 409

@@ -829,8 +829,10 @@ describe('SessionTaskRunner', () => {
             await h.runner.tick()
             await h.runner.tick()
             expect(h.task(created.id)).toMatchObject({ lastError: 'prompt_indeterminate', pendingLocalId: h.sent[0].localId, runCount: 1 })
-            // An indeterminate row is never replayed, so waking the session would not help.
-            expect(h.wakeCalls).toEqual([])
+            // It wakes the session, though the row itself is not replayed: a process that is not running cannot answer
+            // `verify-delivery` either, and nothing else will start it. The wake is bounded
+            // (`SESSION_TASK_MAX_PENDING_WAKE_ATTEMPTS`), and if it never comes the clock releases the prompt.
+            expect(h.wakeCalls.length).toBeGreaterThan(0)
             expect(h.runs().map((run) => run.outcome)).toEqual(['sent'])
 
             h.discard(h.sent[0].localId)

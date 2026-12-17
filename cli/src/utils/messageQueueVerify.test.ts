@@ -56,3 +56,28 @@ describe('MessageQueue2.verifyLocalId', () => {
         expect(q.verifyLocalId('lid-stopped')).toBe('unknown')
     })
 })
+
+describe('MessageQueue2.verifyLocalIdCovered', () => {
+    /**
+     * A restarted process must not turn every old row into "never received": `absent` authorizes a resend, so it is only
+     * said for a row created while this process was already running. This is the case a version upgrade creates — the
+     * replacement recognises nothing, and the honest answer there is `unknown`.
+     */
+    const startedAt = 1_700_000_000_000
+
+    it('says absent for a row it could have seen, and nothing at all otherwise', () => {
+        const q = queue()
+        // Born while this process was serving: it would have been seen, so absence is a fact.
+        expect(q.verifyLocalIdCovered('lid-new', { createdAt: startedAt + 60_000, startedAt })).toBe('absent')
+        // Born before it: a predecessor may have had it, so the honest answer is `unknown`.
+        expect(q.verifyLocalIdCovered('lid-old', { createdAt: startedAt - 60_000, startedAt })).toBe('unknown')
+        // No creation time offered: the ask cannot be answered as a proof.
+        expect(q.verifyLocalIdCovered('lid-old', { startedAt })).toBe('unknown')
+    })
+
+    it('keeps the answers that are evidence in themselves', () => {
+        const q = queue()
+        q.push('hello', { text: 'hello' }, 'lid-held')
+        expect(q.verifyLocalIdCovered('lid-held', { createdAt: startedAt + 60_000, startedAt })).toBe('held')
+    })
+})

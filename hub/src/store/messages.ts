@@ -54,7 +54,7 @@ export type MessagePosition = {
  * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
  * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
  */
-export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent'
+export type SteerDeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost'
 
 export class ImportedMessageConflictError extends Error {
     constructor(readonly localId: string) {
@@ -162,7 +162,9 @@ function toStoredMessage(row: DbMessageRow): StoredMessage {
         // What a verification settled on: `unknown` (asked, cannot say) and `absent` (proved never received) both stay
         // unsettled rows — only a person releases one — but they read differently and offer different actions.
         ...(row.delivery_state === 'unverified' ? { deliveryVerdict: 'unknown' as const } : {}),
-        ...(row.delivery_state === 'absent' ? { deliveryVerdict: 'absent' as const } : {})
+        ...(row.delivery_state === 'absent' ? { deliveryVerdict: 'absent' as const } : {}),
+        // The hub's own verdict: the process that held it is gone; it may have run, and it will not be resent.
+        ...(row.delivery_state === 'lost' ? { deliveryVerdict: 'lost' as const } : {})
     }
 }
 
@@ -1668,7 +1670,7 @@ export function claimIndeterminateMessage(
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
-              AND delivery_state IN ('indeterminate', 'unverified', 'absent')
+              AND delivery_state IN ('indeterminate', 'unverified', 'absent', 'lost')
         `).run(sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `
@@ -1781,10 +1783,12 @@ export function markMessagesVerified(
     db: Database,
     sessionId: string,
     localId: string,
-    verdict: 'held' | 'absent' | 'unknown',
+    verdict: 'held' | 'absent' | 'lost' | 'unknown',
     now: number
 ): boolean {
-    const state: SteerDeliveryState = verdict === 'held' ? 'dispatching' : verdict === 'absent' ? 'absent' : 'unverified'
+    const state: SteerDeliveryState = verdict === 'held'
+        ? 'dispatching'
+        : verdict === 'absent' ? 'absent' : verdict === 'lost' ? 'lost' : 'unverified'
     void now
     const result = prepareCached(db, `
         UPDATE messages SET delivery_state = ?
@@ -1808,6 +1812,71 @@ export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: n
         LIMIT ?
     `).all(sessionId, limit) as Array<{ local_id: string }>
     return rows.map((row) => row.local_id)
+}
+
+/**
+ * Settle rows whose owning process is gone (`lost`): created before the current epoch began, still uninvoked, and not
+ * claimed by it. Nothing living can hold them — a fresh process starts with an empty queue and the hub re-sends through
+ * `queued` — so the honest record is "may have run, will not be resent". Bounded by the caller.
+ */
+export function settleAbandonedDeliveries(
+    db: Database,
+    sessionId: string,
+    before: number,
+    limit: number
+): string[] {
+    const rows = prepareCached(db, `
+        UPDATE messages SET delivery_state = 'lost'
+        WHERE id IN (
+            SELECT id FROM messages
+            WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL
+              AND created_at < ?
+              AND delivery_state IN ('dispatching', 'indeterminate', 'unverified', 'absent')
+            ORDER BY seq ASC
+            LIMIT ?
+        )
+        RETURNING local_id
+    `).all(sessionId, before, limit) as Array<{ local_id: string }>
+    return rows.map((row) => row.local_id)
+}
+
+/** Remember which process serves a session, so a later one can tell which rows it inherited and cannot hold. */
+export function recordSessionEpoch(
+    db: Database,
+    sessionId: string,
+    namespace: string,
+    epoch: { pid: number | null; startMarker: string | null; startedAt: number },
+    now: number
+): boolean {
+    const key = `${epoch.pid ?? 0}:${epoch.startMarker ?? ''}`
+    const previous = prepareCached(db, 'SELECT epoch FROM session_epochs WHERE session_id = ?').get(sessionId) as
+        { epoch: string } | undefined
+    prepareCached(db, `
+        INSERT INTO session_epochs (session_id, namespace, epoch, pid, start_marker, started_at, seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET
+            namespace = excluded.namespace,
+            epoch = excluded.epoch,
+            pid = excluded.pid,
+            start_marker = excluded.start_marker,
+            started_at = CASE WHEN session_epochs.epoch = excluded.epoch THEN session_epochs.started_at ELSE excluded.started_at END,
+            seen_at = excluded.seen_at
+    `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, epoch.startedAt, now)
+    return previous?.epoch !== key
+}
+
+/** When a row was created, or null when the session has no such row. */
+export function createdAtOf(db: Database, sessionId: string, localId: string): number | null {
+    const row = prepareCached(db, 'SELECT created_at FROM messages WHERE session_id = ? AND local_id = ? LIMIT 1')
+        .get(sessionId, localId) as { created_at: number } | undefined
+    return row?.created_at ?? null
+}
+
+/** When the process now serving the session started, if one is recorded. */
+export function sessionEpochStart(db: Database, sessionId: string): number | null {
+    const row = prepareCached(db, 'SELECT started_at FROM session_epochs WHERE session_id = ?').get(sessionId) as
+        { started_at: number } | undefined
+    return row?.started_at ?? null
 }
 
 /** Release confirmation-only state when the owning OpenCode worker ends or is replaced. */

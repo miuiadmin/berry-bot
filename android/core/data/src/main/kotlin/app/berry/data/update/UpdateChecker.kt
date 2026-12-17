@@ -31,11 +31,14 @@ class UpdateChecker(
     private val currentVersionCode: Int,
     private val userAgent: String,
     private val releaseUrl: String = RELEASE_LATEST_URL,
+    /** Asked first when set: the Core answers for a network that cannot reach GitHub. */
+    private val coreReleaseUrl: String? = null,
+    private val coreClient: OkHttpClient? = client,
 ) {
 
     /** Reads the feed and compares it with the running build. */
     suspend fun check(): UpdateCheckResult {
-        val release = fetchLatestRelease()
+        val release = fetchLatestReleaseWithFallback()
         val (apk, versionCode) = release.installableApk()
             ?: throw UpdateFailureException(UpdateFailure.NoApkAsset)
         val update = AvailableUpdate(
@@ -53,6 +56,28 @@ class UpdateChecker(
         }
     }
 
+    /**
+     * The Core's answer when it has one, GitHub's when it does not: a Core build older than the proxy simply 404s, and
+     * that must read as "ask GitHub", not as "no release exists".
+     */
+    private suspend fun fetchLatestReleaseWithFallback(): LatestRelease {
+        val viaCore = coreReleaseUrl
+        if (viaCore != null) {
+            try {
+                return parseLatestRelease((coreClient ?: client).fetchText(coreReleaseRequest(viaCore)))
+            } catch (_: UpdateFailureException) {
+                // Fall through: an older Core, or a network that answers neither.
+            }
+        }
+        return fetchLatestRelease()
+    }
+
+    private fun coreReleaseRequest(url: String): Request = Request.Builder()
+        .url(url)
+        .header("Accept", GITHUB_ACCEPT)
+        .header("User-Agent", userAgent)
+        .build()
+
     /** The feed's newest published release, unparsed into a comparison. */
     suspend fun fetchLatestRelease(): LatestRelease {
         val request = Request.Builder()
@@ -69,6 +94,17 @@ class UpdateChecker(
         /** `GET /repos/{owner}/{repo}/releases/latest` of the distribution repository. */
         const val RELEASE_LATEST_URL: String =
             "https://api.github.com/repos/miuiadmin/berry-bot/releases/latest"
+
+        /**
+         * The same question asked of the Core the phone is already paired with (`GET /gh/api/repos/...`), because a
+         * network that cannot reach `api.github.com` cannot answer it at all — the check only ever said "could not read
+         * the published version" (2026-12-17). The Core returns GitHub's own shape, so nothing else changes.
+         */
+        fun coreReleaseUrl(coreBaseUrl: String): String? {
+            val base = coreBaseUrl.trim().trimEnd('/')
+            if (base.isEmpty()) return null
+            return "$base/gh/api/repos/miuiadmin/berry-bot/releases/latest"
+        }
     }
 }
 

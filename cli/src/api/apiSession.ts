@@ -409,7 +409,15 @@ export class ApiSessionClient extends EventEmitter {
      * the native transcript knows what it took. Installed by the launcher; without it every answer is `unknown`, which
      * is the honest answer for a runtime that has no such record.
      */
-    private deliveryVerifier: ((localIds: string[]) => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null = null
+    private deliveryVerifier: ((
+        localIds: string[],
+        createdAtByLocalId?: Record<string, number>
+    ) => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null = null
+    /**
+     * When this process began serving the session: the anchor that makes an `absent` answer provable. A row created
+     * before this instant may have been handled by a predecessor this process cannot speak for.
+     */
+    private readonly deliveryCoverageStart = Date.now()
     /**
      * Unacknowledged `messages-consumed` localIds awaiting hub receipt. Retained
      * on disconnect, ack timeout, or `{ ok: false }` and flushed automatically on reconnect.
@@ -627,6 +635,7 @@ export class ApiSessionClient extends EventEmitter {
         socket.on('verify-delivery', (data, ack) => {
             const reply = typeof ack === 'function' ? ack : () => {}
             const asked = Array.isArray(data?.localIds) ? data.localIds.filter((id): id is string => typeof id === 'string') : []
+            const created = data?.createdAtByLocalId ?? {}
             if (data?.sid !== this.sessionId || asked.length === 0) {
                 reply({ verdicts: [] })
                 return
@@ -637,7 +646,7 @@ export class ApiSessionClient extends EventEmitter {
                 : null
             const fromQueue = (() => {
                 try {
-                    return this.deliveryVerifier?.(asked) ?? {}
+                    return this.deliveryVerifier?.(asked, created) ?? {}
                 } catch (error) {
                     logger.debug('[API] delivery verifier failed', error)
                     return {}
@@ -2442,9 +2451,15 @@ export class ApiSessionClient extends EventEmitter {
         }
     }
 
+    /** Whether records kept by this process can speak for a row created at `createdAt`. */
+    private deliveryCovers(createdAt: number | undefined): boolean {
+        return createdAt !== undefined && Number.isFinite(createdAt) && this.deliveryCoverageStart <= createdAt + 1
+    }
+
     /** Install the launcher's read-only answer to `verify-delivery` (see `MessageQueue2.verifyLocalId`). */
     setDeliveryVerifier(
-        verifier: ((localIds: string[]) => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null
+        verifier: ((localIds: string[], createdAtByLocalId?: Record<string, number>)
+            => Record<string, 'invoked' | 'held' | 'absent' | 'unknown'>) | null
     ): void {
         this.deliveryVerifier = verifier
     }

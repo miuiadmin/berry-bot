@@ -153,3 +153,37 @@ describe('github proxy route', () => {
         }
     })
 })
+
+describe('the release check the app needs before it can download anything', () => {
+    /**
+     * A device on a network that blocks GitHub could not answer "is there a newer build?" at all — the check only ever
+     * said "could not check the published version". The hub it already trusts answers instead, and answers the same
+     * shape GitHub does, so nothing on the client has to parse a second format.
+     */
+    it('answers the newest release, and answers from its cache for a minute', async () => {
+        let hits = 0
+        const app = createGithubProxyRoutes({ releaseApiFetch: async (url: string) => {
+            hits += 1
+            return { ok: true, status: 200, text: async () => JSON.stringify({ tag_name: 'v0.2.16', url }) }
+        } })
+        const first = await app.request('/gh/api/repos/miuiadmin/berry-bot/releases/latest')
+        expect(first.status).toBe(200)
+        expect(JSON.parse(await first.text()).tag_name).toBe('v0.2.16')
+        const second = await app.request('/gh/api/repos/miuiadmin/berry-bot/releases/latest')
+        expect(second.status).toBe(200)
+        expect(hits).toBe(1)
+    })
+
+    it('refuses anything that is not that one release check', async () => {
+        const app = createGithubProxyRoutes({ releaseApiFetch: async () => ({ ok: true, status: 200, text: async () => '{}' }) })
+        expect((await app.request('/gh/api/repos/miuiadmin/berry-bot/releases')).status).toBe(404)
+        expect((await app.request('/gh/api/user')).status).toBe(404)
+    })
+
+    it('says upstream failed instead of pretending nothing is published', async () => {
+        const app = createGithubProxyRoutes({ releaseApiFetch: async () => ({ ok: false, status: 500, text: async () => '' }) })
+        const response = await app.request('/gh/api/repos/miuiadmin/berry-bot/releases/latest')
+        expect(response.status).toBe(502)
+        expect(JSON.parse(await response.text()).code).toBe('upstream_failed')
+    })
+})

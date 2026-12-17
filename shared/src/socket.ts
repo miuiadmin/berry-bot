@@ -309,7 +309,12 @@ export interface ServerToClientEvents {
      * The hub asking the only process that can answer whether it holds a prompt (`shared/src/deliveryVerify.ts`). One
      * verdict per asked id; an id this process cannot speak to is `unknown`, never `absent`.
      */
-    'verify-delivery': (data: { sid: string; localIds: string[] }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'unknown'; invokedAt?: number }> }) => void) => void
+    'verify-delivery': (data: {
+        sid: string
+        localIds: string[]
+        /** When each row was created: a process may only prove absence for a row it could have seen (`deliveryVerify.ts`). */
+        createdAtByLocalId?: Record<string, number>
+    }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'lost' | 'unknown'; invokedAt?: number }> }) => void) => void
 }
 
 export interface ClientToServerEvents {

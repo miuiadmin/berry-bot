@@ -107,3 +107,20 @@ bash deploy/scripts/swap-hub.test.sh
 ```
 
 每例独立临时目录，假 `systemctl`、`curl`、`sqlite3`，用硬链接模拟 `/proc/<pid>/exe`。健康响应独立于 drop-in。覆盖摘要和版本错误、旧配置损坏、停机及部分停机、备份、reload、安装、重命名、中断、启动、PID 漂移、运行文件和版本不符、异常健康响应，以及回退写入、重启或旧健康验证再次失败。另验原先停机、原文件缺失、锁与 dry-run。自测不代表真实 systemd、生产二进制或跨端会话恢复已验收。
+
+## A release is two halves: the binary and the web assets
+
+The Core embeds its own `index.html`, and nginx answers `/assets/` from a directory under `/var/www`. A build is only
+"deployed" when both halves are that build — a hub swap alone leaves the new HTML asking for chunks the static side does
+not have (2026-12-17: `0.2.16` served `index-DVAlZa5Z.js` while nginx answered 500, which reads to a person as "nothing
+was updated").
+
+```bash
+sudo deploy/scripts/swap-hub.sh --tag 0.2.16 --asset … --sha256 …
+sudo deploy/scripts/swap-web.sh --tag 016-<short-sha> --dist /root/berry-stage-0.2.16/web-dist
+sudo deploy/scripts/swap-web.sh --check     # the Core's own entry chunk is served with 200
+```
+
+`swap-web.sh` installs into `/var/www/berry-web-<tag>`, makes it the first `root` of the `/assets/` chain (the one it
+displaced stays as the fallback for a tab that still holds an older chunk), tests and reloads nginx, verifies the chunk
+the Core's HTML names, rolls the include back if that chunk is not served, and writes `/root/swap-web-<tag>-RECEIPT.txt`.

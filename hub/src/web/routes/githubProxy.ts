@@ -18,6 +18,18 @@ import type { WebAppEnv } from '../middleware/auth'
 const DOWNLOAD_PATH = /^\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/download\/([A-Za-z0-9_.=-]+(?:\/[A-Za-z0-9_.=-]+)*)$/
 const LATEST_PATH = /^\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/latest\/download\/([A-Za-z0-9_.=-]+(?:\/[A-Za-z0-9_.=-]+)*)$/
 
+/**
+ * The one API shape a client needs before it can download anything: the newest published release. A device that cannot
+ * reach `api.github.com` could not answer "is there a newer build?" at all (2026-12-17: the Android update check only
+ * said "could not check the published version" on a network that blocks GitHub), while the hub it is already talking to
+ * answers fine.
+ */
+const LATEST_RELEASE_API = /^\/gh\/api\/repos\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/latest$/
+/** Upstream JSON is a few tens of kilobytes; anything far larger is not this answer. */
+const MAX_API_BYTES = 1024 * 1024
+/** Answers are cached briefly: an update check is not a reason to call GitHub on every app start. */
+const API_CACHE_MS = 60_000
+
 /** Where a release download may redirect to; anything else is refused. */
 const REDIRECT_HOSTS = new Set([
     'github.com',
@@ -29,6 +41,7 @@ const MAX_REDIRECTS = 5
 const MAX_CONCURRENT_STREAMS = 8
 const MAX_ASSET_BYTES = 512 * 1024 * 1024
 const HEADERS_TIMEOUT_MS = 20_000
+const API_TIMEOUT_MS = 8_000
 
 let streams = 0
 
@@ -38,8 +51,45 @@ let streams = 0
  * the fronting proxy's rate limits still apply. A deployment that wants the
  * proxy closed can simply not expose `/gh/` at its edge.
  */
-export function createGithubProxyRoutes(): Hono<WebAppEnv> {
+export type GithubProxyDeps = {
+    /** Test seam: how the release check reaches GitHub. */
+    releaseApiFetch?: (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>
+}
+
+export function createGithubProxyRoutes(deps: GithubProxyDeps = {}): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
+    /** Per app, not per module: one Core's answers are not another's, and a test does not inherit one either. */
+    const apiCache = new Map<string, { at: number; body: string }>()
+
+    // "Is there a newer build?" — proxied for the same reason the downloads are, and cached so a fleet of devices polling
+    // turns into one request a minute.
+    app.get('/gh/api/repos/*', async (c) => {
+        const match = LATEST_RELEASE_API.exec(c.req.path)
+        if (!match) return c.json({ error: 'Only a release check is proxied', code: 'path_not_proxied' }, 404)
+        const [, owner, repo] = match
+        const hit = apiCache.get(`${owner}/${repo}`)
+        if (hit && Date.now() - hit.at < API_CACHE_MS) {
+            return c.body(hit.body, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        }
+        try {
+            const url = `https://api.github.com/repos/${owner}/${repo}/releases/latest`
+            const response = deps.releaseApiFetch
+                ? await deps.releaseApiFetch(url)
+                : await fetch(url, {
+                    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'berry-core-github-proxy' },
+                    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+                })
+            if (!response.ok) {
+                return c.json({ error: 'GitHub did not answer', code: 'upstream_failed', status: response.status }, 502)
+            }
+            const text = await response.text()
+            if (text.length > MAX_API_BYTES) return c.json({ error: 'Answer too large', code: 'upstream_too_large' }, 502)
+            apiCache.set(`${owner}/${repo}`, { at: Date.now(), body: text })
+            return c.body(text, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        } catch {
+            return c.json({ error: 'GitHub did not answer', code: 'upstream_failed' }, 502)
+        }
+    })
 
     app.get('/gh/*', async (c) => {
         // The query string is dropped: a release download is addressed by path
