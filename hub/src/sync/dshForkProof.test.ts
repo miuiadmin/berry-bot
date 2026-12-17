@@ -135,6 +135,14 @@ describe('Berry Bot historical DSH proof projection', () => {
             id: 'evt-1',
             source: { ingress: 'acp', flavor: 'dsh' }
         })
+        const mcpMedia = agent({
+            type: 'generated-image',
+            imageId: 'img-2',
+            fileName: 'clip.mp4',
+            mimeType: 'video/mp4',
+            id: 'evt-2',
+            source: { ingress: 'mcp', toolName: 'display_media' }
+        })
         const reload = { role: 'agent', content: { id: 'reload-1', type: 'event', data: { type: 'message', message: 'DSH profile changed; reloading the session…' } } }
         const callA = call('call_100#aaa')
         const resA = result('call_100#aaa')
@@ -143,6 +151,7 @@ describe('Berry Bot historical DSH proof projection', () => {
             user('first'),
             callA,
             dshImage,
+            mcpMedia,
             resA,
             answer('first done'),
             ready,
@@ -152,13 +161,13 @@ describe('Berry Bot historical DSH proof projection', () => {
             answer('second done'),
             ready
         )
-        const proof = projectDshForkProof(messages, 'local-6')
+        const proof = projectDshForkProof(messages, 'local-7')
         expect(proof.anchorMode).toBeUndefined()
         expect(proof.turns).toEqual([
             { inputDigest: digest('input', 'first'), outputDigest: digest('output', ['', 'first done']), toolCallIds: ['call_100#aaa'] },
             { inputDigest: digest('input', 'second'), outputDigest: digest('output', ['second done']), toolCallIds: [] }
         ])
-        expect(proof.prefix.map(row => row.localId)).toEqual(['local-0', 'local-1', 'local-2', 'local-3', 'local-4', 'local-5'])
+        expect(proof.prefix.map(row => row.localId)).toEqual(['local-0', 'local-1', 'local-2', 'local-3', 'local-4', 'local-5', 'local-6'])
     })
 
     it('projects a verified tail_suffix when allowTrimmedHead is set on a head-trimmed or pre-anchor-interrupted history', () => {
@@ -188,5 +197,26 @@ describe('Berry Bot historical DSH proof projection', () => {
         expect(proof.prefix.map(row => row.localId)).toEqual(['local-4', 'local-5', 'local-6'])
         // Anchoring on the discarded pre-anchor interrupted turn still fails.
         expect(() => projectDshForkProof(base, 'local-4', { allowTrimmedHead: true })).toThrow('No completed DSH turn')
+    })
+
+    it('recovers a clean tail_suffix past pre-anchor truncated tool calls, Session aborted, and DSH connection-lost notices', () => {
+        const eventMsg = (message: string) => ({ role: 'agent', content: { type: 'event', data: { type: 'message', message } } })
+        const messages = rows(
+            user('broken turn'),
+            agent({ type: 'tool-call', callId: 'c1', name: 'read', input: 'x…[berry: truncated 999 chars]…' }),
+            eventMsg('DSH connection lost; reconnecting…'),
+            eventMsg('Session aborted'),
+            ready,
+            user('clean tail turn'),
+            eventMsg('DSH connection lost; reconnecting…'),
+            answer('clean answer'),
+            ready,
+            user('anchor prompt'),
+            answer('anchor answer'),
+        )
+        const proof = projectDshForkProof(messages, 'local-9', { allowTrimmedHead: true })
+        expect(proof.anchorMode).toBe('tail_suffix')
+        expect(proof.keptTurnCount).toBe(1)
+        expect(proof.prefix.map(row => row.seq)).toEqual([6, 8, 9])
     })
 })

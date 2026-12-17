@@ -28,28 +28,30 @@ function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): bool
     return Object.keys(value).every(key => keys.includes(key))
 }
 
-function isDshAcpImagePayload(data: Record<string, unknown>): boolean {
+function isDshUiImagePayload(data: Record<string, unknown>): boolean {
     if (!onlyKeys(data, ['type', 'imageId', 'fileName', 'mimeType', 'id', 'source'])) return false
     if (typeof data.imageId !== 'string' || !data.imageId.trim()) return false
     const source = data.source
     if (!source || typeof source !== 'object' || Array.isArray(source)) return false
     const src = source as Record<string, unknown>
-    return src.ingress === 'acp' && src.flavor === 'dsh'
+    return (src.ingress === 'acp' && src.flavor === 'dsh') || src.ingress === 'mcp'
 }
 
 const IGNORED_DSH_EVENT_MESSAGES = new Set([
     'DSH profile changed; reloading the session…',
+    'DSH connection lost; reconnecting…',
 ])
 
-function rejectTruncation(value: unknown): void {
+function hasTruncation(value: unknown): boolean {
     const pending = [value]
     while (pending.length > 0) {
         const item = pending.pop()
-        if (typeof item === 'string' && /…\[(?:berry|hapi): truncated \d+ chars\]…/.test(item)) unsupported()
+        if (typeof item === 'string' && /…\[(?:berry|hapi): truncated \d+ chars\]…/.test(item)) return true
         if (item && typeof item === 'object') {
             for (const child of Object.values(item)) pending.push(child)
         }
     }
+    return false
 }
 
 function text(value: unknown): string {
@@ -159,7 +161,14 @@ export function projectDshForkProof(
             if (envelope.role !== 'user' || row.localId === messageLocalId) unsupported()
             continue
         }
-        rejectTruncation(row.content)
+        const truncated = hasTruncation(row.content)
+        if (truncated) {
+            if (!allowTrimmedHead || cut !== undefined) unsupported()
+            if (envelope.role !== 'user') {
+                currentTurnTainted = true
+                continue
+            }
+        }
 
         if (envelope.role === 'user') {
             const meta = record(envelope.meta)
@@ -171,11 +180,12 @@ export function projectDshForkProof(
                 || !row.localId) unsupported()
             finishTurn(false)
             if (row.localId === messageLocalId) {
+                if (truncated) unsupported()
                 keptTurnCount = turns.length
                 cut = invoked.length
             }
             turn = { input: text(body.text), output: [[]], toolCallIds: [], openCalls: new Set() }
-            currentTurnTainted = false
+            currentTurnTainted = truncated
             readyAfterTurn = false
         } else if (envelope.role === 'agent') {
             if (!turn && allowTrimmedHead && cut === undefined) {
@@ -226,7 +236,7 @@ export function projectDshForkProof(
                         break
                     }
                     case 'generated-image': {
-                        if (!isDshAcpImagePayload(data)) unsupported()
+                        if (!isDshUiImagePayload(data)) unsupported()
                         // DSH `read_image` emits a UI-only attachment preview row alongside the tool result;
                         // DSH native turns do not store it as an assistant text span.
                         break

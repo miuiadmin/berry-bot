@@ -193,6 +193,9 @@ export function projectDshNativeForkTurns(
                     if (queued || (data.removedCount !== undefined && data.removedCount !== 0) || data.inserted.length !== 1) {
                         if (!tailSuffix) unsupported()
                         resetTail()
+                        if (data.inserted.length === 1) {
+                            queued = operatorPrompt(data.inserted[0])
+                        }
                         break
                     }
                     queued = operatorPrompt(data.inserted[0])
