@@ -1604,7 +1604,7 @@ export type LookupQueuedMessageResult =
     | { status: 'invoked'; message: StoredMessage }
     | { status: 'queued'; localId: string | null; resolvedId: string; scheduledAt: number | null }
     | { status: 'dispatching'; localId: string | null; resolvedId: string; scheduledAt: number | null }
-    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null; verifiedVerdict?: 'unknown' | 'absent' }
+    | { status: 'indeterminate'; localId: string | null; resolvedId: string; scheduledAt: number | null; verifiedVerdict?: 'unknown' | 'absent' | 'lost' }
 
 /** Look up a queued message without deleting it.
  *
@@ -1647,6 +1647,11 @@ export function lookupQueuedMessage(
     }
     if (row.delivery_state === 'absent') {
         return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'absent' as const }
+    }
+    // A row the hub settled as lost (its process is gone) is unresolved, not queued: falling through to the branch below
+    // made `retryIndeterminateMessage` answer "already queued", so a person's resend did nothing at all (2026-12-17).
+    if (row.delivery_state === 'lost') {
+        return { status: 'indeterminate' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at, verifiedVerdict: 'lost' as const }
     }
 
     return { status: 'queued' as const, localId: row.local_id, resolvedId: row.id, scheduledAt: row.scheduled_at }
@@ -1790,9 +1795,16 @@ export function markMessagesVerified(
         ? 'dispatching'
         : verdict === 'absent' ? 'absent' : verdict === 'lost' ? 'lost' : 'unverified'
     void now
+    // From-states are the whole guard: a verdict answers a question about an *unresolved* row. Writing it over a row that
+    // has moved on (`queued` — the only deliverable state — or `dispatching`) silently drops the prompt, and writing
+    // `held` over a settled `lost` row reopens a case the hub already closed.
+    const fromStates = verdict === 'held'
+        ? "'indeterminate','unverified','absent'"
+        : "'indeterminate','dispatching'"
     const result = prepareCached(db, `
         UPDATE messages SET delivery_state = ?
         WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
+          AND delivery_state IN (${fromStates})
     `).run(state, sessionId, localId)
     return (result as { changes?: number }).changes ? (result as { changes: number }).changes > 0 : false
 }

@@ -108,3 +108,36 @@ describe('verifyDelivery', () => {
         expect(store.messages.getLocalMessageStates(session.id, ['lid-old'])[0]?.deliveryState).toBe('indeterminate')
     })
 })
+
+describe('a settled row stays settled', () => {
+    /**
+     * Three holes the retrospective found in the read-back side of the verdicts (2026-12-17). Each is a way the hub could
+     * *say* `lost` and still behave as if the row were waiting: the resend became a no-op, a late answer rewrote a live
+     * row, and the queue listing offered nothing to do.
+     */
+    it('reads a lost row as unresolved, so a person’s resend actually goes through', async () => {
+        const { store, sessionId } = engineWithSession()
+        queueRow(store, sessionId, 'lid-lost')
+        store.messages.markMessagesVerified(sessionId, 'lid-lost', 'lost', Date.now())
+        const lookup = store.messages.lookupQueuedMessage(sessionId, 'lid-lost')
+        // Not 'queued': that answer made `retryIndeterminateMessage` reply "already queued" and the resend did nothing.
+        expect(lookup.status).toBe('indeterminate')
+        expect(lookup.status === 'indeterminate' ? lookup.verifiedVerdict : undefined).toBe('lost')
+    })
+
+    it('never lets a verdict overwrite a row that moved on', async () => {
+        const { store, sessionId } = engineWithSession()
+        queueRow(store, sessionId, 'lid-live')
+        store.messages.setMessagesDeliveryState(sessionId, ['lid-live'], 'queued')
+        // A stale `unknown` arriving after the row went back to deliverable used to make it unverified — and `queued` is
+        // the only state any delivery query accepts, so the prompt was silently dropped.
+        expect(store.messages.markMessagesVerified(sessionId, 'lid-live', 'unknown', Date.now())).toBe(false)
+        expect(store.messages.getLocalMessageStates(sessionId, ['lid-live'])[0]?.deliveryState).toBeUndefined()
+
+        // Nor may `held` reopen a case the hub already closed.
+        queueRow(store, sessionId, 'lid-closed')
+        expect(store.messages.markMessagesVerified(sessionId, 'lid-closed', 'lost', Date.now())).toBe(true)
+        expect(store.messages.markMessagesVerified(sessionId, 'lid-closed', 'held', Date.now())).toBe(false)
+        expect(store.messages.getLocalMessageStates(sessionId, ['lid-closed'])[0]?.deliveryState).toBe('lost')
+    })
+})

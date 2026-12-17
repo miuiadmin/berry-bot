@@ -3626,6 +3626,9 @@ describe('verified indeterminate rows (unverified / absent) cancel and retry', (
             const session = makeSession(store, 'verified-cancel')
             store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'u' } }, 'lid-unverified')
             store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'a' } }, 'lid-absent')
+            // A verdict answers a question about an unresolved row, so the rows are parked first (the from-state guard
+            // rejects writing one over a deliverable row).
+            store.messages.markMessagesIndeterminate(session.id, ['lid-unverified', 'lid-absent'])
             store.messages.markMessagesVerified(session.id, 'lid-unverified', 'unknown', Date.now())
             store.messages.markMessagesVerified(session.id, 'lid-absent', 'absent', Date.now())
 
@@ -3661,6 +3664,8 @@ describe('verified indeterminate rows (unverified / absent) cancel and retry', (
         try {
             const session = makeSession(store, 'indeterminate-ack')
             store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'x' } }, 'lid-indet')
+            // Parked first: a verdict only answers an unresolved row (the from-state guard in `markMessagesVerified`).
+            store.messages.markMessagesIndeterminate(session.id, ['lid-indet'])
             store.messages.markMessagesVerified(session.id, 'lid-indet', 'unknown', Date.now())
 
             const io = makeIo((ack) => ack(null, [{ removed: false, indeterminate: true }]))

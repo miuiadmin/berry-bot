@@ -23,6 +23,9 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
     if (row.deliveryVerdict === 'unknown') {
         return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.deliveryUnknown'
     }
+    // `lost`: the process that held it is gone — it may have run, and it is not resent unless a person resends it. Android
+    // has said exactly this since 0.2.16 (`queued_delivery_lost`); this file dropped the verdict onto the old sentence.
+    if (row.deliveryVerdict === 'lost') return 'queuedMessages.deliveryLost'
     // An old fault's leftover row: the delivery state itself is what could not be made out.
     // Say so immediately — not after a pickup deadline that already passed long ago.
     if (row.deliveryState === 'indeterminate' && !row.deliveryPending) {
@@ -40,10 +43,14 @@ export function DeliveryNotice({ notice, actions }: {
 }) {
     const { t } = useTranslation()
     const isHeld = notice === 'queuedMessages.deliveryHeld'
+    // Everything but "still a question" is settled: written as a complement so a new verdict cannot silently join the
+    // rows that keep offering "check delivery" forever. The two actions a person can take stay on the settled verdicts.
+    const settled = notice !== 'queuedMessages.verifyOutcome' && notice !== 'queuedMessages.awaitingPickup'
     const isResolvable = notice === 'queuedMessages.deliveryAbsent'
         || notice === 'queuedMessages.deliveryUnknown'
         || notice === 'queuedMessages.deliveryUnsupported'
-    const settled = isHeld || isResolvable
+        // A lost row is a case a person closes: it may have run, and resending is their call (`queuedMessages.deliveryLost`).
+        || notice === 'queuedMessages.deliveryLost'
     return (
         <div
             data-berry-share-action="true"

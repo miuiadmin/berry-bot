@@ -1,0 +1,70 @@
+# 复盘：0.2.9 → 0.2.18，这些坑有没有被架构级解决
+
+2026-12-17。用 11 个只读审计代理分区检查了投递状态机、任务活性、升级链路、双端契约、可观测性、测试契约六个面，
+共 40 条带文件:行号证据的结论。
+
+## 结论先行
+
+**40 条里 closed 3、partial 15、patch 22。** 没有——这批坑只被"按形状"修了三轮，没有被一条统一的架构收口。
+但也不是原地打转：有三个面真的关死了（下表），其余的问题高度收敛成 5 个根类别，加 1 个让它们反复复发的放大器。
+
+| 已结构性关闭 | 证据 |
+|---|---|
+| OTA 下载与换装脚本的每一处等待 | `cli/src/runner/otaDownload.ts:137-166`、`deploy/scripts/swap-hub.sh:341-366` 每处等待都绑 deadline |
+| 会话恢复状态机 | `hub/src/sync/recoveryCoordinator.ts:303-313` 到期必转 `attention`；两端都渲染 status+reason+nextCheckAt |
+| 任务待发提示的写入侧 | `hub/src/store/sessionTasks.ts:451-464` 单行 CAS + 事务回调，重启不重复投递（`sessionTaskRunner.test.ts:1285-1305`） |
+
+## 五个根类别
+
+### A. 等待没有到期条件（14 条，最大类）
+判据：一条未定状态要离开，必须等另一个实体先变化，没有本侧时间推进的边。
+- 宽限释放被 `kind==='repeat' && session?.active` 三重前置（`sessionTaskRunner.ts:332-336`）——store 层的 `releaseUnresolved` 本来与 kind 无关，缺口在 runner。
+- 纪元判死只在会话重新活时触发（`syncEngine.ts:11254-11256`），机器永久离线时 `lost` 结构性不可达。
+- 升级侧同形："被接受"替代"已验证"（`syncEngine.ts:4544-4560`，`status:'check'` 也算成功），随后 `nextAt = Infinity`（`agentAutoUpgrade.ts:132-138`）。
+
+### B. 未定状态缺"所有权 + 期限 + 终态"（partial，危害最实）
+- `lost` 曾被 `lookupQueuedMessage` 兜底读成 `queued` → 人的"重发"变成 no-op（**本轮已修**）。
+- `markMessagesVerified` 没有 from 守卫 → 迟到的裁决能覆盖 `queued`/`dispatching`，把提示词静默丢弃（**本轮已修**）。
+- 归集口径：`getQueuedState` 把 `lost` 同时排除在 queued 与 indeterminate 之外。
+
+### C. 能力门禁与实现不在同一维度（partial）
+`delivery-verify-v1` 由 runner 在机器 socket 广播（`shared/src/runnerCapabilities.ts:82-98`），应答实现在会话进程且只有 dsh
+安装（`cli/src/dsh/runDsh.ts:289` 是唯一调用点）。于是 claude/codex/cursor/opencode/agy/pi 的会话被判 capable → 问 → 一律
+unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `deliveryVerify: true`），hub 从不读。
+
+### D. 契约单源失守（7 条）
+`DELIVERY_VERDICTS` 五态在 shared 定义一次，`schemas.ts:713`/`:1194` 各内联一份，Kotlin 再一份，Web 的 verify 通路是
+三值 + `as` 断言。新增第六态时只有一处会变。`SessionTaskLimits` 八个数字逐字手抄，而 `shared/tokens`、`shared/icons`
+早有 `gen:*-check` 门禁——同一仓库里，有门禁的没漂移，没门禁的漂了四次。
+
+### E. 故障对外零证据（6 条）
+`promptHeld` 挡住时直接 return（`sessionTaskRunner.ts:250-253`）：不 setError、不 recordRun、不发事件。dsh 重开退避是
+两张内存 Map + `console.warn`，注释自认 "the wait is otherwise invisible"。`/machines` 只列在线设备，而离线设备正是恢复
+报告里写 `device_offline` 的那台——唯一自述挂在走不到的路径上。
+
+### 放大器 F. 测试钉的是"现在这样"
+`deliveryClock.test.ts:7-9` 声称验证"三条不需要 agent 的边"，夹具是 `active: true`；`sessionTaskRunner.test.ts:836-837`
+把不存在的边写成契约。0.2.x 期间已三次出现"测试把 bug 钉成期望"。
+
+## 三个真 bug（复盘当场发现并已修，0.2.19）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | 人对 `lost` 行点"重发"什么都没发生，界面却变成"排队中" | `lookupQueuedMessage` 的 `lost` 落到兜底 `queued`，`retryIndeterminateMessage` 遂返回 `already-queued` | 给 `lost` 独立分支（`verifiedVerdict:'lost'`），重发走 `claimIndeterminateMessage` |
+| 2 | 迟到的裁决能覆盖正在投递的行 → 提示词静默不再送出 | `markMessagesVerified` 只有 `invoked_at IS NULL`，没有 from 集合 | 加 from 集合：`held` 只从 indeterminate/unverified/absent，其余只从 indeterminate/dispatching |
+| 3 | 同一个 `lost` 行，Web 说"投递结果待核验"，Android 说"可能已执行" | Web 的 verdict 链缺 `lost`（文案早就写好、零引用），且 settled 集合是手写枚举 | 补 `lost` 分支；`settled` 改成"不是仍在提问"的补集；Android 的 settled 集合同样补 `lost` |
+
+## 只做三件事的话
+
+1. **把"到期"从 runner 下沉成 store 不变量**（类别 A 的正面）：`releaseUnresolved(taskId, localId, deadline)` 与 kind 无关，
+   runner 只判定"有没有正面证据"。这一条同时关掉 queue 变体、离线变体、归档变体。
+2. **给状态迁移写一张显式迁移表**（类别 B）：`delivery_state` 的每条边上写清 from 集合与"谁能让它离开"，`lost`/`absent`
+   为终态（只接受 `invoked`）。迁移表进代码即校验，测试按矩阵跑。
+3. **给跨端契约建生成门禁**（类别 D）：`DELIVERY_VERDICTS`、`SessionTaskErrorCode`、`SessionTaskLimits` 从 shared 生成到
+   Kotlin / Web 类型，CI 跑 `--check`。没有门禁的枚举，第五次仍会漂。
+
+## 一句话
+
+坑没被彻底消灭，但被逼进了三个形状里：**等待必须有时钟、不确定必须有终态、契约必须有单源**。已经关死的三个面
+（OTA 到期边、恢复状态机、待发提示 CAS）证明这三条在本仓库是能做到的；剩下的 22 条 patch 全部是"某一条边没跟上"，
+不是"没有这条边"。
