@@ -93,3 +93,18 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 | 循环从不播报"只能人工升" | `attendedUpgradeNotice` 构造了实例，`reconcile` 从不调用 | `unsupported`/`exhausted` 两种不动作都经 reporter 播报一次（设备 + 命令） |
 
 验收：hub **4123 例 0 失败**（新增 3 例：自动升复核/未落地播报、gate 到期、能力以心跳为准、超时不落库），web 7667，shared 842，Android 三套件全绿，`gen:contracts:check` 通过。CLI 全量里 `pingPeer` / `startHappyServer` / `codex` 桥等 250+ 失败在本轮改动前即存在于工作树（无改动时同文件同样失败），与投递/任务/升级三条线无关。
+
+## 落地（三）：为什么"检查更新"还能报"未能核对发布版本"（0.2.23）
+
+0.2.18 把检查改成"先问 Core"，但 **Core 的地址是在 AppGraph 构造时取的一次性字符串**。配对的 hub 是从 DataStore
+异步加载的，冷启动那一刻 `hubRegistry.activeHubUrl` 还是 `null` → `coreOrigin` 永久为 null → 检查照旧去问 GitHub →
+公司网络不通 → 那句提示继续出现。**修的是路径，没修的是路径什么时候被决定。**
+
+两处一起改：
+
+1. `UpdateChecker` 的 Core 地址改成 **`coreOrigin: () -> String?`**，每次检查现取；
+2. APK 的下载地址也过 Core：`browser_download_url` 里的 `https://github.com/<owner>/<repo>/releases/download/...`
+   改写成 `<core>/gh/<owner>/<repo>/releases/download/...`（同一份字节，实时流式），否则"能查到版本"之后
+   下载仍然直连 github.com，在同一个网络上照样失败。
+
+测试：`UpdateCheckerTest` 覆盖"Core 答 200 → 不再问 GitHub""Core 404 → 回落 GitHub""下载地址改写到 Core 代理"。

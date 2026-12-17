@@ -348,7 +348,7 @@ class UpdateCheckerTest {
             currentVersionCode = 3284,
             userAgent = "berry-android/0.0.1 (3284)",
             releaseUrl = server.url("/latest").toString(),
-            coreReleaseUrl = server.url("/gh/api/repos/miuiadmin/berry-bot/releases/latest").toString(),
+            coreOrigin = { server.url("").toString().trimEnd('/') },
         )
         assertIs<UpdateCheckResult.Available>(viaCore.check())
         assertEquals(true, server.takeRequest().path!!.startsWith("/gh/api/repos/"))
@@ -363,9 +363,44 @@ class UpdateCheckerTest {
             currentVersionCode = 3284,
             userAgent = "berry-android/0.0.1 (3284)",
             releaseUrl = server.url("/latest").toString(),
-            coreReleaseUrl = server.url("/gh/api/repos/miuiadmin/berry-bot/releases/latest").toString(),
+            coreOrigin = { server.url("").toString().trimEnd('/') },
         )
         assertIs<UpdateCheckResult.Available>(viaCore.check())
         assertEquals(1, server.requestCount)
+    }
+
+    /**
+     * The asset itself is on `github.com`. A phone that could not read the feed cannot fetch from there either, so the URL
+     * of every asset is pointed back through the Core that answered — the same release bytes, streamed live.
+     */
+    @Test
+    fun `downloads the apk through the Core that answered, not from github`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                releaseJson(assets = """
+                    [
+                      {"name": "berry-bot-android-0.0.1-3285.apk",
+                       "browser_download_url": "https://github.com/miuiadmin/berry-bot/releases/download/v0.0.1-v29.268-stack/berry-bot-android-0.0.1-3285.apk",
+                       "size": 41943040},
+                      {"name": "checksums.sha256",
+                       "browser_download_url": "https://github.com/miuiadmin/berry-bot/releases/download/v0.0.1-v29.268-stack/checksums.sha256",
+                       "size": 61}
+                    ]
+                """.trimIndent()),
+            ),
+        )
+        val viaCore = UpdateChecker(
+            client = OkHttpClient(),
+            currentVersionCode = 3284,
+            userAgent = "berry-android/0.0.1 (3284)",
+            coreOrigin = { server.url("").toString().trimEnd('/') },
+        )
+        val result = viaCore.check()
+        val update = (result as UpdateCheckResult.Available).update
+        val origin = server.url("").toString().trimEnd('/')
+        assertEquals(
+            "$origin/gh/miuiadmin/berry-bot/releases/download/v0.0.1-v29.268-stack/berry-bot-android-0.0.1-3285.apk",
+            update.apk.url,
+        )
     }
 }

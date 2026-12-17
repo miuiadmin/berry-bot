@@ -523,8 +523,9 @@ class AppGraph(context: Context) {
         client = updateHttpClient,
         currentVersionCode = BuildConfig.VERSION_CODE,
         userAgent = updateUserAgent,
-        // The Core answers for a network that cannot reach GitHub; it is asked first, and GitHub remains the fallback.
-        coreReleaseUrl = hubRegistry.activeHubUrl?.let { UpdateChecker.coreReleaseUrl(it) },
+        // The Core answers for a network that cannot reach GitHub. Read at check time: the paired hub loads from disk
+        // asynchronously, so a value captured here is null on a cold start and the check silently went to GitHub.
+        coreOrigin = { hubRegistry.activeHubUrl },
     )
 
     /** Streams a release APK into `cache/updates/` and refuses it unless the published checksum matches. */
