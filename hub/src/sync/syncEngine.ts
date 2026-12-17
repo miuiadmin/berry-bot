@@ -1250,6 +1250,7 @@ export class SyncEngine {
         this.recovery.restore()
         this.sessionCache.closeTurnsLeftOpen()
         this.reloadAll()
+        this.healAbortedTaskFences()
         // Hub start: prompts a task cancelled without a CLI's confirmation are
         // still marked in the run history; keep asking about them.
         this.cancelFollowUpList = this.loadCancelFollowUps()
@@ -2748,13 +2749,16 @@ export class SyncEngine {
     private wakeableSession(sessionId: string): WakeableSession | null {
         const session = this.sessionCache.getSession(sessionId)
         if (!session) return null
+        const stopping = this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)
+        const stopVersion = stopping ? undefined : this.recovery?.stopFenceVersion(session.namespace, session.id)
+        // A transient recovery-store read failure (-1) must not mark an already-live session as stopped.
+        const stopFenced = stopVersion !== undefined && !(stopVersion === -1 && session.active)
         return {
             id: session.id,
             namespace: session.namespace,
             active: session.active,
             archived: session.metadata?.lifecycleState === 'archived',
-            stopped: this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)
-                || (this.recovery?.stopFenced(session.namespace, session.id) ?? false)
+            stopped: stopping || stopFenced
         }
     }
 
@@ -3573,6 +3577,7 @@ export class SyncEngine {
             // A first run that is already past (within the route's grace) goes out now.
             nextRunAt: Math.max(startAt, now)
         })
+        this.retireStopFenceForHumanTaskAction(sessionId)
         this.emitSessionTasksChanged(sessionId)
         this.runSessionTaskTick()
         return { type: 'created', task: toSessionTask(task) }
@@ -3667,7 +3672,9 @@ export class SyncEngine {
             // The user asked for the prompt to be delivered again: the wake count and refusal streak start over.
             this.sessionTaskRunner.forgetPrompt(task.pendingLocalId)
             this.sessionTaskRunner.clearTaskRefusals(taskId)
-            this.retireStaleArchivedFenceIfLive(sessionId)
+            this.retireStopFenceForHumanTaskAction(sessionId)
+        } else if (activeAfter) {
+            this.retireStopFenceForHumanTaskAction(sessionId)
         }
         // maxRuns brought down to what already ran ends the task now that nothing is pending
         // (with a prompt pending, the acknowledgement ends it: SessionTaskRunner.completeSend).
@@ -3773,7 +3780,7 @@ export class SyncEngine {
         const updated = store.update(taskId, { state: { paused: false, nextRunAt: now } }, now)
         if (!updated) return { type: 'not-found' }
         this.sessionTaskRunner.clearTaskRefusals(taskId)
-        this.retireStaleArchivedFenceIfLive(sessionId)
+        this.retireStopFenceForHumanTaskAction(sessionId)
         this.emitSessionTasksChanged(sessionId)
         this.runSessionTaskTick()
         return { type: 'queued', task: toSessionTask(updated) }
@@ -4912,6 +4919,11 @@ export class SyncEngine {
         }
         this.sessionCache.markMessageQueued(actualSessionId, Date.now(), activeTurnStartedAt)
         this.sessionCache.recordSessionActivity(actualSessionId, Date.now())
+        if (payload.sentFrom !== 'hapi-system'
+            && !payload.localId?.startsWith('hapi-task:')
+            && !payload.localId?.startsWith('hapi-bot:')) {
+            this.retireStopFenceForHumanTaskAction(actualSessionId)
+        }
     }
 
     /** `automatic`: the request is the page's own and not the user's hand (see MessageService.cancelQueuedMessage). */
@@ -7055,6 +7067,46 @@ export class SyncEngine {
         if (this.recovery.retireStaleArchivedFence(live.namespace, sessionId)) {
             this.releaseOfflineTaskHolds(sessionId)
             this.taskRunner?.clearSessionRefusals(sessionId)
+        }
+    }
+
+    /**
+     * Retire a prior `stopped` or stale `archived` fence when a human explicitly starts/resumes a task
+     * or sends a chat message on an unarchived session (never overrides `deleted` or an in-flight stop/archive).
+     */
+    private retireStopFenceForHumanTaskAction(sessionId: string): void {
+        if (!this.recovery) return
+        const live = this.sessionCache?.getSession(sessionId)
+        if (!live || live.metadata?.lifecycleState === 'archived') return
+        if (this.stops?.stopping?.has(sessionId) || this.stops?.requests?.has(sessionId)
+            || this.stops?.undoCliArchiveUntil?.has(sessionId) || this.archiveRequests?.has(sessionId)) return
+        if (this.recovery.retireFenceForHumanAction(live.namespace, sessionId, { includeStopped: true })) {
+            this.releaseOfflineTaskHolds(sessionId)
+            this.taskRunner?.clearSessionRefusals(sessionId)
+        }
+    }
+
+    /**
+     * Heal tasks that earlier builds wrongly auto-paused with `session_stopped` due to a turn abort
+     * (`reason = 'aborted'`). Only sessions whose active fence was `aborted` (and not `stopped`/`archived`/`deleted`)
+     * have those wrongly-paused tasks restored on startup.
+     */
+    private healAbortedTaskFences(): void {
+        if (!this.recovery) return
+        const healedSessionIds = this.recovery.retireAbortedFences()
+        if (healedSessionIds.length === 0) return
+        const now = Date.now()
+        for (const sessionId of healedSessionIds) {
+            const live = this.sessionCache.getSession(sessionId)
+            if (!live || live.metadata?.lifecycleState === 'archived') continue
+            if (this.recovery.stopFenced(live.namespace, sessionId)) continue
+            this.releaseOfflineTaskHolds(sessionId)
+            this.taskRunner?.clearSessionRefusals(sessionId)
+            for (const task of this.store.sessionTasks.list(sessionId)) {
+                if (task.state !== 'paused' || task.lastError !== 'session_stopped') continue
+                const nextRunAt = task.pendingLocalId === null ? resumeRunAt(task, task.intervalMs, now) : null
+                this.store.sessionTasks.update(task.id, { state: { paused: false, nextRunAt } }, now)
+            }
         }
     }
 

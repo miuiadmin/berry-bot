@@ -207,7 +207,8 @@ export class RecoveryCoordinator {
         this.forget(session)
         // A stop can precede the very first disconnect. Persist that intent too;
         // a delayed heartbeat must not create a new plan after the stop.
-        if (reason === 'stopped' || reason === 'aborted' || reason === 'archived' || reason === 'deleted') {
+        // Turn aborts (`aborted`) only cancel any active recovery plan and never fence the session itself.
+        if (reason === 'stopped' || reason === 'archived' || reason === 'deleted') {
             const target = this.snapshot(session)
             if (target) {
                 const key = this.key(session.namespace, id)
@@ -261,15 +262,37 @@ export class RecoveryCoordinator {
 
     /** Retires a stale `archived` stop fence once the session is demonstrably live and unarchived. */
     retireStaleArchivedFence(namespace: string, sessionId: string): boolean {
+        return this.retireFenceForHumanAction(namespace, sessionId, { includeStopped: false })
+    }
+
+    /** Retires a stale `archived` or `stopped` fence when a human hand acts on a live or task-scheduled session. */
+    retireFenceForHumanAction(namespace: string, sessionId: string, opts: { includeStopped?: boolean } = {}): boolean {
         try {
             const key = this.key(namespace, sessionId)
             const pending = this.waitingStops.get(key)
-            if (pending && pending.reason === 'archived') this.waitingStops.delete(key)
-            else this.flushStop(key)
-            return this.store.reopenArchived(namespace, sessionId)
+            if (pending && (pending.reason === 'archived' || (opts.includeStopped && pending.reason === 'stopped'))) {
+                this.waitingStops.delete(key)
+            } else {
+                this.flushStop(key)
+            }
+            return opts.includeStopped
+                ? this.store.reopenStoppedOrArchived(namespace, sessionId)
+                : this.store.reopenArchived(namespace, sessionId)
         } catch (error) {
             console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
             return false
+        }
+    }
+
+    retireAbortedFences(): string[] {
+        try {
+            for (const [key, pending] of this.waitingStops) {
+                if (pending.reason === 'aborted') this.waitingStops.delete(key)
+            }
+            return this.store.retireAbortedFences()
+        } catch (error) {
+            console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
+            return []
         }
     }
 

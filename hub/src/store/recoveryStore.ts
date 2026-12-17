@@ -244,6 +244,10 @@ export class RecoveryStore {
             const { target, reason, at } = JSON.parse(readFileSync(path, 'utf8'))
             if (!target || this.stopPath(target) !== path || !Number.isSafeInteger(at)
                 || !['stopped','aborted','archived','deleted'].includes(reason)) throw new Error('Invalid pending stop record')
+            if (reason === 'aborted') {
+                rmSync(path, { force: true })
+                continue
+            }
             this.stop(target, reason, at)
         }
     }
@@ -290,7 +294,7 @@ export class RecoveryStore {
     stopVersion(namespace: string, sessionId: string): number | undefined {
         return this.db.query<{ intentVersion: number }, [string, string]>(`SELECT intentVersion FROM recovery_item
             WHERE namespace=? AND sessionId=? AND current=1 AND status='cancelled'
-                AND reason IN ('stopped','aborted','archived','deleted')`).get(namespace, sessionId)?.intentVersion
+                AND reason IN ('stopped','archived','deleted')`).get(namespace, sessionId)?.intentVersion
     }
 
     reopen(namespace: string, sessionId: string, version: number): void {
@@ -302,6 +306,24 @@ export class RecoveryStore {
         const res = this.db.run(`UPDATE recovery_item SET current=0 WHERE namespace=? AND sessionId=? AND current=1
             AND status='cancelled' AND reason='archived'`, [namespace, sessionId])
         return res.changes > 0
+    }
+
+    reopenStoppedOrArchived(namespace: string, sessionId: string): boolean {
+        const res = this.db.run(`UPDATE recovery_item SET current=0 WHERE namespace=? AND sessionId=? AND current=1
+            AND status='cancelled' AND reason IN ('stopped','archived')`, [namespace, sessionId])
+        return res.changes > 0
+    }
+
+    /** Retire any legacy `reason='aborted'` stop rows left by earlier builds and return their session IDs. */
+    retireAbortedFences(): string[] {
+        return this.db.transaction(() => {
+            const rows = this.db.query<{ sessionId: string }, []>(`SELECT DISTINCT sessionId FROM recovery_item
+                WHERE current=1 AND status='cancelled' AND reason='aborted'`).all()
+            if (rows.length > 0) {
+                this.db.run(`UPDATE recovery_item SET current=0 WHERE current=1 AND status='cancelled' AND reason='aborted'`)
+            }
+            return rows.map((row) => row.sessionId)
+        }).immediate()
     }
 
     wake(namespace: string, machineId: string, now: number): void {

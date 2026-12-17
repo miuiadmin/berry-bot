@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX, type SessionTask } from '@berry/protocol'
 import type { SyncEvent } from '@berry/protocol/types'
 import { Store } from '../store'
+import { RecoveryStore } from '../store/recoveryStore'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { ABORT_RPC_TIMEOUT_MS, OPENCODE_REWIND_PENDING_MESSAGE, SyncEngine, type ForceStopResult } from './syncEngine'
 import { RpcTargetMissingError } from './rpcGateway'
@@ -788,6 +789,84 @@ describe('SyncEngine.forceStopSession', () => {
         expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
         await new Promise((r) => setTimeout(r, 30))
         expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', runCount: 1, lastError: null })
+        h.engine.stop()
+    })
+
+    it('abortSession never fences the session or pauses active repeat tasks across ticks', async () => {
+        const h = harness()
+        const target = h.running('abort-does-not-fence')
+        const task = h.store.sessionTasks.create({
+            sessionId: target.id,
+            kind: 'repeat',
+            items: ['keep-going'],
+            intervalMs: 60_000,
+            maxRuns: null,
+            startAt: Date.now() - 1000,
+            nextRunAt: Date.now() - 1000,
+            now: Date.now()
+        })
+        await h.engine.abortSession(target.id)
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+
+        for (let i = 0; i < 4; i += 1) {
+            await h.tick()
+        }
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', lastError: null, runCount: 1 })
+        h.engine.stop()
+    })
+
+    it('retires a stale stopped fence when the user creates/resumes a task or sends a message, and heals legacy aborted fences on startup', async () => {
+        const h = harness()
+        const target = h.running('task-human-retires-stop')
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        recovery.cancel(target.id, 'stopped')
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(true)
+
+        // Creating a recurring task is an explicit human action that clears a prior stopped fence.
+        const created = h.engine.createSessionTask(target.id, {
+            kind: 'repeat',
+            text: 'loop-after-stop',
+            intervalMs: 60_000,
+            startAt: Date.now() - 1000
+        })
+        expect(created.type).toBe('created')
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+        await new Promise((r) => setTimeout(r, 30))
+        expect(h.store.sessionTasks.getById((created as { type: 'created'; task: SessionTask }).task.id)).toMatchObject({
+            state: 'active',
+            runCount: 1,
+            lastError: null
+        })
+
+        // Sending an ordinary user message also clears a stale stopped fence.
+        recovery.cancel(target.id, 'stopped')
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(true)
+        await h.engine.sendMessage(target.id, { text: 'hello again', localId: 'user-msg-1', sentFrom: 'webapp' })
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+
+        // Legacy DBs with a `cancelled/aborted` row and a task wrongly paused as `session_stopped` heal on startup.
+        const taskId = (created as { type: 'created'; task: SessionTask }).task.id
+        h.store.sessionTasks.update(taskId, { state: { paused: true, nextRunAt: null } }, Date.now())
+        h.store.sessionTasks.setError(taskId, 'session_stopped', Date.now())
+        const recoveryStore = (recovery as unknown as { store: RecoveryStore }).store
+        const recDb = (recoveryStore as unknown as { db: import('bun:sqlite').Database }).db
+        recDb.run(
+            `INSERT OR IGNORE INTO recovery_plan (planId, cause, targetBuild, createdAt) VALUES ('legacy-abort-plan', 'disconnect', NULL, ?)`,
+            [Date.now()]
+        )
+        recDb.run(
+            `INSERT INTO recovery_item (planId, namespace, machineId, sessionId, identity, runnerStartedAt, intentVersion, actionId, generation, action, status, reason, attempts, deadlineAt, updatedAt, current)
+             SELECT 'legacy-abort-plan', 'default', 'machine-1', ?, 'id-1', 1, 99, 'act-abort-99', 1, 'verify', 'cancelled', 'aborted', 0, ?, ?, 1
+             WHERE NOT EXISTS (SELECT 1 FROM recovery_item WHERE actionId='act-abort-99')`,
+            [target.id, Date.now() + 60_000, Date.now()]
+        )
+        const io = {
+            of: () => ({ to: () => ({ emit: () => {} }), adapter: { rooms: new Map() }, sockets: new Map() })
+        }
+        const restarted = new SyncEngine(h.store, io as never, new RpcRegistry(), { broadcast: () => {} } as never, recoveryStore)
+        expect(h.store.sessionTasks.getById(taskId)).toMatchObject({ state: 'active', lastError: null })
+        restarted.stop()
         h.engine.stop()
     })
 })
