@@ -397,6 +397,8 @@ export const MetadataSchema = z.object({
     opencodeForkPending: z.literal(true).optional(),
     // Hub-owned native id expected by a DSH fork pending exact ACP resume.
     dshForkPending: z.string().min(1).optional(),
+    // Hub-owned online message retention toggle ('pinned' protects the session from background pruning).
+    historyRetention: z.enum(['standard', 'pinned']).optional(),
     opencodeWorkerId: z.string().optional(),
     opencodeWorkerProcess: z.object({ workerId: z.string().min(1), pid: z.number().int().positive(),
         startMarker: z.string().min(1) }).optional(),
@@ -744,6 +746,8 @@ export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
 
 export const SessionSchema = z.object({
     contentRevision: z.number().int().nonnegative().safe().optional(),
+    /** Highest message seq pruned from the head of this session by online maintenance, if any. */
+    prunedBeforeSeq: z.number().int().nonnegative().optional(),
     readState: SessionReadStateSchema.optional(),
     lastUserMessageAt: z.number().optional(),
     hasConversationContent: z.boolean().optional(),

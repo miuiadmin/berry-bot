@@ -590,6 +590,23 @@
     <string name="settings_storage_path">路径</string>
     <string name="settings_storage_refresh">刷新</string>
     <string name="settings_storage_refreshing">正在刷新…</string>
+    <string name="settings_storage_prune_title">数据库语义化在线维护</string>
+    <string name="settings_storage_prune_policy">保留策略（按完整轮次对齐）</string>
+    <string name="settings_storage_prune_policy_desc">活跃留最近 %1$d 条 · 归档留 %2$d 条 · 事件留 %3$d 小时（已锁定历史豁免）</string>
+    <string name="settings_storage_prune_metrics">当前数据库状态</string>
+    <string name="settings_storage_prune_metrics_desc">主库大小 %1$s · 空闲页 %2$d</string>
+    <string name="settings_storage_prune_dry_run">预演评估</string>
+    <string name="settings_storage_prune_run_now">立即清理</string>
+    <string name="settings_storage_prune_cancel">停止清理</string>
+    <string name="settings_storage_prune_status_running">正在分微批在线清理，不阻塞正常对话…</string>
+    <string name="settings_storage_prune_last_run">上次清理结果</string>
+    <string name="settings_storage_prune_last_run_desc">清理 %1$d 条消息（%2$d 个会话）· %3$d 条历史事件</string>
+    <string name="settings_storage_prune_confirm_desc">将按完整用户轮次边界后台温和裁剪超出预算的旧消息，并保护未投递定时消息与已锁定历史的会话。确定开始？</string>
+    <string name="settings_storage_prune_confirm_btn">确认开始清理</string>
+    <string name="settings_storage_prune_dry_run_summary">预演结果：预计清理 %1$d 条旧消息，涉及 %2$d 个会话（已对齐轮次边界）</string>
+    <string name="settings_storage_prune_plan_cut">可裁 %1$d 条（留 seq ≥ %2$d）</string>
+    <string name="settings_storage_prune_plan_pinned">已锁定保留</string>
+    <string name="settings_storage_prune_plan_intact">单轮过大暂不切分</string>
     <string name="settings_storage_loading">正在加载存储用量…</string>
     <string name="settings_storage_error">无法加载存储用量</string>
 
@@ -1139,6 +1156,9 @@
     <string name="fork_preview_latest_completed_tail">复制到最后一个已完成的回合 · 原会话中仍在生成的回复不会包含 · 原会话保持不变</string>
     <string name="fork_preview_rewind_below">回退点之后的消息将被移除 · 更早的消息保留</string>
     <string name="fork_preview_dsh_note">复制截至前一完整轮的历史 · 新会话保留同一工作目录 · 不回滚文件</string>
+    <string name="fork_preview_error_dsh_history_unverifiable">当前消息所在区间存在未闭合或被中断的记录，无法安全验证 DSH 分叉边界。请尝试选择其后已完整结束的轮次。</string>
+    <string name="fork_preview_error_dsh_no_completed_turn">所选消息之前没有已完整结束的 DSH 轮次可供分叉。</string>
+    <string name="fork_preview_error_dsh_runner_upgrade_required">该设备的 Runner 版本较旧，暂不支持在已裁剪历史上的 DSH 分叉，请升级 Runner 后重试。</string>
     <string name="fork_preview_stale_notice">预览后对话发生了变化，已为你刷新预览。请再次确认。</string>
     <string name="fork_preview_confirm">分叉</string>
     <string name="fork_preview_rewind_confirm">回退到这里</string>
@@ -1778,6 +1798,8 @@
     <string name="chat_concise_view_enable">简约模式：只显示你的消息和最终回复</string>
     <string name="chat_concise_view_disable">显示完整对话</string>
     <string name="chat_translate_input_off">停止翻译我的消息</string>
+    <string name="sessions_action_pin_history_retention">锁定保留完整历史（不自动裁剪）</string>
+    <string name="sessions_action_unpin_history_retention">允许常规历史裁剪</string>
     <string name="chat_translated_label">已翻译</string>
     <string name="chat_translated_show_sent">查看发送给 Agent 的英文</string>
     <string name="chat_translated_show_original">查看原文</string>

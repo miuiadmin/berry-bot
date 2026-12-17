@@ -584,6 +584,23 @@
     <string name="settings_storage_path">Путь</string>
     <string name="settings_storage_refresh">Обновить</string>
     <string name="settings_storage_refreshing">Обновление…</string>
+    <string name="settings_storage_prune_title">Умное онлайн-обслуживание БД</string>
+    <string name="settings_storage_prune_policy">Политика хранения (по границам ходов)</string>
+    <string name="settings_storage_prune_policy_desc">Активные: %1$d · Архив: %2$d · События: %3$d ч (защищённые пропускаются)</string>
+    <string name="settings_storage_prune_metrics">Состояние базы данных</string>
+    <string name="settings_storage_prune_metrics_desc">Основная БД %1$s · Свободных страниц: %2$d</string>
+    <string name="settings_storage_prune_dry_run">Пробный расчёт</string>
+    <string name="settings_storage_prune_run_now">Очистить сейчас</string>
+    <string name="settings_storage_prune_cancel">Остановить</string>
+    <string name="settings_storage_prune_status_running">Идёт мягкая пакетная очистка без блокировки сессий…</string>
+    <string name="settings_storage_prune_last_run">Итог последней очистки</string>
+    <string name="settings_storage_prune_last_run_desc">Удалено %1$d сообщ. в %2$d сессиях · %3$d событий</string>
+    <string name="settings_storage_prune_confirm_desc">Старые сообщения сверх лимита будут аккуратно удалены по границам завершённых ходов (отложенные и защищённые сессии сохранятся). Продолжить?</string>
+    <string name="settings_storage_prune_confirm_btn">Начать очистку</string>
+    <string name="settings_storage_prune_dry_run_summary">Прогноз: будет удалено %1$d сообщ. в %2$d сессиях (по границам ходов)</string>
+    <string name="settings_storage_prune_plan_cut">Удалить %1$d (оставить seq ≥ %2$d)</string>
+    <string name="settings_storage_prune_plan_pinned">История защищена</string>
+    <string name="settings_storage_prune_plan_intact">Один ход сохранён целиком</string>
     <string name="settings_storage_loading">Загрузка использования хранилища…</string>
     <string name="settings_storage_error">Не удалось загрузить использование хранилища</string>
 
@@ -1136,6 +1153,9 @@
     <string name="fork_preview_latest_completed_tail">Копируется до последнего завершённого ответа · Текущий незаконченный ответ не попадёт · Исходная сессия не изменится</string>
     <string name="fork_preview_rewind_below">Сообщения с точки отката будут удалены · Предыдущие останутся</string>
     <string name="fork_preview_dsh_note">Копирует историю до предыдущего завершённого раунда · Новая сессия сохраняет тот же рабочий каталог · Файлы не откатываются</string>
+    <string name="fork_preview_error_dsh_history_unverifiable">В этом диапазоне есть незавершённые или прерванные записи, не позволяющие подтвердить границу DSH. Попробуйте выбрать более поздний завершённый ход.</string>
+    <string name="fork_preview_error_dsh_no_completed_turn">Перед выбранным сообщением нет завершённого хода DSH для ответвления.</string>
+    <string name="fork_preview_error_dsh_runner_upgrade_required">Версия Runner на этом устройстве устарела и не поддерживает ответвление DSH после очистки истории. Обновите Runner.</string>
     <string name="fork_preview_stale_notice">Диалог изменился после создания предпросмотра. Предпросмотр обновлён — подтвердите снова.</string>
     <string name="fork_preview_confirm">Форк</string>
     <string name="fork_preview_rewind_confirm">Откатить сюда</string>
@@ -1799,6 +1819,8 @@
     <string name="chat_concise_view_enable">Краткий вид: только ваши сообщения и итоговые ответы</string>
     <string name="chat_concise_view_disable">Показать весь диалог</string>
     <string name="chat_translate_input_off">Не переводить мои сообщения</string>
+    <string name="sessions_action_pin_history_retention">Защитить всю историю от очистки</string>
+    <string name="sessions_action_unpin_history_retention">Разрешить обычную очистку истории</string>
     <string name="chat_translated_label">Переведено</string>
     <string name="chat_translated_show_sent">Показать английский текст для агента</string>
     <string name="chat_translated_show_original">Показать оригинал</string>

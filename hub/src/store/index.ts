@@ -785,7 +785,8 @@ export class Store {
                 global_pinned INTEGER NOT NULL DEFAULT 0,
                 active INTEGER DEFAULT 0,
                 active_at INTEGER,
-                seq INTEGER DEFAULT 0
+                seq INTEGER DEFAULT 0,
+                pruned_before_seq INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_tag ON sessions(tag);
             CREATE INDEX IF NOT EXISTS idx_sessions_tag_namespace ON sessions(tag, namespace);
@@ -1805,6 +1806,10 @@ export class Store {
      * and these are columns and one table, not a new shape.
      */
     private ensureDeliveryOwnership(): void {
+        const sessionColumns = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
+        if (sessionColumns.length > 0 && !sessionColumns.some((col) => col.name === 'pruned_before_seq')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN pruned_before_seq INTEGER')
+        }
         const messageColumns = this.getMessageColumnNames()
         if (messageColumns.size > 0 && !messageColumns.has('owner_epoch')) {
             this.db.exec('ALTER TABLE messages ADD COLUMN owner_epoch TEXT')

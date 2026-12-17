@@ -303,6 +303,7 @@ type DbSessionRow = {
     active: number
     active_at: number | null
     seq: number
+    pruned_before_seq: number | null
 }
 
 function toStoredSession(row: DbSessionRow): StoredSession {
@@ -315,6 +316,7 @@ function toStoredSession(row: DbSessionRow): StoredSession {
         updatedAt: row.updated_at,
         lastUserMessageAt: row.last_user_message_at ?? undefined,
         contentRevision: row.content_revision,
+        ...(row.pruned_before_seq != null ? { prunedBeforeSeq: row.pruned_before_seq } : {}),
         readState: { readRevision: row.read_revision, version: row.read_state_version, manualUnread: row.manual_unread === 1 },
         pinned: row.pinned === 1,
         globalPinned: row.global_pinned === 1,
@@ -1175,4 +1177,15 @@ export function deleteSession(db: Database, id: string, namespace: string, now: 
         }
         return result.changes > 0
     })
+}
+
+export function setSessionPrunedBeforeSeq(db: Database, id: string, prunedBeforeSeq: number): boolean {
+    if (!Number.isSafeInteger(prunedBeforeSeq) || prunedBeforeSeq <= 0) return false
+    const result = prepareCached(db, `
+        UPDATE sessions
+        SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
+        WHERE id = ?
+          AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
+    `).run(prunedBeforeSeq, id, prunedBeforeSeq)
+    return result.changes > 0
 }

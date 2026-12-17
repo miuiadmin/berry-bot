@@ -102,7 +102,8 @@ const HUB_OWNED_METADATA_KEYS = [
     'jobKeyRedirects',
     'promptTitle',
     'translateInput',
-    'restartPendingAt'
+    'restartPendingAt',
+    'historyRetention'
 ] as const
 
 // Exported for the unit test that pins object-typed keys (e.g. restartPendingAt)

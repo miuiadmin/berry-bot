@@ -1,10 +1,21 @@
-import { readHubEnv } from '../config/environment'
+import { randomUUID } from 'node:crypto'
 import type { Database } from 'bun:sqlite'
+import type {
+    DbPruneDryRunResponse,
+    DbPrunePolicy,
+    DbPruneSessionPlan,
+    DbPruneStats,
+    DbPruneStatus
+} from '@berry/protocol/apiTypes'
+import { readHubEnv } from '../config/environment'
+import { decodeMessageContent } from './contentCodec'
 import { directChanges } from './statementCache'
 
 export const DEFAULT_PRUNE_BATCH_SIZE = 25
 export const DEFAULT_PRUNE_YIELD_MS = 250
 export const DEFAULT_MAX_MESSAGES_PER_SESSION = 500
+export const DEFAULT_ACTIVE_KEEP_MESSAGES = 2000
+export const DEFAULT_ARCHIVED_KEEP_MESSAGES = 500
 export const DEFAULT_EVENTS_RETENTION_MS = 72 * 60 * 60 * 1000
 export const DEFAULT_INCREMENTAL_VACUUM_PAGES = 200
 export const DEFAULT_PRUNE_INTERVAL_MS = 60 * 60 * 1000
@@ -14,8 +25,16 @@ export type OnlineMessagePrunerOptions = {
     batchSize?: number
     /** Yield pause in ms between batches to avoid blocking the Hub event loop (default 250ms). */
     yieldMs?: number
-    /** Maximum non-protected messages retained per session (default 500). */
+    /** Maximum non-protected messages retained per session when tiered limits are not used (default 500). */
     maxMessagesPerSession?: number
+    /** Maximum non-protected messages retained for active sessions (default 2000). */
+    activeKeepMessages?: number
+    /** Maximum non-protected messages retained for archived/inactive sessions (default 500). */
+    archivedKeepMessages?: number
+    /** Whether `metadata.historyRetention === 'pinned'` sessions are exempt from pruning (default true). */
+    protectPinned?: boolean
+    /** Align cut points to user turn boundaries so tool/agent turns are never sliced mid-turn (default true). */
+    alignToTurnBoundary?: boolean
     /** Retention age for `events` rows in ms (default 72h). */
     eventsRetentionMs?: number
     /** Pages reclaimed per pass when `PRAGMA auto_vacuum == 2` (default 200). */
@@ -28,6 +47,8 @@ export type OnlineMessagePrunerOptions = {
     now?: () => number
     /** Injectable sleep for deterministic tests. */
     sleep?: (ms: number) => Promise<void>
+    /** Optional callback invoked when a session's `pruned_before_seq` watermark advances. */
+    onSessionPruned?: (sessionId: string, prunedBeforeSeq: number) => void
     /** Optional logger callback. */
     onPassComplete?: (stats: OnlinePruneStats) => void
     onError?: (error: unknown) => void
@@ -39,23 +60,14 @@ export type OnlinePruneConfig = {
     batchSize: number
     yieldMs: number
     maxMessagesPerSession: number
+    activeKeepMessages: number
+    archivedKeepMessages: number
+    protectPinned: boolean
     eventsRetentionMs: number
     incrementalVacuumPages: number
 }
 
-export type OnlinePruneStats = {
-    prunedSessions: number
-    prunedMessages: number
-    prunedSearchEntries: number
-    prunedOrphanLookupRows: number
-    prunedOrphanShortRows: number
-    prunedOrphanFtsRows: number
-    prunedEvents: number
-    batchesExecuted: number
-    yieldsExecuted: number
-    incrementalVacuumRan: boolean
-    aborted: boolean
-}
+export type OnlinePruneStats = DbPruneStats
 
 function parsePositiveInt(raw: string | undefined): number | null {
     if (!raw) return null
@@ -73,10 +85,18 @@ function parseNonNegativeInt(raw: string | undefined): number | null {
     return Number.isSafeInteger(value) && value >= 0 ? value : null
 }
 
+function parseBooleanFlag(raw: string | undefined, fallback: boolean): boolean {
+    if (!raw) return fallback
+    const trimmed = raw.trim().toLowerCase()
+    if (trimmed === '1' || trimmed === 'true' || trimmed === 'yes') return true
+    if (trimmed === '0' || trimmed === 'false' || trimmed === 'no') return false
+    return fallback
+}
+
 /**
  * Resolves opt-in background pruning config from environment variables.
  *
- * Disabled by default so existing host maintenance timers (e.g. `berry-db-trim.timer`)
+ * Disabled by default so existing host maintenance timers (e.g. `hapi-db-trim.timer`)
  * are never contended with. Enabled only when `BERRY_ONLINE_PRUNE_ENABLED=1|true`
  * or when an explicit positive `BERRY_ONLINE_PRUNE_INTERVAL_MS` is configured
  * (unless explicitly disabled with `BERRY_ONLINE_PRUNE_ENABLED=0|false`).
@@ -92,8 +112,15 @@ export function resolveOnlinePruneConfig(
 
     const batchSize = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_BATCH_SIZE', env)) ?? DEFAULT_PRUNE_BATCH_SIZE
     const yieldMs = parseNonNegativeInt(readHubEnv('BERRY_ONLINE_PRUNE_YIELD_MS', env)) ?? DEFAULT_PRUNE_YIELD_MS
-    const maxMessagesPerSession = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_MAX_MESSAGES_PER_SESSION', env))
-        ?? DEFAULT_MAX_MESSAGES_PER_SESSION
+    const legacyMax = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_MAX_MESSAGES_PER_SESSION', env))
+    const maxMessagesPerSession = legacyMax ?? DEFAULT_MAX_MESSAGES_PER_SESSION
+    const activeKeepMessages = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_ACTIVE_KEEP_MESSAGES', env))
+        ?? legacyMax
+        ?? DEFAULT_ACTIVE_KEEP_MESSAGES
+    const archivedKeepMessages = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_ARCHIVED_KEEP_MESSAGES', env))
+        ?? legacyMax
+        ?? DEFAULT_ARCHIVED_KEEP_MESSAGES
+    const protectPinned = parseBooleanFlag(readHubEnv('BERRY_ONLINE_PRUNE_PROTECT_PINNED', env), true)
     const retentionHours = parsePositiveInt(readHubEnv('BERRY_ONLINE_PRUNE_EVENTS_RETENTION_HOURS', env))
     const eventsRetentionMs = retentionHours !== null
         ? retentionHours * 60 * 60 * 1000
@@ -107,6 +134,9 @@ export function resolveOnlinePruneConfig(
         batchSize,
         yieldMs,
         maxMessagesPerSession,
+        activeKeepMessages,
+        archivedKeepMessages,
+        protectPinned,
         eventsRetentionMs,
         incrementalVacuumPages
     }
@@ -134,6 +164,265 @@ function readAutoVacuumMode(db: Database): number {
     return typeof row?.auto_vacuum === 'number' ? row.auto_vacuum : 0
 }
 
+function readDatabaseMetrics(db: Database): { dbSizeBytes: number; freelistPages: number; autoVacuum: number } {
+    const pageCount = (db.prepare('PRAGMA page_count').get() as { page_count?: number } | undefined)?.page_count ?? 0
+    const pageSize = (db.prepare('PRAGMA page_size').get() as { page_size?: number } | undefined)?.page_size ?? 4096
+    const freelistPages = (db.prepare('PRAGMA freelist_count').get() as { freelist_count?: number } | undefined)?.freelist_count ?? 0
+    const autoVacuum = readAutoVacuumMode(db)
+    return {
+        dbSizeBytes: Math.max(0, pageCount * pageSize),
+        freelistPages: Math.max(0, freelistPages),
+        autoVacuum: Math.max(0, autoVacuum)
+    }
+}
+
+type SessionMetaSummary = {
+    title: string | null
+    flavor: string | null
+    active: boolean
+    archived: boolean
+    pinnedHistory: boolean
+}
+
+function parseSessionSummary(rawMetadata: string | null, activeFlag: number): SessionMetaSummary {
+    let parsed: Record<string, unknown> | null = null
+    if (rawMetadata) {
+        try {
+            const value = JSON.parse(rawMetadata) as unknown
+            if (value && typeof value === 'object' && !Array.isArray(value)) {
+                parsed = value as Record<string, unknown>
+            }
+        } catch {
+            parsed = null
+        }
+    }
+    const summaryObj = parsed?.summary && typeof parsed.summary === 'object' && !Array.isArray(parsed.summary)
+        ? parsed.summary as Record<string, unknown>
+        : null
+    const rawTitle = typeof parsed?.name === 'string' && parsed.name.trim()
+        ? parsed.name.trim()
+        : typeof summaryObj?.text === 'string' && summaryObj.text.trim()
+            ? summaryObj.text.trim()
+            : null
+    const flavor = typeof parsed?.flavor === 'string' && parsed.flavor.trim() ? parsed.flavor.trim() : null
+    const lifecycleState = typeof parsed?.lifecycleState === 'string' ? parsed.lifecycleState : null
+    const active = activeFlag === 1
+    const archived = !active && lifecycleState === 'archived'
+    const pinnedHistory = parsed?.historyRetention === 'pinned'
+    return { title: rawTitle, flavor, active, archived, pinnedHistory }
+}
+
+type CandidateMessageRow = {
+    id: string
+    seq: number
+    invoked_at: number | null
+    content: string | Uint8Array | null
+}
+
+function readMessageRole(rawContent: string | Uint8Array | null): string | null {
+    const decoded = decodeMessageContent(rawContent)
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null
+    const role = (decoded as Record<string, unknown>).role
+    return typeof role === 'string' ? role : null
+}
+
+type SessionPruneResolution = {
+    plan: DbPruneSessionPlan
+    pruneIds: string[]
+}
+
+function resolveSessionPrunePlan(
+    db: Database,
+    sessionId: string,
+    summary: SessionMetaSummary,
+    keepBudget: number,
+    protectPinned: boolean,
+    alignToTurnBoundary: boolean
+): SessionPruneResolution {
+    const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?').get(sessionId) as { cnt?: number } | undefined
+    const totalMessages = totalRow?.cnt ?? 0
+    const prunableRows = db.prepare(`
+        SELECT id, seq, invoked_at, content
+        FROM messages
+        WHERE session_id = ?
+          AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
+        ORDER BY COALESCE(invoked_at, created_at) ASC, seq ASC, rowid ASC
+    `).all(sessionId) as CandidateMessageRow[]
+    const prunableMessages = prunableRows.length
+
+    if (protectPinned && summary.pinnedHistory) {
+        return {
+            plan: {
+                sessionId,
+                ...summary,
+                totalMessages,
+                prunableMessages,
+                pruneCount: 0,
+                cutBeforeSeq: null,
+                skippedReason: 'pinned'
+            },
+            pruneIds: []
+        }
+    }
+
+    const excess = prunableMessages - keepBudget
+    if (excess <= 0) {
+        return {
+            plan: {
+                sessionId,
+                ...summary,
+                totalMessages,
+                prunableMessages,
+                pruneCount: 0,
+                cutBeforeSeq: null,
+                skippedReason: 'within_budget'
+            },
+            pruneIds: []
+        }
+    }
+
+    if (!alignToTurnBoundary) {
+        const toDelete = prunableRows.slice(0, excess)
+        const cutBeforeSeq = prunableRows[excess]?.seq ?? null
+        return {
+            plan: {
+                sessionId,
+                ...summary,
+                totalMessages,
+                prunableMessages,
+                pruneCount: toDelete.length,
+                cutBeforeSeq
+            },
+            pruneIds: toDelete.map((row) => row.id)
+        }
+    }
+
+    // Check if this session has invoked user turns; if so, anchor only on invoked user rows.
+    const roles = prunableRows.map((row) => readMessageRole(row.content))
+    const hasAnyInvokedUser = prunableRows.some((row, idx) => roles[idx] === 'user' && row.invoked_at !== null)
+    const isTurnStart = (idx: number): boolean => {
+        if (roles[idx] !== 'user') return false
+        return hasAnyInvokedUser ? prunableRows[idx]!.invoked_at !== null : true
+    }
+
+    // Prefer cutting backward from `excess` so at least `keepBudget` messages survive;
+    // if Turn 1 itself is longer than `excess`, look slightly forward while keeping >= 50% of `keepBudget`.
+    let boundaryIdx: number | null = null
+    for (let idx = excess; idx >= 1; idx--) {
+        if (isTurnStart(idx)) {
+            boundaryIdx = idx
+            break
+        }
+    }
+    if (boundaryIdx === null) {
+        const minRetained = Math.max(1, Math.floor(keepBudget * 0.5))
+        const maxCutIdx = Math.min(prunableRows.length - minRetained, prunableRows.length - 1)
+        for (let idx = excess + 1; idx <= maxCutIdx; idx++) {
+            if (isTurnStart(idx)) {
+                boundaryIdx = idx
+                break
+            }
+        }
+    }
+
+    if (boundaryIdx === null || boundaryIdx <= 0) {
+        return {
+            plan: {
+                sessionId,
+                ...summary,
+                totalMessages,
+                prunableMessages,
+                pruneCount: 0,
+                cutBeforeSeq: null,
+                skippedReason: 'single_turn_intact'
+            },
+            pruneIds: []
+        }
+    }
+
+    const toDelete = prunableRows.slice(0, boundaryIdx)
+    const cutBeforeSeq = prunableRows[boundaryIdx]!.seq
+    return {
+        plan: {
+            sessionId,
+            ...summary,
+            totalMessages,
+            prunableMessages,
+            pruneCount: toDelete.length,
+            cutBeforeSeq
+        },
+        pruneIds: toDelete.map((row) => row.id)
+    }
+}
+
+function buildEffectivePolicy(options: OnlineMessagePrunerOptions = {}): DbPrunePolicy {
+    const legacyMax = options.maxMessagesPerSession
+    const activeKeepMessages = Math.max(1, Math.floor(options.activeKeepMessages ?? legacyMax ?? DEFAULT_ACTIVE_KEEP_MESSAGES))
+    const archivedKeepMessages = Math.max(1, Math.floor(options.archivedKeepMessages ?? legacyMax ?? DEFAULT_ARCHIVED_KEEP_MESSAGES))
+    const eventsRetentionMs = Math.max(0, Math.floor(options.eventsRetentionMs ?? DEFAULT_EVENTS_RETENTION_MS))
+    return {
+        activeKeepMessages,
+        archivedKeepMessages,
+        eventsRetentionHours: Math.max(1, Math.round(eventsRetentionMs / (60 * 60 * 1000))),
+        incrementalVacuumPages: Math.max(1, Math.floor(options.incrementalVacuumPages ?? DEFAULT_INCREMENTAL_VACUUM_PAGES)),
+        batchSize: Math.max(1, Math.floor(options.batchSize ?? DEFAULT_PRUNE_BATCH_SIZE)),
+        yieldMs: Math.max(0, Math.floor(options.yieldMs ?? DEFAULT_PRUNE_YIELD_MS)),
+        protectPinned: options.protectPinned ?? true
+    }
+}
+
+/**
+ * Dry-run planner: calculates exactly which messages would be pruned per session
+ * under turn-boundary alignment and tiered retention without mutating the database.
+ */
+export function planOnlineMessagePrune(
+    db: Database,
+    options: OnlineMessagePrunerOptions = {}
+): DbPruneDryRunResponse {
+    const policy = buildEffectivePolicy(options)
+    const alignToTurnBoundary = options.alignToTurnBoundary ?? true
+    const metrics = readDatabaseMetrics(db)
+
+    const sessionRows = db.prepare(`
+        SELECT id, active, metadata
+        FROM sessions
+        ORDER BY updated_at DESC
+    `).all() as Array<{ id: string; active: number; metadata: string | null }>
+
+    const plans: DbPruneSessionPlan[] = []
+    let totalPrunableMessages = 0
+
+    for (const row of sessionRows) {
+        const summary = parseSessionSummary(row.metadata, row.active)
+        const keepBudget = options.maxMessagesPerSession !== undefined
+            ? Math.max(1, Math.floor(options.maxMessagesPerSession))
+            : summary.active
+                ? policy.activeKeepMessages
+                : policy.archivedKeepMessages
+        const { plan } = resolveSessionPrunePlan(
+            db,
+            row.id,
+            summary,
+            keepBudget,
+            policy.protectPinned,
+            alignToTurnBoundary
+        )
+        if (plan.pruneCount > 0 || plan.skippedReason === 'pinned' || plan.skippedReason === 'single_turn_intact') {
+            plans.push(plan)
+        }
+        totalPrunableMessages += plan.pruneCount
+    }
+
+    return {
+        dryRun: true,
+        policy,
+        dbSizeBytes: metrics.dbSizeBytes,
+        freelistPages: metrics.freelistPages,
+        totalPrunableMessages,
+        sessions: plans
+    }
+}
+
 /**
  * Executes one gentle, online pruning pass over a live SQLite database.
  *
@@ -146,11 +435,13 @@ export async function runOnlineMessagePrunePass(
     options: OnlineMessagePrunerOptions = {},
     signal?: AbortSignal
 ): Promise<OnlinePruneStats> {
-    const batchSize = Math.max(1, Math.floor(options.batchSize ?? DEFAULT_PRUNE_BATCH_SIZE))
-    const yieldMs = Math.max(0, Math.floor(options.yieldMs ?? DEFAULT_PRUNE_YIELD_MS))
-    const maxMessagesPerSession = Math.max(1, Math.floor(options.maxMessagesPerSession ?? DEFAULT_MAX_MESSAGES_PER_SESSION))
+    const startedAt = Date.now()
+    const policy = buildEffectivePolicy(options)
+    const batchSize = policy.batchSize
+    const yieldMs = policy.yieldMs
     const eventsRetentionMs = Math.max(0, Math.floor(options.eventsRetentionMs ?? DEFAULT_EVENTS_RETENTION_MS))
-    const incrementalVacuumPages = Math.max(1, Math.floor(options.incrementalVacuumPages ?? DEFAULT_INCREMENTAL_VACUUM_PAGES))
+    const incrementalVacuumPages = policy.incrementalVacuumPages
+    const alignToTurnBoundary = options.alignToTurnBoundary ?? true
     const now = options.now ?? (() => Date.now())
     const sleep = options.sleep ?? defaultSleep
 
@@ -167,6 +458,11 @@ export async function runOnlineMessagePrunePass(
         incrementalVacuumRan: false,
         aborted: false
     }
+
+    const finalize = (): OnlinePruneStats => ({
+        ...stats,
+        durationMs: Math.max(0, Date.now() - startedAt)
+    })
 
     const yieldBatch = async (): Promise<boolean> => {
         if (signal?.aborted) {
@@ -187,58 +483,59 @@ export async function runOnlineMessagePrunePass(
     const hasSearchFts = tableExists(db, 'message_content_search')
     const hasEvents = tableExists(db, 'events')
     const hasEventLinks = tableExists(db, 'event_links')
+    const hasSessionsTable = tableExists(db, 'sessions')
+    const sessionColumns = hasSessionsTable
+        ? (db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name)
+        : []
+    const hasPrunedBeforeSeqCol = sessionColumns.includes('pruned_before_seq')
 
-    // 1. Per-session message pruning (oldest-first beyond maxMessagesPerSession,
-    //    strictly preserving undelivered scheduled messages).
     const candidateSessions = db.prepare(`
-        SELECT session_id
-        FROM messages
-        WHERE NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
-        GROUP BY session_id
+        SELECT DISTINCT m.session_id
+        FROM messages m
+        WHERE NOT (m.scheduled_at IS NOT NULL AND m.invoked_at IS NULL)
+        GROUP BY m.session_id
         HAVING COUNT(*) > ?
-    `).all(maxMessagesPerSession) as Array<{ session_id: string }>
+    `).all(Math.min(policy.activeKeepMessages, policy.archivedKeepMessages)) as Array<{ session_id: string }>
 
-    const countPrunableStmt = db.prepare(`
-        SELECT COUNT(*) AS cnt
-        FROM messages
-        WHERE session_id = ?
-          AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
-    `)
-    const selectOldestPrunableStmt = db.prepare(`
-        SELECT id
-        FROM messages
-        WHERE session_id = ?
-          AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
-        ORDER BY COALESCE(invoked_at, created_at) ASC, seq ASC, rowid ASC
-        LIMIT ?
-    `)
+    const selectSessionMetaStmt = hasSessionsTable
+        ? db.prepare('SELECT active, metadata FROM sessions WHERE id = ?')
+        : null
 
     for (const { session_id: sessionId } of candidateSessions) {
         if (signal?.aborted) {
             stats.aborted = true
-            return stats
+            return finalize()
+        }
+
+        const metaRow = selectSessionMetaStmt?.get(sessionId) as { active: number; metadata: string | null } | undefined
+        const summary = parseSessionSummary(metaRow?.metadata ?? null, metaRow?.active ?? 0)
+        const keepBudget = options.maxMessagesPerSession !== undefined
+            ? Math.max(1, Math.floor(options.maxMessagesPerSession))
+            : summary.active
+                ? policy.activeKeepMessages
+                : policy.archivedKeepMessages
+
+        const resolution = resolveSessionPrunePlan(
+            db,
+            sessionId,
+            summary,
+            keepBudget,
+            policy.protectPinned,
+            alignToTurnBoundary
+        )
+        if (resolution.pruneIds.length === 0) {
+            continue
         }
 
         let sessionPruned = false
-        while (true) {
+        for (let offset = 0; offset < resolution.pruneIds.length; offset += batchSize) {
             if (signal?.aborted) {
                 stats.aborted = true
-                return stats
+                return finalize()
             }
+            const batchIds = resolution.pruneIds.slice(offset, offset + batchSize)
+            if (batchIds.length === 0) break
 
-            const countRow = countPrunableStmt.get(sessionId) as { cnt: number } | undefined
-            const excess = (countRow?.cnt ?? 0) - maxMessagesPerSession
-            if (excess <= 0) {
-                break
-            }
-
-            const take = Math.min(batchSize, excess)
-            const rows = selectOldestPrunableStmt.all(sessionId, take) as Array<{ id: string }>
-            if (rows.length === 0) {
-                break
-            }
-
-            const ids = rows.map((row) => row.id)
             const batchResult = db.transaction((messageIds: string[]) => {
                 const placeholders = messageIds.map(() => '?').join(', ')
                 let deletedSearch = 0
@@ -278,11 +575,21 @@ export async function runOnlineMessagePrunePass(
                       AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
                 `).run(...messageIds)
 
+                const deletedMessages = directChanges(db)
+                if (deletedMessages > 0 && hasPrunedBeforeSeqCol && resolution.plan.cutBeforeSeq !== null) {
+                    db.prepare(`
+                        UPDATE sessions
+                        SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
+                        WHERE id = ?
+                          AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
+                    `).run(resolution.plan.cutBeforeSeq, sessionId, resolution.plan.cutBeforeSeq)
+                }
+
                 return {
-                    deletedMessages: directChanges(db),
+                    deletedMessages,
                     deletedSearch
                 }
-            })(ids)
+            })(batchIds)
 
             if (batchResult.deletedMessages === 0) {
                 break
@@ -294,12 +601,15 @@ export async function runOnlineMessagePrunePass(
             stats.batchesExecuted += 1
 
             if (!(await yieldBatch())) {
-                return stats
+                return finalize()
             }
         }
 
         if (sessionPruned) {
             stats.prunedSessions += 1
+            if (resolution.plan.cutBeforeSeq !== null) {
+                options.onSessionPruned?.(sessionId, resolution.plan.cutBeforeSeq)
+            }
         }
     }
 
@@ -317,7 +627,7 @@ export async function runOnlineMessagePrunePass(
         while (true) {
             if (signal?.aborted) {
                 stats.aborted = true
-                return stats
+                return finalize()
             }
             const orphanLookups = selectOrphanLookupsStmt.all(batchSize) as Array<{ search_rowid: number }>
             if (orphanLookups.length === 0) break
@@ -342,7 +652,7 @@ export async function runOnlineMessagePrunePass(
 
             stats.prunedOrphanLookupRows += rowIds.length
             stats.batchesExecuted += 1
-            if (!(await yieldBatch())) return stats
+            if (!(await yieldBatch())) return finalize()
         }
 
         if (hasSearchShort) {
@@ -357,7 +667,7 @@ export async function runOnlineMessagePrunePass(
             while (true) {
                 if (signal?.aborted) {
                     stats.aborted = true
-                    return stats
+                    return finalize()
                 }
                 const orphanShort = selectOrphanShortStmt.all(batchSize) as Array<{ search_rowid: number }>
                 if (orphanShort.length === 0) break
@@ -372,7 +682,7 @@ export async function runOnlineMessagePrunePass(
 
                 stats.prunedOrphanShortRows += deleted
                 stats.batchesExecuted += 1
-                if (!(await yieldBatch())) return stats
+                if (!(await yieldBatch())) return finalize()
             }
         }
 
@@ -388,7 +698,7 @@ export async function runOnlineMessagePrunePass(
             while (true) {
                 if (signal?.aborted) {
                     stats.aborted = true
-                    return stats
+                    return finalize()
                 }
                 const orphanFts = selectOrphanFtsStmt.all(batchSize) as Array<{ search_rowid: number }>
                 if (orphanFts.length === 0) break
@@ -403,7 +713,7 @@ export async function runOnlineMessagePrunePass(
 
                 stats.prunedOrphanFtsRows += rowIds.length
                 stats.batchesExecuted += 1
-                if (!(await yieldBatch())) return stats
+                if (!(await yieldBatch())) return finalize()
             }
         }
     }
@@ -422,7 +732,7 @@ export async function runOnlineMessagePrunePass(
         while (true) {
             if (signal?.aborted) {
                 stats.aborted = true
-                return stats
+                return finalize()
             }
             const oldEvents = selectOldEventsStmt.all(cutoffTs, batchSize) as Array<{ id: string }>
             if (oldEvents.length === 0) break
@@ -445,7 +755,7 @@ export async function runOnlineMessagePrunePass(
             if (deleted === 0) break
             stats.prunedEvents += deleted
             stats.batchesExecuted += 1
-            if (!(await yieldBatch())) return stats
+            if (!(await yieldBatch())) return finalize()
         }
     }
 
@@ -455,12 +765,12 @@ export async function runOnlineMessagePrunePass(
         stats.incrementalVacuumRan = true
     }
 
-    return stats
+    return finalize()
 }
 
 /**
  * Periodic in-process scheduler for gentle online message + FTS + events pruning.
- * Never overlaps runs and stops cleanly on Hub shutdown.
+ * Never overlaps runs, exposes status + dry-run + manual run controls, and stops cleanly on Hub shutdown.
  */
 export class OnlineMessagePruner {
     private readonly db: Database
@@ -469,8 +779,12 @@ export class OnlineMessagePruner {
     private readonly initialDelayMs: number
     private timer: ReturnType<typeof setTimeout> | null = null
     private runningPass: Promise<OnlinePruneStats> | null = null
+    private currentRunId: string | null = null
     private abortController: AbortController | null = null
     private started = false
+    private lastRunAt: number | null = null
+    private lastError: string | null = null
+    private lastStats: OnlinePruneStats | null = null
 
     constructor(db: Database, options: OnlineMessagePrunerOptions = {}) {
         this.db = db
@@ -487,6 +801,47 @@ export class OnlineMessagePruner {
         return this.runningPass !== null
     }
 
+    getStatus(): DbPruneStatus {
+        const metrics = readDatabaseMetrics(this.db)
+        return {
+            enabled: this.started,
+            running: this.runningPass !== null,
+            runId: this.currentRunId,
+            intervalMs: this.intervalMs,
+            policy: buildEffectivePolicy(this.options),
+            dbSizeBytes: metrics.dbSizeBytes,
+            freelistPages: metrics.freelistPages,
+            autoVacuum: metrics.autoVacuum,
+            lastRunAt: this.lastRunAt,
+            lastError: this.lastError,
+            lastStats: this.lastStats
+        }
+    }
+
+    dryRun(overrides: Partial<OnlineMessagePrunerOptions> = {}): DbPruneDryRunResponse {
+        return planOnlineMessagePrune(this.db, {
+            ...this.options,
+            ...overrides
+        })
+    }
+
+    startManualRun(overrides: Partial<OnlineMessagePrunerOptions> = {}): { started: true; runId: string; status: DbPruneStatus } | { started: false; runId: string | null } {
+        if (this.runningPass) {
+            return { started: false, runId: this.currentRunId }
+        }
+        const runId = `db-prune-${randomUUID()}`
+        void this.executePass(runId, { ...this.options, ...overrides }).catch(() => {})
+        return { started: true, runId, status: this.getStatus() }
+    }
+
+    cancelRun(): boolean {
+        if (!this.runningPass || !this.abortController) {
+            return false
+        }
+        this.abortController.abort()
+        return true
+    }
+
     start(): void {
         if (this.started) return
         this.started = true
@@ -497,20 +852,31 @@ export class OnlineMessagePruner {
         if (this.runningPass) {
             return await this.runningPass
         }
+        return await this.executePass(`db-prune-${randomUUID()}`, this.options)
+    }
+
+    private async executePass(runId: string, passOptions: OnlineMessagePrunerOptions): Promise<OnlinePruneStats> {
         const controller = new AbortController()
         this.abortController = controller
-        const passPromise = runOnlineMessagePrunePass(this.db, this.options, controller.signal)
+        this.currentRunId = runId
+        const passPromise = runOnlineMessagePrunePass(this.db, passOptions, controller.signal)
             .then((stats) => {
-                this.options.onPassComplete?.(stats)
+                this.lastRunAt = Date.now()
+                this.lastError = null
+                this.lastStats = stats
+                passOptions.onPassComplete?.(stats)
                 return stats
             })
             .catch((error) => {
-                this.options.onError?.(error)
+                this.lastRunAt = Date.now()
+                this.lastError = error instanceof Error ? error.message : String(error)
+                passOptions.onError?.(error)
                 throw error
             })
             .finally(() => {
                 if (this.runningPass === passPromise) {
                     this.runningPass = null
+                    this.currentRunId = null
                 }
                 if (this.abortController === controller) {
                     this.abortController = null

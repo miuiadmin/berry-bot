@@ -344,6 +344,21 @@ export function SessionHeader(props: {
             })
         }
     }
+    const historyRetentionPinned = session.metadata?.historyRetention === 'pinned'
+    const handleToggleHistoryRetention = async () => {
+        if (!api) return
+        const next = historyRetentionPinned ? 'standard' : 'pinned'
+        try {
+            await api.setSessionHistoryRetention(session.id, next)
+        } catch (error) {
+            addToast({
+                title: t('dialog.error.default'),
+                body: error instanceof Error ? error.message : t('dialog.error.default'),
+                sessionId: session.id,
+                url: `/sessions/${session.id}`
+            })
+        }
+    }
     // tiann/hapi#893: surface the scratchlist entry count in the
     // delete-confirm copy so the operator knows what cascades when they
     // confirm. Read-only hook reuses the cache filled by SessionChat -
@@ -717,6 +732,8 @@ export function SessionHeader(props: {
                 readTarget={session}
                 onToggleTranslateInput={inputTranslation.visible ? () => void handleToggleTranslateInput() : undefined}
                 translateInputEnabled={inputTranslation.enabled}
+                onToggleHistoryRetention={api ? () => void handleToggleHistoryRetention() : undefined}
+                historyRetentionPinned={historyRetentionPinned}
                 onSetPinMode={api ? (mode) => void handleSetPinMode(mode) : undefined}
                 onExport={() => setExportOpen(true)}
                 onSyncCodex={api && codexSessionId && !session.active ? handleSyncCodex : undefined}

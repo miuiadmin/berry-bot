@@ -171,4 +171,20 @@ class DialogFailuresTest {
             owner.cancel()
         }
     }
+
+    @Test
+    fun `maps dsh fork proof refusals into typed DshForkUnavailable refusals`() {
+        assertEquals(
+            DialogRefusal.DshForkUnavailable("dsh_history_unverifiable"),
+            dialogRefusal(ApiError(409, code = "dsh_history_unverifiable", body = """{"error":"Stored Berry Bot history does not have a verifiable DSH turn shape"}""")),
+        )
+        assertEquals(
+            DialogRefusal.DshForkUnavailable("dsh_no_completed_turn"),
+            dialogRefusal(ApiError(409, body = """{"error":"No completed DSH turn before the selected Berry Bot user message","code":"dsh_no_completed_turn"}""")),
+        )
+        assertEquals(
+            DialogRefusal.DshForkUnavailable("dsh_runner_upgrade_required"),
+            dialogRefusal(ApiError(409, code = "dsh_runner_upgrade_required")),
+        )
+    }
 }

@@ -19,8 +19,13 @@ import { SessionRestartRefused } from '../../sync/syncEngine'
 import { DEFAULT_RESTART_MAX } from '../../sync/restartPlan'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
-import { HubUpgradeRequestSchema, type HubUpgradeStatus } from '@berry/protocol/apiTypes'
+import {
+    DbPruneRunRequestSchema,
+    HubUpgradeRequestSchema,
+    type HubUpgradeStatus
+} from '@berry/protocol/apiTypes'
 import type { HubUpgradeService } from '../../hubUpgrade/service'
+import type { OnlineMessagePruner, OnlineMessagePrunerOptions } from '../../store/onlineMessagePruner'
 
 const OWNER_ONLY_ERROR = 'Restarting every session is only available to the hub owner'
 
@@ -48,7 +53,11 @@ function maintenance(c: Context<WebAppEnv>, getSyncEngine: () => SyncEngine | nu
     return requireSyncEngine(c, getSyncEngine)
 }
 
-export function createMaintenanceRoutes(getSyncEngine: () => SyncEngine | null, hubUpgrade?: HubUpgradeService): Hono<WebAppEnv> {
+export function createMaintenanceRoutes(
+    getSyncEngine: () => SyncEngine | null,
+    hubUpgrade?: HubUpgradeService,
+    onlineMessagePruner?: OnlineMessagePruner | null
+): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     /**
@@ -209,6 +218,67 @@ export function createMaintenanceRoutes(getSyncEngine: () => SyncEngine | null, 
         c.header('Cache-Control', 'no-store')
         if (!hubUpgrade.cancel()) {
             return c.json({ error: 'No waiting upgrade to cancel', code: 'not_waiting' }, 409)
+        }
+        return c.json({ cancelled: true })
+    })
+
+    /** Status, policy, database metrics, and last run report for online message pruning. */
+    app.get('/db-prune', (c) => {
+        if (!onlineMessagePruner) {
+            return c.json({ error: 'Database pruning is not available on this deployment', code: 'db_prune_unavailable' }, 503)
+        }
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+        return c.json(onlineMessagePruner.getStatus())
+    })
+
+    /** Dry-run plan or background micro-batch database pruning pass (owner-only). */
+    app.post('/db-prune', async (c) => {
+        if (!onlineMessagePruner) {
+            return c.json({ error: 'Database pruning is not available on this deployment', code: 'db_prune_unavailable' }, 503)
+        }
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+
+        const raw = await c.req.text().catch(() => '')
+        const parsed = DbPruneRunRequestSchema.safeParse(raw.trim() === '' ? {} : (() => { try { return JSON.parse(raw) as unknown } catch { return null } })())
+        if (!parsed.success) {
+            return c.json({
+                error: 'Invalid database prune options',
+                issues: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }))
+            }, 400)
+        }
+
+        const overrides: Partial<OnlineMessagePrunerOptions> = {
+            ...(parsed.data.activeKeepMessages !== undefined ? { activeKeepMessages: parsed.data.activeKeepMessages } : {}),
+            ...(parsed.data.archivedKeepMessages !== undefined ? { archivedKeepMessages: parsed.data.archivedKeepMessages } : {}),
+            ...(parsed.data.eventsRetentionHours !== undefined ? { eventsRetentionMs: parsed.data.eventsRetentionHours * 60 * 60 * 1000 } : {}),
+            ...(parsed.data.protectPinned !== undefined ? { protectPinned: parsed.data.protectPinned } : {})
+        }
+
+        if (parsed.data.dryRun === true) {
+            return c.json(onlineMessagePruner.dryRun(overrides))
+        }
+
+        const started = onlineMessagePruner.startManualRun(overrides)
+        if (!started.started) {
+            return c.json({ error: 'Database pruning is already running', code: 'already_running', runId: started.runId }, 409)
+        }
+        return c.json({ started: true, runId: started.runId, status: started.status }, 202)
+    })
+
+    /** Cancels an in-flight online database pruning pass between micro-batches. */
+    app.post('/db-prune/cancel', (c) => {
+        if (!onlineMessagePruner) {
+            return c.json({ error: 'Database pruning is not available on this deployment', code: 'db_prune_unavailable' }, 503)
+        }
+        const engine = maintenance(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        c.header('Cache-Control', 'no-store')
+        if (!onlineMessagePruner.cancelRun()) {
+            return c.json({ error: 'No database pruning run is currently active', code: 'not_running' }, 409)
         }
         return c.json({ cancelled: true })
     })

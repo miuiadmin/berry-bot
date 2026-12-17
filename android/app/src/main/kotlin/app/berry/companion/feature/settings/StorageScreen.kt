@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import app.berry.companion.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -69,8 +70,17 @@ fun StorageScreen(
     // across accounts, restored from saved state, or shared with another settings page.
     key(viewModel, scopeIdentity) {
         val state = rememberStoragePresentation(viewModel.state)
+        val dbPruneState by viewModel.dbPruneState.collectAsState()
         LaunchedEffect(viewModel) { viewModel.start() }
-        StorageDashboard(state = state, onRefresh = viewModel::refresh, onBack = onBack)
+        StorageDashboard(
+            state = state,
+            onRefresh = viewModel::refresh,
+            onBack = onBack,
+            dbPrune = dbPruneState,
+            onPreviewDbPrune = viewModel::previewDbPrune,
+            onStartDbPrune = viewModel::startDbPrune,
+            onCancelDbPrune = viewModel::cancelDbPrune,
+        )
     }
 }
 
@@ -100,7 +110,15 @@ internal fun rememberStoragePresentation(source: StateFlow<StorageUiState>): Sto
 }
 
 @Composable
-internal fun StorageDashboard(state: StoragePresentation, onRefresh: () -> Unit, onBack: () -> Unit) {
+internal fun StorageDashboard(
+    state: StoragePresentation,
+    onRefresh: () -> Unit,
+    onBack: () -> Unit,
+    dbPrune: DbPruneUiState = DbPruneUiState(),
+    onPreviewDbPrune: () -> Unit = {},
+    onStartDbPrune: () -> Unit = {},
+    onCancelDbPrune: () -> Unit = {},
+) {
     SettingsPage(
         title = stringResource(R.string.settings_storage),
         onBack = onBack,
@@ -131,6 +149,160 @@ internal fun StorageDashboard(state: StoragePresentation, onRefresh: () -> Unit,
                 enabled = !state.refreshing,
                 onClick = onRefresh,
             )
+        }
+        if (dbPrune.available || dbPrune.status != null) {
+            DbPruneSection(
+                state = dbPrune,
+                onPreview = onPreviewDbPrune,
+                onStart = onStartDbPrune,
+                onCancel = onCancelDbPrune,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DbPruneSection(
+    state: DbPruneUiState,
+    onPreview: () -> Unit,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val status = state.status
+    var confirming by remember { mutableStateOf(false) }
+    val running = status?.running == true
+    val busy = state.actionPending
+
+    SettingsSection(title = stringResource(R.string.settings_storage_prune_title)) {
+        if (status != null) {
+            SettingsRow(
+                label = stringResource(R.string.settings_storage_prune_policy),
+                description = stringResource(
+                    R.string.settings_storage_prune_policy_desc,
+                    status.policy.activeKeepMessages,
+                    status.policy.archivedKeepMessages,
+                    status.policy.eventsRetentionHours,
+                ),
+            )
+            SettingsRow(
+                label = stringResource(R.string.settings_storage_prune_metrics),
+                description = stringResource(
+                    R.string.settings_storage_prune_metrics_desc,
+                    UsageMath.formatBytes(status.dbSizeBytes),
+                    status.freelistPages,
+                ),
+            )
+            if (running) {
+                SettingsRow(label = stringResource(R.string.settings_storage_prune_status_running))
+            } else if (status.lastStats != null) {
+                val lastStats = status.lastStats!!
+                SettingsRow(
+                    label = stringResource(R.string.settings_storage_prune_last_run),
+                    description = stringResource(
+                        R.string.settings_storage_prune_last_run_desc,
+                        lastStats.prunedMessages,
+                        lastStats.prunedSessions,
+                        lastStats.prunedEvents,
+                    ),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (running) {
+                    SettingsSmallButton(
+                        label = stringResource(R.string.settings_storage_prune_cancel),
+                        enabled = !busy,
+                        onClick = onCancel,
+                    )
+                } else {
+                    SettingsSmallButton(
+                        label = stringResource(R.string.settings_storage_prune_dry_run),
+                        enabled = !busy,
+                        onClick = onPreview,
+                    )
+                    SettingsFilledButton(
+                        label = stringResource(R.string.settings_storage_prune_run_now),
+                        enabled = !busy,
+                        onClick = { confirming = true },
+                    )
+                }
+            }
+        }
+        if (!state.error.isNullOrBlank()) {
+            Text(
+                text = state.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        if (confirming && !running) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_storage_prune_confirm_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsFilledButton(
+                        label = stringResource(R.string.settings_storage_prune_confirm_btn),
+                        enabled = !busy,
+                        onClick = {
+                            confirming = false
+                            onStart()
+                        },
+                    )
+                    SettingsSmallButton(
+                        label = stringResource(R.string.chat_cancel),
+                        enabled = !busy,
+                        onClick = { confirming = false },
+                    )
+                }
+            }
+        }
+        state.dryRunReport?.let { report ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.settings_storage_prune_dry_run_summary,
+                        report.totalPrunableMessages,
+                        report.sessions.count { it.pruneCount > 0 },
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.berryTokens.fg,
+                )
+                report.sessions.take(10).forEach { plan ->
+                    val name = plan.title?.takeIf { it.isNotBlank() } ?: plan.sessionId.take(8)
+                    val detail = when {
+                        plan.pruneCount > 0 -> stringResource(
+                            R.string.settings_storage_prune_plan_cut,
+                            plan.pruneCount,
+                            plan.cutBeforeSeq ?: 0L,
+                        )
+                        plan.skippedReason == "pinned" -> stringResource(R.string.settings_storage_prune_plan_pinned)
+                        else -> stringResource(R.string.settings_storage_prune_plan_intact)
+                    }
+                    Text(
+                        text = "$name · $detail",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.berry.hint,
+                    )
+                }
+            }
         }
     }
 }

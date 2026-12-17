@@ -85,6 +85,7 @@ async function token(): Promise<string> {
 
 function createApp(opts?: {
     hubUpgrade?: unknown
+    onlineMessagePruner?: unknown
     namespace?: string
     plan?: RestartPlan
     runs?: RestartRun[]
@@ -134,7 +135,7 @@ function createApp(opts?: {
         c.set('namespace', opts?.namespace ?? 'default')
         await next()
     })
-    app.route('/api/maintenance', createMaintenanceRoutes(() => engine, opts?.hubUpgrade as never))
+    app.route('/api/maintenance', createMaintenanceRoutes(() => engine, opts?.hubUpgrade as never, opts?.onlineMessagePruner as never))
     return { app, runs, tombstones, startCalls, cancelCalls }
 }
 
@@ -436,5 +437,110 @@ describe('hub upgrade routes', () => {
         })
         expect(response.status).toBe(200)
         expect(cancelled).toHaveLength(1)
+    })
+})
+
+describe('db-prune maintenance routes', () => {
+    function createFakePruner() {
+        let running = false
+        let runId: string | null = null
+        let cancelled = false
+        const status = () => ({
+            enabled: true,
+            running,
+            runId,
+            intervalMs: 3_600_000,
+            policy: {
+                activeKeepMessages: 2000,
+                archivedKeepMessages: 500,
+                eventsRetentionHours: 72,
+                incrementalVacuumPages: 200,
+                batchSize: 25,
+                yieldMs: 250,
+                protectPinned: true
+            },
+            dbSizeBytes: 1_048_576,
+            freelistPages: 4,
+            autoVacuum: 2,
+            lastRunAt: null,
+            lastError: null,
+            lastStats: null
+        })
+        return {
+            getStatus: status,
+            dryRun: (overrides: Record<string, unknown>) => ({
+                dryRun: true as const,
+                policy: { ...status().policy, ...overrides },
+                dbSizeBytes: 1_048_576,
+                freelistPages: 4,
+                totalPrunableMessages: 120,
+                sessions: [{
+                    sessionId: 's-1',
+                    title: 'Old Session',
+                    flavor: 'dsh',
+                    active: false,
+                    archived: true,
+                    pinnedHistory: false,
+                    totalMessages: 620,
+                    prunableMessages: 620,
+                    pruneCount: 120,
+                    cutBeforeSeq: 121
+                }]
+            }),
+            startManualRun: () => {
+                if (running) return { started: false as const, runId }
+                running = true
+                runId = 'db-prune-run-1'
+                return { started: true as const, runId, status: status() }
+            },
+            cancelRun: () => {
+                if (!running) return false
+                cancelled = true
+                running = false
+                runId = null
+                return true
+            },
+            isCancelled: () => cancelled
+        }
+    }
+
+    it('returns status, dry-run plan, 202 start, 409 singleflight, cancel, and enforces owner namespace', async () => {
+        const fakePruner = createFakePruner()
+        const { app } = createApp({ onlineMessagePruner: fakePruner })
+
+        const getRes = await app.request('/api/maintenance/db-prune')
+        expect(getRes.status).toBe(200)
+        expect(await getRes.json()).toMatchObject({ enabled: true, running: false, dbSizeBytes: 1_048_576 })
+
+        const dryRes = await app.request('/api/maintenance/db-prune', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dryRun: true, archivedKeepMessages: 400 })
+        })
+        expect(dryRes.status).toBe(200)
+        expect(await dryRes.json()).toMatchObject({ dryRun: true, totalPrunableMessages: 120 })
+
+        const startRes = await app.request('/api/maintenance/db-prune', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dryRun: false })
+        })
+        expect(startRes.status).toBe(202)
+        expect(await startRes.json()).toMatchObject({ started: true, runId: 'db-prune-run-1' })
+
+        const conflictRes = await app.request('/api/maintenance/db-prune', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({})
+        })
+        expect(conflictRes.status).toBe(409)
+
+        const cancelRes = await app.request('/api/maintenance/db-prune/cancel', { method: 'POST' })
+        expect(cancelRes.status).toBe(200)
+        expect(fakePruner.isCancelled()).toBe(true)
+
+        const foreign = createApp({ namespace: 'team-b', onlineMessagePruner: fakePruner }).app
+        expect((await foreign.request('/api/maintenance/db-prune')).status).toBe(403)
+        expect((await foreign.request('/api/maintenance/db-prune', { method: 'POST', body: '{}' })).status).toBe(403)
     })
 })

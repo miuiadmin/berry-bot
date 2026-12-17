@@ -71,6 +71,37 @@ type UseForkFlowOptions = {
     onFeatureUnavailable?: () => void
 }
 
+export function apiErrorCode(error: unknown): string | null {
+    if (error instanceof ApiError && error.body) {
+        try {
+            const parsed = JSON.parse(error.body) as { code?: unknown }
+            if (typeof parsed.code === 'string' && parsed.code.trim()) return parsed.code
+        } catch {
+            // Fall through.
+        }
+    }
+    return null
+}
+
+function localizedForkErrorText(
+    error: unknown,
+    fallback: string,
+    t: (key: string) => string
+): string {
+    const code = apiErrorCode(error)
+    const raw = apiErrorText(error, fallback)
+    if (code === 'dsh_history_unverifiable' || raw === 'Stored Berry Bot history does not have a verifiable DSH turn shape') {
+        return t('forkPreview.error.dshHistoryUnverifiable')
+    }
+    if (code === 'dsh_no_completed_turn' || raw === 'No completed DSH turn before the selected Berry Bot user message') {
+        return t('forkPreview.error.dshNoCompletedTurn')
+    }
+    if (code === 'dsh_runner_upgrade_required') {
+        return t('forkPreview.error.dshRunnerUpgradeRequired')
+    }
+    return raw
+}
+
 export function apiErrorText(error: unknown, fallback: string): string {
     if (error instanceof ApiError && error.body) {
         try {
@@ -197,7 +228,7 @@ export function useForkFlow(options: UseForkFlowOptions): ForkFlow {
             setErrorWasConnectFailure(!(error instanceof ApiError))
             setErrorIntent(intent)
             lastFailedRequestRef.current = { intent, messageLocalId }
-            setErrorMessage(apiErrorText(error, t('dialog.error.default')))
+            setErrorMessage(localizedForkErrorText(error, t('dialog.error.default'), t))
         } finally {
             if (seq === requestSeq.current) {
                 pendingRequestRef.current = null

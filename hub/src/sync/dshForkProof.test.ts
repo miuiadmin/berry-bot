@@ -125,4 +125,68 @@ describe('Berry Bot historical DSH proof projection', () => {
         expect(() => projectDshForkProof(messages.slice(0, 4), 'local-3')).toThrow()
         expect(() => projectDshForkProof(rows(user('first'), user('second'), answer('one batch reply')), 'local-1')).toThrow()
     })
+
+    it('skips DSH ACP generated-image rows, profile-reload notices, and replayed duplicate tool-call-results', () => {
+        const dshImage = agent({
+            type: 'generated-image',
+            imageId: 'img-1',
+            fileName: 'shot.png',
+            mimeType: 'image/webp',
+            id: 'evt-1',
+            source: { ingress: 'acp', flavor: 'dsh' }
+        })
+        const reload = { role: 'agent', content: { id: 'reload-1', type: 'event', data: { type: 'message', message: 'DSH profile changed; reloading the session…' } } }
+        const callA = call('call_100#aaa')
+        const resA = result('call_100#aaa')
+        const replayedResA = result('call_100#bbb')
+        const messages = rows(
+            user('first'),
+            callA,
+            dshImage,
+            resA,
+            answer('first done'),
+            ready,
+            user('second'),
+            reload,
+            replayedResA,
+            answer('second done'),
+            ready
+        )
+        const proof = projectDshForkProof(messages, 'local-6')
+        expect(proof.anchorMode).toBeUndefined()
+        expect(proof.turns).toEqual([
+            { inputDigest: digest('input', 'first'), outputDigest: digest('output', ['', 'first done']), toolCallIds: ['call_100#aaa'] },
+            { inputDigest: digest('input', 'second'), outputDigest: digest('output', ['second done']), toolCallIds: [] }
+        ])
+        expect(proof.prefix.map(row => row.localId)).toEqual(['local-0', 'local-1', 'local-2', 'local-3', 'local-4', 'local-5'])
+    })
+
+    it('projects a verified tail_suffix when allowTrimmedHead is set on a head-trimmed or pre-anchor-interrupted history', () => {
+        const base = rows(
+            result('pretrim-call#old'), // seq 4200: orphan tail of pruned turn
+            user('pre-anchor interrupted'),
+            call('call_1#x'),
+            result('call_1#x'), // no final text before next user
+            user('clean-1'),
+            answer('clean-answer-1'),
+            ready,
+            user('clean-2'),
+            answer('clean-answer-2'),
+            ready
+        ).map((row, idx) => ({ ...row, seq: 4200 + idx }))
+
+        // Without allowTrimmedHead, trimmed head still fails closed.
+        expect(() => projectDshForkProof(base, 'local-7')).toThrow('verifiable DSH turn shape')
+
+        const proof = projectDshForkProof(base, 'local-7', { allowTrimmedHead: true })
+        expect(proof.anchorMode).toBe('tail_suffix')
+        expect(proof.keptTurnCount).toBe(1)
+        expect(proof.turns).toEqual([
+            { inputDigest: digest('input', 'clean-1'), outputDigest: digest('output', ['clean-answer-1']), toolCallIds: [] },
+            { inputDigest: digest('input', 'clean-2'), outputDigest: digest('output', ['clean-answer-2']), toolCallIds: [] }
+        ])
+        expect(proof.prefix.map(row => row.localId)).toEqual(['local-4', 'local-5', 'local-6'])
+        // Anchoring on the discarded pre-anchor interrupted turn still fails.
+        expect(() => projectDshForkProof(base, 'local-4', { allowTrimmedHead: true })).toThrow('No completed DSH turn')
+    })
 })

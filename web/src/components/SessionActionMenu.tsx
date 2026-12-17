@@ -80,6 +80,8 @@ type SessionActionMenuProps = {
     /** Present only when the hub has a translation provider configured. */
     onToggleTranslateInput?: () => void
     translateInputEnabled?: boolean
+    onToggleHistoryRetention?: () => void
+    historyRetentionPinned?: boolean
     onForkSession?: () => void
     forkDisabledReason?: string
     onSyncCodex?: () => void
@@ -341,6 +343,8 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         readTarget,
         onToggleTranslateInput,
         translateInputEnabled = false,
+        onToggleHistoryRetention,
+        historyRetentionPinned = false,
         onForkSession,
         forkDisabledReason,
         onSyncCodex,
@@ -411,6 +415,11 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
     const handleToggleTranslateInput = () => {
         onClose()
         onToggleTranslateInput?.()
+    }
+
+    const handleToggleHistoryRetention = () => {
+        onClose()
+        onToggleHistoryRetention?.()
     }
 
     const handleForkSession = () => {
@@ -584,6 +593,19 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     >
                         <TranslateIcon className={translateInputEnabled ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
                         {t(translateInputEnabled ? 'session.action.translateInputOff' : 'session.action.translateInputOn')}
+                    </button>
+                ) : null}
+
+                {onToggleHistoryRetention ? (
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={historyRetentionPinned}
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleToggleHistoryRetention}
+                    >
+                        <PinIcon filled={historyRetentionPinned} className={historyRetentionPinned ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'} />
+                        {t(historyRetentionPinned ? 'session.action.unpinHistoryRetention' : 'session.action.pinHistoryRetention')}
                     </button>
                 ) : null}
 

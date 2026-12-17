@@ -19,8 +19,8 @@ import {
     isMachineCapabilitySkewed,
 } from '@berry/protocol/runnerCapabilities'
 import type { AbortChunkedUploadResponse, AgentQuotasResponse, CursorChatStoreStatus, CursorMigrateOutcome, CursorMigrateToAcpRequest, InitChunkedUploadRequest, InitChunkedUploadResponse, MessageContextResponse, MessageDeliveryMode, MessagesResponse, QueuedStateResponse, RewindConversationErrorCode, SlashCommandsResponse, UploadChunkResponse } from '@berry/protocol/apiTypes'
-import type { DshHistoricalForkResponse } from '@berry/protocol/apiTypes'
-import { projectDshForkProof } from './dshForkProof'
+import type { DshForkErrorCode, DshHistoricalForkResponse } from '@berry/protocol/apiTypes'
+import { DshForkProofError, projectDshForkProof } from './dshForkProof'
 import { FORK_PREVIEW_TAIL_ROWS, type ForkBoundary, type ForkBoundaryErrorCode, type ForkPreviewRequest, type ForkPreviewResponse, type ForkPreviewRow } from '@berry/protocol/forkBoundary'
 import type { UsageQueryAgent, UsageQueryAgentSettings, UsageQueryResult, UsageQuerySettingsResponse, UsageQueryTemplate } from '@berry/protocol/usageQuery'
 import type { DeleteMessageRequest, DeleteMessageResponse, DeleteMessagesRpcErrorCode, ForceStopOutcome, SteerQueuedMessageResponse } from '@berry/protocol/schemas'
@@ -7742,7 +7742,7 @@ export class SyncEngine {
         namespace: string,
         intent: ForkPreviewRequest['intent'],
         messageLocalId?: string
-    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string }> {
+    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode }> {
         const access = this.resolveSessionAccess(sessionId, namespace)
         if (!access.ok) {
             return { type: 'error', message: access.reason === 'not-found' ? 'Session not found' : 'Access denied' }
@@ -7861,7 +7861,7 @@ export class SyncEngine {
         flavor: AgentFlavor,
         mode: ForkBoundary['mode'],
         messageLocalId?: string
-    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string }> {
+    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode }> {
         // A preview-capable shared runtime decides its own boundary: ask it
         // where the native history cut sits instead of mirroring it from hub
         // rows. Every other flavor is hub-decided and answered from rows.
@@ -7890,11 +7890,24 @@ export class SyncEngine {
         try {
             if (flavor === 'dsh' && mode === 'message' && messageLocalId) {
                 const { machineId, ...binding } = this.dshForkBinding(source, source.namespace)
-                const { prefix, ...proof } = projectDshForkProof(rows, messageLocalId)
+                const allowTrimmedHead = (rows[0]?.seq ?? 1) > 1 || (source.prunedBeforeSeq ?? 0) > 0
+                const { prefix, ...proof } = projectDshForkProof(rows, messageLocalId, { allowTrimmedHead })
                 const epoch = this.store.messages.getMessageEpoch(sessionId)
-                const response = await this.rpcGateway.dshHistoricalFork(machineId, source.namespace, {
-                    action: 'preview', ...binding, ...proof
-                })
+                let response: DshHistoricalForkResponse
+                try {
+                    response = await this.rpcGateway.dshHistoricalFork(machineId, source.namespace, {
+                        action: 'preview', ...binding, ...proof
+                    })
+                } catch (rpcError) {
+                    const msg = rpcError instanceof Error ? rpcError.message : String(rpcError)
+                    if (proof.anchorMode === 'tail_suffix' && /Invalid DSH|Unrecognized key|anchorMode/i.test(msg)) {
+                        throw new DshForkProofError(
+                            'Update the runner to preview a trimmed DSH fork',
+                            'dsh_runner_upgrade_required'
+                        )
+                    }
+                    throw rpcError
+                }
                 if (response.type === 'error') throw new Error(this.dshForkFailure(response))
                 if (response.type !== 'preview') throw new Error('The source runner did not verify this DSH preview')
                 const refreshed = this.getSessionByNamespace(sessionId, source.namespace)
@@ -7915,6 +7928,9 @@ export class SyncEngine {
                     : resolveForkBoundary(rows, { mode, messageLocalId, cutBeforeLocalId: nativeCut.cutBeforeLocalId })
             }
         } catch (error) {
+            if (error instanceof DshForkProofError) {
+                return { type: 'error', message: error.message, code: error.code }
+            }
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         }
         const toRow = (message: StoredMessage): ForkPreviewRow =>
@@ -7999,13 +8015,19 @@ export class SyncEngine {
 
         let rpcResult: Awaited<ReturnType<RpcGateway['forkConversation']>>
         let dshPrefix: StoredMessage[] | undefined
+        let dshChildPrunedBeforeSeq: number | undefined
         const dshChildId = dshBoundary && messageLocalId
             ? branchSessionId(namespace, sessionId, `${dshBoundary[2]}:${dshBoundary[1]}:${messageLocalId}`)
             : undefined
         try {
             if (dsh && dshBoundary && dshChildId && messageLocalId) {
                 const { machineId: boundMachine, ...binding } = this.dshForkBinding(source, namespace)
-                const { prefix, ...proof } = projectDshForkProof(this.store.messages.getAllMessages(sessionId), messageLocalId)
+                const dshRows = this.store.messages.getAllMessages(sessionId)
+                const allowTrimmedHead = (dshRows[0]?.seq ?? 1) > 1 || (source.prunedBeforeSeq ?? 0) > 0
+                const { prefix, ...proof } = projectDshForkProof(dshRows, messageLocalId, { allowTrimmedHead })
+                if (proof.anchorMode === 'tail_suffix' || (source.prunedBeforeSeq ?? 0) > 0) {
+                    dshChildPrunedBeforeSeq = Math.max(1, source.prunedBeforeSeq ?? ((dshRows[0]?.seq ?? 1) > 1 ? dshRows[0]!.seq : 1))
+                }
                 const keptProof = createHash('sha256').update(JSON.stringify(proof.turns.slice(0, proof.keptTurnCount))).digest('hex')
                 if (keptProof !== dshBoundary[3]) {
                     return { type: 'error', code: 'boundary_moved', message: 'The verified DSH history prefix changed since preview' }
@@ -8197,6 +8219,9 @@ export class SyncEngine {
                 }))
             )
             this.sessionCache.rebuildTodosFromTranscript(childId)
+            if (dshChildPrunedBeforeSeq !== undefined) {
+                this.store.sessions.setSessionPrunedBeforeSeq(childId, dshChildPrunedBeforeSeq)
+            }
             this.sessionCache.refreshSession(childId)
 
             spawnAttempted = true
@@ -9413,6 +9438,14 @@ export class SyncEngine {
             throw new Error('Input translation is not configured on this hub')
         }
         await this.sessionCache.setSessionTranslateInput(sessionId, enabled)
+    }
+
+    async setSessionHistoryRetention(sessionId: string, historyRetention: 'standard' | 'pinned'): Promise<void> {
+        await this.sessionCache.setSessionHistoryRetention(sessionId, historyRetention)
+    }
+
+    refreshPrunedSession(sessionId: string): void {
+        this.sessionCache.refreshSession(sessionId)
     }
 
     async suggestSessionTitle(sessionId: string): Promise<string> {

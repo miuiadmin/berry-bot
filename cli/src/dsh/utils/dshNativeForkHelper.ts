@@ -213,7 +213,13 @@ export async function runDshHistoricalFork(
         if (!snapshot || !lines || !input || !Array.isArray(snapshot.events)) throw new Error('DSH snapshot unavailable')
         const events: readonly unknown[] = snapshot.events
         stage = 'proof'
-        const endSeq = proveDshCompletedTurn(request.turns, projectDshNativeForkTurns(events), request.keptTurnCount)
+        const anchorMode = request.anchorMode ?? 'full'
+        const endSeq = proveDshCompletedTurn(
+            request.turns,
+            projectDshNativeForkTurns(events, { anchorMode }),
+            request.keptTurnCount,
+            anchorMode
+        )
         if (request.action === 'preview') {
             input.end('{"type":"stop"}\n')
             const code = await exited

@@ -58,11 +58,34 @@ sealed interface DialogRefusal {
 
     /** What is known of the refusal: the hub's sentence, or the line's; empty when neither has one. */
     data class Said(val message: String) : DialogRefusal
+
+    /** Localized DSH historical fork refusal (`dsh_history_unverifiable` / `dsh_no_completed_turn` / `dsh_runner_upgrade_required`). */
+    data class DshForkUnavailable(val reasonCode: String) : DialogRefusal
 }
 
 /** Of any request but a delete's (fork / rewind). */
-fun dialogRefusal(error: Exception): DialogRefusal =
-    if (error is IOException) DialogRefusal.HubUnreachable else DialogRefusal.Said(apiErrorMessage(error, ""))
+fun dialogRefusal(error: Exception): DialogRefusal {
+    if (error is IOException) return DialogRefusal.HubUnreachable
+    val message = apiErrorMessage(error, "")
+    val bodyCode = (error as? ApiError)?.let { apiError ->
+        apiError.code?.takeIf { it.isNotBlank() } ?: apiError.body?.let { body ->
+            try {
+                Json.parseToJsonElement(body).objOrNull?.get("code").stringOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    return when {
+        bodyCode == "dsh_history_unverifiable" || message == "Stored Berry Bot history does not have a verifiable DSH turn shape" ->
+            DialogRefusal.DshForkUnavailable("dsh_history_unverifiable")
+        bodyCode == "dsh_no_completed_turn" || message == "No completed DSH turn before the selected Berry Bot user message" ->
+            DialogRefusal.DshForkUnavailable("dsh_no_completed_turn")
+        bodyCode == "dsh_runner_upgrade_required" ->
+            DialogRefusal.DshForkUnavailable("dsh_runner_upgrade_required")
+        else -> DialogRefusal.Said(message)
+    }
+}
 
 /** The hub's code of a refused model switch: `POST /sessions/:id/model` answers 409 with it and a `reasonCode`. */
 private const val MODEL_UNAVAILABLE_CODE = "model_unavailable"
@@ -138,5 +161,11 @@ fun DialogRefusal.words(context: Context, fallback: Int = R.string.dialog_error_
     DialogRefusal.AttachedJobConflict -> context.getString(R.string.sessions_delete_conflict)
     DialogRefusal.HubUnreachable -> context.getString(R.string.request_unreachable)
     is DialogRefusal.ModelUnavailable -> modelUnavailableReason(context, reasonCode)
+    is DialogRefusal.DshForkUnavailable -> when (reasonCode) {
+        "dsh_history_unverifiable" -> context.getString(R.string.fork_preview_error_dsh_history_unverifiable)
+        "dsh_no_completed_turn" -> context.getString(R.string.fork_preview_error_dsh_no_completed_turn)
+        "dsh_runner_upgrade_required" -> context.getString(R.string.fork_preview_error_dsh_runner_upgrade_required)
+        else -> context.getString(fallback)
+    }
     is DialogRefusal.Said -> message.ifEmpty { context.getString(fallback) }
 }

@@ -31,6 +31,7 @@ import {
     SessionCollaborationModeRequestSchema,
     SessionCopilotAgentModeRequestSchema,
     SessionEffortRequestSchema,
+    SessionHistoryRetentionRequestSchema,
     SessionModelReasoningEffortRequestSchema,
     SessionServiceTierRequestSchema,
     SessionModelRequestSchema,
@@ -1450,7 +1451,7 @@ export function createSessionsRoutes(
             parsed.data.messageLocalId
         )
         if (result.type === 'error') {
-            return c.json({ error: result.message }, 409)
+            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, 409)
         }
         return c.json(result.preview)
     })
@@ -2056,6 +2057,35 @@ export function createSessionsRoutes(
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to rename session'
             // Map concurrency/version errors to 409 conflict
+            if (message.includes('concurrently') || message.includes('version')) {
+                return c.json({ error: message }, 409)
+            }
+            return c.json({ error: message }, 500)
+        }
+    })
+
+    app.patch('/sessions/:id/retention', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SessionHistoryRetentionRequestSchema.safeParse(body)
+        if (!parsed.success) {
+            return c.json({ error: 'Invalid body: historyRetention must be "standard" or "pinned"' }, 400)
+        }
+
+        try {
+            await engine.setSessionHistoryRetention(sessionResult.sessionId, parsed.data.historyRetention)
+            return c.json({ ok: true, historyRetention: parsed.data.historyRetention })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to update session retention'
             if (message.includes('concurrently') || message.includes('version')) {
                 return c.json({ error: message }, 409)
             }

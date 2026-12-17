@@ -62,6 +62,7 @@ data class Session(
     val collaborationMode: String? = null,
     val copilotAgentMode: String? = null,
     val contentRevision: Long? = null,
+    val prunedBeforeSeq: Long? = null,
     val readState: SessionReadState? = null,
 )
 

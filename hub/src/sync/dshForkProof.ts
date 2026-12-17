@@ -1,10 +1,22 @@
 import { createHash } from 'node:crypto'
-import type { DshForkTurnProof } from '@berry/protocol/apiTypes'
+import type { DshForkErrorCode, DshForkTurnProof } from '@berry/protocol/apiTypes'
 import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol/modes'
 import type { StoredMessage } from '../store/types'
 
+export class DshForkProofError extends Error {
+    readonly code: DshForkErrorCode
+    constructor(message: string, code: DshForkErrorCode) {
+        super(message)
+        this.name = 'DshForkProofError'
+        this.code = code
+    }
+}
+
 function unsupported(): never {
-    throw new Error('Stored Berry Bot history does not have a verifiable DSH turn shape')
+    throw new DshForkProofError(
+        'Stored Berry Bot history does not have a verifiable DSH turn shape',
+        'dsh_history_unverifiable'
+    )
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -15,6 +27,19 @@ function record(value: unknown): Record<string, unknown> {
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
     return Object.keys(value).every(key => keys.includes(key))
 }
+
+function isDshAcpImagePayload(data: Record<string, unknown>): boolean {
+    if (!onlyKeys(data, ['type', 'imageId', 'fileName', 'mimeType', 'id', 'source'])) return false
+    if (typeof data.imageId !== 'string' || !data.imageId.trim()) return false
+    const source = data.source
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return false
+    const src = source as Record<string, unknown>
+    return src.ingress === 'acp' && src.flavor === 'dsh'
+}
+
+const IGNORED_DSH_EVENT_MESSAGES = new Set([
+    'DSH profile changed; reloading the session…',
+])
 
 function rejectTruncation(value: unknown): void {
     const pending = [value]
@@ -32,6 +57,11 @@ function text(value: unknown): string {
     return value
 }
 
+function callIdPrefix(id: string): string {
+    const hashIdx = id.indexOf('#')
+    return hashIdx > 0 ? id.slice(0, hashIdx) : id
+}
+
 function digest(domain: 'input' | 'output', value: string | string[]): string {
     // Wire encoding also used by CLI dshForkTurnProof. JSON escapes lone UTF-16
     // surrogates instead of silently replacing them at the UTF-8 encoder.
@@ -46,31 +76,69 @@ type Turn = {
     openCalls: Set<string>
 }
 
+export type DshForkProofOptions = {
+    /**
+     * When true, leading rows pruned by maintenance (`seq > 1` or pre-anchor
+     * interrupted/incomplete turns strictly before the anchor) are skipped and the
+     * projection emits `'tail_suffix'` so the runner matches the contiguous clean tail.
+     */
+    allowTrimmedHead?: boolean
+}
+
 /**
  * Project one full persisted Berry Bot snapshot, in `getAllMessages` (seq ASC) order.
  * The anchor is the exact invoked user localId and the cut is BEFORE that user.
  * A historical assistant action uses the next user localId, supplied by the UI.
  * The caller must also prove the complete sequence against durable native events.
  */
-export function projectDshForkProof(messages: readonly StoredMessage[], messageLocalId: string): {
+export function projectDshForkProof(
+    messages: readonly StoredMessage[],
+    messageLocalId: string,
+    options: DshForkProofOptions = {}
+): {
     turns: DshForkTurnProof[]
     keptTurnCount: number
     prefix: StoredMessage[]
+    anchorMode?: 'tail_suffix'
 } {
-    const turns: DshForkTurnProof[] = []
-    const invoked: StoredMessage[] = []
+    const allowTrimmedHead = options.allowTrimmedHead === true
+    let turns: DshForkTurnProof[] = []
+    let invoked: StoredMessage[] = []
     const localIds = new Set<string>()
     const streamIds = new Set<string>()
     const callIds = new Set<string>()
-    let seq = 0
+    const callPrefixes = new Set<string>()
+    const firstSeq = messages[0]?.seq ?? 1
+    if (allowTrimmedHead) {
+        if (!Number.isSafeInteger(firstSeq) || firstSeq < 1) unsupported()
+    }
+    let expectedSeq = allowTrimmedHead ? firstSeq : 1
     let keptTurnCount: number | undefined
     let cut: number | undefined
     let turn: Turn | undefined
     let readyAfterTurn = false
-    const finishTurn = () => {
+    let sawTrimmedReset = firstSeq > 1
+    let currentTurnTainted = false
+
+    const resetPreAnchorSuffix = () => {
+        turns = []
+        invoked = []
+        turn = undefined
+        readyAfterTurn = false
+        currentTurnTainted = false
+        sawTrimmedReset = true
+    }
+
+    const finishTurn = (isEof: boolean) => {
         if (!turn) return
         const output = turn.output.map(span => span.join(''))
-        if (turn.openCalls.size > 0 || !output.at(-1)?.trim() || turns.length >= 10_000) unsupported()
+        if (currentTurnTainted || turn.openCalls.size > 0 || !output.at(-1)?.trim() || turns.length >= 10_000) {
+            if (!isEof && allowTrimmedHead && cut === undefined) {
+                resetPreAnchorSuffix()
+                return
+            }
+            unsupported()
+        }
         turns.push({ inputDigest: digest('input', turn.input), outputDigest: digest('output', output), toolCallIds: turn.toolCallIds })
         turn = undefined
     }
@@ -78,7 +146,7 @@ export function projectDshForkProof(messages: readonly StoredMessage[], messageL
     for (const row of messages) {
         // A missing, duplicated, or reordered persisted row makes this a
         // partial snapshot. Sequence here is an integrity check, not a DSH anchor.
-        if (row.sessionId !== messages[0]?.sessionId || row.seq !== ++seq) unsupported()
+        if (row.sessionId !== messages[0]?.sessionId || row.seq !== expectedSeq++) unsupported()
         if (row.localId !== null) {
             if (!row.localId || localIds.has(row.localId)) unsupported()
             localIds.add(row.localId)
@@ -101,26 +169,43 @@ export function projectDshForkProof(messages: readonly StoredMessage[], messageL
                 || typeof meta.sentFrom !== 'string' || !meta.sentFrom || meta.sentFrom === 'hapi-system'
                 || (meta.deliveryMode !== undefined && meta.deliveryMode !== 'queue')
                 || !row.localId) unsupported()
-            finishTurn()
+            finishTurn(false)
             if (row.localId === messageLocalId) {
                 keptTurnCount = turns.length
                 cut = invoked.length
             }
             turn = { input: text(body.text), output: [[]], toolCallIds: [], openCalls: new Set() }
+            currentTurnTainted = false
             readyAfterTurn = false
         } else if (envelope.role === 'agent') {
+            if (!turn && allowTrimmedHead && cut === undefined) {
+                // Leading agent fragments left behind after head trimming cannot begin a turn.
+                sawTrimmedReset = true
+                continue
+            }
             if (body.type === 'event') {
                 // ACP ready is queue-level, not a turn counter. Other notices
                 // can be retries, aborts, truncation or undispatched prompts.
                 const event = record(body.data)
-                if (event.type === 'message' && event.message === 'Session aborted'
-                    && onlyKeys(event, ['type', 'message']) && readyAfterTurn) {
-                    // Archiving an idle DSH wrapper can append this notice even
-                    // though no model turn was interrupted. Never copy it into
-                    // the branch. A native interrupted turn still fails proof.
-                    continue
+                if (event.type === 'message' && typeof event.message === 'string' && onlyKeys(event, ['type', 'message'])) {
+                    if (event.message === 'Session aborted' && readyAfterTurn) {
+                        // Archiving an idle DSH wrapper can append this notice even
+                        // though no model turn was interrupted. Never copy it into
+                        // the branch. A native interrupted turn still fails proof.
+                        continue
+                    }
+                    if (IGNORED_DSH_EVENT_MESSAGES.has(event.message)) {
+                        // Wrapper reload notices (e.g. profile change) do not affect DSH native turns.
+                        continue
+                    }
                 }
-                if (event.type !== 'ready' || !onlyKeys(event, ['type'])) unsupported()
+                if (event.type !== 'ready' || !onlyKeys(event, ['type'])) {
+                    if (allowTrimmedHead && cut === undefined) {
+                        currentTurnTainted = true
+                        continue
+                    }
+                    unsupported()
+                }
                 readyAfterTurn = !!turn && turn.openCalls.size === 0 && !!turn.output.at(-1)?.join('').trim()
             } else {
                 readyAfterTurn = false
@@ -140,18 +225,40 @@ export function projectDshForkProof(messages: readonly StoredMessage[], messageL
                         if (data.type === 'message') turn.output.at(-1)!.push(data.message)
                         break
                     }
+                    case 'generated-image': {
+                        if (!isDshAcpImagePayload(data)) unsupported()
+                        // DSH `read_image` emits a UI-only attachment preview row alongside the tool result;
+                        // DSH native turns do not store it as an assistant text span.
+                        break
+                    }
                     case 'tool-call': {
                         const id = text(data.callId)
                         if (id.length > 256 || callIds.has(id) || turn.toolCallIds.length >= 512) unsupported()
                         callIds.add(id)
+                        callPrefixes.add(callIdPrefix(id))
                         turn.toolCallIds.push(id)
                         turn.openCalls.add(id)
                         turn.output.push([])
                         break
                     }
-                    case 'tool-call-result':
-                        if (!turn.openCalls.delete(text(data.callId))) unsupported()
+                    case 'tool-call-result': {
+                        const id = text(data.callId)
+                        if (!turn.openCalls.delete(id)) {
+                            const prefix = callIdPrefix(id)
+                            const isReplayedCallResult = callIds.has(id) || (id.includes('#') && callPrefixes.has(prefix))
+                            if (isReplayedCallResult) {
+                                // Session reload / profile switch can replay a completed tool result; ignore duplicates.
+                                continue
+                            }
+                            if (allowTrimmedHead && cut === undefined) {
+                                // Orphan tool-call-result from a pre-trim tool call before the suffix boundary.
+                                currentTurnTainted = true
+                                continue
+                            }
+                            unsupported()
+                        }
                         break
+                    }
                     case 'token_count':
                         break
                     default:
@@ -163,7 +270,17 @@ export function projectDshForkProof(messages: readonly StoredMessage[], messageL
         }
         invoked.push(row)
     }
-    finishTurn()
-    if (cut === undefined || !keptTurnCount) throw new Error('No completed DSH turn before the selected Berry Bot user message')
-    return { turns, keptTurnCount, prefix: invoked.slice(0, cut) }
+    finishTurn(true)
+    if (cut === undefined || !keptTurnCount) {
+        throw new DshForkProofError(
+            'No completed DSH turn before the selected Berry Bot user message',
+            'dsh_no_completed_turn'
+        )
+    }
+    return {
+        turns,
+        keptTurnCount,
+        prefix: invoked.slice(0, cut),
+        ...(sawTrimmedReset ? { anchorMode: 'tail_suffix' as const } : {})
+    }
 }

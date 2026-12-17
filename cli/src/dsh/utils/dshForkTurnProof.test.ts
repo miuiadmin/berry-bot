@@ -171,4 +171,48 @@ describe('durable native DSH fork projection', () => {
         replace('tool/call', toolCall(call('different-id')))
         expect(() => projectDshNativeForkTurns(index(fixture().filter(event => event !== undefined && event.type !== 'tool/result')))).toThrow()
     })
+
+    it('accepts image blocks inside tool/result and matches clean tail_suffix across earlier aborted turns', () => {
+        const events = index([
+            // Early turn aborted mid-way
+            ...turnStart(1, input(1, 'early aborted')),
+            nativeRow('turn/end', { turn: 1, reason: { kind: 'aborted' } }),
+            // Next two completed turns, including an image block inside tool/result
+            ...turnStart(2, input(2, 'inspect shot')),
+            nativeRow('request/header', { reason: 'initial' }),
+            assistant(2, 1, [{ type: 'tool-call', ...call('call-img') }], 'tool-calls'),
+            nativeRow('tool/call', { turn: 2, step: 1, callId: 'call-img', name: 'fixture_tool', arguments: '{}' }),
+            nativeRow('tool/result', {
+                turn: 2,
+                step: 1,
+                message: {
+                    id: 'result-call-img',
+                    role: 'tool',
+                    source: { kind: 'tool', callId: 'call-img' },
+                    toolCallId: 'call-img',
+                    content: [{ type: 'image', mimeType: 'image/png', data: 'base64' }, text('read ok')]
+                }
+            }),
+            nativeRow('step/end', { turn: 2, step: 1 }),
+            nativeRow('step/start', { turn: 2, step: 2 }),
+            assistant(2, 2, [text('saw image')]),
+            ...turnEnd(2, 2),
+            ...turnStart(3, input(3, 'follow up')),
+            assistant(3, 1, [text('done')]),
+            ...turnEnd(3, 1)
+        ])
+
+        // Full mode rejects the earlier aborted turn.
+        expect(() => projectDshNativeForkTurns(events)).toThrow('verifiable turn shape')
+
+        // tail_suffix mode recovers the clean completed tail and locates turn 2's endSeq.
+        const native = projectDshNativeForkTurns(events, { anchorMode: 'tail_suffix' })
+        expect(native).toHaveLength(2)
+        const shown = [
+            { inputDigest: digest('input', 'inspect shot'), outputDigest: digest('output', ['', 'saw image']), toolCallIds: ['call-img'] },
+            { inputDigest: digest('input', 'follow up'), outputDigest: digest('output', ['done']), toolCallIds: [] }
+        ]
+        expect(proveDshCompletedTurn(shown, native, 1, 'tail_suffix')).toBe(native[0]!.endSeq)
+        expect(() => proveDshCompletedTurn([shown[0]!], native, 1, 'tail_suffix')).toThrow('could not be verified')
+    })
 })

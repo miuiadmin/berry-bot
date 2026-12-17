@@ -27,21 +27,34 @@ function hasSameTurn(shown: DshTurnProof, native: DshNativeForkTurn): boolean {
  * selected prompt looks identical.
  */
 export function proveDshCompletedTurn(
-    shown: readonly DshTurnProof[], native: readonly DshNativeForkTurn[], keptTurnCount: number
+    shown: readonly DshTurnProof[],
+    native: readonly DshNativeForkTurn[],
+    keptTurnCount: number,
+    anchorMode: 'full' | 'tail_suffix' = 'full'
 ): number {
     if (!Number.isSafeInteger(keptTurnCount) || keptTurnCount <= 0 || keptTurnCount > shown.length) {
         throw new Error('No completed DSH turn at the selected boundary')
     }
-    if (shown.length !== native.length) throw new Error('Berry Bot and DSH have different complete turn counts')
-    let previousSeq = -1
-    for (let index = 0; index < native.length; index++) {
-        const turn = native[index]!
+    if (anchorMode === 'full') {
+        if (shown.length !== native.length) throw new Error('Berry Bot and DSH have different complete turn counts')
+    } else {
+        if (shown.length === 0 || shown.length > native.length) {
+            throw new Error('Berry Bot and DSH have different complete turn counts')
+        }
+    }
+    const offset = native.length - shown.length
+    let previousSeq = offset > 0 ? (native[offset - 1]?.endSeq ?? -1) : -1
+    if (offset > 0 && !Number.isSafeInteger(previousSeq)) {
+        throw new Error('Historical DSH boundary could not be verified')
+    }
+    for (let index = 0; index < shown.length; index++) {
+        const turn = native[offset + index]!
         if (!Number.isSafeInteger(turn.endSeq) || turn.endSeq <= previousSeq || !hasSameTurn(shown[index]!, turn)) {
             throw new Error('Historical DSH boundary could not be verified')
         }
         previousSeq = turn.endSeq
     }
-    return native[keptTurnCount - 1]!.endSeq
+    return native[offset + keptTurnCount - 1]!.endSeq
 }
 
 function unsupported(): never {
@@ -103,24 +116,39 @@ type Turn = {
 }
 
 /** Project the complete original-order durable v4 event stream, excluding its header. */
-export function projectDshNativeForkTurns(events: readonly unknown[]): DshNativeForkTurn[] {
-    const turns: DshNativeForkTurn[] = []
+export function projectDshNativeForkTurns(
+    events: readonly unknown[],
+    options: { anchorMode?: 'full' | 'tail_suffix' } = {}
+): DshNativeForkTurn[] {
+    const tailSuffix = options.anchorMode === 'tail_suffix'
+    let turns: DshNativeForkTurn[] = []
     const messageIds = new Set<string>()
     const callIds = new Set<string>()
     let queued: ReturnType<typeof operatorPrompt> | undefined
     let turn: Turn | undefined
     let expectedSeq = 0
+    let nativeTurnCount = 0
     let systemSeen = false
     const addMessageId = (value: unknown) => {
         const id = text(value)
         if (messageIds.has(id)) unsupported()
         messageIds.add(id)
     }
+    const resetTail = () => {
+        turns = []
+        turn = undefined
+        queued = undefined
+    }
 
     for (const item of events) {
         const event = record(item)
         const seq = expectedSeq++
-        if (event.seq !== seq || (event.surfaceOp !== undefined && event.surfaceOp !== 'append')) unsupported()
+        if (event.seq !== seq) unsupported()
+        if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') {
+            if (!tailSuffix) unsupported()
+            resetTail()
+            continue
+        }
         const data = record(event.data)
         switch (event.type) {
             case 'permission/preset':
@@ -135,7 +163,11 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
                 break
             case 'request/header':
                 if (!turn?.step || turn.step.assistantSeen || turn.step.requestHeaderSeen
-                    || (data.reason !== 'initial' && data.reason !== 'resume')) unsupported()
+                    || (data.reason !== 'initial' && data.reason !== 'resume')) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 turn.step.requestHeaderSeen = true
                 break
             case 'session/end-seed':
@@ -145,23 +177,47 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
                     || Object.keys(data).length !== 1) unsupported()
                 break
             case 'agent/inbox/spliced':
-                if (data.target !== 'next-turn' || data.start !== 0 || !Array.isArray(data.inserted)) unsupported()
+                if (data.target !== 'next-turn' || data.start !== 0 || !Array.isArray(data.inserted)) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 if (turn) {
-                    if (turn.inboxDrained || turn.step || data.removedCount !== 1 || data.inserted.length !== 0) unsupported()
+                    if (turn.inboxDrained || turn.step || data.removedCount !== 1 || data.inserted.length !== 0) {
+                        if (!tailSuffix) unsupported()
+                        resetTail()
+                        break
+                    }
                     turn.inboxDrained = true
                 } else {
-                    if (queued || (data.removedCount !== undefined && data.removedCount !== 0) || data.inserted.length !== 1) unsupported()
+                    if (queued || (data.removedCount !== undefined && data.removedCount !== 0) || data.inserted.length !== 1) {
+                        if (!tailSuffix) unsupported()
+                        resetTail()
+                        break
+                    }
                     queued = operatorPrompt(data.inserted[0])
                 }
                 break
             case 'turn/start':
-                if (turn || !queued || data.turn !== turns.length + 1 || turns.length >= 10_000) unsupported()
-                turn = { number: turns.length + 1, prompt: queued, inputSeen: false, inboxDrained: false,
+                if (turn || !queued || data.turn !== nativeTurnCount + 1 || turns.length >= 10_000) {
+                    if (!tailSuffix) unsupported()
+                    if (typeof data.turn === 'number' && Number.isSafeInteger(data.turn)) {
+                        nativeTurnCount = data.turn
+                    }
+                    resetTail()
+                    break
+                }
+                nativeTurnCount += 1
+                turn = { number: nativeTurnCount, prompt: queued, inputSeen: false, inboxDrained: false,
                     injectedSeen: new Set(), lastStep: 0, stop: false, output: [[]], toolCallIds: [] }
                 queued = undefined
                 break
             case 'step/start':
-                if (!turn?.inboxDrained || turn.step || turn.stop || data.turn !== turn.number || data.step !== turn.lastStep + 1) unsupported()
+                if (!turn?.inboxDrained || turn.step || turn.stop || data.turn !== turn.number || data.step !== turn.lastStep + 1) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 turn.step = { number: ++turn.lastStep, assistantSeen: false, requestHeaderSeen: false,
                     stop: false, declaredCalls: [], nextCall: 0, openCalls: new Set() }
                 break
@@ -176,7 +232,11 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
                 break
             }
             case 'user/message': {
-                if (!turn?.step || turn.step.number !== 1 || turn.step.assistantSeen) unsupported()
+                if (!turn?.step || turn.step.number !== 1 || turn.step.assistantSeen) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 const kind = record(data.source).kind
                 if (kind === 'runtime-context') {
                     if (!turn.inputSeen || turn.injectedSeen.has(kind) || record(data.source).form !== 'snapshot' || data.role !== 'user') unsupported()
@@ -202,7 +262,11 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
             }
             case 'assistant/message': {
                 const step = turn?.step
-                if (!turn?.inputSeen || !step || step.assistantSeen || data.turn !== turn.number || data.step !== step.number) unsupported()
+                if (!turn?.inputSeen || !step || step.assistantSeen || data.turn !== turn.number || data.step !== step.number) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 const message = record(data.message)
                 if (message.role !== 'assistant' || record(message.source).kind !== 'model' || !Array.isArray(message.content)) unsupported()
                 addMessageId(message.id)
@@ -222,6 +286,9 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
                         turn.toolCallIds.push(id)
                         step.declaredCalls.push({ id, name: text(block.name), arguments: block.arguments })
                         turn.output.push([])
+                    } else if (block.type === 'image') {
+                        // Image blocks are surfaced as UI generated-image attachments, not canonical text spans.
+                        continue
                     } else {
                         unsupported()
                     }
@@ -231,13 +298,21 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
                 const chunk = record(last.chunk)
                 step.stop = step.declaredCalls.length === 0
                 if ((step.stop && !stepHasText) || last.type !== 'chunk' || chunk.type !== 'finish'
-                    || record(chunk.reason).kind !== (step.stop ? 'stop' : 'tool-calls')) unsupported()
+                    || record(chunk.reason).kind !== (step.stop ? 'stop' : 'tool-calls')) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 step.assistantSeen = true
                 break
             }
             case 'tool/call': {
                 const step = turn?.step
-                if (!turn || !step?.assistantSeen || data.turn !== turn.number || data.step !== step.number) unsupported()
+                if (!turn || !step?.assistantSeen || data.turn !== turn.number || data.step !== step.number) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 const call = step.declaredCalls[step.nextCall++]
                 if (!call || data.callId !== call.id || data.name !== call.name || data.arguments !== call.arguments) unsupported()
                 step.openCalls.add(call.id)
@@ -245,14 +320,18 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
             }
             case 'tool/result': {
                 const step = turn?.step
-                if (!turn || !step?.assistantSeen || data.turn !== turn.number || data.step !== step.number) unsupported()
+                if (!turn || !step?.assistantSeen || data.turn !== turn.number || data.step !== step.number) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 const message = record(data.message)
                 const id = text(message.toolCallId)
                 const source = record(message.source)
                 if (message.role !== 'tool' || source.kind !== 'tool' || source.callId !== id || !step.openCalls.delete(id)
                     || !Array.isArray(message.content) || !message.content.every(part => {
                         const block = record(part)
-                        return block.type === 'text' && typeof block.text === 'string'
+                        return (block.type === 'text' && typeof block.text === 'string') || block.type === 'image'
                     })) unsupported()
                 addMessageId(message.id)
                 break
@@ -260,21 +339,35 @@ export function projectDshNativeForkTurns(events: readonly unknown[]): DshNative
             case 'step/end': {
                 const step = turn?.step
                 if (!turn || !step?.assistantSeen || data.turn !== turn.number || data.step !== step.number
-                    || step.nextCall !== step.declaredCalls.length || step.openCalls.size > 0) unsupported()
+                    || step.nextCall !== step.declaredCalls.length || step.openCalls.size > 0) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 turn.stop = step.stop
                 turn.step = undefined
                 break
             }
             case 'turn/end': {
-                if (!turn?.inputSeen || turn.step || !turn.stop || data.turn !== turn.number || record(data.reason).kind !== 'completed') unsupported()
+                if (!turn?.inputSeen || turn.step || !turn.stop || data.turn !== turn.number || record(data.reason).kind !== 'completed') {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 const output = turn.output.map(span => span.join(''))
-                if (!output.at(-1)?.trim()) unsupported()
+                if (!output.at(-1)?.trim()) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 turns.push({ inputDigest: digest('input', turn.prompt.text), outputDigest: digest('output', output), toolCallIds: turn.toolCallIds, endSeq: seq })
                 turn = undefined
                 break
             }
             default:
-                unsupported()
+                if (!tailSuffix) unsupported()
+                resetTail()
+                break
         }
     }
     if (queued || turn || turns.length === 0) unsupported()

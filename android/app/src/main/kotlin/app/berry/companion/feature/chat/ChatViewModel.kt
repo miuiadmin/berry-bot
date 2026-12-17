@@ -543,6 +543,8 @@ data class ChatHeaderUi(
     val agentPty: Boolean = false,
     /** Hub-owned `metadata.translateInput` from the detail (the list summary does not carry it). */
     val translateInput: Boolean = false,
+    /** Hub-owned `metadata.historyRetention == "pinned"` from the detail. */
+    val historyRetentionPinned: Boolean = false,
     /** Linked external refs (`metadata.externalRefs`) from detail or list summary. */
     val externalRefs: List<GithubPrExternalRef> = emptyList(),
     /** True when the session can manually pull updates from local Codex Desktop. */
@@ -2602,6 +2604,7 @@ class ChatViewModel internal constructor(
     /** Whether this page can restart the session at all (a hub's routes are wired under it). */
     val restartAvailable: Boolean get() = restartMachine != null
     private val translateTogglePending = AtomicBoolean(false)
+    private val historyRetentionTogglePending = AtomicBoolean(false)
     private var featuresRequested = false
 
     /** Collector over the shared hub-settings flow; null/absent in tests. */
@@ -7524,6 +7527,33 @@ class ChatViewModel internal constructor(
         }
     }
 
+    fun toggleHistoryRetention() {
+        if (!historyRetentionTogglePending.compareAndSet(false, true)) return
+        val currentlyPinned = currentDetail()?.metadata?.historyRetention == "pinned"
+        val next = if (currentlyPinned) "standard" else "pinned"
+        scope.launch {
+            try {
+                api.setSessionHistoryRetention(sessionId, next)
+                sessionStore.updateDetailLocal(sessionId) { detail ->
+                    detail.metadata?.let { detail.copy(metadata = it.copy(historyRetention = next)) } ?: detail
+                }
+                try {
+                    recheckSessionDetail()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Local update holds until SSE/detail refresh arrives.
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                _events.tryEmit(ChatEvent.Notice(ChatNotice.TranslateInputFailed(error.message)))
+            } finally {
+                historyRetentionTogglePending.set(false)
+            }
+        }
+    }
+
     /**
      * `DELETE /sessions/:id` — [ChatEvent.SessionDeleted] on success. A 409
      * (the session still active, or a job of its still running) and any other
@@ -11222,6 +11252,7 @@ class ChatViewModel internal constructor(
             terminalSupported = detail?.metadata?.capabilities?.terminal ?: true,
             agentPty = detail?.metadata?.startingMode == "pty",
             translateInput = effectiveTranslateInput(detail?.metadata?.translateInput, inputs.translateInputByDefault),
+            historyRetentionPinned = detail?.metadata?.historyRetention == "pinned",
             hasConversationBranch = detail?.metadata?.conversationBranch != null,
             branchSource = detail?.metadata?.conversationBranch,
             externalRefs = detail?.metadata?.externalRefs ?: summary?.metadata?.externalRefs ?: emptyList(),

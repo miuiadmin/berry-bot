@@ -471,6 +471,7 @@ export class SessionCache {
             createdAt: stored.createdAt,
             updatedAt: stored.updatedAt,
             contentRevision: stored.contentRevision,
+            ...(stored.prunedBeforeSeq !== undefined ? { prunedBeforeSeq: stored.prunedBeforeSeq } : {}),
             readState: stored.readState,
             lastUserMessageAt: stored.lastUserMessageAt,
             pinned: stored.pinned,
@@ -1674,6 +1675,48 @@ export class SessionCache {
                 { touchUpdatedAt: false, preservePreallocation: true }
             )
 
+            if (result.result === 'error') {
+                throw new Error('Failed to update session metadata')
+            }
+            if (result.result === 'success') {
+                this.refreshSession(sessionId)
+                return
+            }
+            this.refreshSession(sessionId)
+        }
+
+        throw new Error('Session was modified concurrently. Please try again.')
+    }
+
+    async setSessionHistoryRetention(sessionId: string, historyRetention: 'standard' | 'pinned'): Promise<void> {
+        for (let attempt = 0; attempt < METADATA_RETRY_ATTEMPTS; attempt += 1) {
+            const session = this.sessions.get(sessionId) ?? this.refreshSession(sessionId)
+            if (!session) {
+                throw new Error('Session not found')
+            }
+            const stored = this.store.sessions.getSessionByNamespace(sessionId, session.namespace)
+            const storedMetadata = stored?.metadata
+            if (!stored || typeof storedMetadata !== 'object' || storedMetadata === null || Array.isArray(storedMetadata)) {
+                throw new Error('Cannot update history retention while session metadata is invalid')
+            }
+            const currentMetadata = storedMetadata as Record<string, unknown>
+            const currentRetention = currentMetadata.historyRetention === 'pinned' ? 'pinned' : 'standard'
+            if (currentRetention === historyRetention) return
+
+            const nextMetadata: Record<string, unknown> = { ...currentMetadata }
+            if (historyRetention === 'standard') {
+                delete nextMetadata.historyRetention
+            } else {
+                nextMetadata.historyRetention = 'pinned'
+            }
+
+            const result = this.store.sessions.updateSessionMetadata(
+                sessionId,
+                nextMetadata,
+                stored.metadataVersion,
+                session.namespace,
+                { touchUpdatedAt: false, preservePreallocation: true }
+            )
             if (result.result === 'error') {
                 throw new Error('Failed to update session metadata')
             }

@@ -100,6 +100,10 @@ import type {
     SpawnResponse,
     HubUpgradeRequest,
     HubUpgradeStatus,
+    DbPruneDryRunResponse,
+    DbPruneRunRequest,
+    DbPruneStatus,
+    SessionHistoryRetention,
     UpgradeRunnerRequest,
     UpgradeRunnerResponse,
     VisibilityPayload,
@@ -4009,6 +4013,44 @@ export class ApiClient {
         })
     }
 
+    async dbPruneStatus(options?: { signal?: AbortSignal }): Promise<DbPruneStatus> {
+        return await this.request<DbPruneStatus>('/api/maintenance/db-prune', {
+            cache: 'no-store',
+            signal: options?.signal,
+        })
+    }
+
+    async dbPruneDryRun(
+        request: Omit<DbPruneRunRequest, 'dryRun'> = {},
+        options?: { signal?: AbortSignal }
+    ): Promise<DbPruneDryRunResponse> {
+        return await this.request<DbPruneDryRunResponse>('/api/maintenance/db-prune', {
+            method: 'POST',
+            body: JSON.stringify({ ...request, dryRun: true }),
+            timeoutMs: 60_000,
+            signal: options?.signal,
+        })
+    }
+
+    async dbPruneStart(
+        request: Omit<DbPruneRunRequest, 'dryRun'> = {},
+        options?: { signal?: AbortSignal }
+    ): Promise<{ started: true; runId: string; status: DbPruneStatus }> {
+        return await this.request<{ started: true; runId: string; status: DbPruneStatus }>('/api/maintenance/db-prune', {
+            method: 'POST',
+            body: JSON.stringify({ ...request, dryRun: false }),
+            timeoutMs: 60_000,
+            signal: options?.signal,
+        })
+    }
+
+    async cancelDbPrune(options?: { signal?: AbortSignal }): Promise<void> {
+        await this.request<unknown>('/api/maintenance/db-prune/cancel', {
+            method: 'POST',
+            signal: options?.signal,
+        })
+    }
+
     async listMachineDirectory(
         machineId: string,
         path: string,
@@ -4378,6 +4420,13 @@ export class ApiClient {
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}`, {
             method: 'PATCH',
             body: JSON.stringify({ translateInput: enabled })
+        })
+    }
+
+    async setSessionHistoryRetention(sessionId: string, historyRetention: SessionHistoryRetention): Promise<void> {
+        await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/retention`, {
+            method: 'PATCH',
+            body: JSON.stringify({ historyRetention })
         })
     }
 

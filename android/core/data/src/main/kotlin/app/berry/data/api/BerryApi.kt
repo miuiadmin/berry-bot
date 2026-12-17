@@ -7,6 +7,12 @@ import app.berry.data.store.BotApi
 import app.berry.data.store.WARM_BUDGET
 import app.berry.data.store.WarmSessionCache
 import app.berry.protocol.wire.BotDeletedResponse
+import app.berry.protocol.wire.DbPruneCancelResponse
+import app.berry.protocol.wire.DbPruneDryRunResponse
+import app.berry.protocol.wire.DbPruneRunRequest
+import app.berry.protocol.wire.DbPruneStartResponse
+import app.berry.protocol.wire.DbPruneStatus
+import app.berry.protocol.wire.SessionHistoryRetentionRequest
 import app.berry.protocol.wire.GeminiTokenResponse
 import app.berry.protocol.wire.QwenTokenResponse
 import app.berry.protocol.wire.TranscriptionCredentialStatus
@@ -1954,6 +1960,34 @@ class BerryApi internal constructor(
             tier = CallTimeoutTier.EXEMPT,
         )
 
+    /** `GET /api/maintenance/db-prune` — status, policy, and DB metrics (owner-only). */
+    suspend fun dbPruneStatus(): DbPruneStatus =
+        request("GET", url("api", "maintenance", "db-prune").build())
+
+    /** `POST /api/maintenance/db-prune {dryRun: true}` — turn-aligned prune preview (owner-only). */
+    suspend fun dbPruneDryRun(request: DbPruneRunRequest = DbPruneRunRequest(dryRun = true)): DbPruneDryRunResponse =
+        request(
+            "POST",
+            url("api", "maintenance", "db-prune").build(),
+            request.copy(dryRun = true).toJsonBody(),
+        )
+
+    /** `POST /api/maintenance/db-prune {dryRun: false}` — start background micro-batch prune (owner-only). */
+    suspend fun dbPruneStart(request: DbPruneRunRequest = DbPruneRunRequest(dryRun = false)): DbPruneStartResponse =
+        request(
+            "POST",
+            url("api", "maintenance", "db-prune").build(),
+            request.copy(dryRun = false).toJsonBody(),
+        )
+
+    /** `POST /api/maintenance/db-prune/cancel` — cancel an active DB prune pass (owner-only). */
+    suspend fun dbPruneCancel(): DbPruneCancelResponse =
+        request(
+            "POST",
+            url("api", "maintenance", "db-prune", "cancel").build(),
+            EMPTY_JSON,
+        )
+
     /**
      * `POST /api/sessions/:id/resume`. The returned `sessionId` may differ
      * from [sessionId] (superseding spawn) — migrate drafts and navigation.
@@ -2137,6 +2171,15 @@ class BerryApi internal constructor(
             "PATCH",
             url("api", "sessions", sessionId).build(),
             SetSessionTranslateInputRequest(enabled).toJsonBody(),
+        )
+    }
+
+    /** `PATCH /api/sessions/:id/retention {historyRetention}` — hub-owned history retention pin. */
+    override suspend fun setSessionHistoryRetention(sessionId: String, historyRetention: String) {
+        request<Unit>(
+            "PATCH",
+            url("api", "sessions", sessionId, "retention").build(),
+            SessionHistoryRetentionRequest(historyRetention).toJsonBody(),
         )
     }
 

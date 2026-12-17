@@ -1,14 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
+import { DbPruneCard } from '@/components/settings/DbPruneCard'
+import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { StorageUsagePie } from '@/components/settings/StorageUsagePie'
 import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
+import { useDbPrune } from '@/hooks/useDbPrune'
 import { useAppContext } from '@/lib/app-context'
-import { formatFileSize } from '@/lib/file-metadata'
 import { queryKeys } from '@/lib/query-keys'
 import { useTranslation } from '@/lib/use-translation'
 
 export default function SettingsStoragePage() {
-    const { api } = useAppContext()
+    const { api, token } = useAppContext()
     const { t } = useTranslation()
+    const isOwner = getNamespaceFromToken(token ?? '') === 'default'
+    const dbPrune = useDbPrune(api, isOwner)
     const query = useQuery({
         queryKey: queryKeys.sqliteStorage,
         queryFn: async ({ signal }) => {
@@ -65,6 +69,7 @@ export default function SettingsStoragePage() {
                     {query.isFetching ? t('settings.storage.refreshing') : t('settings.storage.refresh')}
                 </button>
             </div>
+            {isOwner ? <DbPruneCard controller={dbPrune} /> : null}
         </SettingsPageContent>
     )
 }

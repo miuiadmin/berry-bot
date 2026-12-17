@@ -10,6 +10,7 @@ import {
     DEFAULT_PRUNE_BATCH_SIZE,
     DEFAULT_PRUNE_YIELD_MS,
     OnlineMessagePruner,
+    planOnlineMessagePrune,
     resolveOnlinePruneConfig,
     runOnlineMessagePrunePass
 } from './onlineMessagePruner'
@@ -300,6 +301,101 @@ describe('OnlineMessagePruner (R3-15)', () => {
         await pruner.stop()
         expect(pruner.isStarted).toBe(false)
         expect(pruner.isRunning).toBe(false)
+        store.close()
+    })
+
+    it('aligns cuts to invoked user turn boundaries, records pruned_before_seq, and respects pinned/tiered budgets', async () => {
+        const store = new Store(':memory:')
+        const db = getDb(store)
+        const activeSession = store.sessions.getOrCreateSession(
+            'prune-turn-aligned',
+            { path: '/tmp/project', host: 'localhost', flavor: 'dsh' },
+            { requests: {}, completedRequests: {} },
+            'default'
+        )
+        store.sessions.setSessionActive(activeSession.id, true, 1_000, 'default')
+
+        const pinnedSession = store.sessions.getOrCreateSession(
+            'prune-pinned',
+            { path: '/tmp/project', host: 'localhost', flavor: 'dsh', historyRetention: 'pinned' },
+            { requests: {}, completedRequests: {} },
+            'default'
+        )
+
+        const singleTurnSession = store.sessions.getOrCreateSession(
+            'prune-single-turn',
+            { path: '/tmp/project', host: 'localhost', flavor: 'dsh' },
+            { requests: {}, completedRequests: {} },
+            'default'
+        )
+
+        const addTurn = (sessionId: string, idx: number, toolCalls: number) => {
+            const uId = `u-${idx}`
+            store.messages.addMessage(sessionId, userTextContent(`prompt-${idx}`), uId, null, 1_000 + idx * 100)
+            store.messages.markMessagesInvoked(sessionId, [uId], 1_000 + idx * 100)
+            for (let t = 0; t < toolCalls; t++) {
+                store.messages.addMessage(sessionId, { role: 'agent', content: { type: 'codex', data: { type: 'tool-call', callId: `c-${idx}-${t}`, name: 'bash', input: {} } }, meta: { sentFrom: 'cli' } }, undefined, null, 1_000 + idx * 100 + t * 2 + 1)
+                store.messages.addMessage(sessionId, { role: 'agent', content: { type: 'codex', data: { type: 'tool-call-result', callId: `c-${idx}-${t}`, output: 'ok', is_error: false } }, meta: { sentFrom: 'cli' } }, undefined, null, 1_000 + idx * 100 + t * 2 + 2)
+            }
+            store.messages.addMessage(sessionId, { role: 'agent', content: { type: 'codex', data: { type: 'message', message: `ans-${idx}` } }, meta: { sentFrom: 'cli' } }, undefined, null, 1_000 + idx * 100 + 50)
+        }
+
+        // 3 turns of 4 messages each = 12 messages; activeKeepMessages = 5 puts excess = 7 right inside turn 2!
+        // Turn-aligned pruning must snap backward to turn 2's user row (seq 5), deleting only turn 1 (seq 1..4).
+        addTurn(activeSession.id, 1, 1)
+        addTurn(activeSession.id, 2, 1)
+        addTurn(activeSession.id, 3, 1)
+
+        // Pinned session has 6 messages over archived budget=3 -> must stay completely untouched.
+        for (let i = 1; i <= 6; i++) {
+            store.messages.addMessage(pinnedSession.id, userTextContent(`pin-${i}`), `p-${i}`, null, 2_000 + i)
+            store.messages.markMessagesInvoked(pinnedSession.id, [`p-${i}`], 2_000 + i)
+        }
+
+        // Single huge turn (1 user + 5 agent rows = 6 > budget 3) -> must stay intact (`single_turn_intact`).
+        addTurn(singleTurnSession.id, 1, 2)
+
+        const dry = planOnlineMessagePrune(db, {
+            activeKeepMessages: 5,
+            archivedKeepMessages: 3,
+            protectPinned: true
+        })
+        expect(dry.totalPrunableMessages).toBe(4)
+        expect(dry.sessions.find((s) => s.sessionId === activeSession.id)).toMatchObject({
+            pruneCount: 4,
+            cutBeforeSeq: 5
+        })
+        expect(dry.sessions.find((s) => s.sessionId === pinnedSession.id)).toMatchObject({
+            pruneCount: 0,
+            skippedReason: 'pinned'
+        })
+        expect(dry.sessions.find((s) => s.sessionId === singleTurnSession.id)).toMatchObject({
+            pruneCount: 0,
+            skippedReason: 'single_turn_intact'
+        })
+
+        // Dry run must not mutate anything.
+        expect(store.messages.getAllMessages(activeSession.id)).toHaveLength(12)
+
+        const stats = await runOnlineMessagePrunePass(db, {
+            activeKeepMessages: 5,
+            archivedKeepMessages: 3,
+            protectPinned: true,
+            batchSize: 2,
+            yieldMs: 0,
+            sleep: async () => {}
+        })
+        expect(stats.prunedSessions).toBe(1)
+        expect(stats.prunedMessages).toBe(4)
+
+        const remaining = store.messages.getAllMessages(activeSession.id)
+        expect(remaining).toHaveLength(8)
+        expect(remaining[0]!.seq).toBe(5)
+        expect((remaining[0]!.content as { role: string }).role).toBe('user')
+        expect(store.sessions.getSession(activeSession.id)?.prunedBeforeSeq).toBe(5)
+        expect(store.messages.getAllMessages(pinnedSession.id)).toHaveLength(6)
+        expect(store.messages.getAllMessages(singleTurnSession.id)).toHaveLength(6)
+
         store.close()
     })
 })

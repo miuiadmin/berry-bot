@@ -83,7 +83,7 @@ import {
     tryServeCompressedEmbeddedAsset
 } from './staticCompression'
 import { isBunCompiled } from '../utils/bunCompiled'
-import type { Store } from '../store'
+import type { OnlineMessagePruner, Store } from '../store'
 import { isLockError, saysLocked } from '../store/lockError'
 
 // Normalise upstream close codes before forwarding to the browser client.
@@ -471,6 +471,8 @@ export function createWebApp(options: {
     entryClientOf?: ClientOf
     /** One-time ticket pipe for raw binary CLI <-> client streaming bypass (`R3-13`). */
     blobRendezvous?: BlobRendezvous
+    /** Optional online message pruner exposed via `/api/maintenance/db-prune`. */
+    onlineMessagePruner?: OnlineMessagePruner | null
 }): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
     const blobRendezvous = options.blobRendezvous ?? new BlobRendezvous()
@@ -708,7 +710,10 @@ export function createWebApp(options: {
             return engine.abortSession(sessionId)
         },
     })
-    app.route('/api/maintenance', createMaintenanceRoutes(options.getSyncEngine, hubUpgrade))
+    const onlineMessagePruner = options.onlineMessagePruner === undefined
+        ? options.store.createOnlineMessagePruner()
+        : options.onlineMessagePruner
+    app.route('/api/maintenance', createMaintenanceRoutes(options.getSyncEngine, hubUpgrade, onlineMessagePruner))
     app.route('/api', createUsageRoutes(options.store, options.getSyncEngine, configuration.dataDir))
     app.route('/api', createActivityRoutes(options.store))
     app.route('/api', createGitRoutes(options.getSyncEngine, { blobRendezvous }))
@@ -914,6 +919,8 @@ export async function startWebServer(options: {
     officialWebUrl?: string
     /** Calls between runners: the entry sessions' proxies call, and each runner's relay socket. */
     modelRelay?: ModelRelayService | null
+    /** Optional online message pruner exposed via `/api/maintenance/db-prune`. */
+    onlineMessagePruner?: OnlineMessagePruner | null
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
@@ -937,7 +944,8 @@ export async function startWebServer(options: {
         relayMode: options.relayMode,
         officialWebUrl: options.officialWebUrl,
         modelRelay: options.modelRelay,
-        entryClientOf
+        entryClientOf,
+        onlineMessagePruner: options.onlineMessagePruner
     })
 
     // Whether a machine is online by its heartbeat is the engine's to say; the relay's answer when no

@@ -3265,6 +3265,16 @@ private class StorageViewModelHolder(hubGraph: HubGraph) : ViewModel() {
     val viewModel = StorageViewModel(
         gateway = hubGraph.session.api::getSqliteStorageUsage,
         scope = scope,
+        dbPruneGateway = object : app.berry.companion.feature.settings.DbPruneGateway {
+            override suspend fun status() = hubGraph.session.api.dbPruneStatus()
+            override suspend fun dryRun() = hubGraph.session.api.dbPruneDryRun()
+            override suspend fun start() {
+                hubGraph.session.api.dbPruneStart()
+            }
+            override suspend fun cancel() {
+                hubGraph.session.api.dbPruneCancel()
+            }
+        },
     )
 
     override fun onCleared() {

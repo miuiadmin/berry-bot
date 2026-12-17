@@ -20,6 +20,7 @@ import {
     setSessionActive,
     setSessionPinned,
     setSessionPinMode,
+    setSessionPrunedBeforeSeq,
     type SessionPinMode,
     setSessionTeamState,
     setSessionTodos,
@@ -178,5 +179,9 @@ export class SessionStore {
     /** `now` is when the caller judged the attached job a zombie (see `deleteSession`); the hub's clock by default. */
     deleteSession(id: string, namespace: string, now?: number): boolean {
         return deleteSession(this.db, id, namespace, now)
+    }
+
+    setSessionPrunedBeforeSeq(id: string, prunedBeforeSeq: number): boolean {
+        return setSessionPrunedBeforeSeq(this.db, id, prunedBeforeSeq)
     }
 }

@@ -1077,7 +1077,12 @@ const DshForkProofRequestFields = {
     nativeSessionId: z.string().regex(/^(?:session-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i),
     directory: z.string().min(1).max(8192),
     turns: z.array(DshForkTurnProofSchema).min(1).max(10_000),
-    keptTurnCount: z.number().int().positive().max(10_000)
+    keptTurnCount: z.number().int().positive().max(10_000),
+    /**
+     * Optional so older 0.2.x runners stay wire-compatible on untrimmed `'full'` sessions.
+     * Set to `'tail_suffix'` when the Hub's leading messages were pruned and only the trailing turns remain.
+     */
+    anchorMode: z.enum(['full', 'tail_suffix']).optional()
 }
 
 /** Only sent over the namespace-bound machine RPC. The browser never supplies native ids or turn proofs. */
@@ -2022,3 +2027,93 @@ export const HubUpgradeStatusSchema = z.object({
     message: z.string(),
 })
 export type HubUpgradeStatus = z.infer<typeof HubUpgradeStatusSchema>
+
+export type DshForkErrorCode =
+    | 'dsh_history_unverifiable'
+    | 'dsh_no_completed_turn'
+    | 'dsh_runner_upgrade_required'
+
+/** Turn-boundary-aware DB message pruning policy & maintenance API contracts. */
+export const DbPrunePolicySchema = z.object({
+    activeKeepMessages: z.number().int().min(1).max(100_000),
+    archivedKeepMessages: z.number().int().min(1).max(100_000),
+    eventsRetentionHours: z.number().int().min(1).max(8_760),
+    incrementalVacuumPages: z.number().int().min(1).max(10_000),
+    batchSize: z.number().int().min(1).max(500),
+    yieldMs: z.number().int().min(0).max(10_000),
+    protectPinned: z.boolean(),
+})
+export type DbPrunePolicy = z.infer<typeof DbPrunePolicySchema>
+
+export const DbPruneSessionPlanSchema = z.object({
+    sessionId: z.string().min(1),
+    title: z.string().nullable(),
+    flavor: z.string().nullable(),
+    active: z.boolean(),
+    archived: z.boolean(),
+    pinnedHistory: z.boolean(),
+    totalMessages: z.number().int().nonnegative(),
+    prunableMessages: z.number().int().nonnegative(),
+    pruneCount: z.number().int().nonnegative(),
+    cutBeforeSeq: z.number().int().positive().nullable(),
+    skippedReason: z.enum(['pinned', 'within_budget', 'single_turn_intact']).optional(),
+})
+export type DbPruneSessionPlan = z.infer<typeof DbPruneSessionPlanSchema>
+
+export const DbPruneStatsSchema = z.object({
+    prunedSessions: z.number().int().nonnegative(),
+    prunedMessages: z.number().int().nonnegative(),
+    prunedSearchEntries: z.number().int().nonnegative(),
+    prunedOrphanLookupRows: z.number().int().nonnegative(),
+    prunedOrphanShortRows: z.number().int().nonnegative(),
+    prunedOrphanFtsRows: z.number().int().nonnegative(),
+    prunedEvents: z.number().int().nonnegative(),
+    batchesExecuted: z.number().int().nonnegative(),
+    yieldsExecuted: z.number().int().nonnegative(),
+    incrementalVacuumRan: z.boolean(),
+    aborted: z.boolean(),
+    durationMs: z.number().int().nonnegative().optional(),
+})
+export type DbPruneStats = z.infer<typeof DbPruneStatsSchema>
+
+export const DbPruneStatusSchema = z.object({
+    enabled: z.boolean(),
+    running: z.boolean(),
+    runId: z.string().nullable(),
+    intervalMs: z.number().int().positive(),
+    policy: DbPrunePolicySchema,
+    dbSizeBytes: z.number().int().nonnegative(),
+    freelistPages: z.number().int().nonnegative(),
+    autoVacuum: z.number().int().nonnegative(),
+    lastRunAt: z.number().int().nonnegative().nullable(),
+    lastError: z.string().nullable(),
+    lastStats: DbPruneStatsSchema.nullable(),
+})
+export type DbPruneStatus = z.infer<typeof DbPruneStatusSchema>
+
+export const DbPruneRunRequestSchema = z.object({
+    dryRun: z.boolean().optional(),
+    activeKeepMessages: z.number().int().min(50).max(100_000).optional(),
+    archivedKeepMessages: z.number().int().min(50).max(100_000).optional(),
+    eventsRetentionHours: z.number().int().min(1).max(8_760).optional(),
+    protectPinned: z.boolean().optional(),
+}).strict()
+export type DbPruneRunRequest = z.infer<typeof DbPruneRunRequestSchema>
+
+export const DbPruneDryRunResponseSchema = z.object({
+    dryRun: z.literal(true),
+    policy: DbPrunePolicySchema,
+    dbSizeBytes: z.number().int().nonnegative(),
+    freelistPages: z.number().int().nonnegative(),
+    totalPrunableMessages: z.number().int().nonnegative(),
+    sessions: z.array(DbPruneSessionPlanSchema),
+})
+export type DbPruneDryRunResponse = z.infer<typeof DbPruneDryRunResponseSchema>
+
+export const SessionHistoryRetentionSchema = z.enum(['standard', 'pinned'])
+export type SessionHistoryRetention = z.infer<typeof SessionHistoryRetentionSchema>
+
+export const SessionHistoryRetentionRequestSchema = z.object({
+    historyRetention: SessionHistoryRetentionSchema,
+}).strict()
+export type SessionHistoryRetentionRequest = z.infer<typeof SessionHistoryRetentionRequestSchema>

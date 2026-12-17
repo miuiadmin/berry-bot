@@ -588,6 +588,23 @@
     <string name="settings_storage_path">Path</string>
     <string name="settings_storage_refresh">Refresh</string>
     <string name="settings_storage_refreshing">Refreshing…</string>
+    <string name="settings_storage_prune_title">Turn-Aware Online DB Maintenance</string>
+    <string name="settings_storage_prune_policy">Retention policy (turn-aligned)</string>
+    <string name="settings_storage_prune_policy_desc">Active: %1$d msgs · Archived: %2$d msgs · Events: %3$dh (pinned exempt)</string>
+    <string name="settings_storage_prune_metrics">Database state</string>
+    <string name="settings_storage_prune_metrics_desc">Main DB %1$s · Freelist %2$d pages</string>
+    <string name="settings_storage_prune_dry_run">Preview (Dry Run)</string>
+    <string name="settings_storage_prune_run_now">Prune Now</string>
+    <string name="settings_storage_prune_cancel">Stop</string>
+    <string name="settings_storage_prune_status_running">Pruning gently in micro-batches without blocking live sessions…</string>
+    <string name="settings_storage_prune_last_run">Last run summary</string>
+    <string name="settings_storage_prune_last_run_desc">Pruned %1$d messages across %2$d session(s) · %3$d events</string>
+    <string name="settings_storage_prune_confirm_desc">Gently trims older messages past retention budgets along complete user-turn boundaries, preserving pending scheduled prompts and pinned sessions. Continue?</string>
+    <string name="settings_storage_prune_confirm_btn">Start Pruning</string>
+    <string name="settings_storage_prune_dry_run_summary">Dry run: %1$d messages eligible across %2$d session(s) (turn-aligned)</string>
+    <string name="settings_storage_prune_plan_cut">Cut %1$d (keep seq ≥ %2$d)</string>
+    <string name="settings_storage_prune_plan_pinned">History locked</string>
+    <string name="settings_storage_prune_plan_intact">Single turn kept intact</string>
     <string name="settings_storage_loading">Loading storage usage…</string>
     <string name="settings_storage_error">Unable to load storage usage</string>
 
@@ -1145,6 +1162,9 @@
     <string name="fork_preview_latest_completed_tail">Copies up to the last completed turn · The reply still running in the source is not included · The original session is unchanged</string>
     <string name="fork_preview_rewind_below">Messages from the rewind point onward are removed · Earlier messages stay</string>
     <string name="fork_preview_dsh_note">Copies the history up to the previous completed round · The new session keeps the same working directory · Files are not rolled back</string>
+    <string name="fork_preview_error_dsh_history_unverifiable">This range contains unclosed or interrupted entries that cannot verify a DSH fork boundary. Try selecting a later completed round.</string>
+    <string name="fork_preview_error_dsh_no_completed_turn">There is no completed DSH round before the selected message to fork from.</string>
+    <string name="fork_preview_error_dsh_runner_upgrade_required">This device\’s runner is too old to fork a trimmed DSH session. Update the runner and try again.</string>
     <string name="fork_preview_stale_notice">The conversation changed since this preview. It has been refreshed — confirm again.</string>
     <string name="fork_preview_confirm">Fork</string>
     <string name="fork_preview_rewind_confirm">Rewind here</string>
@@ -1797,6 +1817,8 @@
     <string name="chat_concise_view_enable">Concise view: show only your messages and final replies</string>
     <string name="chat_concise_view_disable">Show full conversation</string>
     <string name="chat_translate_input_off">Stop translating my messages</string>
+    <string name="sessions_action_pin_history_retention">Lock full history (skip pruning)</string>
+    <string name="sessions_action_unpin_history_retention">Allow standard history pruning</string>
     <string name="chat_translated_label">Translated</string>
     <string name="chat_translated_show_sent">Show English sent to agent</string>
     <string name="chat_translated_show_original">Show original</string>

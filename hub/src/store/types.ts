@@ -2,6 +2,7 @@ import type { SessionReadState } from '@berry/protocol'
 
 export type StoredSession = {
     contentRevision?: number
+    prunedBeforeSeq?: number
     readState?: SessionReadState
     id: string
     tag: string | null

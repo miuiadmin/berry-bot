@@ -139,6 +139,8 @@ data class SessionMetadata(
      * `PATCH /api/sessions/:id {translateInput}`. Absent ⇒ off.
      */
     val translateInput: Boolean? = null,
+    /** Hub-owned online message retention toggle (`"standard"` or `"pinned"`). */
+    val historyRetention: String? = null,
     /**
      * `metadata.modelFallback` (`MetadataSchema`): the hub's record that the
      * session could not be started on the model it was planned on and runs

@@ -566,6 +566,23 @@
     <string name="settings_storage_path">パス</string>
     <string name="settings_storage_refresh">更新</string>
     <string name="settings_storage_refreshing">更新中…</string>
+    <string name="settings_storage_prune_title">ターン境界対応オンライン DB メンテナンス</string>
+    <string name="settings_storage_prune_policy">保持ポリシー（ターン境界整列）</string>
+    <string name="settings_storage_prune_policy_desc">アクティブ: %1$d 件 · アーカイブ: %2$d 件 · イベント: %3$d 時間（保護済み除外）</string>
+    <string name="settings_storage_prune_metrics">データベース状態</string>
+    <string name="settings_storage_prune_metrics_desc">メイン DB %1$s · 空きページ %2$d</string>
+    <string name="settings_storage_prune_dry_run">ドライラン予測</string>
+    <string name="settings_storage_prune_run_now">今すぐ整理</string>
+    <string name="settings_storage_prune_cancel">停止</string>
+    <string name="settings_storage_prune_status_running">ライブセッションを止めずにマイクロバッチで整理中…</string>
+    <string name="settings_storage_prune_last_run">前回の実行結果</string>
+    <string name="settings_storage_prune_last_run_desc">%2$d セッションから %1$d 件のメッセージ・%3$d 件のイベントを整理</string>
+    <string name="settings_storage_prune_confirm_desc">完全なユーザーターン境界に沿って予算超過の古いメッセージを整理します（予約送信と保護済みセッションは保持）。続行しますか？</string>
+    <string name="settings_storage_prune_confirm_btn">整理を開始</string>
+    <string name="settings_storage_prune_dry_run_summary">予測結果: %2$d セッションで合計 %1$d 件が整理対象（ターン境界整列済み）</string>
+    <string name="settings_storage_prune_plan_cut">%1$d 件削除（seq ≥ %2$d を保持）</string>
+    <string name="settings_storage_prune_plan_pinned">履歴保護中</string>
+    <string name="settings_storage_prune_plan_intact">単一ターンのため保持</string>
     <string name="settings_storage_loading">ストレージ使用量を読み込み中…</string>
     <string name="settings_storage_error">ストレージ使用量を読み込めません</string>
 
@@ -1041,6 +1058,9 @@
     <string name="fork_preview_latest_completed_tail">最後に完了したターンまでをコピーします · 元のセッションで実行中の応答は含まれません · 元のセッションは変更されません</string>
     <string name="fork_preview_rewind_below">巻き戻し地点以降のメッセージは削除されます · それ以前のメッセージは残ります</string>
     <string name="fork_preview_dsh_note">前回の完了したターンまでの履歴をコピーします · 新しいセッションは同じ作業ディレクトリを使います · ファイルはロールバックされません</string>
+    <string name="fork_preview_error_dsh_history_unverifiable">この区間には未完了または中断された記録が含まれるため、DSH の分岐境界を安全に検証できません。後の完了したラウンドをお試しください。</string>
+    <string name="fork_preview_error_dsh_no_completed_turn">選択したメッセージより前に完了した DSH ラウンドがありません。</string>
+    <string name="fork_preview_error_dsh_runner_upgrade_required">このデバイスの Runner が古いため、整理済み履歴での DSH 分岐に対応していません。Runner を更新して再試行してください。</string>
     <string name="fork_preview_stale_notice">このプレビューの後に会話が変更されたため、更新されました。もう一度確認してください。</string>
     <string name="fork_preview_confirm">フォーク</string>
     <string name="fork_preview_rewind_confirm">ここまで巻き戻す</string>
@@ -1808,6 +1828,8 @@
     <string name="settings_chat_surface_soft_green">淡い緑</string>
     <string name="settings_chat_surface_soft_yellow">淡い黄</string>
     <string name="chat_translate_input_off">メッセージの翻訳を停止</string>
+    <string name="sessions_action_pin_history_retention">完全な履歴を保護（自動整理をスキップ）</string>
+    <string name="sessions_action_unpin_history_retention">通常の履歴整理を許可</string>
     <string name="chat_translated_label">翻訳済み</string>
     <string name="chat_translated_show_sent">エージェントに送った英語を表示</string>
     <string name="chat_translated_show_original">原文を表示</string>

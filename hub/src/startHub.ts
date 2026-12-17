@@ -298,6 +298,39 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     const modelCatalog = syncEngine.getModelCatalog()
     if (catalogStart === 'broken') modelCatalog.markBroken('migration-failed')
     await modelCatalog.ensureLoaded()
+    const onlinePruneConfig = resolveOnlinePruneConfig(process.env)
+    onlineMessagePruner = store.createOnlineMessagePruner({
+        batchSize: onlinePruneConfig.batchSize,
+        yieldMs: onlinePruneConfig.yieldMs,
+        activeKeepMessages: onlinePruneConfig.activeKeepMessages,
+        archivedKeepMessages: onlinePruneConfig.archivedKeepMessages,
+        protectPinned: onlinePruneConfig.protectPinned,
+        eventsRetentionMs: onlinePruneConfig.eventsRetentionMs,
+        incrementalVacuumPages: onlinePruneConfig.incrementalVacuumPages,
+        intervalMs: onlinePruneConfig.intervalMs,
+        onSessionPruned: (sessionId) => {
+            syncEngine?.refreshPrunedSession(sessionId)
+        },
+        onPassComplete: (stats) => {
+            if (
+                stats.prunedMessages > 0
+                || stats.prunedOrphanLookupRows > 0
+                || stats.prunedOrphanShortRows > 0
+                || stats.prunedOrphanFtsRows > 0
+                || stats.prunedEvents > 0
+            ) {
+                console.log(
+                    `[Store] Online prune pass: messages=${stats.prunedMessages} across ${stats.prunedSessions} session(s), `
+                    + `search=${stats.prunedSearchEntries}, orphans=${stats.prunedOrphanLookupRows + stats.prunedOrphanShortRows + stats.prunedOrphanFtsRows}, `
+                    + `events=${stats.prunedEvents}, vacuum=${stats.incrementalVacuumRan}`
+                )
+            }
+        },
+        onError: (error) => {
+            console.error('[Store] Online prune pass failed:', error)
+        }
+    })
+
     webServer = await startWebServer({
         modelRelay,
         getSyncEngine: () => syncEngine,
@@ -308,6 +341,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         vapidPublicKey: vapidKeys.publicKey,
         socketEngine: socketServer.engine,
         corsOrigins,
+        onlineMessagePruner,
     })
 
     // Start the bot if configured
@@ -342,40 +376,13 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
 
     // R3-15: Built-in gentle online message + FTS + events pruner.
-    // Disabled by default to avoid conflicting with host timers (`berry-db-trim.timer`);
-    // activates only when `BERRY_ONLINE_PRUNE_ENABLED=1` or `BERRY_ONLINE_PRUNE_INTERVAL_MS` is set.
-    const onlinePruneConfig = resolveOnlinePruneConfig(process.env)
+    // Always available on `/api/maintenance/db-prune`; periodic scheduling activates
+    // when `BERRY_ONLINE_PRUNE_ENABLED=1` or `BERRY_ONLINE_PRUNE_INTERVAL_MS` is set.
     if (onlinePruneConfig.enabled) {
-        onlineMessagePruner = store.createOnlineMessagePruner({
-            batchSize: onlinePruneConfig.batchSize,
-            yieldMs: onlinePruneConfig.yieldMs,
-            maxMessagesPerSession: onlinePruneConfig.maxMessagesPerSession,
-            eventsRetentionMs: onlinePruneConfig.eventsRetentionMs,
-            incrementalVacuumPages: onlinePruneConfig.incrementalVacuumPages,
-            intervalMs: onlinePruneConfig.intervalMs,
-            onPassComplete: (stats) => {
-                if (
-                    stats.prunedMessages > 0
-                    || stats.prunedOrphanLookupRows > 0
-                    || stats.prunedOrphanShortRows > 0
-                    || stats.prunedOrphanFtsRows > 0
-                    || stats.prunedEvents > 0
-                ) {
-                    console.log(
-                        `[Store] Online prune pass: messages=${stats.prunedMessages} across ${stats.prunedSessions} session(s), `
-                        + `search=${stats.prunedSearchEntries}, orphans=${stats.prunedOrphanLookupRows + stats.prunedOrphanShortRows + stats.prunedOrphanFtsRows}, `
-                        + `events=${stats.prunedEvents}, vacuum=${stats.incrementalVacuumRan}`
-                    )
-                }
-            },
-            onError: (error) => {
-                console.error('[Store] Online prune pass failed:', error)
-            }
-        })
         onlineMessagePruner.start()
         console.log(
             `[Store] Online pruner enabled (interval=${onlinePruneConfig.intervalMs}ms, `
-            + `maxMessagesPerSession=${onlinePruneConfig.maxMessagesPerSession}, batchSize=${onlinePruneConfig.batchSize})`
+            + `activeKeep=${onlinePruneConfig.activeKeepMessages}, archivedKeep=${onlinePruneConfig.archivedKeepMessages}, batchSize=${onlinePruneConfig.batchSize})`
         )
     }
 

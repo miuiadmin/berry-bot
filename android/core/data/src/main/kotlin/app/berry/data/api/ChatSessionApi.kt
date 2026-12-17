@@ -232,6 +232,9 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
     /** `PATCH /api/sessions/:id {translateInput}` — 400 when enabling without a hub provider. */
     suspend fun setSessionTranslateInput(sessionId: String, enabled: Boolean)
 
+    /** `PATCH /api/sessions/:id/retention {historyRetention}` — `"standard" | "pinned"`. */
+    suspend fun setSessionHistoryRetention(sessionId: String, historyRetention: String): Unit = Unit
+
     /** `POST /api/sessions/:id/resume` — the returned id may differ (superseding spawn). */
     suspend fun resumeSession(sessionId: String, permissionMode: String? = null): ResumeSessionResponse
 

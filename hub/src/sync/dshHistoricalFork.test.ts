@@ -168,4 +168,78 @@ describe('DSH native historical fork', () => {
             type: 'error', code: 'boundary_moved'
         })
     })
+
+    it('forks a head-trimmed DSH session via tail_suffix and propagates prunedBeforeSeq to the child', async () => {
+        const { store, engine, rpc, nativeId } = fixture()
+        const trimmedSource = engine.getOrCreateSession('trimmed-source', {
+            path: '/tmp/project', host: 'test', machineId: 'machine', dshSessionId: nativeId, flavor: 'dsh'
+        }, { controlledByUser: false }, 'default')
+        engine.handleSessionAlive({ sid: trimmedSource.id, time: Date.now(), thinking: false, mode: 'remote' })
+
+        // Simulate messages 1..4199 pruned, leaving seq 4200..4204
+        const db = (store as unknown as { db: import('bun:sqlite').Database }).db
+        store.messages.addMessage(trimmedSource.id, { role: 'user', content: { type: 'text', text: 'turn 1' }, meta: { sentFrom: 'webapp' } }, 'tu1')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['tu1'], 100)
+        store.messages.addMessage(trimmedSource.id, { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'ans 1' } }, meta: { sentFrom: 'cli' } }, 'ta1')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['ta1'], 101)
+        store.messages.addMessage(trimmedSource.id, { role: 'user', content: { type: 'text', text: 'turn 2' }, meta: { sentFrom: 'webapp' } }, 'tu2')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['tu2'], 102)
+        store.messages.addMessage(trimmedSource.id, { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'ans 2' } }, meta: { sentFrom: 'cli' } }, 'ta2')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['ta2'], 103)
+        db.prepare('UPDATE messages SET seq = seq + 4199 WHERE session_id = ?').run(trimmedSource.id)
+        store.sessions.setSessionPrunedBeforeSeq(trimmedSource.id, 4200)
+        ;(engine as unknown as { sessionCache: { refreshSession: (id: string) => void } }).sessionCache.refreshSession(trimmedSource.id)
+
+        const childNative = `session-${randomUUID()}`
+        let sawAnchorMode: string | undefined
+        rpc.dshHistoricalFork = async (_machine, _namespace, request) => {
+            sawAnchorMode = request.anchorMode
+            return request.action === 'preview'
+                ? { type: 'preview', endSeq: 88 }
+                : { type: 'fork', nativeSessionId: childNative, operationId: request.operationId, endSeq: 88 }
+        }
+        rpc.spawnSession = async (...args) => {
+            const id = args[12]!
+            const child = engine.getSession(id)!
+            store.sessions.updateSessionMetadata(id, { ...child.metadata, dshSessionId: childNative }, child.metadataVersion, 'default')
+            engine.handleSessionAlive({ sid: id, time: Date.now(), mode: 'remote', thinking: false })
+            engine.handleSessionReady({ sid: id, time: Date.now() })
+            return { type: 'success', sessionId: id }
+        }
+
+        const preview = await engine.forkPreview(trimmedSource.id, 'default', 'message', 'tu2')
+        expect(preview.type).toBe('success')
+        expect(sawAnchorMode).toBe('tail_suffix')
+        if (preview.type !== 'success') throw new Error(preview.message)
+
+        const fork = await engine.forkConversation(trimmedSource.id, 'default', 'tu2', false, preview.preview.boundary)
+        expect(fork.type).toBe('success')
+        if (fork.type !== 'success') throw new Error(fork.message)
+        expect(store.sessions.getSession(fork.sessionId)?.prunedBeforeSeq).toBe(4200)
+    })
+
+    it('surfaces dsh_runner_upgrade_required when an older runner rejects anchorMode on a trimmed DSH session', async () => {
+        const { store, engine, rpc, nativeId } = fixture()
+        const trimmedSource = engine.getOrCreateSession('trimmed-legacy-runner', {
+            path: '/tmp/project', host: 'test', machineId: 'machine', dshSessionId: nativeId, flavor: 'dsh'
+        }, { controlledByUser: false }, 'default')
+        engine.handleSessionAlive({ sid: trimmedSource.id, time: Date.now(), thinking: false, mode: 'remote' })
+        store.messages.addMessage(trimmedSource.id, { role: 'user', content: { type: 'text', text: 't1' }, meta: { sentFrom: 'webapp' } }, 'lu1')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['lu1'], 100)
+        store.messages.addMessage(trimmedSource.id, { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'a1' } }, meta: { sentFrom: 'cli' } }, 'la1')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['la1'], 101)
+        store.messages.addMessage(trimmedSource.id, { role: 'user', content: { type: 'text', text: 't2' }, meta: { sentFrom: 'webapp' } }, 'lu2')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['lu2'], 102)
+        store.messages.addMessage(trimmedSource.id, { role: 'agent', content: { type: AGENT_MESSAGE_PAYLOAD_TYPE, data: { type: 'message', message: 'a2' } }, meta: { sentFrom: 'cli' } }, 'la2')
+        store.messages.markMessagesInvoked(trimmedSource.id, ['la2'], 103)
+        const db = (store as unknown as { db: import('bun:sqlite').Database }).db
+        db.prepare('UPDATE messages SET seq = seq + 99 WHERE session_id = ?').run(trimmedSource.id)
+
+        rpc.dshHistoricalFork = async () => { throw new Error('Invalid DSH fork request') }
+        const preview = await engine.forkPreview(trimmedSource.id, 'default', 'message', 'lu2')
+        expect(preview).toMatchObject({
+            type: 'error',
+            code: 'dsh_runner_upgrade_required'
+        })
+    })
 })

@@ -291,4 +291,24 @@ describe('DSH historical message fork in the chat', () => {
         expect(screen.queryAllByRole('button', { name: 'Rewind' })).toHaveLength(0)
         expect(forkPreview).not.toHaveBeenCalled()
     })
+
+    it('localizes dsh_history_unverifiable refusals cleanly instead of showing the raw hub exception', async () => {
+        const fork = vi.fn(async () => ({ sessionId: 'ses-child' }))
+        const forkPreview = vi.fn(async () => {
+            throw new ApiError(
+                'HTTP 409 Conflict',
+                409,
+                undefined,
+                JSON.stringify({
+                    error: 'Stored Berry Bot history does not have a verifiable DSH turn shape',
+                    code: 'dsh_history_unverifiable'
+                })
+            )
+        })
+        render(shell({ session: makeSession(true), machines: machinesWithCapability(MACHINE_CAPABILITIES.DshHistoricalFork), forkPreview, fork }))
+
+        fireEvent.click((await screen.findAllByRole('button', { name: 'Fork' }))[0])
+        await screen.findByText(/cannot verify a DSH fork boundary/i)
+        expect(screen.queryByText(/Stored Berry Bot history does not have a verifiable DSH turn shape/)).toBeNull()
+    })
 })

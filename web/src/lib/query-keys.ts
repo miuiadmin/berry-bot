@@ -24,6 +24,7 @@ export const queryKeys = {
     attendedUpgrades: ['machines', 'attended-upgrade'] as const,
     /** The Core's own upgrade: live phase while it runs, the last receipt after. */
     hubUpgrade: ['hub-upgrade'] as const,
+    dbPrune: ['db-prune'] as const,
     sqliteStorage: ['sqlite-storage'] as const,
     hubSettings: ['hub-settings'] as const,
     agentModelConfig: ['agent-model-config'] as const,

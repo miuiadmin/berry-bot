@@ -1172,6 +1172,8 @@ internal fun ChatScreen(
                         } else {
                             null
                         },
+                        historyRetentionPinned = state.header.historyRetentionPinned,
+                        onToggleHistoryRetention = viewModel::toggleHistoryRetention,
                         // Web `handleCopyReference`: the reference is built from the title the
                         // header shows and this session's id, then said with the same toast the
                         // list's row uses.
@@ -2212,6 +2214,8 @@ internal fun SessionOverflowMenu(
     translateInputEnabled: Boolean = false,
     /** A translate toggle is on its way to the hub: the row stands disabled meanwhile. */
     translateTogglePending: Boolean = false,
+    onToggleHistoryRetention: (() -> Unit)? = null,
+    historyRetentionPinned: Boolean = false,
     /** null ⇒ no Copy-reference row (web `session.action.copyReference`). */
     onCopyReference: (() -> Unit)? = null,
     /**
@@ -2438,6 +2442,24 @@ internal fun SessionOverflowMenu(
                 onClick = {
                     open = false
                     onToggleTranslateInput()
+                },
+            )
+            BerryActionMenuGap()
+        }
+        if (onToggleHistoryRetention != null) {
+            BerryActionMenuItem(
+                text = stringResource(
+                    if (historyRetentionPinned) {
+                        R.string.sessions_action_unpin_history_retention
+                    } else {
+                        R.string.sessions_action_pin_history_retention
+                    },
+                ),
+                icon = if (historyRetentionPinned) BerryIcons.PinFilled else BerryIcons.Pin,
+                modifier = Modifier.testTag("chat-menu-history-retention"),
+                onClick = {
+                    open = false
+                    onToggleHistoryRetention()
                 },
             )
             BerryActionMenuGap()
