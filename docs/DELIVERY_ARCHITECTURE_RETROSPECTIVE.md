@@ -80,3 +80,16 @@ unknown。讽刺的是握手早就带了答案（`apiSession.ts:618-625` 的 `de
 验证：hub **4118 例 0 失败**、web 7667、shared 842、Android 三个套件全绿；`gen:contracts:check` 在 CI 里拦漂移。
 
 仍然记在账上的（下一轮）：类别 C 的"能力门禁与实现同维度"（把 `deliveryVerify` 从机器维度下沉到会话握手）、类别 E 的"故障对外零证据"（等待原因与到期时间投影到界面）、类别 A 的升级侧"接受≠验证"。
+
+## 落地（二）：复盘里剩下的三项（0.2.22）
+
+| 项 | 之前 | 现在 |
+|---|---|---|
+| 能力门禁与实现同维度 | `delivery-verify-v1` 按**机器**广播，dsh 的应答器在 socket 连接后才装；于是 dsh 会话永远"无能力"，其它启动器永远"有能力"却只会答 `unknown` | 心跳携带 `deliveryVerify`（由 `socket.data` 记录），hub 以**进程自报**为准；CLI 只在真的装了应答器时报 true，装上/卸下即发一次心跳；未装 → `unsupported`，不再假装问过 |
+| 超时被当成裁决 | 5s 无应答被写成 `unknown` → `unverified`，此后不再被扫描 | `askDeliveryVerification` 返回 null 时**不落库**，行留在原地，下一轮扫描再问 |
+| 故障对外零证据 | 六种等待各自返回，只有日志 | `session_tasks.waiting_reason` + `deadline_at` 两列，写等待时一起写、释放时一起清；Web「等待中 · 原因 · 到 HH:MM 自动跳过」、Android 同句四语言；`pendingError`、取消抱持两处都写 |
+| 升级"接受≠验证" | `nextAt = Infinity`，一次"已接受"就永不再问 | 复核窗口 `AUTO_UPGRADE_VERIFY_MS = 15min`：窗口内不问，窗口后仍报旧版本 → 说"安装没有落地"，并把尝试预算清零重驱动 |
+| 丢回执永久阻塞 | `unknown_outcome` 的 gate 条目留到 Core 重启 | `UNKNOWN_GATE_TTL_MS = 15min` 后条目过期，下一次请求重新读活证据 |
+| 循环从不播报"只能人工升" | `attendedUpgradeNotice` 构造了实例，`reconcile` 从不调用 | `unsupported`/`exhausted` 两种不动作都经 reporter 播报一次（设备 + 命令） |
+
+验收：hub **4123 例 0 失败**（新增 3 例：自动升复核/未落地播报、gate 到期、能力以心跳为准、超时不落库），web 7667，shared 842，Android 三套件全绿，`gen:contracts:check` 通过。CLI 全量里 `pingPeer` / `startHappyServer` / `codex` 桥等 250+ 失败在本轮改动前即存在于工作树（无改动时同文件同样失败），与投递/任务/升级三条线无关。

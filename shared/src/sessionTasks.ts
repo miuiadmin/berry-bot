@@ -17,6 +17,10 @@ import { z } from 'zod'
 /** localId prefix of the messages a task inserts (`berry-task:<taskId>:<n>`). */
 export const SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = 'hapi-task:'
 
+export const SESSION_TASK_WAITING_REASONS = ['prompt_not_taken', 'cancel_unconfirmed', 'delivery_unresolved'] as const
+export type SessionTaskWaitingReason = typeof SESSION_TASK_WAITING_REASONS[number]
+export const SessionTaskWaitingReasonSchema = z.enum(SESSION_TASK_WAITING_REASONS)
+
 export const SESSION_TASK_MIN_INTERVAL_MS = 60 * 1000
 export const SESSION_TASK_MAX_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000
 export const SESSION_TASK_MAX_ITEMS = 50
@@ -104,9 +108,16 @@ export const SessionTaskSchema = z.object({
     startAt: z.number(),
     lastRunAt: z.number().nullable(),
     lastError: SessionTaskErrorCodeSchema.nullable(),
+    /**
+     * What this task is waiting for right now, and when that wait runs out. Absent when nothing is waiting. A client
+     * shows these two together: a reason with an end, never "retrying" forever (2026-12-17 retrospective, category E).
+     */
+    waitingReason: SessionTaskWaitingReasonSchema.nullable().optional(),
+    deadlineAt: z.number().nullable().optional(),
     createdAt: z.number(),
     updatedAt: z.number()
 }).strict()
+
 
 export type SessionTask = z.infer<typeof SessionTaskSchema>
 

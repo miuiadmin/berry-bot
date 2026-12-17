@@ -126,6 +126,12 @@ export const SESSION_TASK_HAND_ONLY_PAUSE_AFTER = 3
  * run unattended.
  */
 export const SESSION_TASK_ADVANCE_GRACE_MIN_MS = 30 * 60_000
+
+/**
+ * How long a cancel the agent never confirmed can hold a prompt. The follow-up asks this long, then gives up and the
+ * task is released — the hold and its end are one number, so the wait cannot outlive the question.
+ */
+export const SESSION_TASK_CANCEL_HOLD_MAX_MS = 5 * 60_000
 export function advanceGraceFor(intervalMs: number): number {
     return Math.max(SESSION_TASK_ADVANCE_GRACE_MIN_MS, intervalMs * 2)
 }
@@ -334,9 +340,19 @@ export class SessionTaskRunner {
         // Woken for a prompt that is merely waiting (`queued`) and for one nobody could account for
         // (`indeterminate`/`unverified`/`absent`): a session that is not running is exactly the case where nobody else
         // will start it. A dispatch already under way needs no nudge, and a paused task wants none.
+        if (this.deps.promptHeld?.(localId)) {
+            // A cancel nobody confirmed holds this prompt. Say what it is waiting for and when that hold expires, instead
+            // of returning into a wait only a log line mentioned (retrospective, category E).
+            this.deps.store.sessionTasks.setWaiting(task.id, {
+                reason: 'cancel_unconfirmed',
+                deadlineAt: now + SESSION_TASK_CANCEL_HOLD_MAX_MS,
+            }, now)
+            this.changed(task)
+            return
+        }
         const wakeable = lookup.status === 'queued' || lookup.status === 'indeterminate'
         if (!wakeable || !session || task.state !== 'active'
-            || this.deps.promptHeld?.(localId) || this.fenced(task, session)) return
+            || this.fenced(task, session)) return
         const waiting = this.waitingSince.get(task.id)
         if (!session.active) {
             this.waitingSince.delete(task.id)
@@ -365,6 +381,12 @@ export class SessionTaskRunner {
 
     private pendingError(task: StoredSessionTask, code: SessionTaskErrorCode, now: number): void {
         if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
+        // The half a person could see: what it is waiting for, and when that wait runs out. Written with the wait, so it
+        // cannot drift from it; cleared by whatever frees the task (`settlePending`, `releaseUnresolved`, `markSent`).
+        this.deps.store.sessionTasks.setWaiting(task.id, {
+            reason: code === 'prompt_not_taken' ? 'prompt_not_taken' : 'cancel_unconfirmed',
+            deadlineAt: (task.nextRunAt ?? now) + advanceGraceFor(task.intervalMs),
+        }, now)
         this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
             outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
         this.deps.log?.('[session-task] awaiting consumption', {

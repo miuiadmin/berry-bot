@@ -1,7 +1,7 @@
 import { isNewerVersion } from './agentReleaseVersion'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
 import { canUpgradeRunnerOverWire } from '@berry/protocol/runnerCapabilities'
-import { AttendedUpgradeReporter, attendedUpgradeNotice } from './attendedUpgrade'
+import { AttendedUpgradeReporter, type AttendedUpgradeMachine, attendedUpgradeNotice } from './attendedUpgrade'
 import type { SyncEngine } from './syncEngine'
 
 /**
@@ -20,6 +20,12 @@ import type { SyncEngine } from './syncEngine'
  */
 export const AUTO_UPGRADE_INTERVAL_MS = 5 * 60_000
 /** After a failed attempt, the same device and version waits this long before the next try. */
+/**
+ * How long an accepted install is believed before the loop re-reads the device's version. Long enough for a hand-off on
+ * a busy machine, short enough that "accepted, never landed" is noticed inside one coffee break instead of never.
+ */
+export const AUTO_UPGRADE_VERIFY_MS = 15 * 60_000
+
 export const AUTO_UPGRADE_RETRY_MS = 30 * 60_000
 /** Attempts per device and version before the loop leaves it to a person (each logged). */
 export const AUTO_UPGRADE_MAX_ATTEMPTS = 3
@@ -124,16 +130,45 @@ export class AgentAutoUpgradeLoop {
             const key = JSON.stringify([machine.namespace, machine.id])
             const record = this.attempts.get(key)
             const decision = autoUpgradeDecision(machine, this.now(), record, this.options.target)
-            if (!decision.act) continue
+            if (!decision.act) {
+                // Named, not silently skipped: a device that needs one attended `runner upgrade` used to be invisible here,
+                // and an install accepted but never registered used to end as "exhausted" with nothing said. Both are the
+                // same gap — a fact the loop knows and nobody could read (2026-12-17 retrospective, categories A and E).
+                if (decision.reason === 'unsupported' || decision.reason === 'exhausted') {
+                    const notice = attendedUpgradeNotice(machine as unknown as AttendedUpgradeMachine, this.options.target)
+                    if (notice) {
+                        const line = this.attended.take(notice)
+                        if (line) {
+                            this.log(line)
+                            outcomes.push('skipped')
+                        }
+                    } else if (decision.reason === 'exhausted' && record && this.now() >= record.nextAt) {
+                        this.log(`[AUTO-UPGRADE] ${machine.id} accepted ${record.version} and never reported it; `
+                            + 'the install did not land — re-checking the device and trying again')
+                        // Say it once, then give the device a fresh budget: "exhausted" is a fact about the attempts, not a
+                        // verdict about the device. A build that never landed must not become permanent because the
+                        // counter ran out (2026-12-17 retrospective, category A).
+                        this.attempts.delete(key)
+                        outcomes.push('failed')
+                    }
+                }
+                continue
+            }
             // A lost response is not a refusal. Stop asking for this build during
             // this Core lifetime; an operator can reconcile it. Never log an RPC payload.
             const result = await this.options.upgrade(decision.machineId, decision.namespace)
                 .catch(() => ({type:'error' as const, code:'unknown_outcome'}))
+            // "Accepted" is not "installed": the only evidence this loop can act on is the device registering the new
+            // build (`happyCliVersion`), which is what `autoUpgradeDecision` reads on the next pass. So a success pauses
+            // the build for a bounded window and then re-reads; the old `nextAt: Infinity` meant a build that never
+            // landed was never asked about again for the life of the Core (2026-12-17 retrospective, category A).
             if (result.type === 'success') {
-                // Accepted, not yet reported: the device registers its new build when the hand-off lands. Until then it
-                // still says the old version, so the pause is what keeps the same upgrade from being asked for twice.
-                this.attempts.set(key, { version: decision.to, attempts: AUTO_UPGRADE_MAX_ATTEMPTS, nextAt: Infinity })
-                this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}`)
+                this.attempts.set(key, {
+                    version: decision.to,
+                    attempts: AUTO_UPGRADE_MAX_ATTEMPTS,
+                    nextAt: this.now() + AUTO_UPGRADE_VERIFY_MS,
+                })
+                this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}; re-reading in ${Math.round(AUTO_UPGRADE_VERIFY_MS / 60_000)}m`)
                 outcomes.push('upgraded')
                 continue
             }

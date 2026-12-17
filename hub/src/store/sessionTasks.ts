@@ -27,6 +27,10 @@ import { prepareCached } from './statementCache'
  * themselves, their runs stay until the retention below drops them.
  */
 
+/** Why a task is not moving right now, and when that answer expires. */
+export const WAITING_REASONS = ['prompt_not_taken', 'cancel_unconfirmed', 'delivery_unresolved'] as const
+export type WaitingReason = typeof WAITING_REASONS[number]
+
 /** How long an unaccounted prompt holds its task: `2 ×` the task's own interval, never less than half an hour. */
 export const SESSION_TASK_GRACE_INTERVALS = 2
 export const SESSION_TASK_GRACE_MIN_MS = 30 * 60_000
@@ -69,6 +73,9 @@ export type StoredSessionTask = {
     lastRunAt: number | null
     lastConsumedAt: number | null
     lastError: SessionTaskErrorCode | null
+    /** Why this task is not moving right now, and when the wait is due to end — written with the wait, cleared with it. */
+    waitingReason: WaitingReason | null
+    deadlineAt: number | null
     createdAt: number
     updatedAt: number
 }
@@ -104,6 +111,9 @@ type DbTaskRow = {
     last_run_at: number | null
     last_consumed_at: number | null
     last_error: string | null
+    /** Why it is not moving, and when that ends (`WAITING_REASONS`). Null when nothing is waiting. */
+    waiting_reason: string | null
+    deadline_at: number | null
     start_at: number
     created_at: number
     updated_at: number
@@ -152,6 +162,8 @@ export const SESSION_TASKS_TABLE_SQL = `
         last_run_at INTEGER,
         last_consumed_at INTEGER,
         last_error TEXT,
+        waiting_reason TEXT,
+        deadline_at INTEGER,
         start_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
@@ -217,6 +229,8 @@ function toStored(row: DbTaskRow): StoredSessionTask {
         lastRunAt: row.last_run_at,
         lastConsumedAt: row.last_consumed_at,
         lastError: row.last_error as SessionTaskErrorCode | null,
+        waitingReason: (row.waiting_reason as WaitingReason | null) ?? null,
+        deadlineAt: row.deadline_at ?? null,
         createdAt: row.created_at,
         updatedAt: row.updated_at
     }
@@ -256,6 +270,8 @@ export function toSessionTask(task: StoredSessionTask): SessionTask {
         startAt: task.startAt,
         lastRunAt: task.lastRunAt,
         lastError: task.lastError,
+        waitingReason: task.waitingReason,
+        deadlineAt: task.deadlineAt,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt
     }
@@ -511,6 +527,8 @@ export class SessionTaskStore {
                 UPDATE session_tasks
                 SET pending_local_id = NULL,
                     pending_since = NULL,
+                    waiting_reason = NULL,
+                    deadline_at = NULL,
                     next_run_at = CASE WHEN state = 'active' THEN MAX(COALESCE(next_run_at, ?), ?) ELSE NULL END,
                     last_error = NULL,
                     updated_at = ?
@@ -531,11 +549,26 @@ export class SessionTaskStore {
      * This is the clock's edge — the one that does not need the agent to answer anything. It is what keeps an
      * unresolvable delivery from stopping automation, which is worse than a recorded ambiguity.
      */
+    /**
+     * Say what a task is waiting for and when that wait ends. Every place that parks a task calls this and every place
+     * that frees it clears it, so the answer to "why is this not running?" is a column instead of a console line.
+     */
+    setWaiting(taskId: string, waiting: { reason: WaitingReason; deadlineAt: number } | null, now: number): boolean {
+        const result = prepareCached(this.db, `
+            UPDATE session_tasks
+            SET waiting_reason = ?, deadline_at = ?, updated_at = ?
+            WHERE id = ?
+        `).run(waiting?.reason ?? null, waiting?.deadlineAt ?? null, now, taskId)
+        return Number(result.changes) > 0
+    }
+
     releaseUnresolved(taskId: string, params: { nextRunAt: number | null; now: number }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = NULL,
                  pending_since = NULL,
+                 waiting_reason = NULL,
+                 deadline_at = NULL,
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
                  last_error = NULL,
                  updated_at = ?

@@ -329,6 +329,11 @@ export interface ClientToServerEvents {
         sid: string
         time: number
         thinking: boolean
+        /**
+         * Whether this process can answer `verify-delivery` right now. It is installed by a launcher *after* the socket
+         * connects, so the handshake cannot be the only place the hub reads it (2026-12-17 retrospective, category C).
+         */
+        deliveryVerify?: boolean
         mode?: 'local' | 'remote'
         permissionMode?: PermissionMode
         model?: string | null

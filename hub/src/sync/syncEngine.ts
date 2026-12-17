@@ -11262,6 +11262,12 @@ export class SyncEngine {
      */
     private isSessionDeliveryVerifyCapable(session: Session): boolean {
         const socket = this.cliSocketOf(session.id)
+        // What the process said on its latest heartbeat is the truth: a launcher installs the answerer after the socket
+        // connects, so the connect-time handshake alone made every dsh session look incapable for its whole life and every
+        // non-dsh session look capable when no answerer existed (2026-12-17 retrospective, category C).
+        const reported = (socket as { data?: { deliveryVerify?: unknown } } | undefined)?.data?.deliveryVerify
+        if (reported === true) return true
+        if (reported === false) return false
         if ((socket?.handshake?.auth as { deliveryVerify?: unknown } | undefined)?.deliveryVerify === true) {
             return true
         }
@@ -11331,6 +11337,15 @@ export class SyncEngine {
         }
         const createdAtByLocalId = this.store.messages.getLocalMessageCreatedAt(sessionId, ids)
         const answer = await this.askDeliveryVerification(sessionId, ids, createdAtByLocalId)
+        if (answer === null) {
+            // No answer is not an answer. A 5s timeout, a busy event loop or a second process in the room used to be
+            // written down as `unknown` → `unverified`, which no sweep asks about again: one hiccup became a permanent
+            // "cannot verify". The rows stay where they are and the next sweep asks again.
+            return {
+                verdicts: ids.map((localId) => ({ localId, state: 'unknown' as const })),
+                unsupported: false,
+            }
+        }
         const verdicts = normalizeVerdicts(ids, answer)
         const now = Date.now()
         this.store.applyDeliveryVerdicts(

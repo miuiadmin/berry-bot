@@ -141,3 +141,37 @@ describe('a settled row stays settled', () => {
         expect(store.messages.getLocalMessageStates(sessionId, ['lid-closed'])[0]?.deliveryState).toBe('lost')
     })
 })
+
+describe('the capability is the process’s, and a timeout is not an answer', () => {
+    /**
+     * Two halves of the same retrospective finding (category C): the gate read a machine-level advertisement, so a dsh
+     * session whose answerer was installed *after* connecting looked incapable and every other launcher looked capable —
+     * and a five-second silence was written down as `unverified`, which nothing asks about again.
+     */
+    it('believes the latest heartbeat over the connect-time handshake', async () => {
+        const { engine, store, sessionId } = engineWithSession({ capable: false })
+        queueRow(store, sessionId, 'lid-1')
+        const socket = { data: { deliveryVerify: true }, handshake: { auth: { deliveryVerify: false } } }
+        ;(engine as any).cliSocketOf = () => socket
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) =>
+            ids.map((localId) => ({ localId, state: 'invoked' as const, invokedAt: 1 }))
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-1'])
+        expect(result.unsupported).toBe(false)
+        expect(result.verdicts).toEqual([{ localId: 'lid-1', state: 'invoked', invokedAt: 1 }])
+
+        // And a process that says it cannot answer is believed too: no ask, `unsupported`, rows untouched.
+        ;(engine as any).cliSocketOf = () => ({ data: { deliveryVerify: false }, handshake: { auth: { deliveryVerify: true } } })
+        const second = await engine.verifyDelivery(sessionId, 'default', ['lid-1'])
+        expect(second.unsupported).toBe(true)
+    })
+
+    it('leaves rows alone when the ask times out, so the next sweep can ask again', async () => {
+        const { engine, store, sessionId } = engineWithSession()
+        queueRow(store, sessionId, 'lid-slow')
+        ;(engine as any).askDeliveryVerification = async () => null
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-slow'])
+        expect(result.verdicts[0]?.state).toBe('unknown')
+        // Not persisted: silence is not a verdict, so the row is still the question it was.
+        expect(store.messages.getLocalMessageStates(sessionId, ['lid-slow'])[0]?.deliveryState).toBe('indeterminate')
+    })
+})

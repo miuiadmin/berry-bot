@@ -1,5 +1,6 @@
 package app.berry.companion.feature.chat
 
+import app.berry.companion.feature.chat.composer.ScheduleSend
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -269,7 +270,20 @@ private fun SessionTaskRow(
                             stringResource(R.string.tasks_paused_with_reason, taskErrorText(code))
                         } ?: stringResource(R.string.tasks_paused)
                         TaskStatusKind.HELD_UP -> taskErrorText(task.lastError.orEmpty())
-                        TaskStatusKind.WAITING -> stringResource(R.string.tasks_sent_waiting)
+                        // While a prompt is out, say what it waits for and when that wait ends: the hub records both with
+                        // the wait (web `tasks.waitingUntil`).
+                        TaskStatusKind.WAITING -> task.waitingReason?.let { reason ->
+                            val words = stringResource(
+                                when (reason) {
+                                    "prompt_not_taken" -> R.string.tasks_waiting_prompt_not_taken
+                                    "cancel_unconfirmed" -> R.string.tasks_waiting_cancel_unconfirmed
+                                    else -> R.string.tasks_waiting_delivery_unresolved
+                                }
+                            )
+                            task.deadlineAt?.let { deadline ->
+                                stringResource(R.string.tasks_waiting_until, words, ScheduleSend.formatScheduledTime(deadline))
+                            } ?: words
+                        } ?: stringResource(R.string.tasks_sent_waiting)
                         TaskStatusKind.STARTING -> stringResource(R.string.tasks_starting)
                         TaskStatusKind.DUE_NOW -> stringResource(R.string.tasks_due_now)
                         TaskStatusKind.NEXT_RUN -> stringResource(R.string.tasks_next_run, formatFutureRelativeTime(task.nextRunAt ?: now, now))

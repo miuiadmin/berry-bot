@@ -356,6 +356,15 @@ export function taskStatus(task: SessionTask, t: Translate, now: number = Date.n
         return { text, tone: 'warning', live: text }
     }
     if (task.pending) {
+        // While a prompt is out, say what the task is waiting for and when that wait ends: the hub records both with
+        // the wait, so this is not an inference from age (2026-12-17 retrospective, category E).
+        if (task.waitingReason) {
+            const reason = t(`tasks.waiting.${task.waitingReason}`)
+            const text = task.deadlineAt
+                ? t('tasks.waitingUntil', { reason, when: formatScheduledTime(task.deadlineAt) })
+                : reason
+            return { text, tone: 'normal', live: text }
+        }
         const text = t('tasks.sentWaiting')
         return { text, tone: 'normal', live: text }
     }

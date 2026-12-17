@@ -46,6 +46,9 @@ data class SessionTask(
     val lastRunAt: Long? = null,
     /** A [SessionTaskError]: why the last run did not go out. Clears on the next successful run. */
     val lastError: String? = null,
+    /** Why it is not moving, and when that wait ends (`shared/src/sessionTasks.ts`, `SESSION_TASK_WAITING_REASONS`). */
+    val waitingReason: String? = null,
+    val deadlineAt: Long? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 ) {

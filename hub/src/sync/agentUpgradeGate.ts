@@ -10,6 +10,8 @@ type Entry = {
     start: number
     target?: string
     force: boolean
+    /** When the entry was made: a lost receipt blocks for `UNKNOWN_GATE_TTL_MS`, then the next caller re-reads. */
+    startedAt: number
     operation: Promise<UpgradeOutcome>
     dispatched: boolean
     settled: boolean
@@ -17,6 +19,14 @@ type Entry = {
 
 /** One install per authenticated machine generation, shared by fleet automation,
  * Web and mobile. The RPC request completing is NOT a handoff receipt. */
+/**
+ * How long a lost post-dispatch receipt keeps blocking. A lost receipt is a fact about one moment, not a life sentence:
+ * without an end, a single unknown outcome refused every later request for the life of the process, and the only way out
+ * was to restart the Core (2026-12-17 retrospective, category A). After this, the entry is dropped and the next request
+ * re-reads live evidence (the runner's own `upgrade` phase) before doing anything.
+ */
+export const UNKNOWN_GATE_TTL_MS = 15 * 60_000
+
 export class AgentUpgradeGate {
     private readonly entries = new Map<string, Entry>()
 
@@ -28,11 +38,13 @@ export class AgentUpgradeGate {
         const conflict = (message: string): Promise<UpgradeOutcome> => Promise.resolve({type:'error',code:'upgrade_failed',message})
         if (!pid || !startedAt) return conflict('Agent identity is not ready; verify the running process')
         const prior = this.entries.get(key)
-        if (prior && prior.pid === pid && prior.start === startedAt) {
-            if ((target && target !== prior.target) || prior.force !== Boolean(request.force)) {
+        if (prior && Date.now() - prior.startedAt >= UNKNOWN_GATE_TTL_MS) this.entries.delete(key)
+        const held = this.entries.get(key)
+        if (held && held.pid === pid && held.start === startedAt) {
+            if ((target && target !== held.target) || held.force !== Boolean(request.force)) {
                 return conflict('Another Agent update is pending; verify its outcome before requesting a different update')
             }
-            return prior.operation
+            return held.operation
         }
         if (prior) this.entries.delete(key)
         // After Core restarts, rely on live, process-bound evidence. A matching
@@ -50,7 +62,7 @@ export class AgentUpgradeGate {
         }
         // Reserve before any await. A different generation can replace the slot
         // while the old reply is on the wire; cleanup is fenced by object identity.
-        const entry: Entry = { pid,start:startedAt,target,force:Boolean(request.force),dispatched:false,settled:false,
+        const entry: Entry = { pid,start:startedAt,target,force:Boolean(request.force),startedAt:Date.now(),dispatched:false,settled:false,
             operation: Promise.resolve().then(() => start(version => {
                 entry.target = version
                 entry.dispatched = true

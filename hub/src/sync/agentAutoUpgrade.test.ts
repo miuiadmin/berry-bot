@@ -71,9 +71,16 @@ describe('agent auto upgrade', () => {
         expect(await loop.pass()).toEqual(['upgraded', 'failed'])
         expect(upgrades).toEqual(['a', 'b'])
 
-        // The next pass inside the pause asks nothing of b, and nothing at all of the device that took it.
+        // The next pass inside the pause asks nothing of b. Device `a` did accept the install: at the verify window it has
+        // still not registered the new build, so the loop says the install never landed and gives it a fresh budget — the
+        // old expectation here was `[]`, i.e. a built that was accepted and never installed stayed silent forever.
         now += AUTO_UPGRADE_RETRY_MS / 2
-        expect(await loop.pass()).toEqual([])
+        expect(await loop.pass()).toEqual(['failed'])
+        expect(upgrades).toEqual(['a', 'b'])
+        // And the pass after that re-drives `a`, because a device that never landed is not a finished case. `b` is still
+        // inside its own retry pause, so it is not asked again yet.
+        expect(await loop.pass()).toEqual(['upgraded'])
+        expect(upgrades.filter((id) => id === 'a')).toHaveLength(2)
     })
 
     it('does nothing at all when the switch is off', async () => {

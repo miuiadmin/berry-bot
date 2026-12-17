@@ -17,6 +17,8 @@ type SessionAlivePayload = {
     sid: string
     time: number
     thinking?: boolean
+    /** Whether this process can answer `verify-delivery`; a launcher installs it after the socket connects. */
+    deliveryVerify?: boolean
     mode?: 'local' | 'remote'
     permissionMode?: PermissionMode
     model?: string | null

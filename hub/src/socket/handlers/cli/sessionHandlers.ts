@@ -35,6 +35,8 @@ type SessionAlivePayload = {
     sid: string
     time: number
     thinking?: boolean
+    /** Whether this process can answer `verify-delivery`; a launcher installs it after the socket connects. */
+    deliveryVerify?: boolean
     mode?: 'local' | 'remote'
     permissionMode?: PermissionMode
     model?: string | null
@@ -546,6 +548,11 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         if (!sessionAccess.ok) {
             emitAccessError('session', data.sid, sessionAccess.reason)
             return
+        }
+        // Remember what this process can do on this socket. The connect-time handshake is written once, before a launcher
+        // installs its `verify-delivery` answerer; the heartbeat is how a later install becomes visible.
+        if (typeof data.deliveryVerify === 'boolean') {
+            socket.data.deliveryVerify = data.deliveryVerify
         }
         onSessionAlive?.(data)
     })
