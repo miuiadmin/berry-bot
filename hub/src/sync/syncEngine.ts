@@ -2053,7 +2053,10 @@ export class SyncEngine {
         }
         // Every heartbeat is the session reporting itself; receipts may only conclude from these.
         const reported = this.sessionCache.getSession(payload.sid)
-        if (reported?.active) this.recovery?.checkpoint(reported)
+        if (reported?.active) {
+            this.recovery?.checkpoint(reported)
+            this.retireStaleArchivedFenceIfLive(payload.sid)
+        }
         this.receiptService?.observe(payload.sid, {
             thinking: reported?.thinking === true,
             active: reported?.active === true,
@@ -3615,8 +3618,10 @@ export class SyncEngine {
             if (!updated) return { type: 'not-found' }
         }
         if (resuming) {
-            // The user asked for the prompt to be delivered again: the wake count starts over.
+            // The user asked for the prompt to be delivered again: the wake count and refusal streak start over.
             this.sessionTaskRunner.forgetPrompt(task.pendingLocalId)
+            this.sessionTaskRunner.clearTaskRefusals(taskId)
+            this.retireStaleArchivedFenceIfLive(sessionId)
         }
         // maxRuns brought down to what already ran ends the task now that nothing is pending
         // (with a prompt pending, the acknowledgement ends it: SessionTaskRunner.completeSend).
@@ -3721,6 +3726,8 @@ export class SyncEngine {
         // The state change clears the stored error as well.
         const updated = store.update(taskId, { state: { paused: false, nextRunAt: now } }, now)
         if (!updated) return { type: 'not-found' }
+        this.sessionTaskRunner.clearTaskRefusals(taskId)
+        this.retireStaleArchivedFenceIfLive(sessionId)
         this.emitSessionTasksChanged(sessionId)
         this.runSessionTaskTick()
         return { type: 'queued', task: toSessionTask(updated) }
@@ -6980,6 +6987,28 @@ export class SyncEngine {
             if (heldFor !== sessionId) continue
             this.sessionTaskRunner.release(taskId)
             this.stops.offlineTaskHolds.delete(taskId)
+        }
+    }
+
+    /** Retire a stop fence once a human explicitly reopens or resumes the session, and release any task holds. */
+    private retireStopFenceOnReopen(namespace: string, sessionId: string, stopVersion: number | undefined): void {
+        if (stopVersion !== undefined && stopVersion > 0) {
+            this.recovery?.reopen(namespace, sessionId, stopVersion)
+        }
+        this.releaseOfflineTaskHolds(sessionId)
+        this.taskRunner?.clearSessionRefusals(sessionId)
+    }
+
+    /** Retire a stale `archived` stop fence when the session is live and unarchived (never overrides an explicit `stopped`/`aborted` fence). */
+    private retireStaleArchivedFenceIfLive(sessionId: string): void {
+        if (!this.recovery) return
+        const live = this.sessionCache?.getSession(sessionId)
+        if (!live?.active || live.metadata?.lifecycleState === 'archived') return
+        if (this.stops?.stopping?.has(sessionId) || this.stops?.requests?.has(sessionId)
+            || this.stops?.undoCliArchiveUntil?.has(sessionId) || this.archiveRequests?.has(sessionId)) return
+        if (this.recovery.retireStaleArchivedFence(live.namespace, sessionId)) {
+            this.releaseOfflineTaskHolds(sessionId)
+            this.taskRunner?.clearSessionRefusals(sessionId)
         }
     }
 
@@ -10836,11 +10865,14 @@ export class SyncEngine {
         if (access.session.active) {
             return { type: 'error', message: 'Session is active; hand it off before reopening locally', code: 'session_active' }
         }
+        const stopVersion = this.recovery?.stopFenceVersion(namespace, access.sessionId)
         const metadata = access.session.metadata
         if (metadata?.lifecycleState !== 'archived' || metadata.archivedBy !== 'hub') {
+            if (stopVersion !== -1) this.retireStopFenceOnReopen(namespace, access.sessionId, stopVersion)
             return { type: 'success', revived: false }
         }
         await this.sessionCache.clearSessionArchiveMetadata(access.sessionId)
+        if (stopVersion !== -1) this.retireStopFenceOnReopen(namespace, access.sessionId, stopVersion)
         return { type: 'success', revived: true }
     }
 
@@ -11345,8 +11377,7 @@ export class SyncEngine {
                 if (result.type === 'success' && stopVersion !== undefined && stopVersion > 0 && opts?.origin !== 'automatic') {
                     // The session is open again by someone's hand: the stop it was fenced by is answered for.
                     // A stop that landed while the resume was under way wrote a newer version and keeps its fence.
-                    this.recovery.reopen(namespace, sessionId, stopVersion)
-                    this.releaseOfflineTaskHolds(sessionId)
+                    this.retireStopFenceOnReopen(namespace, sessionId, stopVersion)
                 }
                 return result
             } finally {
@@ -11892,7 +11923,14 @@ export class SyncEngine {
         this.safeSetResuming(sessionId, Date.now())
         const promise = (async () => {
             try {
-                return await this.reopenSessionUnlocked(sessionId, namespace)
+                const stopVersion = this.recovery?.stopFenceVersion(namespace, sessionId)
+                const result = await this.reopenSessionUnlocked(sessionId, namespace)
+                if (result.type === 'success' && stopVersion !== -1) {
+                    // Explicit reopen by a human answers for a prior stop/archive fence (including when the
+                    // session was already active), while keeping any newer stop that landed concurrently.
+                    this.retireStopFenceOnReopen(namespace, sessionId, stopVersion)
+                }
+                return result
             } finally {
                 this.historyActionsInFlight.delete(sessionId)
                 this.reopenTails.delete(sessionId)

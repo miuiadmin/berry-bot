@@ -729,4 +729,65 @@ describe('SyncEngine.forceStopSession', () => {
         expect(h.store.sessionJobs.get(target.id, 'live')!.status).toBe('running')
         h.engine.stop()
     })
+
+    it('retires a stop/archived fence on reopenSession and clears prior task refusal streaks on resume', async () => {
+        const h = harness()
+        const target = h.running('reopen-retires-fence')
+        const task = h.store.sessionTasks.create({
+            sessionId: target.id,
+            kind: 'repeat',
+            items: ['loop'],
+            intervalMs: 60_000,
+            maxRuns: null,
+            startAt: Date.now() - 1000,
+            nextRunAt: Date.now() - 1000,
+            now: Date.now()
+        })
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        recovery.cancel(target.id, 'archived')
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(true)
+
+        // Drive the task into auto-paused `session_stopped` (3 refusals while fenced).
+        for (let i = 0; i < 3; i += 1) {
+            await h.tick()
+        }
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'paused', lastError: 'session_stopped' })
+
+        // Explicit reopen answers for the fence (even if the session is already active) and clears refusal streaks.
+        expect(await h.engine.reopenSession(target.id, target.namespace)).toMatchObject({ type: 'success' })
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+
+        const resumed = await h.engine.updateSessionTask(target.id, task.id, { paused: false })
+        expect(resumed).toMatchObject({ type: 'updated', task: { state: 'active', lastError: null } })
+        await new Promise((r) => setTimeout(r, 30))
+        await h.tick()
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', runCount: 1, lastError: null })
+        h.engine.stop()
+    })
+
+    it('heals a stale archived fence when the live unarchived session receives a task run or heartbeat', async () => {
+        const h = harness()
+        const target = h.running('live-archived-heal')
+        const task = h.store.sessionTasks.create({
+            sessionId: target.id,
+            kind: 'repeat',
+            items: ['loop-heal'],
+            intervalMs: 60_000,
+            maxRuns: null,
+            startAt: Date.now() + 60_000,
+            nextRunAt: Date.now() + 60_000,
+            now: Date.now()
+        })
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        recovery.cancel(target.id, 'archived')
+        h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, Date.now())
+        h.store.sessionTasks.setError(task.id, 'session_stopped', Date.now())
+
+        const ran = h.engine.runSessionTaskNow(target.id, task.id)
+        expect(ran.type).toBe('queued')
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+        await new Promise((r) => setTimeout(r, 30))
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', runCount: 1, lastError: null })
+        h.engine.stop()
+    })
 })

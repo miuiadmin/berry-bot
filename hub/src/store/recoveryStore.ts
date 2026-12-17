@@ -298,6 +298,12 @@ export class RecoveryStore {
             AND status='cancelled' AND intentVersion=?`, [namespace, sessionId, version])
     }
 
+    reopenArchived(namespace: string, sessionId: string): boolean {
+        const res = this.db.run(`UPDATE recovery_item SET current=0 WHERE namespace=? AND sessionId=? AND current=1
+            AND status='cancelled' AND reason='archived'`, [namespace, sessionId])
+        return res.changes > 0
+    }
+
     wake(namespace: string, machineId: string, now: number): void {
         // Inventory directly answers connectivity waits. For other verify results
         // coalesce reconnect bursts without postponing an already earlier check.

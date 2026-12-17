@@ -612,6 +612,18 @@ export class SessionTaskRunner {
         })
     }
 
+    /** Manual task resume / run-now resets prior hand-only refusal streaks so one explicit retry starts clean. */
+    clearTaskRefusals(taskId: string): void {
+        this.handOnlyRefusals.delete(taskId)
+    }
+
+    /** Reopening or resuming the session clears prior hand-only refusal streaks across all its tasks. */
+    clearSessionRefusals(sessionId: string): void {
+        for (const task of this.deps.store.sessionTasks.list(sessionId)) {
+            this.handOnlyRefusals.delete(task.id)
+        }
+    }
+
     private clearHandOnlyRefusals(taskId: string): void {
         this.handOnlyRefusals.delete(taskId)
     }

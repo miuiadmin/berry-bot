@@ -256,6 +256,20 @@ export class RecoveryCoordinator {
         this.guard(() => this.store.reopen(namespace, sessionId, version))
     }
 
+    /** Retires a stale `archived` stop fence once the session is demonstrably live and unarchived. */
+    retireStaleArchivedFence(namespace: string, sessionId: string): boolean {
+        try {
+            const key = this.key(namespace, sessionId)
+            const pending = this.waitingStops.get(key)
+            if (pending && pending.reason === 'archived') this.waitingStops.delete(key)
+            else this.flushStop(key)
+            return this.store.reopenArchived(namespace, sessionId)
+        } catch (error) {
+            console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
+            return false
+        }
+    }
+
     registered(namespace: string, machineId: string): void {
         // Registration invalidates the old inventory but supplies no evidence.
         // Wake once the first actual inventory arrives, not on both signals.
