@@ -148,7 +148,16 @@ export function projectDshForkProof(
     for (const row of messages) {
         // A missing, duplicated, or reordered persisted row makes this a
         // partial snapshot. Sequence here is an integrity check, not a DSH anchor.
-        if (row.sessionId !== messages[0]?.sessionId || row.seq !== expectedSeq++) unsupported()
+        // In trimmed-head mode, a pre-anchor gap resets the candidate suffix cleanly
+        // so an older deleted/cancelled row never breaks a clean tail_suffix proof.
+        if (row.sessionId !== messages[0]?.sessionId || row.seq < expectedSeq) unsupported()
+        if (row.seq > expectedSeq) {
+            if (!allowTrimmedHead || cut !== undefined) unsupported()
+            resetPreAnchorSuffix()
+            expectedSeq = row.seq + 1
+        } else {
+            expectedSeq++
+        }
         if (row.localId !== null) {
             if (!row.localId || localIds.has(row.localId)) unsupported()
             localIds.add(row.localId)

@@ -219,4 +219,27 @@ describe('Berry Bot historical DSH proof projection', () => {
         expect(proof.keptTurnCount).toBe(1)
         expect(proof.prefix.map(row => row.seq)).toEqual([6, 8, 9])
     })
+
+    it('resets pre-anchor suffix cleanly across a trimmed seq gap while failing closed on post-anchor gaps', () => {
+        const messages = [
+            { ...rows(user('older'))[0]!, seq: 4313, localId: 'local-4313' },
+            // seq 4314 deleted/cancelled before anchor
+            { ...rows(user('clean-1'))[0]!, seq: 4315, localId: 'local-4315' },
+            { ...rows(answer('answer-1'))[0]!, seq: 4316, localId: 'local-4316' },
+            { ...rows(ready)[0]!, seq: 4317, localId: 'local-4317' },
+            { ...rows(user('anchor'))[0]!, seq: 4318, localId: 'local-4318' },
+            { ...rows(answer('answer-2'))[0]!, seq: 4319, localId: 'local-4319' },
+        ]
+        const proof = projectDshForkProof(messages, 'local-4318', { allowTrimmedHead: true })
+        expect(proof.anchorMode).toBe('tail_suffix')
+        expect(proof.keptTurnCount).toBe(1)
+        expect(proof.prefix.map(row => row.seq)).toEqual([4315, 4316, 4317])
+
+        // A seq gap after the anchor still fails closed.
+        const postAnchorGap = [
+            ...messages.slice(0, -1),
+            { ...rows(answer('answer-2'))[0]!, seq: 4320, localId: 'local-4320' },
+        ]
+        expect(() => projectDshForkProof(postAnchorGap, 'local-4318', { allowTrimmedHead: true })).toThrow('verifiable DSH turn shape')
+    })
 })
