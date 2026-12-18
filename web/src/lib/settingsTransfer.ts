@@ -37,6 +37,8 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     'berry-composer-toolbar-layout',
     'berry.composer.richMentions',
     'berry-open-external-links-in-new-tab',
+    // 对话页是否自动加载图片/附件预览（显示设置里那个开关）
+    'berry-auto-load-chat-media',
     'berry-auto-bridge-transient-model-errors',
     'berry.sessionExportFormat',
     // Sessions, machines, files
