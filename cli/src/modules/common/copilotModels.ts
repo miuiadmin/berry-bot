@@ -4,6 +4,7 @@ import { asString, isObject } from '@berry/protocol';
 import type { CopilotModelsResponse, CopilotModelSummary } from '@berry/protocol/apiTypes';
 import { createCopilotBackend } from '@/copilot/utils/copilotBackend';
 import { getErrorMessage } from './rpcResponses';
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export interface ListCopilotModelsForCwdRequest {
     cwd?: string;
@@ -12,7 +13,7 @@ export interface ListCopilotModelsForCwdRequest {
 export type ListCopilotModelsForCwdResponse = CopilotModelsResponse;
 
 interface CacheEntry {
-    expiresAt: number;
+    ttl: Ttl;
     response: ListCopilotModelsForCwdResponse;
 }
 
@@ -203,7 +204,7 @@ async function runCopilotProbe(cwd: string): Promise<ListCopilotModelsForCwdResp
 export async function listCopilotModelsForCwd(cwd: string): Promise<ListCopilotModelsForCwdResponse> {
     const key = cwd || process.cwd();
     const cached = cache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cached && !ttlExpired(cached.ttl, Date.now())) {
         return cached.response;
     }
 
@@ -213,7 +214,7 @@ export async function listCopilotModelsForCwd(cwd: string): Promise<ListCopilotM
     }
 
     const promise = runCopilotProbe(key).then((response) => {
-        cache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, response });
+        cache.set(key, { ttl: ttlUntil('copilotModels:catalog', CACHE_TTL_MS, Date.now()), response });
         inflight.delete(key);
         return response;
     }).catch((error) => {

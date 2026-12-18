@@ -7,6 +7,7 @@ import { CodexAppServerClient } from '@/codex/codexAppServerClient';
 import { resolveModelCatalogArgs } from '@/codex/utils/modelCatalog';
 import { resolveCodexHome } from '@/codex/utils/codexHome';
 import { getErrorMessage } from './rpcResponses';
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export interface ListCodexModelsRequest {
     includeHidden?: boolean;
@@ -87,7 +88,7 @@ export function normalizeCodexModel(entry: unknown): CodexModelSummary | null {
 }
 
 interface CacheEntry {
-    expiresAt: number;
+    ttl: Ttl;
     fingerprint: string;
     models: CodexModelSummary[];
 }
@@ -133,7 +134,7 @@ async function catalogFingerprint(): Promise<string> {
 export async function listCodexModels(includeHidden: boolean = false): Promise<CodexModelSummary[]> {
     const fingerprint = await catalogFingerprint();
     const cached = cache.get(includeHidden);
-    if (cached && cached.fingerprint === fingerprint && cached.expiresAt > Date.now()) {
+    if (cached && cached.fingerprint === fingerprint && !ttlExpired(cached.ttl, Date.now())) {
         return cached.models;
     }
 
@@ -146,7 +147,7 @@ export async function listCodexModels(includeHidden: boolean = false): Promise<C
         .then((models) => {
             if (models.length > 0 && inflight.get(includeHidden)?.promise === promise) {
                 cache.set(includeHidden, {
-                    expiresAt: Date.now() + CACHE_TTL_MS,
+                    ttl: ttlUntil('codexModels:catalog', CACHE_TTL_MS, Date.now()),
                     fingerprint,
                     models
                 });

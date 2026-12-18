@@ -100,6 +100,19 @@ describe('no-bare-wait-field', () => {
     })
 })
 
+describe('no-bare-ttl-field', () => {
+    it('catches a cache entry whose lifetime is a number', () => {
+        expect(hits('no-bare-ttl-field', 'cli/src/modules/common/xModels.ts', '    expiresAt: number')).toHaveLength(1)
+    })
+
+    it('accepts a Ttl, the type definition, a wire lease, and a listed pending cache', () => {
+        expect(hits('no-bare-ttl-field', 'cli/src/modules/common/xModels.ts', '    ttl: Ttl')).toHaveLength(0)
+        expect(hits('no-bare-ttl-field', 'shared/src/wait.ts', 'type Ttl = { source: string; expiresAt: number }')).toHaveLength(0)
+        expect(hits('no-bare-ttl-field', 'shared/src/rpcMethods.ts', 'expiresAt: number')).toHaveLength(0)
+        expect(hits('no-bare-ttl-field', 'hub/src/web/routes/git.ts', '    expiresAt: number')).toHaveLength(0)
+    })
+})
+
 describe('no-long-literal-timer', () => {
     it('catches a long wait written as a bare number', () => {
         expect(hits('no-long-literal-timer', 'hub/src/sync/x.ts', 'this.timer = setTimeout(() => void tick(), 30_000)')).toHaveLength(1)

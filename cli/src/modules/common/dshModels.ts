@@ -3,11 +3,12 @@ import type { DshModelsResponse, DshReasoningEffortOption } from '@berry/protoco
 import { createDshBackend } from '@/dsh/utils/dshBackend'
 import { managedDshOverlayPath, withDshManagedModelConfigEnv } from '@/agentModelConfig/dshEnv'
 import { configuration } from '@/configuration'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export type ListDshModelsForMachineResponse = DshModelsResponse
 
 interface CacheEntry {
-    expiresAt: number
+    ttl: Ttl
     response: ListDshModelsForMachineResponse
 }
 
@@ -123,7 +124,7 @@ export function invalidateDshModelsCache(): void {
 
 export async function listDshModelsForMachine(): Promise<ListDshModelsForMachineResponse> {
     const now = Date.now()
-    if (cache && cache.expiresAt > now) {
+    if (cache && !ttlExpired(cache.ttl, now)) {
         return cache.response
     }
     if (inflight) {
@@ -131,7 +132,7 @@ export async function listDshModelsForMachine(): Promise<ListDshModelsForMachine
     }
     inflight = runDshModelsProbe()
         .then((response) => {
-            cache = { expiresAt: Date.now() + CACHE_TTL_MS, response }
+            cache = { ttl: ttlUntil('dshModels:catalog', CACHE_TTL_MS, Date.now()), response }
             return response
         })
         .catch((error: unknown) => {

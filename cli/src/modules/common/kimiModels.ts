@@ -5,6 +5,7 @@ import type { KimiModelSummary, KimiModelsResponse } from '@berry/protocol/apiTy
 import { readKimiLocalConfig } from '@/kimi/utils/config'
 import { logger } from '@/ui/logger'
 import { getErrorMessage } from './rpcResponses'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export interface ListKimiModelsForCwdRequest {
     cwd?: string
@@ -13,7 +14,7 @@ export interface ListKimiModelsForCwdRequest {
 export type ListKimiModelsForCwdResponse = KimiModelsResponse
 
 interface CacheEntry {
-    expiresAt: number
+    ttl: Ttl
     response: ListKimiModelsForCwdResponse
 }
 
@@ -191,7 +192,7 @@ export async function listKimiModelsForCwd(cwd: string): Promise<ListKimiModelsF
     if (!trimmed) return { success: false, error: 'cwd is required' }
 
     const cached = cache.get(trimmed)
-    if (cached && cached.expiresAt > Date.now()) return cached.response
+    if (cached && !ttlExpired(cached.ttl, Date.now())) return cached.response
 
     const running = inflight.get(trimmed)
     if (running) return running
@@ -200,7 +201,7 @@ export async function listKimiModelsForCwd(cwd: string): Promise<ListKimiModelsF
         try {
             const response = await runKimiProviderListProbe()
             if (response.success) {
-                cache.set(trimmed, { expiresAt: Date.now() + CACHE_TTL_MS, response })
+                cache.set(trimmed, { ttl: ttlUntil('kimiModels:catalog', CACHE_TTL_MS, Date.now()), response })
             }
             return response
         } catch (error) {

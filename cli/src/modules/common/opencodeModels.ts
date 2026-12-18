@@ -4,6 +4,7 @@ import { AcpStdioTransport } from '@/agent/backends/acp/AcpStdioTransport';
 import packageJson from '../../../package.json';
 import { getErrorMessage } from './rpcResponses';
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export interface ListOpencodeModelsForCwdRequest {
     cwd?: string;
@@ -12,7 +13,7 @@ export interface ListOpencodeModelsForCwdRequest {
 export type ListOpencodeModelsForCwdResponse = OpencodeModelsResponse;
 
 interface CacheEntry {
-    expiresAt: number;
+    ttl: Ttl;
     response: ListOpencodeModelsForCwdResponse;
 }
 
@@ -143,7 +144,7 @@ export async function listOpencodeModelsForCwd(
     }
 
     const cached = cache.get(trimmed);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cached && !ttlExpired(cached.ttl, Date.now())) {
         return cached.response;
     }
 
@@ -157,7 +158,7 @@ export async function listOpencodeModelsForCwd(
             const response = await runOpencodeProbe(trimmed);
             if (response.success) {
                 cache.set(trimmed, {
-                    expiresAt: Date.now() + CACHE_TTL_MS,
+                    ttl: ttlUntil('opencodeModels:catalog', CACHE_TTL_MS, Date.now()),
                     response
                 });
             }

@@ -5,13 +5,14 @@ import { getDefaultClaudeCodePath } from '@/claude/sdk/utils'
 import { withBunRuntimeEnv } from '@/utils/bunRuntime'
 import { killProcessByChildProcess } from '../../utils/process'
 import { getErrorMessage } from './rpcResponses'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export type ListClaudeModelsRequest = Record<string, never>
 
 export type ListClaudeModelsResponse = ClaudeModelsResponse
 
 interface CacheEntry {
-    expiresAt: number
+    ttl: Ttl
     response: ListClaudeModelsResponse
 }
 
@@ -244,7 +245,7 @@ export async function listClaudeModels(): Promise<ListClaudeModelsResponse> {
     const executable = getDefaultClaudeCodePath()
     const now = Date.now()
     const cached = cache.get(executable)
-    if (cached && cached.expiresAt > now) {
+    if (cached && !ttlExpired(cached.ttl, now)) {
         return cached.response
     }
 
@@ -257,7 +258,7 @@ export async function listClaudeModels(): Promise<ListClaudeModelsResponse> {
     const pending = runClaudeModelsProbe(executable)
         .then((response) => {
             if (cacheGeneration === generationAtStart) {
-                cache.set(executable, { expiresAt: Date.now() + CACHE_TTL_MS, response })
+                cache.set(executable, { ttl: ttlUntil('claudeModels:catalog', CACHE_TTL_MS, Date.now()), response })
             }
             return response
         })

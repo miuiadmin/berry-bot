@@ -6,13 +6,14 @@ import type { PiModelSummary, PiModelsResponse } from '@berry/protocol/apiTypes'
 import { parsePiModels } from '../../pi/schemas'
 import { killProcessByChildProcess } from '../../utils/process'
 import { getErrorMessage } from './rpcResponses'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export type ListPiModelsForMachineRequest = Record<string, never>
 
 export type ListPiModelsForMachineResponse = PiModelsResponse
 
 interface CacheEntry {
-    expiresAt: number
+    ttl: Ttl
     response: ListPiModelsForMachineResponse
 }
 
@@ -236,7 +237,7 @@ export function _resetPiModelsCacheForTests(): void {
 export async function listPiModelsForMachine(): Promise<ListPiModelsForMachineResponse> {
     const now = Date.now()
     const cached = cache.get('default')
-    if (cached && cached.expiresAt > now) {
+    if (cached && !ttlExpired(cached.ttl, now)) {
         return cached.response
     }
 
@@ -247,7 +248,7 @@ export async function listPiModelsForMachine(): Promise<ListPiModelsForMachineRe
 
     const pending = runPiModelsProbe()
         .then((response) => {
-            cache.set('default', { expiresAt: now + CACHE_TTL_MS, response })
+            cache.set('default', { ttl: ttlUntil('piModels:catalog', CACHE_TTL_MS, now), response })
             inflight.delete('default')
             return response
         })

@@ -22,6 +22,7 @@ import {
     isCursorAcpCatalogModelId,
     isCursorAcpWireModelId
 } from '@berry/protocol';
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 import {
     cursorProbeResponseHasWireCatalog,
     runCursorAcpModelProbe
@@ -163,14 +164,14 @@ function responseHasParameterizedWireIds(response: ListCursorModelsResponse): bo
 }
 
 interface CacheEntry {
-    expiresAt: number;
+    ttl: Ttl | null;
     response: ListCursorModelsResponse;
 }
 
 const CACHE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const cache: CacheEntry = {
-    expiresAt: 0,
+    ttl: null,
     response: { success: true, availableModels: [], currentModelId: null }
 };
 let inflight: Promise<ListCursorModelsResponse> | null = null;
@@ -292,7 +293,7 @@ async function runCursorModelProbe(): Promise<ListCursorModelsResponse> {
 async function applyInMemoryCache(response: ListCursorModelsResponse): Promise<ListCursorModelsResponse> {
     const enriched = await enrichCursorModelsWithCliSkus(response);
     if ((enriched.availableModels?.length ?? 0) > 0) {
-        cache.expiresAt = Date.now() + CACHE_TTL_MS;
+        cache.ttl = ttlUntil('cursorModels:catalog', CACHE_TTL_MS, Date.now());
         cache.response = enriched;
         writeSharedCursorModelsCache(enriched);
     }
@@ -310,7 +311,7 @@ async function listCursorModelsWhileAcpActive(): Promise<ListCursorModelsRespons
     if (shared) {
         return applyInMemoryCache(shared);
     }
-    if (cache.expiresAt > Date.now() && (cache.response.availableModels?.length ?? 0) > 0) {
+    if (!ttlExpired(cache.ttl, Date.now()) && (cache.response.availableModels?.length ?? 0) > 0) {
         const shared = readSharedCursorModelsCache();
         const cachedSkus = mergeCliModelSkus(
             cache.response.cliModelSkus ?? [],
@@ -331,7 +332,7 @@ export async function listCursorModels(): Promise<ListCursorModelsResponse> {
         return applyInMemoryCache({ success: true, ...acp });
     }
 
-    if (cache.expiresAt > Date.now() && (cache.response.availableModels?.length ?? 0) > 0) {
+    if (!ttlExpired(cache.ttl, Date.now()) && (cache.response.availableModels?.length ?? 0) > 0) {
         return enrichCursorModelsWithCliSkus(cache.response);
     }
 
@@ -390,7 +391,7 @@ export function seedCursorModelsCache(response: ListCursorModelsResponse): void 
 }
 
 export function _resetCursorModelsCacheForTests(): void {
-    cache.expiresAt = 0;
+    cache.ttl = null;
     cache.response = { success: true, availableModels: [], currentModelId: null };
     inflight = null;
     _resetSharedCursorModelsCacheForTests();

@@ -226,3 +226,16 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 门禁 9 条，其中 `no-bare-wait-field` 覆盖 `retryAt/backoffUntil/blockedUntil/pausedUntil/nextRetryAt/recycleRetryAt`。
 `expiresAt` 这类 TTL 字段**刻意不在门禁里**：全仓有 22 处（passkey 的一次性 store、git 缓存、会话访问缓存、relay 能力缓存、
 模型目录缓存…），要么全部换 `Ttl`、要么不拦；现在只在新代码用 `Ttl`，这笔账留着。
+
+## 彻底（七）：缓存寿命也用 `Ttl`，门禁第 10 条（0.2.37）
+
+- 九个模型目录缓存（`claudeModels` / `codexModels` / `copilotModels` / `cursorModels` / `dshModels` / `grokModels` /
+  `kimiModels` / `opencodeModels` / `piModels`）从 `expiresAt: number` 换成 `ttl: Ttl`（`ttlUntil('<name>:catalog', CACHE_TTL_MS, now)`），
+  读取改 `!ttlExpired(cache.ttl, now)`；`cursorModels` 的"空缓存"哨兵从 `expiresAt: 0` 变成 `ttl: null`（`ttlExpired(null)` 为真）。
+- 门禁第 10 条 `no-bare-ttl-field`：`expiresAt: number` 一律报错；**例外写在规则里、带理由**——
+  `shared/src/wait.ts`（`Ttl` 自身的定义）、`workGraph.ts` / `rpcMethods.ts`（协议上的租约字段，用的是对方机器的单调时钟）、
+  以及六个尚未迁移的有界 TTL 缓存（`git.ts`、`passkey.ts`、`socket/handlers/cli/index.ts`、`codexRemoteLauncher.ts`、
+  `agentQuotas.ts`、`sessionProxy.ts`）。规则自测 20 例，仓库 10 规则 0 命中。
+
+**为什么留例外而不是硬拦**：那六个是**有界** TTL（分钟级、有上限），不会像 `Infinity` 那样让等待变永远；把它们逐个换成 `Ttl`
+要动六处带测试的公共接口（如 `CachedGeneratedImage.expiresAt` 被路由与测试直接断言），下一轮再收。

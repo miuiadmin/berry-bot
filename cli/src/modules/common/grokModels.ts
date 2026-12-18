@@ -6,6 +6,7 @@ import { AcpStdioTransport } from '@/agent/backends/acp/AcpStdioTransport'
 import { assertSafeWindowsShellArg } from '@/grok/utils/windowsShellArgs'
 import { getErrorMessage } from './rpcResponses'
 import packageJson from '../../../package.json'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export interface ListGrokModelsForCwdRequest {
     cwd?: string
@@ -14,7 +15,7 @@ export interface ListGrokModelsForCwdRequest {
 export type ListGrokModelsForCwdResponse = GrokModelsResponse
 
 interface CacheEntry {
-    expiresAt: number
+    ttl: Ttl
     response: ListGrokModelsForCwdResponse
 }
 
@@ -210,7 +211,7 @@ export async function listGrokModelsForCwd(cwd: string): Promise<ListGrokModelsF
     if (!trimmed) return { success: false, error: 'cwd is required' }
 
     const cached = cache.get(trimmed)
-    if (cached && cached.expiresAt > Date.now()) return cached.response
+    if (cached && !ttlExpired(cached.ttl, Date.now())) return cached.response
 
     const running = inflight.get(trimmed)
     if (running) return running
@@ -219,7 +220,7 @@ export async function listGrokModelsForCwd(cwd: string): Promise<ListGrokModelsF
         try {
             const response = await runGrokModelsProbe(trimmed)
             if (response.success) {
-                cache.set(trimmed, { expiresAt: Date.now() + CACHE_TTL_MS, response })
+                cache.set(trimmed, { ttl: ttlUntil('grokModels:catalog', CACHE_TTL_MS, Date.now()), response })
             }
             return response
         } catch (error) {

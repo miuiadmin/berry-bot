@@ -100,8 +100,25 @@ export const RULES: Rule[] = [
         except: (file) => isTest(file),
     },
     {
+        id: 'no-bare-ttl-field',
+        why: 'a cache entry with a bare `expiresAt: number` has no source and no bound; entries carry a `Ttl` (ttlUntil/ttlExpired). A protocol lease field (a wire shape, not this process\'s cache) is listed here with its reason instead of silently passing',
+        dirs: ['hub/src', 'cli/src', 'shared/src'],
+        extensions: ['.ts'],
+        matches: (line) => /\bexpiresAt\s*:\s*number\b/.test(line),
+        except: (file) =>
+            isTest(file)
+            // The type itself, and the two wire shapes whose `expiresAt` is a lease on the *other* side of the protocol.
+            || file.endsWith('shared/src/wait.ts')
+            || file.endsWith('shared/src/workGraph.ts')
+            || file.endsWith('shared/src/rpcMethods.ts')
+            // Caches not yet migrated to `Ttl`; each is a bounded TTL, so nothing waits forever on them.
+            || ['hub/src/web/routes/git.ts', 'hub/src/web/routes/passkey.ts', 'hub/src/socket/handlers/cli/index.ts',
+                'cli/src/codex/codexRemoteLauncher.ts', 'cli/src/agent/agentQuotas.ts',
+                'cli/src/agentModelConfig/sessionProxy.ts'].some((pending) => file.endsWith(pending)),
+    },
+    {
         id: 'no-bare-wait-field',
-        why: 'a wait kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
+        why: 'a cache entry kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
         dirs: ['hub/src', 'cli/src', 'shared/src'],
         extensions: ['.ts'],
         matches: (line) =>
