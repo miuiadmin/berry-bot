@@ -6,6 +6,7 @@ import { CodexAppServerClient } from '../codexAppServerClient'
 import { AttachedIneligibleThreadError, loadedThreadIds, runAttachedRuntime, validateAttachedEndpoint, type AttachedStopReason } from './attached'
 import { AttachedHistoryChangedError } from './attachedHistory'
 import { string } from './gateway'
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 
 /** How long a thread the daemon refused is left alone before it is looked at again — a wait, so it has an end. */
 const DESKTOP_SYNC_PARKED_MS = 30 * 60_000
@@ -23,7 +24,8 @@ type DesktopSyncOptions = {
 /** One discovery connection, and one independently fenced bridge per loaded root. */
 export async function superviseDesktopThreads({ signal, discover, attach, checkSettings, report, pollMs = 1_000, retryMs = 15_000 }: DesktopSyncOptions): Promise<void> {
     const workers = new Map<string, { abort: AbortController; task: Promise<void> }>()
-    const retryAt = new Map<string, number>()
+    /** A wait per thread: when it may be attached again, and what happens then (try again). */
+    const retryWait = new Map<string, Wait>()
     let starting = false
     let discoveryError: string | undefined
     const stopWorkers = () => { for (const { abort } of workers.values()) abort.abort() }
@@ -46,9 +48,9 @@ export async function superviseDesktopThreads({ signal, discover, attach, checkS
             if (signal.aborted) break
             if (loaded) {
                 const current = loaded
-                for (const threadId of retryAt.keys()) if (!current.has(threadId)) retryAt.delete(threadId)
+                for (const threadId of retryWait.keys()) if (!current.has(threadId)) retryWait.delete(threadId)
                 for (const [threadId, worker] of workers) if (!current.has(threadId)) worker.abort.abort()
-                const next = !starting && [...current].find(id => !workers.has(id) && (retryAt.get(id) ?? 0) <= Date.now())
+                const next = !starting && [...current].find(id => !workers.has(id) && !waitBlocks(retryWait.get(id), Date.now()))
                 if (next) {
                     const abort = new AbortController()
                     starting = true
@@ -60,12 +62,12 @@ export async function superviseDesktopThreads({ signal, discover, attach, checkS
                         // `unavailable` is transient; anything else waits a full backoff, not forever — an `Infinity`
                         // here meant the thread was never looked at again for the life of the process.
                         if (!abort.signal.aborted) {
-                            retryAt.set(next, Date.now() + (reason === 'unavailable' ? retryMs : DESKTOP_SYNC_PARKED_MS))
+                            retryWait.set(next, waitFor('desktop:attach', reason === 'unavailable' ? retryMs : DESKTOP_SYNC_PARKED_MS, Date.now(), 'retry'))
                         }
                     }, error => {
                         if (abort.signal.aborted) return
                         const held = error instanceof AttachedHistoryChangedError || error instanceof AttachedIneligibleThreadError
-                        retryAt.set(next, Date.now() + (held ? DESKTOP_SYNC_PARKED_MS : retryMs))
+                        retryWait.set(next, waitFor('desktop:attach', held ? DESKTOP_SYNC_PARKED_MS : retryMs, Date.now(), 'retry'))
                         if (!(error instanceof AttachedIneligibleThreadError)) {
                             report?.(`Could not sync a desktop session: ${error instanceof Error ? error.message : String(error)}`)
                         }

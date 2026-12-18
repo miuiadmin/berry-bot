@@ -100,6 +100,17 @@ export const RULES: Rule[] = [
         except: (file) => isTest(file),
     },
     {
+        id: 'no-bare-wait-field',
+        why: 'a wait kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
+        dirs: ['hub/src', 'cli/src', 'shared/src'],
+        extensions: ['.ts'],
+        matches: (line) =>
+            // `new Map<string, number>()` / `field: number` whose name says it is a moment.
+            /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor)\b\s*(:\s*number|=|$)/.test(line)
+            && /Map<[^>]*number>|:\s*number|=\s*0/.test(line),
+        except: (file) => isTest(file),
+    },
+    {
         id: 'no-literal-delivery-states',
         why: 'four writers each carried their own `delivery_state IN (...)` list and they disagreed — a `lost` row read back as `queued`, a stale verdict overwrote a live row; the lists live in hub/src/store/deliveryStateMachine.ts now',
         dirs: ['hub/src', 'cli/src'],

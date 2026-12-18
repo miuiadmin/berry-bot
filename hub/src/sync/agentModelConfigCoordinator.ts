@@ -17,6 +17,7 @@ import {
 import type { AgentModelFlavorApplyResult } from '@berry/protocol/agentModelConfig'
 import { normalizeAgentModelConfigInput, type StoredAgentModelConfig } from '../config/agentModelConfig'
 import type { Machine } from './machineCache'
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 
 const FLAVORS: readonly AgentModelConfigFlavor[] = ['claude', 'dsh']
 const DEFAULT_BACKOFF_SCHEDULE_MS = [5_000, 15_000, 45_000, 120_000] as const
@@ -47,7 +48,8 @@ type MachineSyncRecord = {
     lastSyncAt: number | null
     lastError: string | null
     failureCount: number
-    nextRetryAt: number | null
+    /** When the next attempt may run (a `Wait`), or null when nothing is pending. */
+    nextRetryWait: Wait | null
     seenRpcRegister: boolean
     inFlight: Promise<ApplyAgentModelConfigResponse | null> | null
 }
@@ -166,7 +168,7 @@ export class AgentModelConfigCoordinator {
                 lastSyncAt: null,
                 lastError: null,
                 failureCount: 0,
-                nextRetryAt: null,
+                nextRetryWait: null,
                 seenRpcRegister: false,
                 inFlight: null,
             }
@@ -199,7 +201,7 @@ export class AgentModelConfigCoordinator {
         const record = this.getOrCreateRecord(event.machineId)
         record.seenRpcRegister = true
         // Reconnect / fresh runner registration resets backoff so recovery is immediate.
-        record.nextRetryAt = null
+        record.nextRetryWait = null
         // A flavor the machine could not support may be supportable now (the
         // launch settings changed with the restart), so ask again on every connect.
         const askAgain = hasUnsupportedFlavor(record.lastReport)
@@ -272,13 +274,13 @@ export class AgentModelConfigCoordinator {
             if (summarizeFlavorStates(record.lastReport?.flavors ?? {}) !== 'error') {
                 record.lastError = null
                 record.failureCount = 0
-                record.nextRetryAt = null
+                record.nextRetryWait = null
             }
             return
         }
 
         if (record.inFlight) return
-        if (trigger === 'heartbeat' && record.nextRetryAt !== null && this.now() < record.nextRetryAt) {
+        if (trigger === 'heartbeat' && waitBlocks(record.nextRetryWait, this.now())) {
             return
         }
 
@@ -316,21 +318,21 @@ export class AgentModelConfigCoordinator {
                 if (response.ok) {
                     record.lastError = null
                     record.failureCount = 0
-                    record.nextRetryAt = null
+                    record.nextRetryWait = null
                 } else {
                     const errMsg = response.error
                         ?? firstFlavorError(response.flavors)
                         ?? 'Runner failed to apply model configuration'
                     record.lastError = clampError(errMsg)
                     record.failureCount += 1
-                    record.nextRetryAt = this.now() + this.computeBackoffMs(record.failureCount)
+                    record.nextRetryWait = waitFor('model-config:retry', this.computeBackoffMs(record.failureCount), this.now(), 'retry')
                 }
                 return response
             } catch (error) {
                 const message = error instanceof Error ? error.message : 'Failed to push model configuration'
                 record.lastError = clampError(message)
                 record.failureCount += 1
-                record.nextRetryAt = this.now() + this.computeBackoffMs(record.failureCount)
+                record.nextRetryWait = waitFor('model-config:retry', this.computeBackoffMs(record.failureCount), this.now(), 'retry')
                 if (options.throwOnError) {
                     throw error
                 }
@@ -371,7 +373,7 @@ export class AgentModelConfigCoordinator {
             // Fresh revision resets backoff state across all machines.
             for (const record of this.records.values()) {
                 record.failureCount = 0
-                record.nextRetryAt = null
+                record.nextRetryWait = null
                 record.lastError = null
             }
 

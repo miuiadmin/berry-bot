@@ -1,3 +1,4 @@
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmod, link, lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,8 +45,9 @@ export class ObservationOutbox {
     private disk = Promise.resolve()
     private owner = ''
     private enabled = false
-    private probeAt = 0
-    private retryAt = 0
+    /** When the next flush may run (a `Wait`), and the probe's own deadline. */
+    private retryWait: Wait | null = null
+    private probeWait: Wait | null = null
     private delay = 1000
     private timer?: ReturnType<typeof setInterval>
     private cancel?: () => void
@@ -62,7 +64,8 @@ export class ObservationOutbox {
         if (this.timer) return
         const owner = randomUUID()
         this.owner = owner
-        this.probeAt = this.retryAt = 0
+        this.probeWait = null
+        this.retryWait = null
         this.delay = 1000
         this.timer = setInterval(() => { void this.flush() }, OBSERVATION_FLUSH_MS)
         this.timer.unref()
@@ -186,7 +189,7 @@ export class ObservationOutbox {
     private async drain(owner: string): Promise<void> {
         const active = () => this.timer && this.owner === owner
         // Probe immediately, in parallel with opening and validating the spool.
-        let initial = this.probeAt === 0 ? this.request([]) : undefined
+        let initial = this.probeWait === null ? this.request([]) : undefined
         while (active()) {
             await this.disk
             if (!active()) return
@@ -196,8 +199,8 @@ export class ObservationOutbox {
                 this.enqueue(() => this.remove(expired))
                 continue
             }
-            const probe = now >= this.probeAt
-            if (!probe && (!this.enabled || now < this.retryAt || !this.saved.size)) return
+            const probe = !waitBlocks(this.probeWait, now)
+            if (!probe && (!this.enabled || waitBlocks(this.retryWait, now) || !this.saved.size)) return
             const batch = probe ? [] : [...this.saved.values()].slice(0, 32)
             if (!probe) {
                 this.enqueue() // Check ownership again before replay.
@@ -208,13 +211,13 @@ export class ObservationOutbox {
             initial = undefined
             if (!active()) return
             if (reply?.ok !== true || typeof reply.enabled !== 'boolean') {
-                this.retryAt = Date.now() + this.delay
+                this.retryWait = waitFor('observation:flush', this.delay, Date.now(), 'retry')
                 this.delay = Math.min(30_000, this.delay * 2)
-                if (probe) this.probeAt = this.retryAt
+                if (probe) this.probeWait = this.retryWait
                 return
             }
             this.enabled = reply.enabled
-            if (probe) this.probeAt = Date.now() + 30_000
+            if (probe) this.probeWait = waitFor('observation:probe', 30_000, Date.now(), 'retry')
             if (!reply.enabled) {
                 this.pending.clear()
                 this.enqueue(() => this.remove([...this.saved.values()]))
@@ -222,7 +225,7 @@ export class ObservationOutbox {
             }
             if (!probe) {
                 this.delay = 1000
-                this.retryAt = 0
+                this.retryWait = null
                 this.enqueue(() => this.remove(batch))
             }
         }

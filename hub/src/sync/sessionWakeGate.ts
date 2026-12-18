@@ -1,3 +1,4 @@
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 import { waitUntilSessionActive } from './sessionJobWake'
 
 /**
@@ -72,7 +73,8 @@ export type SessionWakeGateDeps = {
 
 export class SessionWakeGate {
     private readonly inFlight = new Map<string, Promise<SessionWakeResult>>()
-    private readonly backoffUntil = new Map<string, number>()
+    /** One `Wait` per session: a wake that failed is deferred until its backoff ends (`shared/src/wait.ts`). */
+    private readonly backoff = new Map<string, Wait>()
     private readonly failures = new Map<string, number>()
     private readonly lastFailureBySession = new Map<string, SessionWakeFailure>()
     /** Requested id → id the resume rotated it to; the requested row no longer exists. */
@@ -100,7 +102,7 @@ export class SessionWakeGate {
 
     /** Drop retry state for a session that no longer exists. */
     forget(sessionId: string): void {
-        this.backoffUntil.delete(sessionId)
+        this.backoff.delete(sessionId)
         this.failures.delete(sessionId)
         this.lastFailureBySession.delete(sessionId)
     }
@@ -118,7 +120,7 @@ export class SessionWakeGate {
         this.failures.set(sessionId, count)
         const base = this.deps.baseBackoffMs ?? 15_000
         const max = this.deps.maxBackoffMs ?? 60_000
-        this.backoffUntil.set(sessionId, this.now() + Math.min(base * 2 ** (count - 1), max))
+        this.backoff.set(sessionId, waitFor('wake:backoff', Math.min(base * 2 ** (count - 1), max), this.now(), 'retry'))
         const previous = this.lastFailureBySession.get(sessionId)
         const failure = { code, message }
         this.lastFailureBySession.set(sessionId, failure)
@@ -151,8 +153,7 @@ export class SessionWakeGate {
         if (session.stopped === true) {
             return this.fail(sessionId, 'user_stopped', 'Session was stopped by its owner')
         }
-        const blockedUntil = this.backoffUntil.get(sessionId)
-        if (blockedUntil !== undefined && blockedUntil > this.now()) return { type: 'deferred' }
+        if (waitBlocks(this.backoff.get(sessionId), this.now())) return { type: 'deferred' }
         // One budget for every process this hub starts by resuming: what this gate is running, plus what a run of
         // restarts is (it passes itself in as `reservedResumes`).
         const budget = this.deps.maxConcurrentResumes ?? SESSION_WAKE_MAX_CONCURRENT_RESUMES

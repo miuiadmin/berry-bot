@@ -1,3 +1,4 @@
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 import type { AgentMessage } from '@/agent/types'
 import { DshPluginToolTracker } from './dshPluginTools'
 import { readDshLaunchFingerprint } from './dshProfileFingerprint'
@@ -54,7 +55,8 @@ export class DshReloadGate {
     private readonly wait: (ms: number) => Promise<void>
     private readonly now: () => number
     private readonly tools = new DshPluginToolTracker()
-    private readonly candidateFailures = new Map<string, { delay: number; retryAt: number }>()
+    /** A failed candidate waits a `Wait`: source, deadline and what happens then (here: try again). */
+    private readonly candidateFailures = new Map<string, { delay: number; wait: Wait }>()
     /** undefined before the first spawn; null for a spawn during a write. */
     private spawnedWith: string | null | undefined
     private restartRequested = false
@@ -107,7 +109,7 @@ export class DshReloadGate {
         // Keep the most recently failed generations without growing for the
         // full lifetime of a session that sees many updates.
         this.candidateFailures.delete(fingerprint)
-        this.candidateFailures.set(fingerprint, { delay, retryAt: this.now() + delay })
+        this.candidateFailures.set(fingerprint, { delay, wait: waitFor('dsh:reload-candidate', delay, this.now(), 'retry') })
         if (this.candidateFailures.size > MAX_REMEMBERED_CANDIDATES) {
             const oldest = this.candidateFailures.keys().next()
             if (!oldest.done) this.candidateFailures.delete(oldest.value)
@@ -117,7 +119,7 @@ export class DshReloadGate {
     /** The catalog can reuse this backoff even when it has no active child. */
     isCandidateCoolingDown(fingerprint: string): boolean {
         const failure = this.candidateFailures.get(fingerprint)
-        return failure !== undefined && this.now() < failure.retryAt
+        return failure !== undefined && waitBlocks(failure.wait, this.now())
     }
 
     /** Clear the backoff after success without changing the running child's baseline. */

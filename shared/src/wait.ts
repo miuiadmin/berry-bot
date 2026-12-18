@@ -38,6 +38,19 @@ export function waitRemainingMs(wait: Wait, now: number): number {
     return Math.max(0, wait.deadlineAt - now)
 }
 
+/**
+ * Is this wait still blocking at `now`? `undefined` is "no wait" — not blocking. The one question every read site asks,
+ * so no caller has to remember whether a deadline means `<` or `<=`.
+ */
+export function waitBlocks(wait: Wait | undefined | null, now: number): boolean {
+    return wait !== undefined && wait !== null && now < wait.deadlineAt
+}
+
+/** A wait that ends `ms` from `now` — the constructor for the common "blocked for the next N minutes" case. */
+export function waitFor(source: string, ms: number, now: number, onExpiry: WaitExpiry = 'retry'): Wait {
+    return waitUntil(source, now + ms, onExpiry)
+}
+
 /** One line for a log: `auto-upgrade wait ends in 15m (retry)`. */
 export function describeWait(wait: Wait, now: number): string {
     const remaining = waitRemainingMs(wait, now)

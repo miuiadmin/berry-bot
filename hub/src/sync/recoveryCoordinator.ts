@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DshResumeBinding } from '@berry/protocol/rpcMethods'
 import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore, type RecoveryCause, type RecoveryItem, type RecoveryRow, type RecoveryTarget } from '../store/recoveryStore'
+import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 
 /** How often the recovery coordinator looks for a due item. */
 const RECOVERY_TICK_MS = 1000
@@ -45,7 +46,8 @@ export class RecoveryCoordinator {
     private stopped = false
     /** Consecutive failed rounds: each one lengthens the pause between ticks (the circuit). */
     private failures = 0
-    private pausedUntil = 0
+    /** A pause after repeated failures — a `Wait`, so "until when" has one answer. */
+    private pauseWait: Wait | null = null
 
     constructor(readonly store: RecoveryStore, private readonly sources: Sources) {
         this.now = sources.now ?? Date.now
@@ -327,14 +329,14 @@ export class RecoveryCoordinator {
 
     async tick(): Promise<void> {
         if (this.stopped || this.inFlight.size >= 8) return
-        if (this.now() < this.pausedUntil) return
+        if (waitBlocks(this.pauseWait, this.now())) return
         try {
             await this.round()
             this.failures = 0
         } catch (error) {
             // Bounded backoff, not a tight loop against a store that will not answer.
             this.failures += 1
-            this.pausedUntil = this.now() + Math.min(60_000, 1000 * 2 ** Math.min(6, this.failures - 1))
+            this.pauseWait = waitFor('recovery:pause', Math.min(60_000, 1000 * 2 ** Math.min(6, this.failures - 1)), this.now(), 'retry')
             console.warn('[recovery] reconciliation deferred', error instanceof Error ? error.message : String(error))
         }
     }

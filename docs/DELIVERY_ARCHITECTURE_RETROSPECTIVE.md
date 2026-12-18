@@ -187,3 +187,27 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 | Android `TaskHistory` 缺 `session_stopped`、`waitingReason` 用 else 兜底 | `TASK_RUN_FAILURES = SessionTaskErrorCodes.ALL`，七个码各有句子（含四语言新文案）；等待原因用生成的 `SessionTaskWaitingReasons` 常量；测试不再自带一份 6 码清单 |
 
 同时扩展门禁到 8 条规则（`no-infinite-wait` 认 `?? Infinity` / `.set(…, Infinity)` / `Number.POSITIVE_INFINITY`；`no-long-literal-timer` 认回调内含逗号；`no-literal-delivery-states` 认列表；`no-undated-retry-record` 要求重试记录带 `wait`），仓库 8 规则 0 命中。
+
+## 彻底（五）：等待统一为 `Wait`，并让门禁禁止裸数字等待（0.2.35）
+
+`shared/src/wait.ts` 补了两个读端：
+
+- `waitBlocks(wait, now)` —— **唯一的"还挡着吗"**，`undefined/null` 表示没有等待，调用方不必再记 `<` 还是 `<=`；
+- `waitFor(source, ms, now, onExpiry)` —— "从现在起被挡 N 分钟"的标准构造。
+
+已改写成 `Wait` 的等待（原先都是 `Map<string, number>` 或 `number` 字段）：
+
+| 位置 | 原来 | 现在 |
+|---|---|---|
+| `sessionTaskRunner.retryAt` | `Map<string, number>`，`retryAt > now` | `Map<string, Wait>`，`waitBlocks` + `waitFor('task:send-retry')` |
+| `sessionWakeGate.backoffUntil` | `Map<string, number>` | `backoff: Map<string, Wait>`，`waitBlocks` |
+| `recoveryCoordinator.pausedUntil` | `number` | `pauseWait: Wait | null` |
+| `dshReloadGate.candidateFailures[].retryAt` | `number` | `wait: Wait`，`waitBlocks` |
+| `observationOutbox.retryAt / probeAt` | 两个 `number` | `retryWait / probeWait: Wait | null` |
+| `desktopSync.retryAt` | `Map<string, number>` | `retryWait: Map<string, Wait>` |
+| `agentModelConfigCoordinator.nextRetryAt` | `number | null` | `nextRetryWait: Wait | null` |
+
+**门禁第 9 条 `no-bare-wait-field`**：`retryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt` 这类"时间名"的
+`Map<..., number>()` 或 `: number` 字段一律报错，必须换成 `Wait`（读用 `waitBlocks`/`waitExpired`）。自测 18 例，仓库 9 规则 0 命中。
+
+仍未收口的：`syncEngine` 的 `dshRecycleRetryAt`、`spawnDedupe`，恢复存储里 SQL 侧的 `deadlineAt > ?` 谓词，以及"缓存 TTL / 单次 RPC 超时"这一类（它们不是等待，规则也刻意不拦）。

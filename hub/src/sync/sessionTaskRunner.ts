@@ -10,6 +10,7 @@ import {
     sessionTaskRunPreview,
     type StoredSessionTask
 } from '../store/sessionTasks'
+import { waitBlocks, waitFor, waitUntil, type Wait } from '@berry/protocol/wait'
 import type { SessionWakeResult, WakeableSession } from './sessionWakeGate'
 
 /**
@@ -149,7 +150,7 @@ export class SessionTaskRunner {
      * each other.
      */
     private readonly held = new Map<string, number>()
-    private readonly retryAt = new Map<string, number>()
+    private readonly retryAt = new Map<string, Wait>()
     /** Wake attempts so far, per pending prompt localId. */
     private readonly pendingWakeAttempts = new Map<string, number>()
     /** Continuous observation only: an explicit Retry starts its own grace. */
@@ -214,9 +215,9 @@ export class SessionTaskRunner {
     }
 
     private retryElapsed(taskId: string, now: number): boolean {
-        const retryAt = this.retryAt.get(taskId)
-        if (retryAt === undefined) return true
-        if (retryAt > now) return false
+        const wait = this.retryAt.get(taskId)
+        if (wait === undefined) return true
+        if (waitBlocks(wait, now)) return false
         this.retryAt.delete(taskId)
         return true
     }
@@ -271,7 +272,7 @@ export class SessionTaskRunner {
             if (error instanceof TaskSuperseded) return
             const current = this.deps.store.sessionTasks.getById(task.id)
             if (!current || current.state !== 'active' || current.runCount !== task.runCount) return
-            this.retryAt.set(task.id, this.now() + (this.deps.retryDelayMs ?? 15_000))
+            this.retryAt.set(task.id, waitFor('task:send-retry', this.deps.retryDelayMs ?? 15_000, this.now(), 'retry'))
             this.log('run failed', error, current)
             const failedAt = this.now()
             if (this.deps.store.sessionTasks.setError(current.id, 'send_failed', failedAt)) {
