@@ -1814,6 +1814,8 @@ export default {
   'settings.display.pinInProgressMode.all': 'Working & pending',
   'settings.display.keepUnreadSessionsVisible': 'Keep unread sessions visible',
   'settings.display.keepUnreadSessionsVisible.desc': 'Show unread sessions beyond the preview limit in expanded projects. Closed projects hide every session.',
+  'settings.display.autoLoadChatMedia': 'Auto-load chat media',
+  'settings.display.autoLoadChatMedia.desc': 'Load images and attachment previews when they scroll into view. Turn off to load each one by hand and watch its progress.',
   'settings.display.appBadge': 'Taskbar unread badge',
   'settings.notifications.title': 'Notifications',
   'settings.notifications.push': 'Push notifications on this device',

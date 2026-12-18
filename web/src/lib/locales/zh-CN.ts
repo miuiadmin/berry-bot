@@ -1818,6 +1818,8 @@ export default {
   'settings.display.pinInProgressMode.all': '工作中与待处理',
   'settings.display.keepUnreadSessionsVisible': '保持未读会话可见',
   'settings.display.keepUnreadSessionsVisible.desc': '展开项目时，未读会话不受预览数量限制。收起项目会隐藏所有会话。',
+  'settings.display.autoLoadChatMedia': '自动加载对话媒体',
+  'settings.display.autoLoadChatMedia.desc': '滚动到视口时自动取回图片与附件预览。关闭后每一条都需要手动加载，并显示传输进度。',
   'settings.display.appBadge': '任务栏未读角标',
   'settings.notifications.title': '通知',
   'settings.notifications.push': '在此设备上接收推送通知',

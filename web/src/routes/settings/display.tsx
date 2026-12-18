@@ -15,6 +15,7 @@ import { MAX_SESSION_PREVIEW_LIMIT, MIN_SESSION_PREVIEW_LIMIT, normalizeSessionP
 import { useThemeColors, type ThemeColorKeyId } from '@/hooks/useThemeColors'
 import { useSessionHeaderMetadata, type SessionHeaderMetadataKey } from '@/hooks/useSessionHeaderMetadata'
 import { useAppBadgePreference } from '@/hooks/useAppBadgePreference'
+import { useAutoLoadChatMedia } from '@/hooks/useAutoLoadChatMedia'
 import { useOpenExternalLinksInNewTab } from '@/hooks/useOpenExternalLinksInNewTab'
 import { SettingsChoiceGroup, SettingsFieldLabel, SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 import { useSessionListView } from '@/hooks/useSessionListView'
@@ -146,6 +147,7 @@ export default function SettingsDisplayPage() {
     const { pinInProgressMode, setPinInProgressMode } = usePinInProgressSessions()
     const { keepUnreadSessionsVisible, setKeepUnreadSessionsVisible } = useKeepUnreadSessionsVisible()
     const { appBadgeEnabled, setAppBadgeEnabled } = useAppBadgePreference()
+    const { autoLoadChatMedia, setAutoLoadChatMedia } = useAutoLoadChatMedia()
     const { openExternalLinksInNewTab, setOpenExternalLinksInNewTab } = useOpenExternalLinksInNewTab()
     const { preferences: sessionHeaderMetadata, setPreference: setSessionHeaderMetadata } = useSessionHeaderMetadata()
     const sessionHeaderOptions: ReadonlyArray<{ key: SessionHeaderMetadataKey; labelKey: string }> = [
@@ -197,6 +199,7 @@ export default function SettingsDisplayPage() {
                 />
                 <SettingsSwitch label={t('settings.display.keepUnreadSessionsVisible')} description={t('settings.display.keepUnreadSessionsVisible.desc')} checked={keepUnreadSessionsVisible} onChange={setKeepUnreadSessionsVisible} />
                 <SettingsSwitch label={t('settings.display.appBadge')} description={t('settings.display.appBadge.desc')} checked={appBadgeEnabled} onChange={setAppBadgeEnabled} />
+                <SettingsSwitch label={t('settings.display.autoLoadChatMedia')} description={t('settings.display.autoLoadChatMedia.desc')} checked={autoLoadChatMedia} onChange={setAutoLoadChatMedia} />
                 <SessionListViewToggles />
                 <SettingsChoiceGroup
                     label={t('settings.display.sessionListStatus')}

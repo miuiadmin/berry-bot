@@ -1812,6 +1812,8 @@ export default {
   'settings.display.pinInProgressMode.all': 'Работа и ожидание',
   'settings.display.keepUnreadSessionsVisible': 'Не скрывать непрочитанные сессии',
   'settings.display.keepUnreadSessionsVisible.desc': 'В раскрытом проекте непрочитанные сессии видны сверх лимита предпросмотра. Свёрнутый проект скрывает все строки.',
+  'settings.display.autoLoadChatMedia': 'Автозагрузка медиа в чате',
+  'settings.display.autoLoadChatMedia.desc': 'Загружать изображения и превью вложений при прокрутке в зону видимости. Выключите, чтобы загружать каждое вручную с отображением прогресса.',
   'settings.display.appBadge': 'Значок непрочитанного на панели задач',
   'settings.notifications.title': 'Уведомления',
   'settings.notifications.push': 'Push-уведомления на этом устройстве',

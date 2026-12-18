@@ -141,6 +141,10 @@ export function AttachmentItem(props: {
     const filenameRef = useRef<HTMLSpanElement>(null)
     const [isFilenameTruncated, setIsFilenameTruncated] = useState(false)
     const isUploading = status.type === 'running'
+    // 上传进度（chunked 上传每一块都报）：有数字就写出来，光一个转圈看不出是卡住还是 90%。
+    const uploadProgress = status.type === 'running' && typeof status.progress === 'number'
+        ? Math.max(0, Math.min(100, Math.round(status.progress)))
+        : null
     const isError = status.type === 'incomplete'
     const showRetry = isError && retryable !== false && !isParking
     const isRetryPending = isRetrying || props.retryingAttachmentIdsRef?.current.has(id) === true
@@ -246,8 +250,18 @@ export function AttachmentItem(props: {
                     <DragHandle {...props.dragHandleProps} />
                 ) : null}
                 {isUploading ? (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
-                        <Spinner size="sm" label={null} className="text-white" />
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45">
+                        {uploadProgress === null
+                            ? <Spinner size="sm" label={null} className="text-white" />
+                            : <span className="text-[11px] font-medium text-white" data-testid="attachment-upload-percent">{uploadProgress}%</span>}
+                        {uploadProgress !== null ? (
+                            <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+                                <span
+                                    className="block h-full bg-white transition-[width]"
+                                    style={{ width: `${uploadProgress}%` }}
+                                />
+                            </span>
+                        ) : null}
                     </div>
                 ) : null}
                 {!isParking ? (
@@ -285,7 +299,11 @@ export function AttachmentItem(props: {
             ) : props.dragHandleProps && !isError ? (
                 <DragHandle {...props.dragHandleProps} isFile />
             ) : null}
-            {isUploading ? <Spinner size="sm" label={null} className="text-[var(--app-hint)]" /> : null}
+            {isUploading ? (
+                uploadProgress === null
+                    ? <Spinner size="sm" label={null} className="text-[var(--app-hint)]" />
+                    : <span className="w-9 shrink-0 text-right text-xs tabular-nums text-[var(--app-hint)]" data-testid="attachment-upload-percent">{uploadProgress}%</span>
+            ) : null}
             {isError && (!showRetry || isParking) ? (
                 <span data-testid="attachment-error-icon" className="text-red-500">
                     <span aria-hidden="true">

@@ -1702,6 +1702,8 @@ export default {
   'settings.display.pinInProgressMode.all': '作業中と保留中',
   'settings.display.keepUnreadSessionsVisible': '未読セッションを表示したままにする',
   'settings.display.keepUnreadSessionsVisible.desc': '展開したプロジェクトではプレビュー件数を超えても未読セッションを表示します。閉じたプロジェクトではすべての行が隠れます。',
+  'settings.display.autoLoadChatMedia': 'チャットのメディアを自動読み込み',
+  'settings.display.autoLoadChatMedia.desc': '表示領域に入った画像と添付プレビューを自動で読み込みます。オフにすると 1 件ずつ手動で読み込み、進捗を表示します。',
   'settings.display.appBadge': 'タスクバーの未読バッジ',
   'settings.notifications.title': '通知',
   'settings.notifications.push': 'このデバイスでのプッシュ通知',

@@ -419,9 +419,14 @@ export type GeneratedImageRequestOptions = {
     timeoutMs?: number | null
 }
 
+/** 一次传输的进度：已收字节与总字节（服务端没给 Content-Length 时为 null）。 */
+export type TransferProgress = { loaded: number; total: number | null }
+
 export type RequestSignalOptions = {
     signal?: AbortSignal
     timeoutMs?: number | null
+    /** 下载进度回调：给了它，响应体按流读取，边读边报字节数（见 `readBodyWithProgress`）。 */
+    onProgress?: (progress: TransferProgress) => void
 }
 
 /**
@@ -4670,7 +4675,7 @@ export class ApiClient {
         attempt: number = 0,
         overrideToken?: string | null
     ): Promise<Blob> {
-        const { signal, timeoutMs } = options ?? {}
+        const { signal, timeoutMs, onProgress } = options ?? {}
         const waitMs = timeoutMs !== undefined ? timeoutMs : READ_REQUEST_TIMEOUT_MS
         const headers = new Headers()
         const liveToken = this.getToken ? this.getToken() : null
@@ -4712,7 +4717,24 @@ export class ApiClient {
                 failureNoted = true
                 throw new ApiError(`${errorLabel} (${response.status})`, response.status)
             }
-            return await response.blob()
+            if (!onProgress || !response.body) return await response.blob()
+            // 边读边报进度：把流切块累计，最后再拼成 Blob（与 response.blob() 得到同样的字节）。
+            const total = Number(response.headers.get('content-length') ?? NaN)
+            const reader = response.body.getReader()
+            const chunks: BlobPart[] = []
+            let loaded = 0
+            onProgress({ loaded: 0, total: Number.isFinite(total) && total > 0 ? total : null })
+            for (;;) {
+                const { done, value } = await reader.read()
+                if (done) break
+                if (value) {
+                    chunks.push(value)
+                    loaded += value.byteLength
+                    onProgress({ loaded, total: Number.isFinite(total) && total > 0 ? total : null })
+                }
+            }
+            const type = response.headers.get('content-type') ?? ''
+            return new Blob(chunks, type ? { type } : undefined)
         } catch (error) {
             const thrown = wait.gaveUp() ? new ApiTimeoutError('GET', waitMs as number) : error
             if (!failureNoted) this.noteTransportError(requestOrigin, thrown)
@@ -4745,12 +4767,12 @@ export class ApiClient {
         messageId: string,
         attachmentId: string,
         signal?: AbortSignal,
-        options?: { timeoutMs?: number | null }
+        options?: { timeoutMs?: number | null; onProgress?: (progress: TransferProgress) => void }
     ): Promise<Blob> {
         return await this.fetchBlobWithAuth(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/preview`,
             'Failed to fetch attachment preview',
-            { signal, timeoutMs: options?.timeoutMs }
+            { signal, timeoutMs: options?.timeoutMs, onProgress: options?.onProgress }
         )
     }
 
