@@ -51,6 +51,7 @@ const verdicts = stringTuple(deliverySource, 'export const DELIVERY_VERDICTS')
 const tasksSource = read('shared/src/sessionTasks.ts')
 const limits = numberConstants(tasksSource, 'SESSION_TASK_')
 const errorCodes = stringTuple(tasksSource, 'SessionTaskErrorCodeSchema = z.enum([')
+const waitingReasons = stringTuple(tasksSource, 'SESSION_TASK_WAITING_REASONS = [')
 
 const target = 'android/core/protocol/src/main/kotlin/app/berry/protocol/wire/GeneratedContracts.kt'
 const body = `// GENERATED FILE — do not edit by hand.
@@ -74,6 +75,13 @@ ${errorCodes.map((code) => kotlinConst(code.toUpperCase(), code)).join('\n')}
     val ALL: List<String> = listOf(${errorCodes.map((code) => `"${code}"`).join(', ')})
 }
 
+/** Why a task is waiting (SESSION_TASK_WAITING_REASONS) — a new reason must be named here, not fall into an else. */
+object SessionTaskWaitingReasons {
+${waitingReasons.map((reason) => kotlinConst(reason.toUpperCase(), reason)).join('\n')}
+
+    val ALL: List<String> = listOf(${waitingReasons.map((reason) => `"${reason}"`).join(', ')})
+}
+
 /** The task limits of \`shared/src/sessionTasks.ts\` — the hub enforces these; the client must offer the same bounds. */
 object SessionTaskLimits {
 ${limits.map(({ name, value }) => kotlinNumber(name.replace(/_/g, '_'), value)).join('\n')}
@@ -86,9 +94,9 @@ if (check) {
         console.error(`generate-contracts: ${target} is stale — run \`bun run gen:contracts\``)
         process.exit(1)
     }
-    console.log(`generate-contracts: ${target} is up to date (${verdicts.length} verdicts, ${errorCodes.length} codes, ${limits.length} limits)`)
+    console.log(`generate-contracts: ${target} is up to date (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${limits.length} limits)`)
 } else {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, body)
-    console.log(`generate-contracts: wrote ${target} (${verdicts.length} verdicts, ${errorCodes.length} codes, ${limits.length} limits)`)
+    console.log(`generate-contracts: wrote ${target} (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${limits.length} limits)`)
 }

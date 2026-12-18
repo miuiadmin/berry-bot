@@ -13,7 +13,7 @@
  */
 
 /** Where a row can be. `queued` is the only state any delivery query accepts. */
-export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost'
+export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost' | 'invoked'
 
 /**
  * Who caused an edge. `hub` is the Core's own hand-off, `verify` is an answer to `verify-delivery`, `clock` is the passage
@@ -42,6 +42,16 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'indeterminate', to: 'absent', actor: 'verify', why: 'the answer was absent, provably' },
     { from: 'indeterminate', to: 'lost', actor: 'verify', why: 'the answer was lost' },
 
+    // Consumption is the one automatic edge that ends a row. The column keeps a value (`NOT NULL`), and `invoked` is
+    // what it holds: the row was delivered, `invoked_at` says when, and no delivery query will look at it again
+    // (they all also require `invoked_at IS NULL`). Named here so no writer invents a state of its own.
+    { from: 'queued', to: 'invoked', actor: 'hub', why: 'messages-consumed / verify-delivery answered invoked' },
+    { from: 'dispatching', to: 'invoked', actor: 'hub', why: 'the agent consumed the prompt it was dispatched' },
+    { from: 'indeterminate', to: 'invoked', actor: 'hub', why: 'a late ack proved the agent took it' },
+    { from: 'unverified', to: 'invoked', actor: 'hub', why: 'a late ack proved the agent took it' },
+    { from: 'absent', to: 'invoked', actor: 'hub', why: 'a late ack proved the agent took it' },
+    { from: 'lost', to: 'invoked', actor: 'hub', why: 'a late ack proved the agent took it' },
+
     // The clock: a row nobody can account for is settled, and never resent on its own.
     { from: 'dispatching', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
     { from: 'indeterminate', to: 'lost', actor: 'clock', why: 'the grace expired and no process answered' },
@@ -61,8 +71,15 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
 /** Rows that are still asking a question: only these may take a new verdict. */
 export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified', 'absent']
 
-/** Rows a person has to release: no automatic path leaves them. */
-export const SETTLED_STATES: readonly DeliveryState[] = ['absent', 'lost']
+/** The rows a worker replacement may close: only a dispatch whose owner is gone, never a merely queued prompt. */
+export const DISPATCH_WITHOUT_OWNER: readonly DeliveryState[] = ['dispatching']
+
+/**
+ * Rows a person has to release. `lost` is terminal for automation (no automatic edge leaves it); `absent` is resolved
+ * for the answerer but stays reachable — a later ack may prove the agent took it after all, and the clock may close it.
+ * Listing `absent` as settled while the table still had `absent → lost` was a contradiction (2026-12-17 review).
+ */
+export const SETTLED_STATES: readonly DeliveryState[] = ['lost']
 
 /**
  * The states `to` may be entered from. With an actor, only that actor's edges; without one, the union — the generic writer

@@ -168,3 +168,22 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 | `no-undated-retry-record` | 带 `version:` 与 `attempts:` 的重试记录却没有 `wait:`——"重试到什么时候"没有答案 |
 
 自测 16 例；仓库 8 规则 0 命中。
+
+## 彻底（四）：把 12 个代理挑出的漏逐条关掉（0.2.27）
+
+| 复盘发现 | 处理 |
+|---|---|
+| `TASK_COLUMNS` 没有 `waiting_reason/deadline_at`，写进去读不出来 | 读列清单补齐；`waiting_reason/deadline_at` 改名为 `wait_source/wait_expires_at`，`setWaiting` 收 **`Wait`**（source + deadline），死分支变活 |
+| `pending_since` 没有回填，升级前的 pending 行永不被时钟释放 | `ensureDeliveryOwnership` 回填 `COALESCE(last_run_at, updated_at, created_at)`；**只在有需要且可写时执行**（无条件 UPDATE 曾让只读连接等写锁 20 分钟） |
+| `/clear` 重定向的 prompt 永不释放 | 新列 `pending_session_id`（`markSent` 写入目标会话）；`releaseExpired` 的 EXISTS 按 `COALESCE(pending_session_id, session_id)` 匹配，释放时把命中的 session 交给 `markMessagesVerified` |
+| `deadline_at` 与真实释放时刻两套算式 | 新增 `taskGraceMs()` / `graceDeadlineAt()`，SQL 与 runner 共用同一组常量、同一锚点 `pending_since` |
+| `markMessagesInvoked` 硬写 `delivery_state='queued'`（自动回可投递） | 消费写成命名状态 `invoked`（列 NOT NULL），并成为迁移表里 `hub` 的边；投影与 `getLocalMessageStates` 对 `invoked` 视为无状态 |
+| `absent` 同时是 UNRESOLVED 与 SETTLED | `SETTLED_STATES = ['lost']`，并把矛盾写进注释 |
+| `markDispatchingMessagesIndeterminate` 自带上游字面量 | 用 `DISPATCH_WITHOUT_OWNER`（表导出）——第一次改成 `deliveryFromStates('indeterminate','hub')` 时把 `queued` 也带进来了，13 个 ownership 测试当场红 |
+| `waitExpired` 不是"唯一判据" | 文档改为事实：只有升级循环与门禁采用 `Wait`，其余仍是手写比较（记在账上） |
+| `Infinity` 仍有 8 处 | `desktopSync` 的 `retryAt.set(… Infinity)` 改为 30 分钟停放；`withRetry` 默认 `maxAttempts = 100`；ACP `timeoutMs: Infinity` → 24h 上限；`agyModels` 的排序哨兵改 `MAX_SAFE_INTEGER` |
+| 一处匿名长定时器（`setInterval(…, 5_000)` 因回调含逗号漏过） | 命名 `INACTIVITY_SWEEP_MS`；规则改为"最后一个参数"匹配并覆盖 `web/src` |
+| 门禁自测从不执行 | CI 的 pitfalls gate 步骤追加 `bun test scripts/check-pitfalls.test.ts` |
+| Android `TaskHistory` 缺 `session_stopped`、`waitingReason` 用 else 兜底 | `TASK_RUN_FAILURES = SessionTaskErrorCodes.ALL`，七个码各有句子（含四语言新文案）；等待原因用生成的 `SessionTaskWaitingReasons` 常量；测试不再自带一份 6 码清单 |
+
+同时扩展门禁到 8 条规则（`no-infinite-wait` 认 `?? Infinity` / `.set(…, Infinity)` / `Number.POSITIVE_INFINITY`；`no-long-literal-timer` 认回调内含逗号；`no-literal-delivery-states` 认列表；`no-undated-retry-record` 要求重试记录带 `wait`），仓库 8 规则 0 命中。

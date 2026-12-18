@@ -2398,6 +2398,7 @@
     <string name="tasks_run_cancelled">Отменено</string>
     <string name="tasks_run_failed_reason_machine_offline">машина была офлайн</string>
     <string name="tasks_run_failed_reason_session_unavailable">сессия не была возобновлена</string>
+    <string name="tasks_run_failed_reason_session_stopped">сессия была остановлена</string>
     <string name="tasks_run_failed_reason_session_archived">сессия была в архиве</string>
     <string name="tasks_run_failed_reason_prompt_indeterminate">неизвестно, принял ли сообщение агент</string>
     <string name="tasks_run_failed_reason_prompt_not_taken">агент не принял сообщение</string>

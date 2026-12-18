@@ -42,6 +42,16 @@ export type WaitingReason = typeof WAITING_REASONS[number]
 export const SESSION_TASK_GRACE_INTERVALS = 2
 export const SESSION_TASK_GRACE_MIN_MS = 30 * 60_000
 
+/** How long an unaccounted prompt holds its task, for one interval — the one formula behind the SQL above. */
+export function taskGraceMs(intervalMs: number): number {
+    return Math.max(SESSION_TASK_GRACE_MIN_MS, intervalMs * SESSION_TASK_GRACE_INTERVALS)
+}
+
+/** The instant the clock releases a prompt that started waiting at `pendingSince`. */
+export function graceDeadlineAt(pendingSince: number, intervalMs: number): number {
+    return pendingSince + taskGraceMs(intervalMs)
+}
+
 /** Run-history rows kept per session; the oldest go first when a new one exceeds this. */
 export const SESSION_TASK_RUNS_MAX_PER_SESSION = 500
 /** Run-history rows older than this are deleted (the scheduler checks at most once an hour). */
@@ -75,6 +85,10 @@ export type StoredSessionTask = {
     nextRunAt: number | null
     /** localId of the prompt this task inserted and the CLI has not acknowledged. */
     pendingLocalId: string | null
+    /** When that prompt started waiting — the anchor the clock measures from. */
+    pendingSince: number | null
+    /** The session the prompt landed in: a `/clear` redirect sends it to another one. */
+    pendingSessionId: string | null
     /** When the task was meant to run first. Resuming a task that has not run yet keeps it. */
     startAt: number
     lastRunAt: number | null
@@ -115,6 +129,8 @@ type DbTaskRow = {
     run_count: number
     next_run_at: number | null
     pending_local_id: string | null
+    pending_since: number | null
+    pending_session_id: string | null
     last_run_at: number | null
     last_consumed_at: number | null
     last_error: string | null
@@ -141,7 +157,7 @@ type DbRunRow = {
     preview: string | null
 }
 
-const TASK_COLUMNS = `id, session_id, kind, state, items, interval_ms, max_runs, run_count, next_run_at, pending_local_id, last_run_at, last_consumed_at, last_error, waiting_reason, deadline_at, start_at, created_at, updated_at`
+const TASK_COLUMNS = `id, session_id, kind, state, items, interval_ms, max_runs, run_count, next_run_at, pending_local_id, pending_since, pending_session_id, last_run_at, last_consumed_at, last_error, waiting_reason, deadline_at, start_at, created_at, updated_at`
 const RUN_COLUMNS = `id, session_id, task_id, task_kind, run_number, local_id, outcome, scheduled_for, recorded_at, taken_at, detail, preview`
 
 /** The two statements `findRunnable` runs (over the partial indexes above); exported so the query-plan test pins exactly these. */
@@ -166,6 +182,7 @@ export const SESSION_TASKS_TABLE_SQL = `
         next_run_at INTEGER,
         pending_local_id TEXT,
         pending_since INTEGER,
+        pending_session_id TEXT,
         last_run_at INTEGER,
         last_consumed_at INTEGER,
         last_error TEXT,
@@ -232,6 +249,8 @@ function toStored(row: DbTaskRow): StoredSessionTask {
         runCount: row.run_count,
         nextRunAt: row.next_run_at,
         pendingLocalId: row.pending_local_id,
+        pendingSince: row.pending_since ?? null,
+        pendingSessionId: row.pending_session_id ?? null,
         startAt: row.start_at,
         lastRunAt: row.last_run_at,
         lastConsumedAt: row.last_consumed_at,
@@ -411,8 +430,8 @@ export class SessionTaskStore {
         prepareCached(this.db,
             `INSERT INTO session_tasks
                 (id, session_id, kind, state, items, interval_ms, max_runs, run_count,
-                 next_run_at, pending_local_id, last_run_at, last_consumed_at, last_error, start_at, created_at, updated_at)
-             VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
+                 next_run_at, pending_local_id, pending_since, pending_session_id, last_run_at, last_consumed_at, last_error, start_at, created_at, updated_at)
+             VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, ?)`
         ).run(
             id,
             input.sessionId,
@@ -475,11 +494,19 @@ export class SessionTaskStore {
         return row?.pending_since ?? null
     }
 
-    markSent(taskId: string, params: { localId: string; expectedPending?: string | null; nextRunAt: number | null; now: number }): boolean {
+    markSent(taskId: string, params: {
+        localId: string
+        expectedPending?: string | null
+        nextRunAt: number | null
+        now: number
+        /** Where the prompt actually went: a `/clear` redirect lands it in another session. */
+        pendingSessionId?: string | null
+    }): boolean {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = ?,
                  pending_since = ?,
+                 pending_session_id = ?,
                  run_count = run_count + 1,
                  last_run_at = ?,
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
@@ -488,7 +515,7 @@ export class SessionTaskStore {
                  deadline_at = NULL,
                  updated_at = ?
              WHERE id = ? AND pending_local_id IS ?`
-        ).run(params.localId, params.now, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
+        ).run(params.localId, params.now, params.pendingSessionId ?? null, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
         return result.changes > 0
     }
 
@@ -506,7 +533,7 @@ export class SessionTaskStore {
     releaseExpired(
         now: number,
         options: { except?: ReadonlySet<string> } = {}
-    ): Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> {
+    ): Array<{ taskId: string; sessionId: string; pendingSessionId: string; localId: string; runNumber: number }> {
         // A held task is deliberately not advancing (an upgrade, a merge, a delete in flight) — the caller knows that and
         // says so *before* the write, because the write is what clears the pending marker.
         const except = [...(options.except ?? [])]
@@ -516,7 +543,7 @@ export class SessionTaskStore {
         return this.db.transaction(() => {
             const rows = prepareCached(this.db, `
                 SELECT t.id AS task_id, t.session_id AS session_id, t.pending_local_id AS local_id,
-                       t.run_count AS run_count
+                       t.run_count AS run_count, COALESCE(t.pending_session_id, t.session_id) AS pending_session_id
                 FROM session_tasks t
                 WHERE t.pending_local_id IS NOT NULL
                   AND t.pending_since IS NOT NULL
@@ -525,12 +552,13 @@ export class SessionTaskStore {
                   -- settles itself, and queued/dispatching rows are deliverable or in flight - not deadlocked.
                   AND EXISTS (
                       SELECT 1 FROM messages m
-                      WHERE m.session_id = t.session_id AND m.local_id = t.pending_local_id
+                      WHERE m.session_id = COALESCE(t.pending_session_id, t.session_id)
+                        AND m.local_id = t.pending_local_id
                         AND m.invoked_at IS NULL
                         AND m.delivery_state IN (${SQL_UNRESOLVED_AND_LOST})
                   )
                   ${exceptClause}
-            `).all(now, ...except) as Array<{ task_id: string; session_id: string; local_id: string; run_count: number }>
+            `).all(now, ...except) as Array<{ task_id: string; session_id: string; local_id: string; run_count: number; pending_session_id: string }>
             if (rows.length === 0) return []
             const release = prepareCached(this.db, `
                 UPDATE session_tasks
@@ -543,10 +571,10 @@ export class SessionTaskStore {
                     updated_at = ?
                 WHERE id = ? AND pending_local_id IS NOT NULL
             `)
-            const released: Array<{ taskId: string; sessionId: string; localId: string; runNumber: number }> = []
+            const released: Array<{ taskId: string; sessionId: string; pendingSessionId: string; localId: string; runNumber: number }> = []
             for (const row of rows) {
                 if (!release.run(now, now, now, row.task_id).changes) continue
-                released.push({ taskId: row.task_id, sessionId: row.session_id, localId: row.local_id, runNumber: row.run_count })
+                released.push({ taskId: row.task_id, sessionId: row.session_id, pendingSessionId: row.pending_session_id, localId: row.local_id, runNumber: row.run_count })
             }
             return released
         })()

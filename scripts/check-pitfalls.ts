@@ -66,17 +66,23 @@ export const RULES: Rule[] = [
         why: 'a wait with no end is the class this project spent 14 releases fixing: "accepted" became permanent (`nextAt: Infinity`) and a lost receipt blocked the upgrade gate until the Core restarted',
         dirs: ['hub/src', 'cli/src', 'web/src', 'shared/src'],
         extensions: ['.ts', '.tsx'],
+        // Any infinity that can be a wait: the field shapes we have used, plus `?? Infinity`, `.set(..., Infinity)` and
+        // `Number.POSITIVE_INFINITY` — the three ways the first version of this rule let a forever-wait through.
         matches: (line) =>
-            /\b(nextAt|deadlineAt|expiresAt|retryAt|waitUntil|holdUntil|verifyAt)\s*:\s*Infinity\b/.test(line)
-            // Any field that reads as a moment, not only the ones that have been wrong so far.
-            || /\b\w*(At|Until)\s*:\s*Infinity\b/.test(line),
+            /\b\w*(At|Until)\s*:\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
+            || /\b(deadline|timeout|expiresAt|expires|retryAt|attempts)\w*\s*[:=]\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
+            || /\b\w*(At|Until|eadline|imeout|etry|xpires)\w*\s*\?\?\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
+            || /\.(set|push)\([^\n]*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line),
+        except: (file) => isTest(file),
     },
     {
         id: 'no-long-literal-timer',
         why: 'a long wait written as a number cannot be reviewed, named or reasoned about — the "wait with no end" class arrived as anonymous literals; a delay over a second must be a named constant so its purpose and bound are in one place',
         dirs: ['hub/src', 'cli/src', 'shared/src'],
         extensions: ['.ts'],
-        matches: (line) => /\b(setTimeout|setInterval)\([^,]+, *(?!0\b|\d{1,3}\b)[0-9][0-9_]*\)/.test(line),
+        // The delay is the *last* argument, and the callback may contain commas — `setInterval(() => this.guard(a, b), 5_000)`
+        // walked past the first version of this rule (2026-12-17 review).
+        matches: (line) => /\b(setTimeout|setInterval)\(.*,\s*(?!0\b|\d{1,3}\b)[0-9][0-9_]*\s*\)\s*[;,)}\]]?\s*$/.test(line),
         except: (file) => isTest(file) || file.endsWith('fixture.ts'),
     },
     {
@@ -99,7 +105,7 @@ export const RULES: Rule[] = [
         dirs: ['hub/src', 'cli/src'],
         extensions: ['.ts'],
         matches: (line) => /delivery_state\s+IN\s*\(\s*'/.test(line),
-        except: (file) => file.endsWith('store/deliveryStateMachine.ts') || file.endsWith('store/deliveryStateMachine.test.ts'),
+        except: (file) => file.endsWith('store/deliveryStateMachine.ts') || isTest(file),
     },
     {
         id: 'no-literal-capability',

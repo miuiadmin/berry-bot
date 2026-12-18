@@ -1,6 +1,7 @@
 package app.berry.companion.feature.chat
 
 import app.berry.companion.feature.chat.composer.ScheduleSend
+import app.berry.protocol.wire.SessionTaskWaitingReasons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -283,9 +284,11 @@ private fun SessionTaskRow(
                         // the wait (web `tasks.waitingUntil`).
                         TaskStatusKind.WAITING -> task.waitingReason?.let { reason ->
                             val words = stringResource(
+                                // Named constants from the generated contract: a fourth waiting reason fails to compile here.
                                 when (reason) {
-                                    "prompt_not_taken" -> R.string.tasks_waiting_prompt_not_taken
-                                    "cancel_unconfirmed" -> R.string.tasks_waiting_cancel_unconfirmed
+                                    SessionTaskWaitingReasons.PROMPT_NOT_TAKEN -> R.string.tasks_waiting_prompt_not_taken
+                                    SessionTaskWaitingReasons.CANCEL_UNCONFIRMED -> R.string.tasks_waiting_cancel_unconfirmed
+                                    SessionTaskWaitingReasons.DELIVERY_UNRESOLVED -> R.string.tasks_waiting_delivery_unresolved
                                     else -> R.string.tasks_waiting_delivery_unresolved
                                 }
                             )

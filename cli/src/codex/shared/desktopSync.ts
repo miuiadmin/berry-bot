@@ -7,6 +7,9 @@ import { AttachedIneligibleThreadError, loadedThreadIds, runAttachedRuntime, val
 import { AttachedHistoryChangedError } from './attachedHistory'
 import { string } from './gateway'
 
+/** How long a thread the daemon refused is left alone before it is looked at again — a wait, so it has an end. */
+const DESKTOP_SYNC_PARKED_MS = 30 * 60_000
+
 type DesktopSyncOptions = {
     signal: AbortSignal
     discover: () => Promise<Set<string>>
@@ -54,11 +57,15 @@ export async function superviseDesktopThreads({ signal, discover, attach, checkS
                         started = true
                         starting = false
                     }, abort.signal)).then(reason => {
-                        if (!abort.signal.aborted) retryAt.set(next, reason === 'unavailable' ? Date.now() + retryMs : Infinity)
+                        // `unavailable` is transient; anything else waits a full backoff, not forever — an `Infinity`
+                        // here meant the thread was never looked at again for the life of the process.
+                        if (!abort.signal.aborted) {
+                            retryAt.set(next, Date.now() + (reason === 'unavailable' ? retryMs : DESKTOP_SYNC_PARKED_MS))
+                        }
                     }, error => {
                         if (abort.signal.aborted) return
                         const held = error instanceof AttachedHistoryChangedError || error instanceof AttachedIneligibleThreadError
-                        retryAt.set(next, held ? Infinity : Date.now() + retryMs)
+                        retryAt.set(next, Date.now() + (held ? DESKTOP_SYNC_PARKED_MS : retryMs))
                         if (!(error instanceof AttachedIneligibleThreadError)) {
                             report?.(`Could not sync a desktop session: ${error instanceof Error ? error.message : String(error)}`)
                         }

@@ -1,5 +1,6 @@
 package app.berry.companion.feature.chat.tasks
 
+import app.berry.protocol.wire.SessionTaskErrorCodes
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
@@ -67,13 +68,16 @@ class TaskHistoryTest {
         failed = { if (it != null) said(R.string.tasks_run_failed_with, it) else said(R.string.tasks_run_outcome_failed) },
         cancelled = said(R.string.tasks_run_cancelled),
         reason = { code ->
+            // The same mapping the screen uses, from the generated codes: the test must not keep a list of its own
+            // (it did, and that list was the one missing `session_stopped`).
             when (code) {
-                "machine_offline" -> said(R.string.tasks_run_failed_reason_machine_offline)
-                "session_unavailable" -> said(R.string.tasks_run_failed_reason_session_unavailable)
-                "session_archived" -> said(R.string.tasks_run_failed_reason_session_archived)
-                "prompt_indeterminate" -> said(R.string.tasks_run_failed_reason_prompt_indeterminate)
-                "prompt_not_taken" -> said(R.string.tasks_run_failed_reason_prompt_not_taken)
-                "send_failed" -> said(R.string.tasks_run_failed_reason_send_failed)
+                SessionTaskErrorCodes.MACHINE_OFFLINE -> said(R.string.tasks_run_failed_reason_machine_offline)
+                SessionTaskErrorCodes.SESSION_UNAVAILABLE -> said(R.string.tasks_run_failed_reason_session_unavailable)
+                SessionTaskErrorCodes.SESSION_ARCHIVED -> said(R.string.tasks_run_failed_reason_session_archived)
+                SessionTaskErrorCodes.SESSION_STOPPED -> said(R.string.tasks_run_failed_reason_session_stopped)
+                SessionTaskErrorCodes.PROMPT_INDETERMINATE -> said(R.string.tasks_run_failed_reason_prompt_indeterminate)
+                SessionTaskErrorCodes.PROMPT_NOT_TAKEN -> said(R.string.tasks_run_failed_reason_prompt_not_taken)
+                SessionTaskErrorCodes.SEND_FAILED -> said(R.string.tasks_run_failed_reason_send_failed)
                 else -> null
             }
         },

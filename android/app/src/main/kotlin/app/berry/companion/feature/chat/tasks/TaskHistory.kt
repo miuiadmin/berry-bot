@@ -1,5 +1,6 @@
 package app.berry.companion.feature.chat.tasks
 
+import app.berry.protocol.wire.SessionTaskErrorCodes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,8 +49,8 @@ fun interface TaskHistorySource {
     suspend fun load(): TaskHistory
 }
 
-/** The reasons of a failed run that the hub words itself (web `TASK_ERROR_CODES`). */
-internal val TASK_RUN_FAILURES = setOf("machine_offline", "session_unavailable", "session_archived", "prompt_indeterminate", "prompt_not_taken", "send_failed")
+/** The reasons of a failed run that the hub words itself (web `TASK_ERROR_CODES`): the generated protocol list. */
+internal val TASK_RUN_FAILURES: Set<String> = SessionTaskErrorCodes.ALL.toSet()
 
 /** A run whose cancel no CLI confirmed yet says so, and only such a run (web `isTaskRunCancelUnconfirmed`). */
 internal fun isCancelUnconfirmed(run: SessionTaskRun): Boolean = run.detail == "cancel_unconfirmed"
@@ -185,13 +186,16 @@ private fun TaskRunCard(run: SessionTaskRun) {
             failed = { reason -> if (reason != null) context.getString(R.string.tasks_run_failed_with, reason) else context.getString(R.string.tasks_run_outcome_failed) },
             cancelled = stringResource(R.string.tasks_run_cancelled),
             reason = { code ->
+                // Every code the protocol defines has its own sentence here (the old list of six made
+                // `session_stopped` read as a generic failure).
                 when (code) {
-                    "machine_offline" -> context.getString(R.string.tasks_run_failed_reason_machine_offline)
-                    "session_unavailable" -> context.getString(R.string.tasks_run_failed_reason_session_unavailable)
-                    "session_archived" -> context.getString(R.string.tasks_run_failed_reason_session_archived)
-                    "prompt_indeterminate" -> context.getString(R.string.tasks_run_failed_reason_prompt_indeterminate)
-                    "prompt_not_taken" -> context.getString(R.string.tasks_run_failed_reason_prompt_not_taken)
-                    "send_failed" -> context.getString(R.string.tasks_run_failed_reason_send_failed)
+                    SessionTaskErrorCodes.MACHINE_OFFLINE -> context.getString(R.string.tasks_run_failed_reason_machine_offline)
+                    SessionTaskErrorCodes.SESSION_UNAVAILABLE -> context.getString(R.string.tasks_run_failed_reason_session_unavailable)
+                    SessionTaskErrorCodes.SESSION_ARCHIVED -> context.getString(R.string.tasks_run_failed_reason_session_archived)
+                    SessionTaskErrorCodes.SESSION_STOPPED -> context.getString(R.string.tasks_run_failed_reason_session_stopped)
+                    SessionTaskErrorCodes.PROMPT_INDETERMINATE -> context.getString(R.string.tasks_run_failed_reason_prompt_indeterminate)
+                    SessionTaskErrorCodes.PROMPT_NOT_TAKEN -> context.getString(R.string.tasks_run_failed_reason_prompt_not_taken)
+                    SessionTaskErrorCodes.SEND_FAILED -> context.getString(R.string.tasks_run_failed_reason_send_failed)
                     else -> null
                 }
             },

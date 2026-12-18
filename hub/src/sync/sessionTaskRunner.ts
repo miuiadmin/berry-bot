@@ -565,7 +565,13 @@ export class SessionTaskRunner {
             const nextRunAt = task.kind === 'repeat'
                 ? nextRepeatRunAt(task.nextRunAt as number, task.intervalMs, now)
                 : null
-            if (!store.markSent(task.id, { localId, expectedPending: task.pendingLocalId, nextRunAt, now })) throw new TaskSuperseded()
+            if (!store.markSent(task.id, {
+                localId,
+                expectedPending: task.pendingLocalId,
+                nextRunAt,
+                now,
+                pendingSessionId: this.promptSessionId(task),
+            })) throw new TaskSuperseded()
             this.recordRun(task, { runNumber, localId, outcome: 'sent', preview, now })
         }
         const lookup = () => this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId)
@@ -656,7 +662,7 @@ export class SessionTaskRunner {
     private releaseExpiredPrompts(now: number): void {
         const store = this.deps.store.sessionTasks
         for (const released of store.releaseExpired(now, { except: new Set(this.held.keys()) })) {
-            this.deps.store.messages.markMessagesVerified(released.sessionId, released.localId, 'lost', now, 'clock')
+            this.deps.store.messages.markMessagesVerified(released.pendingSessionId, released.localId, 'lost', now, 'clock')
             this.waitingSince.delete(released.taskId)
             this.pendingWakeAttempts.delete(released.localId)
             this.deps.log?.('[session-task] released a prompt nobody could account for', {

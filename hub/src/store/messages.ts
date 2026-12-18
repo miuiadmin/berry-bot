@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { directChanges, prepareCached } from './statementCache'
-import { deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
+import { DISPATCH_WITHOUT_OWNER, deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
 import {
     dropCachedToolCallRow,
     dropCachedToolCallRowsForSession,
@@ -163,7 +163,10 @@ function toStoredMessage(row: DbMessageRow): StoredMessage {
         localId: row.local_id,
         invokedAt: row.invoked_at ?? null,
         scheduledAt: row.scheduled_at ?? null,
-        ...(row.delivery_state && row.delivery_state !== 'queued' ? { deliveryState: 'indeterminate' as const } : {}),
+        // `queued` (deliverable) and `invoked` (delivered and finished — `invoked_at` is the fact) are not a state the
+        // client has to reason about; only an unresolved row is announced as indeterminate.
+        ...(row.delivery_state && row.delivery_state !== 'queued' && row.delivery_state !== 'invoked'
+            ? { deliveryState: 'indeterminate' as const } : {}),
         ...(row.delivery_state === 'dispatching' ? { deliveryPending: true as const } : {}),
         // What a verification settled on: `unknown` (asked, cannot say) and `absent` (proved never received) both stay
         // unsettled rows — only a person releases one — but they read differently and offer different actions.
@@ -1337,7 +1340,9 @@ export function getLocalMessageStates(
     return rows.map((row) => ({
         localId: row.local_id,
         invokedAt: row.invoked_at,
-        ...(row.delivery_state && row.delivery_state !== 'queued'
+        // `queued` (deliverable) and `invoked` (finished — `invoked_at` is the fact) are not states the caller reasons
+        // about; only an unresolved row is announced.
+        ...(row.delivery_state && row.delivery_state !== 'queued' && row.delivery_state !== 'invoked'
             ? { deliveryState: row.delivery_state }
             : {})
     }))
@@ -1733,8 +1738,11 @@ export function markMessagesInvoked(
     return runInTransaction(db, () => {
         const placeholders = localIds.map(() => '?').join(', ')
         prepareCached(db,
+            // Consuming a row is not a delivery *state*: `invoked_at` is the fact, and the column is cleared so the row is
+            // no longer "queued" nor anything a reader has to reason about. Writing `'queued'` here (what it did before)
+            // was an automatic path back into the deliverable state that no edge allowed (2026-12-17 review).
             `UPDATE messages
-             SET invoked_at = ?, delivery_state = 'queued'
+             SET invoked_at = ?, delivery_state = 'invoked'
              WHERE session_id = ?
                AND local_id IN (${placeholders})
                AND invoked_at IS NULL`
@@ -1897,7 +1905,7 @@ export function sessionEpochStart(db: Database, sessionId: string): number | nul
 export function markDispatchingMessagesIndeterminate(db: Database, sessionId: string): string[] {
     const rows = prepareCached(db, `
         UPDATE messages SET delivery_state = 'indeterminate'
-        WHERE session_id = ? AND delivery_state = 'dispatching'
+        WHERE session_id = ? AND delivery_state IN (${sqlList(DISPATCH_WITHOUT_OWNER)})
           AND invoked_at IS NULL AND local_id IS NOT NULL
         RETURNING local_id
     `).all(sessionId) as Array<{ local_id: string }>

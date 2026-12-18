@@ -169,6 +169,9 @@ function userMessageChunkText(update: unknown): string | null {
 }
 
 /** Default silent watchdog threshold for in-flight ACP prompts (10 minutes). */
+/** ACP turns can legitimately run for hours; "no timeout" became a day, so a stuck one still ends. */
+const ACP_LONG_TURN_TIMEOUT_MS = 24 * 60 * 60 * 1000
+
 export const DEFAULT_ACP_SILENT_WATCHDOG_MS = 10 * 60_000;
 /** Timeout for an optional custom heartbeat probe invoked by the silent watchdog. */
 export const DEFAULT_ACP_SILENT_WATCHDOG_PROBE_TIMEOUT_MS = 10_000;
@@ -1100,7 +1103,7 @@ export class AcpSdkBackend implements AgentBackend {
                     const request = activeTransport.sendRequestWithDispatch('session/prompt', {
                         sessionId,
                         prompt: content
-                    }, { timeoutMs: Infinity });
+                    }, { timeoutMs: ACP_LONG_TURN_TIMEOUT_MS });
                     // Avoid an unhandled rejection if `completed` settles while awaiting `dispatched`.
                     void request.completed.catch(() => {});
                     await request.dispatched;
@@ -1110,7 +1113,7 @@ export class AcpSdkBackend implements AgentBackend {
                     const request = activeTransport.sendRequest('session/prompt', {
                         sessionId,
                         prompt: content
-                    }, { timeoutMs: Infinity });
+                    }, { timeoutMs: ACP_LONG_TURN_TIMEOUT_MS });
                     options?.timing?.onSent?.();
                     response = await this.racePromptWithSilentWatchdog(request, activeTransport);
                 }
@@ -1409,7 +1412,7 @@ export class AcpSdkBackend implements AgentBackend {
             await this.transport.sendRequest('session/prompt', {
                 sessionId,
                 prompt: content
-            }, { timeoutMs: Infinity });
+            }, { timeoutMs: ACP_LONG_TURN_TIMEOUT_MS });
         } finally {
             this.finishPromptRequest(promptRequestEpoch);
         }
@@ -1443,7 +1446,7 @@ export class AcpSdkBackend implements AgentBackend {
         const request = transport.sendRequestWithDispatch('session/prompt', {
             sessionId,
             prompt: content
-        }, { timeoutMs: Infinity, dispatchTimeoutMs: 20_000 });
+        }, { timeoutMs: ACP_LONG_TURN_TIMEOUT_MS, dispatchTimeoutMs: 20_000 });
         const completed = (async () => {
             try {
                 const response = await request.completed;

@@ -341,8 +341,11 @@ jobs:
       - name: pitfalls gate
         if: matrix.suite == 'core'
         # The rules a retrospective produced (docs/DELIVERY_ARCHITECTURE_RETROSPECTIVE.md): no wait without an end, no
-        # contract copied by hand, no remote address decided once and believed forever.
-        run: bun run check:pitfalls
+        # contract copied by hand, no remote address decided once and believed forever. Its own test runs here too —
+        # a gate whose self-test never runs is a comment (`2026-12-17 review`).
+        run: |
+          bun run check:pitfalls
+          bun test scripts/check-pitfalls.test.ts
 
       - name: cross-end contract gate
         if: matrix.suite == 'core'

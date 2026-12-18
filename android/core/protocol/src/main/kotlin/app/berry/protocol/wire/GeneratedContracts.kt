@@ -29,6 +29,15 @@ object SessionTaskErrorCodes {
     val ALL: List<String> = listOf("machine_offline", "session_unavailable", "session_archived", "session_stopped", "prompt_indeterminate", "prompt_not_taken", "send_failed")
 }
 
+/** Why a task is waiting (SESSION_TASK_WAITING_REASONS) — a new reason must be named here, not fall into an else. */
+object SessionTaskWaitingReasons {
+    const val PROMPT_NOT_TAKEN = "prompt_not_taken"
+    const val CANCEL_UNCONFIRMED = "cancel_unconfirmed"
+    const val DELIVERY_UNRESOLVED = "delivery_unresolved"
+
+    val ALL: List<String> = listOf("prompt_not_taken", "cancel_unconfirmed", "delivery_unresolved")
+}
+
 /** The task limits of `shared/src/sessionTasks.ts` — the hub enforces these; the client must offer the same bounds. */
 object SessionTaskLimits {
     const val MIN_INTERVAL_MS: Int = 60_000

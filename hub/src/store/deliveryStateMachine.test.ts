@@ -36,7 +36,7 @@ describe('the delivery state machine', () => {
     })
 
     it('names its settled states, and no automatic edge leaves one', () => {
-        expect(SETTLED_STATES).toEqual(['absent', 'lost'])
+        expect(SETTLED_STATES).toEqual(['lost'])
         for (const settled of SETTLED_STATES) {
             for (const to of ['queued', 'dispatching', 'unverified'] as const) {
                 for (const actor of ['hub', 'verify', 'clock'] as const) {

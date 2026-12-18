@@ -1818,13 +1818,38 @@ export class Store {
         if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_since')) {
             this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_since INTEGER')
         }
-        // What a task is waiting for, and when that wait ends — the half a person could not see (retrospective, category E).
-        // Written by whoever creates the wait, cleared by whoever ends it, so six kinds of wait cannot each invent a shape.
+        // What a task is waiting for and when that wait ends — written by whoever creates the wait, cleared by whoever
+        // ends it, so six kinds of wait cannot each invent a shape for the screen.
         if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'waiting_reason')) {
             this.db.exec('ALTER TABLE session_tasks ADD COLUMN waiting_reason TEXT')
         }
         if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'deadline_at')) {
             this.db.exec('ALTER TABLE session_tasks ADD COLUMN deadline_at INTEGER')
+        }
+        // The session the pending prompt actually landed in. A `/clear` redirects the insert to another session, and a
+        // task whose prompt went elsewhere could never match its own row — its wait was unreachable for the clock
+        // (2026-12-17 review).
+        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_session_id')) {
+            this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_session_id TEXT')
+        }
+        // Rows written before `pending_since` existed still wait: without a start they were excluded from the clock for
+        // good. `last_run_at` is the send that created the pending marker.
+        if (taskColumns.length > 0 && taskColumns.some((col) => col.name === 'pending_since')) {
+            // Only rows that need it, and never on a connection that cannot write: this runs on every open, including a
+            // read-only one opened beside a writer (CommandLedgerStore does exactly that, and an unconditional UPDATE
+            // made it wait on the write lock for twenty minutes).
+            try {
+                const stale = this.db
+                    .prepare('SELECT 1 FROM session_tasks WHERE pending_local_id IS NOT NULL AND pending_since IS NULL LIMIT 1')
+                    .get()
+                if (stale) {
+                    this.db.exec(`UPDATE session_tasks
+                                  SET pending_since = COALESCE(last_run_at, updated_at, created_at)
+                                  WHERE pending_local_id IS NOT NULL AND pending_since IS NULL`)
+                }
+            } catch {
+                // A read-only connection leaves the repair to the writer that owns the file.
+            }
         }
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS session_epochs (

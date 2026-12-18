@@ -2375,6 +2375,7 @@
     <string name="tasks_run_cancelled">キャンセル済み</string>
     <string name="tasks_run_failed_reason_machine_offline">マシンがオフラインでした</string>
     <string name="tasks_run_failed_reason_session_unavailable">セッションを再開できませんでした</string>
+    <string name="tasks_run_failed_reason_session_stopped">セッションは停止されました</string>
     <string name="tasks_run_failed_reason_session_archived">セッションがアーカイブされていました</string>
     <string name="tasks_run_failed_reason_prompt_indeterminate">エージェントが取り込んだか不明でした</string>
     <string name="tasks_run_failed_reason_prompt_not_taken">エージェントが取り込みませんでした</string>

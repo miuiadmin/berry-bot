@@ -2377,6 +2377,7 @@
     <string name="tasks_run_cancelled">已取消</string>
     <string name="tasks_run_failed_reason_machine_offline">机器离线</string>
     <string name="tasks_run_failed_reason_session_unavailable">会话无法恢复</string>
+    <string name="tasks_run_failed_reason_session_stopped">会话已被停止</string>
     <string name="tasks_run_failed_reason_session_archived">会话已归档</string>
     <string name="tasks_run_failed_reason_prompt_indeterminate">无法确定代理是否已接走这条消息</string>
     <string name="tasks_run_failed_reason_prompt_not_taken">代理未接走这条消息</string>

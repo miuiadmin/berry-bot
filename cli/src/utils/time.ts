@@ -74,11 +74,14 @@ export type RetryOptions = {
  * - Has sensible defaults for runner-style long-running processes
  * - Uses clearer exponential backoff (2^n with jitter)
  */
+/** How many times `withRetry` tries before it gives up when the caller names no bound. */
+const DEFAULT_MAX_ATTEMPTS = 100
+
 export async function withRetry<T>(
     fn: () => Promise<T>,
     options?: RetryOptions
 ): Promise<T> {
-    const maxAttempts = options?.maxAttempts ?? Infinity
+    const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
     const minDelay = options?.minDelay ?? 1000
     const maxDelay = options?.maxDelay ?? 30000
     const shouldRetry = options?.shouldRetry ?? (() => true)

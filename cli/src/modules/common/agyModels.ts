@@ -348,7 +348,7 @@ async function refreshCatalog(force: boolean): Promise<AgyCatalogFetch> {
 // us, so it stays servable, but it must never count as fresh or nothing would
 // revalidate it.
 function cachedCatalogAge(): number {
-    return cachedCatalog ? Date.now() - cachedCatalog.fetchedAt : Number.POSITIVE_INFINITY
+    return cachedCatalog ? Date.now() - cachedCatalog.fetchedAt : Number.MAX_SAFE_INTEGER
 }
 
 function isCachedCatalogFresh(): boolean {

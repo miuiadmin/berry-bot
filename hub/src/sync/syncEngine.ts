@@ -423,6 +423,9 @@ export const SESSION_TASK_CANCEL_FOLLOW_UP_MS = 2 * 60_000
  * Five minutes: long enough for a live agent to reply, short enough that a loop is not stopped by one missing answer.
  */
 export const SESSION_TASK_CANCEL_FOLLOW_UP_MAX_MS = 5 * 60_000
+
+/** How often the engine sweeps sessions for inactivity (and the clocks that hang off it). */
+const INACTIVITY_SWEEP_MS = 5_000
 export type { ForceStopOutcome }
 /** What every history action says while an OpenCode rewind is unresolved. */
 export const OPENCODE_REWIND_PENDING_MESSAGE = 'OpenCode rewind requires reconciliation'
@@ -1270,7 +1273,7 @@ export class SyncEngine {
         // still marked in the run history; keep asking about them.
         this.cancelFollowUpList = this.loadCancelFollowUps()
         // Through the write gate: a lock error in a tick is let go of there, instead of ending the hub (store/writeGate.ts).
-        this.inactivityTimer = setInterval(() => this.store.writeGate.guard('expireInactive', () => this.expireInactive()), 5_000)
+        this.inactivityTimer = setInterval(() => this.store.writeGate.guard('expireInactive', () => this.expireInactive()), INACTIVITY_SWEEP_MS)
         // Hub start: undelivered opt-in wakes survive process restart as eligible
         // SQLite rows — requeue after caches are warm.
         this.requeuePendingJobTerminalWakes()
