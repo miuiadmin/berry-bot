@@ -1234,7 +1234,9 @@ describe('ApiSessionClient incoming user messages', () => {
                 engine.stop(); reopened.close();
                 console.log(JSON.stringify({ probe, messages }));
             `)
-            expect(persisted.probe).toMatchObject({ delivery_state: 'queued', invoked_at: expect.any(Number) })
+            // Consuming a row writes `invoked` (a named state), not `queued`: an automatic path back into the deliverable
+            // state is what the transition table forbids (`deliveryStateMachine.ts`).
+            expect(persisted.probe).toMatchObject({ delivery_state: 'invoked', invoked_at: expect.any(Number) })
             // Hub backfill excludes already-invoked prompts and agent rows, returning only uninvoked prompts.
             expect(persisted.messages.map((m: { localId: string | null }) => m.localId)).toEqual(['missed-Y'])
             expect(persisted.messages[0]).toMatchObject({ invokedAt: null })

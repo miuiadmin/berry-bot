@@ -1045,7 +1045,8 @@ describe('AcpSdkBackend', () => {
         expect(sendRequestWithDispatch).toHaveBeenCalledWith(
             'session/prompt',
             { sessionId: 'session-1', prompt: [{ type: 'text', text: 'hello' }] },
-            { timeoutMs: Infinity }
+            // A long turn has the longest finite bound rather than no bound (`ACP_LONG_TURN_TIMEOUT_MS`).
+            { timeoutMs: 24 * 60 * 60 * 1000 }
         );
         expect(events).toEqual(['request']);
 
