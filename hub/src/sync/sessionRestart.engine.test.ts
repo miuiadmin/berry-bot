@@ -37,7 +37,7 @@ type Internals = {
     inFlightDshRecycles: Map<string, Promise<boolean>>
     dshProcessesReplaced: Map<string, string>
     dshRecycleAttempts: Map<string, number>
-    dshRecycleRetryAt: Map<string, number>
+    dshRecycleRetryAt: Map<string, { source: string; deadlineAt: number; onExpiry: string }>
     lastRestartAt: Map<string, number>
     restartInFlight: Map<string, Promise<RestartSessionOutcome>>
     restartRunByNamespace: Map<string, string>
@@ -794,7 +794,7 @@ describe('a restart that would go wrong is not taken', () => {
         const { internals } = make()
         internals.lastRestartAt.set('gone-session', 1)
         internals.dshRecycleAttempts.set('gone-session', 1)
-        internals.dshRecycleRetryAt.set('gone-session', 1)
+        internals.dshRecycleRetryAt.set('gone-session', { source: 'test', deadlineAt: 1, onExpiry: 'retry' })
         internals.dshProcessesReplaced.set('gone-session', '100')
         internals.endedProcesses.set('gone-session', { hostPid: 1, at: 1 })
 
@@ -1010,7 +1010,7 @@ describe('what the restart paths must not do', () => {
         const { engine, internals } = make()
         internals.lastRestartAt.set('gone-session', 1)
         internals.dshRecycleAttempts.set('gone-session', 1)
-        internals.dshRecycleRetryAt.set('gone-session', 1)
+        internals.dshRecycleRetryAt.set('gone-session', { source: 'test', deadlineAt: 1, onExpiry: 'retry' })
         internals.dshProcessesReplaced.set('gone-session', '100')
         internals.endedProcesses.set('gone-session', { hostPid: 1, at: 1 })
 
