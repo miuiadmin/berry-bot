@@ -105,7 +105,8 @@ export const RULES: Rule[] = [
         dirs: ['hub/src', 'cli/src', 'shared/src'],
         extensions: ['.ts'],
         matches: (line) =>
-            // `new Map<string, number>()` / `field: number` whose name says it is a moment.
+            // `new Map<string, number>()` / `field: number` whose name says it is a moment, and the `expiresAt` fields
+            // of a cache entry — both are deadlines, and neither should be a bare number.
             /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor)\b\s*(:\s*number|=|$)/.test(line)
             && /Map<[^>]*number>|:\s*number|=\s*0/.test(line),
         except: (file) => isTest(file),

@@ -298,6 +298,7 @@ export type {
     RpcUploadFileResponse
 } from './rpcGateway'
 import type { SpawnPlanOutcome } from './rpcGateway'
+import { ttlExpired, ttlUntil, waitBlocks, waitFor, type Ttl, type Wait } from '@berry/protocol/wait'
 
 export type ResumeSessionResult =
     | { type: 'success'; sessionId: string }
@@ -823,7 +824,8 @@ export class SyncEngine {
     private readonly dshIdleSince = new Map<string, number>()
     /** How many times opening a session again failed (runner would not end its process, or it did not come back), and when it may be tried again: a failure is not tried again at once, and each one waits longer (see `noteDshRecycleFailure`). */
     private readonly dshRecycleAttempts = new Map<string, number>()
-    private readonly dshRecycleRetryAt = new Map<string, number>()
+    /** When the recycle sweep may look at a session again — a `Wait`, with its source and its expiry action. */
+    private readonly dshRecycleRetryAt = new Map<string, Wait>()
     /** When each session was last looked at by the sweep, and for what — so a machine's build or a session's own key that has not changed is not asked again each round. */
     private readonly dshRecycleLookedAt = new Map<string, { key: string; at: number }>()
     /**
@@ -1068,7 +1070,7 @@ export class SyncEngine {
     private readonly resumeTails = new Map<string, Promise<ResumeSessionResult>>()
     private readonly reopenTails = new Map<string, Promise<ReopenSessionResult>>()
     /** Idempotent new-session spawn deduplication by `${namespace}:${machineId}:${requestId}`. */
-    private readonly spawnDedupe = new Map<string, { expiresAt: number; promise: ReturnType<RpcGateway['spawnSession']> }>()
+    private readonly spawnDedupe = new Map<string, { ttl: Ttl; promise: ReturnType<RpcGateway['spawnSession']> }>()
     /** Serialize fork/rewind per session so concurrent native rollbacks cannot stack. */
     private readonly historyActionsInFlight = new Set<string>()
     /** Track Claude rewind RPCs in flight on this hub process so live metadata writes wait for the RPC outcome. */
@@ -5365,7 +5367,7 @@ export class SyncEngine {
         if (session.metadata?.lifecycleState === 'archived') return false
         if (this.historyActionsInFlight.has(session.id) || this.archivedForkPending(session.id, session.namespace) || this.openCodeRewindPending(session.id)) return false
         const now = this.idleDshRecycleConfig?.now() ?? Date.now()
-        if ((this.dshRecycleRetryAt.get(session.id) ?? 0) > now) return false
+        if (waitBlocks(this.dshRecycleRetryAt.get(session.id), now)) return false
         return this.resolveLocalResumeTarget(session.id, session.namespace).type === 'success'
     }
 
@@ -5653,9 +5655,10 @@ export class SyncEngine {
     private noteDshRecycleFailure(sessionId: string): void {
         const attempts = (this.dshRecycleAttempts.get(sessionId) ?? 0) + 1
         const now = this.idleDshRecycleConfig?.now() ?? Date.now()
-        const retryAt = now + Math.min(3_600_000, 300_000 * 2 ** (attempts - 1))
+        const backoff = Math.min(3_600_000, 300_000 * 2 ** (attempts - 1))
+        const retryAt = now + backoff
         this.dshRecycleAttempts.set(sessionId, attempts)
-        this.dshRecycleRetryAt.set(sessionId, retryAt)
+        this.dshRecycleRetryAt.set(sessionId, waitFor('dsh:recycle-backoff', backoff, now, 'retry'))
         // Said out loud, at the prefix this state has always been written under: the wait is otherwise invisible, and
         // "who is in a five-to-sixty-minute backoff, and why" was a question the log could not answer at all — the
         // audit of v29.241 could only see the successes (2026-12-11 audit, D6).
@@ -6713,7 +6716,7 @@ export class SyncEngine {
                 // A restart of this session is under way, or its process is being ended: this is not a second path to it.
                 if (this.restartInFlight.has(session.id) || this.endsInFlight.has(session.id)) return false
                 // One that did not come back lately waits (see `noteDshRecycleFailure`), and is not looked at again before.
-                if ((this.dshRecycleRetryAt.get(session.id) ?? 0) > now) return false
+                if (waitBlocks(this.dshRecycleRetryAt.get(session.id), now)) return false
                 if (this.historyActionsInFlight.has(session.id) || this.archivedForkPending(session.id, session.namespace) || this.openCodeRewindPending(session.id)) return false
                 return true
             })
@@ -10267,11 +10270,11 @@ export class SyncEngine {
             const dedupeKey = `${namespace ?? 'default'}:${machineId}:${requestId}`
             const now = Date.now()
             const cached = this.spawnDedupe.get(dedupeKey)
-            if (cached && cached.expiresAt > now) {
+            if (cached && !ttlExpired(cached.ttl, now)) {
                 return cached.promise
             }
             for (const [k, v] of this.spawnDedupe) {
-                if (v.expiresAt <= now) this.spawnDedupe.delete(k)
+                if (ttlExpired(v.ttl, now)) this.spawnDedupe.delete(k)
             }
             if (this.spawnDedupe.size >= 512) {
                 const oldest = this.spawnDedupe.keys().next().value
@@ -10301,7 +10304,7 @@ export class SyncEngine {
                 this.spawnDedupe.delete(dedupeKey)
                 throw error
             })
-            this.spawnDedupe.set(dedupeKey, { expiresAt: now + 5 * 60_000, promise: task })
+            this.spawnDedupe.set(dedupeKey, { ttl: ttlUntil('spawn-dedupe', 5 * 60_000, now), promise: task })
             return task
         }
         return this.spawnSessionUncached(

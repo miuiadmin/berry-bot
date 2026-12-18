@@ -256,7 +256,8 @@ describe('restarting a session in a process of the build the runner starts now',
         // failure is owed a wait, longer than the last one.
         expect(internals.dshProcessesReplaced.has(session.id)).toBe(false)
         expect(internals.dshRecycleAttempts.get(session.id)).toBe(1)
-        expect(internals.dshRecycleRetryAt.get(session.id) ?? 0).toBeGreaterThan(now)
+        // The wait is a `Wait` (source + deadline), so the deadline is what the test reads.
+        expect(internals.dshRecycleRetryAt.get(session.id)?.deadlineAt ?? 0).toBeGreaterThan(now)
         expect(engine.getSession(session.id)?.active).toBe(false)
     })
 

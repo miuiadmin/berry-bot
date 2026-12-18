@@ -51,6 +51,29 @@ export function waitFor(source: string, ms: number, now: number, onExpiry: WaitE
     return waitUntil(source, now + ms, onExpiry)
 }
 
+/**
+ * The same rule for a deadline that is stored rather than carried: a SQL row's `deadline_at`, a protocol field. It exists
+ * so "has this passed?" has one spelling whether the number came from a `Wait` or from a row.
+ */
+export function deadlinePassed(deadlineAt: number, now: number): boolean {
+    return now >= deadlineAt
+}
+
+/**
+ * A cache entry's lifetime. Not a wait — nobody is *waiting* for the entry to expire, it is merely stale after — but the
+ * same discipline applies: it has a source and an end, and no entry lives forever.
+ */
+export type Ttl = { source: string; expiresAt: number }
+
+export function ttlUntil(source: string, ms: number, now: number): Ttl {
+    if (!Number.isFinite(ms) || ms < 0) throw new Error(`ttl: ${source} has no bound (${ms})`)
+    return { source, expiresAt: now + ms }
+}
+
+export function ttlExpired(ttl: Ttl | undefined | null, now: number): boolean {
+    return ttl === undefined || ttl === null || now >= ttl.expiresAt
+}
+
 /** One line for a log: `auto-upgrade wait ends in 15m (retry)`. */
 export function describeWait(wait: Wait, now: number): string {
     const remaining = waitRemainingMs(wait, now)

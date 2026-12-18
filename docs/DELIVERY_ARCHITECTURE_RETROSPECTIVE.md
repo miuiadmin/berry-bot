@@ -211,3 +211,18 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 `Map<..., number>()` 或 `: number` 字段一律报错，必须换成 `Wait`（读用 `waitBlocks`/`waitExpired`）。自测 18 例，仓库 9 规则 0 命中。
 
 仍未收口的：`syncEngine` 的 `dshRecycleRetryAt`、`spawnDedupe`，恢复存储里 SQL 侧的 `deadlineAt > ?` 谓词，以及"缓存 TTL / 单次 RPC 超时"这一类（它们不是等待，规则也刻意不拦）。
+
+## 彻底（六）：最后一处裸数字等待 + 存储型截止时间 + `Ttl`（0.2.36）
+
+- `syncEngine.dshRecycleRetryAt`：`Map<string, number>` → `Map<string, Wait>`（`waitFor('dsh:recycle-backoff', …)`），
+  两处 `… > now` 改 `waitBlocks`。
+- `syncEngine.spawnDedupe[].expiresAt`：换成 `Ttl`（`ttlUntil('spawn-dedupe', 5min, now)`、`ttlExpired`）——缓存条目
+  不是"等待"，但同样要有来源与尽头。
+- `recoveryCoordinator` 里读的是**行上的 `deadline_at`**（不是 `Wait`），新增 `deadlinePassed(deadlineAt, now)` 作为
+  "存储型截止时间"的唯一拼法，原来手写的 `now >= row.deadlineAt` 改用它。
+- `shared/src/wait.ts` 因此有三种东西、三条判据：`Wait`（等的是别人，`waitBlocks`/`waitExpired`）、存储型
+  `deadlineAt`（`deadlinePassed`）、缓存 `Ttl`（`ttlExpired`）。它们都拒绝无穷。
+
+门禁 9 条，其中 `no-bare-wait-field` 覆盖 `retryAt/backoffUntil/blockedUntil/pausedUntil/nextRetryAt/recycleRetryAt`。
+`expiresAt` 这类 TTL 字段**刻意不在门禁里**：全仓有 22 处（passkey 的一次性 store、git 缓存、会话访问缓存、relay 能力缓存、
+模型目录缓存…），要么全部换 `Ttl`、要么不拦；现在只在新代码用 `Ttl`，这笔账留着。

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DshResumeBinding } from '@berry/protocol/rpcMethods'
 import type { Machine, Session } from '@berry/protocol/types'
 import { RecoveryStore, type RecoveryCause, type RecoveryItem, type RecoveryRow, type RecoveryTarget } from '../store/recoveryStore'
-import { waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
+import { deadlinePassed, waitBlocks, waitFor, type Wait } from '@berry/protocol/wait'
 
 /** How often the recovery coordinator looks for a due item. */
 const RECOVERY_TICK_MS = 1000
@@ -358,7 +358,8 @@ export class RecoveryCoordinator {
         const now = this.now()
         // Once reserved, no deadline or number of wrapper replies proves the native outcome.
         const pendingResume = row.action === 'resume_requested'
-        const attention = now >= row.deadlineAt || (reason === 'probe_unconfirmed' && row.attempts >= 8)
+        // The row carries a stored deadline, not a `Wait`: one spelling for "has it passed" (`deadlinePassed`).
+        const attention = deadlinePassed(row.deadlineAt, now) || (reason === 'probe_unconfirmed' && row.attempts >= 8)
         const stillUncertain = uncertain || (row.action === 'verify' && row.status === 'uncertain')
         const status = pendingResume ? 'uncertain' : attention ? 'attention' : stillUncertain ? 'uncertain' : 'waiting'
         if (this.store.report(row, status, reason, now,
