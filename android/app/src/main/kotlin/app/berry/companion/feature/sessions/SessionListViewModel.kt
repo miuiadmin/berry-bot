@@ -853,7 +853,7 @@ class SessionListViewModel(
                 legacy = legacy,
                 response = null,
                 preview = null,
-                error = if (legacy) null else ForkPreviewErrorUi("current", dialogRefusal(error), canRetry = error !is ApiError),
+                error = if (legacy) null else ForkPreviewErrorUi("current", forkDialogRefusal(error), canRetry = isRetryableForkFailure(error)),
             )
         }
         mutableSessionFork.compareAndSet(request, next)
@@ -894,7 +894,7 @@ class SessionListViewModel(
                     val next = posting.copy(confirming = false, loading = true, stale = true, request = Any())
                     if (mutableSessionFork.compareAndSet(posting, next)) fetchSessionForkPreview(api, next)
                 } else {
-                    mutableSessionFork.compareAndSet(posting, current.copy(refusal = dialogRefusal(error)))
+                    mutableSessionFork.compareAndSet(posting, current.copy(refusal = forkDialogRefusal(error)))
                 }
             }
         }

@@ -925,4 +925,11 @@ describe('the gap-filling translations are written in the target language', () =
             }
         }
     })
+
+    it('defines settings.storage.prune.planWithinBudget and button.cancel across all locales', () => {
+        for (const [locale, dict] of [['en', en], ['zh-CN', zhCN], ['ru', ru], ['ja', ja]] as const) {
+            expect(dict['settings.storage.prune.planWithinBudget'], `${locale} planWithinBudget`).toBeTruthy()
+            expect(dict['button.cancel'], `${locale} button.cancel`).toBeTruthy()
+        }
+    })
 })

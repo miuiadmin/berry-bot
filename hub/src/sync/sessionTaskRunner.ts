@@ -1,6 +1,7 @@
 import {
     buildSessionTaskMessageLocalId,
     nextRepeatRunAt,
+    SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX,
     type SessionTaskErrorCode
 } from '@berry/protocol'
 import type { Store } from '../store'
@@ -234,6 +235,14 @@ export class SessionTaskRunner {
                 if (!this.deps.store.sessionTasks.getById(taskId)) tasks.delete(taskId)
             }
         }
+        for (const localId of this.pendingWakeAttempts.keys()) {
+            if (!localId.startsWith(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX)) continue
+            const rest = localId.slice(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX.length)
+            const sep = rest.lastIndexOf(':')
+            if (sep <= 0) continue
+            const taskId = rest.slice(0, sep)
+            if (!this.deps.store.sessionTasks.getById(taskId)) this.pendingWakeAttempts.delete(localId)
+        }
     }
 
     /** Run-history rows older than the retention age go, at most once per interval. */
@@ -301,9 +310,13 @@ export class SessionTaskRunner {
                 && (task.maxRuns === null || task.runCount < task.maxRuns)) {
                 this.changed(task, store.skipDueSlot(task.id, now + task.intervalMs, now))
             }
-        } else if (task.lastError === 'prompt_indeterminate' && store.setError(task.id, null, now)) {
-            // A user retry may already be dispatching, but is not consumption.
-            this.changed(task)
+        } else if (task.lastError === 'prompt_indeterminate') {
+            const errCleared = store.setError(task.id, null, now)
+            const waitCleared = store.setWaiting(task.id, null, now)
+            if (errCleared || waitCleared) {
+                // A user retry may already be dispatching, but is not consumption.
+                this.changed(task)
+            }
         }
 
         // Still queued (or being dispatched). A repeat task that came due again
@@ -353,6 +366,9 @@ export class SessionTaskRunner {
             this.changed(task, changed)
             return
         }
+        if (task.waitingReason === 'cancel_unconfirmed' && lookup.status !== 'indeterminate') {
+            this.changed(task, this.deps.store.sessionTasks.setWaiting(task.id, null, now))
+        }
         const wakeable = lookup.status === 'queued' || lookup.status === 'indeterminate'
         if (!wakeable || !session || task.state !== 'active'
             || this.fenced(task, session)) return
@@ -383,19 +399,22 @@ export class SessionTaskRunner {
     }
 
     private pendingError(task: StoredSessionTask, code: SessionTaskErrorCode, now: number): void {
-        if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
+        const errChanged = this.deps.store.sessionTasks.setError(task.id, code, now)
         // The half a person could see: what it is waiting for, and when that wait runs out. Written with the wait, so it
         // cannot drift from it; cleared by whatever frees the task (`settlePending`, `releaseUnresolved`, `markSent`).
         const baseAt = this.deps.store.sessionTasks.pendingSince(task.id) ?? task.nextRunAt ?? now
-        this.deps.store.sessionTasks.setWaiting(task.id, {
-            reason: code === 'prompt_not_taken' ? 'prompt_not_taken' : 'cancel_unconfirmed',
+        const waitChanged = this.deps.store.sessionTasks.setWaiting(task.id, {
+            reason: code === 'prompt_indeterminate' ? 'delivery_unresolved' : 'prompt_not_taken',
             deadlineAt: baseAt + advanceGraceFor(task.intervalMs),
         }, now)
-        this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
-            outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
-        this.deps.log?.('[session-task] awaiting consumption', {
-            taskId: task.id, sessionId: task.sessionId, runNumber: task.runCount, code
-        })
+        if (!errChanged && !waitChanged) return
+        if (errChanged) {
+            this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
+                outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
+            this.deps.log?.('[session-task] awaiting consumption', {
+                taskId: task.id, sessionId: task.sessionId, runNumber: task.runCount, code
+            })
+        }
         this.changed(task)
     }
 
@@ -665,8 +684,12 @@ export class SessionTaskRunner {
         now: number = this.now()
     ): void {
         const code = taskErrorCodeFor(outcome.failure.code)
-        if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
-        if (task.pendingLocalId === null) {
+        const errChanged = this.deps.store.sessionTasks.setError(task.id, code, now)
+        const waitCleared = (code !== 'prompt_not_taken' && code !== 'prompt_indeterminate')
+            ? this.deps.store.sessionTasks.setWaiting(task.id, null, now)
+            : false
+        if (!errChanged && !waitCleared) return
+        if (errChanged && task.pendingLocalId === null) {
             this.recordRun(task, { outcome: 'failed', detail: code, now })
         }
         this.changed(task)

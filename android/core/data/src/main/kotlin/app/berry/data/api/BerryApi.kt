@@ -408,6 +408,12 @@ class BerryApi internal constructor(
         .callTimeout(callTimeouts.archiveMs, TimeUnit.MILLISECONDS)
         .build()
 
+    /** Fork confirmation client (240 s total call timeout & read timeout — covers Hub's 225 s DSH fork + spawn + bind budget). */
+    internal val forkConfirmClient: OkHttpClient = client.newBuilder()
+        .readTimeout(maxOf(client.readTimeoutMillis.toLong(), callTimeouts.forkConfirmMs), TimeUnit.MILLISECONDS)
+        .callTimeout(callTimeouts.forkConfirmMs, TimeUnit.MILLISECONDS)
+        .build()
+
     /**
      * Catalog recollect client (180 s total call timeout & read timeout, shares pool & dispatcher).
      * The hub asks every online machine in turn and answers only once they have all reported,
@@ -432,6 +438,8 @@ class BerryApi internal constructor(
         MESSAGES,
         /** Archive endpoints (120 s). */
         ARCHIVE,
+        /** Fork confirmation endpoints (240 s — outlasts Hub's 225 s DSH fork + spawn + bind budget). */
+        FORK_CONFIRM,
         /** Visibility heartbeats (5 s). */
         VISIBILITY,
         /** Model switches: outlast the hub's 4 s capability wait + 30 s config RPC (40 s). */
@@ -449,6 +457,7 @@ class BerryApi internal constructor(
     ): Pair<OkHttpClient, Long?> = when (tier) {
         CallTimeoutTier.MESSAGES -> messagesClient to callTimeouts.messagesMs
         CallTimeoutTier.ARCHIVE -> archiveClient to callTimeouts.archiveMs
+        CallTimeoutTier.FORK_CONFIRM -> forkConfirmClient to callTimeouts.forkConfirmMs
         CallTimeoutTier.VISIBILITY -> visibilityClient to callTimeouts.visibilityMs
         CallTimeoutTier.MODEL_SWITCH -> modelSwitchClient to callTimeouts.modelSwitchMs
         CallTimeoutTier.CATALOG_COLLECT -> catalogCollectClient to callTimeouts.catalogCollectMs
@@ -2039,7 +2048,7 @@ class BerryApi internal constructor(
                 latestCompleted = latestCompleted?.takeIf { it },
                 boundary = boundary,
             ).toJsonBody(),
-            tier = CallTimeoutTier.ARCHIVE,
+            tier = CallTimeoutTier.FORK_CONFIRM,
         )
 
     override suspend fun branchConversation(
@@ -3694,6 +3703,7 @@ internal data class BerryCallTimeouts(
     val writeMs: Long = WRITE_CALL_TIMEOUT_MS,
     val modelSwitchMs: Long = MODEL_SWITCH_CALL_TIMEOUT_MS,
     val archiveMs: Long = ARCHIVE_CALL_TIMEOUT_MS,
+    val forkConfirmMs: Long = FORK_CONFIRM_CALL_TIMEOUT_MS,
     val catalogCollectMs: Long = CATALOG_COLLECT_CALL_TIMEOUT_MS,
     val visibilityMs: Long = VISIBILITY_CALL_TIMEOUT_MS,
 ) {
@@ -3717,6 +3727,8 @@ internal data class BerryCallTimeouts(
         const val MODEL_SWITCH_CALL_TIMEOUT_MS: Long = 40_000L
 
         const val ARCHIVE_CALL_TIMEOUT_MS: Long = 120_000L
+
+        const val FORK_CONFIRM_CALL_TIMEOUT_MS: Long = 240_000L
 
         /**
          * The client's budget for `POST /api/model-catalog/collect`, the page's

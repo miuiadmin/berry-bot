@@ -299,6 +299,7 @@ private fun DbPruneSection(
                             plan.cutBeforeSeq ?: 0L,
                         )
                         plan.skippedReason == "pinned" -> stringResource(R.string.settings_storage_prune_plan_pinned)
+                        plan.skippedReason == "within_budget" -> stringResource(R.string.settings_storage_prune_plan_within_budget)
                         else -> stringResource(R.string.settings_storage_prune_plan_intact)
                     }
                     Text(

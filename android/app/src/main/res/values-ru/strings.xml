@@ -602,6 +602,7 @@
     <string name="settings_storage_prune_dry_run_summary">Прогноз: будет удалено %1$d сообщ. в %2$d сессиях (по границам ходов)</string>
     <string name="settings_storage_prune_plan_cut">Удалить %1$d (оставить seq ≥ %2$d)</string>
     <string name="settings_storage_prune_plan_pinned">История защищена</string>
+    <string name="settings_storage_prune_plan_within_budget">В пределах лимита</string>
     <string name="settings_storage_prune_plan_intact">Один ход сохранён целиком</string>
     <string name="settings_storage_loading">Загрузка использования хранилища…</string>
     <string name="settings_storage_error">Не удалось загрузить использование хранилища</string>

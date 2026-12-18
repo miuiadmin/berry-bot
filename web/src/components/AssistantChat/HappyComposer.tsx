@@ -2651,17 +2651,17 @@ export function HappyComposer(props: {
     ])
 
     const shellClassName = isExpanded
-        ? `z-[60] flex min-h-0 flex-col bg-[var(--app-bg)] px-3 ${bottomPaddingClass} max-sm:fixed max-sm:inset-x-0 max-sm:top-0 max-sm:h-[var(--tg-viewport-stable-height,var(--app-viewport-height,100dvh))] max-sm:pt-[calc(0.5rem+env(safe-area-inset-top))] sm:absolute sm:inset-0 sm:pt-2`
-        : `bg-[var(--app-bg)] px-3 ${bottomPaddingClass} pt-2`
+        ? `z-[60] flex min-h-0 min-w-0 w-full max-w-full flex-col bg-[var(--app-bg)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${bottomPaddingClass} max-sm:fixed max-sm:inset-x-0 max-sm:top-0 max-sm:h-[var(--tg-viewport-stable-height,var(--app-viewport-height,100dvh))] max-sm:pt-[calc(0.5rem+env(safe-area-inset-top))] sm:absolute sm:inset-0 sm:pt-2`
+        : `min-w-0 w-full max-w-full bg-[var(--app-bg)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${bottomPaddingClass} pt-2`
     const innerClassName = isExpanded
-        ? 'mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col'
-        : 'mx-auto w-full max-w-content'
+        ? 'mx-auto flex min-h-0 min-w-0 w-full max-w-content flex-1 flex-col'
+        : 'mx-auto min-w-0 w-full max-w-content'
     const rootClassName = isExpanded
-        ? 'relative flex min-h-0 flex-1 flex-col'
-        : 'relative'
+        ? 'relative flex min-h-0 min-w-0 w-full flex-1 flex-col'
+        : 'relative min-w-0 w-full'
     const editorClassName = isExpanded
-        ? 'h-full min-h-[1.5rem] flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
-        : 'max-h-[7.5rem] min-h-[1.5rem] flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
+        ? 'h-full min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
+        : 'max-h-[7.5rem] min-h-[1.5rem] min-w-0 w-full flex-1 overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-base leading-snug text-[var(--app-fg)] focus:outline-none'
 
     return (
         <ComposerParkingContext.Provider value={isParkingScratchlist}>
@@ -2732,7 +2732,7 @@ export function HappyComposer(props: {
                     ) : null}
 
                     <div
-                        className={`flex overflow-hidden rounded-[20px] bg-[var(--app-secondary-bg)] ${
+                        className={`flex min-w-0 w-full max-w-full overflow-hidden rounded-[20px] bg-[var(--app-secondary-bg)] ${
                             isExpanded ? 'min-h-0 flex-1' : ''
                         } ${
                             sendError ? 'ring-1 ring-red-500' : ''
@@ -2758,7 +2758,7 @@ export function HappyComposer(props: {
                                 </div>
                             ) : null}
 
-                            <div data-composer-shortcut-input className={`flex px-4 py-3 ${
+                            <div data-composer-shortcut-input className={`flex min-w-0 w-full px-4 py-3 ${
                                 isExpanded ? 'min-h-0 flex-1 items-stretch' : 'items-center'
                             }`}>
                                 {richMentionsEnabled ? (
@@ -2810,7 +2810,7 @@ export function HappyComposer(props: {
                                                 showContinueHint,
                                             }))}
                                             disabled={controlsDisabled}
-                                            className="h-full min-h-0 flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="h-full min-h-0 min-w-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                                         />
                                     </ComposerPrimitive.Input>
                                 ) : (
@@ -2829,7 +2829,7 @@ export function HappyComposer(props: {
                                         onSelect={handleSelect}
                                         onKeyDown={handleKeyDown}
                                         onPaste={handlePaste}
-                                        className="flex-1 resize-none bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="min-w-0 w-full flex-1 resize-none bg-transparent text-base leading-snug text-[var(--app-fg)] placeholder-[var(--app-hint)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                                     />
                                 )}
                             </div>

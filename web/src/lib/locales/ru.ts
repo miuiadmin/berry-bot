@@ -1680,6 +1680,7 @@ export default {
   'settings.storage.prune.dryRunSummary': 'Прогноз: будет удалено {total} сообщ. в {sessions} сессиях (по границам ходов)',
   'settings.storage.prune.planCut': 'Удалить {count} (оставить seq ≥ {seq})',
   'settings.storage.prune.planPinned': 'История защищена',
+  'settings.storage.prune.planWithinBudget': 'В пределах лимита',
   'settings.storage.prune.planIntact': 'Один ход сохранён целиком',
   'settings.storage.prune.failed': 'Ошибка обслуживания базы данных',
   'forkPreview.error.runnerUnresponsive': 'Исходное устройство не ответило вовремя или временно недоступно; повторите попытку чуть позже.',

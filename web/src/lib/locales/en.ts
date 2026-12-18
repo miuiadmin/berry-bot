@@ -1682,6 +1682,7 @@ export default {
   'settings.storage.prune.dryRunSummary': 'Dry run: {total} messages eligible across {sessions} session(s), all aligned to turn boundaries',
   'settings.storage.prune.planCut': 'Cut {count} (keep seq ≥ {seq})',
   'settings.storage.prune.planPinned': 'History locked',
+  'settings.storage.prune.planWithinBudget': 'Within retention budget',
   'settings.storage.prune.planIntact': 'Single turn kept intact',
   'settings.storage.prune.failed': 'Database maintenance failed',
   'forkPreview.error.runnerUnresponsive': 'Source device timed out or is temporarily unreachable; retry in a moment.',

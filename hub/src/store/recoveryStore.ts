@@ -236,6 +236,11 @@ export class RecoveryStore {
         return join(this.stopDir, `${id}.json`)
     }
 
+    clearPendingStop(namespace: string, sessionId: string): void {
+        const path = this.stopPath({ namespace, sessionId, machineId: '', identity: '', runnerStartedAt: 0, originalRun: null, blocker: null })
+        if (path) rmSync(path, { force: true })
+    }
+
     private replayStops(): void {
         if (!this.stopDir || !existsSync(this.stopDir)) return
         for (const file of readdirSync(this.stopDir)) {

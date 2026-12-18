@@ -486,7 +486,7 @@ export function SessionsPage() {
                         onShow={showSidebar}
                     />
                 ) : null}
-                <div className="flex-1 min-h-0">
+                <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
                     <Outlet />
                 </div>
             </main>
@@ -638,9 +638,9 @@ function SessionDetailRoute() {
     // Keep SessionPage at the same tree position whether or not the files panel
     // is open so toggling the panel doesn't remount the chat (scroll, composer).
     return (
-        <div className="flex h-full min-h-0">
+        <div className="flex h-full min-h-0 min-w-0 w-full max-w-full overflow-x-hidden">
             <SessionFilesPanelProvider value={chatFilesPanelState}>
-                <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
                     <Suspense fallback={<RouteFallback />}>
                         <SessionPage />
                     </Suspense>

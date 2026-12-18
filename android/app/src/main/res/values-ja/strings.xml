@@ -584,6 +584,7 @@
     <string name="settings_storage_prune_dry_run_summary">予測結果: %2$d セッションで合計 %1$d 件が整理対象（ターン境界整列済み）</string>
     <string name="settings_storage_prune_plan_cut">%1$d 件削除（seq ≥ %2$d を保持）</string>
     <string name="settings_storage_prune_plan_pinned">履歴保護中</string>
+    <string name="settings_storage_prune_plan_within_budget">保持予算内</string>
     <string name="settings_storage_prune_plan_intact">単一ターンのため保持</string>
     <string name="settings_storage_loading">ストレージ使用量を読み込み中…</string>
     <string name="settings_storage_error">ストレージ使用量を読み込めません</string>

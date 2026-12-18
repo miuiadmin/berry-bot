@@ -429,6 +429,33 @@ describe('OnlineMessagePruner (R3-15)', () => {
         expect(remaining.map((r) => r.seq)).toEqual([3, 4, 5, 6, 7])
         expect(remaining.some((r) => r.id === queued.id)).toBe(true)
         expect(store.sessions.getSession(session.id)?.prunedBeforeSeq).toBe(3)
+        expect(store.messages.getMessageEpoch(session.id)).toBeGreaterThan(0)
+        store.close()
+    })
+
+    it('preserves unexpired and work_ad events and propagates pruned_before_seq on mergeSessionMessages', async () => {
+        const store = new Store(':memory:')
+        const db = getDb(store)
+        const src = createSessionWithMessages(store, 'merge-src')
+        const dst = createSessionWithMessages(store, 'merge-dst')
+        store.sessions.setSessionPrunedBeforeSeq(src.id, 420)
+        store.messages.addMessage(src.id, userTextContent('hello-src'), 'src-1')
+        store.messages.markMessagesInvoked(src.id, ['src-1'], Date.now())
+        store.messages.mergeSessionMessages(src.id, dst.id)
+        expect(store.sessions.getSession(dst.id)?.prunedBeforeSeq).toBe(420)
+
+        const now = 2_000_000_000_000
+        const oldTs = now - 10 * 24 * 60 * 60 * 1000
+        db.run(
+            `INSERT INTO events (id, ts, source_kind, source_ref, event_type, summary, payload_json, expires_at, namespace, principal_json)
+             VALUES ('evt-work-ad', ?, 'hub', 'ref', 'work_ad', 's', '{}', NULL, 'default', '{}'),
+                    ('evt-future', ?, 'hub', 'ref', 'note', 's', '{}', ?, 'default', '{}'),
+                    ('evt-expired', ?, 'hub', 'ref', 'note', 's', '{}', ?, 'default', '{}')`,
+            [oldTs, oldTs, now + 60_000, oldTs, now - 1_000]
+        )
+        await runOnlineMessagePrunePass(db, { now: () => now, yieldMs: 0, sleep: async () => {} })
+        const left = (db.prepare(`SELECT id FROM events ORDER BY id ASC`).all() as Array<{ id: string }>).map(r => r.id)
+        expect(left).toEqual(['evt-future', 'evt-work-ad'])
         store.close()
     })
 })

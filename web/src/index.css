@@ -298,6 +298,8 @@ button, [role="button"] {
 
 html,
 body {
+    width: 100%;
+    max-width: 100%;
     height: 100vh;
     height: 100dvh;
     height: var(--app-viewport-height, 100dvh);
@@ -325,6 +327,8 @@ body {
 }
 
 #root {
+    width: 100%;
+    max-width: 100%;
     height: 100%;
 }
 
@@ -463,16 +467,28 @@ html:has(.chat-scroll-y) #root {
     }
 }
 
-/* On touch-first devices, keep the chat scrollbar from shifting centered content. */
+/* On touch-first devices, keep the chat scrollbar from shifting centered content
+ * while clamping width to the viewport and honoring device safe-area insets. */
 @media (hover: none) and (pointer: coarse) {
     .chat-scroll-y {
+        width: 100%;
+        max-width: 100%;
         scrollbar-gutter: stable both-edges;
     }
 
     .chat-scroll-content {
-        padding-inline: max(
-            0.125rem,
-            calc(0.75rem - var(--chat-scroll-gutter-inline, 0px))
+        width: 100%;
+        max-width: min(var(--content-max-w, 960px), 100%);
+        box-sizing: border-box;
+        padding-left: max(
+            0.5rem,
+            calc(0.75rem - var(--chat-scroll-gutter-inline, 0px)),
+            env(safe-area-inset-left, 0px)
+        );
+        padding-right: max(
+            0.5rem,
+            calc(0.75rem - var(--chat-scroll-gutter-inline, 0px)),
+            env(safe-area-inset-right, 0px)
         );
     }
 }
@@ -680,6 +696,12 @@ html:has(.chat-scroll-y) #root {
     overflow-anchor: none;
 }
 
+.happy-message,
+.happy-message-actions {
+    min-width: 0;
+    max-width: 100%;
+}
+
 /* Keep the message selected from a session-content search result identifiable
  * until the in-chat search navigation is dismissed or another match is chosen. */
 .berry-message-search-target {
@@ -722,12 +744,20 @@ mark.berry-message-search-target {
 .markdown-content th, .markdown-content td { border: 1px solid var(--app-border); padding: 0.25rem 0.5rem; }
 
 .aui-md {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     color: var(--app-fg);
     font-size: var(--app-chat-font-size);
     line-height: var(--app-chat-line-height);
 }
 
 .happy-chat-text {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     font-size: var(--app-chat-font-size);
     line-height: var(--app-chat-line-height);
 }
@@ -776,6 +806,7 @@ mark.berry-message-search-target {
 }
 
 .aui-md :where(.katex-display) {
+    max-width: 100%;
     margin: 0.9rem 0;
     overflow-x: auto;
     overflow-y: hidden;
@@ -783,7 +814,10 @@ mark.berry-message-search-target {
 }
 
 .aui-md :where(pre) {
+    max-width: 100%;
     white-space: pre;
+    overflow-wrap: normal;
+    word-break: normal;
 }
 
 .aui-md :where(p + ul, p + ol, p + blockquote, p + .aui-md-table-wrapper) {
@@ -791,6 +825,7 @@ mark.berry-message-search-target {
 }
 
 .aui-mermaid-diagram svg {
+    max-width: 100%;
     height: auto;
 }
 

@@ -79,5 +79,6 @@ describe('UserBubbleContent', () => {
             expect(className).not.toMatch(/\bopacity-/)
         }
         expect(getUserBubbleClassName('queued')).toBe(getUserBubbleClassName())
+        expect(getUserBubbleClassName()).toContain('[overflow-wrap:anywhere]')
     })
 })

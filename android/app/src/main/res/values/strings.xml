@@ -606,6 +606,7 @@
     <string name="settings_storage_prune_dry_run_summary">Dry run: %1$d messages eligible across %2$d session(s) (turn-aligned)</string>
     <string name="settings_storage_prune_plan_cut">Cut %1$d (keep seq ≥ %2$d)</string>
     <string name="settings_storage_prune_plan_pinned">History locked</string>
+    <string name="settings_storage_prune_plan_within_budget">Within retention budget</string>
     <string name="settings_storage_prune_plan_intact">Single turn kept intact</string>
     <string name="settings_storage_loading">Loading storage usage…</string>
     <string name="settings_storage_error">Unable to load storage usage</string>

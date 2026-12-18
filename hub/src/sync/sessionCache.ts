@@ -108,6 +108,14 @@ export function mergeSessionMetadataForSessionMerge(
         merged.preferredCopilotAgentMode = oldObj.preferredCopilotAgentMode
         changed = true
     }
+    if (oldObj.historyRetention === 'pinned' && typeof newObj.historyRetention !== 'string') {
+        merged.historyRetention = 'pinned'
+        changed = true
+    }
+    if (oldObj.nameLocked === true && newObj.nameLocked !== true) {
+        merged.nameLocked = true
+        changed = true
+    }
 
     // Preserve structured PR links when the replacement row never set them.
     if (Array.isArray(oldObj.externalRefs) && !Object.prototype.hasOwnProperty.call(newObj, 'externalRefs')) {
@@ -1705,7 +1713,9 @@ export class SessionCache {
 
             const nextMetadata: Record<string, unknown> = { ...currentMetadata }
             if (historyRetention === 'standard') {
-                delete nextMetadata.historyRetention
+                // `historyRetention` is a HUB_OWNED_METADATA_FIELDS key; null is the explicit-clear
+                // sentinel so carryForwardIfMissing removes it instead of restoring 'pinned'.
+                nextMetadata.historyRetention = null
             } else {
                 nextMetadata.historyRetention = 'pinned'
             }

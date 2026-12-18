@@ -187,8 +187,16 @@ class DialogFailuresTest {
             dialogRefusal(ApiError(409, code = "dsh_runner_upgrade_required")),
         )
         assertEquals(
+            DialogRefusal.Said("Not connected"),
+            dialogRefusal(ApiError(503, body = """{"error":"Not connected"}""")),
+        )
+        assertEquals(
             DialogRefusal.DshForkUnavailable("engine_unresponsive"),
-            dialogRefusal(ApiError(503, code = "engine_unresponsive")),
+            forkDialogRefusal(ApiError(503, code = "engine_unresponsive")),
+        )
+        assertEquals(
+            DialogRefusal.DshForkUnavailable("engine_unresponsive"),
+            forkDialogRefusal(ApiError(503, body = """{"error":"Timed out"}""")),
         )
         assertTrue(isRetryableForkFailure(ApiError(503, code = "engine_unresponsive")))
         assertTrue(isRetryableForkFailure(IOException("timeout")))

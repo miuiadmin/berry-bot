@@ -119,7 +119,7 @@ export function DbPruneCard(props: { controller: DbPruneController }) {
                             {t('settings.storage.prune.confirmBtn')}
                         </Button>
                         <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(false)}>
-                            {t('chat.cancel')}
+                            {t('button.cancel')}
                         </Button>
                     </div>
                 </div>
@@ -149,7 +149,9 @@ export function DbPruneCard(props: { controller: DbPruneController }) {
                                             })
                                             : item.skippedReason === 'pinned'
                                                 ? t('settings.storage.prune.planPinned')
-                                                : t('settings.storage.prune.planIntact')}
+                                                : item.skippedReason === 'within_budget'
+                                                    ? t('settings.storage.prune.planWithinBudget')
+                                                    : t('settings.storage.prune.planIntact')}
                                     </span>
                                 </li>
                             ))}

@@ -9,7 +9,10 @@ import type {
 } from '@berry/protocol/apiTypes'
 import { readHubEnv } from '../config/environment'
 import { decodeMessageContent } from './contentCodec'
+import { invalidateMessageContentSearchInjectedTurnCache } from './messageContentSearch'
+import { bumpMessageEpoch } from './messages'
 import { directChanges } from './statementCache'
+import { dropCachedToolCallRowsForSession } from './toolCallRowCache'
 
 export const DEFAULT_PRUNE_BATCH_SIZE = 25
 export const DEFAULT_PRUNE_YIELD_MS = 250
@@ -367,8 +370,10 @@ function resolveSessionPrunePlan(
 
     // Check if this session has invoked user turns; if so, anchor only on invoked user rows.
     const roles = prunableRows.map((row) => readMessageRole(row.content))
+    const hasAnyUser = roles.some((role) => role === 'user')
     const hasAnyInvokedUser = prunableRows.some((row, idx) => roles[idx] === 'user' && row.invoked_at !== null)
     const isTurnStart = (idx: number): boolean => {
+        if (!hasAnyUser) return true
         if (roles[idx] !== 'user') return false
         return hasAnyInvokedUser ? prunableRows[idx]!.invoked_at !== null : true
     }
@@ -552,15 +557,24 @@ export async function runOnlineMessagePrunePass(
     const hasSearchLookup = tableExists(db, 'message_content_search_lookup')
     const hasSearchShort = tableExists(db, 'message_content_search_short')
     const hasSearchFts = tableExists(db, 'message_content_search')
+    const hasMessageEpochs = tableExists(db, 'message_epochs')
     const hasEvents = tableExists(db, 'events')
     const hasEventLinks = tableExists(db, 'event_links')
     const hasSessionsTable = tableExists(db, 'sessions')
-    const sessionColumns = hasSessionsTable
-        ? (db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name)
-        : []
-    const hasPrunedBeforeSeqCol = sessionColumns.includes('pruned_before_seq')
+    const sessionColumns = tableColumns(db, 'sessions')
+    const messageColumns = tableColumns(db, 'messages')
+    const eventColumns = tableColumns(db, 'events')
+    const hasPrunedBeforeSeqCol = sessionColumns.has('pruned_before_seq')
+    const canRetireUnread = sessionColumns.has('read_revision')
+        && sessionColumns.has('content_revision')
+        && sessionColumns.has('read_state_version')
+        && messageColumns.has('content_revision')
     const prunableClauseBare = buildPrunableMessageClause(db)
     const prunableClauseAliased = buildPrunableMessageClause(db, 'm')
+
+    const minBudgetThreshold = options.maxMessagesPerSession !== undefined
+        ? Math.min(policy.activeKeepMessages, policy.archivedKeepMessages, Math.max(1, Math.floor(options.maxMessagesPerSession)))
+        : Math.min(policy.activeKeepMessages, policy.archivedKeepMessages)
 
     const candidateSessions = db.prepare(`
         SELECT DISTINCT m.session_id
@@ -568,7 +582,7 @@ export async function runOnlineMessagePrunePass(
         WHERE ${prunableClauseAliased}
         GROUP BY m.session_id
         HAVING COUNT(*) > ?
-    `).all(Math.min(policy.activeKeepMessages, policy.archivedKeepMessages)) as Array<{ session_id: string }>
+    `).all(minBudgetThreshold) as Array<{ session_id: string }>
 
     const selectSessionMetaStmt = hasSessionsTable
         ? db.prepare('SELECT active, metadata FROM sessions WHERE id = ?')
@@ -609,6 +623,13 @@ export async function runOnlineMessagePrunePass(
                     stats.aborted = true
                     return finalize()
                 }
+                // Re-check pin protection across yield boundaries so a freshly pinned session is left untouched.
+                if (policy.protectPinned && selectSessionMetaStmt) {
+                    const freshMeta = selectSessionMetaStmt.get(sessionId) as { active: number; metadata: string | null } | undefined
+                    if (parseSessionSummary(freshMeta?.metadata ?? null, freshMeta?.active ?? 0).pinnedHistory) {
+                        break
+                    }
+                }
                 const batchItems = resolution.pruneItems.slice(offset, offset + batchSize)
                 const batchIds = batchItems.map((item) => item.id)
                 if (batchIds.length === 0) break
@@ -619,15 +640,30 @@ export async function runOnlineMessagePrunePass(
 
                 const batchResult = db.transaction((messageIds: string[]) => {
                     const placeholders = messageIds.map(() => '?').join(', ')
-                    let deletedSearch = 0
+                    // Delete messages first with RETURNING id so search indexes are only removed
+                    // for rows that were actually deleted after concurrency guards ran.
+                    const deletedRows = db.prepare(`
+                        DELETE FROM messages
+                        WHERE id IN (${placeholders})
+                          AND ${prunableClauseBare}
+                        RETURNING id, seq
+                    `).all(...messageIds) as Array<{ id: string; seq: number }>
 
+                    const deletedIds = deletedRows.map((r) => r.id)
+                    const deletedMessages = deletedIds.length
+                    if (deletedMessages === 0) {
+                        return { deletedMessages: 0, deletedSearch: 0, effectiveCutSeq: null as number | null }
+                    }
+
+                    let deletedSearch = 0
                     if (hasSearchLookup) {
+                        const delPlaceholders = deletedIds.map(() => '?').join(', ')
                         const lookupRows = db.prepare(`
                             SELECT search_rowid
                             FROM message_content_search_lookup
-                            WHERE target_message_id IN (${placeholders})
-                               OR message_id IN (${placeholders})
-                        `).all(...messageIds, ...messageIds) as Array<{ search_rowid: number }>
+                            WHERE target_message_id IN (${delPlaceholders})
+                               OR message_id IN (${delPlaceholders})
+                        `).all(...deletedIds, ...deletedIds) as Array<{ search_rowid: number }>
 
                         if (lookupRows.length > 0) {
                             const rowIds = lookupRows.map((r) => r.search_rowid)
@@ -649,26 +685,48 @@ export async function runOnlineMessagePrunePass(
                         }
                     }
 
-                    // Double-guard against deleting uninvoked / task-held / receipt-pending rows under concurrency.
-                    db.prepare(`
-                        DELETE FROM messages
-                        WHERE id IN (${placeholders})
-                          AND ${prunableClauseBare}
-                    `).run(...messageIds)
+                    const minSurvivingInvoked = db.prepare(`
+                        SELECT MIN(seq) AS min_seq
+                        FROM messages
+                        WHERE session_id = ? AND invoked_at IS NOT NULL
+                    `).get(sessionId) as { min_seq?: number | null } | undefined
+                    const maxDeletedSeq = deletedRows.reduce((m, r) => (r.seq > m ? r.seq : m), 0)
+                    const candidateCut = nextPlannedSeq ?? (maxDeletedSeq + 1)
+                    const effectiveCutSeq = typeof minSurvivingInvoked?.min_seq === 'number'
+                        ? Math.min(candidateCut, minSurvivingInvoked.min_seq)
+                        : candidateCut
 
-                    const deletedMessages = directChanges(db)
-                    if (deletedMessages > 0 && hasPrunedBeforeSeqCol && nextPlannedSeq !== null) {
+                    if (hasPrunedBeforeSeqCol && effectiveCutSeq > 0) {
                         db.prepare(`
                             UPDATE sessions
                             SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
                             WHERE id = ?
                               AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
-                        `).run(nextPlannedSeq, sessionId, nextPlannedSeq)
+                        `).run(effectiveCutSeq, sessionId, effectiveCutSeq)
+                    }
+
+                    if (canRetireUnread) {
+                        db.prepare(`
+                            UPDATE sessions
+                            SET read_revision = content_revision, read_state_version = read_state_version + 1
+                            WHERE id = ?
+                              AND read_revision < content_revision
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM messages WHERE session_id = sessions.id AND content_revision > sessions.read_revision
+                              )
+                        `).run(sessionId)
+                    }
+
+                    dropCachedToolCallRowsForSession(db, sessionId)
+                    invalidateMessageContentSearchInjectedTurnCache(db, [sessionId])
+                    if (hasMessageEpochs) {
+                        bumpMessageEpoch(db, sessionId)
                     }
 
                     return {
                         deletedMessages,
-                        deletedSearch
+                        deletedSearch,
+                        effectiveCutSeq
                     }
                 })(batchIds)
 
@@ -677,7 +735,7 @@ export async function runOnlineMessagePrunePass(
                 }
 
                 sessionPruned = true
-                lastCommittedCutSeq = nextPlannedSeq
+                lastCommittedCutSeq = batchResult.effectiveCutSeq ?? nextPlannedSeq
                 stats.prunedMessages += batchResult.deletedMessages
                 stats.prunedSearchEntries += batchResult.deletedSearch
                 stats.batchesExecuted += 1
@@ -686,6 +744,11 @@ export async function runOnlineMessagePrunePass(
                     return finalize()
                 }
             }
+        } catch (error) {
+            console.warn('[OnlineMessagePruner] session prune skipped after error', {
+                sessionId,
+                error: error instanceof Error ? error.message : String(error)
+            })
         } finally {
             if (sessionPruned) {
                 stats.prunedSessions += 1
@@ -801,13 +864,19 @@ export async function runOnlineMessagePrunePass(
         }
     }
 
-    // 3. Prune `events` older than retention window (default 72h).
+    // 3. Prune expired or aged-out `events` while preserving unexpired entries and work_ad causal chains.
     if (hasEvents) {
-        const cutoffTs = now() - eventsRetentionMs
+        const nowMs = now()
+        const cutoffTs = nowMs - eventsRetentionMs
+        const hasExpiresAt = eventColumns.has('expires_at')
+        const hasEventType = eventColumns.has('event_type')
+        const whereClause = hasExpiresAt && hasEventType
+            ? '((expires_at IS NOT NULL AND expires_at < ?) OR (expires_at IS NULL AND ts < ? AND event_type != \'work_ad\'))'
+            : 'ts < ?'
         const selectOldEventsStmt = db.prepare(`
             SELECT id
             FROM events
-            WHERE ts < ?
+            WHERE ${whereClause}
             ORDER BY ts ASC
             LIMIT ?
         `)
@@ -817,7 +886,9 @@ export async function runOnlineMessagePrunePass(
                 stats.aborted = true
                 return finalize()
             }
-            const oldEvents = selectOldEventsStmt.all(cutoffTs, batchSize) as Array<{ id: string }>
+            const oldEvents = (hasExpiresAt && hasEventType
+                ? selectOldEventsStmt.all(nowMs, cutoffTs, batchSize)
+                : selectOldEventsStmt.all(cutoffTs, batchSize)) as Array<{ id: string }>
             if (oldEvents.length === 0) break
 
             const eventIds = oldEvents.map((row) => row.id)

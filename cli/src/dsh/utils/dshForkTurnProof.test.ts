@@ -55,7 +55,7 @@ const toolCall = ({ id, ...args }: ReturnType<typeof call>) => nativeRow('tool/c
 const toolResult = (id: string) => nativeRow('tool/result', { turn: 1, step: 1, message: {
     id: `result-${id}`, role: 'tool', source: { kind: 'tool', callId: id }, toolCallId: id, content: [text('fixture result')]
 } })
-const index = (events: ReturnType<typeof nativeRow>[]) => events.map((event, seq) => ({ seq, ...event }))
+const index = (events: Array<{ type: string; data: Record<string, unknown>; time?: number; surfaceOp?: unknown }>) => events.map((event, seq) => ({ seq, ...event }))
 const digest = (domain: string, value: unknown) => createHash('sha256').update(JSON.stringify([`dsh-fork-${domain}-v1`, value])).digest('hex')
 
 function fixture() {
@@ -214,5 +214,45 @@ describe('durable native DSH fork projection', () => {
         ]
         expect(proveDshCompletedTurn(shown, native, 1, 'tail_suffix')).toBe(native[0]!.endSeq)
         expect(() => proveDshCompletedTurn([shown[0]!], native, 1, 'tail_suffix')).toThrow('could not be verified')
+    })
+
+    it('handles surfaceOp replace before/overlapping tail_suffix and rejects malformed surfaceOp cleanly', () => {
+        const events = index([
+            ...turnStart(1, input(1, 'turn one')),
+            assistant(1, 1, [text('ans one')]),
+            ...turnEnd(1, 1),
+            ...turnStart(2, input(2, 'turn two')),
+            assistant(2, 1, [text('ans two')]),
+            ...turnEnd(2, 1),
+            ...turnStart(3, input(3, 'turn three')),
+            assistant(3, 1, [text('ans three')]),
+            ...turnEnd(3, 1),
+        ])
+        // Replace shadowing turn 1 leaves turns 2 and 3 intact in tail_suffix mode.
+        const turn1EndSeq = events.findIndex(e => e.type === 'turn/end' && (e.data as { turn: number }).turn === 1)
+        const withReplace = index([
+            ...events,
+            { type: 'developer/message', time: 0, surfaceOp: { op: 'replace', startSeq: 0, endSeq: turn1EndSeq }, data: {} }
+        ])
+        const recovered = projectDshNativeForkTurns(withReplace, { anchorMode: 'tail_suffix' })
+        expect(recovered).toHaveLength(2)
+        expect(recovered.map(t => t.inputDigest)).toEqual([digest('input', 'turn two'), digest('input', 'turn three')])
+
+        // Malformed surfaceOp (NaN endSeq) resets tail instead of skipping silently.
+        const withNaN = index([
+            ...events,
+            { type: 'developer/message', time: 0, surfaceOp: { op: 'replace', endSeq: Number.NaN }, data: {} }
+        ])
+        expect(() => projectDshNativeForkTurns(withNaN, { anchorMode: 'tail_suffix' })).toThrow('verifiable turn shape')
+
+        const withNaNBeforeTail = index([
+            ...events,
+            { type: 'developer/message', time: 0, surfaceOp: { op: 'replace', endSeq: Number.NaN }, data: {} },
+            ...turnStart(4, input(4, 'turn four')),
+            assistant(4, 1, [text('ans four')]),
+            ...turnEnd(4, 1),
+        ])
+        const afterNaN = projectDshNativeForkTurns(withNaNBeforeTail, { anchorMode: 'tail_suffix' })
+        expect(afterNaN.map(t => t.inputDigest)).toEqual([digest('input', 'turn four')])
     })
 })

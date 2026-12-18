@@ -81,7 +81,7 @@ function PendingUserMessage(props: {
     return (
         <div
             ref={rowRef}
-            className="happy-message flex flex-col items-end scroll-mt-4"
+            className="happy-message flex min-w-0 w-full max-w-full overflow-x-hidden flex-col items-end scroll-mt-4"
             data-berry-message-role="user"
             data-berry-pending-row="true"
             data-berry-local-send={arrived ? 'true' : undefined}

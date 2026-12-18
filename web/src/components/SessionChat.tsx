@@ -2677,7 +2677,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         // (440px, see BotLedgerSheet) plus a gap, so the header's buttons and the composer's send key
         // reflow into the remaining width instead of sitting under the sheet. Below sm: the ledger
         // is a full-screen modal and nothing is padded.
-        <div className={`flex h-full min-h-0 flex-col${homeBot && ledgerOpen ? ' sm:pr-[452px]' : ''}`}>
+        <div className={`flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-x-hidden${homeBot && ledgerOpen ? ' sm:pr-[452px]' : ''}`}>
             <SessionHeader
                 session={props.session}
                 serviceTier={effectiveCodexServiceTier}
@@ -2743,7 +2743,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 bridgeErrorReason={visibleBridgeFailureReason(bridgeFailure, currentModelError?.eventId)}
             />
 
-            <div className="flex flex-col min-h-0 flex-1">
+            <div className="flex flex-col min-h-0 min-w-0 w-full max-w-full flex-1">
             {props.session.teamState && (
                 <TeamPanel teamState={props.session.teamState} />
             )}
@@ -2846,18 +2846,18 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 <DragDropZone disabled={(!props.session.active && !inactiveCanResume) || props.isSending || pendingSchedule != null || isScratchlistParking}>
                     <div className="relative flex min-h-0 flex-1 flex-col">
                       {/* The pending panel opens over the terminal and the thread alike, and stops at the composer. */}
-                      <div className="relative flex min-h-0 flex-1 flex-col">
+                      <div className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col">
                         {canViewAgentTerminal && terminalMounted && (
                             // SessionChatInner is keyed by session.id, so switching sessions remounts this subtree.
                             <Suspense fallback={null}>
                                 <AgentTerminalView
                                     sessionId={props.session.id}
                                     visible={terminalVisible}
-                                    className={terminalVisible ? 'flex-1 min-h-0' : 'hidden'}
+                                    className={terminalVisible ? 'flex-1 min-h-0 min-w-0 w-full max-w-full' : 'hidden'}
                                 />
                             </Suspense>
                         )}
-                        <div className={(terminalVisible && canViewAgentTerminal) ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+                        <div className={(terminalVisible && canViewAgentTerminal) ? 'hidden' : 'flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col'}>
 
                     {props.session.metadata?.conversationBranch ? (
                         <div className="border-b border-[var(--app-divider)] p-3 text-xs text-[var(--app-hint)]">
@@ -2957,7 +2957,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                       </div>
 
                     {/* A panel open over the conversation takes the composer's place on a phone. */}
-                    <div className={outlineOpen || pendingOpen ? 'max-sm:hidden' : undefined}>
+                    <div className={`min-w-0 w-full max-w-full${outlineOpen || pendingOpen ? ' max-sm:hidden' : ''}`}>
                         {codexCollaborationModeSupported && codexModelsState.error ? (
                             <div className="px-3 pb-2">
                                 <div className="mx-auto w-full max-w-content rounded-md bg-[var(--app-subtle-bg)] p-3 text-sm text-red-600">

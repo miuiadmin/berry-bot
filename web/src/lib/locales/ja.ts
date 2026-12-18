@@ -1583,6 +1583,7 @@ export default {
   'settings.storage.prune.dryRunSummary': '予測結果: {sessions} セッションで合計 {total} 件が整理対象（ターン境界整列済み）',
   'settings.storage.prune.planCut': '{count} 件削除（seq ≥ {seq} を保持）',
   'settings.storage.prune.planPinned': '履歴保護中',
+  'settings.storage.prune.planWithinBudget': '保持予算内',
   'settings.storage.prune.planIntact': '単一ターンのため保持',
   'settings.storage.prune.failed': 'データベースメンテナンスに失敗しました',
   'forkPreview.error.runnerUnresponsive': '元のデバイスがタイムアウトしたか一時的に到達できません。しばらくしてから再試行してください。',

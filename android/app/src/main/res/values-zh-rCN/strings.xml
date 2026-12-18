@@ -608,6 +608,7 @@
     <string name="settings_storage_prune_dry_run_summary">预演结果：预计清理 %1$d 条旧消息，涉及 %2$d 个会话（已对齐轮次边界）</string>
     <string name="settings_storage_prune_plan_cut">可裁 %1$d 条（留 seq ≥ %2$d）</string>
     <string name="settings_storage_prune_plan_pinned">已锁定保留</string>
+    <string name="settings_storage_prune_plan_within_budget">未超保留预算</string>
     <string name="settings_storage_prune_plan_intact">单轮过大暂不切分</string>
     <string name="settings_storage_loading">正在加载存储用量…</string>
     <string name="settings_storage_error">无法加载存储用量</string>

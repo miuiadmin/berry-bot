@@ -81,7 +81,7 @@ fun isRetryableForkFailure(error: Exception): Boolean {
     return error.status == 503 || code == "engine_unresponsive" || code == "rpc_target_missing"
 }
 
-/** Of any request but a delete's (fork / rewind). */
+/** Of any request but a delete's or fork/rewind 503s. */
 fun dialogRefusal(error: Exception): DialogRefusal {
     if (error is IOException) return DialogRefusal.HubUnreachable
     val message = apiErrorMessage(error, "")
@@ -93,10 +93,22 @@ fun dialogRefusal(error: Exception): DialogRefusal {
             DialogRefusal.DshForkUnavailable("dsh_no_completed_turn")
         bodyCode == "dsh_runner_upgrade_required" ->
             DialogRefusal.DshForkUnavailable("dsh_runner_upgrade_required")
-        bodyCode == "engine_unresponsive" || bodyCode == "rpc_target_missing" || (error as? ApiError)?.status == 503 ->
-            DialogRefusal.DshForkUnavailable("engine_unresponsive")
         else -> DialogRefusal.Said(message)
     }
+}
+
+/**
+ * Fork / rewind refusal mapping: keeps generic 503 errors untouched for non-fork
+ * callers while mapping `503` / `engine_unresponsive` / `rpc_target_missing` on
+ * fork & rewind flows to the localized runner-unresponsive message.
+ */
+fun forkDialogRefusal(error: Exception): DialogRefusal {
+    if (error is IOException) return DialogRefusal.HubUnreachable
+    val bodyCode = apiBodyCode(error)
+    if (bodyCode == "engine_unresponsive" || bodyCode == "rpc_target_missing" || (error as? ApiError)?.status == 503) {
+        return DialogRefusal.DshForkUnavailable("engine_unresponsive")
+    }
+    return dialogRefusal(error)
 }
 
 /** The hub's code of a refused model switch: `POST /sessions/:id/model` answers 409 with it and a `reasonCode`. */

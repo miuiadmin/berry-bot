@@ -1686,6 +1686,7 @@ export default {
   'settings.storage.prune.dryRunSummary': '预演结果：预计清理 {total} 条旧消息，涉及 {sessions} 个会话（均已对齐轮次边界）',
   'settings.storage.prune.planCut': '可裁 {count} 条（留 seq ≥ {seq}）',
   'settings.storage.prune.planPinned': '已锁定保留',
+  'settings.storage.prune.planWithinBudget': '未超保留预算',
   'settings.storage.prune.planIntact': '单轮过大暂不切分',
   'settings.storage.prune.failed': '数据库维护操作失败',
   'forkPreview.error.runnerUnresponsive': '源设备响应超时或暂不可达，请稍后重试。',

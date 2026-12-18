@@ -211,12 +211,18 @@ export class RecoveryCoordinator {
         // a delayed heartbeat must not create a new plan after the stop.
         // Turn aborts (`aborted`) only cancel any active recovery plan and never fence the session itself.
         if (reason === 'stopped' || reason === 'archived' || reason === 'deleted') {
-            const target = this.snapshot(session)
-            if (target) {
-                const key = this.key(session.namespace, id)
-                this.waitingStops.set(key, { target, reason, at: this.now() })
-                return this.guard(() => this.flushStop(key))
+            const target: RecoveryTarget = this.snapshot(session) ?? {
+                namespace: session.namespace,
+                sessionId: session.id,
+                machineId: session.metadata?.machineId ?? '',
+                identity: session.metadata?.machineId ?? session.id,
+                runnerStartedAt: 0,
+                originalRun: null,
+                blocker: null,
             }
+            const key = this.key(session.namespace, id)
+            this.waitingStops.set(key, { target, reason, at: this.now() })
+            return this.guard(() => this.flushStop(key))
         }
         // An end report that follows a person's stop does not retire the stop: the process the
         // stop ended reports its own end, and that report is not a hand opening the session again.
@@ -272,14 +278,18 @@ export class RecoveryCoordinator {
         try {
             const key = this.key(namespace, sessionId)
             const pending = this.waitingStops.get(key)
+            let clearedPending = false
             if (pending && (pending.reason === 'archived' || (opts.includeStopped && pending.reason === 'stopped'))) {
                 this.waitingStops.delete(key)
+                this.store.clearPendingStop(namespace, sessionId)
+                clearedPending = true
             } else {
                 this.flushStop(key)
             }
-            return opts.includeStopped
+            const reopened = opts.includeStopped
                 ? this.store.reopenStoppedOrArchived(namespace, sessionId)
                 : this.store.reopenArchived(namespace, sessionId)
+            return reopened || clearedPending
         } catch (error) {
             console.warn('[recovery] store unavailable', error instanceof Error ? error.message : String(error))
             return false

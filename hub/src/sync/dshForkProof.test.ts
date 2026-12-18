@@ -241,5 +241,17 @@ describe('Berry Bot historical DSH proof projection', () => {
             { ...rows(answer('answer-2'))[0]!, seq: 4320, localId: 'local-4320' },
         ]
         expect(() => projectDshForkProof(postAnchorGap, 'local-4318', { allowTrimmedHead: true })).toThrow('verifiable DSH turn shape')
+
+        // Second-generation child forked from a pruned parent has rows starting at seq=1 with trimmedHead=true
+        // and must still emit anchorMode: 'tail_suffix'.
+        const childRows = rows(
+            user('clean-1'),
+            answer('answer-1'),
+            ready,
+            user('anchor'),
+            answer('answer-2')
+        )
+        const childProof = projectDshForkProof(childRows, 'local-3', { allowTrimmedHead: true, trimmedHead: true })
+        expect(childProof.anchorMode).toBe('tail_suffix')
     })
 })

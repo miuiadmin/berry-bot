@@ -2095,8 +2095,8 @@ export function mergeSessionMessages(
         // Revisions belong to a session, unlike stable message IDs. Translate
         // only unread source outputs above the destination head; already-read
         // history is a baseline and must not light up the destination.
-        const source = prepareCached(db, 'SELECT content_revision, read_revision, manual_unread FROM sessions WHERE id = ?')
-            .get(fromSessionId) as { content_revision: number; read_revision: number; manual_unread: number }
+        const source = prepareCached(db, 'SELECT content_revision, read_revision, manual_unread, pruned_before_seq FROM sessions WHERE id = ?')
+            .get(fromSessionId) as { content_revision: number; read_revision: number; manual_unread: number; pruned_before_seq: number | null }
         const target = prepareCached(db, 'SELECT content_revision FROM sessions WHERE id = ?')
             .get(toSessionId) as { content_revision: number }
         prepareCached(db, `UPDATE messages SET content_revision = CASE WHEN content_revision > ?
@@ -2119,6 +2119,14 @@ export function mergeSessionMessages(
 
         if (moved > 0) {
             rebuildMessageContentSearchForSessions(db, [fromSessionId, toSessionId], true)
+            if (typeof source.pruned_before_seq === 'number' && source.pruned_before_seq > 0) {
+                prepareCached(db, `
+                    UPDATE sessions
+                    SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
+                    WHERE id = ?
+                      AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
+                `).run(source.pruned_before_seq, toSessionId, source.pruned_before_seq)
+            }
             prepareCached(db, `
                 UPDATE sessions SET last_user_message_at = MAX(COALESCE(last_user_message_at, 0),
                     (SELECT last_user_message_at FROM sessions WHERE id = ?))

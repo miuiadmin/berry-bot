@@ -36,17 +36,17 @@ export function StatusStack({
     if (ordered.length === 0) {
         return (
             <div
-                className="h-full min-h-0 flex flex-col"
+                className="flex h-full min-h-0 w-full max-w-full min-w-0 flex-col overflow-x-hidden"
                 style={{ '--route-safe-area-top': 'env(safe-area-inset-top)' } as CSSProperties}
             >
-                <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+                <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">{children}</div>
             </div>
         )
     }
 
     return (
         <div
-            className="h-full min-h-0 flex flex-col"
+            className="flex h-full min-h-0 w-full max-w-full min-w-0 flex-col overflow-x-hidden"
             style={{ '--route-safe-area-top': 'env(safe-area-inset-top)' } as CSSProperties}
         >
             {/* No background of its own: the column floats over the page, and anything painted behind it would read as
@@ -61,7 +61,7 @@ export function StatusStack({
                     <Fragment key={kind}>{node}</Fragment>
                 ))}
             </div>
-            <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+            <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">{children}</div>
         </div>
     )
 }

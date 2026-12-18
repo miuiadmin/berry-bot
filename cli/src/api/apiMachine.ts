@@ -822,13 +822,13 @@ export class ApiMachineClient {
     }
 
     setRPCHandlers({ spawnSession, stopSession, requestShutdown, requestHandoff }: MachineRpcHandlers): void {
-        this.rpcHandlerManager.registerHandler(RPC_METHODS.DshHistoricalFork, async (raw: unknown) => {
+        this.rpcHandlerManager.registerHandler(RPC_METHODS.DshHistoricalFork, async (raw: unknown, context) => {
             const parsed = DshHistoricalForkRequestSchema.safeParse(raw)
             if (!parsed.success || !(await this.pathPolicy.allowsSpawn(parsed.data.directory))) {
                 return { type: 'error', code: 'unavailable' }
             }
             const { runDshHistoricalFork } = await import('@/dsh/utils/dshNativeForkHelper')
-            return runDshHistoricalFork(parsed.data)
+            return runDshHistoricalFork(parsed.data, { signal: context?.signal })
         })
         this.rpcHandlerManager.registerHandler(RPC_METHODS.DeleteNativeMessages, async (raw: unknown): Promise<DeleteMessagesRpcResponse> => {
             const parsed = DeleteNativeMessagesRpcRequestSchema.safeParse(raw)

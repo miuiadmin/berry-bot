@@ -711,7 +711,9 @@ export function createWebApp(options: {
         },
     })
     const onlineMessagePruner = options.onlineMessagePruner === undefined
-        ? options.store.createOnlineMessagePruner()
+        ? options.store.createOnlineMessagePruner({
+            onSessionPruned: (sessionId) => options.getSyncEngine()?.refreshPrunedSession(sessionId)
+        })
         : options.onlineMessagePruner
     app.route('/api/maintenance', createMaintenanceRoutes(options.getSyncEngine, hubUpgrade, onlineMessagePruner))
     app.route('/api', createUsageRoutes(options.store, options.getSyncEngine, configuration.dataDir))

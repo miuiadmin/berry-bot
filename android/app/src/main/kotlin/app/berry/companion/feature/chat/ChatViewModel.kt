@@ -67,6 +67,7 @@ import app.berry.companion.feature.sessions.configChangeRefusal
 import app.berry.companion.feature.sessions.CursorReopenGate
 import app.berry.companion.feature.sessions.DialogRefusal
 import app.berry.companion.feature.sessions.dialogRefusal
+import app.berry.companion.feature.sessions.forkDialogRefusal
 import app.berry.companion.feature.sessions.runOnScope
 import app.berry.companion.feature.sessions.formatArchiveError
 import app.berry.companion.feature.sessions.formatReopenError
@@ -7899,7 +7900,7 @@ class ChatViewModel internal constructor(
                     lastFailedPreviewRequest = intent to messageLocalId
                     historyPreviewError.value = ForkPreviewErrorUi(
                         intent = intent.wire,
-                        refusal = dialogRefusal(error),
+                        refusal = forkDialogRefusal(error),
                         canRetry = isRetryableForkFailure(error),
                     )
                 }
@@ -8174,7 +8175,7 @@ class ChatViewModel internal constructor(
         } else {
             historyPreview.value != null || historyDialog.value != null
         }
-        historyRefusal.value = if (dialogUp) dialogRefusal(error) else null
+        historyRefusal.value = if (dialogUp) forkDialogRefusal(error) else null
     }
 
     // ----------------------------------------------------------- queued bar --

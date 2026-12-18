@@ -131,6 +131,8 @@ export type BotServiceDeps = {
     resumeTasksAt: (sessionId: string, tasks: Array<{ id: string; nextRunAt: number | null }>) => string[]
     /** The parent stopped holding receipts: deliver what was kept for it. */
     releaseReceipts: (parentSessionId: string) => void
+    /** Optional hook called whenever a paused bot is resumed on a home chat (even with zero pausedTasks). */
+    onBotResumed?: (homeSessionId: string) => void
     emit: (event: BotEvent) => void
     now?: () => number
     log?: (message: string, detail: Record<string, unknown>) => void
@@ -503,7 +505,10 @@ export class BotService {
         }, now)
         if (!updated) throw new BotError(404, 'bot_not_found', 'Bot not found')
         this.emitBotChanged(updated)
-        if (patch.paused === false && home) this.deps.releaseReceipts(home)
+        if (patch.paused === false && home) {
+            this.deps.onBotResumed?.(home)
+            this.deps.releaseReceipts(home)
+        }
         return this.summary(updated)
     }
 

@@ -852,7 +852,8 @@ describe('SyncEngine.forceStopSession', () => {
         const recoveryStore = (recovery as unknown as { store: RecoveryStore }).store
         const recDb = (recoveryStore as unknown as { db: import('bun:sqlite').Database }).db
         recDb.run(
-            `INSERT OR IGNORE INTO recovery_plan (planId, cause, targetBuild, createdAt) VALUES ('legacy-abort-plan', 'disconnect', NULL, ?)`,
+            `INSERT OR IGNORE INTO recovery_plan (planId, namespace, machineId, cause, createdAt, targetBuild, batch, phase)
+             VALUES ('legacy-abort-plan', 'default', 'machine-1', 'disconnect', ?, NULL, 'all', 'reconciling')`,
             [Date.now()]
         )
         recDb.run(
@@ -900,6 +901,45 @@ describe('SyncEngine.forceStopSession', () => {
 
         for (let i = 0; i < 4; i += 1) await h.tick()
         expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', lastError: null })
+        h.engine.stop()
+    })
+
+    it('forceStopSession already-idle/aborted leaves no stopped fence, deleteSession upgrades archived fence, and historyRetention unpins cleanly', async () => {
+        const h = harness()
+        // 1) Idle session -> already-idle must NOT write a 'stopped' fence.
+        const idle = h.makeSession('idle-stop-session')
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        expect(await h.engine.forceStopSession(idle.id, { kill: false })).toEqual({ outcome: 'already-idle', pausedTasks: 0 })
+        expect(recovery.stopFenced(idle.namespace, idle.id)).toBe(false)
+
+        // 2) Cleanly aborted thinking session -> aborted must NOT write a 'stopped' fence.
+        const thinking = h.running('aborted-stop-session')
+        h.setAbortAnswer(async ({ sessionId }) => {
+            h.engine.handleSessionAlive({ sid: sessionId, time: Date.now(), thinking: false })
+        })
+        expect(await h.engine.forceStopSession(thinking.id, { kill: false })).toEqual({ outcome: 'aborted', pausedTasks: 0 })
+        expect(recovery.stopFenced(thinking.namespace, thinking.id)).toBe(false)
+
+        // 3) historyRetention pinned -> standard unpins cleanly instead of being restored by carryForwardIfMissing.
+        await h.engine.setSessionHistoryRetention(idle.id, 'pinned')
+        expect(h.engine.getSessionByNamespace(idle.id, idle.namespace)?.metadata?.historyRetention).toBe('pinned')
+        await h.engine.setSessionHistoryRetention(idle.id, 'standard')
+        expect(h.engine.getSessionByNamespace(idle.id, idle.namespace)?.metadata?.historyRetention).toBeUndefined()
+        expect((h.store.sessions.getSession(idle.id)?.metadata as Record<string, unknown> | null)?.historyRetention).toBeUndefined()
+
+        // 4) Deleting an already-archived session updates recovery_item to 'deleted' (even when snapshot() sees archived).
+        h.store.sessions.setSessionActive(idle.id, false, Date.now(), idle.namespace)
+        h.refresh(idle.id)
+        recovery.cancel(idle.id, 'archived')
+        const storedIdle = h.store.sessions.getSession(idle.id)!
+        h.store.sessions.updateSessionMetadata(idle.id, { ...(storedIdle.metadata as object), lifecycleState: 'archived' }, storedIdle.metadataVersion, idle.namespace)
+        h.refresh(idle.id)
+        await h.engine.deleteSession(idle.id)
+        const recDb = ((recovery as unknown as { store: RecoveryStore }).store as unknown as { db: import('bun:sqlite').Database }).db
+        const row = recDb.query<{ reason: string; current: number }, [string]>(
+            `SELECT reason, current FROM recovery_item WHERE sessionId = ? ORDER BY updatedAt DESC LIMIT 1`
+        ).get(idle.id)
+        expect(row).toEqual({ reason: 'deleted', current: 1 })
         h.engine.stop()
     })
 })

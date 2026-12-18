@@ -152,12 +152,22 @@ export function projectDshNativeForkTurns(
             const op = typeof event.surfaceOp === 'object' && event.surfaceOp !== null
                 ? (event.surfaceOp as Record<string, unknown>)
                 : null
-            const endSeq = typeof op?.endSeq === 'number' ? op.endSeq : null
-            if (!turn && !queued && turns.length > 0 && endSeq !== null && endSeq < turnStarts[0]!) {
+            const isValidReplace = op?.op === 'replace'
+                && typeof op.endSeq === 'number'
+                && Number.isSafeInteger(op.endSeq)
+                && op.endSeq >= 0
+                && (op.startSeq === undefined
+                    || (typeof op.startSeq === 'number' && Number.isSafeInteger(op.startSeq) && op.startSeq >= 0 && op.startSeq <= op.endSeq))
+            if (!isValidReplace) {
+                resetTail()
+                continue
+            }
+            const endSeq = op.endSeq as number
+            if (!turn && !queued && turns.length > 0 && endSeq < turnStarts[0]!) {
                 // Replacement occurred strictly before the retained tail suffix.
                 continue
             }
-            if (!turn && !queued && endSeq !== null && turns.length > 0) {
+            if (!turn && !queued && turns.length > 0) {
                 while (turns.length > 0 && turnStarts[0]! <= endSeq) {
                     turns.shift()
                     turnStarts.shift()
@@ -191,7 +201,11 @@ export function projectDshNativeForkTurns(
             case 'session/end-seed':
                 // A descendant preserves its ancestors' markers and appends
                 // its own directly after the completed inherited turn.
-                if (data.inherited !== true || Object.keys(data).length !== 1) unsupported()
+                if (data.inherited !== true || Object.keys(data).length !== 1) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 if (turn || queued || (turns.at(-1)?.endSeq !== seq - 1 && !(tailSuffix && turns.length === 0))) {
                     if (!tailSuffix) unsupported()
                     resetTail()
@@ -239,13 +253,18 @@ export function projectDshNativeForkTurns(
                 }
                 break
             case 'turn/start':
-                if (turn || !queued || data.turn !== nativeTurnCount + 1 || turns.length >= 10_000) {
+                if (turn || !queued || data.turn !== nativeTurnCount + 1) {
                     if (!tailSuffix) unsupported()
-                    if (typeof data.turn === 'number' && Number.isSafeInteger(data.turn)) {
+                    if (typeof data.turn === 'number' && Number.isSafeInteger(data.turn) && data.turn > nativeTurnCount) {
                         nativeTurnCount = data.turn
                     }
                     resetTail()
                     break
+                }
+                if (turns.length >= 10_000) {
+                    if (!tailSuffix) unsupported()
+                    turns.shift()
+                    turnStarts.shift()
                 }
                 nativeTurnCount += 1
                 turn = { number: nativeTurnCount, startSeq: seq, prompt: queued, inputSeen: false, inboxDrained: false,

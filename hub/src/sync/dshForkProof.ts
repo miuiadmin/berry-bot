@@ -85,6 +85,12 @@ export type DshForkProofOptions = {
      * projection emits `'tail_suffix'` so the runner matches the contiguous clean tail.
      */
     allowTrimmedHead?: boolean
+    /**
+     * Explicit indicator that the session has a pruned head watermark (`prunedBeforeSeq > 0`),
+     * e.g. a second-generation child forked from a pruned parent whose own Hub rows start at seq 1
+     * while its native DSH event log still preserves pre-prune ancestor turns.
+     */
+    trimmedHead?: boolean
 }
 
 /**
@@ -119,7 +125,7 @@ export function projectDshForkProof(
     let cut: number | undefined
     let turn: Turn | undefined
     let readyAfterTurn = false
-    let sawTrimmedReset = firstSeq > 1
+    let sawTrimmedReset = firstSeq > 1 || options.trimmedHead === true
     let currentTurnTainted = false
 
     const resetPreAnchorSuffix = () => {

@@ -3437,7 +3437,7 @@ export const HappyThread = memo(function HappyThread(props: {
             onNestedScrollFollowChange: handleNestedScrollFollowChange,
             loadOlderMessagesPreservingScroll: loadOlderFromConsumer
         }}>
-            <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col relative">
+            <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-x-hidden">
                 {hasSearchTarget ? (
                     <div
                         data-testid="search-match-navigation"
@@ -3550,7 +3550,7 @@ export const HappyThread = memo(function HappyThread(props: {
                         ref={viewportRef}
                         data-berry-thread-viewport="true"
                         data-berry-awaiting-tail={showSkeleton ? 'true' : undefined}
-                        className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
+                        className="app-scroll-y chat-scroll-y scrollbar-auto-hide min-h-0 min-w-0 w-full max-w-full flex-1 overflow-x-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
                         tabIndex={0}
                     >
                         <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3">
@@ -3587,7 +3587,7 @@ export const HappyThread = memo(function HappyThread(props: {
                                     ) : null}
                                 </>
                             )}
-                            <div ref={messageListRef} className="happy-thread-messages flex flex-col gap-3">
+                            <div ref={messageListRef} className="happy-thread-messages flex min-w-0 w-full max-w-full flex-col gap-3">
                                 <PendingUserMessages
                                     sessionId={props.sessionId}
                                     agentBusy={props.session.thinking}

@@ -83,12 +83,12 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
             <MessagePrimitive.Root
                 id={elementId}
                 data-berry-message-role="system-note"
-                className="happy-message scroll-mt-4 px-1"
+                className="happy-message min-w-0 w-full max-w-full overflow-x-hidden scroll-mt-4 px-1"
             >
-                <div className="mx-auto w-fit max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
-                    <span className="inline-flex items-center gap-1">
+                <div className="mx-auto w-fit min-w-0 max-w-[92%] px-2 text-center text-xs text-[var(--app-hint)] opacity-80">
+                    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
                         <span aria-hidden="true">•</span>
-                        <span className="whitespace-pre-wrap text-left">{text}</span>
+                        <span className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-left">{text}</span>
                         <MessageTimestamp className="text-[10px]" />
                     </span>
                 </div>
@@ -185,7 +185,7 @@ export const HappyUserMessage = memo(function HappyUserMessage() {
             id={elementId}
             data-berry-message-role="user"
             data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
-            className="happy-message flex flex-col items-end scroll-mt-4"
+            className="happy-message flex min-w-0 w-full max-w-full overflow-x-hidden flex-col items-end scroll-mt-4"
         >
             <UserBubbleRow state={sendState}>
                 <div className={getUserBubbleClassName(status)}>

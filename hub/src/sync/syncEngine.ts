@@ -2107,6 +2107,8 @@ export class SyncEngine {
         }
         if (reported?.active && reported.metadata?.lifecycleState !== 'archived'
             && !this.stops.abortBeforeReplay.has(payload.sid) && !this.stops.stopping.has(payload.sid)
+            && !this.stops.recycling.has(payload.sid) && !(this.endsInFlight?.has(payload.sid) ?? false)
+            && !(this.archiveRequests?.has(payload.sid) ?? false)
             && !this.stops.requests.has(payload.sid) && !this.recovery?.stopFenced(reported.namespace, payload.sid)) {
             this.messageService.replayImmediateQueuedMessages(payload.sid)
         }
@@ -2991,6 +2993,7 @@ export class SyncEngine {
             },
             // Through the getter, like `isHeld` above: never dependent on which service was built first.
             releaseReceipts: (parentSessionId) => this.sessionReceipts.releaseHeld(parentSessionId),
+            onBotResumed: (homeSessionId) => this.retireStopFenceForHumanTaskAction(homeSessionId),
             emit: (event) => this.eventPublisher.emit(event),
             log: (message, detail) => console.warn(message, detail)
         })
@@ -3203,7 +3206,7 @@ export class SyncEngine {
     private onSessionRemoved(sessionId: string): void {
         this.forgetBotWake(sessionId)
         this.deliveryWakeGate.forget(sessionId)
-        this.releaseOfflineTaskHolds(sessionId)
+        this.releaseOfflineTaskHolds(sessionId, { force: true })
         this.disarmPendingAbort(sessionId)
         this.receiptService?.forgetSession(sessionId)
         this.botService.onHomeChatGone(sessionId)
@@ -3819,6 +3822,9 @@ export class SyncEngine {
         if (!store.delete(taskId)) return { type: 'not-found' }
         // Nothing is left to count wakes for.
         this.sessionTaskRunner.forgetPrompt(task.pendingLocalId)
+        if (this.stops.offlineTaskHolds.delete(taskId)) {
+            this.sessionTaskRunner.release(taskId)
+        }
         let prompt: SessionTaskDeleteResponse['prompt'] = 'none'
         if (task.pendingLocalId !== null) {
             prompt = await this.cancelTaskPrompt(task)
@@ -5106,7 +5112,6 @@ export class SyncEngine {
         if (this.openCodeRewindPending(sessionId)) throw new Error(OPENCODE_REWIND_PENDING_MESSAGE)
         const existing = this.stops.requests.get(sessionId)
         if (existing) return existing
-        this.recovery?.cancel(sessionId, 'stopped')
         const operation = this.forceStopOnce(sessionId, options.kill === true)
         this.stops.requests.set(sessionId, operation)
         try {
@@ -5125,6 +5130,9 @@ export class SyncEngine {
         this.disarmPendingAbort(sessionId)
 
         if (await this.abortOnceMore(sessionId)) return { outcome: 'aborted', pausedTasks: 0 }
+
+        // Only write a durable 'stopped' fence once we know the session was not already-idle or cleanly aborted.
+        this.recovery?.cancel(sessionId, 'stopped')
 
         // Before the session goes offline: a task whose prompt is waiting would wake it again.
         let pausedTasks = await this.pauseTasksWithWaitingPrompts(sessionId)
@@ -5570,6 +5578,14 @@ export class SyncEngine {
             if (!meta || !meta.machineId) return { ended: false, reason: 'no_machine' }
             // A process of the build the runner starts already: nothing to end for.
             if (opts.requireOldBuild && await this.earlierDshProcess(sessionId, opts.witness?.()) === null) return { ended: false, reason: 'not_old_build' }
+            // Re-check stop/archive state across the await above so a concurrent forceStop or archive wins cleanly.
+            const latestLive = this.sessionCache.getSession(sessionId)
+            if (this.stops.stopping.has(sessionId) || this.stops.requests.has(sessionId)
+                || this.archiveRequests.has(sessionId)
+                || latestLive?.metadata?.lifecycleState === 'archived'
+                || this.recovery?.stopFenced(namespace, sessionId)) {
+                return { ended: false, reason: 'blocked' }
+            }
             // Once per runner build in this hub's run — and the mark is taken back when the attempt does not come off (see below).
             const replacedKey = this.targetDshRecycleKey(live)
             if (opts.markReplaced) this.dshProcessesReplaced.set(sessionId, replacedKey)
@@ -7055,10 +7071,12 @@ export class SyncEngine {
         }
     }
 
-    private releaseOfflineTaskHolds(sessionId: string): void {
+    private releaseOfflineTaskHolds(sessionId: string, opts?: { force?: boolean }): void {
         if (this.stops.offlineTaskHolds.size === 0) return
-        const session = this.sessionCache.getSession(sessionId)
-        if (session && this.recovery?.stopFenced(session.namespace, sessionId)) return
+        if (!opts?.force) {
+            const session = this.sessionCache.getSession(sessionId)
+            if (session && this.recovery?.stopFenced(session.namespace, sessionId)) return
+        }
         for (const [taskId, heldFor] of this.stops.offlineTaskHolds) {
             if (heldFor !== sessionId) continue
             this.sessionTaskRunner.release(taskId)
@@ -7813,6 +7831,17 @@ export class SyncEngine {
         }
     }
 
+    private isPreTailSuffixRunner(machineId: string, namespace: string): boolean {
+        const version = this.getMachineByNamespace(machineId, namespace)?.metadata?.happyCliVersion
+        if (typeof version !== 'string') return false
+        const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())
+        if (!match) return false
+        const major = Number(match[1])
+        const minor = Number(match[2])
+        const patch = Number(match[3])
+        return major === 0 && (minor < 2 || (minor === 2 && patch < 30))
+    }
+
     private projectDshProofForHistory(
         rows: StoredMessage[],
         messageLocalId: string,
@@ -7822,7 +7851,10 @@ export class SyncEngine {
         try {
             return {
                 hasTrimmedHead,
-                ...projectDshForkProof(rows, messageLocalId, { allowTrimmedHead: hasTrimmedHead }),
+                ...projectDshForkProof(rows, messageLocalId, {
+                    allowTrimmedHead: hasTrimmedHead,
+                    trimmedHead: hasTrimmedHead
+                }),
             }
         } catch (error) {
             if (!hasTrimmedHead && error instanceof DshForkProofError && error.code === 'dsh_history_unverifiable') {
@@ -8017,7 +8049,8 @@ export class SyncEngine {
                     throw rpcError
                 }
                 if (response.type === 'error') {
-                    if (response.code === 'unavailable' && proof.anchorMode === 'tail_suffix') {
+                    if (response.code === 'unavailable' && proof.anchorMode === 'tail_suffix'
+                        && this.isPreTailSuffixRunner(machineId, source.namespace)) {
                         throw new DshForkProofError(
                             'Update the runner to preview a trimmed DSH fork',
                             'dsh_runner_upgrade_required'
@@ -8165,16 +8198,17 @@ export class SyncEngine {
                     const msg = rpcError instanceof Error ? rpcError.message : String(rpcError)
                     if (proof.anchorMode === 'tail_suffix' && /Invalid DSH|Unrecognized key|anchorMode/i.test(msg)) {
                         throw new DshForkProofError(
-                            'Update the runner to preview a trimmed DSH fork',
+                            'Update the runner to confirm a trimmed DSH fork',
                             'dsh_runner_upgrade_required'
                         )
                     }
                     throw rpcError
                 }
                 if (result.type === 'error') {
-                    if (result.code === 'unavailable' && proof.anchorMode === 'tail_suffix') {
+                    if (result.code === 'unavailable' && proof.anchorMode === 'tail_suffix'
+                        && this.isPreTailSuffixRunner(boundMachine, namespace)) {
                         throw new DshForkProofError(
-                            'Update the runner to preview a trimmed DSH fork',
+                            'Update the runner to confirm a trimmed DSH fork',
                             'dsh_runner_upgrade_required'
                         )
                     }
@@ -8396,6 +8430,11 @@ export class SyncEngine {
                 ...(dsh ? [namespace] as const : [] as const)
             )
             if (spawn.type !== 'success') {
+                if (spawn.code === 'rpc_target_missing' || spawn.code === 'engine_unresponsive') {
+                    const err = new Error(spawn.message) as Error & { rpcCode?: 'rpc_target_missing' | 'engine_unresponsive' }
+                    err.rpcCode = spawn.code
+                    throw err
+                }
                 throw new Error(spawn.message)
             }
             if (dsh && spawn.sessionId !== childId) throw new Error('The runner did not bind the requested DSH fork child')
@@ -8472,6 +8511,10 @@ export class SyncEngine {
                     const message = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
                     return { type: 'error', message: `Fork failed; child cleanup was not confirmed: ${message}` }
                 }
+            }
+            const rpcCode = (error as { rpcCode?: 'rpc_target_missing' | 'engine_unresponsive' } | null)?.rpcCode
+            if (rpcCode === 'rpc_target_missing' || rpcCode === 'engine_unresponsive') {
+                return { type: 'error', code: rpcCode, message: error instanceof Error ? error.message : String(error) }
             }
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         } finally {
@@ -9595,7 +9638,10 @@ export class SyncEngine {
     }
 
     refreshPrunedSession(sessionId: string): void {
-        this.sessionCache.refreshSession(sessionId)
+        const refreshed = this.sessionCache.refreshSession(sessionId)
+        if (refreshed) {
+            this.eventPublisher.emit({ type: 'messages-invalidated', sessionId, namespace: refreshed.namespace })
+        }
     }
 
     async suggestSessionTitle(sessionId: string): Promise<string> {
@@ -10812,9 +10858,19 @@ export class SyncEngine {
         // Move outliving jobs before writing supersededBySessionId. resolveAttachedJobSessionId
         // follows that link; without a transfer, heartbeats on the retained source id hit the
         // empty replacement while the meter row stays frozen on the archived source.
+        const hadSourceTasks = this.store.sessionTasks.list(sessionId).length > 0
         this.transferAttachedJobs(sessionId, replacementSessionId, namespace)
-        const transferredTasks = this.store.sessionTasks.transfer(sessionId, replacementSessionId)
-        if (transferredTasks > 0) {
+        for (const [taskId, heldFor] of this.stops.offlineTaskHolds) {
+            if (heldFor !== sessionId) continue
+            const target = this.sessionCache.getSession(replacementSessionId)
+            if (target?.active || !target || !this.recovery?.stopFenced(target.namespace, replacementSessionId)) {
+                this.sessionTaskRunner.release(taskId)
+                this.stops.offlineTaskHolds.delete(taskId)
+            } else {
+                this.stops.offlineTaskHolds.set(taskId, replacementSessionId)
+            }
+        }
+        if (hadSourceTasks) {
             this.emitSessionTasksChanged(sessionId)
             this.emitSessionTasksChanged(replacementSessionId)
         }
@@ -11671,6 +11727,9 @@ export class SyncEngine {
                     // The session is open again by someone's hand: the stop it was fenced by is answered for.
                     // A stop that landed while the resume was under way wrote a newer version and keeps its fence.
                     this.retireStopFenceOnReopen(namespace, sessionId, stopVersion)
+                    if (result.sessionId !== sessionId) {
+                        this.taskRunner?.clearSessionRefusals(result.sessionId)
+                    }
                 }
                 return result
             } finally {
@@ -12206,7 +12265,13 @@ export class SyncEngine {
             if (existing) return { type: 'success', sessionId, resumed: false, resuming: true }
 
             const existingResume = this.resumeTails.get(sessionId)
-            if (existingResume) return { type: 'success', sessionId, resumed: false, resuming: true }
+            if (existingResume) {
+                const stopVersion = this.recovery?.stopFenceVersion(namespace, sessionId)
+                if (stopVersion !== -1) {
+                    this.retireStopFenceOnReopen(namespace, sessionId, stopVersion)
+                }
+                return { type: 'success', sessionId, resumed: false, resuming: true }
+            }
         }
 
         if (this.historyActionsInFlight.has(sessionId)) {
@@ -12222,6 +12287,9 @@ export class SyncEngine {
                     // Explicit reopen by a human answers for a prior stop/archive fence (including when the
                     // session was already active), while keeping any newer stop that landed concurrently.
                     this.retireStopFenceOnReopen(namespace, sessionId, stopVersion)
+                    if (result.sessionId !== sessionId) {
+                        this.taskRunner?.clearSessionRefusals(result.sessionId)
+                    }
                 }
                 return result
             } finally {

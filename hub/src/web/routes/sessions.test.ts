@@ -2312,6 +2312,26 @@ describe('sessions routes', () => {
         })
         expect(response.status).toBe(409)
         expect(await response.json()).toEqual({ error: 'Session is busy' })
+
+        const { app: app503 } = createApp(session, {
+            forkPreview: async () => ({ type: 'error', message: 'Runner timed out', code: 'engine_unresponsive' }),
+            forkConversation: async () => ({ type: 'error', message: 'Runner offline', code: 'rpc_target_missing' }),
+        })
+        const resPreview503 = await app503.request('/api/sessions/session-1/fork-preview', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ intent: 'current' })
+        })
+        expect(resPreview503.status).toBe(503)
+        expect(await resPreview503.json()).toEqual({ error: 'Runner timed out', code: 'engine_unresponsive' })
+
+        const resFork503 = await app503.request('/api/sessions/session-1/fork', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ latestCompleted: true })
+        })
+        expect(resFork503.status).toBe(503)
+        expect(await resFork503.json()).toEqual({ error: 'Runner offline', code: 'rpc_target_missing' })
     })
 
     it('rejects fork previews with an invalid body', async () => {

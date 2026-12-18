@@ -74,6 +74,8 @@ try {
         if (persisted?.id !== child.sessionId || !persisted.cwd || await realpath(persisted.cwd) !== cwd) throw new Error('unconfirmed')
         await emit({ type: 'fork', nativeSessionId: child.sessionId, endSeq: action.atSeq })
         status = 0
+    } else if (action.type === 'fork') {
+        await emit({ type: 'error', code: 'boundary_moved', message: 'Invalid fork boundary' })
     }
 } catch (error) {
     try {
@@ -211,7 +213,14 @@ export async function runDshHistoricalFork(
                 const first = record((await lines.next()).value)
                 if (first.type === 'snapshot' && Array.isArray(first.events)) {
                     snapshot = first
+                    if (timer) {
+                        clearTimeout(timer)
+                        timer = undefined
+                    }
                     break
+                }
+                if (first.type === 'error' && typeof first.message === 'string' && first.message) {
+                    throw new Error(first.message)
                 }
                 throw new Error('DSH snapshot unavailable')
             } catch (error) {
@@ -225,6 +234,11 @@ export async function runDshHistoricalFork(
             }
         }
         if (!snapshot || !lines || !input || !Array.isArray(snapshot.events)) throw new Error('DSH snapshot unavailable')
+        const postStartupRemainingMs = deadlineAt - Date.now()
+        if (options.signal?.aborted || interrupted || postStartupRemainingMs <= 500) {
+            return { type: 'error', code: 'unavailable' }
+        }
+        timer = setTimeout(interrupt, postStartupRemainingMs)
         const events: readonly unknown[] = snapshot.events
         stage = 'proof'
         const anchorMode = request.anchorMode ?? 'full'
@@ -238,13 +252,26 @@ export async function runDshHistoricalFork(
             // Read-only preview already proved endSeq against the immutable snapshot; do not block
             // the Hub RPC waiting up to 15s+ for DSH plugin shutdown cleanup.
             input.end('{"type":"stop"}\n')
+            let graceTimer: ReturnType<typeof setTimeout> | undefined
             await Promise.race([
                 exited,
-                new Promise<void>(resolve => setTimeout(resolve, DSH_PREVIEW_STOP_GRACE_MS))
+                new Promise<void>(resolve => { graceTimer = setTimeout(resolve, DSH_PREVIEW_STOP_GRACE_MS) })
             ])
+            if (graceTimer) clearTimeout(graceTimer)
             return { type: 'preview', endSeq }
         }
         if (endSeq !== request.expectedEndSeq) return { type: 'error', code: 'boundary_moved' }
+        // If a deletion surfaceOp appended after endSeq shadowed turns <= endSeq, cloning events[0..endSeq]
+        // alone would resurrect those deleted turns in the child's native context.
+        for (const trailing of events.slice(endSeq + 1)) {
+            if (typeof trailing !== 'object' || trailing === null) continue
+            const surfaceOp = (trailing as Record<string, unknown>).surfaceOp
+            if (typeof surfaceOp !== 'object' || surfaceOp === null) continue
+            const op = surfaceOp as Record<string, unknown>
+            if (op.op === 'replace' && typeof op.startSeq === 'number' && Number.isSafeInteger(op.startSeq) && op.startSeq <= endSeq) {
+                return { type: 'error', code: 'unverified' }
+            }
+        }
         const binding = hash([request.nativeSessionId, cwd, endSeq, hash(events.slice(0, endSeq + 1))])
         const journalDir = join(configuration.happyHomeDir, 'dsh-forks')
         await mkdir(journalDir, { recursive: true, mode: 0o700 })
@@ -266,6 +293,9 @@ export async function runDshHistoricalFork(
         }
         input.end(JSON.stringify({ type: 'fork', atSeq: endSeq }) + '\n')
         const receipt = record((await lines.next()).value)
+        if (receipt.type === 'error' && receipt.code === 'boundary_moved') {
+            return { type: 'error', code: 'boundary_moved' }
+        }
         if (receipt.type !== 'fork' || receipt.endSeq !== endSeq
             || typeof receipt.nativeSessionId !== 'string' || !nativeIdPattern.test(receipt.nativeSessionId)
             || receipt.nativeSessionId === request.nativeSessionId) return { type: 'error', code: 'indeterminate' }

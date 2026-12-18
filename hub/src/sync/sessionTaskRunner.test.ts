@@ -866,7 +866,11 @@ describe('SessionTaskRunner', () => {
             await h.runner.tick()
             h.store.messages.setMessagesDeliveryState(h.sessionId, [h.sent[0].localId], 'indeterminate')
             await h.runner.tick()
-            expect(h.task(created.id)?.lastError).toBe('prompt_indeterminate')
+            expect(h.task(created.id)).toMatchObject({
+                lastError: 'prompt_indeterminate',
+                waitingReason: 'delivery_unresolved',
+            })
+            expect(typeof h.task(created.id)?.deadlineAt).toBe('number')
 
             // Retry queues the row again (being dispatched, or plainly queued).
             // The prompt is plainly waiting from then on, so the task must stop
@@ -874,10 +878,17 @@ describe('SessionTaskRunner', () => {
             for (const deliveryState of ['dispatching', 'queued'] as const) {
                 h.store.messages.setMessagesDeliveryState(h.sessionId, [h.sent[0].localId], deliveryState)
                 h.store.sessionTasks.setError(created.id, 'prompt_indeterminate', h.now())
+                h.store.sessionTasks.setWaiting(created.id, { reason: 'delivery_unresolved', deadlineAt: h.now() + 60_000 }, h.now())
                 const announced = h.changes.length
                 h.advance(MINUTE)
                 await h.runner.tick()
-                expect(h.task(created.id)).toMatchObject({ lastError: null, pendingLocalId: h.sent[0].localId, runCount: 1 })
+                expect(h.task(created.id)).toMatchObject({
+                    lastError: null,
+                    waitingReason: null,
+                    deadlineAt: null,
+                    pendingLocalId: h.sent[0].localId,
+                    runCount: 1
+                })
                 expect(h.changes).toHaveLength(announced + 1)
                 // Nothing new to say on the next tick.
                 await h.runner.tick()
