@@ -105,11 +105,11 @@ describe('no-bare-ttl-field', () => {
         expect(hits('no-bare-ttl-field', 'cli/src/modules/common/xModels.ts', '    expiresAt: number')).toHaveLength(1)
     })
 
-    it('accepts a Ttl, the type definition, a wire lease, and a listed pending cache', () => {
+    it('accepts a Ttl, the type definition, and a wire lease — and no internal cache is exempt any more', () => {
         expect(hits('no-bare-ttl-field', 'cli/src/modules/common/xModels.ts', '    ttl: Ttl')).toHaveLength(0)
         expect(hits('no-bare-ttl-field', 'shared/src/wait.ts', 'type Ttl = { source: string; expiresAt: number }')).toHaveLength(0)
         expect(hits('no-bare-ttl-field', 'shared/src/rpcMethods.ts', 'expiresAt: number')).toHaveLength(0)
-        expect(hits('no-bare-ttl-field', 'hub/src/web/routes/git.ts', '    expiresAt: number')).toHaveLength(0)
+        expect(hits('no-bare-ttl-field', 'hub/src/web/routes/git.ts', '    expiresAt: number')).toHaveLength(1)
     })
 })
 

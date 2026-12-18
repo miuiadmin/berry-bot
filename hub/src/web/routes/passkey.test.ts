@@ -370,14 +370,15 @@ describe('bounded one-time state', () => {
     it('expires and evicts the oldest pending ceremony', () => {
         let now = 0
         const state = new PasskeyChallengeStore(() => now)
-        const entry = { kind: 'login' as const, channel: 'native' as const, hub: ORIGIN, fingerprint: 'f', rpId: PASSKEY_RP_ID, origins: [PASSKEY_ORIGIN], expiresAt: 100 }
+        const ttl = (at: number) => ({ source: 'passkey:challenge', expiresAt: at })
+        const entry = { kind: 'login' as const, channel: 'native' as const, hub: ORIGIN, fingerprint: 'f', rpId: PASSKEY_RP_ID, origins: [PASSKEY_ORIGIN], ttl: ttl(100) }
         state.put('a', entry)
         expect(state.take('a')).not.toBeNull()
         expect(state.take('a')).toBeNull()
         state.put('b', entry)
         now = 100
         expect(state.take('b')).toBeNull()
-        for (let i = 0; i < 300; i++) state.put(`c${i}`, { ...entry, expiresAt: 1000 })
+        for (let i = 0; i < 300; i++) state.put(`c${i}`, { ...entry, ttl: ttl(1000) })
         expect(state.take('c0')).toBeNull()
         expect(state.take('c299')).not.toBeNull()
     })

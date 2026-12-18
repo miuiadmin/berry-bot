@@ -16,6 +16,7 @@ import { logger } from '@/ui/logger'
 import { resolveDynamicModelRelayUrl } from '@/api/hubEntryManager'
 import type { CatalogDshRoute } from './sessionLaunch'
 import { MODEL_RELAY_CONTENT_TYPE, deframingFetch, hasZstdSupport, zstdCompressRelay } from './relayFrames'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 export type ClaudeProxyUpstream = {
     baseUrl: string
@@ -319,7 +320,7 @@ export class SessionModelProxy {
     private readonly entryDownUntil = new Map<string, number>()
     private readonly entryHoldDownMs: number
     /** Per-(hubEntry, gatewayKey) negotiated relay capabilities cached with a 10-minute TTL. */
-    private readonly relayCaps = new Map<string, { caps: Set<string>; expiresAt: number }>()
+    private readonly relayCaps = new Map<string, { caps: Set<string>; ttl: Ttl }>()
     private readonly now: () => number
     private readonly resolveHubEntry?: () => string | null
     private readonly activeAborts = new Set<AbortController>()
@@ -552,7 +553,7 @@ export class SessionModelProxy {
         if (!key) return null
         const entry = this.relayCaps.get(key)
         if (!entry) return null
-        if (entry.expiresAt <= this.now()) {
+        if (ttlExpired(entry.ttl, this.now())) {
             this.relayCaps.delete(key)
             return null
         }
@@ -572,14 +573,14 @@ export class SessionModelProxy {
             if (this.relayCaps.size >= MAX_RELAY_CAPS_ENTRIES && !this.relayCaps.has(key)) {
                 this.relayCaps.clear()
             }
-            this.relayCaps.set(key, { caps, expiresAt: this.now() + RELAY_CAPS_TTL_MS })
+            this.relayCaps.set(key, { caps, ttl: ttlUntil('relay-caps', RELAY_CAPS_TTL_MS, this.now()) })
             return
         }
         if ((response.headers.get('content-type') ?? '').toLowerCase() === MODEL_RELAY_CONTENT_TYPE) {
             if (this.relayCaps.size >= MAX_RELAY_CAPS_ENTRIES && !this.relayCaps.has(key)) {
                 this.relayCaps.clear()
             }
-            this.relayCaps.set(key, { caps: new Set(), expiresAt: this.now() + RELAY_CAPS_TTL_MS })
+            this.relayCaps.set(key, { caps: new Set(), ttl: ttlUntil('relay-caps', RELAY_CAPS_TTL_MS, this.now()) })
         }
     }
 

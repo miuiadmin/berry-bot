@@ -64,6 +64,7 @@ import {
     type RemoteLauncherExitReason
 } from '@/modules/common/remote/RemoteLauncherBase';
 import { CodexConversationHistory } from './conversationHistory';
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 
 
@@ -2018,7 +2019,8 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             threadId: string;
             taken: QueueReservation<EnhancedMode>;
             batch: QueuedMessage;
-            expiresAt: number;
+            /** How long this reconciliation may keep looking for evidence (`ttlUntil` / `ttlExpired`). */
+            ttl: Ttl;
         }>();
         let steerReconcileTimer: ReturnType<typeof setTimeout> | null = null;
         let steerReconcileInProgress = false;
@@ -2112,7 +2114,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             try {
                 for (const [localId, entry] of Array.from(pendingSteerReconciliations.entries())) {
                     if (pendingSteerReconciliations.get(localId) !== entry) continue;
-                    if (Date.now() >= entry.expiresAt) {
+                    if (ttlExpired(entry.ttl, Date.now())) {
                         // Terminal outcome: keep the durable indeterminate state.
                         // Never convert missing client-id evidence into a
                         // messages-consumed ACK; the user must explicitly retry
@@ -2323,7 +2325,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                             session.client.emitSteerIndeterminate([localId]);
                             return;
                         }
-                        const entry = { threadId, taken, batch, expiresAt: Date.now() + 60_000 };
+                        const entry = { threadId, taken, batch, ttl: ttlUntil('codex:steer-reconcile', 60_000, Date.now()) };
                         pendingSteerReconciliations.set(localId, entry);
                         markReconcileEntryIndeterminate(localId, entry);
                         scheduleSteerReconcileRetry();

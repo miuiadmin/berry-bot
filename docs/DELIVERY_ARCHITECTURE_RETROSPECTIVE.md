@@ -239,3 +239,19 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 
 **为什么留例外而不是硬拦**：那六个是**有界** TTL（分钟级、有上限），不会像 `Infinity` 那样让等待变永远；把它们逐个换成 `Ttl`
 要动六处带测试的公共接口（如 `CachedGeneratedImage.expiresAt` 被路由与测试直接断言），下一轮再收。
+
+## 彻底（八）：门禁第 10 条再无内部例外（0.2.38）
+
+上一轮留下的六个「未迁移缓存」全部改成 `Ttl`，规则里的那份例外名单**删掉了**：
+
+| 文件 | 缓存 | 现在 |
+|---|---|---|
+| `hub/src/web/routes/git.ts` | 生成的图片 LRU | `CachedGeneratedImage.ttl`，`ttlUntil('git:generated-image', …)` |
+| `hub/src/web/routes/passkey.ts` | 挑战 / 授权码 / 原生登录防重放 | `ChallengeEntry.ttl`、`CodeEntry.ttl`、`ReplayGuard.claim(key, ttl)` |
+| `hub/src/socket/handlers/cli/index.ts` | 会话访问记忆表 | `ttlUntil('session-access', …)` |
+| `cli/src/codex/codexRemoteLauncher.ts` | steer 对账条目 | `ttlUntil('codex:steer-reconcile', 60s, …)` |
+| `cli/src/agent/agentQuotas.ts` | 配额响应缓存 | `ttlUntil('agent-quotas', …)` |
+| `cli/src/agentModelConfig/sessionProxy.ts` | relay 能力缓存 | `ttlUntil('relay-caps', …)` |
+
+规则现在只剩三个**非缓存**例外：`shared/src/wait.ts`（`Ttl` 自身的定义）、`shared/src/workGraph.ts` /
+`shared/src/rpcMethods.ts`（协议上的租约，用对方机器的单调时钟）。自测 20 例，仓库 10 规则 0 命中。

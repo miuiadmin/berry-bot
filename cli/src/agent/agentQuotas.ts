@@ -22,6 +22,7 @@ import { withBunRuntimeEnv } from '@/utils/bunRuntime'
 import { killProcessByChildProcess } from '@/utils/process'
 import { getAgentAvailability } from './agentAvailability'
 import { getAgentLaunchCommand } from './agentLaunchCommand'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 const CACHE_TTL_MS = 60_000
 const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 5_000
@@ -191,7 +192,7 @@ type PersistedLiveQuotaState = {
     agyUpdatedAt?: number
 }
 
-let cachedResponse: { startedAt: number; expiresAt: number; response: AgentQuotasResponse } | null = null
+let cachedResponse: { startedAt: number; ttl: Ttl; response: AgentQuotasResponse } | null = null
 let inflightPromise: Promise<AgentQuotasResponse> | null = null
 const liveClaudeBuckets = new Map<string, LiveClaudeBucketRecord>()
 let liveAgyTierLabel: string | null = null
@@ -1274,7 +1275,7 @@ export async function getAgentQuotasResponse(options?: {
     if (
         !refresh
         && cachedResponse
-        && cachedResponse.expiresAt > now
+        && !ttlExpired(cachedResponse.ttl, now)
         && latestLiveUpdateAt <= cachedResponse.startedAt
     ) {
         return cachedResponse.response
@@ -1298,7 +1299,7 @@ export async function getAgentQuotasResponse(options?: {
         }
         cachedResponse = {
             startedAt,
-            expiresAt: fetchedAt + CACHE_TTL_MS,
+            ttl: ttlUntil('agent-quotas', CACHE_TTL_MS, fetchedAt),
             response
         }
         return response

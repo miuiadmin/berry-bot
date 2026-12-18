@@ -23,6 +23,7 @@ import { constantTimeEquals } from '../../utils/crypto'
 import type { Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'
 import { cliTokenFingerprint, passkeyUserHandle, signPasskeySession, signWebJwt } from '../authTokens'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 await import('reflect-metadata')
 const { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse }
@@ -44,13 +45,14 @@ type ChallengeEntry = {
     hub: string
     namespace?: string
     fingerprint: string
-    expiresAt: number
+    /** How long this challenge may be answered (`ttlUntil` / `ttlExpired`). */
+    ttl: Ttl
     browser?: BrowserBinding
 }
 
 /** What an assertion must match; Hub-issued entries and native self-issued
  * challenges both reduce to this. */
-type Expectation = Pick<ChallengeEntry, 'rpId' | 'origins' | 'fingerprint' | 'expiresAt'>
+type Expectation = Pick<ChallengeEntry, 'rpId' | 'origins' | 'fingerprint' | 'ttl'>
 
 type CodeEntry = {
     operation: PasskeyOperation
@@ -58,21 +60,21 @@ type CodeEntry = {
     namespace: string
     fingerprint: string
     codeChallenge: string
-    expiresAt: number
+    ttl: Ttl
 }
 
 /** Bounded, expiring state. A code is consumed only after PKCE is checked. */
-class OneTimeStore<T extends { expiresAt: number }> {
+class OneTimeStore<T extends { ttl: Ttl }> {
     private readonly entries = new Map<string, T>()
     constructor(private readonly now: () => number = Date.now) {}
     put(key: string, entry: T): void {
-        for (const [id, value] of this.entries) if (value.expiresAt <= this.now()) this.entries.delete(id)
+        for (const [id, value] of this.entries) if (ttlExpired(value.ttl, this.now())) this.entries.delete(id)
         while (this.entries.size >= 256) this.entries.delete(this.entries.keys().next().value!)
         this.entries.set(key, entry)
     }
     get(key: string): T | null {
         const entry = this.entries.get(key)
-        if (!entry || entry.expiresAt <= this.now()) {
+        if (!entry || ttlExpired(entry.ttl, this.now())) {
             this.entries.delete(key)
             return null
         }
@@ -89,14 +91,14 @@ class OneTimeStore<T extends { expiresAt: number }> {
  * advance. Remember each accepted one until it would be stale anyway. Only
  * verified assertions are recorded, so the set is bounded by real sign-ins. */
 class ReplayGuard {
-    private readonly seen = new Map<string, number>()
+    private readonly seen = new Map<string, Ttl>()
     constructor(private readonly now: () => number) {}
     /** Synchronous check-and-mark: false when already used. */
-    claim(key: string, expiresAt: number): boolean {
+    claim(key: string, ttl: Ttl): boolean {
         const now = this.now()
-        for (const [id, until] of this.seen) if (until <= now) this.seen.delete(id)
+        for (const [id, seen] of this.seen) if (ttlExpired(seen, now)) this.seen.delete(id)
         if (this.seen.has(key)) return false
-        this.seen.set(key, expiresAt)
+        this.seen.set(key, ttl)
         return true
     }
 }
@@ -153,7 +155,7 @@ async function optionsFor(
     const entry: ChallengeEntry = {
         kind, channel, hub, namespace, browser, fingerprint: fingerprint(deps), rpId: PASSKEY_RP_ID,
         origins: channel === 'browser' ? [PASSKEY_ORIGIN] : deps.native.origins,
-        expiresAt: Date.now() + CHALLENGE_TTL_MS
+        ttl: ttlUntil('passkey:challenge', CHALLENGE_TTL_MS, Date.now())
     }
     const challenge = encodePasskeyChallenge({ v: 1, hub, operation: kind, channel, id: random(), nonce: random() })
     if (kind === 'login') {
@@ -189,8 +191,8 @@ function entryFor(deps: PasskeyRouteDeps, clientData: string, channel: PasskeyCh
     return { entry, challenge }
 }
 
-function assertCurrent(deps: PasskeyRouteDeps, entry: { fingerprint: string; expiresAt: number }) {
-    if (entry.expiresAt <= Date.now()) throw new Error('Passkey challenge expired')
+function assertCurrent(deps: PasskeyRouteDeps, entry: { fingerprint: string; ttl: Ttl }) {
+    if (ttlExpired(entry.ttl, Date.now())) throw new Error('Passkey challenge expired')
     if (!constantTimeEquals(entry.fingerprint, fingerprint(deps))) throw new Error('passkey_revoked')
 }
 
@@ -318,11 +320,11 @@ export function createPasskeyLoginRoutes(deps: PasskeyRouteDeps): Hono<WebAppEnv
             try { parsePasskeyNativeLoginChallenge(challenge, now) } catch { throw new Error('Passkey challenge expired') }
             const expectation: Expectation = {
                 rpId: PASSKEY_RP_ID, origins: deps.native.origins, fingerprint: fingerprint(deps),
-                expiresAt: Date.now() + CODE_TTL_MS
+                ttl: ttlUntil('passkey:code', CODE_TTL_MS, Date.now())
             }
-            const replayUntil = now + PASSKEY_NATIVE_LOGIN_MAX_AGE_MS + PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS
+            const replayTtl = ttlUntil('passkey:replay', PASSKEY_NATIVE_LOGIN_MAX_AGE_MS + PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS, now)
             const result = await authenticate(deps, expectation, challenge, response,
-                () => deps.challenges.nativeLogins.claim(sha256(challenge), replayUntil))
+                () => deps.challenges.nativeLogins.claim(sha256(challenge), replayTtl))
             return c.json(await session(deps, result.credentialId, result.namespace))
         } catch (error) { return c.json({ error: message(error) }, 401) }
     })
@@ -357,7 +359,7 @@ export function createPasskeyLoginRoutes(deps: PasskeyRouteDeps): Hono<WebAppEnv
             const code = random()
             deps.challenges.codes.put(code, {
                 ...result, operation: entry.kind, fingerprint: entry.fingerprint,
-                codeChallenge: entry.browser!.codeChallenge, expiresAt: Date.now() + CODE_TTL_MS
+                codeChallenge: entry.browser!.codeChallenge, ttl: ttlUntil('passkey:code', CODE_TTL_MS, Date.now())
             })
             fragment.set('code', code)
         } catch (error) { fragment.set('error', message(error)) }

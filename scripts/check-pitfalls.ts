@@ -111,10 +111,7 @@ export const RULES: Rule[] = [
             || file.endsWith('shared/src/wait.ts')
             || file.endsWith('shared/src/workGraph.ts')
             || file.endsWith('shared/src/rpcMethods.ts')
-            // Caches not yet migrated to `Ttl`; each is a bounded TTL, so nothing waits forever on them.
-            || ['hub/src/web/routes/git.ts', 'hub/src/web/routes/passkey.ts', 'hub/src/socket/handlers/cli/index.ts',
-                'cli/src/codex/codexRemoteLauncher.ts', 'cli/src/agent/agentQuotas.ts',
-                'cli/src/agentModelConfig/sessionProxy.ts'].some((pending) => file.endsWith(pending)),
+
     },
     {
         id: 'no-bare-wait-field',

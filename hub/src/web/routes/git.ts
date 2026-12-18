@@ -6,6 +6,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import { BlobTransferError, type BlobRendezvous } from '../blobRendezvous'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 const MAX_GENERATED_IMAGE_BLOB_BYTES = 32 * 1024 * 1024
 
@@ -194,7 +195,8 @@ interface CachedGeneratedImage {
     mimeType: string
     fileName: string
     disposition: 'inline' | 'attachment'
-    expiresAt: number
+    /** How long this rendered image may be served from memory (`shared/src/wait.ts`: ttlUntil / ttlExpired). */
+    ttl: Ttl
 }
 
 export interface GeneratedImageCacheOptions {
@@ -224,7 +226,7 @@ class GeneratedImageLruCache {
         if (!entry) {
             return undefined
         }
-        if (entry.expiresAt <= this.now()) {
+        if (ttlExpired(entry.ttl, this.now())) {
             this.delete(key)
             return undefined
         }
@@ -234,7 +236,7 @@ class GeneratedImageLruCache {
         return entry
     }
 
-    set(key: string, value: Omit<CachedGeneratedImage, 'expiresAt'>): void {
+    set(key: string, value: Omit<CachedGeneratedImage, 'ttl'>): void {
         if (this.maxEntries <= 0 || this.maxBytes <= 0 || this.ttlMs <= 0) {
             return
         }
@@ -252,7 +254,7 @@ class GeneratedImageLruCache {
         }
         this.entries.set(key, {
             ...value,
-            expiresAt: now + this.ttlMs
+            ttl: ttlUntil('git:generated-image', this.ttlMs, now)
         })
         this.totalBytes += size
     }
@@ -266,7 +268,7 @@ class GeneratedImageLruCache {
 
     private pruneExpired(now: number): void {
         for (const [key, entry] of this.entries) {
-            if (entry.expiresAt <= now) {
+            if (ttlExpired(entry.ttl, now)) {
                 this.delete(key)
             }
         }

@@ -12,6 +12,7 @@ import { registerRpcHandlers } from './rpcHandlers'
 import { registerSessionHandlers } from './sessionHandlers'
 import { cleanupTerminalHandlers, registerTerminalHandlers } from './terminalHandlers'
 import { sessionDeletionEpoch } from '../../../store/sessionInvalidation'
+import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
 type SessionAlivePayload = {
     sid: string
@@ -94,7 +95,8 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
     const terminalNamespace = io.of('/terminal')
     const namespace = typeof socket.data.namespace === 'string' ? socket.data.namespace : null
 
-    const sessionAccessCache = new Map<string, { access: AccessResult<StoredSession>; expiresAt: number; epoch: number }>()
+    /** Memoised session lookups for this socket: each entry carries a `Ttl` (ttlUntil / ttlExpired). */
+    const sessionAccessCache = new Map<string, { access: AccessResult<StoredSession>; ttl: Ttl; epoch: number }>()
 
     const resolveSessionAccess = (sessionId: string, opts?: { fresh?: boolean }): AccessResult<StoredSession> => {
         if (!namespace) {
@@ -109,7 +111,7 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
         // write-throughs the cache.
         if (!opts?.fresh) {
             const cached = sessionAccessCache.get(sessionId)
-            if (cached && cached.expiresAt > now && cached.epoch === sessionDeletionEpoch()) {
+            if (cached && !ttlExpired(cached.ttl, now) && cached.epoch === sessionDeletionEpoch()) {
                 return cached.access
             }
         }
@@ -117,10 +119,14 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
         let access: AccessResult<StoredSession>
         if (session) {
             access = { ok: true, value: session }
-            sessionAccessCache.set(sessionId, { access, expiresAt: now + SESSION_ACCESS_CACHE_TTL_MS, epoch: sessionDeletionEpoch() })
+            sessionAccessCache.set(sessionId, {
+                access,
+                ttl: ttlUntil('session-access', SESSION_ACCESS_CACHE_TTL_MS, now),
+                epoch: sessionDeletionEpoch(),
+            })
             if (sessionAccessCache.size > SESSION_ACCESS_CACHE_MAX_SESSIONS) {
                 for (const [key, entry] of sessionAccessCache) {
-                    if (entry.expiresAt <= now) {
+                    if (ttlExpired(entry.ttl, now)) {
                         sessionAccessCache.delete(key)
                     }
                 }
