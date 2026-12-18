@@ -88,6 +88,7 @@ fun SettingsDisplayScreen(
             graph.scope.launch { graph.displayPrefs.update { it.copy(smoothIndicators = enabled) } }
         },
         onSetEagerLoading = viewModel::setEagerLoading,
+        onSetAutoLoadChatMedia = viewModel::setAutoLoadChatMedia,
         onSetBaselineMode = viewModel::setBaselineMode,
         onSetAppBadgeEnabled = { enabled ->
             viewModel.setAppBadgeEnabled(enabled)
@@ -138,6 +139,7 @@ internal fun SettingsDisplayContent(
     onSetEagerLoading: (Boolean) -> Unit = {},
     onSetBaselineMode: (Boolean) -> Unit = {},
     onSetAppBadgeEnabled: (Boolean) -> Unit = {},
+    onSetAutoLoadChatMedia: (Boolean) -> Unit = {},
     onSetStatusStackMode: (StatusStackMode) -> Unit = {},
     badgeNotificationStatus: BadgeNotificationStatus = BadgeNotificationStatus.UNAVAILABLE,
     onOpenBadgeNotificationSettings: () -> Boolean = { false },
@@ -160,6 +162,15 @@ internal fun SettingsDisplayContent(
                 description = stringResource(R.string.settings_display_preview_limit_description),
                 value = settings.sessionPreviewLimit,
                 onValueChange = onSetSessionPreviewLimit,
+            )
+            SettingsDivider()
+            // 与 Web 的显示设置同一个开关：关掉之后，对话页收到的图片不会滚进视口就被取回。
+            SettingsSwitchRow(
+                label = stringResource(R.string.settings_display_auto_load_media),
+                description = stringResource(R.string.settings_display_auto_load_media_description),
+                modifier = Modifier.testTag("settings-auto-load-chat-media"),
+                checked = settings.autoLoadChatMedia,
+                onCheckedChange = onSetAutoLoadChatMedia,
             )
             SettingsDivider()
             SettingsSwitchRow(

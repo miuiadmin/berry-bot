@@ -63,6 +63,7 @@
     "hapi.fue.v1.scratchlist-toggle": "1",
     "hapi.fue.v1.composer-terminal-to-agent": "1",
     "hapi.fue.v1.session-title-lock": "1",
-    "hapi-mention-inactive-collapsed": "true"
+    "hapi-mention-inactive-collapsed": "true",
+    "berry-auto-load-chat-media": "false"
   }
 }

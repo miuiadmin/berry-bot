@@ -401,6 +401,11 @@ internal fun ChatScreen(
     voiceInputMode: VoiceInputMode = VoiceInputMode.DICTATION,
     /** Hardware keyboard shortcuts for chat actions. */
     chatShortcuts: ChatShortcuts = ChatShortcuts.DEFAULT,
+    /**
+     * 对话页自动加载图片/附件预览（显示设置 `autoLoadChatMedia`，web `berry-auto-load-chat-media`）。
+     * 关掉后每条附件先是文件名行 +「加载」按钮。
+     */
+    autoLoadChatMedia: Boolean = true,
     /** Top-bar folder icon → session files browser (B-M4c). */
     onOpenFiles: () -> Unit = {},
     /** Markdown file citations → file viewer (full mode; optional line hint). */
@@ -977,6 +982,7 @@ internal fun ChatScreen(
             isBlockTextPendingFull = viewModel::blockTextPendingFull,
             showSessionSummaryInChat = showSessionSummaryInChat,
             attachmentPreviewBytes = viewModel::attachmentPreviewBytes,
+            autoLoadChatMedia = autoLoadChatMedia,
         )
     }
 

@@ -1286,6 +1286,7 @@ fun BerryNavigation() {
                     voiceAssistant = holder.voiceAssistant,
                     voiceInputMode = voiceSettings.voiceMode,
                     chatShortcuts = chatShortcuts,
+                    autoLoadChatMedia = displaySettings.autoLoadChatMedia,
                     onOpenFiles = {
                         if (navWideFilesPanel.value) {
                             wideFilesSessionId = if (wideFilesSessionId == sessionId) null else sessionId

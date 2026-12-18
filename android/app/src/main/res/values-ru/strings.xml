@@ -198,7 +198,9 @@
     <string name="settings_display_font_scale">Масштаб шрифта</string>
     <string name="settings_display_terminal_font_size">Размер шрифта терминала</string>
     <string name="settings_display_terminal_font_option">%1$d sp</string>
-    <string name="settings_display_app_badge">Значок на иконке приложения</string>
+        <string name="settings_display_auto_load_media">Автозагрузка медиа в чате</string>
+    <string name="settings_display_auto_load_media_description">Загружать изображения и превью вложений при прокрутке. Выключите, чтобы загружать каждое вручную.</string>
+<string name="settings_display_app_badge">Значок на иконке приложения</string>
     <string name="settings_display_app_badge_description">Показывать непрочитанные сессии активного хаба. Поддерживаемые лаунчеры отображают точку или число.</string>
     <string name="settings_display_app_badge_notifications">Открыть настройки уведомлений для значка</string>
     <string name="settings_category_chat">Чат</string>
@@ -1169,6 +1171,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">Сообщение агенту…</string>
+    <string name="chat_attachment_manual_load">Загрузить</string>
     <string name="chat_attachment_uploading">Загрузка…</string>
     <string name="chat_attachment_failed_retry">Ошибка — нажмите, чтобы повторить</string>
     <string name="chat_recording">Запись… %1$s</string>

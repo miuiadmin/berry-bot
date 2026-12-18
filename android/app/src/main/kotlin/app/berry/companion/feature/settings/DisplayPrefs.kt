@@ -181,6 +181,11 @@ data class DisplaySettings(
     val fontScale: AppFontScale = AppFontScale.M,
     /** Show an app-icon badge for unread sessions (Web default: off). */
     val appBadgeEnabled: Boolean = false,
+    /**
+     * 对话页自动加载图片/附件预览（web `berry-auto-load-chat-media`，默认开）。
+     * 关掉之后，收到的图片预览不会在滚进视口时就被取回；每条变成文件名行 +「加载」按钮。
+     */
+    val autoLoadChatMedia: Boolean = true,
 ) {
     val pinInProgressSessions: Boolean
         get() = pinInProgressMode != PinInProgressMode.OFF
@@ -271,6 +276,7 @@ class DataStoreDisplayPrefs(private val dataStore: DataStore<Preferences>) : Dis
                 ),
                 fontScale = AppFontScale.fromFactor(prefs[FONT_SCALE_KEY]),
                 appBadgeEnabled = prefs[APP_BADGE_KEY] ?: false,
+                autoLoadChatMedia = prefs[AUTO_LOAD_CHAT_MEDIA_KEY] ?: true,
             )
         }
 
@@ -303,8 +309,11 @@ class DataStoreDisplayPrefs(private val dataStore: DataStore<Preferences>) : Dis
             prefs[HEADER_WORKTREE_KEY] = next.headerMetadata.worktree
             prefs[FONT_SCALE_KEY] = next.fontScale.factor
             if (next.appBadgeEnabled) prefs[APP_BADGE_KEY] = true else prefs.remove(APP_BADGE_KEY)
+            if (next.autoLoadChatMedia) prefs.remove(AUTO_LOAD_CHAT_MEDIA_KEY)
+            else prefs[AUTO_LOAD_CHAT_MEDIA_KEY] = false
         }
 
+        val AUTO_LOAD_CHAT_MEDIA_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("chat_auto_load_media")
         val SESSION_PREVIEW_LIMIT_KEY: Preferences.Key<Int> = intPreferencesKey("session_preview_limit")
         /**
          * The removed Display "Active sessions only" switch's key (web

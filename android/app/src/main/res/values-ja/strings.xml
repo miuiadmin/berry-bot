@@ -196,7 +196,9 @@
     <string name="settings_display_font_scale">文字サイズ</string>
     <string name="settings_display_terminal_font_size">ターミナルの文字サイズ</string>
     <string name="settings_display_terminal_font_option">%1$d sp</string>
-    <string name="settings_display_app_badge">アプリアイコンのバッジ</string>
+        <string name="settings_display_auto_load_media">チャットのメディアを自動読み込み</string>
+    <string name="settings_display_auto_load_media_description">スクロール時に画像と添付プレビューを読み込みます。オフにすると 1 件ずつ読み込みます。</string>
+<string name="settings_display_app_badge">アプリアイコンのバッジ</string>
     <string name="settings_display_app_badge_description">使用中の Hub の未読セッションを表示します。対応するランチャーではドットまたは件数が表示されます。</string>
     <string name="settings_display_app_badge_notifications">通知設定を開いてバッジを有効にする</string>
     <string name="settings_display_pin_in_progress_off">オフ</string>
@@ -1163,6 +1165,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">エージェントにメッセージを送信…</string>
+    <string name="chat_attachment_manual_load">読み込む</string>
     <string name="chat_attachment_uploading">アップロード中…</string>
     <string name="chat_attachment_failed_retry">失敗 — タップして再試行</string>
     <string name="chat_recording">● 録音中…  %1$s</string>

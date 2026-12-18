@@ -41,6 +41,8 @@ internal enum class WebSettingsKey(val storageKey: String, val webOnly: Boolean 
     AUTO_BRIDGE_MODEL_ERRORS("hapi-auto-bridge-transient-model-errors", webOnly = true),
     SESSION_EXPORT_FORMAT("hapi.sessionExportFormat"),
     APP_BADGE("hapi-app-badge-enabled"),
+    /** 对话页自动加载图片/附件预览（web `berry-auto-load-chat-media`，默认开，落后端一起带走）。 */
+    AUTO_LOAD_CHAT_MEDIA("berry-auto-load-chat-media"),
     KEEP_UNREAD("hapi-keep-unread-sessions-visible"),
     /** Native since P6h (`DisplaySettings.smoothIndicators`): a real key, exported and imported like the rest. */
     SMOOTH_LIST_INDICATORS("hapi-smooth-list-indicators"),

@@ -84,6 +84,8 @@ internal fun ChatHost(
     onNavigateToSession: (String) -> Unit,
     dictation: DictationController?,
     onOpenFiles: () -> Unit,
+    /** 对话页自动加载图片/附件预览（显示设置 `autoLoadChatMedia`）。 */
+    autoLoadChatMedia: Boolean = true,
     /**
      * A workspace file the conversation points at. The host never decides where
      * it opens: on the wide workspace the caller puts it in the third column
@@ -275,6 +277,7 @@ internal fun ChatHost(
                     composable("thread") {
                         ChatScreen(
                             viewModel, media, onBack, toasts = toasts,
+                            autoLoadChatMedia = autoLoadChatMedia,
                             dictation = dictation,
                             voiceAssistant = voiceAssistant,
                             voiceInputMode = voiceInputMode,

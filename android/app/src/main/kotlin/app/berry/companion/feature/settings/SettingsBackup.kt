@@ -94,6 +94,7 @@ internal class SettingsBackupGateway(
             put(SESSION_STATUS_MODE, display.sessionListStatusMode.storageKey)
             put(HEADER_METADATA, encodeHeaderMetadata(display.headerMetadata))
             put(APP_BADGE, display.appBadgeEnabled.toString())
+            put(AUTO_LOAD_CHAT_MEDIA, display.autoLoadChatMedia.toString())
             put(CODE_WRAP, (prefs[CodeWrapPrefs.WRAP_KEY] ?: false).toString())
             if (prefs[MarkdownPreviewPrefs.SOURCE_KEY] == true) put(MARKDOWN_MODE, "source")
             put(COMPOSER_ENTER, chat.enterBehavior.storageKey)
@@ -168,6 +169,7 @@ internal class SettingsBackupGateway(
             headerMetadata = decodeHeaderMetadata(settings[HEADER_METADATA]),
             fontScale = AppFontScale.fromFactor(settings[FONT_SCALE]?.toFloatOrNull()),
             appBadgeEnabled = bool(APP_BADGE),
+            autoLoadChatMedia = bool(AUTO_LOAD_CHAT_MEDIA, defaultDisplay.autoLoadChatMedia),
         )
         val sessionStatus = sessionListStatusFromSettings(settings[SESSION_STATUS], bool(LEGACY_ACTIVE_ONLY))
         val unreadOnly = bool(SESSION_UNREAD_ONLY)

@@ -28,6 +28,11 @@ class DisplayViewModel(
         write { it.copy(appBadgeEnabled = enabled) }
     }
 
+    /** 对话页自动加载图片/附件预览（web `berry-auto-load-chat-media`）。 */
+    fun setAutoLoadChatMedia(enabled: Boolean) {
+        write { it.copy(autoLoadChatMedia = enabled) }
+    }
+
     fun setPinInProgressSessions(enabled: Boolean) {
         write { it.copy(pinInProgressMode = if (enabled) PinInProgressMode.ALL else PinInProgressMode.OFF) }
     }

@@ -961,10 +961,18 @@ private fun DirectiveChip(value: String, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun AttachmentPreviewThumbnail(attachment: ChatAttachment, messageId: String, viewer: MessageImageViewer?) {
+    val interactions = LocalChatInteractions.current
+    val autoLoad = interactions?.autoLoadChatMedia ?: true
+    // 关掉「自动加载对话媒体」后，字节要等用户点「加载」才取；点过一次就一直按取的来。
+    var requested by remember(attachment.id) { mutableStateOf(false) }
+    if (!autoLoad && !requested) {
+        ManualLoadAttachmentRow(attachment) { requested = true }
+        return
+    }
     val preview by rememberLazyPreviewImage(
         messageId = messageId,
         attachmentId = attachment.id,
-        fetch = LocalChatInteractions.current?.attachmentPreviewBytes,
+        fetch = interactions?.attachmentPreviewBytes,
     )
     when (val state = preview) {
         is PreviewImage.Ready -> {
@@ -995,6 +1003,43 @@ private fun AttachmentPreviewThumbnail(attachment: ChatAttachment, messageId: St
             Spacer(modifier = Modifier.size(width = 120.dp, height = 90.dp))
         }
         PreviewImage.Unavailable -> AttachmentChip(attachment)
+    }
+}
+
+/**
+ * 手动模式下的一条附件：文件名 + 大小 +「加载」按钮（web 的
+ * `MessageAttachments.tsx` 在自动加载关掉时渲染同一行）。
+ */
+@Composable
+private fun ManualLoadAttachmentRow(attachment: ChatAttachment, onLoad: () -> Unit) {
+    val tokens = MaterialTheme.berryTokens
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(tokens.chatUserChipBg)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag("attachment-manual-load-${attachment.id}"),
+    ) {
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = attachment.filename,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = BerryTypography.wholeLines(TextStyle(fontSize = 14.sp, lineHeight = 20.sp)),
+            )
+            formatAttachmentSize(attachment.size.toDouble())?.let { size ->
+                Text(
+                    text = size,
+                    style = BerryTypography.wholeLines(TextStyle(fontSize = 12.sp, lineHeight = 16.sp)),
+                    color = tokens.chatUserChipFg.copy(alpha = 0.7f),
+                )
+            }
+        }
+        TextButton(onClick = onLoad, modifier = Modifier.testTag("attachment-manual-load-button-${attachment.id}")) {
+            Text(stringResource(R.string.chat_attachment_manual_load))
+        }
     }
 }
 

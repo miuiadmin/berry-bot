@@ -78,6 +78,11 @@ data class ChatInteractions(
      * (previews, inspection hosts) — the filename chip stays.
      */
     val attachmentPreviewBytes: (suspend (messageId: String, attachmentId: String) -> ByteArray?)? = null,
+    /**
+     * 对话页自动加载图片/附件预览（显示设置里的那个开关，web `berry-auto-load-chat-media`，默认开）。
+     * 关掉后每条附件先显示文件名行 +「加载」按钮，点一下才开始取字节。
+     */
+    val autoLoadChatMedia: Boolean = true,
 )
 
 /** Dynamic local: override churn invalidates readers only, not the whole tree. */

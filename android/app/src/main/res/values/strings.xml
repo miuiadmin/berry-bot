@@ -199,7 +199,9 @@
     <string name="settings_display_font_scale">Font scale</string>
     <string name="settings_display_terminal_font_size">Terminal font size</string>
     <string name="settings_display_terminal_font_option">%1$d sp</string>
-    <string name="settings_display_app_badge">App icon badge</string>
+        <string name="settings_display_auto_load_media">Auto-load chat media</string>
+    <string name="settings_display_auto_load_media_description">Load images and attachment previews while scrolling. Turn off to load each one with a button.</string>
+<string name="settings_display_app_badge">App icon badge</string>
     <string name="settings_display_app_badge_description">Show unread sessions for the active hub. Supported launchers show a dot or a count.</string>
     <string name="settings_display_app_badge_notifications">Open notification settings to enable the badge</string>
     <string name="settings_category_chat">Chat</string>
@@ -1178,6 +1180,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">Message the agent…</string>
+    <string name="chat_attachment_manual_load">Load</string>
     <string name="chat_attachment_uploading">Uploading…</string>
     <string name="chat_attachment_failed_retry">Failed — tap to retry</string>
     <string name="chat_recording">Recording… %1$s</string>

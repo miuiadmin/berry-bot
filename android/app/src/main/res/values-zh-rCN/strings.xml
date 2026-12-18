@@ -205,7 +205,9 @@
     <string name="settings_display_font_scale">字号缩放</string>
     <string name="settings_display_terminal_font_size">终端字号</string>
     <string name="settings_display_terminal_font_option">%1$d sp</string>
-    <string name="settings_display_app_badge">应用图标角标</string>
+        <string name="settings_display_auto_load_media">自动加载对话媒体</string>
+    <string name="settings_display_auto_load_media_description">滚动时自动加载图片与附件预览。关闭后每条需要点「加载」。</string>
+<string name="settings_display_app_badge">应用图标角标</string>
     <string name="settings_display_app_badge_description">显示当前 Hub 的未读会话。支持的桌面启动器会显示圆点或数字。</string>
     <string name="settings_display_app_badge_notifications">打开通知设置以启用角标</string>
     <string name="settings_category_chat">聊天</string>
@@ -1172,6 +1174,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">输入消息…</string>
+    <string name="chat_attachment_manual_load">加载</string>
     <string name="chat_attachment_uploading">上传中…</string>
     <string name="chat_attachment_failed_retry">失败 — 点按重试</string>
     <string name="chat_recording">录音中… %1$s</string>

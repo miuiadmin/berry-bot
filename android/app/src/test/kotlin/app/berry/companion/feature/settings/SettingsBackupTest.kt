@@ -134,7 +134,7 @@ class SettingsBackupTest {
     fun `Web full fixture applies, old aliases lose, and export remains a v1 file`() = runTest {
         withStores { s ->
             val fixture = fixture()
-            assertEquals(61, fixture.settings.size)
+            assertEquals(WebSettingsKey.entries.size, fixture.settings.size)
             assertEquals(fixture.settings.keys, WebSettingsKey.entries.map { it.storageKey }.toSet())
             assertEquals(AppLanguage.SIMPLIFIED_CHINESE, s.gateway().importJson(encode(fixture)).language)
             // P6i/P6l: the Web's own `hapi.fue.v1.*` keys are first-sighting
