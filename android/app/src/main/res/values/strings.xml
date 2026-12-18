@@ -590,6 +590,8 @@
     <string name="settings_storage_refreshing">Refreshing…</string>
     <string name="settings_storage_prune_title">Turn-Aware Online DB Maintenance</string>
     <string name="settings_storage_prune_policy">Retention policy (turn-aligned)</string>
+    <string name="settings_storage_prune_schedule_on">Scheduled</string>
+    <string name="settings_storage_prune_schedule_manual">Manual only</string>
     <string name="settings_storage_prune_policy_desc">Active: %1$d msgs · Archived: %2$d msgs · Events: %3$dh (pinned exempt)</string>
     <string name="settings_storage_prune_metrics">Database state</string>
     <string name="settings_storage_prune_metrics_desc">Main DB %1$s · Freelist %2$d pages</string>
@@ -1168,6 +1170,9 @@
     <string name="fork_preview_stale_notice">The conversation changed since this preview. It has been refreshed — confirm again.</string>
     <string name="fork_preview_confirm">Fork</string>
     <string name="fork_preview_rewind_confirm">Rewind here</string>
+    <string name="fork_preview_error_runner_unresponsive">Source device timed out or is temporarily unreachable; retry in a moment.</string>
+    <string name="chat_history_pruned_notice">Earlier messages before seq %1$d were trimmed by online database maintenance</string>
+    <string name="chat_history_retention_failed">Could not update history retention</string>
     <string name="fork_preview_error_dismiss">Dismiss</string>
 
     <!-- Composer (B-M3a/ce/f) -->

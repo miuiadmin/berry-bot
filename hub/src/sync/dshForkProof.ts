@@ -175,18 +175,26 @@ export function projectDshForkProof(
             if (!allowTrimmedHead || cut !== undefined) unsupported()
             if (envelope.role !== 'user') {
                 currentTurnTainted = true
+                sawTrimmedReset = true
                 continue
             }
         }
 
         if (envelope.role === 'user') {
             const meta = record(envelope.meta)
-            if (body.type !== 'text' || !onlyKeys(body, ['type', 'text', 'attachments'])
+            const invalidUserShape = body.type !== 'text' || !onlyKeys(body, ['type', 'text', 'attachments'])
                 || (body.attachments !== undefined && (!Array.isArray(body.attachments) || body.attachments.length > 0))
                 || !onlyKeys(meta, ['sentFrom', 'deliveryMode', 'translationFailed'])
                 || typeof meta.sentFrom !== 'string' || !meta.sentFrom || meta.sentFrom === 'hapi-system'
                 || (meta.deliveryMode !== undefined && meta.deliveryMode !== 'queue')
-                || !row.localId) unsupported()
+                || !row.localId
+            if (invalidUserShape) {
+                if (allowTrimmedHead && cut === undefined && row.localId !== messageLocalId) {
+                    resetPreAnchorSuffix()
+                    continue
+                }
+                unsupported()
+            }
             finishTurn(false)
             if (row.localId === messageLocalId) {
                 if (truncated) unsupported()
@@ -227,6 +235,7 @@ export function projectDshForkProof(
                 }
                 readyAfterTurn = !!turn && turn.openCalls.size === 0 && !!turn.output.at(-1)?.join('').trim()
             } else {
+                const priorReadyAfterTurn: boolean = readyAfterTurn
                 readyAfterTurn = false
                 if (body.type !== AGENT_MESSAGE_PAYLOAD_TYPE || record(envelope.meta).sentFrom !== 'cli' || !turn) unsupported()
                 const data = record(body.data)
@@ -266,7 +275,9 @@ export function projectDshForkProof(
                             const prefix = callIdPrefix(id)
                             const isReplayedCallResult = callIds.has(id) || (id.includes('#') && callPrefixes.has(prefix))
                             if (isReplayedCallResult) {
-                                // Session reload / profile switch can replay a completed tool result; ignore duplicates.
+                                // Session reload / profile switch can replay a completed tool result; ignore duplicates
+                                // without wiping readyAfterTurn from a completed turn.
+                                readyAfterTurn = priorReadyAfterTurn
                                 continue
                             }
                             if (allowTrimmedHead && cut === undefined) {
@@ -281,6 +292,10 @@ export function projectDshForkProof(
                     case 'token_count':
                         break
                     default:
+                        if (allowTrimmedHead && cut === undefined) {
+                            currentTurnTainted = true
+                            break
+                        }
                         unsupported()
                 }
             }

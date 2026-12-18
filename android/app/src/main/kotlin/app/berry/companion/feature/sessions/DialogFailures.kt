@@ -63,11 +63,8 @@ sealed interface DialogRefusal {
     data class DshForkUnavailable(val reasonCode: String) : DialogRefusal
 }
 
-/** Of any request but a delete's (fork / rewind). */
-fun dialogRefusal(error: Exception): DialogRefusal {
-    if (error is IOException) return DialogRefusal.HubUnreachable
-    val message = apiErrorMessage(error, "")
-    val bodyCode = (error as? ApiError)?.let { apiError ->
+private fun apiBodyCode(error: Exception): String? =
+    (error as? ApiError)?.let { apiError ->
         apiError.code?.takeIf { it.isNotBlank() } ?: apiError.body?.let { body ->
             try {
                 Json.parseToJsonElement(body).objOrNull?.get("code").stringOrNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -76,6 +73,19 @@ fun dialogRefusal(error: Exception): DialogRefusal {
             }
         }
     }
+
+/** True when a fork-preview failure is transient (transport error or 503 runner timeout) and can be retried. */
+fun isRetryableForkFailure(error: Exception): Boolean {
+    if (error !is ApiError) return true
+    val code = apiBodyCode(error)
+    return error.status == 503 || code == "engine_unresponsive" || code == "rpc_target_missing"
+}
+
+/** Of any request but a delete's (fork / rewind). */
+fun dialogRefusal(error: Exception): DialogRefusal {
+    if (error is IOException) return DialogRefusal.HubUnreachable
+    val message = apiErrorMessage(error, "")
+    val bodyCode = apiBodyCode(error)
     return when {
         bodyCode == "dsh_history_unverifiable" || message == "Stored Berry Bot history does not have a verifiable DSH turn shape" ->
             DialogRefusal.DshForkUnavailable("dsh_history_unverifiable")
@@ -83,6 +93,8 @@ fun dialogRefusal(error: Exception): DialogRefusal {
             DialogRefusal.DshForkUnavailable("dsh_no_completed_turn")
         bodyCode == "dsh_runner_upgrade_required" ->
             DialogRefusal.DshForkUnavailable("dsh_runner_upgrade_required")
+        bodyCode == "engine_unresponsive" || bodyCode == "rpc_target_missing" || (error as? ApiError)?.status == 503 ->
+            DialogRefusal.DshForkUnavailable("engine_unresponsive")
         else -> DialogRefusal.Said(message)
     }
 }
@@ -165,6 +177,7 @@ fun DialogRefusal.words(context: Context, fallback: Int = R.string.dialog_error_
         "dsh_history_unverifiable" -> context.getString(R.string.fork_preview_error_dsh_history_unverifiable)
         "dsh_no_completed_turn" -> context.getString(R.string.fork_preview_error_dsh_no_completed_turn)
         "dsh_runner_upgrade_required" -> context.getString(R.string.fork_preview_error_dsh_runner_upgrade_required)
+        "engine_unresponsive" -> context.getString(R.string.fork_preview_error_runner_unresponsive)
         else -> context.getString(fallback)
     }
     is DialogRefusal.Said -> message.ifEmpty { context.getString(fallback) }

@@ -141,7 +141,7 @@ type DbRunRow = {
     preview: string | null
 }
 
-const TASK_COLUMNS = `id, session_id, kind, state, items, interval_ms, max_runs, run_count, next_run_at, pending_local_id, last_run_at, last_consumed_at, last_error, start_at, created_at, updated_at`
+const TASK_COLUMNS = `id, session_id, kind, state, items, interval_ms, max_runs, run_count, next_run_at, pending_local_id, last_run_at, last_consumed_at, last_error, waiting_reason, deadline_at, start_at, created_at, updated_at`
 const RUN_COLUMNS = `id, session_id, task_id, task_kind, run_number, local_id, outcome, scheduled_for, recorded_at, taken_at, detail, preview`
 
 /** The two statements `findRunnable` runs (over the partial indexes above); exported so the query-plan test pins exactly these. */
@@ -455,7 +455,7 @@ export class SessionTaskStore {
             values.push(changes.maxRuns)
         }
         if (changes.state !== undefined) {
-            sets.push('state = ?', 'next_run_at = ?', 'last_error = NULL')
+            sets.push('state = ?', 'next_run_at = ?', 'last_error = NULL', 'waiting_reason = NULL', 'deadline_at = NULL')
             values.push(changes.state.paused ? 'paused' : 'active', changes.state.nextRunAt)
         }
         values.push(taskId)
@@ -484,6 +484,8 @@ export class SessionTaskStore {
                  last_run_at = ?,
                  next_run_at = CASE WHEN state = 'active' THEN ? ELSE NULL END,
                  last_error = NULL,
+                 waiting_reason = NULL,
+                 deadline_at = NULL,
                  updated_at = ?
              WHERE id = ? AND pending_local_id IS ?`
         ).run(params.localId, params.now, params.now, params.nextRunAt, params.now, taskId, params.expectedPending ?? null)
@@ -561,11 +563,13 @@ export class SessionTaskStore {
      * that frees it clears it, so the answer to "why is this not running?" is a column instead of a console line.
      */
     setWaiting(taskId: string, waiting: { reason: WaitingReason; deadlineAt: number } | null, now: number): boolean {
+        const reason = waiting?.reason ?? null
+        const deadlineAt = waiting?.deadlineAt ?? null
         const result = prepareCached(this.db, `
             UPDATE session_tasks
             SET waiting_reason = ?, deadline_at = ?, updated_at = ?
-            WHERE id = ?
-        `).run(waiting?.reason ?? null, waiting?.deadlineAt ?? null, now, taskId)
+            WHERE id = ? AND (waiting_reason IS NOT ? OR deadline_at IS NOT ?)
+        `).run(reason, deadlineAt, now, taskId, reason, deadlineAt)
         return Number(result.changes) > 0
     }
 
@@ -595,6 +599,8 @@ export class SessionTaskStore {
             `UPDATE session_tasks
              SET pending_local_id = NULL,
                  pending_since = NULL,
+                 waiting_reason = NULL,
+                 deadline_at = NULL,
                  last_consumed_at = COALESCE(?, last_consumed_at),
                  next_run_at = COALESCE(?, next_run_at),
                  last_error = NULL,
@@ -616,6 +622,9 @@ export class SessionTaskStore {
         const result = prepareCached(this.db,
             `UPDATE session_tasks
              SET pending_local_id = NULL,
+                 pending_since = NULL,
+                 waiting_reason = NULL,
+                 deadline_at = NULL,
                  run_count = run_count - 1,
                  last_run_at = (
                      SELECT MAX(recorded_at) FROM session_task_runs

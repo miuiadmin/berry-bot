@@ -229,7 +229,7 @@ export class SessionTaskRunner {
      * lookup.
      */
     private forgetEndedTasks(): void {
-        for (const tasks of [this.skipRecordedAt, this.retryAt, this.waitingSince]) {
+        for (const tasks of [this.skipRecordedAt, this.retryAt, this.waitingSince, this.handOnlyRefusals]) {
             for (const taskId of tasks.keys()) {
                 if (!this.deps.store.sessionTasks.getById(taskId)) tasks.delete(taskId)
             }
@@ -263,11 +263,11 @@ export class SessionTaskRunner {
             const current = this.deps.store.sessionTasks.getById(task.id)
             if (!current || current.state !== 'active' || current.runCount !== task.runCount) return
             this.retryAt.set(task.id, this.now() + (this.deps.retryDelayMs ?? 15_000))
-            this.log('run failed', error, task)
+            this.log('run failed', error, current)
             const failedAt = this.now()
-            if (this.deps.store.sessionTasks.setError(task.id, 'send_failed', failedAt)) {
-                this.recordRun(task, { outcome: 'failed', detail: 'send_failed', now: failedAt })
-                this.changed(task)
+            if (this.deps.store.sessionTasks.setError(current.id, 'send_failed', failedAt)) {
+                this.recordRun(current, { outcome: 'failed', detail: 'send_failed', now: failedAt })
+                this.changed(current)
             }
         }
     }
@@ -341,13 +341,16 @@ export class SessionTaskRunner {
         // (`indeterminate`/`unverified`/`absent`): a session that is not running is exactly the case where nobody else
         // will start it. A dispatch already under way needs no nudge, and a paused task wants none.
         if (this.deps.promptHeld?.(localId)) {
-            // A cancel nobody confirmed holds this prompt. Say what it is waiting for and when that hold expires, instead
-            // of returning into a wait only a log line mentioned (retrospective, category E).
-            this.deps.store.sessionTasks.setWaiting(task.id, {
+            // A cancel nobody confirmed holds this prompt. Keep the original hold deadline fixed across 5s ticks
+            // and only announce changes when the waiting metadata actually changed.
+            const deadlineAt = task.waitingReason === 'cancel_unconfirmed' && task.deadlineAt !== null
+                ? task.deadlineAt
+                : now + SESSION_TASK_CANCEL_HOLD_MAX_MS
+            const changed = this.deps.store.sessionTasks.setWaiting(task.id, {
                 reason: 'cancel_unconfirmed',
-                deadlineAt: now + SESSION_TASK_CANCEL_HOLD_MAX_MS,
+                deadlineAt,
             }, now)
-            this.changed(task)
+            this.changed(task, changed)
             return
         }
         const wakeable = lookup.status === 'queued' || lookup.status === 'indeterminate'
@@ -383,9 +386,10 @@ export class SessionTaskRunner {
         if (!this.deps.store.sessionTasks.setError(task.id, code, now)) return
         // The half a person could see: what it is waiting for, and when that wait runs out. Written with the wait, so it
         // cannot drift from it; cleared by whatever frees the task (`settlePending`, `releaseUnresolved`, `markSent`).
+        const baseAt = this.deps.store.sessionTasks.pendingSince(task.id) ?? task.nextRunAt ?? now
         this.deps.store.sessionTasks.setWaiting(task.id, {
             reason: code === 'prompt_not_taken' ? 'prompt_not_taken' : 'cancel_unconfirmed',
-            deadlineAt: (task.nextRunAt ?? now) + advanceGraceFor(task.intervalMs),
+            deadlineAt: baseAt + advanceGraceFor(task.intervalMs),
         }, now)
         this.deps.observe?.(task.sessionId, task.pendingLocalId ?? undefined, {kind:'task_waiting',
             outcome:code === 'prompt_indeterminate' ? 'unknown' : 'waiting',reason:'no_ack', attempt:task.runCount})
@@ -396,7 +400,10 @@ export class SessionTaskRunner {
     }
 
     private fenced(task: StoredSessionTask, session: WakeableSession): boolean {
-        if (!session.stopped && !session.archived) return false
+        if (!session.stopped && !session.archived) {
+            this.clearHandOnlyRefusals(task.id)
+            return false
+        }
         this.recordWakeFailure(task, {
             type: 'refused', failure: { code: session.archived ? 'session_archived' : 'user_stopped', message: '' }
         })
@@ -469,8 +476,18 @@ export class SessionTaskRunner {
         this.changed(task, store.settlePending(task.id, { consumedAt: taken ? consumedAt : null, nextRunAt, now }))
     }
 
+    private isExhausted(task: StoredSessionTask): boolean {
+        return task.kind === 'queue'
+            ? task.runCount >= task.items.length
+            : task.maxRuns !== null && task.runCount >= task.maxRuns
+    }
+
     private async deliver(task: StoredSessionTask): Promise<void> {
         const store = this.deps.store.sessionTasks
+        if (this.isExhausted(task)) {
+            this.changed(task, this.remove(task))
+            return
+        }
         const session = this.deps.getSession(task.sessionId)
         if (!session) {
             // Cache eviction during a merge/upgrade is not durable deletion.
@@ -484,6 +501,7 @@ export class SessionTaskRunner {
         // offline. Never start a process just to discover an existing receipt.
         if (!session.active && this.deps.store.messages.lookupQueuedMessage(this.promptSessionId(task), localId).status === 'absent') {
             const outcome = await this.deps.wake(session.id)
+            if (outcome.type === 'active' || outcome.type === 'deferred') this.clearHandOnlyRefusals(task.id)
             if (outcome.type === 'refused') {
                 const current = store.getById(task.id)
                 if (current?.state === 'active' && current.pendingLocalId === null && !this.held.has(task.id)) {
@@ -493,6 +511,7 @@ export class SessionTaskRunner {
             }
             if (outcome.type !== 'active') return
         }
+        this.clearHandOnlyRefusals(task.id)
 
         // The wake took time, and may have moved the task to a new session row
         // (a resume that rotated the id merges the old row away). Work from the
@@ -509,6 +528,10 @@ export class SessionTaskRunner {
 
     private async send(task: StoredSessionTask, session: WakeableSession): Promise<void> {
         const store = this.deps.store.sessionTasks
+        if (task.pendingLocalId === null && this.isExhausted(task)) {
+            this.changed(task, this.remove(task))
+            return
+        }
         const runNumber = task.runCount + 1
         const text = nextPrompt(task)
         if (text === undefined) {
@@ -599,7 +622,7 @@ export class SessionTaskRunner {
         if (outcome.type === 'active') {
             this.pendingWakeAttempts.set(localId, attempts + 1)
         } else if (outcome.type === 'refused') {
-            this.recordWakeFailure(task, outcome)
+            this.recordWakeFailure(current, outcome)
         }
     }
 
@@ -623,7 +646,10 @@ export class SessionTaskRunner {
             const task = store.getById(released.taskId)
             if (task) this.recordRun(task, { outcome: 'skipped', detail: 'delivery_unresolved', now })
             this.deps.onDeliveryLost?.(released.sessionId, [released.localId])
-            if (task) this.changed(task)
+            if (task) {
+                if (this.isExhausted(task)) this.remove(task)
+                this.changed(task)
+            }
         }
     }
 

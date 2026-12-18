@@ -150,7 +150,7 @@ internal fun StorageDashboard(
                 onClick = onRefresh,
             )
         }
-        if (dbPrune.available || dbPrune.status != null) {
+        if (dbPrune.available || dbPrune.status != null || !dbPrune.error.isNullOrBlank()) {
             DbPruneSection(
                 state = dbPrune,
                 onPreview = onPreviewDbPrune,
@@ -182,6 +182,10 @@ private fun DbPruneSection(
                     status.policy.activeKeepMessages,
                     status.policy.archivedKeepMessages,
                     status.policy.eventsRetentionHours,
+                ),
+                value = stringResource(
+                    if (status.enabled) R.string.settings_storage_prune_schedule_on
+                    else R.string.settings_storage_prune_schedule_manual,
                 ),
             )
             SettingsRow(
@@ -232,9 +236,10 @@ private fun DbPruneSection(
                 }
             }
         }
-        if (!state.error.isNullOrBlank()) {
+        val displayError = state.error?.takeIf { it.isNotBlank() } ?: status?.lastError?.takeIf { it.isNotBlank() }
+        if (!displayError.isNullOrBlank()) {
             Text(
-                text = state.error,
+                text = displayError,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

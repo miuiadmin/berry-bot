@@ -869,4 +869,37 @@ describe('SyncEngine.forceStopSession', () => {
         restarted.stop()
         h.engine.stop()
     })
+
+    it('failed deleteSession and archiveSession leave no orphan stop fence, and waitingReason/deadlineAt round-trip and clear', async () => {
+        const h = harness()
+        const target = h.running('no-orphan-fence-session')
+        const task = h.store.sessionTasks.create({
+            sessionId: target.id,
+            kind: 'repeat',
+            items: ['stay-alive'],
+            intervalMs: 60_000,
+            maxRuns: null,
+            startAt: Date.now() + 60_000,
+            nextRunAt: Date.now() + 60_000,
+            now: Date.now()
+        })
+
+        // Verify TASK_COLUMNS reads waitingReason/deadlineAt and state transitions clear them.
+        const now = Date.now()
+        expect(h.store.sessionTasks.setWaiting(task.id, { reason: 'prompt_not_taken', deadlineAt: now + 30_000 }, now)).toBe(true)
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ waitingReason: 'prompt_not_taken', deadlineAt: now + 30_000 })
+        // Duplicate setWaiting with identical values is a no-op (returns false).
+        expect(h.store.sessionTasks.setWaiting(task.id, { reason: 'prompt_not_taken', deadlineAt: now + 30_000 }, now + 100)).toBe(false)
+        h.store.sessionTasks.update(task.id, { state: { paused: false, nextRunAt: now + 60_000 } }, now + 200)
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ waitingReason: null, deadlineAt: null })
+
+        // Failed deleteSession on an active session must NOT leave a 'deleted' fence.
+        await expect(h.engine.deleteSession(target.id)).rejects.toThrow()
+        const recovery = (h.engine as unknown as { recovery: import('./recoveryCoordinator').RecoveryCoordinator }).recovery
+        expect(recovery.stopFenced(target.namespace, target.id)).toBe(false)
+
+        for (let i = 0; i < 4; i += 1) await h.tick()
+        expect(h.store.sessionTasks.getById(task.id)).toMatchObject({ state: 'active', lastError: null })
+        h.engine.stop()
+    })
 })

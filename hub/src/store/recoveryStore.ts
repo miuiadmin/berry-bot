@@ -241,14 +241,21 @@ export class RecoveryStore {
         for (const file of readdirSync(this.stopDir)) {
             if (!/^[a-f0-9]{64}\.json$/.test(file)) continue
             const path = join(this.stopDir, file)
-            const { target, reason, at } = JSON.parse(readFileSync(path, 'utf8'))
-            if (!target || this.stopPath(target) !== path || !Number.isSafeInteger(at)
-                || !['stopped','aborted','archived','deleted'].includes(reason)) throw new Error('Invalid pending stop record')
-            if (reason === 'aborted') {
+            try {
+                const { target, reason, at } = JSON.parse(readFileSync(path, 'utf8'))
+                if (!target || this.stopPath(target) !== path || !Number.isSafeInteger(at)
+                    || !['stopped','aborted','archived','deleted'].includes(reason)) {
+                    throw new Error('Invalid pending stop record')
+                }
+                if (reason === 'aborted') {
+                    rmSync(path, { force: true })
+                    continue
+                }
+                this.stop(target, reason, at)
+            } catch (error) {
+                console.warn('[recovery] skipping corrupted stop file', path, error instanceof Error ? error.message : String(error))
                 rmSync(path, { force: true })
-                continue
             }
-            this.stop(target, reason, at)
         }
     }
 
@@ -314,15 +321,15 @@ export class RecoveryStore {
         return res.changes > 0
     }
 
-    /** Retire any legacy `reason='aborted'` stop rows left by earlier builds and return their session IDs. */
-    retireAbortedFences(): string[] {
+    /** Retire any legacy `reason='aborted'` stop rows left by earlier builds and return their session IDs with namespaces. */
+    retireAbortedFences(): Array<{ namespace: string; sessionId: string }> {
         return this.db.transaction(() => {
-            const rows = this.db.query<{ sessionId: string }, []>(`SELECT DISTINCT sessionId FROM recovery_item
+            const rows = this.db.query<{ namespace: string; sessionId: string }, []>(`SELECT DISTINCT namespace, sessionId FROM recovery_item
                 WHERE current=1 AND status='cancelled' AND reason='aborted'`).all()
             if (rows.length > 0) {
                 this.db.run(`UPDATE recovery_item SET current=0 WHERE current=1 AND status='cancelled' AND reason='aborted'`)
             }
-            return rows.map((row) => row.sessionId)
+            return rows
         }).immediate()
     }
 

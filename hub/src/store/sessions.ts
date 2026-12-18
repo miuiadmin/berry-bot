@@ -109,7 +109,8 @@ const HUB_OWNED_METADATA_FIELDS = [
     // knows nothing of the catalog.
     'modelSourceId',
     'modelFallback',
-    'modelPlanStale'
+    'modelPlanStale',
+    'historyRetention'
 ] as const
 
 const CONTRIBUTION_FIELDS = ['externalRefs'] as const

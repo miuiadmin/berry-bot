@@ -592,6 +592,8 @@
     <string name="settings_storage_refreshing">正在刷新…</string>
     <string name="settings_storage_prune_title">数据库语义化在线维护</string>
     <string name="settings_storage_prune_policy">保留策略（按完整轮次对齐）</string>
+    <string name="settings_storage_prune_schedule_on">后台定时开启</string>
+    <string name="settings_storage_prune_schedule_manual">仅手动触发</string>
     <string name="settings_storage_prune_policy_desc">活跃留最近 %1$d 条 · 归档留 %2$d 条 · 事件留 %3$d 小时（已锁定历史豁免）</string>
     <string name="settings_storage_prune_metrics">当前数据库状态</string>
     <string name="settings_storage_prune_metrics_desc">主库大小 %1$s · 空闲页 %2$d</string>
@@ -1162,6 +1164,9 @@
     <string name="fork_preview_stale_notice">预览后对话发生了变化，已为你刷新预览。请再次确认。</string>
     <string name="fork_preview_confirm">分叉</string>
     <string name="fork_preview_rewind_confirm">回退到这里</string>
+    <string name="fork_preview_error_runner_unresponsive">源设备响应超时或暂不可达，请稍后重试。</string>
+    <string name="chat_history_pruned_notice">seq %1$d 之前的早期消息已由数据库在线维护裁剪</string>
+    <string name="chat_history_retention_failed">历史保留策略更新失败</string>
     <string name="fork_preview_error_dismiss">知道了</string>
 
     <!-- Composer (B-M3a/ce/f) -->

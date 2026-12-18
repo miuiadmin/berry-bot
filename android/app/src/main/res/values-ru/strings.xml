@@ -586,6 +586,8 @@
     <string name="settings_storage_refreshing">Обновление…</string>
     <string name="settings_storage_prune_title">Умное онлайн-обслуживание БД</string>
     <string name="settings_storage_prune_policy">Политика хранения (по границам ходов)</string>
+    <string name="settings_storage_prune_schedule_on">По расписанию</string>
+    <string name="settings_storage_prune_schedule_manual">Только вручную</string>
     <string name="settings_storage_prune_policy_desc">Активные: %1$d · Архив: %2$d · События: %3$d ч (защищённые пропускаются)</string>
     <string name="settings_storage_prune_metrics">Состояние базы данных</string>
     <string name="settings_storage_prune_metrics_desc">Основная БД %1$s · Свободных страниц: %2$d</string>
@@ -1159,6 +1161,9 @@
     <string name="fork_preview_stale_notice">Диалог изменился после создания предпросмотра. Предпросмотр обновлён — подтвердите снова.</string>
     <string name="fork_preview_confirm">Форк</string>
     <string name="fork_preview_rewind_confirm">Откатить сюда</string>
+    <string name="fork_preview_error_runner_unresponsive">Исходное устройство не ответило вовремя или временно недоступно; повторите попытку чуть позже.</string>
+    <string name="chat_history_pruned_notice">Более ранние сообщения до seq %1$d были удалены фоновым обслуживанием БД</string>
+    <string name="chat_history_retention_failed">Не удалось обновить политику хранения истории</string>
     <string name="fork_preview_error_dismiss">Закрыть</string>
 
     <!-- Composer (B-M3a/ce/f) -->

@@ -98,8 +98,8 @@ export function DbPruneCard(props: { controller: DbPruneController }) {
                 <SettingsRow label={t('settings.storage.loading')} />
             ) : null}
 
-            {controller.message ? (
-                <div className="px-3 py-2 text-sm text-red-600">{controller.message}</div>
+            {controller.message || status?.lastError ? (
+                <div className="px-3 py-2 text-sm text-red-600">{controller.message ?? status?.lastError}</div>
             ) : null}
 
             {confirming && !running ? (

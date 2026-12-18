@@ -2017,6 +2017,7 @@ class BerryApi internal constructor(
             "POST",
             url("api", "sessions", sessionId, "fork-preview").build(),
             ForkPreviewRequest(intent = intent, messageLocalId = messageLocalId).toJsonBody(),
+            tier = CallTimeoutTier.ARCHIVE,
         )
 
     /**
@@ -2038,6 +2039,7 @@ class BerryApi internal constructor(
                 latestCompleted = latestCompleted?.takeIf { it },
                 boundary = boundary,
             ).toJsonBody(),
+            tier = CallTimeoutTier.ARCHIVE,
         )
 
     override suspend fun branchConversation(

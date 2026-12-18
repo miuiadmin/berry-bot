@@ -1422,7 +1422,8 @@ export function createSessionsRoutes(
             parsed.data.boundary
         )
         if (result.type === 'error') {
-            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, 409)
+            const status = result.code === 'engine_unresponsive' || result.code === 'rpc_target_missing' ? 503 : 409
+            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, status)
         }
         return c.json({ sessionId: result.sessionId })
     })
@@ -1451,7 +1452,8 @@ export function createSessionsRoutes(
             parsed.data.messageLocalId
         )
         if (result.type === 'error') {
-            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, 409)
+            const status = result.code === 'engine_unresponsive' || result.code === 'rpc_target_missing' ? 503 : 409
+            return c.json({ error: result.message, ...(result.code ? { code: result.code } : {}) }, status)
         }
         return c.json(result.preview)
     })

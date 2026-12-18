@@ -83,7 +83,7 @@ export function apiErrorCode(error: unknown): string | null {
     return null
 }
 
-function localizedForkErrorText(
+export function localizedForkErrorText(
     error: unknown,
     fallback: string,
     t: (key: string) => string
@@ -98,6 +98,10 @@ function localizedForkErrorText(
     }
     if (code === 'dsh_runner_upgrade_required') {
         return t('forkPreview.error.dshRunnerUpgradeRequired')
+    }
+    if (code === 'engine_unresponsive' || code === 'rpc_target_missing'
+        || (error instanceof ApiError && error.status === 503)) {
+        return t('forkPreview.error.runnerUnresponsive')
     }
     return raw
 }
@@ -223,9 +227,14 @@ export function useForkFlow(options: UseForkFlowOptions): ForkFlow {
             // Drop the previous preview so the error dialog is not masked by
             // the outdated boundary still being mounted.
             setState(null)
-            // Connect-level failures (no hub answer) are retryable; hub
-            // rejections answer with an ApiError and stay dismiss-only.
-            setErrorWasConnectFailure(!(error instanceof ApiError))
+            // Connect-level and transient RPC/runner-timeout failures (503 / engine_unresponsive)
+            // are retryable; deterministic hub rejections stay dismiss-only.
+            const errCode = apiErrorCode(error)
+            const retryable = !(error instanceof ApiError)
+                || error.status === 503
+                || errCode === 'engine_unresponsive'
+                || errCode === 'rpc_target_missing'
+            setErrorWasConnectFailure(retryable)
             setErrorIntent(intent)
             lastFailedRequestRef.current = { intent, messageLocalId }
             setErrorMessage(localizedForkErrorText(error, t('dialog.error.default'), t))

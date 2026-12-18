@@ -3555,6 +3555,17 @@ export const HappyThread = memo(function HappyThread(props: {
                     >
                         <div ref={contentRef} className="chat-scroll-content mx-auto w-full max-w-content min-w-0 p-3">
                             <div ref={topSentinelRef} className="h-px w-full" aria-hidden="true" />
+                            {!props.hasMoreMessages && !showSkeleton && !loadFailed
+                                && typeof props.session.prunedBeforeSeq === 'number'
+                                && props.session.prunedBeforeSeq > 0
+                                && props.rawMessagesCount > 0 ? (
+                                    <div
+                                        data-testid="history-pruned-notice"
+                                        className="mb-3 rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-1.5 text-center text-xs text-[var(--app-hint)]"
+                                    >
+                                        {t('chat.historyPrunedNotice', { seq: props.session.prunedBeforeSeq })}
+                                    </div>
+                                ) : null}
                             {showSkeleton ? (
                                 <MessageSkeleton />
                             ) : loadFailed && props.rawMessagesCount === 0 ? (

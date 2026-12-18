@@ -10,6 +10,8 @@ import { projectDshNativeForkTurns, proveDshCompletedTurn } from './dshForkTurnP
 import { resolveDshHistoricalToolchain } from './dshHistoricalForkSupport'
 
 const HELPER_TIMEOUT_MS = 18_000
+const HELPER_PREVIEW_TOTAL_BUDGET_MS = 32_000
+const HELPER_FORK_TOTAL_BUDGET_MS = 35_000
 const MAX_SNAPSHOT_BYTES = 24 * 1024 * 1024
 const nativeIdPattern = /^(?:session-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
@@ -22,6 +24,8 @@ type Journal = { binding: string; result?: ForkResult }
 // diagnostics separate. No native event or prompt goes back to the hub.
 /** Pause between two fork attempts. */
 const DSH_FORK_RETRY_MS = 1_000
+/** Bounded wait for read-only DSH preview worker shutdown before returning proof. */
+const DSH_PREVIEW_STOP_GRACE_MS = 1_500
 
 const workerSource = String.raw`
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -71,6 +75,10 @@ try {
         await emit({ type: 'fork', nativeSessionId: child.sessionId, endSeq: action.atSeq })
         status = 0
     }
+} catch (error) {
+    try {
+        await emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    } catch {}
 } finally {
     commands.close()
     await shutdown.shutdown(status)
@@ -181,8 +189,11 @@ export async function runDshHistoricalFork(
         // lock race to the primary DSH runtime refreshing the same file. The
         // worker is side-effect free until it receives the fork command, so
         // starting it again is safe; only the startup stage retries.
+        const totalBudgetMs = request.action === 'preview' ? HELPER_PREVIEW_TOTAL_BUDGET_MS : HELPER_FORK_TOTAL_BUDGET_MS
+        const deadlineAt = Date.now() + totalBudgetMs
         for (let attempt = 0; attempt < 3; attempt += 1) {
-            if (options.signal?.aborted || interrupted) return { type: 'error', code: 'unavailable' }
+            const remainingMs = deadlineAt - Date.now()
+            if (options.signal?.aborted || interrupted || remainingMs <= 1_000) return { type: 'error', code: 'unavailable' }
             child = spawn(node, [runner, bin, patch, request.nativeSessionId, cwd], {
                 cwd, stdio: ['pipe', 'ignore', 'ignore', 'pipe', 'pipe']
             })
@@ -192,7 +203,7 @@ export async function runDshHistoricalFork(
             })
             input = child.stdio[3] as Writable
             output = child.stdio[4] as Readable
-            timer = setTimeout(interrupt, HELPER_TIMEOUT_MS)
+            timer = setTimeout(interrupt, Math.min(HELPER_TIMEOUT_MS, remainingMs))
             input.on('error', () => {})
             child.stdin?.on('error', () => {})
             lines = readLines(output)
@@ -204,7 +215,7 @@ export async function runDshHistoricalFork(
                 }
                 throw new Error('DSH snapshot unavailable')
             } catch (error) {
-                if (attempt === 2 || stage !== 'startup') throw error
+                if (attempt === 2 || stage !== 'startup' || deadlineAt - Date.now() <= DSH_FORK_RETRY_MS + 1_000) throw error
                 interrupt()
                 await exited
                 if (timer) clearTimeout(timer)
@@ -224,9 +235,14 @@ export async function runDshHistoricalFork(
             anchorMode
         )
         if (request.action === 'preview') {
+            // Read-only preview already proved endSeq against the immutable snapshot; do not block
+            // the Hub RPC waiting up to 15s+ for DSH plugin shutdown cleanup.
             input.end('{"type":"stop"}\n')
-            const code = await exited
-            return code === 0 ? { type: 'preview', endSeq } : { type: 'error', code: 'unavailable' }
+            await Promise.race([
+                exited,
+                new Promise<void>(resolve => setTimeout(resolve, DSH_PREVIEW_STOP_GRACE_MS))
+            ])
+            return { type: 'preview', endSeq }
         }
         if (endSeq !== request.expectedEndSeq) return { type: 'error', code: 'boundary_moved' }
         const binding = hash([request.nativeSessionId, cwd, endSeq, hash(events.slice(0, endSeq + 1))])

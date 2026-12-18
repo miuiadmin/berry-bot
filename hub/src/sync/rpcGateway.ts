@@ -1192,8 +1192,28 @@ export class RpcGateway {
         if (Buffer.byteLength(JSON.stringify(request)) > 2 * 1024 * 1024) {
             return { type: 'error', code: 'unverified' }
         }
-        const result = await this.machineRpc(machineId, RPC_METHODS.DshHistoricalFork, request,
-            request.action === 'preview' ? 25_000 : 45_000, namespace)
+        const timeoutMs = 45_000
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), timeoutMs)
+        timer.unref?.()
+        let result: unknown
+        try {
+            result = await this.machineRpc(
+                machineId,
+                RPC_METHODS.DshHistoricalFork,
+                request,
+                timeoutMs,
+                namespace,
+                controller.signal
+            )
+        } catch (error) {
+            if (error instanceof RpcCancelledError) {
+                throw new RpcTimeoutError(`${machineId}:${RPC_METHODS.DshHistoricalFork}`, timeoutMs)
+            }
+            throw error
+        } finally {
+            clearTimeout(timer)
+        }
         const parsed = DshHistoricalForkResponseSchema.safeParse(result)
         if (!parsed.success) throw new Error('The runner did not return a valid DSH history response')
         return parsed.data

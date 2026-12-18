@@ -159,6 +159,36 @@ function tableExists(db: Database, name: string): boolean {
     return row?.present === 1
 }
 
+function tableColumns(db: Database, name: string): Set<string> {
+    if (!tableExists(db, name)) return new Set()
+    const rows = db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>
+    return new Set(rows.map((r) => r.name))
+}
+
+function buildPrunableMessageClause(db: Database, alias = ''): string {
+    const p = alias ? `${alias}.` : ''
+    const msgCols = tableColumns(db, 'messages')
+    const clauses: string[] = [
+        `${p}invoked_at IS NOT NULL`,
+    ]
+    if (msgCols.has('delivery_state')) {
+        clauses.push(
+            `(${p}delivery_state IS NULL OR ${p}delivery_state NOT IN ('dispatching', 'indeterminate', 'unverified', 'absent'))`
+        )
+    }
+    if (msgCols.has('local_id') && tableExists(db, 'session_tasks')) {
+        clauses.push(
+            `(${p}local_id IS NULL OR NOT EXISTS (SELECT 1 FROM session_tasks t WHERE t.session_id = ${p}session_id AND t.pending_local_id = ${p}local_id))`
+        )
+    }
+    if (msgCols.has('local_id') && tableExists(db, 'session_receipts')) {
+        clauses.push(
+            `(${p}local_id IS NULL OR NOT EXISTS (SELECT 1 FROM session_receipts r WHERE r.child_session_id = ${p}session_id AND r.task_local_id = ${p}local_id AND r.state IN ('pending', 'delivering')))`
+        )
+    }
+    return clauses.join(' AND ')
+}
+
 function readAutoVacuumMode(db: Database): number {
     const row = db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum?: number } | undefined
     return typeof row?.auto_vacuum === 'number' ? row.auto_vacuum : 0
@@ -215,6 +245,7 @@ function parseSessionSummary(rawMetadata: string | null, activeFlag: number): Se
 type CandidateMessageRow = {
     id: string
     seq: number
+    created_at: number
     invoked_at: number | null
     content: string | Uint8Array | null
 }
@@ -229,6 +260,7 @@ function readMessageRole(rawContent: string | Uint8Array | null): string | null 
 type SessionPruneResolution = {
     plan: DbPruneSessionPlan
     pruneIds: string[]
+    pruneItems: Array<{ id: string; seq: number }>
 }
 
 function resolveSessionPrunePlan(
@@ -237,16 +269,17 @@ function resolveSessionPrunePlan(
     summary: SessionMetaSummary,
     keepBudget: number,
     protectPinned: boolean,
-    alignToTurnBoundary: boolean
+    alignToTurnBoundary: boolean,
+    prunableClause = buildPrunableMessageClause(db)
 ): SessionPruneResolution {
     const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?').get(sessionId) as { cnt?: number } | undefined
     const totalMessages = totalRow?.cnt ?? 0
     const prunableRows = db.prepare(`
-        SELECT id, seq, invoked_at, content
+        SELECT id, seq, created_at, invoked_at, content
         FROM messages
         WHERE session_id = ?
-          AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
-        ORDER BY COALESCE(invoked_at, created_at) ASC, seq ASC, rowid ASC
+          AND ${prunableClause}
+        ORDER BY seq ASC, rowid ASC
     `).all(sessionId) as CandidateMessageRow[]
     const prunableMessages = prunableRows.length
 
@@ -261,7 +294,8 @@ function resolveSessionPrunePlan(
                 cutBeforeSeq: null,
                 skippedReason: 'pinned'
             },
-            pruneIds: []
+            pruneIds: [],
+            pruneItems: []
         }
     }
 
@@ -277,13 +311,46 @@ function resolveSessionPrunePlan(
                 cutBeforeSeq: null,
                 skippedReason: 'within_budget'
             },
-            pruneIds: []
+            pruneIds: [],
+            pruneItems: []
         }
     }
 
+    // Never cut into an active/open turn tracked in `session_turns`.
+    let openTurnStartAt: number | null = null
+    if (tableExists(db, 'session_turns')) {
+        const openRow = db.prepare(
+            'SELECT MIN(started_at) AS min_started_at FROM session_turns WHERE session_id = ? AND ended_at IS NULL'
+        ).get(sessionId) as { min_started_at?: number | null } | undefined
+        if (typeof openRow?.min_started_at === 'number') {
+            openTurnStartAt = openRow.min_started_at
+        }
+    }
+    const maxSafeCutIdx = (() => {
+        if (openTurnStartAt === null) return prunableRows.length - 1
+        const openIdx = prunableRows.findIndex((row) => (row.invoked_at ?? row.created_at) >= openTurnStartAt!)
+        return openIdx === -1 ? prunableRows.length - 1 : Math.max(0, openIdx)
+    })()
+
     if (!alignToTurnBoundary) {
-        const toDelete = prunableRows.slice(0, excess)
-        const cutBeforeSeq = prunableRows[excess]?.seq ?? null
+        const safeCount = Math.min(excess, maxSafeCutIdx)
+        if (safeCount <= 0) {
+            return {
+                plan: {
+                    sessionId,
+                    ...summary,
+                    totalMessages,
+                    prunableMessages,
+                    pruneCount: 0,
+                    cutBeforeSeq: null,
+                    skippedReason: 'single_turn_intact'
+                },
+                pruneIds: [],
+                pruneItems: []
+            }
+        }
+        const toDelete = prunableRows.slice(0, safeCount)
+        const cutBeforeSeq = prunableRows[safeCount]?.seq ?? null
         return {
             plan: {
                 sessionId,
@@ -293,7 +360,8 @@ function resolveSessionPrunePlan(
                 pruneCount: toDelete.length,
                 cutBeforeSeq
             },
-            pruneIds: toDelete.map((row) => row.id)
+            pruneIds: toDelete.map((row) => row.id),
+            pruneItems: toDelete.map((row) => ({ id: row.id, seq: row.seq }))
         }
     }
 
@@ -305,10 +373,11 @@ function resolveSessionPrunePlan(
         return hasAnyInvokedUser ? prunableRows[idx]!.invoked_at !== null : true
     }
 
-    // Prefer cutting backward from `excess` so at least `keepBudget` messages survive;
+    // Prefer cutting backward from `excess` (clamped to openTurnStartAt) so at least `keepBudget` messages survive;
     // if Turn 1 itself is longer than `excess`, look slightly forward while keeping >= 50% of `keepBudget`.
+    const clampedExcess = Math.min(excess, maxSafeCutIdx)
     let boundaryIdx: number | null = null
-    for (let idx = excess; idx >= 1; idx--) {
+    for (let idx = clampedExcess; idx >= 1; idx--) {
         if (isTurnStart(idx)) {
             boundaryIdx = idx
             break
@@ -316,8 +385,8 @@ function resolveSessionPrunePlan(
     }
     if (boundaryIdx === null) {
         const minRetained = Math.max(1, Math.floor(keepBudget * 0.5))
-        const maxCutIdx = Math.min(prunableRows.length - minRetained, prunableRows.length - 1)
-        for (let idx = excess + 1; idx <= maxCutIdx; idx++) {
+        const maxCutIdx = Math.min(prunableRows.length - minRetained, prunableRows.length - 1, maxSafeCutIdx)
+        for (let idx = clampedExcess + 1; idx <= maxCutIdx; idx++) {
             if (isTurnStart(idx)) {
                 boundaryIdx = idx
                 break
@@ -336,7 +405,8 @@ function resolveSessionPrunePlan(
                 cutBeforeSeq: null,
                 skippedReason: 'single_turn_intact'
             },
-            pruneIds: []
+            pruneIds: [],
+            pruneItems: []
         }
     }
 
@@ -351,7 +421,8 @@ function resolveSessionPrunePlan(
             pruneCount: toDelete.length,
             cutBeforeSeq
         },
-        pruneIds: toDelete.map((row) => row.id)
+        pruneIds: toDelete.map((row) => row.id),
+        pruneItems: toDelete.map((row) => ({ id: row.id, seq: row.seq }))
     }
 }
 
@@ -488,11 +559,13 @@ export async function runOnlineMessagePrunePass(
         ? (db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name)
         : []
     const hasPrunedBeforeSeqCol = sessionColumns.includes('pruned_before_seq')
+    const prunableClauseBare = buildPrunableMessageClause(db)
+    const prunableClauseAliased = buildPrunableMessageClause(db, 'm')
 
     const candidateSessions = db.prepare(`
         SELECT DISTINCT m.session_id
         FROM messages m
-        WHERE NOT (m.scheduled_at IS NOT NULL AND m.invoked_at IS NULL)
+        WHERE ${prunableClauseAliased}
         GROUP BY m.session_id
         HAVING COUNT(*) > ?
     `).all(Math.min(policy.activeKeepMessages, policy.archivedKeepMessages)) as Array<{ session_id: string }>
@@ -521,94 +594,104 @@ export async function runOnlineMessagePrunePass(
             summary,
             keepBudget,
             policy.protectPinned,
-            alignToTurnBoundary
+            alignToTurnBoundary,
+            prunableClauseBare
         )
-        if (resolution.pruneIds.length === 0) {
+        if (resolution.pruneItems.length === 0) {
             continue
         }
 
         let sessionPruned = false
-        for (let offset = 0; offset < resolution.pruneIds.length; offset += batchSize) {
-            if (signal?.aborted) {
-                stats.aborted = true
-                return finalize()
-            }
-            const batchIds = resolution.pruneIds.slice(offset, offset + batchSize)
-            if (batchIds.length === 0) break
+        let lastCommittedCutSeq: number | null = null
+        try {
+            for (let offset = 0; offset < resolution.pruneItems.length; offset += batchSize) {
+                if (signal?.aborted) {
+                    stats.aborted = true
+                    return finalize()
+                }
+                const batchItems = resolution.pruneItems.slice(offset, offset + batchSize)
+                const batchIds = batchItems.map((item) => item.id)
+                if (batchIds.length === 0) break
 
-            const batchResult = db.transaction((messageIds: string[]) => {
-                const placeholders = messageIds.map(() => '?').join(', ')
-                let deletedSearch = 0
+                const nextPlannedSeq = resolution.pruneItems[offset + batchItems.length]?.seq
+                    ?? resolution.plan.cutBeforeSeq
+                    ?? (batchItems[batchItems.length - 1]!.seq + 1)
 
-                if (hasSearchLookup) {
-                    const lookupRows = db.prepare(`
-                        SELECT search_rowid
-                        FROM message_content_search_lookup
-                        WHERE target_message_id IN (${placeholders})
-                           OR message_id IN (${placeholders})
-                    `).all(...messageIds, ...messageIds) as Array<{ search_rowid: number }>
+                const batchResult = db.transaction((messageIds: string[]) => {
+                    const placeholders = messageIds.map(() => '?').join(', ')
+                    let deletedSearch = 0
 
-                    if (lookupRows.length > 0) {
-                        const rowIds = lookupRows.map((r) => r.search_rowid)
-                        const rowIdPlaceholders = rowIds.map(() => '?').join(', ')
-                        if (hasSearchShort) {
+                    if (hasSearchLookup) {
+                        const lookupRows = db.prepare(`
+                            SELECT search_rowid
+                            FROM message_content_search_lookup
+                            WHERE target_message_id IN (${placeholders})
+                               OR message_id IN (${placeholders})
+                        `).all(...messageIds, ...messageIds) as Array<{ search_rowid: number }>
+
+                        if (lookupRows.length > 0) {
+                            const rowIds = lookupRows.map((r) => r.search_rowid)
+                            const rowIdPlaceholders = rowIds.map(() => '?').join(', ')
+                            if (hasSearchShort) {
+                                db.prepare(
+                                    `DELETE FROM message_content_search_short WHERE search_rowid IN (${rowIdPlaceholders})`
+                                ).run(...rowIds)
+                            }
+                            if (hasSearchFts) {
+                                db.prepare(
+                                    `DELETE FROM message_content_search WHERE rowid IN (${rowIdPlaceholders})`
+                                ).run(...rowIds)
+                            }
                             db.prepare(
-                                `DELETE FROM message_content_search_short WHERE search_rowid IN (${rowIdPlaceholders})`
+                                `DELETE FROM message_content_search_lookup WHERE search_rowid IN (${rowIdPlaceholders})`
                             ).run(...rowIds)
+                            deletedSearch = rowIds.length
                         }
-                        if (hasSearchFts) {
-                            db.prepare(
-                                `DELETE FROM message_content_search WHERE rowid IN (${rowIdPlaceholders})`
-                            ).run(...rowIds)
-                        }
-                        db.prepare(
-                            `DELETE FROM message_content_search_lookup WHERE search_rowid IN (${rowIdPlaceholders})`
-                        ).run(...rowIds)
-                        deletedSearch = rowIds.length
                     }
-                }
 
-                // Double-guard against deleting undelivered scheduled messages even under concurrency.
-                db.prepare(`
-                    DELETE FROM messages
-                    WHERE id IN (${placeholders})
-                      AND NOT (scheduled_at IS NOT NULL AND invoked_at IS NULL)
-                `).run(...messageIds)
-
-                const deletedMessages = directChanges(db)
-                if (deletedMessages > 0 && hasPrunedBeforeSeqCol && resolution.plan.cutBeforeSeq !== null) {
+                    // Double-guard against deleting uninvoked / task-held / receipt-pending rows under concurrency.
                     db.prepare(`
-                        UPDATE sessions
-                        SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
-                        WHERE id = ?
-                          AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
-                    `).run(resolution.plan.cutBeforeSeq, sessionId, resolution.plan.cutBeforeSeq)
+                        DELETE FROM messages
+                        WHERE id IN (${placeholders})
+                          AND ${prunableClauseBare}
+                    `).run(...messageIds)
+
+                    const deletedMessages = directChanges(db)
+                    if (deletedMessages > 0 && hasPrunedBeforeSeqCol && nextPlannedSeq !== null) {
+                        db.prepare(`
+                            UPDATE sessions
+                            SET pruned_before_seq = MAX(COALESCE(pruned_before_seq, 0), ?)
+                            WHERE id = ?
+                              AND (pruned_before_seq IS NULL OR pruned_before_seq < ?)
+                        `).run(nextPlannedSeq, sessionId, nextPlannedSeq)
+                    }
+
+                    return {
+                        deletedMessages,
+                        deletedSearch
+                    }
+                })(batchIds)
+
+                if (batchResult.deletedMessages === 0) {
+                    break
                 }
 
-                return {
-                    deletedMessages,
-                    deletedSearch
+                sessionPruned = true
+                lastCommittedCutSeq = nextPlannedSeq
+                stats.prunedMessages += batchResult.deletedMessages
+                stats.prunedSearchEntries += batchResult.deletedSearch
+                stats.batchesExecuted += 1
+
+                if (!(await yieldBatch())) {
+                    return finalize()
                 }
-            })(batchIds)
-
-            if (batchResult.deletedMessages === 0) {
-                break
             }
-
-            sessionPruned = true
-            stats.prunedMessages += batchResult.deletedMessages
-            stats.prunedSearchEntries += batchResult.deletedSearch
-            stats.batchesExecuted += 1
-
-            if (!(await yieldBatch())) {
-                return finalize()
-            }
-        }
-
-        if (sessionPruned) {
-            stats.prunedSessions += 1
-            if (resolution.plan.cutBeforeSeq !== null) {
-                options.onSessionPruned?.(sessionId, resolution.plan.cutBeforeSeq)
+        } finally {
+            if (sessionPruned) {
+                stats.prunedSessions += 1
+                if (lastCommittedCutSeq !== null) {
+                    options.onSessionPruned?.(sessionId, lastCommittedCutSeq)
+                }
             }
         }
     }

@@ -1141,6 +1141,9 @@ internal fun ChatTranscript(
             item(key = HISTORY_KEY, contentType = HISTORY_KEY) {
                 // Loading, retrying, failed and paused all mean there is more to load.
                 val showsControl = state.hasMore
+                val prunedSeq = state.prunedBeforeSeq?.takeIf {
+                    !state.hasMore && !state.isInitialLoading && !state.loadFailed && it > 0L && rows.isNotEmpty()
+                }
                 // The row is the thread's 1px anchor even when it draws nothing (web `h-px w-full`).
                 Box(
                     Modifier
@@ -1152,6 +1155,22 @@ internal fun ChatTranscript(
                             Box(Modifier.height(44.dp))
                         } else {
                             HistoryControl(paging.phase, state.hasMore, state.isSyncingTail, pullPhase, onRetryHistory)
+                        }
+                    } else if (prunedSeq != null) {
+                        Surface(
+                            color = MaterialTheme.berryTokens.subtleBg,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .testTag("history-pruned-notice"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chat_history_pruned_notice, prunedSeq),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.berryTokens.hint,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 }

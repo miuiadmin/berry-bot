@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
-import { apiErrorText } from '@/hooks/useForkFlow'
+import { localizedForkErrorText } from '@/hooks/useForkFlow'
 import type { ForkPreviewView } from '@/lib/forkPreview'
 
 type ForkPreviewDialogProps = {
@@ -45,7 +45,7 @@ export function ForkPreviewDialog({ isOpen, view, prefixMayHaveMore = false, sta
         try {
             await onConfirm()
         } catch (err) {
-            setError(apiErrorText(err, t('dialog.error.default')))
+            setError(localizedForkErrorText(err, t('dialog.error.default'), t))
         } finally {
             setPending(false)
         }

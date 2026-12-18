@@ -36,12 +36,14 @@ class ChatMenuActionsTest {
     private val read = mutableListOf<String>()
     private val pins = mutableListOf<PinMode>()
     private var translateTaps = 0
+    private var retentionTaps = 0
 
     private fun mount(
         sessionUnread: Boolean = false,
         sessionManualUnread: Boolean = false,
         sessionPinned: Boolean = false,
         sessionGlobalPinned: Boolean = false,
+        historyRetentionPinned: Boolean = false,
         translateTogglePending: Boolean = false,
     ) {
         compose.setContent {
@@ -55,6 +57,8 @@ class ChatMenuActionsTest {
                         onToggleTranslateInput = { translateTaps += 1 },
                         translateInputEnabled = false,
                         translateTogglePending = translateTogglePending,
+                        onToggleHistoryRetention = { retentionTaps += 1 },
+                        historyRetentionPinned = historyRetentionPinned,
                         onCopyReference = { copied += "ref" },
                         sessionUnread = sessionUnread,
                         sessionManualUnread = sessionManualUnread,
@@ -147,5 +151,19 @@ class ChatMenuActionsTest {
         compose.onNodeWithText("Mark unread").assertDoesNotExist()
         compose.onNodeWithText("Pin to project").assertDoesNotExist()
         assertTrue(pins.isEmpty() && read.isEmpty() && copied.isEmpty())
+    }
+
+    @Test
+    fun `history retention row toggles between lock and unlock labels`() {
+        mount(historyRetentionPinned = false)
+        compose.onNodeWithText("Lock full history (skip pruning)").performClick()
+        assertEquals(1, retentionTaps)
+    }
+
+    @Test
+    fun `history retention row shows unlock label when already pinned`() {
+        mount(historyRetentionPinned = true)
+        compose.onNodeWithText("Allow standard history pruning").performClick()
+        assertEquals(1, retentionTaps)
     }
 }

@@ -176,6 +176,7 @@ export function computeSessionDetailWeakEtag(session: Session): string {
         'sd1',
         session.id,
         session.seq,
+        session.prunedBeforeSeq ?? 0,
         session.updatedAt,
         session.metadataVersion,
         session.agentStateVersion,

@@ -212,6 +212,7 @@ import { isMachineSpawnPreallocatedStub } from '../store/sessions'
 import {
     RpcGateway,
     RpcTargetMissingError,
+    RpcTimeoutError,
     RunnerStopRpcError,
     type FileSearchOptions,
     type RpcCodexModel,
@@ -529,6 +530,8 @@ type ForceStopMemory = {
     requests: Map<string, Promise<ForceStopResult>>
     /** A forced stop under way, per session. */
     stopping: Map<string, ForceStopUnderWay>
+    /** A non-manual process recycle/restart under way, per session (does not mark `stopped` for tasks). */
+    recycling: Map<string, ForceStopUnderWay>
     /** A stop the hub could only record, per session: when it was armed. Sent again when the session reports running. */
     pendingAbortArmedAt: Map<string, number>
     pendingAbortTimers: Map<string, ReturnType<typeof setTimeout>>
@@ -718,6 +721,7 @@ export class SyncEngine {
         this.stopMemory ??= {
             requests: new Map(),
             stopping: new Map(),
+            recycling: new Map(),
             pendingAbortArmedAt: new Map(),
             pendingAbortTimers: new Map(),
             abortBeforeReplay: new Map(),
@@ -1131,6 +1135,17 @@ export class SyncEngine {
     private onSessionMergedAway(oldSessionId: string, newSessionId: string): void {
         this.releaseSessionEnumerations(oldSessionId)
         this.receiptService?.followMergedSession(oldSessionId, newSessionId)
+        for (const [taskId, heldFor] of this.stops.offlineTaskHolds) {
+            if (heldFor !== oldSessionId) continue
+            const target = this.sessionCache.getSession(newSessionId)
+            if (target?.active || !target || !this.recovery?.stopFenced(target.namespace, newSessionId)) {
+                this.sessionTaskRunner.release(taskId)
+                this.stops.offlineTaskHolds.delete(taskId)
+            } else {
+                this.stops.offlineTaskHolds.set(taskId, newSessionId)
+            }
+        }
+        this.emitSessionTasksChanged(newSessionId)
     }
 
     /** Drop cached enumeration RPCs for a session leaving the active set
@@ -1238,7 +1253,7 @@ export class SyncEngine {
             nativeId: s => this.resolveAgentResumeId(s, s.namespace, { persist: false }) ?? undefined,
             busy: s => this.sessionCache.hasInterruptedTurn(s.id) || !!store.sessionJobs.getPrimaryLiveRunning(s.id),
             probe: (row, expected) => this.rpcGateway.probeRecoverySession(row, expected),
-            resumeBlocked: id => this.historyActionsInFlight.has(id) || this.inFlightDshRecycles.has(id)
+            resumeBlocked: id => this.historyActionsInFlight.has(id) || this.inFlightDshRecycles.has(id) || this.archiveRequests.has(id)
                 || this.restartInFlight.has(id) || this.resumeTails.has(id) || this.endsInFlight.has(id)
                 || store.messages.getUninvokedLocalMessages(id, { limit: 1 }).length > 0,
             resumeIdle: async row => {
@@ -2040,7 +2055,7 @@ export class SyncEngine {
         // being ended either. A keepalive from a turn still running (the
         // process the hub could not confirm ended) changes nothing: the
         // archive that process may write on its way out is still taken back.
-        const stop = this.stops.stopping.get(payload.sid)
+        const stop = this.stops.stopping.get(payload.sid) ?? this.stops.recycling.get(payload.sid)
         if (stop?.processEnded === true || (!stop && payload.thinking !== true)) {
             if (stop) stop.resumed = true
             this.stops.undoCliArchiveUntil.delete(payload.sid)
@@ -2301,8 +2316,8 @@ export class SyncEngine {
     }
 
     handleSessionEnd(payload: { sid: string; time: number; reason?: SessionEndReason }): void {
-        // A forced stop under way for this session is watching for this report.
-        const stop = this.stops.stopping.get(payload.sid)
+        // A forced stop or recycle under way for this session is watching for this report.
+        const stop = this.stops.stopping.get(payload.sid) ?? this.stops.recycling.get(payload.sid)
         if (stop) stop.reportedEnd = true
         const before = this.sessionCache.getSession(payload.sid)
         // A late report from a process this hub ended, after a process that came after it is running: the session is
@@ -2751,8 +2766,8 @@ export class SyncEngine {
         if (!session) return null
         const stopping = this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)
         const stopVersion = stopping ? undefined : this.recovery?.stopFenceVersion(session.namespace, session.id)
-        // A transient recovery-store read failure (-1) must not mark an already-live session as stopped.
-        const stopFenced = stopVersion !== undefined && !(stopVersion === -1 && session.active)
+        // A transient recovery-store read failure (-1) must not mark a session (online or offline) as stopped.
+        const stopFenced = stopVersion !== undefined && stopVersion !== -1
         return {
             id: session.id,
             namespace: session.namespace,
@@ -2937,6 +2952,7 @@ export class SyncEngine {
             resumeTasksAt: (sessionId, tasks) => {
                 const now = Date.now()
                 const store = this.store.sessionTasks
+                this.retireStopFenceForHumanTaskAction(sessionId)
                 // As for a task resumed by hand, the session's cap on active tasks holds; what does not fit stays paused, and is said so.
                 const leftPaused: string[] = []
                 let active = store.countActive(sessionId)
@@ -2965,6 +2981,7 @@ export class SyncEngine {
                         continue
                     }
                     active += 1
+                    this.sessionTaskRunner.clearTaskRefusals(resumed.id)
                     // As for a task resumed by hand: a prompt it already sent may be delivered again.
                     if (task.pendingLocalId !== null) this.sessionTaskRunner.forgetPrompt(task.pendingLocalId)
                 }
@@ -5556,11 +5573,12 @@ export class SyncEngine {
             // Once per runner build in this hub's run — and the mark is taken back when the attempt does not come off (see below).
             const replacedKey = this.targetDshRecycleKey(live)
             if (opts.markReplaced) this.dshProcessesReplaced.set(sessionId, replacedKey)
-            // A stop of the owner's that is already here is the one that counts: this must not
-            // replace it, or the state it is watched through is lost and its finally no longer matches.
+            // A process recycle/restart does not mark the session as user-stopped for recurring tasks.
             const state: ForceStopUnderWay = this.stops.stopping.get(sessionId)
+                ?? this.stops.recycling.get(sessionId)
                 ?? { askedAt: 0, processEnded: false, resumed: false, reportedEnd: false }
-            if (!this.stops.stopping.has(sessionId)) this.stops.stopping.set(sessionId, state)
+            const usingRecycleMap = !this.stops.stopping.has(sessionId) && !this.stops.recycling.has(sessionId)
+            if (usingRecycleMap) this.stops.recycling.set(sessionId, state)
             let attempt: EndAttempt = 'refused'
             let ended = false
             let socketLeft = true
@@ -5586,7 +5604,7 @@ export class SyncEngine {
             } catch (error) {
                 console.warn(`[MODEL CATALOG] the process of dsh session ${sessionId} could not be ended to open it on the installed build (${error instanceof Error ? error.message : String(error)})`)
             } finally {
-                if (this.stops.stopping.get(sessionId) === state) this.stops.stopping.delete(sessionId)
+                if (usingRecycleMap && this.stops.recycling.get(sessionId) === state) this.stops.recycling.delete(sessionId)
             }
             if (!ended) {
                 // Taken back: the next look may try again — after a while, and longer after each failure. A restart a
@@ -7093,20 +7111,31 @@ export class SyncEngine {
      */
     private healAbortedTaskFences(): void {
         if (!this.recovery) return
-        const healedSessionIds = this.recovery.retireAbortedFences()
-        if (healedSessionIds.length === 0) return
+        const healedTargets = this.recovery.retireAbortedFences()
+        if (healedTargets.length === 0) return
         const now = Date.now()
-        for (const sessionId of healedSessionIds) {
-            const live = this.sessionCache.getSession(sessionId)
+        for (const { namespace, sessionId } of healedTargets) {
+            const live = this.sessionCache.getSessionByNamespace(sessionId, namespace)
             if (!live || live.metadata?.lifecycleState === 'archived') continue
-            if (this.recovery.stopFenced(live.namespace, sessionId)) continue
+            if (this.recovery.stopFenced(namespace, sessionId)) continue
             this.releaseOfflineTaskHolds(sessionId)
             this.taskRunner?.clearSessionRefusals(sessionId)
+            let activeCount = this.store.sessionTasks.countActive(sessionId)
+            let healedAny = false
             for (const task of this.store.sessionTasks.list(sessionId)) {
                 if (task.state !== 'paused' || task.lastError !== 'session_stopped') continue
+                if (activeCount >= SESSION_TASK_MAX_ACTIVE_PER_SESSION) continue
                 const nextRunAt = task.pendingLocalId === null ? resumeRunAt(task, task.intervalMs, now) : null
-                this.store.sessionTasks.update(task.id, { state: { paused: false, nextRunAt } }, now)
+                const updated = this.store.sessionTasks.update(task.id, { state: { paused: false, nextRunAt } }, now)
+                if (!updated) continue
+                if (endsAtOnce(updated)) {
+                    this.store.sessionTasks.delete(updated.id)
+                } else {
+                    activeCount += 1
+                }
+                healedAny = true
             }
+            if (healedAny) this.emitSessionTasksChanged(sessionId)
         }
     }
 
@@ -7621,7 +7650,7 @@ export class SyncEngine {
         messageLocalId?: string,
         latestCompleted = false,
         boundary?: ForkBoundary
-    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; code?: ForkBoundaryErrorCode }> {
+    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; code?: ForkBoundaryErrorCode | DshForkErrorCode | 'engine_unresponsive' | 'rpc_target_missing' }> {
         const candidate = this.sessionCache.getSessionByNamespace(sessionId, namespace)
         if (candidate?.metadata?.codexResumePending) {
             return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
@@ -7784,6 +7813,28 @@ export class SyncEngine {
         }
     }
 
+    private projectDshProofForHistory(
+        rows: StoredMessage[],
+        messageLocalId: string,
+        sourcePrunedBeforeSeq: number | null | undefined
+    ) {
+        const hasTrimmedHead = (rows[0]?.seq ?? 1) > 1 || (sourcePrunedBeforeSeq ?? 0) > 0
+        try {
+            return {
+                hasTrimmedHead,
+                ...projectDshForkProof(rows, messageLocalId, { allowTrimmedHead: hasTrimmedHead }),
+            }
+        } catch (error) {
+            if (!hasTrimmedHead && error instanceof DshForkProofError && error.code === 'dsh_history_unverifiable') {
+                return {
+                    hasTrimmedHead: false,
+                    ...projectDshForkProof(rows, messageLocalId, { allowTrimmedHead: true }),
+                }
+            }
+            throw error
+        }
+    }
+
     /**
      * Read-only fork/rewind preview answered by the boundary owner. Runs the
      * same admission guards as confirm, without taking the history-action
@@ -7794,7 +7845,7 @@ export class SyncEngine {
         namespace: string,
         intent: ForkPreviewRequest['intent'],
         messageLocalId?: string
-    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode }> {
+    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode | 'engine_unresponsive' | 'rpc_target_missing' }> {
         const access = this.resolveSessionAccess(sessionId, namespace)
         if (!access.ok) {
             return { type: 'error', message: access.reason === 'not-found' ? 'Session not found' : 'Access denied' }
@@ -7913,7 +7964,7 @@ export class SyncEngine {
         flavor: AgentFlavor,
         mode: ForkBoundary['mode'],
         messageLocalId?: string
-    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode }> {
+    ): Promise<{ type: 'success'; preview: ForkPreviewResponse } | { type: 'error'; message: string; code?: DshForkErrorCode | 'engine_unresponsive' | 'rpc_target_missing' }> {
         // A preview-capable shared runtime decides its own boundary: ask it
         // where the native history cut sits instead of mirroring it from hub
         // rows. Every other flavor is hub-decided and answered from rows.
@@ -7931,6 +7982,12 @@ export class SyncEngine {
                 nativeCut = await this.rpcGateway.previewForkBoundary(sessionId,
                     mode === 'message' ? { mode, messageLocalId } : { mode })
             } catch (error) {
+                if (error instanceof RpcTimeoutError) {
+                    return { type: 'error', code: 'engine_unresponsive', message: error.message }
+                }
+                if (error instanceof RpcTargetMissingError) {
+                    return { type: 'error', code: 'rpc_target_missing', message: error.message }
+                }
                 return { type: 'error', message: error instanceof Error ? error.message : String(error) }
             }
             rows = this.store.messages.getAllMessages(sessionId)
@@ -7942,8 +7999,7 @@ export class SyncEngine {
         try {
             if (flavor === 'dsh' && mode === 'message' && messageLocalId) {
                 const { machineId, ...binding } = this.dshForkBinding(source, source.namespace)
-                const allowTrimmedHead = (rows[0]?.seq ?? 1) > 1 || (source.prunedBeforeSeq ?? 0) > 0
-                const { prefix, ...proof } = projectDshForkProof(rows, messageLocalId, { allowTrimmedHead })
+                const { prefix, hasTrimmedHead: _hasTrimmedHead, ...proof } = this.projectDshProofForHistory(rows, messageLocalId, source.prunedBeforeSeq)
                 const epoch = this.store.messages.getMessageEpoch(sessionId)
                 let response: DshHistoricalForkResponse
                 try {
@@ -7960,7 +8016,15 @@ export class SyncEngine {
                     }
                     throw rpcError
                 }
-                if (response.type === 'error') throw new Error(this.dshForkFailure(response))
+                if (response.type === 'error') {
+                    if (response.code === 'unavailable' && proof.anchorMode === 'tail_suffix') {
+                        throw new DshForkProofError(
+                            'Update the runner to preview a trimmed DSH fork',
+                            'dsh_runner_upgrade_required'
+                        )
+                    }
+                    throw new Error(this.dshForkFailure(response))
+                }
                 if (response.type !== 'preview') throw new Error('The source runner did not verify this DSH preview')
                 const refreshed = this.getSessionByNamespace(sessionId, source.namespace)
                 if (!refreshed || refreshed.active !== source.active || refreshed.metadata?.dshSessionId !== binding.nativeSessionId
@@ -7982,6 +8046,12 @@ export class SyncEngine {
         } catch (error) {
             if (error instanceof DshForkProofError) {
                 return { type: 'error', message: error.message, code: error.code }
+            }
+            if (error instanceof RpcTimeoutError) {
+                return { type: 'error', message: error.message, code: 'engine_unresponsive' }
+            }
+            if (error instanceof RpcTargetMissingError) {
+                return { type: 'error', message: error.message, code: 'rpc_target_missing' }
             }
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         }
@@ -8015,7 +8085,7 @@ export class SyncEngine {
         messageLocalId?: string,
         latestCompleted = false,
         boundary?: ForkBoundary
-    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; code?: ForkBoundaryErrorCode }> {
+    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; code?: ForkBoundaryErrorCode | DshForkErrorCode | 'engine_unresponsive' | 'rpc_target_missing' }> {
         const access = this.resolveSessionAccess(sessionId, namespace)
         if (!access.ok) {
             return { type: 'error', message: access.reason === 'not-found' ? 'Session not found' : 'Access denied' }
@@ -8075,9 +8145,8 @@ export class SyncEngine {
             if (dsh && dshBoundary && dshChildId && messageLocalId) {
                 const { machineId: boundMachine, ...binding } = this.dshForkBinding(source, namespace)
                 const dshRows = this.store.messages.getAllMessages(sessionId)
-                const allowTrimmedHead = (dshRows[0]?.seq ?? 1) > 1 || (source.prunedBeforeSeq ?? 0) > 0
-                const { prefix, ...proof } = projectDshForkProof(dshRows, messageLocalId, { allowTrimmedHead })
-                if (proof.anchorMode === 'tail_suffix' || (source.prunedBeforeSeq ?? 0) > 0) {
+                const { prefix, hasTrimmedHead, ...proof } = this.projectDshProofForHistory(dshRows, messageLocalId, source.prunedBeforeSeq)
+                if (hasTrimmedHead) {
                     dshChildPrunedBeforeSeq = Math.max(1, source.prunedBeforeSeq ?? ((dshRows[0]?.seq ?? 1) > 1 ? dshRows[0]!.seq : 1))
                 }
                 const keptProof = createHash('sha256').update(JSON.stringify(proof.turns.slice(0, proof.keptTurnCount))).digest('hex')
@@ -8087,10 +8156,28 @@ export class SyncEngine {
                 dshPrefix = prefix
                 const endSeq = Number(dshBoundary[1])
                 const operationId = dshBoundary[2]!
-                const result = await this.rpcGateway.dshHistoricalFork(boundMachine, namespace, {
-                    action: 'fork', ...binding, ...proof, expectedEndSeq: endSeq, operationId
-                })
+                let result: DshHistoricalForkResponse
+                try {
+                    result = await this.rpcGateway.dshHistoricalFork(boundMachine, namespace, {
+                        action: 'fork', ...binding, ...proof, expectedEndSeq: endSeq, operationId
+                    })
+                } catch (rpcError) {
+                    const msg = rpcError instanceof Error ? rpcError.message : String(rpcError)
+                    if (proof.anchorMode === 'tail_suffix' && /Invalid DSH|Unrecognized key|anchorMode/i.test(msg)) {
+                        throw new DshForkProofError(
+                            'Update the runner to preview a trimmed DSH fork',
+                            'dsh_runner_upgrade_required'
+                        )
+                    }
+                    throw rpcError
+                }
                 if (result.type === 'error') {
+                    if (result.code === 'unavailable' && proof.anchorMode === 'tail_suffix') {
+                        throw new DshForkProofError(
+                            'Update the runner to preview a trimmed DSH fork',
+                            'dsh_runner_upgrade_required'
+                        )
+                    }
                     return { type: 'error', message: this.dshForkFailure(result),
                         ...(result.code === 'boundary_moved' ? { code: 'boundary_moved' as const } : {}) }
                 }
@@ -8127,6 +8214,15 @@ export class SyncEngine {
                 )
             }
         } catch (error) {
+            if (error instanceof DshForkProofError) {
+                return { type: 'error', message: error.message, code: error.code }
+            }
+            if (error instanceof RpcTimeoutError) {
+                return { type: 'error', message: error.message, code: 'engine_unresponsive' }
+            }
+            if (error instanceof RpcTargetMissingError) {
+                return { type: 'error', message: error.message, code: 'rpc_target_missing' }
+            }
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         }
 
@@ -9079,7 +9175,6 @@ export class SyncEngine {
         // was gone, and the archive answered 409 (2026-12-11 audit).
         const existing = this.archiveRequests.get(sessionId)
         if (existing) return existing
-        this.recovery?.cancel(sessionId, 'archived')
         const operation = this.archiveSessionOnce(sessionId)
         this.archiveRequests.set(sessionId, operation)
         try { await operation } finally {
@@ -9201,6 +9296,9 @@ export class SyncEngine {
                 // ignore — terminal archive proceeds after KillSession
             }
         }
+
+        // Cleanup confirmed; now persist the archived stop fence before marking archived and releasing session resources.
+        this.recovery?.cancel(sessionId, 'archived')
 
         // KillSession cleanup writes archive metadata asynchronously; StopSession
         // may terminate the CLI mid-flush. If the row is still not archived,
@@ -9565,12 +9663,13 @@ export class SyncEngine {
 
     async deleteSession(sessionId: string): Promise<void> {
         if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
-        if (this.sessionCache.getSession(sessionId)?.metadata?.codexResumePending) throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
+        const sessionSnapshot = this.sessionCache.getSession(sessionId)
+        if (sessionSnapshot?.metadata?.codexResumePending) throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
         if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
         }
-        this.recovery?.cancel(sessionId, 'deleted')
         await this.sessionCache.deleteSession(sessionId)
+        this.recovery?.cancel(sessionId, 'deleted', sessionSnapshot ?? undefined)
         this.modelRelay?.revokeSession(sessionId)
         this.titleTurnCompletedIds.delete(sessionId)
         this.automaticTitleSuggestionService.forgetSession(sessionId)
@@ -10714,6 +10813,11 @@ export class SyncEngine {
         // follows that link; without a transfer, heartbeats on the retained source id hit the
         // empty replacement while the meter row stays frozen on the archived source.
         this.transferAttachedJobs(sessionId, replacementSessionId, namespace)
+        const transferredTasks = this.store.sessionTasks.transfer(sessionId, replacementSessionId)
+        if (transferredTasks > 0) {
+            this.emitSessionTasksChanged(sessionId)
+            this.emitSessionTasksChanged(replacementSessionId)
+        }
         if (!this.persistClearReplacement(sessionId, namespace, replacementSessionId, operation)) {
             const message = 'Fresh OpenCode session started but the archived source could not be linked'
             this.persistClearOperationState(sessionId, namespace, operation, message)

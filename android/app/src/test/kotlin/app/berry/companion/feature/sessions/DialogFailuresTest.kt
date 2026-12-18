@@ -186,5 +186,12 @@ class DialogFailuresTest {
             DialogRefusal.DshForkUnavailable("dsh_runner_upgrade_required"),
             dialogRefusal(ApiError(409, code = "dsh_runner_upgrade_required")),
         )
+        assertEquals(
+            DialogRefusal.DshForkUnavailable("engine_unresponsive"),
+            dialogRefusal(ApiError(503, code = "engine_unresponsive")),
+        )
+        assertTrue(isRetryableForkFailure(ApiError(503, code = "engine_unresponsive")))
+        assertTrue(isRetryableForkFailure(IOException("timeout")))
+        assertFalse(isRetryableForkFailure(ApiError(409, code = "dsh_history_unverifiable")))
     }
 }

@@ -3434,6 +3434,7 @@ internal fun chatNoticeToast(context: Context, notice: ChatNotice): BerryToastWo
         is ChatNotice.ResumeFailed -> BerryToastWords(title = context.getString(notice.failure.title), body = notice.failure.body(context))
         // Web `dialog.error.default` as the title, the reason under it (`handleToggleTranslateInput`); and the shortcut that did not clear.
         is ChatNotice.TranslateInputFailed -> failedOrThat(R.string.dialog_error_default, notice.detail)
+        is ChatNotice.HistoryRetentionFailed -> failedOrThat(R.string.chat_history_retention_failed, notice.detail)
         is ChatNotice.ClearConversationFailed -> failedOrThat(R.string.dialog_error_default, notice.detail)
         is ChatNotice.CodexSynced -> BerryToastWords(
             title = if (notice.count <= 0L) {

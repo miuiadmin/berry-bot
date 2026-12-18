@@ -44,6 +44,7 @@ import app.berry.companion.feature.chat.share.ShareTurnSessionInfo
 import app.berry.companion.feature.chat.trace.OpenTraceLegKind
 import app.berry.companion.feature.chat.trace.SessionOpenTrace
 import app.berry.companion.feature.chat.trace.SessionOpenTraceTracker
+import app.berry.companion.feature.sessions.isRetryableForkFailure
 import app.berry.companion.ui.markdown.MarkdownRenderCache
 import app.berry.data.store.AgyCatalogAnnouncements
 import app.berry.data.store.AgyCatalogRefresh
@@ -639,6 +640,8 @@ data class ChatUiState(
     val isLoadingOlder: Boolean = false,
     val isSyncingTail: Boolean,
     /** First sync still running and nothing (snapshot included) to show yet. */
+    /** Boundary seq before which messages were trimmed by online DB maintenance, when known. */
+    val prunedBeforeSeq: Long? = null,
     val isInitialLoading: Boolean,
     /** Initial load produced nothing and the last attempt failed → error state. */
     val loadFailed: Boolean,
@@ -1245,6 +1248,7 @@ sealed interface ChatNotice {
      */
     data class SendOutboxFull(val kept: Boolean, val storageError: Boolean = false) : ChatNotice
     data class TranslateInputFailed(val detail: String?) : ChatNotice
+    data class HistoryRetentionFailed(val detail: String?) : ChatNotice
 }
 
 /** What is said of a send stopped on its wire, in the chat's own words. */
@@ -7547,7 +7551,7 @@ class ChatViewModel internal constructor(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                _events.tryEmit(ChatEvent.Notice(ChatNotice.TranslateInputFailed(error.message)))
+                _events.tryEmit(ChatEvent.Notice(ChatNotice.HistoryRetentionFailed(error.message)))
             } finally {
                 historyRetentionTogglePending.set(false)
             }
@@ -7896,7 +7900,7 @@ class ChatViewModel internal constructor(
                     historyPreviewError.value = ForkPreviewErrorUi(
                         intent = intent.wire,
                         refusal = dialogRefusal(error),
-                        canRetry = error !is ApiError,
+                        canRetry = isRetryableForkFailure(error),
                     )
                 }
             } finally {
@@ -10934,6 +10938,7 @@ class ChatViewModel internal constructor(
             hasMoreNewer = window.hasMoreNewer,
             isLoadingOlder = window.isLoadingMore,
             isSyncingTail = window.isSyncingTail,
+            prunedBeforeSeq = inputs.detail?.prunedBeforeSeq,
             // A failed load keeps its notice while the next attempt is out:
             // the skeleton is the first page's alone (web `showSkeleton` is
             // `loadStatus === 'loading'`, and a failed-then-retrying window

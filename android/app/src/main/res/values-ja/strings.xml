@@ -568,6 +568,8 @@
     <string name="settings_storage_refreshing">更新中…</string>
     <string name="settings_storage_prune_title">ターン境界対応オンライン DB メンテナンス</string>
     <string name="settings_storage_prune_policy">保持ポリシー（ターン境界整列）</string>
+    <string name="settings_storage_prune_schedule_on">定期実行中</string>
+    <string name="settings_storage_prune_schedule_manual">手動のみ</string>
     <string name="settings_storage_prune_policy_desc">アクティブ: %1$d 件 · アーカイブ: %2$d 件 · イベント: %3$d 時間（保護済み除外）</string>
     <string name="settings_storage_prune_metrics">データベース状態</string>
     <string name="settings_storage_prune_metrics_desc">メイン DB %1$s · 空きページ %2$d</string>
@@ -1064,6 +1066,9 @@
     <string name="fork_preview_stale_notice">このプレビューの後に会話が変更されたため、更新されました。もう一度確認してください。</string>
     <string name="fork_preview_confirm">フォーク</string>
     <string name="fork_preview_rewind_confirm">ここまで巻き戻す</string>
+    <string name="fork_preview_error_runner_unresponsive">元のデバイスがタイムアウトしたか一時的に到達できません。しばらくしてから再試行してください。</string>
+    <string name="chat_history_pruned_notice">seq %1$d より前の古いメッセージはオンライン DB メンテナンスにより整理されました</string>
+    <string name="chat_history_retention_failed">履歴保持設定を更新できませんでした</string>
     <string name="fork_preview_error_dismiss">閉じる</string>
     <string name="sessions_delete_scratchlist_one">スクラッチリストの項目 1 件も削除されます。</string>
     <string name="sessions_delete_scratchlist_other">スクラッチリストの項目 %1$s 件も削除されます。</string>

@@ -917,4 +917,12 @@ describe('the gap-filling translations are written in the target language', () =
             expect(dict[key], `${locale} should be written in its own script`).toMatch(scripts[locale])
         }
     })
+
+    it('uses single-brace {var} placeholders instead of double braces {{var}} across all locales', () => {
+        for (const [locale, dict] of [['en', en], ['zh-CN', zhCN], ['ru', ru], ['ja', ja]] as const) {
+            for (const [key, value] of Object.entries(dict)) {
+                expect(value, `${locale} ${key} should not contain {{`).not.toContain('{{')
+            }
+        }
+    })
 })

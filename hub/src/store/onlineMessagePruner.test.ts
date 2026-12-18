@@ -398,4 +398,37 @@ describe('OnlineMessagePruner (R3-15)', () => {
 
         store.close()
     })
+
+    it('protects uninvoked queued prompts and sorts strictly by seq ASC even when timestamps invert', async () => {
+        const store = new Store(':memory:')
+        const db = getDb(store)
+        const session = createSessionWithMessages(store, 'prune-seq-order-session')
+        const base = 1_700_000_000_000
+
+        // Insert 6 invoked messages with an inverted timestamp on seq 2 (older createdAt than seq 1)
+        // plus 1 uninvoked queued user prompt that must remain protected.
+        store.messages.addMessage(session.id, userTextContent('u1'), 'u1', null, base + 5_000)
+        store.messages.markMessagesInvoked(session.id, ['u1'], base + 5_000)
+        store.messages.addMessage(session.id, { role: 'agent', content: { type: 'text', text: 'a1' } }, undefined, null, base + 1_000)
+        store.messages.addMessage(session.id, userTextContent('u2'), 'u2', null, base + 6_000)
+        store.messages.markMessagesInvoked(session.id, ['u2'], base + 6_000)
+        store.messages.addMessage(session.id, { role: 'agent', content: { type: 'text', text: 'a2' } }, undefined, null, base + 7_000)
+        store.messages.addMessage(session.id, userTextContent('u3'), 'u3', null, base + 8_000)
+        store.messages.markMessagesInvoked(session.id, ['u3'], base + 8_000)
+        store.messages.addMessage(session.id, { role: 'agent', content: { type: 'text', text: 'a3' } }, undefined, null, base + 9_000)
+        const queued = store.messages.addMessage(session.id, userTextContent('queued-hold'), 'q-hold', null, base + 500)
+
+        const stats = await runOnlineMessagePrunePass(db, {
+            batchSize: 10,
+            yieldMs: 0,
+            maxMessagesPerSession: 4,
+            sleep: async () => {}
+        })
+        expect(stats.prunedMessages).toBe(2)
+        const remaining = store.messages.getAllMessages(session.id)
+        expect(remaining.map((r) => r.seq)).toEqual([3, 4, 5, 6, 7])
+        expect(remaining.some((r) => r.id === queued.id)).toBe(true)
+        expect(store.sessions.getSession(session.id)?.prunedBeforeSeq).toBe(3)
+        store.close()
+    })
 })

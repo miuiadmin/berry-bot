@@ -195,13 +195,15 @@ export class RecoveryCoordinator {
         this.waitingStops.delete(key)
     }
 
-    cancel(id: string, reason: string): void {
-        let session: Session | undefined
-        try {
-            session = this.sources.session(id)
-        } catch (error) {
-            console.warn('[recovery] session source unavailable', error instanceof Error ? error.message : String(error))
-            return
+    cancel(id: string, reason: string, sessionSnapshot?: Session): void {
+        let session: Session | undefined = sessionSnapshot
+        if (!session) {
+            try {
+                session = this.sources.session(id)
+            } catch (error) {
+                console.warn('[recovery] session source unavailable', error instanceof Error ? error.message : String(error))
+                return
+            }
         }
         if (!session) return
         this.forget(session)
@@ -284,7 +286,7 @@ export class RecoveryCoordinator {
         }
     }
 
-    retireAbortedFences(): string[] {
+    retireAbortedFences(): Array<{ namespace: string; sessionId: string }> {
         try {
             for (const [key, pending] of this.waitingStops) {
                 if (pending.reason === 'aborted') this.waitingStops.delete(key)

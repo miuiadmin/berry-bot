@@ -103,6 +103,7 @@ type Step = {
 
 type Turn = {
     number: number
+    startSeq: number
     prompt: ReturnType<typeof operatorPrompt>
     inputSeen: boolean
     inboxDrained: boolean
@@ -122,6 +123,7 @@ export function projectDshNativeForkTurns(
 ): DshNativeForkTurn[] {
     const tailSuffix = options.anchorMode === 'tail_suffix'
     let turns: DshNativeForkTurn[] = []
+    let turnStarts: number[] = []
     const messageIds = new Set<string>()
     const callIds = new Set<string>()
     let queued: ReturnType<typeof operatorPrompt> | undefined
@@ -136,6 +138,7 @@ export function projectDshNativeForkTurns(
     }
     const resetTail = () => {
         turns = []
+        turnStarts = []
         turn = undefined
         queued = undefined
     }
@@ -146,6 +149,21 @@ export function projectDshNativeForkTurns(
         if (event.seq !== seq) unsupported()
         if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') {
             if (!tailSuffix) unsupported()
+            const op = typeof event.surfaceOp === 'object' && event.surfaceOp !== null
+                ? (event.surfaceOp as Record<string, unknown>)
+                : null
+            const endSeq = typeof op?.endSeq === 'number' ? op.endSeq : null
+            if (!turn && !queued && turns.length > 0 && endSeq !== null && endSeq < turnStarts[0]!) {
+                // Replacement occurred strictly before the retained tail suffix.
+                continue
+            }
+            if (!turn && !queued && endSeq !== null && turns.length > 0) {
+                while (turns.length > 0 && turnStarts[0]! <= endSeq) {
+                    turns.shift()
+                    turnStarts.shift()
+                }
+                continue
+            }
             resetTail()
             continue
         }
@@ -173,8 +191,11 @@ export function projectDshNativeForkTurns(
             case 'session/end-seed':
                 // A descendant preserves its ancestors' markers and appends
                 // its own directly after the completed inherited turn.
-                if (turn || queued || turns.at(-1)?.endSeq !== seq - 1 || data.inherited !== true
-                    || Object.keys(data).length !== 1) unsupported()
+                if (data.inherited !== true || Object.keys(data).length !== 1) unsupported()
+                if (turn || queued || (turns.at(-1)?.endSeq !== seq - 1 && !(tailSuffix && turns.length === 0))) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                }
                 break
             case 'agent/inbox/spliced':
                 if (data.target !== 'next-turn' || data.start !== 0 || !Array.isArray(data.inserted)) {
@@ -186,6 +207,13 @@ export function projectDshNativeForkTurns(
                     if (turn.inboxDrained || turn.step || data.removedCount !== 1 || data.inserted.length !== 0) {
                         if (!tailSuffix) unsupported()
                         resetTail()
+                        if (data.inserted.length === 1) {
+                            try {
+                                queued = operatorPrompt(data.inserted[0])
+                            } catch {
+                                resetTail()
+                            }
+                        }
                         break
                     }
                     turn.inboxDrained = true
@@ -194,11 +222,20 @@ export function projectDshNativeForkTurns(
                         if (!tailSuffix) unsupported()
                         resetTail()
                         if (data.inserted.length === 1) {
-                            queued = operatorPrompt(data.inserted[0])
+                            try {
+                                queued = operatorPrompt(data.inserted[0])
+                            } catch {
+                                resetTail()
+                            }
                         }
                         break
                     }
-                    queued = operatorPrompt(data.inserted[0])
+                    try {
+                        queued = operatorPrompt(data.inserted[0])
+                    } catch (error) {
+                        if (!tailSuffix) throw error
+                        resetTail()
+                    }
                 }
                 break
             case 'turn/start':
@@ -211,7 +248,7 @@ export function projectDshNativeForkTurns(
                     break
                 }
                 nativeTurnCount += 1
-                turn = { number: nativeTurnCount, prompt: queued, inputSeen: false, inboxDrained: false,
+                turn = { number: nativeTurnCount, startSeq: seq, prompt: queued, inputSeen: false, inboxDrained: false,
                     injectedSeen: new Set(), lastStep: 0, stop: false, output: [[]], toolCallIds: [] }
                 queued = undefined
                 break
@@ -225,13 +262,18 @@ export function projectDshNativeForkTurns(
                     stop: false, declaredCalls: [], nextCall: 0, openCalls: new Set() }
                 break
             case 'system/message': {
-                if (systemSeen || turn?.number !== 1 || turn.step?.number !== 1 || turn.inputSeen
-                    || data.turn !== turn.number || data.step !== turn.step.number) unsupported()
-                const message = record(data.message)
-                if (message.role !== 'system' || record(message.source).kind !== 'system-prompt') unsupported()
-                addMessageId(message.id)
-                singleText(message.content)
-                systemSeen = true
+                try {
+                    if (systemSeen || turn?.number !== 1 || turn.step?.number !== 1 || turn.inputSeen
+                        || data.turn !== turn.number || data.step !== turn.step.number) unsupported()
+                    const message = record(data.message)
+                    if (message.role !== 'system' || record(message.source).kind !== 'system-prompt') unsupported()
+                    addMessageId(message.id)
+                    singleText(message.content)
+                    systemSeen = true
+                } catch (error) {
+                    if (!tailSuffix) throw error
+                    resetTail()
+                }
                 break
             }
             case 'user/message': {
@@ -240,26 +282,31 @@ export function projectDshNativeForkTurns(
                     resetTail()
                     break
                 }
-                const kind = record(data.source).kind
-                if (kind === 'runtime-context') {
-                    if (!turn.inputSeen || turn.injectedSeen.has(kind) || record(data.source).form !== 'snapshot' || data.role !== 'user') unsupported()
-                    addMessageId(data.id)
-                    singleText(data.content)
-                    turn.injectedSeen.add(kind)
-                } else if (kind === 'agent-instructions' || kind === 'skill-catalog') {
-                    // Desktop-launched DSH records the launcher's instruction
-                    // and skill overlays after the operator prompt of the first
-                    // turn. They are runtime injections, not part of the
-                    // operator prompt, and are never copied into a fork child.
-                    if (!turn.inputSeen || turn.number !== 1 || turn.injectedSeen.has(kind)) unsupported()
-                    addMessageId(data.id)
-                    singleText(data.content)
-                    turn.injectedSeen.add(kind)
-                } else {
-                    const prompt = operatorPrompt(data)
-                    if (turn.inputSeen || prompt.id !== turn.prompt.id || prompt.text !== turn.prompt.text) unsupported()
-                    addMessageId(prompt.id)
-                    turn.inputSeen = true
+                try {
+                    const kind = record(data.source).kind
+                    if (kind === 'runtime-context') {
+                        if (!turn.inputSeen || turn.injectedSeen.has(kind) || record(data.source).form !== 'snapshot' || data.role !== 'user') unsupported()
+                        addMessageId(data.id)
+                        singleText(data.content)
+                        turn.injectedSeen.add(kind)
+                    } else if (kind === 'agent-instructions' || kind === 'skill-catalog') {
+                        // Desktop-launched DSH records the launcher's instruction
+                        // and skill overlays after the operator prompt of the first
+                        // turn. They are runtime injections, not part of the
+                        // operator prompt, and are never copied into a fork child.
+                        if (!turn.inputSeen || turn.number !== 1 || turn.injectedSeen.has(kind)) unsupported()
+                        addMessageId(data.id)
+                        singleText(data.content)
+                        turn.injectedSeen.add(kind)
+                    } else {
+                        const prompt = operatorPrompt(data)
+                        if (turn.inputSeen || prompt.id !== turn.prompt.id || prompt.text !== turn.prompt.text) unsupported()
+                        addMessageId(prompt.id)
+                        turn.inputSeen = true
+                    }
+                } catch (error) {
+                    if (!tailSuffix) throw error
+                    resetTail()
                 }
                 break
             }
@@ -270,43 +317,46 @@ export function projectDshNativeForkTurns(
                     resetTail()
                     break
                 }
-                const message = record(data.message)
-                if (message.role !== 'assistant' || record(message.source).kind !== 'model' || !Array.isArray(message.content)) unsupported()
-                addMessageId(message.id)
-                let stepHasText = false
-                for (const part of message.content) {
-                    const block = record(part)
-                    if (block.type === 'text' || block.type === 'reasoning') {
-                        if (typeof block.text !== 'string' || (block.type === 'text' && Object.keys(block).some(key => key !== 'type' && key !== 'text'))) unsupported()
-                        if (block.type === 'text') {
-                            turn.output.at(-1)!.push(block.text)
-                            stepHasText ||= !!block.text.trim()
+                try {
+                    const message = record(data.message)
+                    if (message.role !== 'assistant' || record(message.source).kind !== 'model' || !Array.isArray(message.content)) unsupported()
+                    addMessageId(message.id)
+                    let stepHasText = false
+                    for (const part of message.content) {
+                        const block = record(part)
+                        if (block.type === 'text' || block.type === 'reasoning') {
+                            if (typeof block.text !== 'string' || (block.type === 'text' && Object.keys(block).some(key => key !== 'type' && key !== 'text'))) unsupported()
+                            if (block.type === 'text') {
+                                turn.output.at(-1)!.push(block.text)
+                                stepHasText ||= !!block.text.trim()
+                            }
+                        } else if (block.type === 'tool-call') {
+                            const id = text(block.id)
+                            if (callIds.has(id) || id.length > 256 || turn.toolCallIds.length >= 512 || typeof block.arguments !== 'string') unsupported()
+                            callIds.add(id)
+                            turn.toolCallIds.push(id)
+                            step.declaredCalls.push({ id, name: text(block.name), arguments: block.arguments })
+                            turn.output.push([])
+                        } else if (block.type === 'image') {
+                            // Image blocks are surfaced as UI generated-image attachments, not canonical text spans.
+                            continue
+                        } else {
+                            unsupported()
                         }
-                    } else if (block.type === 'tool-call') {
-                        const id = text(block.id)
-                        if (callIds.has(id) || id.length > 256 || turn.toolCallIds.length >= 512 || typeof block.arguments !== 'string') unsupported()
-                        callIds.add(id)
-                        turn.toolCallIds.push(id)
-                        step.declaredCalls.push({ id, name: text(block.name), arguments: block.arguments })
-                        turn.output.push([])
-                    } else if (block.type === 'image') {
-                        // Image blocks are surfaced as UI generated-image attachments, not canonical text spans.
-                        continue
-                    } else {
+                    }
+                    if (!Array.isArray(data.stream)) unsupported()
+                    const last = record(data.stream.at(-1))
+                    const chunk = record(last.chunk)
+                    step.stop = step.declaredCalls.length === 0
+                    if ((step.stop && !stepHasText) || last.type !== 'chunk' || chunk.type !== 'finish'
+                        || record(chunk.reason).kind !== (step.stop ? 'stop' : 'tool-calls')) {
                         unsupported()
                     }
-                }
-                if (!Array.isArray(data.stream)) unsupported()
-                const last = record(data.stream.at(-1))
-                const chunk = record(last.chunk)
-                step.stop = step.declaredCalls.length === 0
-                if ((step.stop && !stepHasText) || last.type !== 'chunk' || chunk.type !== 'finish'
-                    || record(chunk.reason).kind !== (step.stop ? 'stop' : 'tool-calls')) {
-                    if (!tailSuffix) unsupported()
+                    step.assistantSeen = true
+                } catch (error) {
+                    if (!tailSuffix) throw error
                     resetTail()
-                    break
                 }
-                step.assistantSeen = true
                 break
             }
             case 'tool/call': {
@@ -317,7 +367,11 @@ export function projectDshNativeForkTurns(
                     break
                 }
                 const call = step.declaredCalls[step.nextCall++]
-                if (!call || data.callId !== call.id || data.name !== call.name || data.arguments !== call.arguments) unsupported()
+                if (!call || data.callId !== call.id || data.name !== call.name || data.arguments !== call.arguments) {
+                    if (!tailSuffix) unsupported()
+                    resetTail()
+                    break
+                }
                 step.openCalls.add(call.id)
                 break
             }
@@ -328,15 +382,20 @@ export function projectDshNativeForkTurns(
                     resetTail()
                     break
                 }
-                const message = record(data.message)
-                const id = text(message.toolCallId)
-                const source = record(message.source)
-                if (message.role !== 'tool' || source.kind !== 'tool' || source.callId !== id || !step.openCalls.delete(id)
-                    || !Array.isArray(message.content) || !message.content.every(part => {
-                        const block = record(part)
-                        return (block.type === 'text' && typeof block.text === 'string') || block.type === 'image'
-                    })) unsupported()
-                addMessageId(message.id)
+                try {
+                    const message = record(data.message)
+                    const id = text(message.toolCallId)
+                    const source = record(message.source)
+                    if (message.role !== 'tool' || source.kind !== 'tool' || source.callId !== id || !step.openCalls.delete(id)
+                        || !Array.isArray(message.content) || !message.content.every(part => {
+                            const block = record(part)
+                            return (block.type === 'text' && typeof block.text === 'string') || block.type === 'image'
+                        })) unsupported()
+                    addMessageId(message.id)
+                } catch (error) {
+                    if (!tailSuffix) throw error
+                    resetTail()
+                }
                 break
             }
             case 'step/end': {
@@ -364,6 +423,7 @@ export function projectDshNativeForkTurns(
                     break
                 }
                 turns.push({ inputDigest: digest('input', turn.prompt.text), outputDigest: digest('output', output), toolCallIds: turn.toolCallIds, endSeq: seq })
+                turnStarts.push(turn.startSeq)
                 turn = undefined
                 break
             }
