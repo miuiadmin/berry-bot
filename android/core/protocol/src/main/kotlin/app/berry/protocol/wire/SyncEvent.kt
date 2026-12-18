@@ -179,6 +179,24 @@ sealed interface SyncEvent {
         val steered: Boolean = false,
     ) : SyncEvent
 
+    /**
+     * The agent answered `verify-delivery` (`shared/src/schemas.ts`): the state each row settled to. Before this it fell
+     * into `Unknown` and an `absent`/`lost` verdict never reached the window (2026-12-18 review).
+     */
+    @Serializable
+    data class DeliveryVerified(
+        override val namespace: String? = null,
+        val sessionId: String,
+        val verdicts: List<Verdict> = emptyList(),
+    ) : SyncEvent {
+        @Serializable
+        data class Verdict(
+            val localId: String,
+            val state: String,
+            val invokedAt: Long? = null,
+        )
+    }
+
     @Serializable
     data class MessagesIndeterminate(
         override val namespace: String? = null,
@@ -366,6 +384,7 @@ object SyncEvents {
             "toast" -> SyncEvent.Toast.serializer()
             "messages-consumed" -> SyncEvent.MessagesConsumed.serializer()
             "messages-indeterminate" -> SyncEvent.MessagesIndeterminate.serializer()
+            "delivery-verified" -> SyncEvent.DeliveryVerified.serializer()
             "messages-requeued" -> SyncEvent.MessagesRequeued.serializer()
             "message-cancelled" -> SyncEvent.MessageCancelled.serializer()
             "stream-delta" -> SyncEvent.StreamDelta.serializer()

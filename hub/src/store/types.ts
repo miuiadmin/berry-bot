@@ -44,6 +44,8 @@ export type StoredMachine = {
     seq: number
 }
 
+import type { DeliveryVerdict } from '@berry/protocol/deliveryVerify'
+
 export type MessageDeliveryState = 'indeterminate'
 
 export type StoredMessage = {
@@ -63,6 +65,9 @@ export type StoredMessage = {
     scheduledAt: number | null
     /** Omitted for ordinary queued/delivered rows; set when steer outcome is unknown. */
     deliveryState?: MessageDeliveryState
+    /** What a verification settled on (`invoked`/`held`/`absent`/`lost`/`unknown`) — persisted, so a page load must
+     *  carry it; without it a reload turned `absent`/`lost` back into a plain "indeterminate" (2026-12-18 review). */
+    deliveryVerdict?: DeliveryVerdict
 }
 
 export type StoredUser = {

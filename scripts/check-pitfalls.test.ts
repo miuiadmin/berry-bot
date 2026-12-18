@@ -92,11 +92,14 @@ describe('no-bare-wait-field', () => {
     it('catches a wait kept as a bare number', () => {
         expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private readonly retryAt = new Map<string, number>()')).toHaveLength(1)
         expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private pausedUntil = 0')).toHaveLength(1)
+        expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private graceUntil = 0')).toHaveLength(1)
+        expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private readonly cooldownUntil: number')).toHaveLength(1)
     })
 
     it('accepts a Wait, and a plain field that merely has a similar name', () => {
         expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private readonly retryWait = new Map<string, Wait>()')).toHaveLength(0)
         expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'const retryDelay = 15_000')).toHaveLength(0)
+        expect(hits('no-bare-wait-field', 'hub/src/sync/x.ts', 'private readonly updateDeadlineMs: number')).toHaveLength(0)
     })
 })
 

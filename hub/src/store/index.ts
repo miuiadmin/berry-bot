@@ -546,7 +546,13 @@ export class Store {
                 return { result: 'version-mismatch' as const }
             }
             const result = this.sessions.updateSessionMetadata(sessionId, metadata, expectedVersion, namespace, { touchUpdatedAt: false })
-            if (result.result === 'success') this.messages.moveUninvokedMessages(replacementSessionId, sessionId)
+            if (result.result === 'success') {
+                this.messages.moveUninvokedMessages(replacementSessionId, sessionId)
+                // A task whose prompt followed the messages back now waits in the source session. Without this the
+                // clock looks for the row where it no longer is and never releases the task (2026-12-18 review).
+                this.db.prepare(`UPDATE session_tasks SET pending_session_id = ? WHERE pending_session_id = ? AND pending_local_id IS NOT NULL`)
+                    .run(sessionId, replacementSessionId)
+            }
             return result
         })()
     }
@@ -1815,29 +1821,29 @@ export class Store {
             this.db.exec('ALTER TABLE messages ADD COLUMN owner_epoch TEXT')
         }
         const taskColumns = this.db.prepare('PRAGMA table_info(session_tasks)').all() as Array<{ name: string }>
-        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_since')) {
-            this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_since INTEGER')
+        const addTaskColumn = (name: string, ddl: string) => {
+            if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === name)) {
+                this.db.exec(`ALTER TABLE session_tasks ADD COLUMN ${name} ${ddl}`)
+            }
         }
+        addTaskColumn('pending_since', 'INTEGER')
         // What a task is waiting for and when that wait ends — written by whoever creates the wait, cleared by whoever
         // ends it, so six kinds of wait cannot each invent a shape for the screen.
-        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'waiting_reason')) {
-            this.db.exec('ALTER TABLE session_tasks ADD COLUMN waiting_reason TEXT')
-        }
-        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'deadline_at')) {
-            this.db.exec('ALTER TABLE session_tasks ADD COLUMN deadline_at INTEGER')
-        }
+        addTaskColumn('waiting_reason', 'TEXT')
+        addTaskColumn('deadline_at', 'INTEGER')
         // The session the pending prompt actually landed in. A `/clear` redirects the insert to another session, and a
         // task whose prompt went elsewhere could never match its own row — its wait was unreachable for the clock
         // (2026-12-17 review).
-        if (taskColumns.length > 0 && !taskColumns.some((col) => col.name === 'pending_session_id')) {
-            this.db.exec('ALTER TABLE session_tasks ADD COLUMN pending_session_id TEXT')
-        }
+        addTaskColumn('pending_session_id', 'TEXT')
         // Rows written before `pending_since` existed still wait: without a start they were excluded from the clock for
-        // good. `last_run_at` is the send that created the pending marker.
-        if (taskColumns.length > 0 && taskColumns.some((col) => col.name === 'pending_since')) {
-            // Only rows that need it, and never on a connection that cannot write: this runs on every open, including a
-            // read-only one opened beside a writer (CommandLedgerStore does exactly that, and an unconditional UPDATE
-            // made it wait on the write lock for twenty minutes).
+        // good. `last_run_at` is the send that created the pending marker. The column list above is a snapshot taken
+        // *before* the ALTERs, so this must not consult it — checking the snapshot skipped the repair on the very open
+        // that added the column (2026-12-18 review).
+        const hasPendingSince = (this.db.prepare('PRAGMA table_info(session_tasks)').all() as Array<{ name: string }>)
+            .some((col) => col.name === 'pending_since')
+        if (hasPendingSince) {
+            // Only rows that need it, and only where a write is possible. A read-only connection leaves the repair to the
+            // writer, but any other failure must be said out loud instead of silently leaving rows outside the clock.
             try {
                 const stale = this.db
                     .prepare('SELECT 1 FROM session_tasks WHERE pending_local_id IS NOT NULL AND pending_since IS NULL LIMIT 1')
@@ -1847,8 +1853,11 @@ export class Store {
                                   SET pending_since = COALESCE(last_run_at, updated_at, created_at)
                                   WHERE pending_local_id IS NOT NULL AND pending_since IS NULL`)
                 }
-            } catch {
-                // A read-only connection leaves the repair to the writer that owns the file.
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                if (!/readonly|read-only|SQLITE_READONLY/i.test(message)) {
+                    console.warn(`[store] pending_since backfill failed: ${message}`)
+                }
             }
         }
         this.db.exec(`

@@ -92,7 +92,8 @@ function harness() {
         setModelSourceId: () => undefined,
         setModelFallback: () => undefined,
         setModelPlanStale: () => undefined,
-        getQueuedThinkingGraceDeadline: () => null
+        getQueuedThinkingGraceDeadline: () => null,
+        getQueuedThinkingGraceWait: () => null
     }
     internals.machineCache = { getMachine: () => machine, getMachineByNamespace: () => machine }
     internals.rpcGateway = {

@@ -75,7 +75,8 @@ export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'un
 export const DISPATCH_WITHOUT_OWNER: readonly DeliveryState[] = ['dispatching']
 
 /**
- * Rows a person has to release. `lost` is terminal for automation (no automatic edge leaves it); `absent` is resolved
+ * Rows a person has to release. `lost` is terminal for automation *as a delivery question*: the only automatic edge out of
+ * it is `hub → invoked` (a late ack proved the agent took it), never back to deliverable. `absent` is resolved
  * for the answerer but stays reachable — a later ack may prove the agent took it after all, and the clock may close it.
  * Listing `absent` as settled while the table still had `absent → lost` was a contradiction (2026-12-17 review).
  */
@@ -106,6 +107,7 @@ export function assertDeliveryEdge(from: DeliveryState, to: DeliveryState, actor
 
 /** Every ordered pair, for the matrix test: it asserts what is absent as much as what is present. */
 export function deliveryEdgeMatrix(): Array<{ from: DeliveryState; to: DeliveryState }> {
-    const states: DeliveryState[] = ['queued', 'dispatching', 'indeterminate', 'unverified', 'absent', 'lost']
+    // Every state of the table, `invoked` included: its six hub edges had no matrix rows before (2026-12-18 review).
+    const states: DeliveryState[] = ['queued', 'dispatching', 'indeterminate', 'unverified', 'absent', 'lost', 'invoked']
     return states.flatMap((from) => states.map((to) => ({ from, to })))
 }

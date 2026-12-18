@@ -187,6 +187,7 @@ class StoreSyncTargets(
         when (event) {
             is SyncEvent.MessagesInvalidated,
             is SyncEvent.MessagesConsumed,
+            is SyncEvent.DeliveryVerified,
             is SyncEvent.MessagesIndeterminate,
             is SyncEvent.MessagesRequeued,
             is SyncEvent.MessageCancelled,

@@ -71,6 +71,13 @@ jobs:
             - run: bun run test:hub
             - run: bun run test:shared
             - run: bun run test:relay
+            # The pitfalls gate and its own test run here too: this workflow holds the
+            # auto-merge required check (`test`), and a gate that only runs in another
+            # workflow can be bypassed by the merge bot (2026-12-18 review).
+            - name: pitfalls gate
+              run: |
+                  bun run check:pitfalls
+                  bun test scripts/check-pitfalls.test.ts
             # `deploy/scripts/acceptance-restart.test.sh` is the self-test for the
             # live acceptance run: a fake `curl` on PATH plus a fixture directory, so
             # it needs no hub, no token and no network — `python3` and `bash` only.

@@ -10,6 +10,7 @@ import { extractTodoWriteTodosFromMessageContent, TodosSchema } from './todos'
 import { InvalidExternalRefsError } from './externalRefErrors'
 import { SessionDeleteConflict, SESSION_DELETE_CONFLICT_MESSAGES } from './sessionDeleteConflict'
 import { resolveSessionIdleTimeoutMs, shouldClearKeepaliveIdle, shouldMarkKeepaliveIdle } from './sessionIdle'
+import { waitBlocks, waitExpired, waitFor, type Wait } from '@berry/protocol/wait'
 
 export { InvalidExternalRefsError } from './externalRefErrors'
 
@@ -200,7 +201,8 @@ export class SessionCache {
     private readonly todoBackfillAttemptedSessionIds: Set<string> = new Set()
     private readonly deduplicateInProgress: Set<string> = new Set()
     private readonly deduplicatePending: Map<string, Set<string>> = new Map()
-    private readonly pendingThinkingUntilBySessionId: Map<string, number> = new Map()
+    /** A queued prompt holds the spinner for a while: a `Wait`, one answer per session. */
+    private readonly pendingThinkingWait = new Map<string, Wait>()
     /**
      * Sessions whose `thinking=true` is currently unconfirmed — set only by the
      * queued-prompt grace (`markMessageQueued` from idle, or kept true across a
@@ -421,7 +423,7 @@ export class SessionCache {
             const cached = this.sessions.get(sessionId)
             const namespace = cached?.namespace
             const existed = this.sessions.delete(sessionId)
-            this.pendingThinkingUntilBySessionId.delete(sessionId)
+            this.pendingThinkingWait.delete(sessionId)
             this.queuedThinkingOnlySessionIds.delete(sessionId)
             this.runtimeConfigUpdatedAtBySessionId.delete(sessionId)
             this.agentProgressAtBySessionId.delete(sessionId)
@@ -701,10 +703,10 @@ export class SessionCache {
         const previousServiceTier = session.serviceTier
         const previousCollaborationMode = session.collaborationMode
         const previousCopilotAgentMode = session.copilotAgentMode
-        const pendingThinkingUntil = this.pendingThinkingUntilBySessionId.get(session.id) ?? 0
+        const pendingThinking = this.pendingThinkingWait.get(session.id)
         const requestedThinking = Boolean(payload.thinking)
         const hubNow = Date.now()
-        const preserveQueuedThinking = !requestedThinking && pendingThinkingUntil > hubNow
+        const preserveQueuedThinking = !requestedThinking && waitBlocks(pendingThinking, hubNow)
         const hasUnconsumedPrompt = preserveQueuedThinking
             && this.store.messages.getImmediateQueuedLocalMessages(session.id).length > 0
 
@@ -725,12 +727,12 @@ export class SessionCache {
             session.activeTurnStartedAt = null
         }
         if (requestedThinking) {
-            this.pendingThinkingUntilBySessionId.delete(session.id)
+            this.pendingThinkingWait.delete(session.id)
             this.queuedThinkingOnlySessionIds.delete(session.id)
         } else if (preserveQueuedThinking) {
             this.queuedThinkingOnlySessionIds.add(session.id)
         } else {
-            this.pendingThinkingUntilBySessionId.delete(session.id)
+            this.pendingThinkingWait.delete(session.id)
             this.queuedThinkingOnlySessionIds.delete(session.id)
         }
         // The agent says it's idle: whatever it does next is a new turn.
@@ -831,7 +833,7 @@ export class SessionCache {
      * synchronous handling, so it's safe to drop the grace.
      */
     clearQueuedThinkingGrace(sessionId: string): void {
-        this.pendingThinkingUntilBySessionId.delete(sessionId)
+        this.pendingThinkingWait.delete(sessionId)
         this.queuedThinkingOnlySessionIds.delete(sessionId)
     }
 
@@ -844,7 +846,12 @@ export class SessionCache {
      * before forwarding the keepalive.
      */
     getQueuedThinkingGraceDeadline(sessionId: string): number | null {
-        return this.pendingThinkingUntilBySessionId.get(sessionId) ?? null
+        return this.pendingThinkingWait.get(sessionId)?.deadlineAt ?? null
+    }
+
+    /** The same wait as a `Wait`, for callers that want `waitBlocks` instead of comparing numbers themselves. */
+    getQueuedThinkingGraceWait(sessionId: string): Wait | null {
+        return this.pendingThinkingWait.get(sessionId) ?? null
     }
 
     /** Positive, recent CLI evidence only. A runner inventory, omitted thinking,
@@ -882,7 +889,7 @@ export class SessionCache {
         }
         this.recordTurn(session, wasThinking, session.activeTurnStartedAt ?? nextTime, 'hub_prompt', 'idle')
         session.updatedAt = Math.max(session.updatedAt, nextTime)
-        this.pendingThinkingUntilBySessionId.set(session.id, nextTime + QUEUED_MESSAGE_THINKING_GRACE_MS)
+        this.pendingThinkingWait.set(session.id, waitFor('session:queued-thinking-grace', QUEUED_MESSAGE_THINKING_GRACE_MS, nextTime, 'settle'))
         this.recordAgentProgress(session.id, nextTime)
 
         if (!wasThinking || session.updatedAt !== previousUpdatedAt) {
@@ -1247,7 +1254,7 @@ export class SessionCache {
         session.backgroundTaskCount = 0
         session.backgroundTasks = []
         session.derivedToolWork = false
-        this.pendingThinkingUntilBySessionId.delete(session.id)
+        this.pendingThinkingWait.delete(session.id)
         this.queuedThinkingOnlySessionIds.delete(session.id)
 
         this.publisher.emit({
@@ -1282,9 +1289,10 @@ export class SessionCache {
             // confirming, clear it when the grace elapses so the session drops
             // back to idle (and uses the 45s offline timeout rather than 5m).
             let clearedGraceThinkingAt: number | null = null
-            const pendingUntil = this.pendingThinkingUntilBySessionId.get(session.id)
-            if (pendingUntil !== undefined && pendingUntil <= now) {
-                this.pendingThinkingUntilBySessionId.delete(session.id)
+            const pendingWait = this.pendingThinkingWait.get(session.id)
+            const pendingUntil = pendingWait?.deadlineAt ?? null
+            if (pendingUntil !== null && waitExpired(pendingWait as Wait, now)) {
+                this.pendingThinkingWait.delete(session.id)
                 const graceOnly = this.queuedThinkingOnlySessionIds.delete(session.id)
                 if (graceOnly && session.thinking) {
                     session.thinking = false
@@ -1336,7 +1344,7 @@ export class SessionCache {
                 ? Math.max(session.activeAt, clearedGraceThinkingAt)
                 : session.activeAt
             this.recordTurn(session, wasThinking, turnEndedAt, 'agent', 'expired')
-            this.pendingThinkingUntilBySessionId.delete(session.id)
+            this.pendingThinkingWait.delete(session.id)
             this.queuedThinkingOnlySessionIds.delete(session.id)
             expired.push(session.id)
             this.publisher.emit({
@@ -2384,7 +2392,7 @@ export class SessionCache {
         this.sessions.delete(sessionId)
         this.lastBroadcastAtBySessionId.delete(sessionId)
         this.todoBackfillAttemptedSessionIds.delete(sessionId)
-        this.pendingThinkingUntilBySessionId.delete(sessionId)
+        this.pendingThinkingWait.delete(sessionId)
         this.queuedThinkingOnlySessionIds.delete(sessionId)
         this.agentProgressAtBySessionId.delete(sessionId)
         this.attachedJobEmitVersion.delete(sessionId)
@@ -2744,7 +2752,7 @@ export class SessionCache {
             }
             this.lastBroadcastAtBySessionId.delete(oldSessionId)
             this.todoBackfillAttemptedSessionIds.delete(oldSessionId)
-            this.pendingThinkingUntilBySessionId.delete(oldSessionId)
+            this.pendingThinkingWait.delete(oldSessionId)
             this.queuedThinkingOnlySessionIds.delete(oldSessionId)
             // The merged history is the new row's progress too — carry the
             // clock over so a resume-rotated id does not start out stale.

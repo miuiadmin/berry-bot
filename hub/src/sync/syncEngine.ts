@@ -2076,8 +2076,8 @@ export class SyncEngine {
         // Capture the queued-prompt grace deadline before the cache consumes
         // it below; the idle reconciliation must not settle a turn while a
         // queued prompt may still be picked up into a fresh one.
-        const queuedThinkingGraceDeadline = payload.thinking === false
-            ? this.sessionCache.getQueuedThinkingGraceDeadline(payload.sid)
+        const queuedThinkingGrace = payload.thinking === false
+            ? this.sessionCache.getQueuedThinkingGraceWait(payload.sid)
             : null
         this.sessionCache.handleSessionAlive(payload)
         this.observeDeliveryEpoch(payload.sid)
@@ -2101,7 +2101,7 @@ export class SyncEngine {
         if (wasThinking && !this.sessionCache.getSession(payload.sid)?.thinking) {
             this.titleTurnCompletedIds.add(payload.sid)
             void this.automaticTitleSuggestionService.onTurnCompleted(payload.sid)
-        } else if (this.shouldReconcileIdleTitleTurn(payload, queuedThinkingGraceDeadline)) {
+        } else if (this.shouldReconcileIdleTitleTurn(payload, queuedThinkingGrace)) {
             this.titleTurnCompletedIds.add(payload.sid)
             void this.automaticTitleSuggestionService.onTurnCompleted(payload.sid)
         }
@@ -2138,13 +2138,13 @@ export class SyncEngine {
      */
     private shouldReconcileIdleTitleTurn(
         payload: { sid: string; thinking?: boolean },
-        queuedThinkingGraceDeadline: number | null
+        queuedThinkingGrace: Wait | null
     ): boolean {
         if (payload.thinking !== false) return false
         const session = this.sessionCache.getSession(payload.sid)
         if (!session || session.thinking) return false
         if (session.metadata?.titleSuggestionTurn?.completed !== false) return false
-        return queuedThinkingGraceDeadline === null || queuedThinkingGraceDeadline <= Date.now()
+        return !waitBlocks(queuedThinkingGrace, Date.now())
     }
 
     handleSessionReady(payload: { sid: string; time: number }): void {
@@ -4768,8 +4768,7 @@ export class SyncEngine {
     private isDerivedToolWorkCandidate(session: Session, now: number): boolean {
         if (!session.active || session.thinking) return false
         if ((session.backgroundTaskCount ?? 0) > 0) return false
-        const graceUntil = this.sessionCache.getQueuedThinkingGraceDeadline(session.id)
-        if (graceUntil !== null && graceUntil > now) return false
+        if (waitBlocks(this.sessionCache.getQueuedThinkingGraceWait(session.id), now)) return false
         return true
     }
 

@@ -13,6 +13,8 @@ import { invalidateMessageContentSearchInjectedTurnCache } from './messageConten
 import { bumpMessageEpoch } from './messages'
 import { directChanges } from './statementCache'
 import { dropCachedToolCallRowsForSession } from './toolCallRowCache'
+import { UNRESOLVED_STATES } from './deliveryStateMachine'
+import { sqlList } from './messages'
 
 export const DEFAULT_PRUNE_BATCH_SIZE = 25
 export const DEFAULT_PRUNE_YIELD_MS = 250
@@ -176,7 +178,9 @@ function buildPrunableMessageClause(db: Database, alias = ''): string {
     ]
     if (msgCols.has('delivery_state')) {
         clauses.push(
-            `(${p}delivery_state IS NULL OR ${p}delivery_state NOT IN ('dispatching', 'indeterminate', 'unverified', 'absent'))`
+            // The protected states come from the table, not from a list of our own: a new state used to be pruned
+            // without anyone noticing (2026-12-18 review).
+            `(${p}delivery_state IS NULL OR ${p}delivery_state NOT IN (${sqlList([...UNRESOLVED_STATES, 'dispatching'])}))`
         )
     }
     if (msgCols.has('local_id') && tableExists(db, 'session_tasks')) {

@@ -115,22 +115,28 @@ export const RULES: Rule[] = [
     },
     {
         id: 'no-bare-wait-field',
-        why: 'a cache entry kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
+        why: 'a wait kept as a bare number is a deadline nobody can describe or reuse — the name says what it waits for, the type says nothing about when it ends; waits carry a Wait (shared/src/wait.ts), reads ask waitBlocks/waitExpired',
         dirs: ['hub/src', 'cli/src', 'shared/src'],
         extensions: ['.ts'],
         matches: (line) =>
-            // `new Map<string, number>()` / `field: number` whose name says it is a moment, and the `expiresAt` fields
-            // of a cache entry — both are deadlines, and neither should be a bare number.
-            /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor)\b\s*(:\s*number|=|$)/.test(line)
+            /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor|\w*Until\b|\w*Deadline\b|cooldown\w*|nextSlot\w*)\b\s*(:\s*number\b|=\s*0\b|$)/.test(line)
             && /Map<[^>]*number>|:\s*number|=\s*0/.test(line),
-        except: (file) => isTest(file),
+        except: (file) =>
+            isTest(file)
+            // Protocol projections and stored columns: the number is what crosses the wire or the row, and is read
+            // through `deadlinePassed`; plus two helpers that take a caller-computed deadline as a parameter.
+            || file.endsWith('shared/src/sessionJobs.ts')
+            || file.endsWith('hub/src/web/listJobState.ts')
+            || file.endsWith('hub/src/store/bots.ts')
+            || file.endsWith('cli/src/runner/otaDownload.ts')
+            || file.endsWith('cli/src/claude/claudeRemote.ts'),
     },
     {
         id: 'no-literal-delivery-states',
         why: 'four writers each carried their own `delivery_state IN (...)` list and they disagreed — a `lost` row read back as `queued`, a stale verdict overwrote a live row; the lists live in hub/src/store/deliveryStateMachine.ts now',
         dirs: ['hub/src', 'cli/src'],
         extensions: ['.ts'],
-        matches: (line) => /delivery_state\s+IN\s*\(\s*'/.test(line),
+        matches: (line) => /delivery_state\s*(NOT\s+)?IN\s*\(\s*'/.test(line),
         except: (file) => file.endsWith('store/deliveryStateMachine.ts') || isTest(file),
     },
     {

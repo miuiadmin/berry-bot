@@ -1,3 +1,4 @@
+import { waitExpired, waitRemainingMs, waitUntil } from '@berry/protocol/wait'
 import { useEffect, useState } from 'react'
 import type { DecryptedMessage } from '@/types/api'
 import { useTranslation } from '@/lib/use-translation'
@@ -18,13 +19,15 @@ const VERDICT_NOTICE_KEYS: Record<NonNullable<DecryptedMessage['deliveryVerdict'
 export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowActions) {
     const [now, setNow] = useState(Date.now)
     const eligible = row && row.invokedAt == null && row.status !== 'failed' && !actions?.parked && !actions?.waitingForCompaction
-    const deadline = eligible ? Math.max(row.createdAt, row.scheduledAt ?? 0) + PICKUP_WAIT_MS : null
+    // The wait has a name and a deadline (`shared/src/wait.ts`): `waitExpired` says when it is over, and the timer only
+    // wakes the component up — it never decides anything (2026-12-18 review: web had no wait vocabulary at all).
+    const wait = eligible ? waitUntil('delivery:pickup', Math.max(row.createdAt, row.scheduledAt ?? 0) + PICKUP_WAIT_MS, 'settle') : null
     useEffect(() => {
-        if (deadline === null || now >= deadline) return
-        const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, Math.max(0, deadline - Date.now())))
+        if (wait === null || waitExpired(wait, now)) return
+        const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, waitRemainingMs(wait, Date.now())))
         return () => window.clearTimeout(timer)
-    }, [deadline, now])
-    if (!eligible || deadline === null) return null
+    }, [wait, now])
+    if (!eligible || wait === null) return null
     const unsupported = actions?.deliveryVerifyUnsupported === true
     // What the agent answered, if it has been asked: a settled row says what is known instead of asking again. One table,
     // typed by the protocol's own verdict union, so a new verdict cannot fall through to the old sentence
@@ -41,7 +44,7 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
     if (row.deliveryState === 'indeterminate' && !row.deliveryPending) {
         return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.verifyOutcome'
     }
-    if (now < deadline) return null
+    if (!waitExpired(wait, now)) return null
     const unconfirmed = row.deliveryState === 'indeterminate' || row.deliveryPending || row.id === row.localId || actions?.steerPending
     if (!unconfirmed) return 'queuedMessages.awaitingPickup'
     return unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.verifyOutcome'

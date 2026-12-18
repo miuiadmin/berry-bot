@@ -55,10 +55,10 @@ export type MessagePosition = {
  * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
  * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
  */
-export type SteerDeliveryState = DeliveryState
+export type SteerDeliveryState = Exclude<DeliveryState, 'invoked'>
 
 /** `['a','b']` → `'a', 'b'` for an `IN (...)` clause; the table owns the members, this only formats them. */
-function sqlList(states: readonly DeliveryState[]): string {
+export function sqlList(states: readonly DeliveryState[]): string {
     return states.map((state) => `'${state}'`).join(', ') || "''"
 }
 
@@ -173,7 +173,7 @@ function toStoredMessage(row: DbMessageRow): StoredMessage {
         ...(row.delivery_state === 'unverified' ? { deliveryVerdict: 'unknown' as const } : {}),
         ...(row.delivery_state === 'absent' ? { deliveryVerdict: 'absent' as const } : {}),
         // The hub's own verdict: the process that held it is gone; it may have run, and it will not be resent.
-        ...(row.delivery_state === 'lost' ? { deliveryVerdict: 'lost' as const } : {})
+        ...(row.delivery_state === 'lost' ? { deliveryVerdict: 'lost' as const } : {}),
     }
 }
 
@@ -1641,7 +1641,9 @@ export function lookupQueuedMessage(
         return { status: 'absent' as const }
     }
 
-    if (row.invoked_at !== null) {
+    // `invoked_at` is the fact a row was taken; `delivery_state = 'invoked'` is the same fact written by the consuming
+    // path. Either one alone means this row is not deliverable again, so both are checked here (2026-12-18 review).
+    if (row.invoked_at !== null || row.delivery_state === 'invoked') {
         return { status: 'invoked' as const, message: toStoredMessage(row) }
     }
 

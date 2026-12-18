@@ -6,6 +6,7 @@ import { MODEL_CALL_PREFIX } from '@berry/protocol/modelCatalog'
 import { configuration } from '@/configuration'
 import { logger } from '@/ui/logger'
 import { buildHubRequestHeaders } from './hubExtraHeaders'
+import { waitBlocks, waitUntil, type Wait } from '@berry/protocol/wait'
 
 /** Default number of consecutive connect failures before rotating to the next hub entry. */
 export const DEFAULT_FAILOVER_AFTER = 3
@@ -143,7 +144,8 @@ export interface HubEntryManagerOptions {
 export class SystemWakeDetector {
     private timer: ReturnType<typeof setInterval> | null = null
     private lastTickAt: number
-    private graceUntil = 0
+    /** A grace after a hub entry change: a `Wait`, so "still inside the grace?" has one answer (`waitBlocks`). */
+    private graceWait: Wait | null = null
     private readonly now: () => number
     private readonly intervalMs: number
     private readonly jumpThresholdMs: number
@@ -179,7 +181,8 @@ export class SystemWakeDetector {
         const wallDelta = current - this.lastTickAt
         this.lastTickAt = current
         if (wallDelta > this.jumpThresholdMs) {
-            this.graceUntil = Math.max(this.graceUntil, current + this.graceWindowMs)
+            const deadline = Math.max(this.graceWait?.deadlineAt ?? 0, current + this.graceWindowMs)
+            this.graceWait = waitUntil('hub-entry:grace', deadline, 'retry')
             logger.debug(
                 `[HUB ENTRY] System sleep/wake detected (wallDelta=${wallDelta}ms); entering ${this.graceWindowMs}ms grace window`
             )
@@ -190,11 +193,12 @@ export class SystemWakeDetector {
     }
 
     isInGraceWindow(currentTime: number = this.now()): boolean {
-        return currentTime < this.graceUntil
+        return waitBlocks(this.graceWait, currentTime)
     }
 
     triggerGraceWindow(durationMs: number = this.graceWindowMs, currentTime: number = this.now()): void {
-        this.graceUntil = Math.max(this.graceUntil, currentTime + durationMs)
+        const deadline = Math.max(this.graceWait?.deadlineAt ?? 0, currentTime + durationMs)
+        this.graceWait = waitUntil('hub-entry:grace', deadline, 'retry')
     }
 
     stop(): void {
@@ -510,7 +514,8 @@ export class HubEntryManager {
     private activeIndex = 0
     private connectFailureStreak = 0
     private lastConnectErrorAt: number | null = null
-    private wakeGraceUntil = 0
+    /** The longer grace a hub wake gets — also a `Wait` (kept as its own so the two can be told apart in a log). */
+    private wakeGraceWait: Wait | null = null
     private readonly failoverAfter: number
     private readonly flapWindowMs: number
     private readonly flapMaxLifetimeMs: number
@@ -670,13 +675,13 @@ export class HubEntryManager {
     enterWakeGraceWindow(durationMs: number = WAKE_GRACE_WINDOW_MS): void {
         if (this.disposed) return
         const until = this.now() + Math.max(0, durationMs)
-        if (until > this.wakeGraceUntil) {
-            this.wakeGraceUntil = until
+        if (until > (this.wakeGraceWait?.deadlineAt ?? 0)) {
+            this.wakeGraceWait = waitUntil('hub-entry:wake-grace', until, 'retry')
         }
     }
 
     isInWakeGraceWindow(currentTime: number = this.now()): boolean {
-        return currentTime < this.wakeGraceUntil
+        return waitBlocks(this.wakeGraceWait, currentTime)
     }
 
     /**

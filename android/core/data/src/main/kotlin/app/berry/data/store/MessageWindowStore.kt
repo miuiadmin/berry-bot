@@ -1246,7 +1246,8 @@ class MessageWindowStore(
             is SyncEvent.MessagesConsumed,
             is SyncEvent.MessagesIndeterminate,
             is SyncEvent.MessagesRequeued,
-            is SyncEvent.MessageCancelled -> applyQueueDelivery(event)
+            is SyncEvent.MessageCancelled,
+            is SyncEvent.DeliveryVerified -> applyQueueDelivery(event)
             is SyncEvent.StreamDelta -> handleStreamDelta(event)
             is SyncEvent.StreamBaseline -> handleStreamBaseline(event)
             is SyncEvent.StreamEnd -> handleStreamEnd(event)
@@ -1298,6 +1299,13 @@ class MessageWindowStore(
                 is SyncEvent.MessagesRequeued -> {
                     applied = eligible(event.localIds) { it.invokedAtOrNull == null }
                     MessageWindowLogic.markRequeued(previous, applied)
+                }
+                is SyncEvent.DeliveryVerified -> {
+                    // A verification answer settles each row it names; the window used to drop the whole event
+                    // (2026-12-18 review).
+                    val verdicts = event.verdicts.associate { it.localId to it.state }
+                    applied = eligible(verdicts.keys.toList()) { it.invokedAtOrNull == null }
+                    MessageWindowLogic.markDeliveryVerified(previous, verdicts, onlyIf = null)
                 }
                 is SyncEvent.MessageCancelled -> {
                     val localId = event.localId?.takeIf { it.isNotEmpty() }

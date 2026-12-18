@@ -120,6 +120,7 @@ function toDecryptedMessage(message: StoredMessageForDelivery): DecryptedMessage
         invokedAt: message.invokedAt,
         scheduledAt: message.scheduledAt,
         ...(message.deliveryState ? { deliveryState: message.deliveryState } : {}),
+        ...(message.deliveryVerdict ? { deliveryVerdict: message.deliveryVerdict } : {}),
         ...(message.deliveryPending ? { deliveryPending: true as const } : {})
     }
 }

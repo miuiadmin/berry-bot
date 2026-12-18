@@ -282,8 +282,13 @@ export class SessionTaskRunner {
         }
     }
 
-    /** The session a prompt of this task lives in: an unfinished OpenCode /clear redirects new messages to the replacement. */
+    /**
+     * The session a prompt of this task lives in. While a pending prompt exists, the row's own `pending_session_id` is the
+     * record of where it landed — a finished or aborted `/clear` may have moved it since, and recomputing from live
+     * metadata would look in a session that no longer holds it (2026-12-18 review).
+     */
     private promptSessionId(task: StoredSessionTask): string {
+        if (task.pendingLocalId !== null && task.pendingSessionId) return task.pendingSessionId
         return this.deps.store.resolveMessageTarget(task.sessionId) ?? task.sessionId
     }
 
@@ -671,7 +676,8 @@ export class SessionTaskRunner {
             })
             const task = store.getById(released.taskId)
             if (task) this.recordRun(task, { outcome: 'skipped', detail: 'delivery_unresolved', now })
-            this.deps.onDeliveryLost?.(released.sessionId, [released.localId])
+            // Announced in the session that held the row, not the task's own: a redirected prompt lives elsewhere.
+            this.deps.onDeliveryLost?.(released.pendingSessionId, [released.localId])
             if (task) {
                 if (this.isExhausted(task)) this.remove(task)
                 this.changed(task)

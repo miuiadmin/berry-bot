@@ -132,6 +132,7 @@ import app.berry.protocol.chat.ToolGroupBlock
 import app.berry.protocol.chat.ToolCallBlock
 import app.berry.protocol.chat.UserTextBlock
 import app.berry.protocol.chat.ThreadGoal
+import app.berry.protocol.wire.DeliveryVerdicts
 import app.berry.protocol.wire.SessionRestartOutcomes
 import app.berry.protocol.wire.SessionRestartRequest
 import app.berry.protocol.wire.SessionRestartResponse
@@ -8450,15 +8451,17 @@ class ChatViewModel internal constructor(
         }
         val askedVerdict = asked?.verdicts?.firstOrNull { it.localId == key }
         if (asked != null && !asked.unsupported && askedVerdict != null) {
+            // Named constants from the generated contract, `lost` included: the hub settles on it when the process that
+            // held the row is gone, and it has to reach the window (2026-12-18 review).
             when (askedVerdict.state) {
-                "invoked" -> {
+                DeliveryVerdicts.INVOKED -> {
                     val invokedAt = askedVerdict.invokedAt ?: System.currentTimeMillis()
                     store.markConsumed(ids, invokedAt)
                     return ChatNotice.PickupConfirmed
                 }
-                "held", "absent", "unknown" -> {
+                DeliveryVerdicts.HELD, DeliveryVerdicts.ABSENT, DeliveryVerdicts.LOST, DeliveryVerdicts.UNKNOWN -> {
                     store.markDeliveryVerified(mapOf(key to askedVerdict.state), onlyIf = guard)
-                    return if (askedVerdict.state == "held") ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain
+                    return if (askedVerdict.state == DeliveryVerdicts.HELD) ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain
                 }
             }
         }

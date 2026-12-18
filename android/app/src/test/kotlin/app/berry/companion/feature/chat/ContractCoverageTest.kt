@@ -2,6 +2,8 @@ package app.berry.companion.feature.chat
 
 import app.berry.protocol.wire.DeliveryVerdicts
 import app.berry.protocol.wire.SessionTaskErrorCodes
+import app.berry.protocol.wire.SessionTaskWaitingReasons
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +30,20 @@ class ContractCoverageTest {
 
     @Test
     fun `the verdict list is the protocol's, in its order`() {
-        assertTrue(DeliveryVerdicts.ALL.containsAll(listOf("invoked", "held", "absent", "lost", "unknown")))
-        assertNotEquals(0, DeliveryVerdicts.ALL.size)
+        // An equality on the whole list: `containsAll` passed when a sixth verdict was added, and it did not check the
+        // order the wire documents (2026-12-18 review).
+        assertEquals(listOf("invoked", "held", "absent", "lost", "unknown"), DeliveryVerdicts.ALL)
+    }
+
+    @Test
+    fun `every waiting reason the protocol defines has its own sentence`() {
+        val sentences = SessionTaskWaitingReasons.ALL.associateWith { waitingReasonRes(it) }
+        assertTrue("a reason has no sentence: $sentences", sentences.values.none { it == 0 })
+        assertEquals("two reasons share one sentence: $sentences", SessionTaskWaitingReasons.ALL.size, sentences.values.toSet().size)
+    }
+
+    @Test
+    fun `a reason this build does not know still says something`() {
+        assertNotEquals(0, waitingReasonRes("a_reason_from_a_newer_hub"))
     }
 }

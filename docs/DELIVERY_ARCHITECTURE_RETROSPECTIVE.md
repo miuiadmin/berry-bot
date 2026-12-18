@@ -255,3 +255,20 @@ unverified, absent, lost} × {会话运行, 会话离线}` 的每个格子都断
 
 规则现在只剩三个**非缓存**例外：`shared/src/wait.ts`（`Ttl` 自身的定义）、`shared/src/workGraph.ts` /
 `shared/src/rpcMethods.ts`（协议上的租约，用对方机器的单调时钟）。自测 20 例，仓库 10 规则 0 命中。
+
+## 彻底（九）：复盘 0.2.38 的 73 条结论（0.2.39）
+
+| 复盘发现 | 处理 |
+|---|---|
+| `pending_since` 回填在加列那次 open 被跳过（列快照早读），`catch {}` 吞一切 | 先 ALTER 再重读列；`catch` 只忽略只读错误，其余 `console.warn` |
+| `/clear` abort 只搬消息，不搬 `pending_session_id` → 永不被时钟释放 | abort 事务里把 `pending_session_id` 改回源会话 |
+| `promptSessionId(task)` 现场重算，重定向后 settle 记成 cancelled；`onDeliveryLost` 发错会话 | 有 pending prompt 时读列；`onDeliveryLost` 用 `released.pendingSessionId` |
+| HTTP/SSE 丢 `deliveryVerdict` → 刷新后 `absent`/`lost` 退回「再核验」 | `StoredMessage` 加 `deliveryVerdict`，序列化器拷贝 |
+| Android 无 `delivery-verified` 事件、`markDeliveryVerified` 拒 `lost`、verify 分支漏 `lost` | `SyncEvent.DeliveryVerified` + 路由 + `MessageWindowStore` 处理；白名单改生成常量并含 `LOST`；`ChatViewModel` 用 `DeliveryVerdicts.*` |
+| `lookupQueuedMessage` 只看 `invoked_at`，`setMessagesDeliveryState` 可写 `invoked` | 两判据都认；setter 入参 `Exclude<DeliveryState,'invoked'>` |
+| `deliveryEdgeMatrix` 少 `invoked`；`lost` 注释与 `lost→invoked` 边矛盾 | 矩阵补 `invoked`；注释改为「不会回到可投递」 |
+| `onlineMessagePruner` 自带字面清单，门禁只认 `IN ('` | 清单改由 `UNRESOLVED_STATES` 拼；门禁认 `NOT IN ('` |
+| 门禁不在自动合并必需检查里 | `test.yml` 的 `core` job 增加 pitfalls gate + 自测 |
+| 门禁名字白名单太窄（`*Until`/`*Deadline`/`cooldown`/`nextSlot` 全放过） | 扩名；`hubEntryManager` grace/wake-grace、`sessionCache` queued-thinking 等待改 `Wait`；协议投影/存储列/两个参数型 helper 列入具名例外 |
+| wait 词汇不覆盖 web | `web/src` 引入 `@berry/protocol/wait`，`DeliveryNotice` 改 `waitUntil/waitExpired/waitRemainingMs` |
+| 契约测试只查错误码，verdict 用 `containsAll`，waiting reason 无断言 | 改为断言顺序（`assertEquals`）、waiting reason 每个一条独立文案、未知 reason 有兜底；`SessionTaskList` 抽出 `waitingReasonRes` |

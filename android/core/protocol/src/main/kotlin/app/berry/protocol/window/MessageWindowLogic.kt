@@ -3,6 +3,7 @@ package app.berry.protocol.window
 import app.berry.protocol.chat.NormalizedAgentContent
 import app.berry.protocol.chat.NormalizedMessage
 import app.berry.protocol.chat.normalizeDecryptedMessage
+import app.berry.protocol.wire.DeliveryVerdicts
 import app.berry.protocol.wire.MessageContextPage
 import app.berry.protocol.wire.MessagesPage
 import app.berry.protocol.wire.MessagesResponse
@@ -1699,7 +1700,9 @@ object MessageWindowLogic {
             val verdict = if (lid != null) verdicts[lid] else null
             if (lid == null
                 || verdict == null
-                || (verdict != "held" && verdict != "absent" && verdict != "unknown")
+                // `lost` is a verdict the hub really settles on, and the window has to show it (2026-12-18 review).
+                || (verdict != DeliveryVerdicts.HELD && verdict != DeliveryVerdicts.ABSENT
+                    && verdict != DeliveryVerdicts.LOST && verdict != DeliveryVerdicts.UNKNOWN)
                 || message.invokedAtOrNull != null
                 || (onlyIf != null && message !== onlyIf[lid])
                 || (message.deliveryUnconfirmed && message.wire.deliveryVerdict == verdict)

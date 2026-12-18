@@ -2,6 +2,7 @@ package app.berry.companion.feature.chat
 
 import app.berry.companion.feature.chat.composer.ScheduleSend
 import app.berry.protocol.wire.SessionTaskWaitingReasons
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -178,7 +179,16 @@ internal fun taskErrorText(code: String): String = stringResource(taskErrorRes(c
  * is for an unknown code only: every code the protocol defines has its own branch, and `ContractCoverageTest` fails the
  * build when a new one arrives without one (the old `else -> send_failed` made a new code read "sending failed").
  */
-@androidx.annotation.StringRes
+/** The sentence for a waiting reason; the last branch is the fallback for a reason this build does not know. */
+@StringRes
+internal fun waitingReasonRes(reason: String): Int = when (reason) {
+    SessionTaskWaitingReasons.PROMPT_NOT_TAKEN -> R.string.tasks_waiting_prompt_not_taken
+    SessionTaskWaitingReasons.CANCEL_UNCONFIRMED -> R.string.tasks_waiting_cancel_unconfirmed
+    SessionTaskWaitingReasons.DELIVERY_UNRESOLVED -> R.string.tasks_waiting_delivery_unresolved
+    else -> R.string.tasks_waiting_delivery_unresolved
+}
+
+@StringRes
 internal fun taskErrorRes(code: String): Int = when (code) {
     SessionTaskError.MACHINE_OFFLINE -> R.string.tasks_error_machine_offline
     SessionTaskError.SESSION_UNAVAILABLE -> R.string.tasks_error_session_unavailable
@@ -284,13 +294,10 @@ private fun SessionTaskRow(
                         // the wait (web `tasks.waitingUntil`).
                         TaskStatusKind.WAITING -> task.waitingReason?.let { reason ->
                             val words = stringResource(
-                                // Named constants from the generated contract: a fourth waiting reason fails to compile here.
-                                when (reason) {
-                                    SessionTaskWaitingReasons.PROMPT_NOT_TAKEN -> R.string.tasks_waiting_prompt_not_taken
-                                    SessionTaskWaitingReasons.CANCEL_UNCONFIRMED -> R.string.tasks_waiting_cancel_unconfirmed
-                                    SessionTaskWaitingReasons.DELIVERY_UNRESOLVED -> R.string.tasks_waiting_delivery_unresolved
-                                    else -> R.string.tasks_waiting_delivery_unresolved
-                                }
+                                // The mapping lives in a pure function so ContractCoverageTest can walk
+                                // `SessionTaskWaitingReasons.ALL` and require a sentence for each (a String `when`
+                                // with an `else` is not an exhaustiveness check).
+                                waitingReasonRes(reason)
                             )
                             task.deadlineAt?.let { deadline ->
                                 stringResource(R.string.tasks_waiting_until, words, ScheduleSend.formatScheduledTime(deadline))
