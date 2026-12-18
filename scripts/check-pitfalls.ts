@@ -119,7 +119,7 @@ export const RULES: Rule[] = [
         dirs: ['hub/src', 'cli/src', 'shared/src'],
         extensions: ['.ts'],
         matches: (line) =>
-            /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor|\w*Until\b|\w*Deadline\b|cooldown\w*|nextSlot\w*)\b\s*(:\s*number\b|=\s*0\b|$)/.test(line)
+            /\b(retryAt|RetryAt|backoffUntil|blockedUntil|pausedUntil|nextRetryAt|recycleRetryAt|expiresAtFor|\w*Until\b|\w*Deadline\b|cooldown\w*|nextSlot\w*)\b\s*(:\s*number\b|=\s*0\b|=\s*new\s+Map<[^>]*number>|$)/.test(line)
             && /Map<[^>]*number>|:\s*number|=\s*0/.test(line),
         except: (file) =>
             isTest(file)

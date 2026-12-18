@@ -16,7 +16,7 @@ import { logger } from '@/ui/logger'
 import { resolveDynamicModelRelayUrl } from '@/api/hubEntryManager'
 import type { CatalogDshRoute } from './sessionLaunch'
 import { MODEL_RELAY_CONTENT_TYPE, deframingFetch, hasZstdSupport, zstdCompressRelay } from './relayFrames'
-import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
+import { ttlExpired, ttlUntil, waitBlocks, waitExpired, waitFor, type Ttl, type Wait } from '@berry/protocol/wait'
 
 export type ClaudeProxyUpstream = {
     baseUrl: string
@@ -317,7 +317,8 @@ export class SessionModelProxy {
     private readonly maxRequestBodyBytes: number
     private readonly hubEntries: readonly string[]
     /** The hub's entries that could not be connected to, and until when they are left alone. */
-    private readonly entryDownUntil = new Map<string, number>()
+    /** A hub entry held down after a connect failure: a `Wait` per entry, read through `waitBlocks`/`waitExpired`. */
+    private readonly entryDownWait = new Map<string, Wait>()
     private readonly entryHoldDownMs: number
     /** Per-(hubEntry, gatewayKey) negotiated relay capabilities cached with a 10-minute TTL. */
     private readonly relayCaps = new Map<string, { caps: Set<string>; ttl: Ttl }>()
@@ -466,8 +467,8 @@ export class SessionModelProxy {
      */
     entriesSetAsideUntil(): ReadonlyMap<string, number> {
         const out = new Map<string, number>()
-        for (const [entry, until] of this.entryDownUntil) {
-            if (this.entryHeldDown(entry)) out.set(entry, until)
+        for (const [entry, wait] of this.entryDownWait) {
+            if (this.entryHeldDown(entry)) out.set(entry, wait.deadlineAt)
         }
         return out
     }
@@ -497,10 +498,10 @@ export class SessionModelProxy {
     private entryHeldDown(url: string): boolean {
         const entry = this.hubEntryOf(url)
         if (entry === null) return false
-        const until = this.entryDownUntil.get(entry)
-        if (until === undefined) return false
-        if (until <= this.now()) {
-            this.entryDownUntil.delete(entry)
+        const wait = this.entryDownWait.get(entry)
+        if (wait === undefined) return false
+        if (waitExpired(wait, this.now())) {
+            this.entryDownWait.delete(entry)
             return false
         }
         return true
@@ -539,7 +540,7 @@ export class SessionModelProxy {
     private setEntryAside(url: string, error: unknown, anotherFollows: boolean): void {
         const entry = this.hubEntryOf(url)
         if (entry === null) return
-        this.entryDownUntil.set(entry, this.now() + this.entryHoldDownMs)
+        this.entryDownWait.set(entry, waitFor('session-proxy:entry-down', this.entryHoldDownMs, this.now(), 'retry'))
         const code = (error as { code?: unknown } | null)?.code
         logger.info(
             `[session-proxy] The hub's entry ${this.hubEntries.indexOf(entry) + 1} of ${this.hubEntries.length} could not be connected to`
