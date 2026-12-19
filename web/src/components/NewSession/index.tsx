@@ -936,8 +936,15 @@ export function NewSession(props: {
         value: level,
         label: level === 'xhigh' ? 'XHigh' : level.charAt(0).toUpperCase() + level.slice(1)
     })) ?? []
-    /** 「没选过档位就用最高档」时，grok / agy 的选项表来自机器目录。 */
-    const effortOptionsForDefault = agent === 'grok' ? grokEffortOptions : agent === 'agy' ? agyEffortOptions : []
+    /**
+     * 「没选过档位就用最高档」时，grok / agy 的选项表来自机器目录。
+     * 目录还没读到时不给默认（否则会在「模型/档位还没回来」时先塞一个值，再被校验清回 auto）。
+     */
+    const effortOptionsForDefault = agent === 'grok'
+        ? (grokModelsState.availableModels.length > 0 ? grokEffortOptions : [])
+        : agent === 'agy'
+            ? (agyModelChoices.length > 0 ? agyEffortOptions : [])
+            : []
     const dshModelsState = useDshModelsForMachine({
         api: props.api,
         machineId,
@@ -1161,27 +1168,11 @@ export function NewSession(props: {
             setModelReasoningEffort('default')
         }
     }, [agent, dshEffortOptions, modelReasoningEffort])
-    // 没有选过档位时补最高档：Claude 取该模型支持的最高一档，其余 agent 取各自选项表的最后一档。
-    useEffect(() => {
-        if (effortPickedByUserRef.current) return
-        if (agent === 'claude') {
-            const levels = getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)
-            const highest = highestClaudeEffort(levels)
-            if (effort !== highest) setEffort(highest)
-            return
-        }
-        if (agent === 'pi') {
-            if (!piSelectedModel || piSelectedModel.reasoning === false) return
-            const highest = getHighestThinkingLevel(piSelectedModel.thinkingLevelMap)
-            if (highest && effort !== highest) setEffort(highest)
-            return
-        }
-        const highest = highestEffortLevel(effortOptionsForDefault.map((option) => option.value))
-        if (highest && effort !== highest) setEffort(highest)
-    }, [agent, model, claudeModelsState.availableModels, effort, piSelectedModel, effortOptionsForDefault])
 
+    // Codex / dsh：没选过档位（`default`）时补最高档，理由同上。
     useEffect(() => {
         if (reasoningEffortPickedByUserRef.current) return
+        if (modelReasoningEffort !== 'default') return
         if (!usesSessionModelReasoningEffort(agent)) return
         const options = agent === 'codex'
             ? codexSupportedReasoningEfforts
@@ -1189,8 +1180,28 @@ export function NewSession(props: {
                 ? (dshEffortOptions?.map((option) => option.value) ?? null)
                 : null
         const highest = highestEffortLevel(options ?? null)
-        if (highest && modelReasoningEffort !== highest) setModelReasoningEffort(highest)
+        if (highest) setModelReasoningEffort(highest)
     }, [agent, codexSupportedReasoningEfforts, dshEffortOptions, modelReasoningEffort])
+    // 没有选过档位时补最高档：Claude 取该模型支持的最高一档，其余 agent 取各自选项表的最后一档。
+    useEffect(() => {
+        if (effortPickedByUserRef.current) return
+        // 只在「没选过」时补：恢复的记忆/草稿里已经有的档位一律照留。
+        if (effort !== 'auto') return
+        if (agent === 'claude') {
+            const levels = getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)
+            const highest = highestClaudeEffort(levels)
+            if (highest) setEffort(highest)
+            return
+        }
+        if (agent === 'pi') {
+            if (!piSelectedModel || piSelectedModel.reasoning === false) return
+            const highest = getHighestThinkingLevel(piSelectedModel.thinkingLevelMap)
+            if (highest) setEffort(highest)
+            return
+        }
+        const highest = highestEffortLevel(effortOptionsForDefault.map((option) => option.value))
+        if (highest) setEffort(highest)
+    }, [agent, model, claudeModelsState.availableModels, effort, piSelectedModel, effortOptionsForDefault])
 
     useEffect(() => {
         if (agent !== 'agy' || agyModelsState.isLoading || agyModelsState.error
@@ -2364,7 +2375,7 @@ export function NewSession(props: {
                         : (model !== 'auto' ? model : undefined)
             // 没选过档位就按最高档创建（不是「不传」）：忘了选不该等于悄悄关掉思考。
             const fallbackEffort = agent === 'claude'
-                ? highestClaudeEffort(getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels))
+                ? highestClaudeEffort(getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)) ?? undefined
                 : agent === 'pi'
                     ? (piSelectedModel && piSelectedModel.reasoning !== false
                         ? getHighestThinkingLevel(piSelectedModel.thinkingLevelMap) ?? undefined

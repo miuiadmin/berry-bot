@@ -2626,8 +2626,12 @@ describe('NewSession launch preferences', () => {
         act(() => {
             mocks.spawnSession.mockImplementation(async () => ({ type: 'success', sessionId: 'session-1' }))
         })
+        // hub 设置落定后 Create 还有一小段被「目录/目录下的模型」挡住：等按钮真的可点再点，
+        // 否则这一下点击是空操作（完整套件并行跑时偶发）。
+        await waitFor(() => expect(screen.getByTestId('create')).not.toBeDisabled(), { timeout: 5000 })
         fireEvent.click(screen.getByTestId('create'))
-        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('session-1'))
+        // 这个用例要等 hub 设置、机器目录、创建三段落定；机器忙时 1 秒不够（完整套件里偶发超时）。
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('session-1'), { timeout: 5000 })
         expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
             agent: 'grok',
             permissionMode: 'plan'

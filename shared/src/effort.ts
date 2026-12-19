@@ -25,10 +25,15 @@ export function highestEffortLevel<T extends string>(levels: readonly T[] | null
     return levels[levels.length - 1] ?? null
 }
 
-/** Claude 模型支持的档位（`supported` 为空/未给出时用全部已知档位）里的最高一档。 */
-export function highestClaudeEffort(supported?: readonly string[] | null): ClaudeEffortLevel {
-    const levels = supported && supported.length > 0
-        ? CLAUDE_EFFORT_LEVELS.filter((level) => supported.includes(level))
-        : CLAUDE_EFFORT_LEVELS
-    return (highestEffortLevel(levels) ?? DEFAULT_CLAUDE_EFFORT) as ClaudeEffortLevel
+/**
+ * Claude 模型支持的档位里的最高一档。
+ *
+ * `supported` 未给出（`null`/`undefined`，目录还没读到）→ 用全部已知档位，最高就是 `max`；
+ * 明确给出但为空（这个模型没有档位）→ `null`，调用方不要补默认，否则会和「模型不支持就清回 auto」互相打架。
+ */
+export function highestClaudeEffort(supported?: readonly string[] | null): ClaudeEffortLevel | null {
+    const levels = supported == null
+        ? CLAUDE_EFFORT_LEVELS
+        : CLAUDE_EFFORT_LEVELS.filter((level) => supported.includes(level))
+    return highestEffortLevel(levels)
 }
