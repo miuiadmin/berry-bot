@@ -1,7 +1,7 @@
 {
   "name": "berry-hub",
   "private": true,
-  "version": "0.2.46",
+  "version": "0.2.47",
   "description": "Telegram Bot client for Berry Bot - control Claude Code sessions",
   "author": "weishu",
   "license": "AGPL-3.0-only",
