@@ -34,6 +34,7 @@ vi.mock('@/terminal/TerminalManager', () => ({
 }))
 
 import { ApiSessionClient } from './apiSession'
+import { SOCKET_RECONNECT_ATTEMPTS } from './socketReconnect'
 
 function makeClient(connected = false) {
     const fakeSocket = {
@@ -124,7 +125,7 @@ describe('ApiSessionClient.wake', () => {
             makeClient(false)
             const opts = ioMock.mock.calls.at(-1)?.[1] as Record<string, unknown>
             expect(opts.reconnection).toBe(true)
-            expect(opts.reconnectionAttempts).toBe(Infinity)
+            expect(opts.reconnectionAttempts).toBe(SOCKET_RECONNECT_ATTEMPTS)
             expect(opts.reconnectionDelayMax).toBe(30_000)
             expect(opts.randomizationFactor).toBe(0.5)
             expect(typeof opts.reconnectionDelay).toBe('number')

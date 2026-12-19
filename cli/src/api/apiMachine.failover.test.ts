@@ -54,6 +54,7 @@ import { DEFAULT_SOCKET_CONNECT_TIMEOUT_MS, normalizeHubEntryUrl } from './hubEn
 import { configuration } from '@/configuration'
 import { logger } from '@/ui/logger'
 import type { Machine } from './types'
+import { SOCKET_RECONNECT_ATTEMPTS } from './socketReconnect'
 
 function makeMachine(id: string): Machine {
     return {
@@ -442,7 +443,8 @@ describe('ApiMachineClient hub entry failover', () => {
             for (const entry of created) {
                 expect(entry.options.timeout).toBe(DEFAULT_SOCKET_CONNECT_TIMEOUT_MS)
                 expect(entry.options.reconnection).toBe(true)
-                expect(entry.options.reconnectionAttempts).toBe(Infinity)
+                // 重连是有界的（`SOCKET_RECONNECT_ATTEMPTS`）：无限重连是一段没有尽头的等待。
+                expect(entry.options.reconnectionAttempts).toBe(SOCKET_RECONNECT_ATTEMPTS)
                 expect(entry.options.reconnectionDelay).toBe(1_000)
                 expect(entry.options.reconnectionDelayMax).toBe(30_000)
                 expect(entry.options.randomizationFactor).toBe(0.5)
