@@ -125,6 +125,38 @@ class DialogFailuresTest {
         )
         assertEquals(DialogRefusal.SessionActive, deleteRefusal(stillActive))
 
+        val codexPending = ApiError(
+            status = 409,
+            code = "codex_resume_pending",
+            body = """{"code":"codex_resume_pending","error":"Codex resume startup is unconfirmed; archive to confirm termination before deleting."}""",
+        )
+        assertEquals(DialogRefusal.CodexResumePending, deleteRefusal(codexPending))
+
+        // An unknown conflict code must never be misreported as "session still active":
+        // keep the hub's own sentence instead.
+        val historyInFlight = ApiError(
+            status = 409,
+            code = "history_action_in_flight",
+            body = """{"code":"history_action_in_flight","error":"A history action is still running for this session."}""",
+        )
+        assertEquals(DialogRefusal.Said("A history action is still running for this session."), deleteRefusal(historyInFlight))
+
+        val unknownCodeless = ApiError(
+            status = 409,
+            body = """{"error":"Archived fork is still being reconciled."}""",
+        )
+        assertEquals(DialogRefusal.Said("Archived fork is still being reconciled."), deleteRefusal(unknownCodeless))
+
+        // A 409 whose body names no code is not guessed as active either.
+        val codelessActiveSentence = ApiError(
+            status = 409,
+            body = """{"error":"Cannot delete active session. Archive it first."}""",
+        )
+        assertEquals(
+            DialogRefusal.Said("Cannot delete active session. Archive it first."),
+            deleteRefusal(codelessActiveSentence),
+        )
+
         assertEquals(DialogRefusal.HubUnreachable, deleteRefusal(IOException("offline")))
         assertEquals(
             DialogRefusal.Said("Disk full"),

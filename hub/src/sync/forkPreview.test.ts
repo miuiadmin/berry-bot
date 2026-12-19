@@ -138,20 +138,38 @@ describe('fork preview', () => {
         })
     })
 
-    it('refuses the preview while codex resume startup is unconfirmed', async () => {
-        const { store, engine, source, preview } = fixture()
+    it('refuses the preview while codex resume startup is unconfirmed without side effects', async () => {
+        const { store, engine, source, rpc, preview } = fixture()
         const row = store.sessions.getSession(source.id)!
+        // A stale-looking fence is the exact case the read-only preview must
+        // not reconcile: the old path sent StopSession and cleared metadata.
         store.sessions.updateSessionMetadata(source.id, {
             ...(row.metadata as Record<string, unknown>),
-            codexResumePending: { machineId: 'machine', nativeSessionId: 'native-1' }
+            codexResumePending: {
+                machineId: 'machine', nativeSessionId: 'native-1',
+                startedAt: Date.now() - 6 * 60_000, runnerStartedAt: 1_000
+            }
         }, row.metadataVersion, 'default', { touchUpdatedAt: false })
         ;(engine as unknown as { sessionCache: { refreshSession(id: string): void } }).sessionCache.refreshSession(source.id)
+        const calls: string[] = []
+        rpc.stopRunnerSession = async () => { calls.push('stop'); return 'already_gone' }
+        rpc.killSession = async () => { calls.push('kill'); return {} }
+        rpc.previewForkBoundary = async () => { calls.push('preview'); return {} }
+        const before = store.sessions.getSession(source.id)!
+        const beforeMetadata = structuredClone(before.metadata)
+        const beforeVersion = before.metadataVersion
         // forkConversation refuses the confirm outright while a resume is
         // unconfirmed; the preview must refuse it too instead of opening a
         // dialog whose confirm always fails.
         expect(await preview('current')).toEqual({
             type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking'
         })
+        expect(calls).toEqual([])
+        const after = store.sessions.getSession(source.id)!
+        expect(after.metadataVersion).toBe(beforeVersion)
+        expect(after.metadata).toEqual(beforeMetadata)
+        expect(engine.getSession(source.id)?.metadata?.codexResumePending).toBeDefined()
+        expect(engine.getSession(source.id)?.active).toBe(true)
     })
 
     it('refuses the preview of an active source with a pending archived fork', async () => {

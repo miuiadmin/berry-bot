@@ -1028,6 +1028,7 @@
     <string name="sessions_rename_saving">保存中…</string>
     <string name="sessions_delete_pending">削除中…</string>
     <string name="sessions_delete_conflict">削除できませんでした：このセッションのバックグラウンドジョブがまだ進行を送信しています。終了を待ってから、もう一度セッションを削除してください。</string>
+    <string name="sessions_delete_codex_resume_pending">削除できませんでした：Codex の再開起動が未確認です — 先にセッションをアーカイブして終了を確認してから削除してください。</string>
     <string name="sessions_delete_live_meter">「%1$s」はまだ進捗を送信しています。終了してからセッションを削除してください。再アーカイブは不要です。</string>
     <string name="sessions_delete_title">セッションを削除</string>
     <string name="sessions_delete_message">「%1$s」を削除してもよろしいですか？この操作は元に戻せません。</string>

@@ -16,13 +16,35 @@ export function isAttachedJobDeleteConflict(error: unknown): boolean {
     return /attached job/i.test(apiErrorMessage(error, ''))
 }
 
+/** The explicit machine `code` of a 409 body, never the `error` sentence fallback. */
+function deleteConflictCode(error: ApiError): string | undefined {
+    if (error.body) {
+        try {
+            const parsed = JSON.parse(error.body) as { code?: unknown }
+            if (typeof parsed.code === 'string' && parsed.code.trim().length > 0) return parsed.code
+        } catch {
+            // A malformed body names no code; fall through to the error's own field.
+        }
+    }
+    return error.code?.trim() || undefined
+}
+
+/** The hub refused a delete because a Codex resume fence has not been reconciled (`codex_resume_pending`). */
+export function isCodexResumePendingConflict(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 409 && deleteConflictCode(error) === 'codex_resume_pending'
+}
+
 /**
- * Delete-confirm error copy. The attached-job 409 becomes a localized,
- * actionable sentence; every other failure keeps the message ConfirmDialog
- * would have shown (raw `Error.message`, or the generic copy for non-Errors).
+ * Delete-confirm error copy. The attached-job 409 and the Codex resume fence
+ * become localized, actionable sentences; every other hub refusal keeps the
+ * hub's own `error` sentence (`apiErrorMessage`) instead of the raw HTTP
+ * envelope, and non-API failures keep the message ConfirmDialog would have
+ * shown (raw `Error.message`, or the generic copy for non-Errors).
  */
 export function formatDeleteSessionError(error: unknown, t: Translate): string {
     if (isAttachedJobDeleteConflict(error)) return t('dialog.delete.attachedJobConflict')
+    if (isCodexResumePendingConflict(error)) return t('dialog.delete.codexResumePending')
+    if (error instanceof ApiError) return apiErrorMessage(error, t('dialog.error.default'))
     return error instanceof Error && error.message.trim().length > 0
         ? error.message
         : t('dialog.error.default')

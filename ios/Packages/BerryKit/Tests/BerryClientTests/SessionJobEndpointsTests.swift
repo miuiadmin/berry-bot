@@ -213,6 +213,22 @@ struct SessionJobEndpointsTests {
         )
     }
 
+    /// A 409 this build can read by code asks for the right act instead of
+    /// falling through to the unlocalized generic line.
+    @Test func codexResumePendingIsClassifiedWithItsOwnGuidance() throws {
+        let error = APIError(
+            status: 409,
+            body: #"{"code":"codex_resume_pending","error":"Codex resume startup is unconfirmed; archive to confirm termination before deleting."}"#
+        )
+
+        let conflict = try #require(sessionDeleteConflict(error))
+        #expect(conflict == .codexResumePending)
+        #expect(!isActiveSessionConflict(error), "an unconfirmed resume fence is not an active session")
+        let message = try #require(sessionDeleteConflictMessage(conflict))
+        #expect(message.contains("Codex resume startup is unconfirmed"))
+        #expect(message != "Active sessions can't be deleted — archive first")
+    }
+
     /// An unknown code keeps the caller's generic line (which carries the hub's
     /// own sentence) rather than a confident wrong instruction.
     @Test func unknownConflictCodeHasNoSentence() throws {

@@ -619,6 +619,7 @@ it.each([
         ['jobsAcceptedFromSessionIds', ['foreign-session']],
         ['jobsTransferredToSessionId', 'foreign-session'],
         ['jobKeyRedirects', { 'foreign-session/beets': 'beets.foreign' }],
+        ['codexResumePending', { machineId: 'forged-machine', nativeSessionId: 'forged-native', startedAt: 1, runnerStartedAt: 2 }],
     ] as const)(
         'ignores a forged hub-owned %s addition from CLI metadata',
         (field, forged) => {
@@ -1120,6 +1121,29 @@ describe('messages-consumed optional receipt callback', () => {
 })
 
 describe('preserveHubOwnedMetadata object-typed keys', () => {
+    it('restores the stored Codex resume fence with its timestamps and strips a forged one', () => {
+        const stored = { machineId: 'machine-1', nativeSessionId: 'native-1', startedAt: 1000, runnerStartedAt: 2000 }
+        const next = preserveHubOwnedMetadata(
+            {
+                path: '/tmp/project',
+                codexResumePending: {
+                    machineId: 'forged-machine',
+                    nativeSessionId: 'forged-native',
+                    startedAt: 1,
+                    runnerStartedAt: 2
+                }
+            },
+            { path: '/tmp/project', codexResumePending: stored }
+        ) as Record<string, unknown>
+        expect(next.codexResumePending).toEqual(stored)
+
+        const cleared = preserveHubOwnedMetadata(
+            { path: '/tmp/project', codexResumePending: { machineId: 'forged', nativeSessionId: 'x', startedAt: 1 } },
+            { path: '/tmp/project' }
+        ) as Record<string, unknown>
+        expect(cleared).not.toHaveProperty('codexResumePending')
+    })
+
     // CLI metadata snapshots never carry the hub-owned restart-all marker, so
     // the stored object has to come back untouched — including its identity, so
     // a batch runId cannot be swapped by a late snapshot.

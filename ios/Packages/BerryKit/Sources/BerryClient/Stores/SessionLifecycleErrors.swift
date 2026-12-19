@@ -49,6 +49,8 @@ public func hubErrorMessage(_ error: any Error) -> String? {
 ///   own statement that the row it refused on is already a record — always
 ///   false for a live row, so a client must not offer a "clear" that erases
 ///   work.
+/// - ``codexResumePending`` (`code: codex_resume_pending`) — the Codex resume
+///   fence is unconfirmed; archiving confirms termination before a delete.
 /// - ``other(code:)`` — a 409 this build cannot classify; the caller keeps its
 ///   generic wording and the hub's own sentence. `code` is the hub's *machine*
 ///   code, or `nil` when it named none (a body with no `code` field, which is
@@ -56,6 +58,7 @@ public func hubErrorMessage(_ error: any Error) -> String? {
 public enum SessionDeleteConflict: Equatable, Sendable {
     case sessionActive
     case attachedJobLive(job: AttachedJob?, canClearStale: Bool)
+    case codexResumePending
     case other(code: String?)
 
     /// The job key the hub named, when it named one.
@@ -93,6 +96,8 @@ public func sessionDeleteConflict(_ error: any Error) -> SessionDeleteConflict? 
             job: body?.objectValue?["job"].flatMap(attachedJob(from:)),
             canClearStale: body?.objectValue?["canClearStale"]?.boolValue == true
         )
+    case "codex_resume_pending":
+        return .codexResumePending
     default:
         return .other(code: code)
     }
@@ -124,6 +129,8 @@ public func sessionDeleteConflictMessage(_ conflict: SessionDeleteConflict) -> S
             format: String(localized: "“%@” is still reporting. Wait for it to finish before deleting the session; no further archive is needed."),
             label
         )
+    case .codexResumePending:
+        return String(localized: "Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.")
     case .other:
         return nil
     }

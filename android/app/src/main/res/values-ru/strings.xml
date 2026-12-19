@@ -1036,6 +1036,7 @@
     <string name="sessions_rename_saving">Сохранение…</string>
     <string name="sessions_delete_pending">Удаление…</string>
     <string name="sessions_delete_conflict">Не удалено: фоновая задача этой сессии всё ещё передаёт данные. Дождитесь её завершения, затем удалите сессию ещё раз.</string>
+    <string name="sessions_delete_codex_resume_pending">Не удалено: запуск возобновления Codex не подтверждён — сначала архивируйте сессию, чтобы подтвердить завершение, затем удалите её.</string>
     <string name="sessions_delete_live_meter">«%1$s» ещё передаёт данные. Дождитесь завершения, затем удалите сессию. Повторная архивация не нужна.</string>
     <string name="sessions_rename_placeholder">Название сессии</string>
     <string name="sessions_delete_title">Удалить сессию</string>

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
+import { RpcTargetMissingError } from './rpcGateway'
 import { registerSessionHandlers } from '../socket/handlers/cli/sessionHandlers'
 import type { CliSocketWithData } from '../socket/socketTypes'
 import type { OpenCodeRewindOperation } from '@berry/protocol/schemas'
@@ -49,6 +50,24 @@ describe('OpenCode durable Hub rewind commit', () => {
             expect(operation).toMatchObject({ workerId: 'worker', workerPid: 4321, workerStartMarker: 'worker-generation' })
             expect(() => f.engine.reportOpenCodeRewind(f.id, 'default', { operation: { ...operation, workerPid: 4322 }, phase: 'rejected' }, f.version())).toThrow('mismatch')
             expect(f.engine.reportOpenCodeRewind(f.id, 'default', { operation, phase: 'rejected' }, f.version()).phase).toBe('rejected')
+        } finally { f.engine.stop(); f.store.close() }
+    })
+
+    it('rejects a reserved rewind when the CLI target is missing so the fence does not stick', async () => {
+        const f = fixture()
+        let operations = 0
+        try {
+            ;(f.engine as any).rpcGateway.rewindConversation = async () => {
+                operations++
+                throw new RpcTargetMissingError('rewind-conversation', 'socket-disconnected')
+            }
+            expect(await f.engine.rewindConversation(f.id, 'default', 'two')).toMatchObject({ type: 'error' })
+            expect(operations).toBe(1)
+            const metadata = f.store.sessions.getSession(f.id)!.metadata as any
+            expect(metadata.opencodeRewind).toMatchObject({ phase: 'rejected' })
+            expect((f.engine as any).openCodeRewindPending(f.id)).toBe(false)
+            // The transcript is untouched and admission is no longer blocked.
+            expect(f.store.messages.getAllMessages(f.id)).toHaveLength(4)
         } finally { f.engine.stop(); f.store.close() }
     })
 

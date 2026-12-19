@@ -33,7 +33,6 @@ function retireSessionBinding(runtime: CodexRuntimeRecord, sessionId: string): C
     if (!binding) return runtime
     return {
         ...runtime,
-        pendingCreations: [],
         sessions: {
             ...runtime.sessions,
             [sessionId]: { ...binding, active: false },
@@ -82,42 +81,48 @@ export async function reapOrphanedCodexRuntimeServers(
         if (!binding?.active) continue
         sawTarget = true
 
-        if (runtime.kind === 'attached') {
-            deps.onFailure?.(runtime, 'attached runtime is not an owned orphan')
-            return false
-        }
         if (hasActiveSibling(runtime, sessionId)) {
             deps.onFailure?.(runtime, 'runtime has another active session binding')
             return false
         }
-        if (typeof runtime.serverPid !== 'number' || runtime.serverPid <= 0) {
-            deps.onFailure?.(runtime, 'owned runtime has no recorded serverPid')
+        if (runtime.kind !== 'attached' && runtime.pendingCreations?.length) {
+            deps.onFailure?.(runtime, 'runtime has unconfirmed creations')
             return false
         }
 
-        // The wrapper that owned this runtime must be conclusively gone.
-        if (deps.isProcessAlive(runtime.pid)) {
-            const wrapperMarker = deps.getProcessStartMarker(runtime.pid)
-            if (wrapperMarker === null || wrapperMarker === undefined || !runtime.marker) {
-                deps.onFailure?.(runtime, 'wrapper marker is unreadable or missing')
-                return false
-            }
-            if (wrapperMarker === runtime.marker) {
-                deps.onFailure?.(runtime, 'wrapper generation is still alive')
-                return false
-            }
-            // Marker mismatch: the recorded wrapper generation is dead (PID reuse).
-        }
-
-        const serverState = markerState(runtime.serverPid, runtime.serverMarker, deps)
-        if (serverState === 'unknown') {
-            deps.onFailure?.(runtime, 'owned app-server marker is unreadable or missing')
+        // The wrapper that owned this runtime must be conclusively gone:
+        // process absent, or PID reused by a different generation. An
+        // unreadable/missing marker fails closed.
+        const wrapperState = markerState(runtime.pid, runtime.marker, deps)
+        if (wrapperState === 'unknown') {
+            deps.onFailure?.(runtime, 'wrapper marker is unreadable or missing')
             return false
         }
-        if (serverState === 'alive') {
-            if (!await bestEffortKill(runtime.serverPid, deps)) {
-                deps.onFailure?.(runtime, 'owned app-server did not stop')
+        if (wrapperState === 'alive') {
+            deps.onFailure?.(runtime, 'wrapper generation is still alive')
+            return false
+        }
+
+        if (runtime.kind === 'attached') {
+            // Externally attached runtime has no owned app-server to kill; once
+            // the wrapper is conclusively dead and no active sibling remains,
+            // retire only the target binding and preserve pendingCreations.
+        } else {
+            if (typeof runtime.serverPid !== 'number' || runtime.serverPid <= 0) {
+                deps.onFailure?.(runtime, 'owned runtime has no recorded serverPid')
                 return false
+            }
+
+            const serverState = markerState(runtime.serverPid, runtime.serverMarker, deps)
+            if (serverState === 'unknown') {
+                deps.onFailure?.(runtime, 'owned app-server marker is unreadable or missing')
+                return false
+            }
+            if (serverState === 'alive') {
+                if (!await bestEffortKill(runtime.serverPid, deps)) {
+                    deps.onFailure?.(runtime, 'owned app-server did not stop')
+                    return false
+                }
             }
         }
 
@@ -173,28 +178,47 @@ export async function recoverStuckSharedRuntime(
         return false
     }
 
-    let serverNeedsKill = false
-    if (typeof runtime.serverPid === 'number' && runtime.serverPid > 0) {
-        const serverState = markerState(runtime.serverPid, runtime.serverMarker, deps)
-        if (serverState === 'unknown') {
-            deps.onFailure?.(runtime, 'owned app-server marker is unreadable or missing')
-            return false
-        }
-        serverNeedsKill = serverState === 'alive'
+    const initialServerState = markerState(runtime.serverPid, runtime.serverMarker, deps)
+    if (initialServerState === 'unknown') {
+        deps.onFailure?.(runtime, 'owned app-server marker is unreadable or missing')
+        return false
     }
 
+    // Re-verify the wrapper generation immediately before signaling it.
     if (!await bestEffortKill(runtime.pid, deps)) {
         deps.onFailure?.(runtime, 'wrapper did not stop')
         return false
     }
-    if (serverNeedsKill && typeof runtime.serverPid === 'number' && runtime.serverPid > 0
-        && deps.isProcessAlive(runtime.serverPid)) {
+    const wrapperStateAfterKill = markerState(runtime.pid, runtime.marker, deps)
+    if (wrapperStateAfterKill === 'alive') {
+        deps.onFailure?.(runtime, 'wrapper generation is still alive after termination')
+        return false
+    }
+    if (wrapperStateAfterKill === 'unknown') {
+        deps.onFailure?.(runtime, 'wrapper marker is unreadable after termination')
+        return false
+    }
+
+    // Re-read the server generation after the wrapper died: only a marker that
+    // still strictly equals the recorded generation may be signaled. A mismatch
+    // means the recorded generation already exited and the PID was recycled.
+    const serverStateAfterWrapper = markerState(runtime.serverPid, runtime.serverMarker, deps)
+    if (serverStateAfterWrapper === 'unknown') {
+        deps.onFailure?.(runtime, 'owned app-server marker is unreadable or missing after wrapper termination')
+        return false
+    }
+    if (serverStateAfterWrapper === 'alive') {
         if (!await bestEffortKill(runtime.serverPid, deps)) {
             deps.onFailure?.(runtime, 'owned app-server did not stop after wrapper termination')
             return false
         }
     }
-    if (typeof runtime.serverPid === 'number' && runtime.serverPid > 0 && deps.isProcessAlive(runtime.serverPid)) {
+    const finalServerState = markerState(runtime.serverPid, runtime.serverMarker, deps)
+    if (finalServerState === 'unknown') {
+        deps.onFailure?.(runtime, 'owned app-server marker is unreadable after termination')
+        return false
+    }
+    if (finalServerState === 'alive') {
         deps.onFailure?.(runtime, 'owned app-server is still alive')
         return false
     }

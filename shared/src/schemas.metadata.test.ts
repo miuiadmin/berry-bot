@@ -119,3 +119,56 @@ describe('MetadataSchema restartPendingAt', () => {
         }).success).toBe(false);
     });
 });
+
+
+describe('MetadataSchema codexResumePending timestamps', () => {
+    const base = { path: '/tmp', host: 'test' };
+
+    it('keeps valid timestamps', () => {
+        const result = MetadataSchema.safeParse({
+            ...base,
+            codexResumePending: {
+                machineId: 'm1',
+                nativeSessionId: 'n1',
+                startedAt: 1000,
+                runnerStartedAt: 2000,
+            },
+        });
+        expect(result.success).toBe(true);
+        expect(result.data?.codexResumePending).toEqual({
+            machineId: 'm1',
+            nativeSessionId: 'n1',
+            startedAt: 1000,
+            runnerStartedAt: 2000,
+        });
+    });
+
+    it.each([
+        ['negative', -1, -2],
+        ['string', 'bad', 'worse'],
+        ['infinite', Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
+    ])('degrades %s timestamps to absent instead of failing the whole metadata', (_label, startedAt, runnerStartedAt) => {
+        const result = MetadataSchema.safeParse({
+            ...base,
+            flavor: 'codex',
+            codexResumePending: {
+                machineId: 'm1',
+                nativeSessionId: 'n1',
+                startedAt,
+                runnerStartedAt,
+            },
+        });
+        expect(result.success).toBe(true);
+        expect(result.data?.path).toBe('/tmp');
+        expect(result.data?.flavor).toBe('codex');
+        const pending = result.data?.codexResumePending;
+        expect(pending).toEqual({
+            machineId: 'm1',
+            nativeSessionId: 'n1',
+            ...(typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt >= 0
+                ? { startedAt } : {}),
+            ...(typeof runnerStartedAt === 'number' && Number.isFinite(runnerStartedAt) && runnerStartedAt >= 0
+                ? { runnerStartedAt } : {}),
+        });
+    });
+});

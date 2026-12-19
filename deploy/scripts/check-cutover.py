@@ -20,11 +20,14 @@ def inspect(db, now):
             'due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
                                       AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
         }
-        # Durable resume/fork fences and archived-but-still-running rows are
-        # exactly the state that looks quiet to turn/permission counts. Skip
-        # them on pre-fence schemas so old DBs stay inspectable.
+        # Durable resume/fork fences on inactive rows are exactly the state
+        # that looks quiet to turn/permission counts. Skip them on old schemas
+        # (no metadata/active columns) so pre-fence DBs stay inspectable.
         session_columns = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
-        if 'metadata' in session_columns:
+        has_metadata = 'metadata' in session_columns
+        has_active = 'active' in session_columns
+        inactive_only = ' AND COALESCE(active,0)=0' if has_active else ''
+        if has_metadata:
             for key, field in [
                 ('codex_resume_pending', 'codexResumePending'),
                 ('codex_archived_fork', 'codexArchivedFork'),
@@ -32,15 +35,31 @@ def inspect(db, now):
                 ('pty_resume_attempt', 'ptyResumeAttempt'),
                 ('dsh_fork_pending', 'dshForkPending'),
                 ('opencode_fork_pending', 'opencodeForkPending'),
-                ('opencode_rewind_pending', 'opencodeRewind'),
             ]:
                 queries['pending_' + key] = (
-                    f"SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL AND json_extract(metadata, '$.{field}') IS NOT NULL"
+                    f"SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL{inactive_only} "
+                    f"AND json_extract(metadata, '$.{field}') IS NOT NULL"
                 )
-        if 'active' in session_columns and 'metadata' in session_columns:
+            # committed/rejected are durable tombstones kept after a rewind has
+            # been settled; only the three unresolved phases block cutover.
+            queries['pending_opencode_rewind_pending'] = (
+                f"SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL{inactive_only} "
+                "AND json_extract(metadata, '$.opencodeRewind.phase') IN ('reserved','prepared','unknown')"
+            )
+        if has_metadata and has_active:
+            # A normally ended, unarchived session is active=0 with
+            # lifecycleState='running' and must never block cutover. Only
+            # contradictory lifecycle markers are genuine leftovers: a live
+            # but inactive row still marked idle/resuming (or carrying a
+            # leaked durable resumingSince), and an archived row still active.
             queries['running_but_inactive'] = (
-                "SELECT COUNT(*) FROM sessions WHERE active=0 AND metadata IS NOT NULL "
-                "AND json_extract(metadata, '$.lifecycleState')='running'"
+                "SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL AND COALESCE(active,0)=0 AND ("
+                "json_extract(metadata, '$.lifecycleState') IN ('idle','resuming') "
+                "OR json_extract(metadata, '$.resumingSince') IS NOT NULL)"
+            )
+            queries['archived_but_active'] = (
+                "SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL AND active=1 "
+                "AND json_extract(metadata, '$.lifecycleState')='archived'"
             )
         # Installed lazily on first claim. A new Core can have neither ledger. A
         # table with an unexpected schema must still fail the whole snapshot.
@@ -88,6 +107,7 @@ def main():
         'pending_opencode_fork_pending': ('core', 'reconcile_resume_fence'),
         'pending_opencode_rewind_pending': ('core', 'reconcile_rewind'),
         'running_but_inactive': ('core', 'verify_session_lifecycle'),
+        'archived_but_active': ('core', 'verify_session_lifecycle'),
     }
     review = [{'kind': name, 'owner': actions[name][0], 'next': actions[name][1]}
               for name, count in counts.items() if count]

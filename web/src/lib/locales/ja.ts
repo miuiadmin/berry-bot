@@ -595,6 +595,7 @@ export default {
   'dialog.delete.scratchlist.other': 'スクラッチリストの項目 {n} 件も削除されます。',
   'dialog.delete.attachedJob': 'このセッションの長時間ジョブはまだ進捗を送信しています。終了するまで hub はこのセッションを削除しません。',
   'dialog.delete.attachedJobConflict': '削除できませんでした：このセッションのバックグラウンドジョブはまだ進捗を送信しています。終了してから、もう一度削除してください。',
+  'dialog.delete.codexResumePending': '削除できませんでした：Codex の再開起動が未確認です — 先にセッションをアーカイブして終了を確認してから削除してください。',
   'dialog.delete.clearStaleJob': '残留したバックグラウンドジョブの記録「{job}」も削除します — 監視プロセスが進捗の送信を止めており、hub はこれを残骸として扱います。',
   'dialog.delete.clearStaleJobs': '残留したバックグラウンドジョブの記録 {n} 件も削除します — いずれも監視プロセスが進捗の送信を止めており、hub はこれらを残骸として扱います。',
   'dialog.delete.confirm': '削除',

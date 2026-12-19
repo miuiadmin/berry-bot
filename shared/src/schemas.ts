@@ -459,8 +459,10 @@ export const MetadataSchema = z.object({
     codexResumePending: z.object({
         machineId: z.string(),
         nativeSessionId: z.string(),
-        startedAt: z.number().int().nonnegative().optional(),
-        runnerStartedAt: z.number().int().nonnegative().optional()
+        // A single dirty timestamp degrades to absent instead of failing the
+        // whole MetadataSchema (which would turn the session's metadata null).
+        startedAt: z.number().finite().nonnegative().optional().catch(undefined),
+        runnerStartedAt: z.number().finite().nonnegative().optional().catch(undefined)
     }).optional(),
     worktree: WorktreeMetadataSchema.optional(),
     // Cached Pi model list — written by CLI, read by web (inactive session fallback).

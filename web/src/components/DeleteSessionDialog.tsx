@@ -5,7 +5,7 @@ import { ApiError, apiErrorMessage, type ApiClient } from '@/api/client'
 import { useIsMutating, useQuery } from '@tanstack/react-query'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { sessionArchiveMutationKey } from '@/hooks/mutations/useSessionActions'
-import { isAttachedJobDeleteConflict } from '@/lib/deleteSessionError'
+import { isAttachedJobDeleteConflict, isCodexResumePendingConflict } from '@/lib/deleteSessionError'
 import { queryKeys } from '@/lib/query-keys'
 import { useTranslation } from '@/lib/use-translation'
 
@@ -129,6 +129,13 @@ function OpenDeleteSessionDialog(props: DeleteSessionDialogProps) {
                 if (job) throw new Error(t('dialog.delete.liveMeter', { job: job.label }))
                 throw new Error(t('dialog.delete.attachedJobConflict'))
             }
+            // A Codex resume fence the hub could not reconcile wants a different
+            // act from "still active": archive to confirm termination, then delete.
+            if (isCodexResumePendingConflict(error)) {
+                throw new Error(t('dialog.delete.codexResumePending'))
+            }
+            // Any other 409 keeps the hub's own `error` sentence rather than the
+            // raw HTTP envelope (the dialog's previous fallback lost it).
             throw new Error(apiErrorMessage(error, t('dialog.error.default')))
         }
     }

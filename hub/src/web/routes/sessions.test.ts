@@ -6,6 +6,7 @@ import { OPENCODE_REWIND_PENDING_MESSAGE } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createSessionsRoutes } from './sessions'
 import { ArchiveCleanupError } from '../../sync/archiveCleanupError'
+import { SessionDeleteConflict, SESSION_DELETE_CONFLICT_MESSAGES } from '../../sync/sessionDeleteConflict'
 
 function createSession(overrides?: Partial<Session>): Session {
     const baseMetadata = {
@@ -2020,6 +2021,18 @@ describe('sessions routes', () => {
             const response = await app.request('/api/sessions/session-1/archive', { method: 'POST' })
             expect(response.status).toBe(error.status)
             expect(await response.json()).toEqual({ error: error.message, code: error.code })
+        })
+
+        it.each([
+            ['archived_fork_pending', 'Archived fork is pending; retry the fork to reconcile it before archiving'],
+            ['history_action_in_flight', SESSION_DELETE_CONFLICT_MESSAGES.history_action_in_flight]
+        ] as const)('answers a typed %s lock conflict as 409 {code,error}', async (code, message) => {
+            const { app } = createApp(createSession({ active: true }), {
+                archiveSession: async () => { throw new SessionDeleteConflict(code, message) },
+            })
+            const response = await app.request('/api/sessions/session-1/archive', { method: 'POST' })
+            expect(response.status).toBe(409)
+            expect(await response.json()).toEqual({ code, error: message })
         })
 
         it('rechecks Runner cleanup for an already inactive archived row on retry', async () => {

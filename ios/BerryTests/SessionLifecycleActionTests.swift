@@ -85,6 +85,26 @@ final class SessionLifecycleActionTests: XCTestCase {
         XCTAssertEqual(sessions.sessions.map(\.id), ["s1"])
     }
 
+    /// `codex_resume_pending` asks to archive to confirm termination, and is not
+    /// reported as an unlocalized generic failure.
+    func testCodexResumePendingConflictAsksToArchive() async {
+        let sessions = HomeFilterTestSessions([HomeFilterTestData.summary("s1", machine: "m1")])
+        sessions.deleteError = APIError(
+            status: 409,
+            body: #"{"code":"codex_resume_pending","error":"Codex resume startup is unconfirmed; archive to confirm termination before deleting."}"#
+        )
+        let model = makeModel(sessions)
+
+        model.deleteSession(sessionId: "s1")
+
+        await waitUntil { model.actionError != nil }
+        XCTAssertEqual(
+            model.actionError,
+            String(localized: "Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.")
+        )
+        XCTAssertEqual(sessions.sessions.map(\.id), ["s1"])
+    }
+
     /// A 409 this build cannot classify keeps the generic line — the hub's own
     /// sentence — instead of a confident wrong instruction.
     func testUnknownDeleteConflictKeepsTheGenericLine() async {

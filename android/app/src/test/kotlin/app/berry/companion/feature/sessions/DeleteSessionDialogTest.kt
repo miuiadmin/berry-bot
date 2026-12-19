@@ -130,4 +130,50 @@ class DeleteSessionDialogTest {
         compose.onNodeWithText(conflictSentence).assertIsDisplayed()
         assertEquals(0, dismissed)
     }
+
+    @Test
+    fun `a codex_resume_pending conflict asks to archive instead of claiming the session is active`() {
+        var dismissed = 0
+        setContent(
+            onConfirm = {
+                throw ApiError(
+                    status = 409,
+                    code = "codex_resume_pending",
+                    body = """{"code":"codex_resume_pending","error":"Codex resume startup is unconfirmed; archive to confirm termination before deleting."}""",
+                )
+            },
+            onDismiss = { dismissed++ },
+        )
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(
+            "Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.",
+        ).assertIsDisplayed()
+        compose.onNodeWithText("Session is still active — archive it first").assertDoesNotExist()
+        assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun `an unknown 409 keeps the hub error sentence instead of saying the session is active`() {
+        var dismissed = 0
+        setContent(
+            onConfirm = {
+                throw ApiError(
+                    status = 409,
+                    code = "history_action_in_flight",
+                    body = """{"code":"history_action_in_flight","error":"A history action is still running for this session."}""",
+                )
+            },
+            onDismiss = { dismissed++ },
+        )
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("A history action is still running for this session.").assertIsDisplayed()
+        compose.onNodeWithText("Session is still active — archive it first").assertDoesNotExist()
+        assertEquals(0, dismissed)
+    }
 }

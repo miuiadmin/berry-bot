@@ -1039,6 +1039,7 @@
     <string name="sessions_rename_saving">保存中…</string>
     <string name="sessions_delete_pending">删除中…</string>
     <string name="sessions_delete_conflict">未删除：该会话有一个后台任务仍在心跳。请等待任务结束后再删除会话。</string>
+    <string name="sessions_delete_codex_resume_pending">未删除：Codex 恢复启动尚未确认——请先归档会话以确认终止，然后再删除。</string>
     <string name="sessions_delete_live_meter">后台任务“%1$s”仍有心跳。请等待任务结束后再删除会话，无需再次归档。</string>
     <string name="sessions_rename_placeholder">会话名称</string>
     <string name="sessions_delete_title">删除会话</string>

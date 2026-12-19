@@ -1546,6 +1546,30 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         for (const [, session] of pidToTrackedSession) {
           if (session.sharedSessions?.[sessionId]) return true
         }
+        for (const sharedIds of recoveredSharedSessionsByPid.values()) {
+          if (sharedIds.has(sessionId)) return true
+        }
+        return false
+      }
+
+      const hasCodexStopContext = async (): Promise<boolean> => {
+        if (isCodexStopContext()) return true
+        try {
+          const { findRuntime } = await import('@/codex/shared/registry')
+          if (await findRuntime(sessionId)) return true
+        } catch {
+          // Non-strict read below is still best-effort evidence.
+        }
+        try {
+          const records = (await readRuntimes()).filter(runtime =>
+            runtime.hub === configuration.apiUrl
+            && runtime.authHash === runtimeAuthHash()
+          )
+          if (records.some(runtime => runtime.sessions[sessionId]?.active)) return true
+          if (sessionRuntimeHasActiveSiblings(records, sessionId)) return true
+        } catch {
+          return isCodexStopContext()
+        }
         return false
       }
 
@@ -1589,12 +1613,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           // findRuntime also soft-fails; if a shared Codex root may still exist,
           // refuse the orphan sweep. Non-Codex stops proceed with [] so archive
           // is not machine-wide blocked by schema drift.
-          try {
-            const { findRuntime } = await import('@/codex/shared/registry');
-            if (await findRuntime(sessionId) || isCodexStopContext()) return null;
-          } catch {
-            if (isCodexStopContext()) return null;
-          }
+          if (await hasCodexStopContext()) return null;
           return [];
         }
       };
@@ -1612,12 +1631,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             }`
           );
           if (sessionId.startsWith('PID-')) return null;
-          try {
-            const { findRuntime } = await import('@/codex/shared/registry');
-            if (await findRuntime(sessionId) || isCodexStopContext()) return null;
-          } catch {
-            if (isCodexStopContext()) return null;
-          }
+          if (await hasCodexStopContext()) return null;
           return [];
         }
       };
@@ -1685,18 +1699,70 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
               error instanceof Error ? error.message : String(error)
             }`
           );
+          // runtimeControl may have partially applied before failing. Never
+          // recover from the pre-await snapshot: re-read the strict registry
+          // and act on the current record only.
+          let freshRuntimes: Awaited<ReturnType<typeof readRuntimes>> | null = null;
+          try {
+            freshRuntimes = (await readRuntimes({ strict: true })).filter(runtime =>
+              runtime.hub === configuration.apiUrl
+              && runtime.authHash === runtimeAuthHash()
+            );
+          } catch (readError) {
+            logger.warn(
+              `[RUNNER RUN] Codex runtime registry unreadable after shared runtime control failure for session ${sessionId}: ${
+                readError instanceof Error ? readError.message : String(readError)
+              }`
+            );
+            return 'still_alive';
+          }
+          const current = freshRuntimes.find(runtime =>
+            runtime.id === sharedRuntime.id && runtime.sessions[sessionId]?.active
+          ) ?? freshRuntimes.find(runtime => runtime.sessions[sessionId]?.active)
+            ?? freshRuntimes.find(runtime => runtime.id === sharedRuntime.id);
+          if (!current || !current.sessions[sessionId]?.active) {
+            const finished = await finishWithOrphanSweep('stopped');
+            if (finished === 'stopped' || finished === 'already_gone') rememberVerifiedExit(sessionId);
+            return finished;
+          }
+          const wrapperAlive = isProcessAlive(current.pid);
+          let wrapperGenerationMatches = false;
+          if (wrapperAlive) {
+            const wrapperMarker = getProcessStartMarker(current.pid);
+            if (wrapperMarker === null || wrapperMarker === undefined || !current.marker) {
+              logger.warn(
+                `[RUNNER RUN] Shared runtime wrapper marker is unreadable after control failure for session ${sessionId} (PID ${current.pid})`
+              );
+              return 'still_alive';
+            }
+            wrapperGenerationMatches = wrapperMarker === current.marker;
+          }
           const { saveRuntime } = await import('@/codex/shared/registry');
-          const recovered = await recoverStuckSharedRuntime(sharedRuntime, sessionId, {
+          const recoveryDeps = {
             isProcessAlive,
             getProcessStartMarker,
-            killTree: (pid) => killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)),
+            killTree: (pid: number) => killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)),
             saveRuntime,
-            onFailure: (runtime, reason) => logger.warn(
-              `[RUNNER RUN] Could not recover shared runtime ${runtime.id} for session ${sessionId}: ${reason}`
-            ),
-          });
-          if (!recovered) return 'still_alive';
-          logger.info(`[RUNNER RUN] Terminated stuck Codex shared runtime for session ${sessionId} (PID ${sharedRuntime.pid})`);
+          };
+          if (wrapperGenerationMatches) {
+            const recovered = await recoverStuckSharedRuntime(current, sessionId, {
+              ...recoveryDeps,
+              onFailure: (runtime, reason) => logger.warn(
+                `[RUNNER RUN] Could not recover shared runtime ${runtime.id} for session ${sessionId}: ${reason}`
+              ),
+            });
+            if (!recovered) return 'still_alive';
+            logger.info(`[RUNNER RUN] Terminated stuck Codex shared runtime for session ${sessionId} (PID ${current.pid})`);
+          } else {
+            const reaped = await reapOrphanedCodexRuntimeServers([current], sessionId, {
+              ...recoveryDeps,
+              onFailure: (runtime, reason) => logger.warn(
+                `[RUNNER RUN] Could not reap orphaned Codex runtime ${runtime.id} (wrapper ${runtime.pid}, server ${runtime.serverPid ?? 'none'}) for session ${sessionId}: ${reason}`
+              ),
+            });
+            if (!reaped) return 'still_alive';
+            logger.info(`[RUNNER RUN] Reaped orphaned Codex app-server for session ${sessionId} (wrapper ${current.pid})`);
+          }
           const finished = await finishWithOrphanSweep('stopped');
           if (finished === 'stopped' || finished === 'already_gone') rememberVerifiedExit(sessionId);
           return finished;

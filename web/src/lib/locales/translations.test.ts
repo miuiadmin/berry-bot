@@ -54,7 +54,7 @@ describe('bot home chat archive and delete copy', () => {
 describe('delete-session attached job copy', () => {
     const english: Record<string, string> = en
     const dictionaries: Array<[string, Record<string, string>]> = [['zh-CN', zhCN], ['ru', ru], ['ja', ja]]
-    it.each(['dialog.delete.attachedJob', 'dialog.delete.attachedJobConflict'])(
+    it.each(['dialog.delete.attachedJob', 'dialog.delete.attachedJobConflict', 'dialog.delete.codexResumePending'])(
         'localizes %s in every shipped locale', (key) => {
             expect(english[key], 'en should define the key').toBeTruthy()
             for (const [locale, dict] of dictionaries) {

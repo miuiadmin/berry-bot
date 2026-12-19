@@ -44,6 +44,14 @@ sealed interface DialogRefusal {
     /** `DELETE` answered 409 because a running attached job outlives the session (`dialog.delete.attachedJobConflict`). */
     data object AttachedJobConflict : DialogRefusal
 
+    /**
+     * `DELETE` answered 409 `codex_resume_pending`: the Codex resume fence is
+     * unconfirmed, so archiving confirms termination before a delete
+     * (`dialog.delete.codexResumePending`). Not `SessionActive`: the session is
+     * not necessarily active.
+     */
+    data object CodexResumePending : DialogRefusal
+
     /** The request never got an answer (web `hubNeverAnswered`): there is nothing of the hub's to read. */
     data object HubUnreachable : DialogRefusal
 
@@ -142,10 +150,16 @@ fun configChangeRefusal(error: Exception): DialogRefusal =
 
 /**
  * Of a delete the hub refused (`DELETE /sessions/:id`, or the erase of a job
- * record on the way to it): distinguishes the hub's two 409 conflicts —
- * a live attached job (`attached_job_running` / `attached_job_live`, with
- * optional `job.label`) vs `session_active` — before falling back to
- * [dialogRefusal].
+ * record on the way to it): classifies by the body's explicit `code`, not by
+ * status alone.
+ *
+ * - `attached_job_running` / `attached_job_live` (with optional `job.label`) →
+ *   [DialogRefusal.LiveJob] / [DialogRefusal.AttachedJobConflict];
+ * - `session_active` → [DialogRefusal.SessionActive];
+ * - `codex_resume_pending` → [DialogRefusal.CodexResumePending];
+ * - any other 409 code (or none) → [DialogRefusal.Said] carrying the hub's own
+ *   `error` sentence (falling back to its code), so an unknown conflict is
+ *   never misreported as "session still active — archive first".
  */
 fun deleteRefusal(error: Exception): DialogRefusal {
     if (error is IOException) return DialogRefusal.HubUnreachable
@@ -165,7 +179,12 @@ fun deleteRefusal(error: Exception): DialogRefusal {
         if (hubSentence.contains("attached job", ignoreCase = true)) {
             return DialogRefusal.AttachedJobConflict
         }
-        return DialogRefusal.SessionActive
+        val code = error.machineCode
+        return when (code) {
+            "session_active" -> DialogRefusal.SessionActive
+            "codex_resume_pending" -> DialogRefusal.CodexResumePending
+            else -> DialogRefusal.Said(hubSentence.ifEmpty { code.orEmpty() })
+        }
     }
     return dialogRefusal(error)
 }
@@ -183,6 +202,7 @@ fun DialogRefusal.words(context: Context, fallback: Int = R.string.dialog_error_
     DialogRefusal.SessionActive -> context.getString(R.string.sessions_error_delete_active)
     is DialogRefusal.LiveJob -> context.getString(R.string.sessions_delete_live_meter, jobLabel)
     DialogRefusal.AttachedJobConflict -> context.getString(R.string.sessions_delete_conflict)
+    DialogRefusal.CodexResumePending -> context.getString(R.string.sessions_delete_codex_resume_pending)
     DialogRefusal.HubUnreachable -> context.getString(R.string.request_unreachable)
     is DialogRefusal.ModelUnavailable -> modelUnavailableReason(context, reasonCode)
     is DialogRefusal.DshForkUnavailable -> when (reasonCode) {

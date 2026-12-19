@@ -1392,9 +1392,11 @@ public final class ChatInteractor {
 
     /// `DELETE /sessions/:id` for an inactive session. Success removes the
     /// row and fires the store's removal callback, which closes this chat.
-    /// A 409 is read by `code`: `session_active` asks to archive, while
+    /// A 409 is read by `code`: `session_active` asks to archive,
     /// `attached_job_running` names the job whose heartbeat is still arriving —
-    /// archiving answers the first and only repeats the second.
+    /// archiving answers the first and only repeats the second — and
+    /// `codex_resume_pending` asks to archive to confirm termination. Any other
+    /// refusal keeps the hub's own sentence before the generic fallback.
     public func deleteSession() {
         guard !sessionOpPending else { return }
         sessionOpPending = true
@@ -1405,7 +1407,9 @@ public final class ChatInteractor {
                 try await self.sessionStore.deleteSession(sessionId: self.sessionId)
             } catch {
                 let refusal = sessionDeleteConflict(error).flatMap(sessionDeleteConflictMessage)
-                self.emit(.notice(refusal ?? "Failed to delete session"))
+                    ?? hubErrorMessage(error)
+                    ?? "Failed to delete session"
+                self.emit(.notice(refusal))
             }
         }
     }

@@ -561,6 +561,28 @@ describe('session-attached jobs routes (tiann/hapi#1404)', () => {
             expect(body.code).toBe('session_active')
         })
 
+        it.each([
+            ['history_action_in_flight', SESSION_DELETE_CONFLICT_MESSAGES.history_action_in_flight],
+            ['archived_fork_pending', SESSION_DELETE_CONFLICT_MESSAGES.archived_fork_pending],
+            ['codex_resume_pending', SESSION_DELETE_CONFLICT_MESSAGES.codex_resume_pending]
+        ] as const)('answers a typed %s conflict as 409 {code,error}', async (code, message) => {
+            const conflict = new SessionDeleteConflict(code, message)
+            const { app, session } = appFor({ job: null, deleteError: conflict })
+            const res = await app.request(`http://localhost/api/sessions/${session.id}`, { method: 'DELETE' })
+            expect(res.status).toBe(409)
+            const body = await res.json() as { code: string; error: string }
+            expect(body).toEqual({ code, error: message })
+        })
+
+        it('maps the legacy codex resume refusal sentence to codex_resume_pending', async () => {
+            const message = 'Codex resume startup is unconfirmed; archive to confirm termination before deleting'
+            const { app, session } = appFor({ job: null, deleteError: message })
+            const res = await app.request(`http://localhost/api/sessions/${session.id}`, { method: 'DELETE' })
+            expect(res.status).toBe(409)
+            const body = await res.json() as { code: string; error: string }
+            expect(body).toEqual({ code: 'codex_resume_pending', error: message })
+        })
+
         it('keeps an unrelated failure a 500', async () => {
             const { app, session } = appFor({ job: null, deleteError: 'database is locked' })
             const res = await app.request(`http://localhost/api/sessions/${session.id}`, { method: 'DELETE' })

@@ -582,9 +582,10 @@ final class SessionListModel {
     /// A 409 is classified by `code`, because the two refusals want opposite
     /// acts: `session_active` means the session is connected again (archive
     /// first), `attached_job_running` means a background job is still
-    /// heartbeating — the copy names that job, and archiving changes nothing.
+    /// heartbeating — the copy names that job, and archiving changes nothing —
+    /// and `codex_resume_pending` asks to archive to confirm termination.
     /// An unclassified 409 keeps the generic line, whose `%@` carries the hub's
-    /// own sentence.
+    /// own sentence when it gave one.
     func deleteSession(sessionId: String) {
         let store = sessionStore
         Task {
@@ -600,8 +601,14 @@ final class SessionListModel {
                     self.staleJobClearTarget = StaleJobClearTarget(sessionId: sessionId, job: job)
                     return
                 }
-                self.actionError = conflict.flatMap(sessionDeleteConflictMessage)
-                    ?? String(format: String(localized: "Delete failed: %@"), error.localizedDescription)
+                if let message = conflict.flatMap(sessionDeleteConflictMessage) {
+                    self.actionError = message
+                } else {
+                    self.actionError = String(
+                        format: String(localized: "Delete failed: %@"),
+                        hubErrorMessage(error) ?? error.localizedDescription
+                    )
+                }
             }
         }
     }

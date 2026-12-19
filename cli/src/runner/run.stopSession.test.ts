@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -79,6 +79,15 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
         vi.stubEnv('BERRY_RUNNER_HANDOFF_FROM_PID', '')
         Object.defineProperty(configuration, 'runnerStateFile', { value: join(home, 'runner.json'), configurable: true })
         writeFileSync(join(home, 'runner.json.verified-exits.json'), JSON.stringify(['exited']))
+        // Seed the runner's recovered shared-session map from a live Codex
+        // runtime binding for `recovered-session` during startup.
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockReturnValue('generation')
+        mocks.readRuntimes.mockResolvedValue([{
+            id: 'recovered-runtime', pid: 42, marker: 'generation', endpoint: 'unused',
+            command: 'codex', args: [], codexHome: home, hub: configuration.apiUrl, authHash: 'test-auth',
+            sessions: { 'recovered-session': { threadId: 'thread', namespace: 'test', active: true } },
+        }])
         try {
             await expect(startRunner()).rejects.toBe(captured)
             expect(stopSession!).toBeTypeOf('function')
@@ -101,6 +110,7 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
             id: 'runtime', pid: 42, marker: 'generation', endpoint: 'unused',
             command: 'codex', args: [], codexHome: home,
             hub: configuration.apiUrl, authHash: 'test-auth',
+            pendingCreations: [],
             sessions: { target: { threadId: 'thread', namespace: 'test', active: false } },
         }
         mocks.readRuntimes.mockResolvedValue([record])
@@ -365,5 +375,277 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
         await expect(stopSession('target')).resolves.toBe('still_alive')
         expect(mocks.kill).not.toHaveBeenCalled()
         expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when an owned runtime still has unconfirmed creations', async () => {
+        record.sessions.target.active = true
+        record.pendingCreations = ['pending-thread']
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const alive = new Set([43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'server-generation' : null)
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('retires an attached runtime binding without killing when its wrapper is gone', async () => {
+        const attached: CodexRuntimeRecord = {
+            ...record,
+            kind: 'attached',
+            command: '',
+            args: [],
+            pendingCreations: ['keep-me'],
+            sessions: { target: { threadId: 'thread', namespace: 'test', active: true } },
+        }
+        delete attached.serverPid
+        delete attached.serverMarker
+        mocks.findRuntime.mockResolvedValue(attached)
+        mocks.readRuntimes.mockResolvedValue([attached])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(false)
+
+        await expect(stopSession('target')).resolves.toBe('stopped')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).toHaveBeenCalledWith(expect.objectContaining({
+            sessions: expect.objectContaining({
+                target: expect.objectContaining({ active: false })
+            }),
+            pendingCreations: ['keep-me']
+        }))
+    })
+
+    it('reaps from a fresh registry snapshot when runtime control fails and the wrapper died', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const stale = { ...record, serverPid: 99, serverMarker: 'stale-server' }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([record])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        const alive = new Set([43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'server-generation' : null)
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+
+        await expect(stopSession('target')).resolves.toBe('stopped')
+        expect(mocks.kill).toHaveBeenCalledWith(43, false, undefined, undefined)
+        expect(mocks.kill).not.toHaveBeenCalledWith(99, false, undefined, undefined)
+        expect(mocks.saveRuntime).toHaveBeenCalledWith(expect.objectContaining({
+            serverPid: 43,
+            sessions: expect.objectContaining({
+                target: expect.objectContaining({ active: false })
+            })
+        }))
+    })
+
+    it('reaps a fresh snapshot whose wrapper PID was recycled after control failed', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.readRuntimes.mockResolvedValue([record])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        const alive = new Set([42, 43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'recycled-wrapper' : 'server-generation')
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+
+        await expect(stopSession('target')).resolves.toBe('stopped')
+        expect(mocks.kill).toHaveBeenCalledWith(43, false, undefined, undefined)
+        expect(mocks.kill).not.toHaveBeenCalledWith(42, false, undefined, undefined)
+    })
+
+    it('recovers from a fresh registry snapshot when control fails and the wrapper is alive', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const stale: CodexRuntimeRecord = {
+            ...record,
+            sessions: {
+                target: { threadId: 'thread', namespace: 'test', active: true },
+                staleSibling: { threadId: 'other', namespace: 'test', active: true },
+            },
+        }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([record])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        const alive = new Set([42, 43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+
+        await expect(stopSession('target')).resolves.toBe('stopped')
+        expect(mocks.kill).toHaveBeenCalledWith(42, false, undefined, undefined)
+        expect(mocks.kill).toHaveBeenCalledWith(43, false, undefined, undefined)
+    })
+
+    it('refuses recovery when the fresh registry snapshot gained an active sibling', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const stale: CodexRuntimeRecord = {
+            ...record,
+            sessions: { target: { threadId: 'thread', namespace: 'test', active: true } },
+        }
+        const fresh: CodexRuntimeRecord = {
+            ...record,
+            sessions: {
+                target: { threadId: 'thread', namespace: 'test', active: true },
+                sibling: { threadId: 'other', namespace: 'test', active: true },
+            },
+        }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([fresh])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('refuses recovery when the fresh registry snapshot gained unconfirmed creations', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const stale: CodexRuntimeRecord = { ...record, pendingCreations: [] }
+        const fresh: CodexRuntimeRecord = { ...record, pendingCreations: ['new-pending'] }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([fresh])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('keeps fail-closed when the registry is unreadable after runtime control fails', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.readRuntimes.mockRejectedValue(new Error('corrupt registry'))
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('keeps fail-closed when the fresh snapshot wrapper marker is unreadable after control fails', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.readRuntimes.mockResolvedValue([record])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockReturnValue(null)
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('confirms stop and remembers a tombstone when control fails and the fresh binding is gone', async () => {
+        const sessionId = 'target-gone'
+        const stale: CodexRuntimeRecord = {
+            ...record,
+            sessions: { [sessionId]: { threadId: 'thread', namespace: 'test', active: true } },
+        }
+        const fresh: CodexRuntimeRecord = { ...record, sessions: {} }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([fresh])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+
+        await expect(stopSession(sessionId)).resolves.toBe('stopped')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+        expect(JSON.parse(readFileSync(join(home, 'runner.json.verified-exits.json'), 'utf8'))).toContain(sessionId)
+    })
+
+    it('confirms stop and remembers a tombstone when control fails and the fresh binding is inactive', async () => {
+        const sessionId = 'target-inactive'
+        const stale: CodexRuntimeRecord = {
+            ...record,
+            sessions: { [sessionId]: { threadId: 'thread', namespace: 'test', active: true } },
+        }
+        const fresh: CodexRuntimeRecord = {
+            ...record,
+            sessions: { [sessionId]: { threadId: 'thread', namespace: 'test', active: false } },
+        }
+        mocks.findRuntime.mockResolvedValue(stale)
+        mocks.readRuntimes.mockResolvedValue([fresh])
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+
+        await expect(stopSession(sessionId)).resolves.toBe('stopped')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+        expect(JSON.parse(readFileSync(join(home, 'runner.json.verified-exits.json'), 'utf8'))).toContain(sessionId)
+    })
+
+    it('fails closed on unreadable strict registry when non-strict read shows an active Codex binding', async () => {
+        record.sessions.target.active = true
+        mocks.findRuntime.mockResolvedValue(undefined)
+        mocks.readRuntimes.mockImplementation(async (options?: { strict?: boolean }) => {
+            if (options?.strict) throw new Error('corrupt registry')
+            return [record]
+        })
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.reapOrphans).not.toHaveBeenCalled()
+    })
+
+    it('fails closed on unreadable strict registry when non-strict read shows shared root siblings', async () => {
+        record.sessions.target = { threadId: 'thread', namespace: 'test', active: false }
+        record.sessions.sibling = { threadId: 'other', namespace: 'test', active: true }
+        mocks.findRuntime.mockResolvedValue(undefined)
+        mocks.readRuntimes.mockImplementation(async (options?: { strict?: boolean }) => {
+            if (options?.strict) throw new Error('corrupt registry')
+            return [record]
+        })
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.reapOrphans).not.toHaveBeenCalled()
+    })
+
+    it('preserves the non-Codex stop behavior when the strict registry is unreadable', async () => {
+        mocks.findRuntime.mockResolvedValue(undefined)
+        mocks.readRuntimes.mockImplementation(async (options?: { strict?: boolean }) => {
+            if (options?.strict) throw new Error('corrupt registry')
+            return []
+        })
+
+        await expect(stopSession('plain-non-codex')).resolves.toBe('unknown')
+    })
+
+    it('fails closed on unreadable strict registry for a recovered shared Codex session', async () => {
+        mocks.findRuntime.mockResolvedValue(undefined)
+        mocks.readRuntimes.mockImplementation(async (options?: { strict?: boolean }) => {
+            if (options?.strict) throw new Error('corrupt registry')
+            return []
+        })
+
+        await expect(stopSession('recovered-session')).resolves.toBe('still_alive')
+        expect(mocks.reapOrphans).not.toHaveBeenCalled()
     })
 })

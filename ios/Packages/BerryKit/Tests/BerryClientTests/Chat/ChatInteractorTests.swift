@@ -1943,6 +1943,28 @@ struct ChatInteractorTests {
         #expect(removals.isEmpty)
     }
 
+    /// A Codex resume fence the hub has not reconciled asks for archive, not
+    /// "archive first because active" and not the unlocalized generic failure.
+    @Test func deleteConflictGuidesCodexResumePending() async throws {
+        let harness = try await ChatInteractionHarness(detail: chatDetail(active: false))
+        var removals: [String] = []
+        harness.store.onSessionRemoved = { removals.append($0) }
+
+        await harness.performer.script(
+            "DELETE", "/api/sessions/sess-1",
+            status: 409,
+            json: #"{"code":"codex_resume_pending","error":"Codex resume startup is unconfirmed; archive to confirm termination before deleting."}"#
+        )
+        harness.interactor.deleteSession()
+        #expect(await eventually {
+            harness.events.contains(.notice(
+                String(localized: "Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.")
+            ))
+        })
+        #expect(!harness.events.contains(.notice("Failed to delete session")))
+        #expect(removals.isEmpty)
+    }
+
     @Test func reopenWithASupersedingIdMovesTheDraftAndRenavigates() async throws {
         let harness = try await ChatInteractionHarness(detail: chatDetail(active: false))
         await harness.performer.serve(

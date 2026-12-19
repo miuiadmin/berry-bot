@@ -5205,6 +5205,29 @@
         }
       }
     },
+    "Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除できませんでした：Codex の再開起動が未確認です — 先にセッションをアーカイブして終了を確認してから削除してください。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалено: запуск возобновления Codex не подтверждён — сначала архивируйте сессию, чтобы подтвердить завершение, затем удалите её."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未删除：Codex 恢复启动尚未确认——请先归档会话以确认终止，然后再删除。"
+          }
+        }
+      }
+    },
     "Copy" : {
       "extractionState" : "manual",
       "localizations" : {

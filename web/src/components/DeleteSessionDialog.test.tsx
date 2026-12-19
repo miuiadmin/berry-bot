@@ -103,6 +103,35 @@ describe('DeleteSessionDialog shared archive progress', () => {
         expect(await screen.findByText(/Not deleted/i)).toBeInTheDocument()
     })
 
+    it('guides a codex_resume_pending conflict to archive instead of claiming a live job', async () => {
+        const state = setup()
+        const body = JSON.stringify({
+            code: 'codex_resume_pending',
+            error: 'Codex resume startup is unconfirmed; archive to confirm termination before deleting.',
+        })
+        const remove = vi.fn().mockRejectedValueOnce(new ApiError('conflict', 409, 'codex_resume_pending', body))
+        render(<DeleteSessionDialog isOpen sessionId="A" api={state.api}
+            description="Delete?" onClose={state.onClose} isPending={false} onConfirm={remove} />, { wrapper: state.wrapper })
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        expect(await screen.findByText(en['dialog.delete.codexResumePending']!)).toBeInTheDocument()
+        expect(screen.queryByText(/still reporting/)).not.toBeInTheDocument()
+        expect(state.onClose).not.toHaveBeenCalled()
+    })
+
+    it('keeps the hub error sentence for an unknown 409 instead of a raw HTTP envelope', async () => {
+        const state = setup()
+        const body = JSON.stringify({
+            code: 'history_action_in_flight',
+            error: 'A history action is still running for this session.',
+        })
+        const remove = vi.fn().mockRejectedValueOnce(new ApiError('HTTP 409 Conflict: ' + body, 409, 'history_action_in_flight', body))
+        render(<DeleteSessionDialog isOpen sessionId="A" api={state.api}
+            description="Delete?" onClose={state.onClose} isPending={false} onConfirm={remove} />, { wrapper: state.wrapper })
+        fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+        expect(await screen.findByText('A history action is still running for this session.')).toBeInTheDocument()
+        expect(screen.queryByText(/HTTP 409/)).not.toBeInTheDocument()
+    })
+
     it('updates an already-open dialog when another view starts archiving', async () => {
         const state = setup()
         render(state.dialog(), { wrapper: state.wrapper })

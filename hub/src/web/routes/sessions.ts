@@ -204,6 +204,9 @@ function sessionDeleteConflictCodeForMessage(message: string): SessionDeleteConf
     if (message.startsWith('Cannot delete active session')) {
         return 'session_active'
     }
+    if (message.startsWith('Codex resume startup is unconfirmed')) {
+        return 'codex_resume_pending'
+    }
     return null
 }
 
@@ -1533,6 +1536,9 @@ export function createSessionsRoutes(
         try {
             await engine.archiveSession(sessionResult.sessionId)
         } catch (error) {
+            if (error instanceof SessionDeleteConflict) {
+                return c.json({ code: error.code, error: error.message }, 409)
+            }
             if (error instanceof ArchiveCleanupError) {
                 return c.json({ error: error.message, code: error.code }, error.status)
             }

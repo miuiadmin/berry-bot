@@ -656,6 +656,7 @@ export default {
   'dialog.delete.scratchlist.other': 'This will also delete {n} scratchlist entries.',
   'dialog.delete.attachedJob': 'This session still has a live long-running job. The hub will not delete the session while it reports — wait for it to finish.',
   'dialog.delete.attachedJobConflict': 'Not deleted: a background job of this session is still reporting. Wait for it to finish, then delete the session again.',
+  'dialog.delete.codexResumePending': 'Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.',
   'dialog.delete.clearStaleJob': 'Also delete the stale background-job record “{job}” — its supervisor stopped reporting, so the hub treats it as a leftover.',
   'dialog.delete.clearStaleJobs': 'Also delete {n} stale background-job records — their supervisors stopped reporting, so the hub treats them as leftovers.',
   'dialog.delete.confirm': 'Delete',

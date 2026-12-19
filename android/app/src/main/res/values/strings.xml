@@ -1044,6 +1044,7 @@
     <string name="sessions_rename_saving">Saving…</string>
     <string name="sessions_delete_pending">Deleting…</string>
     <string name="sessions_delete_conflict">Not deleted: a background job of this session is still reporting. Wait for it to finish, then delete the session again.</string>
+    <string name="sessions_delete_codex_resume_pending">Not deleted: Codex resume startup is unconfirmed — archive the session first to confirm termination, then delete it.</string>
     <string name="sessions_delete_live_meter">“%1$s” is still reporting. Wait for it to finish before deleting the session; no further archive is needed.</string>
     <string name="sessions_rename_placeholder">Session name</string>
     <string name="sessions_delete_title">Delete Session</string>
