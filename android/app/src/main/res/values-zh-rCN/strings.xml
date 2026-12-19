@@ -342,7 +342,8 @@
     <string name="settings_about_update_ready">版本 %1$s 已下载，安装后完成更新。</string>
     <string name="settings_about_update_install">安装</string>
     <string name="settings_about_update_retry">重试</string>
-    <string name="settings_about_update_unknown_sources">系统尚未允许本应用安装应用包。请在即将打开的设置中开启「允许来自此来源」，然后再次点按「安装」。</string>
+    <string name="settings_about_update_unknown_sources">系统尚未允许本应用安装应用包。点这里：打开的设置里有那个开关（「允许来自此来源」或「安装未知应用」），打开后回来再点「安装」。</string>
+    <string name="settings_about_update_unknown_sources_no_page">没能打开对应的设置页。请到 系统设置 → 应用 → Berry Bot → 安装未知应用 里允许，再回来点「安装」。</string>
     <string name="settings_about_update_no_installer">本机没有可以安装该应用包的应用。</string>
     <string name="settings_about_update_error_offline">无网络连接，请检查网络后重试。</string>
     <string name="settings_about_update_error_rate_limited">GitHub 限制了本机的请求频率，请稍后重试。</string>

@@ -209,12 +209,13 @@ class SettingsUpdateSectionTest {
 
         compose.onNodeWithTag("settings-update-notice").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(
-            "Android has not allowed this app to install packages. Turn on “Allow from this source” in the settings this opens, then tap Install again.",
+            "Android has not allowed this app to install packages. Tap here: the settings it opens has the switch (“Allow from this source” or “Install unknown apps”) — turn it on, come back and tap Install again.",
         ).assertIsDisplayed()
         compose.onNodeWithTag("settings-update-notice").performClick()
         compose.runOnIdle { assertEquals(1, opened) }
         // The install button is still there: a retry is the point of the sentence.
-        compose.onNodeWithTag("settings-update-install").assertIsDisplayed()
+        // (The longer notice pushes it down the page, so scroll to it first.)
+        compose.onNodeWithTag("settings-update-install").performScrollTo().assertIsDisplayed()
     }
 
     @Test

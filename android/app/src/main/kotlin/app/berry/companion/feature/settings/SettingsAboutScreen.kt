@@ -177,7 +177,12 @@ internal fun SettingsAboutScreen(gateway: SettingsBackupGateway, onBack: () -> U
             onDownload = updates::downloadUpdate,
             onInstall = updates::installUpdate,
             onRetry = updates::retry,
-            onOpenInstallSettings = { graph.updateInstaller.openUnknownSourcesSettings() },
+            onOpenInstallSettings = {
+                // 打不开任何设置页（个别 OEM 全都没有）时说清楚去哪儿手动开，而不是点了没反应。
+                if (!graph.updateInstaller.openUnknownSourcesSettings()) {
+                    toasts.show(BerryToastWords(title = context.getString(R.string.settings_about_update_unknown_sources_no_page)))
+                }
+            },
         ),
         crashLog = crashLog,
         onCopyCrashLog = {

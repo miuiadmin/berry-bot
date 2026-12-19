@@ -336,7 +336,8 @@
     <string name="settings_about_update_ready">Version %1$s is downloaded. Install it to finish.</string>
     <string name="settings_about_update_install">Install</string>
     <string name="settings_about_update_retry">Retry</string>
-    <string name="settings_about_update_unknown_sources">Android has not allowed this app to install packages. Turn on “Allow from this source” in the settings this opens, then tap Install again.</string>
+    <string name="settings_about_update_unknown_sources">Android has not allowed this app to install packages. Tap here: the settings it opens has the switch (“Allow from this source” or “Install unknown apps”) — turn it on, come back and tap Install again.</string>
+    <string name="settings_about_update_unknown_sources_no_page">No settings page for this could be opened. Go to System Settings → Apps → Berry Bot → Install unknown apps, allow it, then tap Install again.</string>
     <string name="settings_about_update_no_installer">No app on this device can install the downloaded package.</string>
     <string name="settings_about_update_error_offline">No network — check the connection and retry.</string>
     <string name="settings_about_update_error_rate_limited">GitHub is limiting requests from this device. Try again later.</string>

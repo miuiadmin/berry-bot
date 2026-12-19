@@ -318,7 +318,8 @@
     <string name="settings_about_update_ready">バージョン %1$s をダウンロードしました。インストールすると更新が完了します。</string>
     <string name="settings_about_update_install">インストール</string>
     <string name="settings_about_update_retry">再試行</string>
-    <string name="settings_about_update_unknown_sources">このアプリにはパッケージのインストールがまだ許可されていません。開く設定で「この提供元を許可」をオンにしてから、もう一度「インストール」をタップしてください。</string>
+    <string name="settings_about_update_unknown_sources">このアプリにはまだインストールが許可されていません。ここをタップして開く設定で「この提供元を許可」または「不明なアプリのインストール」をオンにし、戻ってからもう一度「インストール」をタップしてください。</string>
+    <string name="settings_about_update_unknown_sources_no_page">該当する設定画面を開けませんでした。システム設定 → アプリ → Berry Bot → 不明なアプリのインストール で許可してください。</string>
     <string name="settings_about_update_no_installer">この端末にはダウンロードしたパッケージをインストールできるアプリがありません。</string>
     <string name="settings_about_update_error_offline">ネットワークがありません。接続を確認して再試行してください。</string>
     <string name="settings_about_update_error_rate_limited">GitHub がこの端末からのリクエストを制限しています。しばらくしてから再試行してください。</string>

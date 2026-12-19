@@ -1,6 +1,7 @@
 package app.berry.companion.feature.settings
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -49,6 +50,25 @@ interface UpdateInstaller {
     fun openUnknownSourcesSettings(): Boolean
 }
 
+/**
+ * The settings screens「允许安装未知应用」may live on, in the order to try them. Split out of
+ * [SystemUpdateInstaller] so a JVM test can pin the order (ColorOS has no page for the first one).
+ */
+internal fun unknownSourcesIntents(packageName: String): List<Intent> {
+    val packageUri = Uri.parse("package:$packageName")
+    return listOf(
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri),
+        // ColorOS / Realme UI 的「安装未知应用」页面：没有 AOSP 的那个 Action，但设置里常有这个 Activity。
+        Intent().setComponent(
+            ComponentName("com.android.settings", "com.android.settings.Settings\$AppInstallSettingsActivity")
+        ).putExtra("packageName", packageName),
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS),
+    ).onEach { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+}
+
 /** The real one: [FileProvider] grant out, package manager answer back. */
 class SystemUpdateInstaller(private val context: Context) : UpdateInstaller {
 
@@ -78,16 +98,33 @@ class SystemUpdateInstaller(private val context: Context) : UpdateInstaller {
     }
 
     override fun openUnknownSourcesSettings(): Boolean {
-        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            context.startActivity(intent)
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        } catch (_: SecurityException) {
-            false
+        for (intent in unknownSourcesCandidates()) {
+            if (startActivitySafely(intent)) return true
         }
+        return false
+    }
+
+    /**
+     * Where「允许安装未知应用」could live, most specific first:
+     *
+     *  1. this app's own switch (`ACTION_MANAGE_UNKNOWN_APP_SOURCES` + package) — the AOSP page;
+     *  2. the same screen without a package: the list of apps that can install, for OEMs that only ship that one;
+     *  3. this app's system info page (`ACTION_APPLICATION_DETAILS_SETTINGS`) — ColorOS / OriginOS / HyperOS keep
+     *     「安装未知应用」 inside it, and the page always exists;
+     *  4. the app-list settings page, as a last resort.
+     *
+     * ColorOS 17 has no activity for (1): the first version caught that and returned false, so the notice on the
+     * update panel was a dead tap with no way to grant the permission anywhere (2026-12-19).
+     */
+    private fun unknownSourcesCandidates(): List<Intent> = unknownSourcesIntents(context.packageName)
+
+    private fun startActivitySafely(intent: Intent): Boolean = try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     /** The provider declared in the manifest for `cache/updates/`. */

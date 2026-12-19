@@ -336,7 +336,8 @@
     <string name="settings_about_update_ready">Версия %1$s загружена. Установите её, чтобы завершить обновление.</string>
     <string name="settings_about_update_install">Установить</string>
     <string name="settings_about_update_retry">Повторить</string>
-    <string name="settings_about_update_unknown_sources">Android пока не разрешает этому приложению устанавливать пакеты. Включите «Разрешить из этого источника» в открывшихся настройках и нажмите «Установить» снова.</string>
+    <string name="settings_about_update_unknown_sources">Система ещё не разрешила этому приложению устанавливать пакеты. Нажмите здесь: в открывшихся настройках включите «Разрешить из этого источника» или «Установка неизвестных приложений», затем вернитесь и снова нажмите «Установить».</string>
+    <string name="settings_about_update_unknown_sources_no_page">Не удалось открыть нужный экран настроек. Откройте Системные настройки → Приложения → Berry Bot → Установка неизвестных приложений и разрешите вручную.</string>
     <string name="settings_about_update_no_installer">На этом устройстве нет приложения, способного установить загруженный пакет.</string>
     <string name="settings_about_update_error_offline">Нет сети — проверьте подключение и повторите.</string>
     <string name="settings_about_update_error_rate_limited">GitHub ограничивает запросы с этого устройства. Повторите позже.</string>
