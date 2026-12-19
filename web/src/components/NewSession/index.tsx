@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import { apiErrorMessage } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary } from '@/types/api'
+import { highestClaudeEffort, highestEffortLevel } from '@berry/protocol'
 import { CREATABLE_AGENT_FLAVORS, getYoloToggleMigrationMode, usesNativePermissionSelect, usesSharedPermissionModeState, usesSessionModelReasoningEffort, getAgyModelChoices, splitAgyModelSelection, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, parseDshModelValue } from '@berry/protocol'
 import type { AgentAvailabilityEntry, CodexCollaborationMode, PermissionModeOf, Flavors, PermissionMode, CopilotAgentMode } from '@berry/protocol'
 import { codexModelAdvertisesFastTier } from '@/components/AssistantChat/codexFastMode'
@@ -102,6 +103,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { formatRunnerSpawnError } from '../../utils/formatRunnerSpawnError'
 import { markCodexSessionsImported } from '@/lib/codexImportedSessions'
 import { useToast } from '@/lib/toast-context'
+import { getHighestThinkingLevel } from '@/components/AssistantChat/piThinkingLevelOptions'
 
 
 
@@ -181,6 +183,10 @@ export function NewSession(props: {
     const pendingCursorBaseRef = useRef<string | null>(null)
     const [effort, setEffort] = useState<LaunchEffort>('auto')
     const [modelReasoningEffort, setModelReasoningEffort] = useState<CodexReasoningEffort>('default')
+    // 用户亲手选过档位之后才停下「补默认档」——此前不选就是「不传」，等于把强度交给 agent 自己的默认，
+    // 多数模型是中等甚至关闭思考（2026-12-19 用户要求：默认必须最高档）。
+    const effortPickedByUserRef = useRef(false)
+    const reasoningEffortPickedByUserRef = useRef(false)
     const [opencodeSelectedModel, setOpencodeSelectedModel] = useState<string | null | undefined>(undefined)
     const [serviceTier, setServiceTier] = useState<NewSessionServiceTier>('standard')
     const [collaborationMode, setCollaborationMode] = useState<CodexCollaborationMode>('default')
@@ -930,6 +936,8 @@ export function NewSession(props: {
         value: level,
         label: level === 'xhigh' ? 'XHigh' : level.charAt(0).toUpperCase() + level.slice(1)
     })) ?? []
+    /** 「没选过档位就用最高档」时，grok / agy 的选项表来自机器目录。 */
+    const effortOptionsForDefault = agent === 'grok' ? grokEffortOptions : agent === 'agy' ? agyEffortOptions : []
     const dshModelsState = useDshModelsForMachine({
         api: props.api,
         machineId,
@@ -1010,6 +1018,7 @@ export function NewSession(props: {
             setEffort('auto')
         }
     }, [claudeModelsState.availableModels, model, effort])
+
     // Pi models are grouped by provider (optionSource: 'machine' in the agent
     // config descriptor). Option values are provider-qualified
     // (`provider/modelId`) so two providers sharing a modelId stay distinct;
@@ -1152,6 +1161,36 @@ export function NewSession(props: {
             setModelReasoningEffort('default')
         }
     }, [agent, dshEffortOptions, modelReasoningEffort])
+    // 没有选过档位时补最高档：Claude 取该模型支持的最高一档，其余 agent 取各自选项表的最后一档。
+    useEffect(() => {
+        if (effortPickedByUserRef.current) return
+        if (agent === 'claude') {
+            const levels = getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)
+            const highest = highestClaudeEffort(levels)
+            if (effort !== highest) setEffort(highest)
+            return
+        }
+        if (agent === 'pi') {
+            if (!piSelectedModel || piSelectedModel.reasoning === false) return
+            const highest = getHighestThinkingLevel(piSelectedModel.thinkingLevelMap)
+            if (highest && effort !== highest) setEffort(highest)
+            return
+        }
+        const highest = highestEffortLevel(effortOptionsForDefault.map((option) => option.value))
+        if (highest && effort !== highest) setEffort(highest)
+    }, [agent, model, claudeModelsState.availableModels, effort, piSelectedModel, effortOptionsForDefault])
+
+    useEffect(() => {
+        if (reasoningEffortPickedByUserRef.current) return
+        if (!usesSessionModelReasoningEffort(agent)) return
+        const options = agent === 'codex'
+            ? codexSupportedReasoningEfforts
+            : agent === 'dsh'
+                ? (dshEffortOptions?.map((option) => option.value) ?? null)
+                : null
+        const highest = highestEffortLevel(options ?? null)
+        if (highest && modelReasoningEffort !== highest) setModelReasoningEffort(highest)
+    }, [agent, codexSupportedReasoningEfforts, dshEffortOptions, modelReasoningEffort])
 
     useEffect(() => {
         if (agent !== 'agy' || agyModelsState.isLoading || agyModelsState.error
@@ -2323,16 +2362,30 @@ export function NewSession(props: {
                         : agent === 'cursor'
                         ? (model === 'auto' || !model ? 'auto' : model)
                         : (model !== 'auto' ? model : undefined)
+            // 没选过档位就按最高档创建（不是「不传」）：忘了选不该等于悄悄关掉思考。
+            const fallbackEffort = agent === 'claude'
+                ? highestClaudeEffort(getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels))
+                : agent === 'pi'
+                    ? (piSelectedModel && piSelectedModel.reasoning !== false
+                        ? getHighestThinkingLevel(piSelectedModel.thinkingLevelMap) ?? undefined
+                        : undefined)
+                    : highestEffortLevel(effortOptionsForDefault.map((option) => option.value)) ?? undefined
             const resolvedEffort = (agent === 'claude' || agent === 'grok' || agent === 'pi'
                 || (agent === 'agy' && agySelectedModel !== null
                     && (!agySelectedChoice || agySelectedChoice.supportedEfforts.some((level) => level === effort)))) && effort !== 'auto'
                 ? effort
-                : undefined
+                : fallbackEffort
             const resolvedModelReasoningEffort = usesSessionModelReasoningEffort(agent) && modelReasoningEffort !== 'default'
                 ? modelReasoningEffort
                 : (agent === 'dsh' && modelReasoningEffort !== 'default' && dshEffortOptions?.some((option) => option.value === modelReasoningEffort)
                     ? modelReasoningEffort
-                    : undefined)
+                    : highestEffortLevel(
+                        agent === 'codex'
+                            ? codexSupportedReasoningEfforts
+                            : agent === 'dsh'
+                                ? dshEffortOptions?.map((option) => option.value) ?? null
+                                : null
+                    ) ?? undefined)
             const preferredLaunchSettings = {
                 model: agent === 'agy'
                     ? (agySelectedModel ?? 'auto')
@@ -2968,9 +3021,15 @@ export function NewSession(props: {
                 <EffortField
                     agent={agent}
                     effort={effort}
-                    onEffortChange={setEffort}
+                    onEffortChange={(value) => {
+                        effortPickedByUserRef.current = true
+                        setEffort(value)
+                    }}
                     reasoningEffort={modelReasoningEffort}
-                    onReasoningEffortChange={setModelReasoningEffort}
+                    onReasoningEffortChange={(value) => {
+                        reasoningEffortPickedByUserRef.current = true
+                        setModelReasoningEffort(value)
+                    }}
                     isDisabled={isFormDisabled || (agent === 'codex' && codexModelsState.isLoading)}
                     grokOptions={agent === 'grok' ? grokEffortOptions : undefined}
                     agyOptions={agyEffortOptions}

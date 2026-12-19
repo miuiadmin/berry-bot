@@ -10,6 +10,7 @@ import app.berry.protocol.wire.LocalSessionItem
 import app.berry.protocol.wire.PeerSpawnDefaults
 import app.berry.protocol.wire.SpawnSessionRequest
 import kotlinx.serialization.Serializable
+import app.berry.protocol.catalog.ClaudeEfforts
 
 /**
  * New-session form model + the pure mapping/validation logic around it.
@@ -273,10 +274,11 @@ object NewSessionLogic {
             directory = form.trimmedDirectory,
             agent = agent,
             model = resolvedModel,
-            effort = if ((agent == "claude" || agent == "grok" || agent == "pi") && form.effort != "auto") {
-                form.effort
-            } else {
-                null
+            // 没选过就按最高档创建（不是「不传」）：忘了选不该等于悄悄关掉思考。
+            effort = when {
+                agent == "claude" -> form.effort.takeIf { it != "auto" } ?: ClaudeEfforts.DEFAULT
+                (agent == "grok" || agent == "pi") && form.effort != "auto" -> form.effort
+                else -> null
             },
             modelReasoningEffort = if ((agent == "codex" || agent == "opencode") && form.modelReasoningEffort != "default") {
                 form.modelReasoningEffort

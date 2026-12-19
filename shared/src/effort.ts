@@ -10,3 +10,25 @@ export const CLAUDE_EFFORT_LABELS = {
 
 export type ClaudeEffortLevel = keyof typeof CLAUDE_EFFORT_LABELS
 export const CLAUDE_EFFORT_LEVELS = Object.keys(CLAUDE_EFFORT_LABELS) as ClaudeEffortLevel[]
+
+/**
+ * 没有明确选择时的默认档位：**最高档**。
+ *
+ * 以前不选就是「不传」，等于把强度交给 agent 自己的默认（多数模型是中等甚至关闭思考），
+ * 忘记选一次就悄悄降级。现在把「最高」写成协议里的约定，Web / Android / CLI 都从这里取。
+ */
+export const DEFAULT_CLAUDE_EFFORT: ClaudeEffortLevel = 'max'
+
+/** 升序档位表里的最高一档；空表返回 null（没有可选项时就不传）。 */
+export function highestEffortLevel<T extends string>(levels: readonly T[] | null | undefined): T | null {
+    if (!levels || levels.length === 0) return null
+    return levels[levels.length - 1] ?? null
+}
+
+/** Claude 模型支持的档位（`supported` 为空/未给出时用全部已知档位）里的最高一档。 */
+export function highestClaudeEffort(supported?: readonly string[] | null): ClaudeEffortLevel {
+    const levels = supported && supported.length > 0
+        ? CLAUDE_EFFORT_LEVELS.filter((level) => supported.includes(level))
+        : CLAUDE_EFFORT_LEVELS
+    return (highestEffortLevel(levels) ?? DEFAULT_CLAUDE_EFFORT) as ClaudeEffortLevel
+}

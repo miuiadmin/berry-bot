@@ -77,6 +77,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import app.berry.protocol.catalog.ClaudeEfforts
 
 // ------------------------------------------------------------- UI models --
 
@@ -1015,6 +1016,10 @@ class NewSessionViewModel(
             )
         }
         applyPreferredLaunchSettings(form.value.machineId, agent)
+        // 没有记下档位时补最高档（web 同款）：忘了选不该等于悄悄关掉思考。
+        if (form.value.agent == "claude" && form.value.effort == "auto") {
+            form.update { it.copy(effort = ClaudeEfforts.DEFAULT) }
+        }
         pendingCursorBase = null
         // Codex import state exists only for the codex flavor (web effect on
         // `agent !== 'codex'`); the pi twin clears on any agent switch away

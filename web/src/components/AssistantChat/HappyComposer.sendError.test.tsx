@@ -396,10 +396,15 @@ describe('HappyComposer send-error atomic restore', () => {
 
         render(<CodexComposer />)
 
+        // 会话没有档位时输入框自己补最高档（`high`），循环从那里开始。
+        expect(onModelReasoningEffortChange).toHaveBeenCalledTimes(1)
+        expect(onModelReasoningEffortChange).toHaveBeenLastCalledWith('high')
+        onModelReasoningEffortChange.mockClear()
+
         const shortcut = { key, shiftKey: true }
         expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
         expect(onModelReasoningEffortChange).not.toHaveBeenCalled()
-        for (const effort of ['high', 'low', 'medium']) {
+        for (const effort of ['low', 'medium', 'high']) {
             expect(fireEvent.keyDown(input(), shortcut)).toBe(false)
             expect(onModelReasoningEffortChange).toHaveBeenLastCalledWith(effort)
         }
@@ -498,16 +503,21 @@ describe('HappyComposer send-error atomic restore', () => {
         }
 
         render(<CodexComposer />)
+        // 没选过档位 → 输入框补最高档 `max`。
+        expect(onModelReasoningEffortChange).toHaveBeenCalledTimes(1)
+        expect(onModelReasoningEffortChange).toHaveBeenLastCalledWith('max')
+        onModelReasoningEffortChange.mockClear()
+
         const increase = { key: 'ArrowUp', shiftKey: true }
         const decrease = { key: 'ArrowDown', shiftKey: true }
         expect(fireEvent.keyDown(document.body, increase)).toBe(true)
         expect(fireEvent.keyDown(document.body, decrease)).toBe(true)
         expect(onModelReasoningEffortChange).not.toHaveBeenCalled()
 
-        for (const shortcut of [increase, increase, increase, decrease, decrease, decrease, decrease]) {
+        for (const shortcut of [decrease, decrease, decrease, increase, increase, increase, increase]) {
             expect(fireEvent.keyDown(input(), shortcut)).toBe(false)
         }
-        expect(onModelReasoningEffortChange.mock.calls.map(([effort]) => effort)).toEqual(['high', 'max', 'high', 'medium', 'low'])
+        expect(onModelReasoningEffortChange.mock.calls.map(([effort]) => effort)).toEqual(['high', 'medium', 'low', 'medium', 'high', 'max'])
     })
 
     it('collapses an expanded composer immediately when a send is submitted', () => {

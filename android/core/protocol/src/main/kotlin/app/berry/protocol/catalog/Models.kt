@@ -46,6 +46,12 @@ object ClaudeEfforts {
 
     /** `CLAUDE_EFFORT_LEVELS`. */
     val LEVELS: List<String> = LABELS.keys.toList()
+
+    /**
+     * 没有明确选择时的默认档位：最高档（`shared/src/effort.ts` 的 `DEFAULT_CLAUDE_EFFORT`）。
+     * 不传等于把强度交给 agent 自己的默认，忘记选一次就悄悄降级。
+     */
+    const val DEFAULT: String = "max"
 }
 
 /**

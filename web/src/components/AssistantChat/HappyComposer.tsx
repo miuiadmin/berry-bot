@@ -77,6 +77,7 @@ import { resolveMessageDeliveryMode, type ComposerSendIntent } from '@/lib/messa
 import type { CreateSessionTaskRequest, MessageDeliveryMode } from '@berry/protocol'
 import { moveAttachmentId, orderItemsById, reconcileAttachmentOrder, replaceAttachmentId, type AttachmentDropPosition } from '@/lib/attachmentOrder'
 import type { AttachmentRetryHandler } from './AttachmentItem'
+import { highestEffortLevel } from '@berry/protocol'
 
 export interface TextInputState {
     text: string
@@ -1231,6 +1232,7 @@ export function HappyComposer(props: {
         [piModels, piSelectedModel, model]
     )
 
+
     // Pi: reset effort to highest supported level when model changes and current level is unsupported
     useEffect(() => {
         if (!effort || !selectedPiModel || !onEffortChange) return
@@ -1792,6 +1794,7 @@ export function HappyComposer(props: {
 
     const handleModelReasoningEffortChange = useCallback((nextModelReasoningEffort: string | null) => {
         if (!onModelReasoningEffortChange || controlsDisabled) return
+        effortDefaultedRef.current = true
         onModelReasoningEffortChange(nextModelReasoningEffort)
         dismissSettings()
         haptic('light')
@@ -1799,6 +1802,7 @@ export function HappyComposer(props: {
 
     const handleEffortChange = useCallback((nextEffort: string | null) => {
         if (!onEffortChange || configurationControlsDisabled) return
+        effortDefaultedRef.current = true
         onEffortChange(nextEffort)
         dismissSettings()
         haptic('light')
@@ -1843,6 +1847,32 @@ export function HappyComposer(props: {
         && (!selectedPiModel || selectedPiModel.reasoning === false)
     const showEffortSettings = Boolean(onEffortChange && supportsEffort(agentFlavor) && !piEffortUnavailable
         && (agentFlavor !== 'agy' || availableEffortOptions?.length))
+    // 会话没有档位（新建时没选、旧会话、CLI 起的会话）时补最高档：忘了选不该等于悄悄关掉思考。
+    // 用户在这个输入框里亲手选过一次之后就不再插手（可以明确选回 Default）。
+    const effortDefaultedRef = useRef(false)
+    useEffect(() => {
+        if (effortDefaultedRef.current) return
+        if (showModelReasoningEffortSettings) {
+            if (modelReasoningEffort) { effortDefaultedRef.current = true; return }
+            const highest = highestEffortLevel(availableModelReasoningEffortOptions?.map((option) => option.value))
+            if (!highest || !onModelReasoningEffortChange || controlsDisabled) return
+            effortDefaultedRef.current = true
+            onModelReasoningEffortChange(highest)
+            return
+        }
+        if (!showEffortSettings || effort) {
+            if (effort) effortDefaultedRef.current = true
+            return
+        }
+        const highest = agentFlavor === 'pi'
+            ? getHighestThinkingLevel(selectedPiModel?.thinkingLevelMap)
+            : highestEffortLevel(claudeEffortOptions.map((option) => option.value).filter((value): value is string => Boolean(value)))
+        if (!highest || !onEffortChange || configurationControlsDisabled) return
+        effortDefaultedRef.current = true
+        onEffortChange(highest)
+    }, [agentFlavor, effort, modelReasoningEffort, showModelReasoningEffortSettings, showEffortSettings,
+        availableModelReasoningEffortOptions, claudeEffortOptions, selectedPiModel, onEffortChange,
+        onModelReasoningEffortChange, controlsDisabled, configurationControlsDisabled])
     const showFastModeSettings = Boolean(onServiceTierChange)
     const showModelAreaSettings = showModelSettings || showModelEffortSettings || showModelReasoningEffortSettings || showEffortSettings
     const showOtherSettings = showFastModeSettings || showCollaborationSettings || showCopilotAgentModeSettings
