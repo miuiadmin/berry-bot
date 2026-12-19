@@ -17,6 +17,7 @@ import {
     writeOfflineAuthHint,
     writeOfflineMeta
 } from '@/lib/offlineCache'
+import { waitBlocks, waitFor, waitRemainingMs, waitUntil, type Wait } from '@berry/protocol/wait'
 
 const AUTH_REQUEST_TIMEOUT_MS = 15_000
 
@@ -136,7 +137,8 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     const lastRefreshAttemptRef = useRef<number>(0)
     const authEpochRef = useRef<number>(0)
     const transientFailureCountRef = useRef<number>(0)
-    const nextTransientRetryAtRef = useRef<number>(0)
+    // 退避是一次等待：`null` 表示没有等待（`waitBlocks` 对 null 为不阻塞）。
+    const nextTransientRetryWaitRef = useRef<Wait | null>(null)
     const lastErrorKindRef = useRef<AuthErrorKind | null>(null)
     const activeScopeRef = useRef<string | null>(null)
 
@@ -202,7 +204,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                     return null
                 }
                 transientFailureCountRef.current = 0
-                nextTransientRetryAtRef.current = 0
+                nextTransientRetryWaitRef.current = null
                 lastErrorKindRef.current = null
                 tokenRef.current = auth.token
                 activeScopeRef.current = persistAuthHint(baseUrl, currentSource, auth)
@@ -224,7 +226,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
 
                 if (currentSource.type === 'telegram' && kind === 'not_bound') {
                     transientFailureCountRef.current = 0
-                    nextTransientRetryAtRef.current = 0
+                    nextTransientRetryWaitRef.current = null
                     tokenRef.current = null
                     if (activeScopeRef.current) {
                         void clearOfflineScope(activeScopeRef.current)
@@ -238,7 +240,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
 
                 if (kind === 'rejected') {
                     transientFailureCountRef.current = 0
-                    nextTransientRetryAtRef.current = 0
+                    nextTransientRetryWaitRef.current = null
                     tokenRef.current = null
                     if (activeScopeRef.current) {
                         void clearOfflineScope(activeScopeRef.current)
@@ -260,7 +262,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
 
                 if (kind === 'redirected') {
                     transientFailureCountRef.current = 0
-                    nextTransientRetryAtRef.current = 0
+                    nextTransientRetryWaitRef.current = null
                     setTransientRetryTick(0)
                     const isExpired = expMs !== null ? Date.now() >= expMs : false
                     if (!hasActiveToken || isExpired || options?.hardFail) {
@@ -279,7 +281,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                     ...(error.status === 503 && error.code === TELEGRAM_AUTH_DISABLED_MESSAGE ? { diagnostic: TELEGRAM_AUTH_DISABLED_MESSAGE } : {}) } : {} })
                 const attempt = transientFailureCountRef.current + 1
                 transientFailureCountRef.current = attempt
-                nextTransientRetryAtRef.current = Date.now() + getTransientRetryDelayMs(attempt, hasActiveToken)
+                nextTransientRetryWaitRef.current = waitFor('auth:transient-retry', getTransientRetryDelayMs(attempt, hasActiveToken), Date.now())
                 setTransientRetryTick((tick) => tick + 1)
                 if (!hasActiveToken) {
                     setNeedsBinding(false)
@@ -322,7 +324,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                 return
             }
             transientFailureCountRef.current = 0
-            nextTransientRetryAtRef.current = 0
+            nextTransientRetryWaitRef.current = null
             lastErrorKindRef.current = null
             refreshPromiseRef.current = null
             setTransientRetryTick(0)
@@ -378,7 +380,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         refreshPromiseRef.current = null
         lastRefreshAttemptRef.current = 0
         transientFailureCountRef.current = 0
-        nextTransientRetryAtRef.current = 0
+        nextTransientRetryWaitRef.current = null
         lastErrorKindRef.current = null
         activeScopeRef.current = null
         setTransientRetryTick(0)
@@ -445,12 +447,12 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
             if (transientFailureCountRef.current <= 0 || isHidden) {
                 return
             }
-            delayMs = Math.max(0, nextTransientRetryAtRef.current - Date.now())
+            delayMs = waitRemainingMs(nextTransientRetryWaitRef.current ?? waitUntil('auth:transient-retry', Date.now(), 'retry'), Date.now())
         } else if (transientFailureCountRef.current > 0) {
             if (isHidden) {
                 return
             }
-            delayMs = Math.max(0, nextTransientRetryAtRef.current - Date.now())
+            delayMs = waitRemainingMs(nextTransientRetryWaitRef.current ?? waitUntil('auth:transient-retry', Date.now(), 'retry'), Date.now())
         } else {
             const expMs = decodeJwtExpMs(token)
             if (!expMs) {
@@ -522,7 +524,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         }
         const now = Date.now()
         if (transientFailureCountRef.current > 0) {
-            if (now < nextTransientRetryAtRef.current) {
+            if (waitBlocks(nextTransientRetryWaitRef.current, now)) {
                 return null
             }
             return await refreshAuth({ force: true })

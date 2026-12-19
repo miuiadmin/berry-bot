@@ -35,6 +35,7 @@ import {
     getQueuedMessagePreview,
     pendingSchedulesEqual,
 } from '@/lib/queuedMessageRules'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 /** Sessions older than 0.2.13 have no `verify-delivery` listener; never offer a check they cannot answer. */
 function isLegacyVerifySessionVersion(version: string | null | undefined): boolean {
@@ -760,7 +761,8 @@ function useQueuedMessageActions(input: {
                 // Future-scheduled rows mature through the
                 // scheduler tick; once matured the hub accepts
                 // deliver-now for them, so keep ↑ available.
-                && (msg.scheduledAt == null || msg.scheduledAt <= Date.now())
+                // 「排定的时间到了没」与别处的到期判据是同一件事（`shared/src/wait.ts`）。
+                && (msg.scheduledAt == null || deadlinePassed(msg.scheduledAt, Date.now()))
                 && computeCanCancel({ id: msg.id, localId: msg.localId, isPending: operationPending })
         )
         const deliverNowPending = deliverNow.isPending

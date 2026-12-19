@@ -34,6 +34,7 @@ import { noteSendSettled } from '@/chat/turnLatency'
 import { isQueuedOperationPending } from '@/lib/queued-edit-recovery'
 import type { MessageDeliveryMode } from '@berry/protocol'
 import { getRetryDeliveryMode } from '@/lib/messageDelivery'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 export type SendMessageInput = {
     sessionId: string
@@ -296,7 +297,7 @@ export const SEND_ORDERING_GRACE_MS = 2_000
 
 /** A send due at a time still ahead: it is not on its way to the agent now. */
 function isScheduledAhead(input: SendMessageInput): boolean {
-    return input.scheduledAt != null && input.scheduledAt > Date.now()
+    return input.scheduledAt != null && !deadlinePassed(input.scheduledAt, Date.now())
 }
 
 /**

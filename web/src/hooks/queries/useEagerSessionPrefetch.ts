@@ -11,11 +11,13 @@ import { listTimeline, warmScope } from '@/lib/timelineCache'
 import { hasWarmSessionPage, saveSessionPreview, saveWarmSessionPage, sessionPreviewBase } from '@/lib/warmSessionCache'
 import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { SESSION_DETAIL_STALE_TIME_MS } from './useSession'
-import { deadlinePassed } from '@berry/protocol/wait'
+import { waitBlocks, waitFor, waitRemainingMs, waitUntil, type Wait } from '@berry/protocol/wait'
 
 export const EAGER_PREFETCH_TOP_N = 5
 const PREFETCH_STAGGER_MS = 200
 const PAGE_COOLDOWN_MS = 10_000
+/** 没有等待时用它算剩余：0，永不阻塞。 */
+const NEVER_WAIT = waitUntil('prefetch:none', 0, 'retry')
 export const MAX_PREFETCH_IN_FLIGHT = 2
 export const SLOW_MAX_PREFETCH_IN_FLIGHT = 1
 export const PREFETCH_FAILURE_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000] as const
@@ -100,8 +102,9 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
     let leader = false
     const lifetime = new AbortController()
     let failures = 0
-    let pausedUntil = 0
-    let nextSlotAt = 0
+    // 两个等待：失败退避与每个槽之间的错峰（`null` 表示没有正在等的）。
+    let pauseWait: Wait | null = null
+    let slotWait: Wait | null = null
     const pending = new Map<string, AbortController>()
     // In-flight speculative *requests* by kind. Preemption tracks sessions
     // (`pending`); concurrency tracks requests — a preview batch is one
@@ -115,7 +118,7 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
     const currentScope = () => (api.getReadStateScope?.() ?? null) === scope
     const schedule = (delay = 0) => {
         if (!leader || stopped || timer !== undefined || !plan.jobs.length || !plan.slots) return
-        timer = setTimeout(pump, Math.max(delay, pausedUntil - Date.now(), nextSlotAt - Date.now()))
+        timer = setTimeout(pump, Math.max(delay, waitRemainingMs(pauseWait ?? NEVER_WAIT, Date.now()), waitRemainingMs(slotWait ?? NEVER_WAIT, Date.now())))
     }
     let inventoryScope: string | undefined
     const sizes = new Map<string, number>()
@@ -259,7 +262,7 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
             || pageRequests + detailRequests >= plan.slots || !currentScope()) return
         if (document.visibilityState === 'hidden' || navigator.onLine === false) return
         const now = Date.now()
-        if (!deadlinePassed(pausedUntil, now) || !deadlinePassed(nextSlotAt, now)) { schedule(); return }
+        if (waitBlocks(pauseWait, now) || waitBlocks(slotWait, now)) { schedule(); return }
         if (isSessionWarmupHeld(api) || client.isMutating()) { schedule(PREFETCH_STAGGER_MS); return }
         let earliest = Infinity
         const index = plan.jobs.findIndex(job => {
@@ -320,7 +323,7 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
         for (const job of jobs) pending.set(job.id, controller)
         if (isPage) pageRequests += 1
         else detailRequests += 1
-        nextSlotAt = now + PREFETCH_STAGGER_MS
+        slotWait = waitFor('prefetch:slot', PREFETCH_STAGGER_MS, now)
         let settled = false
         const done = (failed: boolean) => {
             if (settled) return
@@ -339,10 +342,10 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
                     // Only successes suppress work across unchanged summaries.
                     // A later plan can retry this page after the existing backoff.
                     for (const job of jobs) if (job.kind === 'page') attempted.delete(job.id)
-                    pausedUntil = Date.now() + prefetchBackoffMs(++failures)
+                    pauseWait = waitFor('prefetch:backoff', prefetchBackoffMs(++failures), Date.now())
                 } else {
                     failures = 0
-                    pausedUntil = 0
+                    pauseWait = null
                 }
             }
             schedule(PREFETCH_STAGGER_MS)
