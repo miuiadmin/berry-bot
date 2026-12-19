@@ -221,6 +221,17 @@ interface ChatSessionApi : MessagesApi, AttachmentUploadApi, AbortedSendApi, Mod
         attachmentId: String,
     ): MessageAttachmentPreview = throw UnsupportedOperationException("messageAttachmentPreview not wired")
 
+    /**
+     * 同上，但在读响应体时报进度（已收字节、总字节——服务端没给 `Content-Length` 时为 null）。
+     * 默认实现退回到无进度的 [messageAttachmentPreview]，所以既有的桩与假实现都不必改。
+     */
+    suspend fun messageAttachmentPreviewWithProgress(
+        sessionId: String,
+        messageId: String,
+        attachmentId: String,
+        onProgress: (loaded: Long, total: Long?) -> Unit,
+    ): MessageAttachmentPreview = messageAttachmentPreview(sessionId, messageId, attachmentId)
+
     /** `GET /api/features` — hub feature discovery (input translation availability). */
     suspend fun getFeatures(): FeaturesResponse
 

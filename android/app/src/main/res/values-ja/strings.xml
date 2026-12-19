@@ -1165,6 +1165,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">エージェントにメッセージを送信…</string>
+    <string name="chat_attachment_downloading_percent">%1$d%%</string>
     <string name="chat_attachment_manual_load">読み込む</string>
     <string name="chat_attachment_uploading">アップロード中…</string>
     <string name="chat_attachment_failed_retry">失敗 — タップして再試行</string>

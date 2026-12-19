@@ -969,10 +969,14 @@ private fun AttachmentPreviewThumbnail(attachment: ChatAttachment, messageId: St
         ManualLoadAttachmentRow(attachment) { requested = true }
         return
     }
+    // 下载百分比：`null` 表示拿不到总大小（只显示占位，不显示数字）。
+    var downloadProgress by remember(attachment.id) { mutableStateOf<Int?>(null) }
     val preview by rememberLazyPreviewImage(
         messageId = messageId,
         attachmentId = attachment.id,
         fetch = interactions?.attachmentPreviewBytes,
+        fetchWithProgress = interactions?.attachmentPreviewBytesWithProgress,
+        onProgress = { percent -> downloadProgress = percent },
     )
     when (val state = preview) {
         is PreviewImage.Ready -> {
@@ -995,12 +999,26 @@ private fun AttachmentPreviewThumbnail(attachment: ChatAttachment, messageId: St
                 )
             }
         }
-        // Sized placeholder while the bytes are fetched keeps the bubble from jumping.
+        // Sized placeholder while the bytes are fetched keeps the bubble from jumping; when the hub gave
+        // a Content-Length the percentage sits in its middle (web `attachment-download-progress`).
         PreviewImage.Loading -> Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.4f),
             shape = RoundedCornerShape(10.dp),
         ) {
-            Spacer(modifier = Modifier.size(width = 120.dp, height = 90.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(width = 120.dp, height = 90.dp)
+                    .testTag("attachment-download-placeholder-${attachment.id}"),
+            ) {
+                downloadProgress?.let { percent ->
+                    Text(
+                        text = stringResource(R.string.chat_attachment_downloading_percent, percent),
+                        style = BerryTypography.wholeLines(TextStyle(fontSize = 12.sp, lineHeight = 16.sp)),
+                        modifier = Modifier.testTag("attachment-download-percent-${attachment.id}"),
+                    )
+                }
+            }
         }
         PreviewImage.Unavailable -> AttachmentChip(attachment)
     }

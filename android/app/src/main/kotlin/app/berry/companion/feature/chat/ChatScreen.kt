@@ -982,6 +982,7 @@ internal fun ChatScreen(
             isBlockTextPendingFull = viewModel::blockTextPendingFull,
             showSessionSummaryInChat = showSessionSummaryInChat,
             attachmentPreviewBytes = viewModel::attachmentPreviewBytes,
+            attachmentPreviewBytesWithProgress = viewModel::attachmentPreviewBytesWithProgress,
             autoLoadChatMedia = autoLoadChatMedia,
         )
     }

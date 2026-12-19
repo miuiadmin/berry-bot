@@ -79,6 +79,12 @@ data class ChatInteractions(
      */
     val attachmentPreviewBytes: (suspend (messageId: String, attachmentId: String) -> ByteArray?)? = null,
     /**
+     * Same fetch with progress (0..100, or null when the total is unknown) — the thumb
+     * shows it while the bytes are on their way instead of an empty placeholder.
+     */
+    val attachmentPreviewBytesWithProgress:
+        (suspend (messageId: String, attachmentId: String, onProgress: (Int?) -> Unit) -> ByteArray?)? = null,
+    /**
      * 对话页自动加载图片/附件预览（显示设置里的那个开关，web `berry-auto-load-chat-media`，默认开）。
      * 关掉后每条附件先显示文件名行 +「加载」按钮，点一下才开始取字节。
      */

@@ -58,6 +58,8 @@ fun rememberLazyPreviewImage(
     attachmentId: String,
     fetch: (suspend (messageId: String, attachmentId: String) -> ByteArray?)?,
     maxDimension: Int = 512,
+    fetchWithProgress: (suspend (String, String, (Int?) -> Unit) -> ByteArray?)? = null,
+    onProgress: ((Int?) -> Unit)? = null,
 ): State<PreviewImage> = produceState<PreviewImage>(
     initialValue = PreviewImage.Loading,
     messageId,
@@ -69,7 +71,12 @@ fun rememberLazyPreviewImage(
         return@produceState
     }
     val bytes = try {
-        fetch(messageId, attachmentId)
+        // 有带进度的取法就用它：图片在路上时缩略图上能显示百分比，而不是一块空白。
+        if (fetchWithProgress != null) {
+            fetchWithProgress(messageId, attachmentId) { percent -> onProgress?.invoke(percent) }
+        } else {
+            fetch(messageId, attachmentId)
+        }
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (_: Exception) {

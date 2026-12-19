@@ -1180,6 +1180,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">Message the agent…</string>
+    <string name="chat_attachment_downloading_percent">%1$d%%</string>
     <string name="chat_attachment_manual_load">Load</string>
     <string name="chat_attachment_uploading">Uploading…</string>
     <string name="chat_attachment_failed_retry">Failed — tap to retry</string>

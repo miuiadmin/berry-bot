@@ -1524,6 +1524,40 @@ class BerryApi internal constructor(
         }
     }
 
+    /**
+     * 同一路由，按流读响应体：每读一块报一次进度。预览是一整张图（通常几十到几百 KB），
+     * 用 [imageClient] 的磁盘缓存不变；`Content-Length` 拿不到时只报已收字节。
+     */
+    override suspend fun messageAttachmentPreviewWithProgress(
+        sessionId: String,
+        messageId: String,
+        attachmentId: String,
+        onProgress: (loaded: Long, total: Long?) -> Unit,
+    ): MessageAttachmentPreview {
+        val target = url("api", "sessions", sessionId, "messages", messageId, "attachments", attachmentId, "preview").build()
+        return imageClient.newCall(Request.Builder().url(target).build()).await().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiError.from(response.code, response.body?.string().orEmpty())
+            }
+            val body = response.body ?: return@use MessageAttachmentPreview(bytes = ByteArray(0), mimeType = response.header("Content-Type"))
+            val total = body.contentLength().takeIf { it > 0 }
+            val out = java.io.ByteArrayOutputStream()
+            onProgress(0L, total)
+            body.byteStream().use { input ->
+                val buffer = ByteArray(16 * 1024)
+                var loaded = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    loaded += read
+                    onProgress(loaded, total)
+                }
+            }
+            MessageAttachmentPreview(bytes = out.toByteArray(), mimeType = response.header("Content-Type"))
+        }
+    }
+
     /** Explicit reconciliation is available even if /health has since revoked new commands. */
     suspend fun getSessionCommandReceipt(sessionId: String, commandId: String): SessionCommandReceipt {
         requireSessionCommandId(commandId)

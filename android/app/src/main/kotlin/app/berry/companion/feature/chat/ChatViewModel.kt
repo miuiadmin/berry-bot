@@ -5860,6 +5860,26 @@ class ChatViewModel internal constructor(
      * for the rows whose message page left the preview out (`hasPreview`, web
      * `fetchMessageAttachmentPreviewBlob`).
      */
+    /**
+     * 同上，读字节时报进度（0..100，拿不到总大小时为 null）：对话页在消息里显示加载百分比。
+     * 与 [attachmentPreviewBytes] 共用缓存与错误处理。
+     */
+    suspend fun attachmentPreviewBytesWithProgress(
+        messageId: String,
+        attachmentId: String,
+        onProgress: (Int?) -> Unit,
+    ): ByteArray? = try {
+        withContext(workerContext) {
+            api.messageAttachmentPreviewWithProgress(sessionId, messageId, attachmentId) { loaded, total ->
+                onProgress(if (total != null && total > 0) ((loaded * 100) / total).toInt().coerceIn(0, 100) else null)
+            }.bytes
+        }.takeIf { it.isNotEmpty() }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        null
+    }
+
     suspend fun attachmentPreviewBytes(messageId: String, attachmentId: String): ByteArray? = try {
         withContext(workerContext) {
             api.messageAttachmentPreview(sessionId, messageId, attachmentId).bytes

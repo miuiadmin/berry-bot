@@ -1171,6 +1171,7 @@
 
     <!-- Composer (B-M3a/ce/f) -->
     <string name="chat_composer_placeholder">Сообщение агенту…</string>
+    <string name="chat_attachment_downloading_percent">%1$d%%</string>
     <string name="chat_attachment_manual_load">Загрузить</string>
     <string name="chat_attachment_uploading">Загрузка…</string>
     <string name="chat_attachment_failed_retry">Ошибка — нажмите, чтобы повторить</string>
