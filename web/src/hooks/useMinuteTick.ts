@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+const MINUTE_TICK_MS = 60_000
+
 export function useMinuteTick(enabled = true): number {
     const [tick, setTick] = useState(0)
 
@@ -8,7 +10,7 @@ export function useMinuteTick(enabled = true): number {
 
         const timer = window.setInterval(() => {
             setTick((value) => value + 1)
-        }, 60_000)
+        },MINUTE_TICK_MS)
         return () => window.clearInterval(timer)
     }, [enabled])
 

@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { StatusStrip } from '@/components/StatusStrip'
 import { useVoiceOptional } from '@/lib/voice-context'
 
+const VOICE_ERROR_BANNER_MS = 3000
+
 /**
  * A failed voice turn, said in the status column instead of over the page.
  *
@@ -21,7 +23,7 @@ export function VoiceErrorBanner() {
 
         const timer = setTimeout(() => {
             voice.setStatus('disconnected')
-        }, 3000)
+        },VOICE_ERROR_BANNER_MS)
 
         return () => clearTimeout(timer)
     }, [shouldShow, voice])

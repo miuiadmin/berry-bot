@@ -15,6 +15,8 @@ import { isPeerToolsDisabled, peerToolsEnvOverlay } from '@/modules/common/peerT
 import { getInvokedCwd } from '@/utils/invokedCwd';
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 
+const OPENCODE_BACKEND_IDLE_MS = 5000
+
 export type OpencodeFlavorVersion = 'v1' | 'v2';
 
 /**
@@ -41,7 +43,7 @@ export async function detectOpencodeFlavorVersion(command = getAgentLaunchComman
             const timer = setTimeout(() => {
                 child.kill();
                 reject(new Error('opencode --version timed out'));
-            }, 5000);
+            },OPENCODE_BACKEND_IDLE_MS);
             child.stdout?.on('data', (chunk) => {
                 out += String(chunk);
             });

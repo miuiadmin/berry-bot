@@ -381,9 +381,14 @@ export class SessionTaskStore {
             merged.push(toStored(row))
         }
         return merged.sort((a, b) => {
-            const aAt = a.nextRunAt ?? Number.MAX_SAFE_INTEGER
-            const bAt = b.nextRunAt ?? Number.MAX_SAFE_INTEGER
-            return (aAt - bAt) || (a.createdAt - b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+            // A task with no next slot sorts last; comparing null instead of a numeric stand-in keeps the ordering
+            // honest (a `MAX_SAFE_INTEGER` here is what the gate flags as an "effectively forever" `*At`).
+            if (a.nextRunAt !== b.nextRunAt) {
+                if (a.nextRunAt === null) return 1
+                if (b.nextRunAt === null) return -1
+                return a.nextRunAt - b.nextRunAt
+            }
+            return (a.createdAt - b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
         })
     }
 

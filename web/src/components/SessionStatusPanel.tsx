@@ -4,6 +4,8 @@ import type { SessionStatusData, SessionStatusSubagent } from '@/chat/sessionSta
 import { ChecklistList } from '@/components/ToolCard/checklist'
 import { useTranslation } from '@/lib/use-translation'
 
+const STATUS_PANEL_TICK_MS = 1000
+
 function Section(props: { title: string; children: ReactNode }) {
     return (
         <section className="min-w-0">
@@ -35,7 +37,7 @@ export function SessionStatusPanel({ data }: { data: SessionStatusData }) {
 
     useEffect(() => {
         if (!hasLiveElapsed) return
-        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        const timer = window.setInterval(() => setNow(Date.now()),STATUS_PANEL_TICK_MS)
         return () => window.clearInterval(timer)
     }, [hasLiveElapsed])
 

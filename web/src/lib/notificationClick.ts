@@ -1,3 +1,5 @@
+
+const NOTIFICATION_CLICK_WAIT_MS = 1000
 export const NOTIFICATION_CLICK_MESSAGE_TYPE = 'BERRY_NOTIFICATION_CLICK'
 export const NOTIFICATION_CLICK_ACK_TYPE = 'BERRY_NOTIFICATION_CLICK_HANDLED'
 /** A service worker from an older build still speaks the previous names; a click it forwards is still a click. */
@@ -89,7 +91,7 @@ async function deliverNotificationClickMessage(
     const channel = new MessageChannel()
     return new Promise((resolve) => {
         let settled = false
-        const timeoutId = setTimeout(() => finish(false), 1000)
+        const timeoutId = setTimeout(() => finish(false),NOTIFICATION_CLICK_WAIT_MS)
 
         const finish = (handled: boolean) => {
             if (settled) return

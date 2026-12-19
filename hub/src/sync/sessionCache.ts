@@ -1002,7 +1002,8 @@ export class SessionCache {
             this.refreshSession(sessionId)
             return
         }
-        if (stored.lastUserMessageAt <= (session.lastUserMessageAt ?? -Infinity)) return
+        // No `-Infinity` stand-in: "the session has no timestamp yet" is a missing value, not a very small one.
+        if (session.lastUserMessageAt !== undefined && stored.lastUserMessageAt <= session.lastUserMessageAt) return
         session.lastUserMessageAt = stored.lastUserMessageAt
         this.publisher.emit({
             type: 'session-updated',

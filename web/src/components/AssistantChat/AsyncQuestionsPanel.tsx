@@ -6,6 +6,8 @@ import { RequestUserInputFooter } from '@/components/ToolCard/RequestUserInputFo
 import { isAsyncRequestUserInput, parseRequestUserInputInput } from '@/components/ToolCard/requestUserInput'
 import { useTranslation } from '@/lib/use-translation'
 
+const QUESTION_HIGHLIGHT_MS = 1_800
+
 /** Read live requests, not the paginated transcript: old questions remain reachable. */
 export function AsyncQuestionsPanel(props: {
     api: ApiClient
@@ -53,7 +55,7 @@ export function AsyncQuestionsPanel(props: {
         highlightTimerRef.current = window.setTimeout(() => {
             setHighlightedRequestId(null)
             highlightTimerRef.current = null
-        }, 1_800)
+        },QUESTION_HIGHLIGHT_MS)
         return () => {
             window.clearTimeout(openTimer)
         }

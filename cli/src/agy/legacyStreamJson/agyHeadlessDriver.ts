@@ -22,6 +22,8 @@ import { AGY_EFFORT_LEVELS, AGY_MODEL_LABELS, splitAgyModelSelection, type AgyEf
 import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
 
+const AGY_HEADLESS_DRAIN_MS = 1500
+
 const AGY_PRINT_TIMEOUT = '30m';
 
 // Bound on consecutive turns agy fails to accept (spawn error, crash, exit
@@ -197,7 +199,7 @@ export class AgyHeadlessDriver extends RemoteLauncherBase {
             const timer = setTimeout(() => {
                 signal.removeEventListener('abort', onAbort);
                 resolve(true);
-            }, 1500);
+            },AGY_HEADLESS_DRAIN_MS);
             signal.addEventListener('abort', onAbort, { once: true });
         });
     }

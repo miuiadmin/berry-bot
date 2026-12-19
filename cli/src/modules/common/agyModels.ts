@@ -347,17 +347,19 @@ async function refreshCatalog(force: boolean): Promise<AgyCatalogFetch> {
 // (NTP, suspend/resume): an age we cannot trust is still the last thing agy told
 // us, so it stays servable, but it must never count as fresh or nothing would
 // revalidate it.
-function cachedCatalogAge(): number {
-    return cachedCatalog ? Date.now() - cachedCatalog.fetchedAt : Number.MAX_SAFE_INTEGER
+function cachedCatalogAge(): number | null {
+    return cachedCatalog ? Date.now() - cachedCatalog.fetchedAt : null
 }
 
 function isCachedCatalogFresh(): boolean {
     const age = cachedCatalogAge()
+    if (age === null) return false
     return age >= 0 && age < FRESH_TTL_MS
 }
 
 function servableCatalog(): ListAgyModelsResponse | null {
-    if (!cachedCatalog || cachedCatalogAge() >= STALE_TTL_MS) {
+    const age = cachedCatalogAge()
+    if (!cachedCatalog || age === null || age >= STALE_TTL_MS) {
         return null
     }
 

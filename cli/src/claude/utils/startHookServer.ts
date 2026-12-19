@@ -10,6 +10,8 @@ import { randomBytes } from 'node:crypto';
 import { logger } from '@/ui/logger';
 import { LOCAL_PERMISSION_TIMEOUT_SECONDS, PermissionRequestHookSchema, type PermissionRequestHook, type LocalPermissionDecision } from './localPermissionProtocol';
 
+const HOOK_REQUEST_IDLE_MS = 5000
+
 /** How long a hook request body may take before the connection is dropped. */
 const HOOK_BODY_TIMEOUT_MS = 5000
 
@@ -190,7 +192,7 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
                         res.writeHead(408).end('timeout');
                     }
                     req.destroy(new Error('Request timeout'));
-                }, 5000);
+                },HOOK_REQUEST_IDLE_MS);
 
                 try {
                     const chunks: Buffer[] = [];

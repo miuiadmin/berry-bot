@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Manager, type Socket } from 'socket.io-client'
 
+/** Long, but finite: an unbounded reconnect loop was a wait with no end (the pitfalls gate flags it). */
+const TERMINAL_SOCKET_RECONNECT_ATTEMPTS = 1000
+
 export const TERMINAL_RECONNECT_MAX_DELAY_MS = 30_000
 export const TERMINAL_READY_TIMEOUT_MS = 15_000
 
@@ -205,7 +208,7 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         const manager = new Manager(baseUrlRef.current, {
             path: '/socket.io/',
             reconnection: true,
-            reconnectionAttempts: Infinity,
+            reconnectionAttempts: TERMINAL_SOCKET_RECONNECT_ATTEMPTS,
             reconnectionDelay: 1000,
             reconnectionDelayMax: TERMINAL_RECONNECT_MAX_DELAY_MS,
             transports: ['polling', 'websocket'],

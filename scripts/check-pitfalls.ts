@@ -27,7 +27,7 @@ type Rule = {
     dirs: string[]
     extensions: string[]
     /** True when this line breaks the rule. */
-    matches: (line: string, file: string, context: { text: string; index: number }) => boolean
+    matches: (line: string, file: string, context: { text: string; index: number; offset: number }) => boolean
     /** Files the rule does not apply to (the rule's own source of truth, its tests). */
     except?: (file: string) => boolean
 }
@@ -52,10 +52,61 @@ const DELIVERY_VERDICTS = protocolValues('shared/src/deliveryVerify.ts', 'export
  */
 function elseHidesACase(text: string, index: number, subject: string, all: string[]): boolean {
     const head = text.lastIndexOf(`when (${subject})`, index)
-    if (head === -1 || index - head > 2000) return false
-    const block = text.slice(head, index)
+    if (head === -1) return false
+    // The `else` must belong to *that* `when`: scan from its opening brace and drop out as soon as the block closes.
+    // Without this, a later subjectless `when { … else -> … }` inherited the earlier block's coverage and was reported
+    // as hiding a verdict (2026-12-18 review).
+    const open = text.indexOf('{', head)
+    if (open === -1 || open > index) return false
+    let depth = 0
+    for (let i = open; i < index; i += 1) {
+        if (text[i] === '{') depth += 1
+        else if (text[i] === '}') {
+            depth -= 1
+            if (depth === 0) return false
+        }
+    }
+    if (depth === 0) return false
+    // Comments are not branches: `// SESSION_STOPPED handled below` used to count as covering the case. String literals
+    // are kept — bare-string `when` branches are a legitimate way to name a value.
+    const block = text.slice(head, index).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
     return all.some((value) => !block.includes(`"${value}"`) && !block.includes(`'${value}'`)
         && !block.includes(value.toUpperCase().replace(/-/g, '_')))
+}
+
+const stripCommentsForTimer = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+
+/** `[]` when the delay is a literal/arithmetic expression of at least a second, `null` otherwise. */
+function numericExpression(value: string): number | null {
+    const trimmed = value.replace(/[\s_]/g, '')
+    if (!/^[0-9*+]+$/.test(trimmed)) return null
+    try {
+        const total = trimmed.split('+').reduce((sum, term) =>
+            sum + term.split('*').reduce((product, factor) => product * Number(factor), 1), 0)
+        return Number.isFinite(total) ? total : null
+    } catch {
+        return null
+    }
+}
+
+/** Does the `setTimeout`/`setInterval` call that starts at or after `offset` have a delay of a second or more? */
+export function longTimerInCall(text: string, offset: number): boolean {
+    const source = stripCommentsForTimer(text.slice(offset))
+    const open = source.indexOf('(')
+    if (open === -1) return false
+    let depth = 0
+    const args: string[] = []
+    let current = ''
+    for (let i = open; i < source.length; i += 1) {
+        const character = source[i]!
+        if (character === '(') { depth += 1; if (depth === 1) continue }
+        if (character === ')') { depth -= 1; if (depth === 0) { args.push(current); break } }
+        if (character === ',' && depth === 1) { args.push(current); current = ''; continue }
+        current += character
+    }
+    if (args.length < 2) return false
+    const value = numericExpression(args[args.length - 1] ?? '')
+    return value !== null && value >= 1000
 }
 
 const isTest = (file: string) => /\.(test|spec)\.[a-z]+$/.test(file) || /\/test\//.test(file) || /\/__tests__\//.test(file)
@@ -68,21 +119,29 @@ export const RULES: Rule[] = [
         extensions: ['.ts', '.tsx'],
         // Any infinity that can be a wait: the field shapes we have used, plus `?? Infinity`, `.set(..., Infinity)` and
         // `Number.POSITIVE_INFINITY` — the three ways the first version of this rule let a forever-wait through.
-        matches: (line) =>
-            /\b\w*(At|Until)\s*:\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
-            || /\b(deadline|timeout|expiresAt|expires|retryAt|attempts)\w*\s*[:=]\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
-            || /\b\w*(At|Until|eadline|imeout|etry|xpires)\w*\s*\?\?\s*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line)
-            || /\.(set|push)\([^\n]*(Number\.POSITIVE_INFINITY|Infinity)\b/.test(line),
+        matches: (line) => {
+            // Case-insensitive (`reconnectionAttempts`), signed (`-Infinity`), and the two "effectively forever"
+            // spellings that walked past earlier versions (2026-12-18 review).
+            const forever = /(?:Number\.POSITIVE_INFINITY|\bInfinity\b|Number\.MAX_SAFE_INTEGER|2_147_483_647)/
+            // A name that *ends* in a moment word (`updatedAt`, `skeletonTouchUntil`, `callerDeadlineMs`) — a bare
+            // `at:` or an unrelated `seq:` is not a deadline (2026-12-18 review: the first pattern flagged sort keys).
+            const moment = /\b\w+(?:At|Until|Deadline\w*|Timeout\w*|Expires\w*|Attempts)\b\s*(:|\?\?|=>|=)/i
+            if (!forever.test(line)) return false
+            // An assignment of the two "never" stand-ins is a deadline whatever it is called (`NOT_ON_ITS_WAY = ...`).
+            if (/\b\w+\s*=\s*(?:Number\.MAX_SAFE_INTEGER|2_147_483_647)\b/.test(line)) return true
+            return moment.test(line) || /\.(set|push)<[^\n]*\([^\n]*(POSITIVE_INFINITY|\bInfinity\b)/.test(line)
+        },
         except: (file) => isTest(file),
     },
     {
         id: 'no-long-literal-timer',
         why: 'a long wait written as a number cannot be reviewed, named or reasoned about — the "wait with no end" class arrived as anonymous literals; a delay over a second must be a named constant so its purpose and bound are in one place',
-        dirs: ['hub/src', 'cli/src', 'shared/src'],
-        extensions: ['.ts'],
-        // The delay is the *last* argument, and the callback may contain commas — `setInterval(() => this.guard(a, b), 5_000)`
-        // walked past the first version of this rule (2026-12-17 review).
-        matches: (line) => /\b(setTimeout|setInterval)\(.*,\s*(?!0\b|\d{1,3}\b)[0-9][0-9_]*\s*\)\s*[;,)}\]]?\s*$/.test(line),
+        dirs: ['hub/src', 'cli/src', 'shared/src', 'web/src'],
+        extensions: ['.ts', '.tsx'],
+        // Parsed as a whole call: the callback may contain commas, the call may span lines, and the delay may be an
+        // arithmetic expression (`10 * 60_000`) — all three walked past the line-based version (2026-12-18 review).
+        matches: (line, _file, context) => /\b(setTimeout|setInterval)\s*\(/.test(line)
+            && longTimerInCall(context.text, context.offset),
         except: (file) => isTest(file) || file.endsWith('fixture.ts'),
     },
     {
@@ -168,9 +227,9 @@ export const RULES: Rule[] = [
         matches: (line, _file, context) => {
             if (!/^\s*else\s*->/.test(line)) return false
             // Only a `when` about the task codes, and only when it is missing one.
-            const index = context.text.indexOf(line)
+            const index = context.offset
             const head = context.text.lastIndexOf('when (code)', index)
-            if (head === -1 || index - head > 2000) return false
+            if (head === -1) return false
             if (!context.text.slice(head, index).includes('SessionTaskError.')) return false
             return elseHidesACase(context.text, index, 'code', TASK_ERROR_CODES)
         },
@@ -183,7 +242,7 @@ export const RULES: Rule[] = [
         matches: (line, _file, context) => {
             if (!/^\s*else\s*->/.test(line)) return false
             // Only inside a `when` whose subject is the verdict, and only when it is missing one.
-            return elseHidesACase(context.text, context.text.indexOf(line), 'deliveryVerdict', DELIVERY_VERDICTS)
+            return elseHidesACase(context.text, context.offset, 'deliveryVerdict', DELIVERY_VERDICTS)
         },
     },
 ]
@@ -237,10 +296,18 @@ export function isKotlinClassProperty(text: string, index: number): boolean {
 export function scanText(rule: Rule, file: string, text: string): Finding[] {
     if (rule.except?.(file)) return []
     const findings: Finding[] = []
+    // The character offset of each line, so a rule can ask "where in the file is this?" — `index` is the line number,
+    // and `text.indexOf(line)` found the *first* identical line instead (2026-12-18 review).
+    let offset = 0
     text.split('\n').forEach((line, index) => {
+        const lineOffset = offset
+        offset += line.length + 1
         const trimmed = line.trim()
         if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('--')) return
-        if (rule.matches(line, file, { text, index })) {
+        // An explicit, reasoned exemption: `pitfalls-exempt: <why>` on the line. A sort rank is not a wait, and saying so
+        // where the number is beats a rule that has to guess (2026-12-18 review).
+        if (/pitfalls-exempt:\s*\S/.test(line)) return
+        if (rule.matches(line, file, { text, index, offset: lineOffset })) {
             findings.push({ rule: rule.id, file: relative(root, file), line: index + 1, text: trimmed.slice(0, 160), why: rule.why })
         }
     })

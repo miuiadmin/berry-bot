@@ -116,6 +116,36 @@ describe('no-bare-ttl-field', () => {
     })
 })
 
+describe('pitfalls-exempt 标记', () => {
+    it('lets a line pass only when it carries a reason', () => {
+        expect(hits('no-infinite-wait', 'web/src/lib/x.ts', 'const RANK = Number.MAX_SAFE_INTEGER // pitfalls-exempt: sort rank')).toHaveLength(0)
+        expect(hits('no-infinite-wait', 'web/src/lib/x.ts', 'const RANK = Number.MAX_SAFE_INTEGER // pitfalls-exempt:')).toHaveLength(1)
+    })
+})
+
+describe('no-long-literal-timer 的整调用解析', () => {
+    it('follows a call across lines and evaluates an arithmetic delay', () => {
+        const multiLine = 'window.setTimeout(() => {\n  resolve()\n}, 30_000)'
+        expect(scanText(rule('no-long-literal-timer'), 'web/src/x.ts', multiLine)).toHaveLength(1)
+        expect(scanText(rule('no-long-literal-timer'), 'hub/src/x.ts', 'setInterval(() => sweep(), 10 * 60_000)')).toHaveLength(1)
+        expect(scanText(rule('no-long-literal-timer'), 'hub/src/x.ts', 'setTimeout(done, 50)')).toHaveLength(0)
+        expect(scanText(rule('no-long-literal-timer'), 'hub/src/x.ts', 'setTimeout(done, RETRY_MS)')).toHaveLength(0)
+    })
+})
+
+describe('no-infinite-wait 的形态', () => {
+    it('catches case-insensitive names, negative infinity and the two stand-ins for forever', () => {
+        expect(hits('no-infinite-wait', 'web/src/hooks/x.ts', 'reconnectionAttempts: Infinity,')).toHaveLength(1)
+        expect(hits('no-infinite-wait', 'web/src/lib/x.ts', 'const NOT_ON_ITS_WAY = Number.MAX_SAFE_INTEGER')).toHaveLength(1)
+        expect(hits('no-infinite-wait', 'web/src/lib/x.ts', 'const deadlineAt = 2_147_483_647')).toHaveLength(1)
+    })
+
+    it('leaves a sort key and a duration alone', () => {
+        expect(hits('no-infinite-wait', 'web/src/lib/x.ts', 'seq: Number.MAX_SAFE_INTEGER')).toHaveLength(0)
+        expect(hits('no-infinite-wait', 'cli/src/x.ts', 'private readonly updateDeadlineMs: number')).toHaveLength(0)
+    })
+})
+
 describe('no-long-literal-timer', () => {
     it('catches a long wait written as a bare number', () => {
         expect(hits('no-long-literal-timer', 'hub/src/sync/x.ts', 'this.timer = setTimeout(() => void tick(), 30_000)')).toHaveLength(1)

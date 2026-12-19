@@ -2199,7 +2199,8 @@ export function truncateMessagesFromLocalId(
     }> = [],
     // Rows created after the rewind was dispatched have a higher seq and
     // must survive a delayed or recovery cut.
-    upToSeq: number = Number.MAX_SAFE_INTEGER
+    // 默认「一直到最后一条 seq」，是上界而不是等待。
+    upToSeq: number = Number.MAX_SAFE_INTEGER // pitfalls-exempt: SQL upper bound, not a deadline
 ): { deleted: number; inserted: number; epoch: number } {
     return db.transaction(() => {
         const target = prepareCached(db, `

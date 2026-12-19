@@ -51,10 +51,13 @@ import {
   botTaskInputSchema,
 } from '@/modules/bot/botTaskMcp';
 import {
+
   SESSION_WAITING_TOOL_DESCRIPTION,
   SESSION_WAITING_TOOL_NAME,
   sessionWaitingInputSchema,
 } from '@/modules/sessionWaiting/sessionWaitingMcp';
+
+const MCP_BRIDGE_VISIBILITY_POLL_MS = 15_000
 
 const DEFAULT_TOOL_NAMES = [
   'change_title',
@@ -228,7 +231,7 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
         void ensureHttpClient()
           .then((client) => syncLinkPrVisibilityFromHttp(client))
           .catch(() => undefined);
-      }, 15_000);
+      },MCP_BRIDGE_VISIBILITY_POLL_MS);
       visibilityTimer.unref?.();
       void ensureHttpClient()
         .then((client) => syncLinkPrVisibilityFromHttp(client))

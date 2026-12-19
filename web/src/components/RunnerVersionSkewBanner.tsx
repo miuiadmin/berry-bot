@@ -11,6 +11,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { useAppContext } from '@/lib/app-context'
 import { usePlatform } from '@/hooks/usePlatform'
 import {
+
     clearRunnerSkewTempDismiss,
     getRunnerSkewDismissUntil,
     isRunnerSkewMinimized,
@@ -18,6 +19,8 @@ import {
     setRunnerSkewMinimized,
     tempDismissRunnerSkew,
 } from '@/lib/runnerSkewBannerState'
+
+const SKEW_BANNER_COPIED_FEEDBACK_MS = 2_000
 
 export function machineDisplayHost(machine: Machine): string {
     return machine.metadata?.displayName
@@ -201,7 +204,7 @@ function CopyAttendedCommand(props: { command: string }) {
                     try {
                         await safeCopyToClipboard(props.command)
                         setCopied(true)
-                        window.setTimeout(() => setCopied(false), 2_000)
+                        window.setTimeout(() => setCopied(false),SKEW_BANNER_COPIED_FEEDBACK_MS)
                     } catch {
                         setCopied(false)
                     }

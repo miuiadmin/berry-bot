@@ -6,6 +6,12 @@ import { ZoomableLightbox } from '@/components/ZoomableLightbox'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import type { ShareTurnMetadataItem } from '@/lib/shareTurnMetadata'
 
+const SHARE_WAIT_TICK_MS = 1000
+const SHARE_WAIT_SETTLE_MS = 2500
+const SHARE_EXPORT_TIMEOUT_MS = 15000
+const SHARE_URL_REVOKE_DELAY_MS = 1000
+const SHARE_LAST_STEP_MS = 1500
+
 type ShareTurnDialogProps = {
     isOpen: boolean
     title: string
@@ -339,7 +345,7 @@ function waitForFrameLoad(frame: HTMLIFrameElement): Promise<void> {
             return
         }
         frame.addEventListener('load', () => resolve(), { once: true })
-        window.setTimeout(() => resolve(), 1000)
+        window.setTimeout(() => resolve(),SHARE_WAIT_TICK_MS)
     })
 }
 
@@ -350,7 +356,7 @@ function waitForStyleSheets(document: Document): Promise<void> {
         return new Promise<void>((resolve) => {
             link.addEventListener('load', () => resolve(), { once: true })
             link.addEventListener('error', () => resolve(), { once: true })
-            window.setTimeout(() => resolve(), 2500)
+            window.setTimeout(() => resolve(),SHARE_WAIT_SETTLE_MS)
         })
     })).then(() => undefined)
 }
@@ -556,7 +562,7 @@ async function waitForImages(root: HTMLElement): Promise<void> {
         await new Promise<void>((resolve) => {
             image.addEventListener('load', () => resolve(), { once: true })
             image.addEventListener('error', () => resolve(), { once: true })
-            window.setTimeout(() => resolve(), 15000)
+            window.setTimeout(() => resolve(),SHARE_EXPORT_TIMEOUT_MS)
         })
     }))
 }
@@ -686,7 +692,7 @@ function downloadBlob(blob: Blob, fileName: string): void {
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    window.setTimeout(() => URL.revokeObjectURL(url),SHARE_URL_REVOKE_DELAY_MS)
 }
 
 async function shareImageBlob(blob: Blob, fileName: string): Promise<void> {
@@ -883,7 +889,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                     copyButton.querySelector('[data-berry-copy-default="true"]')?.classList.remove('hidden')
                     copyButton.querySelector('[data-berry-copy-success="true"]')?.classList.add('hidden')
                     copyButton.title = copyButton.dataset.berryCopyLabel ?? copyButton.title
-                }, 1500)
+                },SHARE_LAST_STEP_MS)
             }).catch(() => undefined)
             return
         }

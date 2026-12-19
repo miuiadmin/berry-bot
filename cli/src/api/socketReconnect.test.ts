@@ -7,6 +7,7 @@ import {
     SESSION_RECONNECT_BASE_MAX_MS,
     SESSION_RECONNECT_BASE_MIN_MS,
     machineSocketReconnectOptions,
+    SOCKET_RECONNECT_ATTEMPTS,
     sessionSocketReconnectOptions
 } from './socketReconnect'
 
@@ -50,7 +51,7 @@ function seeded(seed: number): () => number {
 
 const OLD_OPTIONS: Partial<ManagerOptions & SocketOptions> = {
     reconnection: true,
-    reconnectionAttempts: Infinity,
+    reconnectionAttempts: SOCKET_RECONNECT_ATTEMPTS,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 5000
 }
@@ -59,7 +60,7 @@ describe('CLI socket reconnection options', () => {
     it('gives session sockets a base between 1s and 2s, a 30s ceiling and explicit 0.5 jitter', () => {
         expect(sessionSocketReconnectOptions(() => 0)).toEqual({
             reconnection: true,
-            reconnectionAttempts: Infinity,
+            reconnectionAttempts: SOCKET_RECONNECT_ATTEMPTS,
             reconnectionDelay: SESSION_RECONNECT_BASE_MIN_MS,
             reconnectionDelayMax: RECONNECT_CEILING_MS,
             randomizationFactor: RECONNECT_RANDOMIZATION_FACTOR
@@ -85,7 +86,7 @@ describe('CLI socket reconnection options', () => {
     it('keeps the machine socket on a fixed 1s base, with the same ceiling and jitter', () => {
         expect(machineSocketReconnectOptions()).toEqual({
             reconnection: true,
-            reconnectionAttempts: Infinity,
+            reconnectionAttempts: SOCKET_RECONNECT_ATTEMPTS,
             reconnectionDelay: MACHINE_RECONNECT_BASE_MS,
             reconnectionDelayMax: RECONNECT_CEILING_MS,
             randomizationFactor: RECONNECT_RANDOMIZATION_FACTOR
@@ -112,7 +113,7 @@ describe('CLI socket reconnection options', () => {
             expect(second.io.reconnectionDelay()).toBe(2_000)
             expect(first.io.reconnectionDelayMax()).toBe(30_000)
             expect(first.io.randomizationFactor()).toBe(0.5)
-            expect(first.io.reconnectionAttempts()).toBe(Infinity)
+            expect(first.io.reconnectionAttempts()).toBe(SOCKET_RECONNECT_ATTEMPTS)
 
             const backoff = (first.io as unknown as { backoff: { duration: () => number } }).backoff
             const waits = Array.from({ length: 8 }, () => backoff.duration())

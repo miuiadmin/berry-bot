@@ -29,6 +29,8 @@ import { Button } from '@/components/ui/button'
 import { RefreshIcon } from '@/components/icons'
 import { SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 
+const MACHINES_COPIED_FEEDBACK_MS = 2_000
+
 /** Read-only: how far this machine is with the hub's model configuration; leads to the page that manages it. */
 function ModelConfigBadge(props: { status: AgentModelConfigMachineStatus }) {
     const { t } = useTranslation()
@@ -307,7 +309,7 @@ function CopyCommandButton(props: { command: string }) {
                     try {
                         await safeCopyToClipboard(props.command)
                         setCopied(true)
-                        window.setTimeout(() => setCopied(false), 2_000)
+                        window.setTimeout(() => setCopied(false),MACHINES_COPIED_FEEDBACK_MS)
                     } catch {
                         setCopied(false)
                     }

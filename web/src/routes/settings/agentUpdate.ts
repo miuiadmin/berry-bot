@@ -1,3 +1,5 @@
+
+const AGENT_UPDATE_CHECK_TIMEOUT_MS = 8000
 // This same-origin public index is a display hint, never an install source. The
 // device independently verifies releases. Never send account headers here.
 export async function publishedAgentVersion(signal: AbortSignal): Promise<string> {
@@ -5,7 +7,7 @@ export async function publishedAgentVersion(signal: AbortSignal): Promise<string
     const abort = () => controller.abort()
     if (signal.aborted) abort()
     signal.addEventListener('abort', abort, { once: true })
-    const timeout = setTimeout(abort, 8000)
+    const timeout = setTimeout(abort,AGENT_UPDATE_CHECK_TIMEOUT_MS)
     let envelope: { payload?: unknown }
     try {
         const response = await fetch('/ota/latest/ota.json', {

@@ -69,6 +69,9 @@ import {
     ThreadSidePanelScrim,
 } from '@/components/AssistantChat/ThreadSidePanel'
 
+const SEARCH_TARGET_SCROLL_CLEANUP_MS = 1_600
+const PENDING_REQUEST_TARGET_CLEANUP_MS = 1_800
+
 type ScrollAnchor = {
     id: string
     topOffset: number
@@ -1363,7 +1366,7 @@ export const HappyThread = memo(function HappyThread(props: {
                 searchTargetHistoryLockRef.current = false
                 clearSearchTargetScrollTimers()
                 searchTargetScrollCleanupTimerRef.current = null
-            }, 1_600)
+            },SEARCH_TARGET_SCROLL_CLEANUP_MS)
             return
         }
         searchTargetHistoryLockRef.current = false
@@ -1515,7 +1518,8 @@ export const HappyThread = memo(function HappyThread(props: {
         let pointerBeganOnSkeleton = false
         let touchBeganOnSkeleton = false
         let skeletonWheelUntil = 0
-        let skeletonTouchUntil = 0
+        // `null` = 手指还按在骨架上（没有结束时刻）；数字 = 这个窗口到什么时候。
+        let skeletonTouchUntil: number | null = 0
         let parkTimer: number | null = null
         const gestureAimedAtSkeleton = (): boolean =>
             rawMessagesCountRef.current === 0
@@ -1529,21 +1533,24 @@ export const HappyThread = memo(function HappyThread(props: {
                 parkTimer = null
             }
             const now = Date.now()
-            let until = Math.max(skeletonWheelUntil, skeletonTouchUntil)
+            // `until = null` 表示「手指还按着，没有结束时刻」；有数字时才是这一停到什么时候。
+            let until: number | null = skeletonTouchUntil === null
+                ? null
+                : Math.max(skeletonWheelUntil, skeletonTouchUntil)
             // A parked gesture never outlives the initial settle window. Once
             // that is over, whatever the user does is deliberate.
             if (
                 initialScrollSessionRef.current === sessionIdRef.current
-                && initialScrollDeadlineRef.current < until
+                && (until === null || initialScrollDeadlineRef.current < until)
             ) {
                 until = initialScrollDeadlineRef.current
             }
-            if (until <= now) {
+            if (until !== null && until <= now) {
                 delete viewport.dataset.berryGestureParked
                 return
             }
             viewport.dataset.berryGestureParked = '1'
-            if (!Number.isFinite(until)) {
+            if (until === null) {
                 // A finger that is still down: the touch end (or the commit,
                 // which caps the park) re-evaluates.
                 return
@@ -1895,7 +1902,7 @@ export const HappyThread = memo(function HappyThread(props: {
             // lifts, wherever the rows land in between.
             touchBeganOnSkeleton = gestureAimedAtSkeleton()
             if (touchBeganOnSkeleton) {
-                skeletonTouchUntil = Number.POSITIVE_INFINITY
+                skeletonTouchUntil = null
                 syncGesturePark()
             }
             pullStartY = (
@@ -2383,7 +2390,7 @@ export const HappyThread = memo(function HappyThread(props: {
                     pendingRequestTargetCleanupTimerRef.current = window.setTimeout(() => {
                         target.classList.remove(PENDING_REQUEST_TARGET_HIGHLIGHT_CLASS)
                         pendingRequestTargetCleanupTimerRef.current = null
-                    }, 1_800)
+                    },PENDING_REQUEST_TARGET_CLEANUP_MS)
                 } else {
                     target.classList.add(SEARCH_TARGET_HIGHLIGHT_CLASS)
                 }

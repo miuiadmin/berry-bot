@@ -1,11 +1,18 @@
 import { DEEPGRAM_TRANSCRIPTION_MODEL } from '@berry/protocol/voice'
 import {
+
     getBrowserLocalSpeechSupport,
     type LocalSpeechRecognition,
     type LocalSpeechRecognitionAvailability,
     type LocalSpeechRecognitionConstructor,
     type LocalSpeechRecognitionEvent
 } from './browserLocalSpeech'
+
+const REALTIME_OPENAI_CONNECT_TIMEOUT_MS = 10_000
+const REALTIME_OPENAI_STOP_GRACE_MS = 2_500
+const REALTIME_DEEPGRAM_CONNECT_TIMEOUT_MS = 10_000
+const REALTIME_DEEPGRAM_STOP_GRACE_MS = 2_500
+const REALTIME_STOP_GRACE_MS = 2_500
 
 export interface RealtimeTranscriptionCallbacks {
     onConnected: () => void
@@ -177,7 +184,7 @@ export async function startOpenAIRealtimeTranscription(options: {
         await new Promise<void>((resolve, reject) => {
             if (channel.readyState === 'open') return resolve()
             if (options.signal?.aborted) return reject(options.signal?.reason)
-            const timeout = setTimeout(() => reject(new Error('OpenAI realtime connection timed out')), 10_000)
+            const timeout = setTimeout(() => reject(new Error('OpenAI realtime connection timed out')),REALTIME_OPENAI_CONNECT_TIMEOUT_MS)
             const onAbort = () => {
                 clearTimeout(timeout)
                 reject(options.signal?.reason)
@@ -213,7 +220,7 @@ export async function startOpenAIRealtimeTranscription(options: {
                     clearInterval(check)
                     finish(partial)
                     resolve()
-                }, 2_500)
+                },REALTIME_OPENAI_STOP_GRACE_MS)
                 const check = setInterval(() => {
                     if (!finished) return
                     clearInterval(check)
@@ -339,7 +346,7 @@ export async function startDeepgramRealtimeTranscription(options: {
     })
 
     await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Deepgram realtime connection timed out')), 10_000)
+        const timeout = setTimeout(() => reject(new Error('Deepgram realtime connection timed out')),REALTIME_DEEPGRAM_CONNECT_TIMEOUT_MS)
         const onAbort = () => {
             clearTimeout(timeout)
             reject(options.signal?.reason)
@@ -373,7 +380,7 @@ export async function startDeepgramRealtimeTranscription(options: {
                     clearInterval(check)
                     finish(joinTranscriptParts(committed, interim))
                     resolve()
-                }, 2_500)
+                },REALTIME_DEEPGRAM_STOP_GRACE_MS)
                 const check = setInterval(() => {
                     if (!finished) return
                     clearInterval(check)
@@ -573,7 +580,7 @@ export async function startBrowserLocalTranscription(options: {
                     clearInterval(check)
                     finish()
                     resolve()
-                }, 2_500)
+                },REALTIME_STOP_GRACE_MS)
                 const check = setInterval(() => {
                     if (!finished) return
                     clearInterval(check)

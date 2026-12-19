@@ -253,9 +253,9 @@ export class ActiveStreamBuffer {
 
     private evictOldestStream(): void {
         let oldestKey: string | null = null
-        let oldestUpdatedAt = Number.POSITIVE_INFINITY
+        let oldestUpdatedAt: number | null = null
         for (const [key, entry] of this.streams) {
-            if (entry.lastUpdatedAt < oldestUpdatedAt) {
+            if (oldestUpdatedAt === null || entry.lastUpdatedAt < oldestUpdatedAt) {
                 oldestUpdatedAt = entry.lastUpdatedAt
                 oldestKey = key
             }

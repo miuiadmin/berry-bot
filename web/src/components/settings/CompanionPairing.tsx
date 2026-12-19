@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import { useTranslation } from '@/lib/use-translation'
 
+const PAIRING_COPIED_FEEDBACK_MS = 2000
+
 type CompanionPairingProps = {
     baseUrl: string
 }
@@ -65,7 +67,7 @@ export function CompanionPairing({ baseUrl }: CompanionPairingProps) {
         try {
             await safeCopyToClipboard(deeplink)
             setCopied(true)
-            setTimeout(() => setCopied(false), 2000)
+            setTimeout(() => setCopied(false),PAIRING_COPIED_FEEDBACK_MS)
         } catch {
             // Clipboard may be unavailable (e.g. insecure context); user can long-press the link instead.
         }

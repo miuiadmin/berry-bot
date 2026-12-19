@@ -7,6 +7,8 @@ import { SESSION_RESTART_RETRY_COOLDOWN_MS, type SessionRestartAll } from '@/hoo
 import { useTranslation } from '@/lib/use-translation'
 import { gateOf, restartErrorText, restartResultWords, restartSkipWords } from '@/lib/restartWords'
 
+const RESTART_POLL_MS = 1000
+
 export { restartResultWords, gateOf } from '@/lib/restartWords'
 
 function statusClass(result: SessionRestartRunResult): string {
@@ -38,7 +40,7 @@ function useSecondsLeft(until: number | null): number {
             const left = until - Date.now()
             setNow(Date.now())
             if (left <= 0) clearInterval(timer)
-        }, 1000)
+        },RESTART_POLL_MS)
         return () => clearInterval(timer)
     }, [until])
     if (until === null) return 0

@@ -30,7 +30,8 @@ export function sortQueuedMessages(msgs: DecryptedMessage[], sessionId?: string)
 /** A message the hub has answered but not yet echoed: ahead of every send of this device still on its way, whenever it was typed. */
 const ANSWERED = -1
 /** A send that failed and has not been said again since: behind everything, which is where it will be posted from. */
-const NOT_ON_ITS_WAY = Number.MAX_SAFE_INTEGER
+// 排序名次，不是截止时刻：比任何真实名次都靠后。
+const NOT_ON_ITS_WAY = Number.MAX_SAFE_INTEGER // pitfalls-exempt: sort rank, never compared against a clock
 
 /** Where a message still without a sequence number stands in the line this device posts from; smaller is earlier. */
 function placeInLine(localId: string | null | undefined, line: SendLine | undefined): number {

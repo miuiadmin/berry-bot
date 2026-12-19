@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { logger } from '@/ui/logger';
 import type { OpencodeHookEvent } from '../types';
 
+const OPENCODE_HOOK_IDLE_MS = 5000
+
 export interface OpencodeHookServerOptions {
     onEvent: (event: OpencodeHookEvent) => void;
     token?: string;
@@ -45,7 +47,7 @@ export async function startOpencodeHookServer(options: OpencodeHookServerOptions
                         res.writeHead(408).end('timeout');
                     }
                     req.destroy(new Error('Request timeout'));
-                }, 5000);
+                },OPENCODE_HOOK_IDLE_MS);
 
                 try {
                     const chunks: Buffer[] = [];

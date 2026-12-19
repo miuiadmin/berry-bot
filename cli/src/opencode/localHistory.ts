@@ -2,6 +2,8 @@ import type { Metadata } from '@/api/types';
 import type { SessionStopPreparationLease } from '@berry/protocol/rpcMethods';
 import { monotonicTimeMs } from '@/utils/time';
 
+const LOCAL_HISTORY_WAIT_MS = 5_000
+
 /** Pause before retrying a local history read. */
 const LOCAL_HISTORY_RETRY_MS = 1000
 /** How long a local history read may take before it is reported as missing. */
@@ -217,7 +219,7 @@ export function createLocalHistoryPublisher(client: LocalPublicationClient, onEr
                     deadline = setTimeout(() => {
                         if (!stopped && !closing && queue.length) markUncertain(queue[0]!.sessionId, new Error('Local history drain is still pending'));
                         resolve();
-                    }, 5_000);
+                    },LOCAL_HISTORY_WAIT_MS);
                 })]);
             } finally { if (deadline) clearTimeout(deadline); }
         },

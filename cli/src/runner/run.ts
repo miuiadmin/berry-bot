@@ -70,6 +70,8 @@ import { BERRY_HUB_ENTRY_ENV } from '@/agentModelConfig/sessionLaunch';
 import { handLaunchPlanToWrapper, hubEntriesForSession, launchPlanMark, launchPlanStdio, waitForLaunchHandovers } from '@/agentModelConfig/launchHandover';
 import { BERRY_HUB_ENTRIES_ENV } from '@/agentModelConfig/launchResolution';
 
+const SHUTDOWN_FALLBACK_MS = 1_000
+
 /**
  * Build hub-entry environment overrides for a newly spawned session child so it
  * immediately connects to the runner's currently active hub entry while keeping
@@ -324,7 +326,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         await new Promise(resolve => setTimeout(resolve, 100))
 
         process.exit(1);
-      }, 1_000);
+      },SHUTDOWN_FALLBACK_MS);
 
       // Start graceful shutdown
       resolve({ source, errorMessage });

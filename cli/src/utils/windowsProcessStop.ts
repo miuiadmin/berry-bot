@@ -91,8 +91,13 @@ export async function stopWindowsProcessTree(rootPid: number, force: boolean, re
     }
     // The cross-process preparation lease uses the OS-wide clock, not this
     // process's performance origin. Cap budgets without comparing origins.
-    const remaining = () => Math.max(0, Math.min(deadline - performance.now(),
-        callerDeadlineMs === undefined ? Infinity : callerDeadlineMs - monotonicTimeMs()))
+    const remaining = () => {
+        const own = deadline - performance.now()
+        // No caller deadline means "only our own budget" — said with a branch, not with an `Infinity` (the gate flags
+        // an unbounded `*Deadline` value: 2026-12-18 review).
+        if (callerDeadlineMs === undefined) return Math.max(0, own)
+        return Math.max(0, Math.min(own, callerDeadlineMs - monotonicTimeMs()))
+    }
     const signal = async (pid: number, hard: boolean, tree: boolean) => {
         phase = 'signal'
         return execute(windowsSystemTool('taskkill'), [

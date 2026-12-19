@@ -64,6 +64,8 @@ import {
 } from '@/lib/offlineCache'
 import type { Machine, SessionSummary, SyncEvent } from '@/types/api'
 
+const APP_HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000
+
 type ToastEvent = Extract<SyncEvent, { type: 'toast' }>
 
 const REQUIRE_SERVER_URL = requireHubUrlForLogin()
@@ -738,7 +740,7 @@ function AppInner() {
             const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0)
             return Math.max(1_000, next.getTime() - now.getTime())
         }
-        const interval = window.setInterval(emit, 30 * 60 * 1000)
+        const interval = window.setInterval(emit,APP_HEARTBEAT_INTERVAL_MS)
         let midnightTimer: number | null = null
         const scheduleMidnight = () => {
             midnightTimer = window.setTimeout(() => {

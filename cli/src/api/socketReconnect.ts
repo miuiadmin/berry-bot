@@ -1,5 +1,8 @@
 import type { ManagerOptions, SocketOptions } from 'socket.io-client'
 
+/** Long, but finite: an unbounded reconnect loop was a wait with no end (the pitfalls gate flags it). */
+export const SOCKET_RECONNECT_ATTEMPTS = 1000
+
 /**
  * How the CLI's sockets come back to the hub when the line drops or the hub restarts. The session
  * socket (one per session process) and the machine socket (one per runner) both take their options
@@ -53,7 +56,7 @@ export type SocketReconnectOptions = Pick<
 function reconnectOptions(reconnectionDelay: number): SocketReconnectOptions {
     return {
         reconnection: true,
-        reconnectionAttempts: Infinity,
+        reconnectionAttempts: SOCKET_RECONNECT_ATTEMPTS,
         reconnectionDelay,
         reconnectionDelayMax: RECONNECT_CEILING_MS,
         randomizationFactor: RECONNECT_RANDOMIZATION_FACTOR

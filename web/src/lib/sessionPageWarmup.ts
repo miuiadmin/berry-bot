@@ -1,6 +1,8 @@
 import type { ApiClient } from '@/api/client'
 import type { SessionSummary } from '@/types/api'
 
+const WARMUP_RETRY_MS = 5_000
+
 // Shared by scheduling, the transport handoff and the IDB preview inventory.
 export const WARM_BUDGET = { perScope: 50, perWindowBytes: 1024 * 1024, totalBytes: 8 * 1024 * 1024 } as const
 
@@ -43,7 +45,7 @@ export function electSessionWarmup(
             await locks.request(`hapi:session-warmup:${scope}`, { ifAvailable: true }, lock => {
                 if (!visible() || current !== generation) return
                 if (!lock) {
-                    retry = setTimeout(compete, 5_000)
+                    retry = setTimeout(compete,WARMUP_RETRY_MS)
                     return
                 }
                 return new Promise<void>(resolve => {

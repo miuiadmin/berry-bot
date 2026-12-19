@@ -20,6 +20,8 @@ import { useOpenExternalLinksInNewTab } from '@/hooks/useOpenExternalLinksInNewT
 import { SettingsChoiceGroup, SettingsFieldLabel, SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 import { useSessionListView } from '@/hooks/useSessionListView'
 
+const DISPLAY_SETTINGS_REFRESH_MS = 5000
+
 function MinusIcon() {
     return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true"><path d="M5 12h14" /></svg>
 }
@@ -255,7 +257,7 @@ function WarmInventory() {
         }
         const invalidate = onOfflineScopeInvalidated(() => { revision++; setStats(null) })
         void refresh()
-        const timer = window.setInterval(refresh, 5000)
+        const timer = window.setInterval(refresh,DISPLAY_SETTINGS_REFRESH_MS)
         document.addEventListener('visibilitychange', refresh)
         return () => {
             stopped = true

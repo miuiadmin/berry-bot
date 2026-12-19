@@ -66,6 +66,10 @@ import {
 import { CodexConversationHistory } from './conversationHistory';
 import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
 
+const CODEX_STEER_RECONCILE_MS = 1_000
+const CODEX_STEER_RECONCILE_RETRY_MS = 1_000
+const CODEX_LAUNCHER_IDLE_DRAIN_MS = 30_000
+
 
 
 async function registerGeneratedImageFromPathWrapper(args: { id: string; path: string; fileName?: string | null }): Promise<Awaited<ReturnType<typeof registerGeneratedImageFromPath>> | null> {
@@ -2138,7 +2142,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                         // Wake the main loop too (it may sit in
                         // waitForTurnOrRecovery while the turn is in flight).
                         wakeLoop();
-                    }, 1_000);
+                    },CODEX_STEER_RECONCILE_MS);
                     steerReconcileTimer.unref?.();
                 }
             }
@@ -2154,7 +2158,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             steerReconcileTimer = setTimeout(() => {
                 steerReconcileTimer = null;
                 void runSteerReconciliation();
-            }, 1_000);
+            },CODEX_STEER_RECONCILE_RETRY_MS);
             steerReconcileTimer.unref?.();
         };
 
@@ -2593,7 +2597,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             const timer = setTimeout(() => {
                 adminInterruptedTurnIds.delete(turnId);
                 adminInterruptedTurnTimers.delete(turnId);
-            }, 30_000);
+            },CODEX_LAUNCHER_IDLE_DRAIN_MS);
             timer.unref?.();
             adminInterruptedTurnTimers.set(turnId, timer);
         };

@@ -43,6 +43,9 @@ import { constantTimeEquals } from '../utils/crypto'
 import { getConfiguration } from '../configuration'
 import { ModelCallAudit } from './modelCallAudit'
 
+const RELAY_SWEEP_INTERVAL_MS = 10 * 60_000
+const RELAY_AUDIT_PRUNE_INTERVAL_MS = 6 * 60 * 60_000
+
 /**
  * Calls between runners.
  *
@@ -470,8 +473,8 @@ export class ModelRelayService {
     startTimers(): void {
         this.stopTimers()
         this.timers = [
-            setInterval(() => this.sweep(), 10 * 60_000),
-            setInterval(() => { void this.audit.prune() }, 6 * 60 * 60_000),
+            setInterval(() => this.sweep(),RELAY_SWEEP_INTERVAL_MS),
+            setInterval(() => { void this.audit.prune() },RELAY_AUDIT_PRUNE_INTERVAL_MS),
             setInterval(() => this.logSummary(), this.summaryEveryMs),
             setInterval(() => this.checkAlerts(), ALERT_CHECK_MS),
         ]

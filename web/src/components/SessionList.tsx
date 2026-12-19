@@ -180,6 +180,7 @@ const SessionDateRangePicker = lazyWithRetry(() => import('@/components/SessionD
 import { Spinner } from '@/components/Spinner'
 import { useAddToast } from '@/lib/toast-context'
 import {
+
     shedToolbarSlots,
     toolbarActionBudget,
     TOOLBAR_GAP_PX,
@@ -187,6 +188,8 @@ import {
     TOOLBAR_MORE_PX,
     type ToolbarShedSlot
 } from '@/components/sessionToolbarShed'
+
+const SESSION_LIST_COPIED_FEEDBACK_MS = 1500
 
 /** Hit targets that must stay visible: icon, clear, calendar. Not the query text. */
 function measureSearchChrome(
@@ -634,9 +637,11 @@ export function groupSessionsByDirectory(
                 if (archivedA !== archivedB) return archivedA ? 1 : -1
                 return compare(asRanked(a), asRanked(b))
             })
+            // A group's recency is its newest session's sort key; `0` (before any timestamp) is the seed rather than
+            // `-Infinity`, which the pitfalls gate flags as a forever value (2026-12-18 review).
             const latestOrderAt = group.sessions.reduce(
                 (max, s) => Math.max(max, getSessionSortKey(s, order.sort)),
-                -Infinity
+                0
             )
             const hasActiveSession = group.sessions.some(runs)
             const hasPinnedSession = group.sessions.some(s => s.pinned)
@@ -716,7 +721,7 @@ function groupByMachine(
                 totalSessions: 0,
                 hasActiveSession: false,
                 hasPinnedSession: false,
-                latestOrderAt: -Infinity,
+                latestOrderAt: 0,
             }
             map.set(key, mg)
         }
@@ -747,7 +752,7 @@ function CopyPathButton({ path, className }: { path: string; className?: string 
             () => {
                 setCopied(true)
                 clearTimeout(timerRef.current)
-                timerRef.current = setTimeout(() => setCopied(false), 1500)
+                timerRef.current = setTimeout(() => setCopied(false),SESSION_LIST_COPIED_FEEDBACK_MS)
             },
             () => {
                 // Copy is a convenience action; stay quiet when the browser blocks it.
