@@ -230,7 +230,10 @@ function sessionDeleteConflictResponse(
         if (job) body.job = job
         return c.json(body, 409)
     }
-    return c.json({ code, error: message } as { code: 'session_active'; error: string }, 409)
+    // The codex_resume_pending refusal has no meter/job payload, just the
+    // stable code + sentence so clients can distinguish it from an active
+    // session or an internal error.
+    return c.json({ code, error: message }, 409)
 }
 
 async function readBoundedChunkBytes(

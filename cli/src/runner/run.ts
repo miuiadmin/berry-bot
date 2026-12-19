@@ -30,7 +30,7 @@ import { writeRunnerState, RunnerLocallyPersistedState, readRunnerState, acquire
 import { getCliArgs } from '@/utils/cliArgs';
 import { getProcessStartMarker, getSystemBootId, getProcessThreadGroupId, normalizeBootId, isProcessAlive, isWindows, killProcess, killProcessByChildProcess, killProcessTreeByPid } from '@/utils/process';
 import { findStopSessionOrphanTargets, listWindowsProcessesWithCommandLine, reapRunnerSpawnedOrphans } from '@/runner/orphanReap';
-import { reapOrphanedCodexRuntimeServers } from '@/runner/codexRuntimeOrphans';
+import { reapOrphanedCodexRuntimeServers, recoverStuckSharedRuntime } from '@/runner/codexRuntimeOrphans';
 import { decideUntrackedRunnerWebhook } from '@/runner/lateRunnerWebhook';
 import { cleanupFailedStartupAfterExit, sessionStartupTimeout, waitForRecoverableStartup } from './sessionStartup';
 import { ChildExitNoticeJournal } from './childExitNoticeJournal';
@@ -1599,6 +1599,29 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         }
       };
 
+      const readAllRuntimesForStop = async () => {
+        try {
+          return (await readRuntimes({ strict: true })).filter(runtime =>
+            runtime.hub === configuration.apiUrl
+            && runtime.authHash === runtimeAuthHash()
+          );
+        } catch (error) {
+          logger.warn(
+            `[RUNNER RUN] Codex runtime registry unreadable during stop of ${sessionId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          );
+          if (sessionId.startsWith('PID-')) return null;
+          try {
+            const { findRuntime } = await import('@/codex/shared/registry');
+            if (await findRuntime(sessionId) || isCodexStopContext()) return null;
+          } catch {
+            if (isCodexStopContext()) return null;
+          }
+          return [];
+        }
+      };
+
       const finishWithOrphanSweep = async (
         base: 'stopped' | 'already_gone' | 'unknown'
       ): Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'> => {
@@ -1656,28 +1679,64 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             return await finishWithOrphanSweep('stopped');
           }
           return await finishWithOrphanSweep('stopped');
-        } catch { return 'still_alive'; }
-      }
-      {
-        const probeRuntimes = await readLiveRuntimesForStop();
-        if (probeRuntimes === null) return 'still_alive';
-        const blocking = probeRuntimes.filter(runtime => runtime.sessions[sessionId]?.active);
-        if (blocking.length > 0) {
-          // A live wrapper would have been found above. Binding `active` on a
-          // runtime whose wrapper is gone (or recycled) but whose owned
-          // app-server child still runs is an orphan from an earlier Runner
-          // generation: reap it instead of answering `still_alive` forever.
+        } catch (error) {
+          logger.warn(
+            `[RUNNER RUN] Shared runtime control failed for session ${sessionId} (PID ${sharedRuntime.pid}): ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          );
           const { saveRuntime } = await import('@/codex/shared/registry');
-          const reaped = await reapOrphanedCodexRuntimeServers(blocking, sessionId, {
+          const recovered = await recoverStuckSharedRuntime(sharedRuntime, sessionId, {
             isProcessAlive,
             getProcessStartMarker,
             killTree: (pid) => killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)),
             saveRuntime,
+            onFailure: (runtime, reason) => logger.warn(
+              `[RUNNER RUN] Could not recover shared runtime ${runtime.id} for session ${sessionId}: ${reason}`
+            ),
           });
+          if (!recovered) return 'still_alive';
+          logger.info(`[RUNNER RUN] Terminated stuck Codex shared runtime for session ${sessionId} (PID ${sharedRuntime.pid})`);
+          const finished = await finishWithOrphanSweep('stopped');
+          if (finished === 'stopped' || finished === 'already_gone') rememberVerifiedExit(sessionId);
+          return finished;
+        }
+      }
+      {
+        const probeRuntimes = await readAllRuntimesForStop();
+        if (probeRuntimes === null) return 'still_alive';
+        const blocking = probeRuntimes.filter(runtime => runtime.sessions[sessionId]?.active);
+        if (blocking.length > 0) {
+          // A live wrapper would have been found above. Binding `active` on a
+          // runtime whose wrapper is gone (or recycled) is an orphan from an
+          // earlier Runner generation: reap it instead of answering
+          // `still_alive` forever. Read every record, not only those whose
+          // processes may still be alive: a dead generation's binding must be
+          // retired, not left active forever.
+          const { saveRuntime } = await import('@/codex/shared/registry');
+          let reaped = false;
+          try {
+            reaped = await reapOrphanedCodexRuntimeServers(blocking, sessionId, {
+              isProcessAlive,
+              getProcessStartMarker,
+              killTree: (pid) => killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)),
+              saveRuntime,
+              onFailure: (runtime, reason) => logger.warn(
+                `[RUNNER RUN] Could not reap orphaned Codex runtime ${runtime.id} (wrapper ${runtime.pid}, server ${runtime.serverPid ?? 'none'}) for session ${sessionId}: ${reason}`
+              ),
+            });
+          } catch (error) {
+            logger.warn(
+              `[RUNNER RUN] Orphaned Codex runtime recovery threw for session ${sessionId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`
+            );
+          }
           if (!reaped) return 'still_alive';
-          rememberVerifiedExit(sessionId);
-          logger.debug(`[RUNNER RUN] Reaped orphaned Codex app-server for session ${sessionId}`);
-          return await finishWithOrphanSweep('stopped');
+          logger.info(`[RUNNER RUN] Reaped orphaned Codex app-server for session ${sessionId}`);
+          const finished = await finishWithOrphanSweep('stopped');
+          if (finished === 'stopped' || finished === 'already_gone') rememberVerifiedExit(sessionId);
+          return finished;
         }
       }
 

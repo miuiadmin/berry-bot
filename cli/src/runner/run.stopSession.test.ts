@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     readRuntimes: vi.fn(),
     findRuntime: vi.fn(),
     saveRuntime: vi.fn(),
+    runtimeControl: vi.fn(),
     reapOrphans: vi.fn<typeof import('./orphanReap')['reapRunnerSpawnedOrphans']>(),
     kill: vi.fn(),
     isProcessAlive: vi.fn<(pid: number) => boolean>(),
@@ -26,14 +27,18 @@ vi.mock('@/persistence', async importOriginal => ({
     acquireRunnerLock: async () => ({}),
 }))
 vi.mock('@/ui/auth', () => ({ authAndSetupMachineIfNeeded: async () => ({ machineId: 'machine' }) }))
-vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), debugLargeJson: vi.fn(), warn: vi.fn() } }))
+vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), debugLargeJson: vi.fn(), info: vi.fn(), warn: vi.fn() } }))
 vi.mock('@/ui/doctor', () => ({ getEnvironmentInfo: () => ({}) }))
 vi.mock('@/codex/shared/registry', () => ({
     readRuntimes: mocks.readRuntimes,
     findRuntime: mocks.findRuntime,
     saveRuntime: mocks.saveRuntime,
     runtimeAuthHash: () => 'test-auth',
-    runtimeMayBeAlive: () => true,
+    runtimeMayBeAlive: (record: CodexRuntimeRecord) =>
+        mocks.isProcessAlive(record.pid) || Boolean(record.serverPid && mocks.isProcessAlive(record.serverPid)),
+}))
+vi.mock('@/codex/shared/frontend', () => ({
+    runtimeControl: mocks.runtimeControl,
 }))
 vi.mock('@/runner/orphanReap', () => ({
     reapRunnerSpawnedOrphans: mocks.reapOrphans,
@@ -100,9 +105,10 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
         }
         mocks.readRuntimes.mockResolvedValue([record])
         mocks.findRuntime.mockResolvedValue(undefined)
+        mocks.saveRuntime.mockResolvedValue(undefined)
+        mocks.runtimeControl.mockResolvedValue({ stopped: true })
         mocks.reapOrphans.mockResolvedValue(null)
         mocks.kill.mockResolvedValue(true)
-        mocks.saveRuntime.mockResolvedValue(undefined)
         mocks.isProcessAlive.mockReturnValue(true)
         mocks.getProcessStartMarker.mockReturnValue('generation')
     })
@@ -230,5 +236,134 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
                 target: expect.objectContaining({ active: false })
             })
         }))
+    })
+
+    it('fails closed when the orphaned app-server marker is missing', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        mocks.isProcessAlive.mockImplementation(pid => pid === 43)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'some-marker' : null)
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when the wrapper marker is empty', async () => {
+        record.marker = ''
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockReturnValue('generation')
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when the orphaned runtime has no serverPid', async () => {
+        record.sessions.target.active = true
+        mocks.isProcessAlive.mockImplementation(pid => pid === 42)
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('does not reap an orphaned runtime that still has an active sibling binding', async () => {
+        record.sessions.target.active = true
+        record.sessions.sibling = { threadId: 'other', namespace: 'test', active: true }
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.isProcessAlive.mockImplementation(pid => pid === 43)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'server-generation' : null)
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when killing the orphan app-server fails or throws', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const alive = new Set([43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'server-generation' : null)
+        mocks.kill.mockRejectedValueOnce(new Error('kill failed'))
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when retiring the runtime binding cannot be persisted', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        const alive = new Set([43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 43 ? 'server-generation' : null)
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+        mocks.saveRuntime.mockRejectedValueOnce(new Error('disk full'))
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+    })
+
+    it('recovers a live shared wrapper when runtime control fails', async () => {
+        record.sessions.target.active = true
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        const alive = new Set([42, 43])
+        mocks.isProcessAlive.mockImplementation(pid => alive.has(pid))
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+        mocks.kill.mockImplementation(async (pid: number) => {
+            alive.delete(pid)
+            return true
+        })
+
+        await expect(stopSession('target')).resolves.toBe('stopped')
+        expect(mocks.kill).toHaveBeenCalledWith(42, false, undefined, undefined)
+        expect(mocks.saveRuntime).toHaveBeenCalledWith(expect.objectContaining({
+            sessions: expect.objectContaining({
+                target: expect.objectContaining({ active: false })
+            }),
+            pendingCreations: []
+        }))
+    })
+
+    it('keeps a live shared wrapper with an active sibling when control fails', async () => {
+        record.sessions.target.active = true
+        record.sessions.sibling = { threadId: 'other', namespace: 'test', active: true }
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
+    })
+
+    it('keeps a live shared wrapper with unconfirmed creations when control fails', async () => {
+        record.sessions.target.active = true
+        record.pendingCreations = ['unknown-thread']
+        record.serverPid = 43
+        record.serverMarker = 'server-generation'
+        mocks.findRuntime.mockResolvedValue(record)
+        mocks.runtimeControl.mockRejectedValue(new Error('control timed out'))
+        mocks.isProcessAlive.mockReturnValue(true)
+        mocks.getProcessStartMarker.mockImplementation(pid => pid === 42 ? 'generation' : 'server-generation')
+
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.saveRuntime).not.toHaveBeenCalled()
     })
 })

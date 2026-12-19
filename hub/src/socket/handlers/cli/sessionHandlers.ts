@@ -91,6 +91,10 @@ const updateStateSchema = z.object({
 // (same strip/restore as supersededBySessionId — see sessionHandlers.test.ts).
 const HUB_OWNED_METADATA_KEYS = [
     'codexImportedAt',
+    'codexResumePending',
+    'codexArchivedFork',
+    'piResumeAttempt',
+    'ptyResumeAttempt',
     'opencodeRewind',
     'supersededBySessionId',
     'opencodeClearOperation',

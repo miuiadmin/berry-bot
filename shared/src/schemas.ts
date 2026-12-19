@@ -459,8 +459,8 @@ export const MetadataSchema = z.object({
     codexResumePending: z.object({
         machineId: z.string(),
         nativeSessionId: z.string(),
-        startedAt: z.number().optional(),
-        runnerStartedAt: z.number().optional()
+        startedAt: z.number().int().nonnegative().optional(),
+        runnerStartedAt: z.number().int().nonnegative().optional()
     }).optional(),
     worktree: WorktreeMetadataSchema.optional(),
     // Cached Pi model list — written by CLI, read by web (inactive session fallback).

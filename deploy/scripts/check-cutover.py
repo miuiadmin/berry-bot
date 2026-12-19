@@ -20,6 +20,28 @@ def inspect(db, now):
             'due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
                                       AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
         }
+        # Durable resume/fork fences and archived-but-still-running rows are
+        # exactly the state that looks quiet to turn/permission counts. Skip
+        # them on pre-fence schemas so old DBs stay inspectable.
+        session_columns = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
+        if 'metadata' in session_columns:
+            for key, field in [
+                ('codex_resume_pending', 'codexResumePending'),
+                ('codex_archived_fork', 'codexArchivedFork'),
+                ('pi_resume_attempt', 'piResumeAttempt'),
+                ('pty_resume_attempt', 'ptyResumeAttempt'),
+                ('dsh_fork_pending', 'dshForkPending'),
+                ('opencode_fork_pending', 'opencodeForkPending'),
+                ('opencode_rewind_pending', 'opencodeRewind'),
+            ]:
+                queries['pending_' + key] = (
+                    f"SELECT COUNT(*) FROM sessions WHERE metadata IS NOT NULL AND json_extract(metadata, '$.{field}') IS NOT NULL"
+                )
+        if 'active' in session_columns and 'metadata' in session_columns:
+            queries['running_but_inactive'] = (
+                "SELECT COUNT(*) FROM sessions WHERE active=0 AND metadata IS NOT NULL "
+                "AND json_extract(metadata, '$.lifecycleState')='running'"
+            )
         # Installed lazily on first claim. A new Core can have neither ledger. A
         # table with an unexpected schema must still fail the whole snapshot.
         for label, table, terminal in [('commands', 'command_ledger', 'completed'), ('creations', 'session_creation_receipts', 'success')]:
@@ -58,6 +80,14 @@ def main():
         'pending_creations': ('core', 'check_creation_receipt'),
         'unresolved_commands': ('core', 'reconcile_dispatch_without_retry'),
         'unresolved_creations': ('device', 'verify_reserved_identity_without_respawn'),
+        'pending_codex_resume_pending': ('core', 'reconcile_resume_fence'),
+        'pending_codex_archived_fork': ('core', 'reconcile_archived_fork'),
+        'pending_pi_resume_attempt': ('core', 'reconcile_resume_attempt'),
+        'pending_pty_resume_attempt': ('core', 'reconcile_resume_attempt'),
+        'pending_dsh_fork_pending': ('core', 'reconcile_resume_fence'),
+        'pending_opencode_fork_pending': ('core', 'reconcile_resume_fence'),
+        'pending_opencode_rewind_pending': ('core', 'reconcile_rewind'),
+        'running_but_inactive': ('core', 'verify_session_lifecycle'),
     }
     review = [{'kind': name, 'owner': actions[name][0], 'next': actions[name][1]}
               for name, count in counts.items() if count]

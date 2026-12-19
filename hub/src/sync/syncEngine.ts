@@ -247,6 +247,7 @@ import {
     type RpcUploadFileResponse
 } from './rpcGateway'
 import { SessionCache } from './sessionCache'
+import { SessionDeleteConflict } from './sessionDeleteConflict'
 import { ArchiveCleanupError } from './archiveCleanupError'
 import { AutomaticTitleSuggestionService } from './automaticTitleSuggestion'
 import { extractMessageEventType } from '../notifications/eventParsing'
@@ -2426,6 +2427,7 @@ export class SyncEngine {
         }
         this.sessionReadyIds.delete(payload.sid)
         this.piResumeQuarantinedIds.delete(payload.sid)
+        this.ptyResumeQuarantinedIds?.delete(payload.sid)
         this.piUnexpectedTempOriginalIds.delete(payload.sid)
         if (ownsPiAttempt || isPiAttemptChild) {
             void this.clearPiAttemptForEndedSession(payload.sid, restorePiArchive)
@@ -7473,32 +7475,81 @@ export class SyncEngine {
         pending: NonNullable<NonNullable<Session['metadata']>['codexResumePending']>
     ): boolean {
         const machine = this.getMachineByNamespace(pending.machineId, session.namespace)
-            ?? this.getMachine(pending.machineId)
-        if (!machine?.active) return false
+        const online = Boolean(machine?.active)
         const now = Date.now()
         if (typeof pending.startedAt === 'number' && Number.isFinite(pending.startedAt)) {
-            const age = now - pending.startedAt
+            const age = Math.max(0, now - pending.startedAt)
+            // A fence older than any runner startup budget is stale even when
+            // the recorded device is offline or no longer known: the Hub has no
+            // way to ask it, and keeping the fence forever blocks the user out
+            // of the session permanently.
             if (age >= CODEX_RESUME_PENDING_STALE_MS) return true
             if (age < CODEX_RESUME_PENDING_SPAWN_GRACE_MS) return false
-            const runnerStartedAt = machine.runnerState?.startedAt
+            if (!online) return false
+            const runnerStartedAt = machine?.runnerState?.startedAt
             return typeof pending.runnerStartedAt === 'number' && Number.isFinite(pending.runnerStartedAt)
                 && typeof runnerStartedAt === 'number'
                 && runnerStartedAt !== pending.runnerStartedAt
         }
-        return now - this.codexResumeFenceBootAt >= CODEX_RESUME_PENDING_SPAWN_GRACE_MS
+        // Legacy fences (written before timestamps were recorded) get the
+        // spawn grace while the device is online; an offline/unknown device
+        // only loses the shorter boot grace after the full stale window.
+        const grace = online ? CODEX_RESUME_PENDING_SPAWN_GRACE_MS : CODEX_RESUME_PENDING_STALE_MS
+        return now - this.codexResumeFenceBootAt >= grace
+    }
+
+    private sameCodexResumePending(
+        left: NonNullable<NonNullable<Session['metadata']>['codexResumePending']>,
+        right: NonNullable<NonNullable<Session['metadata']>['codexResumePending']>
+    ): boolean {
+        return left.machineId === right.machineId
+            && left.nativeSessionId === right.nativeSessionId
+            && left.startedAt === right.startedAt
+            && left.runnerStartedAt === right.runnerStartedAt
     }
 
     private async reconcileCodexResume(session: Session): Promise<boolean> {
         const pending = session.metadata?.codexResumePending
         if (!pending) return true
         if (session.active && this.sessionReadyIds.has(session.id) && session.metadata?.codexSessionId === pending.nativeSessionId) {
-            this.writeCodexResumePending(session.id, session.namespace, undefined)
-            return true
+            const current = this.sessionCache.getSession(session.id) ?? session
+            const currentPending = current.metadata?.codexResumePending
+            if (!currentPending || this.sameCodexResumePending(currentPending, pending)) {
+                this.writeCodexResumePending(session.id, session.namespace, undefined)
+                return true
+            }
+            return false
         }
-        const stopped = await this.rpcGateway.stopRunnerSession(pending.machineId, session.id)
-        if (stopped === 'still_alive') return false
-        if (stopped === 'unknown' && !this.codexResumePendingIsStale(session, pending)) return false
-        if (this.sessionCache.getSession(session.id)?.active) this.handleSessionEnd({ sid: session.id, time: Date.now(), reason: 'error' })
+        let stopped: 'stopped' | 'already_gone' | 'still_alive' | 'unknown'
+        try {
+            stopped = await this.rpcGateway.stopRunnerSession(pending.machineId, session.id, { namespace: session.namespace })
+        } catch (error) {
+            if (!(error instanceof RpcTargetMissingError) && !(error instanceof RunnerStopRpcError)) throw error
+            stopped = 'unknown'
+            console.warn('[codex-resume] runner stop unavailable while reconciling fence', {
+                sessionId: session.id,
+                machineId: pending.machineId,
+                error: error instanceof Error ? error.message : String(error)
+            })
+        }
+        const confirmed = stopped === 'stopped' || stopped === 'already_gone'
+        if (!confirmed) {
+            if (stopped === 'still_alive') return false
+            if (stopped !== 'unknown' || !this.codexResumePendingIsStale(session, pending)) return false
+            console.warn('[codex-resume] clearing stale resume fence', {
+                sessionId: session.id,
+                machineId: pending.machineId,
+                startedAt: pending.startedAt,
+                runnerStartedAt: pending.runnerStartedAt
+            })
+        }
+        // Re-read after the await: another request may have cleared or
+        // replaced the fence with a new resume while stopRunnerSession ran.
+        const current = this.sessionCache.getSession(session.id) ?? this.sessionCache.refreshSession(session.id)
+        const currentPending = current?.metadata?.codexResumePending
+        if (!currentPending) return true
+        if (!this.sameCodexResumePending(currentPending, pending)) return false
+        if (current?.active) this.handleSessionEnd({ sid: session.id, time: Date.now(), reason: 'error' })
         this.writeCodexResumePending(session.id, session.namespace, undefined)
         return true
     }
@@ -7724,9 +7775,12 @@ export class SyncEngine {
         latestCompleted = false,
         boundary?: ForkBoundary
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; code?: ForkBoundaryErrorCode | DshForkErrorCode | 'engine_unresponsive' | 'rpc_target_missing' }> {
-        const candidate = this.sessionCache.getSessionByNamespace(sessionId, namespace)
+        let candidate = this.sessionCache.getSessionByNamespace(sessionId, namespace)
         if (candidate?.metadata?.codexResumePending) {
-            return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
+            if (!await this.reconcileCodexResume(candidate)) {
+                return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
+            }
+            candidate = this.sessionCache.getSessionByNamespace(sessionId, namespace) ?? candidate
         }
         if (this.archivedForkPending(sessionId, namespace) && (!candidate?.metadata?.codexArchivedFork || candidate.active)) {
             return { type: 'error', message: 'Archived fork is pending; wait for its child binding before creating another branch' }
@@ -7937,7 +7991,7 @@ export class SyncEngine {
         if (!access.ok) {
             return { type: 'error', message: access.reason === 'not-found' ? 'Session not found' : 'Access denied' }
         }
-        const source = access.session
+        let source = access.session
         const flavor = this.resolveFlavor(source)
         const history = source.metadata?.capabilities?.conversationHistory
         const guardError = (error: unknown) =>
@@ -7968,7 +8022,10 @@ export class SyncEngine {
         // outright. (The rewind confirm runs its own guards, so rewind
         // previews keep theirs.)
         if (source.metadata?.codexResumePending) {
-            return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
+            if (!await this.reconcileCodexResume(source)) {
+                return { type: 'error', message: 'Codex resume startup is unconfirmed; retry resume or archive to confirm its process stopped before forking' }
+            }
+            source = this.sessionCache.getSessionByNamespace(sessionId, namespace) ?? source
         }
         if (this.archivedForkPending(sessionId, namespace) && (!source.metadata?.codexArchivedFork || source.active)) {
             return { type: 'error', message: 'Archived fork is pending; wait for its child binding before creating another branch' }
@@ -9296,12 +9353,14 @@ export class SyncEngine {
         // complete tree exited. All PID fallbacks share this bounded operation
         // budget; an acknowledgement timeout must never become archive success.
         const deadline = performance.now() + 90_000
-        const stopRunner = async (machineId: string, id: string, processStartMarker?: string) => {
+        const stopRunner = async (machineId: string, id: string, processStartMarker?: string, namespace?: string) => {
             const timeoutMs = Math.ceil(deadline - performance.now())
             if (timeoutMs <= 0) throw new ArchiveCleanupError('timeout')
             try {
                 return await this.rpcGateway.stopRunnerSession(machineId, id, {
-                    timeoutMs, ...(processStartMarker ? { processStartMarker } : {}),
+                    timeoutMs,
+                    ...(processStartMarker ? { processStartMarker } : {}),
+                    ...(namespace ? { namespace } : {}),
                 })
             } catch (error) {
                 throw new ArchiveCleanupError(error instanceof RunnerStopRpcError && error.timedOut ? 'timeout' : 'unavailable', error)
@@ -9339,59 +9398,74 @@ export class SyncEngine {
         const runnerSpawned = Boolean(sessionMeta?.codexResumePending) || sessionMeta?.startedBy === 'runner'
             || sessionMeta?.startedFromRunner === true
         if (machineId && runnerSpawned) {
-            // Missing Runner acknowledgement leaves cleanup unconfirmed.
-            let status = await stopRunner(machineId, sessionId)
-            // KillSession acknowledges before cleanupAndExit finishes, and socket
-            // loss is not exit proof. When the runner cannot find the Berry Bot id,
-            // confirm the KillSession-reported OS pid + start marker.
-            const killPidConfirmable = (
-                typeof killPid === 'number'
-                && killPid > 0
-                && typeof killProcessStartMarker === 'string'
-                && killProcessStartMarker.length > 0
-            )
-            if (status === 'unknown' && killPidConfirmable) {
-                status = await stopRunner(machineId, `PID-${killPid}`, killProcessStartMarker)
-            }
-            // Estate dogfood (#1911 / Peer #1820): KillSession often supplies no
-            // pid+marker when the CLI socket is already gone. If session-id stop
-            // is unknown, ask the runner about metadata.hostPid as a tombstone —
-            // without a start marker the runner returns already_gone only when
-            // the OS pid is dead (alive → unknown; never tree-kills). Refuse
-            // still_alive / unknown on that confirm.
-            if (status === 'unknown' && !killPidConfirmable) {
-                const hostPid = sessionMeta?.hostPid
-                if (typeof hostPid === 'number' && hostPid > 0) {
-                    status = await stopRunner(machineId, `PID-${hostPid}`)
+            let status: 'stopped' | 'already_gone' | 'still_alive' | 'unknown'
+            try {
+                // Missing Runner acknowledgement leaves cleanup unconfirmed.
+                status = await stopRunner(machineId, sessionId, undefined, sessionAtStop?.namespace)
+                // KillSession acknowledges before cleanupAndExit finishes, and socket
+                // loss is not exit proof. When the runner cannot find the Berry Bot id,
+                // confirm the KillSession-reported OS pid + start marker.
+                const killPidConfirmable = (
+                    typeof killPid === 'number'
+                    && killPid > 0
+                    && typeof killProcessStartMarker === 'string'
+                    && killProcessStartMarker.length > 0
+                )
+                if (status === 'unknown' && killPidConfirmable) {
+                    status = await stopRunner(machineId, `PID-${killPid}`, killProcessStartMarker, sessionAtStop?.namespace)
                 }
-            }
-            // Ambiguous machine-spawn keep-stub: startedBy=runner, no hostPid, still
-            // tagged machine-spawn:<id>. StopSession returns unknown forever (nothing
-            // tracked). There is no OS child to confirm — allow hub archive so the
-            // ghost is not permanent while the runner is online (#1911 Opus Major).
-            // A late-booting child that later hits reopen must not resurrect: CLI
-            // bootstrapExistingSession refuses archived rows (#1911 cold-read M1).
-            if (status === 'unknown') {
-                const stored = this.store.sessions.getSession(sessionId)
-                if (
-                    stored
-                    && isMachineSpawnPreallocatedStub(stored)
-                    && !sessionMeta?.codexResumePending
-                    && !(typeof sessionMeta?.hostPid === 'number' && sessionMeta.hostPid > 0)
-                ) {
+                // Estate dogfood (#1911 / Peer #1820): KillSession often supplies no
+                // pid+marker when the CLI socket is already gone. If session-id stop
+                // is unknown, ask the runner about metadata.hostPid as a tombstone —
+                // without a start marker the runner returns already_gone only when
+                // the OS pid is dead (alive → unknown; never tree-kills). Refuse
+                // still_alive / unknown on that confirm.
+                if (status === 'unknown' && !killPidConfirmable) {
+                    const hostPid = sessionMeta?.hostPid
+                    if (typeof hostPid === 'number' && hostPid > 0) {
+                        status = await stopRunner(machineId, `PID-${hostPid}`, undefined, sessionAtStop?.namespace)
+                    }
+                }
+                // Ambiguous machine-spawn keep-stub: startedBy=runner, no hostPid, still
+                // tagged machine-spawn:<id>. StopSession returns unknown forever (nothing
+                // tracked). There is no OS child to confirm — allow hub archive so the
+                // ghost is not permanent while the runner is online (#1911 Opus Major).
+                // A late-booting child that later hits reopen must not resurrect: CLI
+                // bootstrapExistingSession refuses archived rows (#1911 cold-read M1).
+                if (status === 'unknown') {
+                    const stored = this.store.sessions.getSession(sessionId)
+                    if (
+                        stored
+                        && isMachineSpawnPreallocatedStub(stored)
+                        && !sessionMeta?.codexResumePending
+                        && !(typeof sessionMeta?.hostPid === 'number' && sessionMeta.hostPid > 0)
+                    ) {
+                        status = 'already_gone'
+                    }
+                }
+                // A stale Codex resume fence left by a previous runner generation
+                // (or past any startup budget) is not proof of a live child: the
+                // runner already scanned tracked, persisted, registry, and argv
+                // state and answered `unknown`. Clear it so archive can finish.
+                if (status === 'unknown' && sessionAtStop?.metadata?.codexResumePending
+                    && this.codexResumePendingIsStale(sessionAtStop, sessionAtStop.metadata.codexResumePending)) {
                     status = 'already_gone'
                 }
-            }
-            // A stale Codex resume fence left by a previous runner generation
-            // (or past any startup budget) is not proof of a live child: the
-            // runner already scanned tracked, persisted, registry, and argv
-            // state and answered `unknown`. Clear it so archive can finish.
-            if (status === 'unknown' && sessionAtStop?.metadata?.codexResumePending
-                && this.codexResumePendingIsStale(sessionAtStop, sessionAtStop.metadata.codexResumePending)) {
-                status = 'already_gone'
-            }
-            if (status === 'still_alive' || status === 'unknown') {
-                throw new ArchiveCleanupError('unconfirmed')
+                if (status === 'still_alive' || status === 'unknown') {
+                    throw new ArchiveCleanupError('unconfirmed')
+                }
+            } catch (error) {
+                // An offline/unreachable runner cannot disprove a stale fence.
+                // Once the fence is stale by age, let archive proceed rather
+                // than leaving the session permanently unarchivable.
+                if (error instanceof ArchiveCleanupError
+                    && error.code !== 'archive-cleanup-unconfirmed'
+                    && sessionAtStop?.metadata?.codexResumePending
+                    && this.codexResumePendingIsStale(sessionAtStop, sessionAtStop.metadata.codexResumePending)) {
+                    status = 'already_gone'
+                } else {
+                    throw error
+                }
             }
         } else if (machineId && !runnerSpawned) {
             // Terminal / non-runner sessions: KillSession is the primary stop.
@@ -9773,25 +9847,39 @@ export class SyncEngine {
 
     async deleteSession(sessionId: string): Promise<void> {
         if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
-        const sessionSnapshot = this.sessionCache.getSession(sessionId)
-        if (sessionSnapshot?.metadata?.codexResumePending) {
-            // A dead conversation whose resume fence is stale must not be
-            // undeletable: reconcile first, and refuse only while a process
-            // the runner still vouches for (or hasn't cleared) blocks it.
-            if (!await this.reconcileCodexResume(sessionSnapshot)) {
-                throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
-            }
+        if (this.historyActionsInFlight.has(sessionId)) {
+            throw new Error('Conversation history action already in progress; retry after it finishes')
         }
-        if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
+        if (this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
         }
-        await this.sessionCache.deleteSession(sessionId)
-        this.recovery?.cancel(sessionId, 'deleted', sessionSnapshot ?? undefined)
-        this.modelRelay?.revokeSession(sessionId)
-        this.titleTurnCompletedIds.delete(sessionId)
-        this.automaticTitleSuggestionService.forgetSession(sessionId)
-        this.releaseSessionEnumerations(sessionId)
-        this.onSessionRemoved(sessionId)
+        // Serialize delete with resume/fork/archive so a pending fence cannot
+        // be replaced by a new resume while reconcile awaits the runner.
+        this.historyActionsInFlight.add(sessionId)
+        try {
+            const sessionSnapshot = this.sessionCache.getSession(sessionId)
+            if (sessionSnapshot?.metadata?.codexResumePending) {
+                // A dead conversation whose resume fence is stale must not be
+                // undeletable: reconcile first, and refuse only while a process
+                // the runner still vouches for (or hasn't cleared) blocks it.
+                if (!await this.reconcileCodexResume(sessionSnapshot)) {
+                    throw new SessionDeleteConflict('codex_resume_pending',
+                        'Codex resume startup is unconfirmed; archive to confirm termination before deleting')
+                }
+            }
+            if (this.archivedForkPending(sessionId)) {
+                throw new Error('Archived fork is pending; reconcile it before deleting the source')
+            }
+            await this.sessionCache.deleteSession(sessionId)
+            this.recovery?.cancel(sessionId, 'deleted', sessionSnapshot ?? undefined)
+            this.modelRelay?.revokeSession(sessionId)
+            this.titleTurnCompletedIds.delete(sessionId)
+            this.automaticTitleSuggestionService.forgetSession(sessionId)
+            this.releaseSessionEnumerations(sessionId)
+            this.onSessionRemoved(sessionId)
+        } finally {
+            this.historyActionsInFlight.delete(sessionId)
+        }
     }
 
     async applySessionConfig(

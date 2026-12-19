@@ -69,4 +69,19 @@ with tempfile.TemporaryDirectory() as tmp:
     db.commit()
     check(2)
     db.close()
-    print('PASS: absent DB, old schema, scheduled rows, six busy conditions, malformed state, no writes')
+    rich = Path(tmp)/'rich.db'
+    rdb = sqlite3.connect(rich)
+    rdb.executescript('''CREATE TABLE session_turns(ended_at); CREATE TABLE command_ledger(state);
+      CREATE TABLE sessions(agent_state, metadata, active); CREATE TABLE session_jobs(status, heartbeat_at);
+      CREATE TABLE messages(local_id, invoked_at, scheduled_at, created_at);''')
+    rdb.execute('INSERT INTO sessions VALUES(?,?,?)', ('{"requests":{}}', '{"codexResumePending":{"machineId":"m"},"lifecycleState":"running"}', 0))
+    rdb.commit()
+    rdb.close()
+    fenced = subprocess.run([sys.executable, str(Path(__file__).with_name('check-cutover.py')), str(rich)],
+                            capture_output=True, text=True, timeout=10)
+    assert fenced.returncode == 1, (fenced.returncode, fenced.stdout, fenced.stderr)
+    payload = json.loads(fenced.stdout)
+    assert payload['counts']['pending_codex_resume_pending'] == 1
+    assert payload['counts']['running_but_inactive'] == 1
+    assert {item['kind'] for item in payload['review']} >= {'pending_codex_resume_pending', 'running_but_inactive'}
+    print('PASS: absent DB, old schema, scheduled rows, six busy conditions, malformed state, fence snapshot, no writes')
