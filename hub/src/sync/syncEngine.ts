@@ -510,6 +510,19 @@ const ENDED_PROCESS_ECHO_MS = 60_000
 /** How long a stop the hub could only record stays armed: it is sent again when the session reports running. */
 const PENDING_ABORT_TTL_MS = 10 * 60_000
 const STOP_POLL_MS = 50
+/**
+ * A Codex resume's durable startup fence lives while the spawn RPC (60s budget)
+ * and the runner's startup wait can still produce a child. Until that budget
+ * has passed, a runner answering `unknown` may simply not have tracked the
+ * child yet; after it, `unknown` means the child is not there.
+ */
+const CODEX_RESUME_PENDING_SPAWN_GRACE_MS = 90_000
+/**
+ * After this long a fence is stale even on the same runner generation: any
+ * spawn it guarded has long outlived its budget and the runner has no track,
+ * persisted record, registry entry, or argv match for the session.
+ */
+const CODEX_RESUME_PENDING_STALE_MS = 5 * 60_000
 
 export type ForceStopResult = {
     outcome: ForceStopOutcome
@@ -1168,6 +1181,8 @@ export class SyncEngine {
     private hubOwnerUserId: string = '1'
     /** Test-only settings root so session-ready reconcile can run without full hub boot. */
     private settingsDataDirForTests: string | null = null
+    /** Legacy Codex resume fences (no startedAt) get one spawn grace from engine boot. */
+    private codexResumeFenceBootAt = Date.now()
     /** Serialize settings write/fanout with first-activation / session-ready reconcile. */
     private autoBridgeConfigTail: Promise<unknown> = Promise.resolve()
     /**
@@ -7428,15 +7443,49 @@ export class SyncEngine {
 
     private writeCodexResumePending(sessionId: string, namespace: string,
         pending: NonNullable<Session['metadata']>['codexResumePending']): void {
+        const value = pending ? { ...pending, startedAt: pending.startedAt ?? Date.now() } : null
         for (let retry = 0; retry < 5; retry++) {
             const current = this.sessionCache.refreshSession(sessionId)
             if (!current?.metadata || current.namespace !== namespace) throw new Error('Codex resume source changed')
             const result = this.store.sessions.updateSessionMetadata(sessionId,
-                { ...current.metadata, codexResumePending: pending ?? null }, current.metadataVersion, namespace, { touchUpdatedAt: false })
+                { ...current.metadata, codexResumePending: value }, current.metadataVersion, namespace, { touchUpdatedAt: false })
             if (result.result === 'success') { this.sessionCache.refreshSession(sessionId); return }
             if (result.result === 'error') break
         }
         throw new Error('Failed to persist Codex resume state')
+    }
+
+    /**
+     * Whether a runner's `unknown` answer about a Codex resume fence proves
+     * the child it guarded is gone rather than still booting.
+     *
+     * The fence is written before the spawn RPC (60s budget) so a lost reply
+     * cannot start two resumes for one thread. A runner with no tracked,
+     * persisted, registry, or argv match answers `unknown`. That answer is
+     * ambiguous only while that runner could still be bringing the child up:
+     * once the spawn grace has passed, or the runner generation that took the
+     * spawn has restarted, `unknown` means nobody has it. Legacy fences
+     * (written before timestamps were recorded, hence before this engine
+     * started) are trusted after the same grace from engine boot.
+     */
+    private codexResumePendingIsStale(
+        session: Session,
+        pending: NonNullable<NonNullable<Session['metadata']>['codexResumePending']>
+    ): boolean {
+        const machine = this.getMachineByNamespace(pending.machineId, session.namespace)
+            ?? this.getMachine(pending.machineId)
+        if (!machine?.active) return false
+        const now = Date.now()
+        if (typeof pending.startedAt === 'number' && Number.isFinite(pending.startedAt)) {
+            const age = now - pending.startedAt
+            if (age >= CODEX_RESUME_PENDING_STALE_MS) return true
+            if (age < CODEX_RESUME_PENDING_SPAWN_GRACE_MS) return false
+            const runnerStartedAt = machine.runnerState?.startedAt
+            return typeof pending.runnerStartedAt === 'number' && Number.isFinite(pending.runnerStartedAt)
+                && typeof runnerStartedAt === 'number'
+                && runnerStartedAt !== pending.runnerStartedAt
+        }
+        return now - this.codexResumeFenceBootAt >= CODEX_RESUME_PENDING_SPAWN_GRACE_MS
     }
 
     private async reconcileCodexResume(session: Session): Promise<boolean> {
@@ -7447,7 +7496,8 @@ export class SyncEngine {
             return true
         }
         const stopped = await this.rpcGateway.stopRunnerSession(pending.machineId, session.id)
-        if (stopped !== 'stopped' && stopped !== 'already_gone') return false
+        if (stopped === 'still_alive') return false
+        if (stopped === 'unknown' && !this.codexResumePendingIsStale(session, pending)) return false
         if (this.sessionCache.getSession(session.id)?.active) this.handleSessionEnd({ sid: session.id, time: Date.now(), reason: 'error' })
         this.writeCodexResumePending(session.id, session.namespace, undefined)
         return true
@@ -9277,7 +9327,8 @@ export class SyncEngine {
             }
         }
 
-        const sessionMeta = this.sessionCache.getSession(sessionId)?.metadata
+        const sessionAtStop = this.sessionCache.getSession(sessionId)
+        const sessionMeta = sessionAtStop?.metadata
         const machineId = sessionMeta?.codexResumePending?.machineId ?? sessionMeta?.machineId
         // Remember the drained generation so a concurrent prepare-stop can
         // still be honored after the CLI's cleanup disconnects the socket.
@@ -9330,6 +9381,14 @@ export class SyncEngine {
                 ) {
                     status = 'already_gone'
                 }
+            }
+            // A stale Codex resume fence left by a previous runner generation
+            // (or past any startup budget) is not proof of a live child: the
+            // runner already scanned tracked, persisted, registry, and argv
+            // state and answered `unknown`. Clear it so archive can finish.
+            if (status === 'unknown' && sessionAtStop?.metadata?.codexResumePending
+                && this.codexResumePendingIsStale(sessionAtStop, sessionAtStop.metadata.codexResumePending)) {
+                status = 'already_gone'
             }
             if (status === 'still_alive' || status === 'unknown') {
                 throw new ArchiveCleanupError('unconfirmed')
@@ -9715,7 +9774,14 @@ export class SyncEngine {
     async deleteSession(sessionId: string): Promise<void> {
         if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
         const sessionSnapshot = this.sessionCache.getSession(sessionId)
-        if (sessionSnapshot?.metadata?.codexResumePending) throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
+        if (sessionSnapshot?.metadata?.codexResumePending) {
+            // A dead conversation whose resume fence is stale must not be
+            // undeletable: reconcile first, and refuse only while a process
+            // the runner still vouches for (or hasn't cleared) blocks it.
+            if (!await this.reconcileCodexResume(sessionSnapshot)) {
+                throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
+            }
+        }
         if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
         }
@@ -11978,7 +12044,14 @@ export class SyncEngine {
 
             if (flavor === 'codex' && resumeToken) {
                 this.sessionReadyIds.delete(access.sessionId)
-                this.writeCodexResumePending(access.sessionId, namespace, { machineId: targetMachine.id, nativeSessionId: resumeToken })
+                this.writeCodexResumePending(access.sessionId, namespace, {
+                    machineId: targetMachine.id,
+                    nativeSessionId: resumeToken,
+                    startedAt: Date.now(),
+                    ...(typeof targetMachine.runnerState?.startedAt === 'number'
+                        ? { runnerStartedAt: targetMachine.runnerState.startedAt }
+                        : {})
+                })
             }
             // A row that says no gateway (from before the hub wrote them): the relay's record of the session says which one it
             // was calling, so that the session is opened on that gateway and not on the machine's own model of that name.

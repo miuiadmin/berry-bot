@@ -454,7 +454,14 @@ export const MetadataSchema = z.object({
         nativeSessionId: z.string().optional(), spawnAttempted: z.boolean().optional()
     }).optional(),
     // A timed-out resume can still activate later; retain until native ready or proven stopped.
-    codexResumePending: z.object({ machineId: z.string(), nativeSessionId: z.string() }).optional(),
+    // `startedAt` and `runnerStartedAt` let the hub tell a still-booting spawn
+    // from a stale fence left by a previous runner generation.
+    codexResumePending: z.object({
+        machineId: z.string(),
+        nativeSessionId: z.string(),
+        startedAt: z.number().optional(),
+        runnerStartedAt: z.number().optional()
+    }).optional(),
     worktree: WorktreeMetadataSchema.optional(),
     // Cached Pi model list — written by CLI, read by web (inactive session fallback).
     // Minimal shape: each entry must have modelId; other fields (provider, name, etc.) pass through.

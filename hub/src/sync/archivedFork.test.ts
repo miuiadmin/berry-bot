@@ -72,7 +72,7 @@ describe('archived Codex fork coordination', () => {
             f.rpc.spawnSession = async () => ({ type: 'error', message: 'startup unconfirmed' })
             const result = await f.engine.resumeSession(f.source.id, 'ns')
             expect(result).toMatchObject({ type: 'error', rollbackSafe: false })
-            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toEqual({ machineId: f.machineId, nativeSessionId: 'native-source' })
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toMatchObject({ machineId: f.machineId, nativeSessionId: 'native-source' })
             const current = f.store.sessions.getSession(f.source.id)!
             f.store.sessions.updateSessionMetadata(f.source.id, { path: '/work', host: 'test' }, current.metadataVersion, 'ns')
             ;(f.engine as unknown as { sessionCache: { refreshSession(id: string): void } }).sessionCache.refreshSession(f.source.id)
@@ -400,6 +400,160 @@ describe('archived Codex fork coordination', () => {
             expect((await f.engine.forkConversation(f.source.id, 'ns', 'missing')).type).toBe('error')
             expect(f.engine.getSession(f.source.id)?.metadata?.codexArchivedFork).toBeUndefined()
             expect(f.counts()).toEqual({ forks: 0, spawns: 0 })
+        } finally { f.engine.stop() }
+    })
+})
+
+describe('stale Codex resume fence reconciliation', () => {
+    function setPending(
+        f: ReturnType<typeof fixture>,
+        pending: { machineId: string; nativeSessionId: string; startedAt?: number; runnerStartedAt?: number }
+    ): void {
+        const current = f.store.sessions.getSession(f.source.id)!
+        const result = f.store.sessions.updateSessionMetadata(
+            f.source.id,
+            { ...current.metadata as Record<string, unknown>, codexResumePending: pending },
+            current.metadataVersion,
+            'ns',
+            { touchUpdatedAt: false }
+        )
+        expect(result.result).toBe('success')
+        ;(f.engine as unknown as { sessionCache: { refreshSession(id: string): void } })
+            .sessionCache.refreshSession(f.source.id)
+    }
+
+    it.each(['resume', 'reopen'] as const)('releases a fence via %s when the runner generation that took the resume restarted', async action => {
+        const f = fixture()
+        try {
+            const machine = f.engine.getMachine(f.machineId)!
+            machine.runnerState = { status: 'running', startedAt: 1_000 }
+            const spawn = f.rpc.spawnSession
+            f.rpc.spawnSession = async () => ({ type: 'error', message: 'startup unconfirmed' })
+            await f.engine.resumeSession(f.source.id, 'ns')
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toMatchObject({
+                machineId: f.machineId, nativeSessionId: 'native-source', runnerStartedAt: 1_000
+            })
+            // The fence is past the spawn grace, then the runner restarts.
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now() - 120_000,
+                runnerStartedAt: 1_000
+            })
+            machine.runnerState = { status: 'running', startedAt: 2_000 }
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            f.rpc.spawnSession = spawn
+            const result = action === 'resume'
+                ? await f.engine.resumeSession(f.source.id, 'ns')
+                : await f.engine.reopenSession(f.source.id, 'ns')
+            expect(result.type).toBe('success')
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeUndefined()
+        } finally { f.engine.stop() }
+    })
+
+    it('does not trust a runner-generation mismatch during the spawn grace', async () => {
+        const f = fixture()
+        try {
+            const machine = f.engine.getMachine(f.machineId)!
+            machine.runnerState = { status: 'running', startedAt: 2_000 }
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now(),
+                runnerStartedAt: 1_000
+            })
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            const result = await f.engine.resumeSession(f.source.id, 'ns')
+            expect(result).toMatchObject({ type: 'error', message: 'Codex resume startup is still unconfirmed', code: 'resume_failed' })
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeDefined()
+        } finally { f.engine.stop() }
+    })
+
+    it('releases a fence older than any Codex startup budget on the same runner', async () => {
+        const f = fixture()
+        try {
+            const machine = f.engine.getMachine(f.machineId)!
+            machine.runnerState = { status: 'running', startedAt: 1_000 }
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now() - 6 * 60_000,
+                runnerStartedAt: 1_000
+            })
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            const result = await f.engine.resumeSession(f.source.id, 'ns')
+            expect(result.type).toBe('success')
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeUndefined()
+        } finally { f.engine.stop() }
+    })
+
+    it('releases a legacy fence (no timestamps) after the engine spawn grace when a runner answers unknown', async () => {
+        const f = fixture()
+        try {
+            setPending(f, { machineId: f.machineId, nativeSessionId: 'native-source' })
+            ;(f.engine as unknown as { codexResumeFenceBootAt: number }).codexResumeFenceBootAt = Date.now() - 120_000
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            const result = await f.engine.resumeSession(f.source.id, 'ns')
+            expect(result.type).toBe('success')
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeUndefined()
+        } finally { f.engine.stop() }
+    })
+
+    it('keeps a legacy fence fenced during the engine spawn grace', async () => {
+        const f = fixture()
+        try {
+            setPending(f, { machineId: f.machineId, nativeSessionId: 'native-source' })
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            const result = await f.engine.resumeSession(f.source.id, 'ns')
+            expect(result).toMatchObject({ type: 'error', message: 'Codex resume startup is still unconfirmed', code: 'resume_failed' })
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeDefined()
+        } finally { f.engine.stop() }
+    })
+
+    it('archives after a stale fence is proven absent by a newer runner generation', async () => {
+        const f = fixture()
+        try {
+            const machine = f.engine.getMachine(f.machineId)!
+            machine.runnerState = { status: 'running', startedAt: 1_000 }
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now() - 120_000,
+                runnerStartedAt: 1_000
+            })
+            machine.runnerState = { status: 'running', startedAt: 2_000 }
+            f.rpc.killSession = async () => ({})
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            await f.engine.archiveSession(f.source.id)
+            expect(f.engine.getSession(f.source.id)?.metadata?.codexResumePending).toBeUndefined()
+            expect(f.engine.getSession(f.source.id)?.metadata?.lifecycleState).toBe('archived')
+        } finally { f.engine.stop() }
+    })
+
+    it('deletes after a stale fence is proven absent, but refuses a fresh unconfirmed fence', async () => {
+        const f = fixture()
+        try {
+            const machine = f.engine.getMachine(f.machineId)!
+            machine.runnerState = { status: 'running', startedAt: 1_000 }
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now(),
+                runnerStartedAt: 1_000
+            })
+            f.rpc.stopRunnerSession = async () => 'unknown'
+            await expect(f.engine.deleteSession(f.source.id)).rejects.toThrow('Codex resume startup is unconfirmed')
+            expect(f.engine.getSession(f.source.id)).toBeDefined()
+
+            setPending(f, {
+                machineId: f.machineId,
+                nativeSessionId: 'native-source',
+                startedAt: Date.now() - 120_000,
+                runnerStartedAt: 1_000
+            })
+            machine.runnerState = { status: 'running', startedAt: 2_000 }
+            await f.engine.deleteSession(f.source.id)
+            expect(f.engine.getSession(f.source.id)).toBeUndefined()
         } finally { f.engine.stop() }
     })
 })
