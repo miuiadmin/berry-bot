@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { SESSION_RESTART_RETRY_COOLDOWN_MS, type SessionRestartAll } from '@/hooks/useSessionRestartAll'
 import { useTranslation } from '@/lib/use-translation'
 import { gateOf, restartErrorText, restartResultWords, restartSkipWords } from '@/lib/restartWords'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 const RESTART_POLL_MS = 1000
 
@@ -194,7 +195,7 @@ export function RestartSessionsDialog(props: {
     const cooldownUntil = terminalStage && run?.finishedAt !== undefined
         ? run.finishedAt + SESSION_RESTART_RETRY_COOLDOWN_MS
         : null
-    const secondsLeft = useSecondsLeft(cooldownUntil !== null && cooldownUntil > Date.now() ? cooldownUntil : null)
+    const secondsLeft = useSecondsLeft(cooldownUntil !== null && !deadlinePassed(cooldownUntil, Date.now()) ? cooldownUntil : null)
     const retryBusy = restart.stage === 'retrying'
 
     // One button, always mounted, whatever the stage: Cancel, then "ask again", then Close. A footer that is unmounted

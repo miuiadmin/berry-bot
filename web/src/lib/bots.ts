@@ -1,4 +1,5 @@
 import type { BotItem, BotSummary, CreateBotRequest, NeedsYouResponse } from '@berry/protocol'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 const BOT_NAME_MAX_LENGTH = 40
 const BOT_PURPOSE_MAX_LENGTH = 500
@@ -196,7 +197,7 @@ export function snoozeOneHourFrom(now: number = Date.now()): number {
 
 /** A snooze in the past has expired; the hub derives that rather than storing it. */
 export function isBotItemSnoozed(item: Pick<BotItem, 'snoozedUntil'>, now: number = Date.now()): boolean {
-    return item.snoozedUntil !== null && item.snoozedUntil > now
+    return item.snoozedUntil !== null && !deadlinePassed(item.snoozedUntil, now)
 }
 
 /** Tomorrow at 9:00 in the viewer's local time, whatever the clock says now: the button promises tomorrow. */

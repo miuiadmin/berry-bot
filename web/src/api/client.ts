@@ -167,6 +167,7 @@ import type { PasskeyListResponse, PasskeyBrowserStartRequest, PasskeyBrowserSta
 
 import type { CancelMessageResponse, ForceStopResponse, SteerQueuedMessageResponse, DeliverQueuedMessageNowResponse } from '@berry/protocol/schemas'
 import type { TranscriptionMode, TranscriptionProvider, TranscriptionProviderInfo } from '@berry/protocol/voice'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 export type RetryIndeterminateMessageResponse =
     | { status: 'retried' | 'already-queued' | 'retry-unavailable'; localId: string | null }
@@ -2024,7 +2025,7 @@ export class ApiClient {
         for (const [key, entry] of this.prefetchedPages) {
             const ttl = entry.warm ? WARM_PAGE_TTL_MS : this.getPrefetchedPageTtlMs()
             if (!entry.isCurrent() || now < entry.at || now - entry.at >= ttl
-                || (entry.warmExpiresAt !== undefined && now >= entry.warmExpiresAt)) {
+                || (entry.warmExpiresAt !== undefined && deadlinePassed(entry.warmExpiresAt, now))) {
                 this.forgetPrefetchedPage(key, entry)
             }
         }

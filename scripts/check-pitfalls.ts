@@ -201,9 +201,13 @@ export const RULES: Rule[] = [
     {
         id: 'no-literal-capability',
         why: 'a capability advertised as a literal was true for a session whose process never installed the answerer; the process must say what it can do, from the live value',
-        dirs: ['cli/src', 'hub/src'],
-        extensions: ['.ts'],
-        matches: (line) => /\bdeliveryVerify\s*:\s*true\b/.test(line),
+        dirs: ['cli/src', 'hub/src', 'web/src', 'shared/src'],
+        extensions: ['.ts', '.tsx'],
+        // Any capability that is a constant: `x: true`, `x = true`, or a ternary whose arms are booleans. A capability
+        // must come from the live value (`this.deliveryVerifier !== null`), never from a literal (2026-12-18 review).
+        matches: (line) =>
+            /\b\w*(Capabilit\w*|\w+Capabilities|deliveryVerify|verifyDelivery)\s*[:=]\s*(?:true\b|Boolean\(true\)|[^,}\n]*\?\s*true\s*:\s*false\b)/.test(line)
+            || /\b(deliveryVerify|verifyDelivery)\s*:\s*[^,}\n]*\?\s*true\b/.test(line),
         except: (file) => isTest(file),
     },
     {
@@ -214,9 +218,18 @@ export const RULES: Rule[] = [
         // The shape that bit us: a remote origin handed to a constructor (`coreReleaseUrl = hubRegistry.activeHubUrl…`),
         // decided once when the object graph was built. A local `val` inside a function is a read at call time, and a
         // lambda (`{ hubRegistry.activeHubUrl }`) is exactly the fix — both pass.
-        matches: (line, _file, context) =>
-            /^ {4,}(private\s+)?(val\s+|var\s+)?\w*([Oo]rigin|[Uu]rl|[Uu]rlProvider|[Uu]rlProvider)?\s*=\s*[^\{\n]*\b(hubRegistry|hubEntryManager|registry)\.(activeHubUrl|getActiveBaseUrl)\b/.test(line)
-            && isKotlinClassProperty(context.text, context.index),
+        matches: (line, _file, context) => {
+            // A property initialized from the active hub's address: through `=`, through a declared type
+            // (`val url: String = …`) or through `by lazy { … }` — the last two walked past the first regex
+            // (2026-12-18 review). A local `val` inside a function and a lambda value still pass.
+            const fromHub = /\b(hubRegistry|hubEntryManager|registry)\.(activeHubUrl|getActiveBaseUrl)\b/
+            const assigned = /^ {4,}(private\s+)?(val\s+|var\s+)(?:\w+\s*)?(?::\s*[\w<>?, ]+)?\s*=\s*[^\{\n]*$/.test(line)
+            const lazy = /^ {4,}(private\s+)?(val\s+)(?:\w+\s*)?(?::\s*[\w<>?, ]+)?\s*by\s+lazy\s*\{/.test(line)
+            // A constructor argument (`coreReleaseUrl = registry.activeHubUrl,`) is the same capture.
+            const constructorArg = /^ {4,}(private\s+)?\w+\s*=\s*[^\{\n]*$/.test(line) && fromHub.test(line)
+            return (assigned || lazy || constructorArg) && fromHub.test(line)
+                && isKotlinClassProperty(context.text, context.index)
+        },
         except: (file) => isTest(file),
     },
     {

@@ -68,6 +68,7 @@ import {
     ThreadSidePanelEdge,
     ThreadSidePanelScrim,
 } from '@/components/AssistantChat/ThreadSidePanel'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 const SEARCH_TARGET_SCROLL_CLEANUP_MS = 1_600
 const PENDING_REQUEST_TARGET_CLEANUP_MS = 1_800
@@ -1271,7 +1272,7 @@ export const HappyThread = memo(function HappyThread(props: {
     }, [activeSearchMatchIndex, activeSearchTargetId, props.searchRequestId, searchMatches])
 
     const isInitialScrollSettling = useCallback(() => {
-        return initialScrollSessionRef.current === sessionIdRef.current && Date.now() < initialScrollDeadlineRef.current
+        return initialScrollSessionRef.current === sessionIdRef.current && !deadlinePassed(initialScrollDeadlineRef.current, Date.now())
     }, [])
 
     const hasBlockingScrollRestore = useCallback((): boolean => {
@@ -1571,8 +1572,8 @@ export const HappyThread = memo(function HappyThread(props: {
 
         const hasExplicitUpwardIntent = (intent: ScrollIntent): boolean => {
             const now = Date.now()
-            const pointerIntent = (pointerResumeActive || pointerResumeUntil >= now) && !pointerBeganOnSkeleton
-            const wheelIntent = wheelIntentUntil >= now && !wheelBeganOnSkeleton
+            const pointerIntent = (pointerResumeActive || !deadlinePassed(pointerResumeUntil, now)) && !pointerBeganOnSkeleton
+            const wheelIntent = !deadlinePassed(wheelIntentUntil, now) && !wheelBeganOnSkeleton
             return intent.isScrollingUp && (pointerIntent || keyboardResumeActive || wheelIntent)
         }
 
@@ -1580,7 +1581,7 @@ export const HappyThread = memo(function HappyThread(props: {
             if (!hasExplicitUpwardIntent(intent)) {
                 return false
             }
-            if ((pointerResumeActive || pointerResumeUntil >= Date.now()) && !pointerResumeLatched) {
+            if ((pointerResumeActive || !deadlinePassed(pointerResumeUntil, Date.now())) && !pointerResumeLatched) {
                 pointerResumeLatched = true
                 return true
             }
@@ -1588,7 +1589,7 @@ export const HappyThread = memo(function HappyThread(props: {
                 keyboardResumeActive = false
                 return true
             }
-            if (wheelIntentUntil >= Date.now() && !wheelLatched) {
+            if (!deadlinePassed(wheelIntentUntil, Date.now()) && !wheelLatched) {
                 wheelLatched = true
                 return true
             }

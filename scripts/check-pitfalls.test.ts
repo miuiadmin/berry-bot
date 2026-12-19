@@ -123,6 +123,28 @@ describe('pitfalls-exempt 标记', () => {
     })
 })
 
+describe('no-cached-remote-origin 的形态', () => {
+    const file = 'android/app/src/main/kotlin/app/berry/companion/di/AppGraph.kt'
+
+    it('catches a typed property and a lazy one, not only a bare `=`', () => {
+        expect(scanText(rule('no-cached-remote-origin'), file, 'class A {\n    val coreOrigin: String = hubRegistry.activeHubUrl\n}')).toHaveLength(1)
+        expect(scanText(rule('no-cached-remote-origin'), file, 'class A {\n    val coreOrigin by lazy { hubRegistry.activeHubUrl }\n}')).toHaveLength(1)
+    })
+
+    it('still accepts the lambda value and a read inside a function', () => {
+        expect(scanText(rule('no-cached-remote-origin'), file, 'class A {\n    val coreOrigin = { hubRegistry.activeHubUrl }\n}')).toHaveLength(0)
+        expect(scanText(rule('no-cached-remote-origin'), file, 'fun f() {\n    val currentUrl = hubRegistry.activeHubUrl\n}')).toHaveLength(0)
+    })
+})
+
+describe('no-literal-capability 的形态', () => {
+    it('catches a literal, a comparison and a ternary — but not the live value', () => {
+        expect(hits('no-literal-capability', 'cli/src/api/x.ts', 'deliveryVerify: true,')).toHaveLength(1)
+        expect(hits('no-literal-capability', 'cli/src/api/x.ts', 'deliveryVerify: verifier !== null ? true : false,')).toHaveLength(1)
+        expect(hits('no-literal-capability', 'cli/src/api/x.ts', 'deliveryVerify: this.deliveryVerifier !== null,')).toHaveLength(0)
+    })
+})
+
 describe('no-long-literal-timer 的整调用解析', () => {
     it('follows a call across lines and evaluates an arithmetic delay', () => {
         const multiLine = 'window.setTimeout(() => {\n  resolve()\n}, 30_000)'

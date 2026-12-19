@@ -1,6 +1,5 @@
-/**
- * Formatting helpers for scheduled-send UX (queued bar + session-list clock tooltip).
- */
+/** Formatting helpers for scheduled-send UX (queued bar + session-list clock tooltip). */
+import { deadlinePassed } from '@berry/protocol/wait'
 
 /** Locale-aware absolute fire time, e.g. "Jun 16, 1:45 PM". */
 export function formatScheduledTime(scheduledAt: number): string {
@@ -89,7 +88,7 @@ export function formatTaskTooltipDetail(
         // The hub never reports a next run in the past: a task that is due but held up (its machine is
         // offline, its session archived) reads as due now. So this is not a promise of a send, which the
         // task bar's own "Due now; sending next" is: it may be waiting for the cause to go away.
-        if (summary.nextTaskRunAt <= Date.now()) return t('tasks.tooltipDueNow')
+        if (deadlinePassed(summary.nextTaskRunAt, Date.now())) return t('tasks.tooltipDueNow')
         const when = formatScheduledFireLabel(summary.nextTaskRunAt, t)
         if (when) return t('tasks.nextRun', { when })
     }

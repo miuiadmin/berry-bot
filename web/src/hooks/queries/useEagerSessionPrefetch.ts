@@ -11,6 +11,7 @@ import { listTimeline, warmScope } from '@/lib/timelineCache'
 import { hasWarmSessionPage, saveSessionPreview, saveWarmSessionPage, sessionPreviewBase } from '@/lib/warmSessionCache'
 import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { SESSION_DETAIL_STALE_TIME_MS } from './useSession'
+import { deadlinePassed } from '@berry/protocol/wait'
 
 export const EAGER_PREFETCH_TOP_N = 5
 const PREFETCH_STAGGER_MS = 200
@@ -258,7 +259,7 @@ function createScheduler(api: ApiClient, client: QueryClient, scope: string | nu
             || pageRequests + detailRequests >= plan.slots || !currentScope()) return
         if (document.visibilityState === 'hidden' || navigator.onLine === false) return
         const now = Date.now()
-        if (now < pausedUntil || now < nextSlotAt) { schedule(); return }
+        if (!deadlinePassed(pausedUntil, now) || !deadlinePassed(nextSlotAt, now)) { schedule(); return }
         if (isSessionWarmupHeld(api) || client.isMutating()) { schedule(PREFETCH_STAGGER_MS); return }
         let earliest = Infinity
         const index = plan.jobs.findIndex(job => {
