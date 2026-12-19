@@ -1269,6 +1269,16 @@ fun BerryNavigation() {
                                     fileName,
                                 )
                             },
+                            fetchGeneratedMediaWithProgress = { url, imageId, fileName, onProgress ->
+                                fetchGeneratedMediaFile(
+                                    hubGraph.session.imageClient,
+                                    url,
+                                    appContext.cacheDir,
+                                    imageId,
+                                    fileName,
+                                    onProgress,
+                                )
+                            },
                             // A relative `![](shots/x.png)` is a file in this session's
                             // workspace, not a hub URL: read it and paint the bytes.
                             readWorkspaceImageContent = readWorkspaceImageContent,

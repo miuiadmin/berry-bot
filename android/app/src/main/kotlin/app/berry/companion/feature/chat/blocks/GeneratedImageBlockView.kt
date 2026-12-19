@@ -468,6 +468,8 @@ private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier:
     var loadRequested by remember(block.id) { mutableStateOf(false) }
     var file by remember(block.id) { mutableStateOf<File?>(null) }
     var error by remember(block.id) { mutableStateOf<Throwable?>(null) }
+    // 下载百分比（「Prepare download」之后）：拿不到 Content-Length 时为 null，骨架照常显示。
+    var progress by remember(block.id) { mutableStateOf<Int?>(null) }
     // C: a retry is a new attempt — a new nonce re-runs the fetch instead of
     // re-reading the failed state.
     var nonce by remember(block.id) { mutableIntStateOf(0) }
@@ -476,18 +478,25 @@ private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier:
 
     LaunchedEffect(block.imageId, loadRequested, nonce) {
         if (!loadRequested || file != null) return@LaunchedEffect
+        val withProgress = media.fetchGeneratedMediaWithProgress
         val fetcher = media.fetchGeneratedMedia
-        if (fetcher == null || url == null) {
+        if ((withProgress == null && fetcher == null) || url == null) {
             error = GeneratedMediaUnavailableException()
             return@LaunchedEffect
         }
         try {
-            file = fetcher(url, block.imageId, block.fileName)
+            file = if (withProgress != null) {
+                withProgress(url, block.imageId, block.fileName) { percent -> progress = percent }
+            } else {
+                fetcher!!(url, block.imageId, block.fileName)
+            }
             error = null
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
             error = t
+        } finally {
+            progress = null
         }
     }
 
@@ -508,7 +517,7 @@ private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier:
                 error = null
             }
             !loadRequested -> GeneratedMediaGateButton(kind, maxHeight) { loadRequested = true }
-            else -> GeneratedMediaSkeleton(maxHeight)
+            else -> GeneratedMediaSkeleton(maxHeight, progress)
         }
     }
 }
@@ -542,10 +551,11 @@ private fun GeneratedMediaGateButton(kind: GeneratedMediaKind, maxHeight: Dp, on
 
 /** Web G7 loading skeleton: gray pulsing h-48 w-72 block, same budget as the gate (C). */
 @Composable
-private fun GeneratedMediaSkeleton(maxHeight: Dp) {
+private fun GeneratedMediaSkeleton(maxHeight: Dp, progress: Int? = null) {
     // P6f: 1 to 0.4 and back, and a plain block when the device asks for reduced motion.
     val alpha = rememberPulseAlpha(label = "generated-media-pulse", from = 1f, to = 0.4f, periodMillis = 700)
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .widthIn(max = 288.dp)
             .fillMaxWidth()
@@ -553,7 +563,16 @@ private fun GeneratedMediaSkeleton(maxHeight: Dp) {
             .clip(RoundedCornerShape(12.dp))
             .alpha(alpha)
             .background(MaterialTheme.berryTokens.subtleBg),
-    )
+    ) {
+        // 有 Content-Length 才显示数字：用户点过「Prepare download」，要知道还要等多久。
+        if (progress != null) {
+            Text(
+                text = stringResource(R.string.chat_generated_media_downloading_percent, progress),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("generated-media-download-percent"),
+            )
+        }
+    }
 }
 
 /**

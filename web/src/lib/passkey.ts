@@ -1,5 +1,6 @@
 import { PASSKEY_ORIGIN, passkeyBase64url } from '@berry/protocol/passkey'
 import { ApiClient, ApiError } from '@/api/client'
+import { waitExpired, waitUntil } from '@berry/protocol/wait'
 
 /** WebAuthn needs a secure context; plain-HTTP LAN addresses are not one. */
 export function isPasskeySupported(): boolean {
@@ -44,9 +45,10 @@ async function browserCeremony(api: ApiClient, operation: 'login' | 'register', 
                 } else if (typeof event.data.code === 'string') resolve(event.data.code)
             }
             window.addEventListener('message', listener)
-            const expiresAt = Date.now() + 5 * 60 * 1000
+            // 等待回调的窗口写成 `Wait`：到期判据与别处一致（`shared/src/wait.ts`）。
+            const wait = waitUntil('passkey:browser-callback', Date.now() + 5 * 60 * 1000, 'settle')
             timer = setInterval(() => {
-                if (popup.closed || Date.now() >= expiresAt) reject(cancelled())
+                if (popup.closed || waitExpired(wait, Date.now())) reject(cancelled())
             }, 400)
         })
         // Attach a rejection handler while awaiting start (e.g. user closes early).

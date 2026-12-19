@@ -46,6 +46,9 @@ data class ChatMedia(
      */
     val hubMediaUrl: (path: String) -> String? = { null },
     val fetchGeneratedMedia: (suspend (url: String, imageId: String, fileName: String) -> File)? = null,
+    /** 同上，但读字节时报进度（0..100，拿不到总大小时为 null）——「Prepare download」时显示。 */
+    val fetchGeneratedMediaWithProgress:
+        (suspend (url: String, imageId: String, fileName: String, onProgress: (Int?) -> Unit) -> File)? = null,
     /**
      * Reads one session-workspace file through the authed files route
      * (`gateway.readFile`) and answers the base64 of its bytes — the payload a

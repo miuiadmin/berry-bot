@@ -212,6 +212,7 @@ internal suspend fun fetchGeneratedMediaFile(
     cacheDir: File,
     imageId: String,
     fileName: String,
+    onProgress: ((Int?) -> Unit)? = null,
 ): File = withContext(Dispatchers.IO) {
     val dest = generatedMediaCacheFile(cacheDir, imageId, fileName)
     if (dest.isFile && dest.length() > 0L) {
@@ -230,7 +231,21 @@ internal suspend fun fetchGeneratedMediaFile(
             val body = resp.body ?: throw IOException("HTTP ${resp.code}")
             val staging = File.createTempFile("generated-media", ".part", dest.parentFile)
             try {
-                body.byteStream().use { input -> staging.outputStream().use { input.copyTo(it) } }
+                // 按块写并报进度（0..100，拿不到 Content-Length 时为 null）：
+                // 「Prepare download」是用户主动点的，几十 MB 的文件不能只有一个转圈。
+                val total = body.contentLength().takeIf { it > 0L }
+                onProgress?.invoke(if (total != null) 0 else null)
+                body.byteStream().use { input -> staging.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var written = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+                        onProgress?.invoke(total?.let { ((written * 100) / it).toInt().coerceIn(0, 100) })
+                    }
+                } }
                 if (staging.length() == 0L) throw IOException("Empty body")
                 if (!staging.renameTo(dest)) {
                     dest.delete()
