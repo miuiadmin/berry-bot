@@ -542,7 +542,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     this.messageBuffer.addMessage(notice, 'status')
                     this.session.onThinkingChange(false)
                     if (!this.backend) {
-                        if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.')
+                        if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.', localIds)
                         if (this.session.queue.size() === 0 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
                         continue
                     }
@@ -565,22 +565,12 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // per message — a permanently down dsh binary surfaces one error
             // per message instead of wedging or exiting the loop.
             if (!this.backend || !this.acpSessionId) {
-                let reconnected = false
-                try {
-                    await this.respawnBackend()
-                    reconnected = true
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : String(error)
-                    logger.warn('[dsh-acp] reconnect failed', { message })
-                    this.session.sendSessionEvent({ type: 'message', message: `DSH reconnect failed: ${message}` })
-                    this.messageBuffer.addMessage(`DSH reconnect failed: ${message}`, 'status')
-                }
+                const reconnected = await this.recoverBackendBeforeDispatch(canSwitch)
                 if (!reconnected) {
-
                     if (this.session.queue.size() === 0 && !this.shouldExit) {
                         this.session.sendSessionEvent({ type: 'ready' })
                     }
-                    if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.')
+                    if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.', localIds)
                     continue
                 }
                 if (generationAtDequeue !== this.abortGeneration) {
@@ -618,7 +608,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     this.permissionHandler = null
                     await permissionHandler?.cancelAll('DSH session recovery failed').catch(error => logger.debug('[dsh-acp] cancelAll after recovery failed', error))
                     await backend.disconnect({ waitForTransport: true }).catch(error => logger.debug('[dsh-acp] disconnect after recovery failed', error))
-                    if (canSwitch()) this.reportUndispatched('DSH could not restore the existing session.')
+                    if (canSwitch()) this.reportUndispatched('DSH could not restore the existing session.', localIds)
                     this.session.onThinkingChange(false)
 
                     if (this.session.queue.size() === 0 && !this.shouldExit) {
@@ -676,7 +666,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     // in front of every message.
                     this.pendingCatalogFixedProxy = this.launchedCatalogFixedProxy
                 } else {
-                    if (canSwitch()) this.reportUndispatched('DSH could not activate the requested fixed route.')
+                    if (canSwitch()) this.reportUndispatched('DSH could not activate the requested fixed route.', localIds)
                     this.session.onThinkingChange(false)
                     if (this.session.queue.size() === 0 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
                     continue
@@ -733,7 +723,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         const applied = await this.applyModelSwitch(backend, acpSessionId, requestedModel)
                         if (!applied) {
                             this.opts.onModelRollback?.(this.currentBackendModel)
-                            this.reportUndispatched('DSH could not select the requested model after loading its routes.')
+                            this.reportUndispatched('DSH could not select the requested model after loading its routes.', localIds)
                             continue
                         }
                         batch.mode.model = applied
@@ -743,7 +733,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         batch.mode.model = this.currentBackendModel ?? undefined
                         this.opts.onModelRollback?.(this.currentBackendModel)
                     } else {
-                        if (canSwitch()) this.reportUndispatched('DSH could not activate the requested model routes.')
+                        if (canSwitch()) this.reportUndispatched('DSH could not activate the requested model routes.', localIds)
                         if (this.session.queue.size() <= 1 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
                         continue
                     }
@@ -1077,10 +1067,31 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         }
     }
 
-    private reportUndispatched(reason: string): void {
-        const message = `${reason} This message was not sent. Use Send now to retry it after DSH is available.`
+    private reportUndispatched(reason: string, localIds: readonly string[] = []): void {
+        // 让 hub 的心跳重放能把这一批再送过来（同 message id 否则会被本进程的去重吞掉）。
+        if (localIds.length > 0) this.session.forgetIncomingMessages(localIds)
+        const message = `${reason} This message was not sent. It will be retried automatically when DSH is available.`
         this.session.sendSessionEvent({ type: 'message', message })
         this.messageBuffer.addMessage(message, 'status')
+    }
+
+    /**
+     * 发送前把后端恢复起来：一次尝试（和以前一样），失败时把这一批交回 hub 队列 ——
+     * 但 `reportUndispatched` 会把 localId 从本进程的去重里放掉，于是 hub 的下一次心跳重放
+     * 就能把同一条消息再送过来，DSH 恢复后自动发送，不需要人按「Send now」（2026-12-20）。
+     */
+    private async recoverBackendBeforeDispatch(canSwitch: () => boolean): Promise<boolean> {
+        if (!canSwitch()) return false
+        try {
+            await this.respawnBackend()
+            return true
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error)
+            logger.warn('[dsh-acp] reconnect failed', { message: detail })
+            this.session.sendSessionEvent({ type: 'message', message: `DSH reconnect failed: ${detail}` })
+            this.messageBuffer.addMessage(`DSH reconnect failed: ${detail}`, 'status')
+            return false
+        }
     }
 
     /** A reload that did not happen, said in the transcript: what failed, and whether the previous process goes on serving. */

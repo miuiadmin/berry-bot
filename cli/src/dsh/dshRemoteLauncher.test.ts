@@ -363,7 +363,8 @@ function createSession(queue = createQueue(), sessionId: string | null = null) {
         getPermissionMode: (): string | undefined => 'default',
         onThinkingChange: vi.fn(),
         sendAgentMessage: vi.fn(),
-        sendSessionEvent: vi.fn()
+        sendSessionEvent: vi.fn(),
+        forgetIncomingMessages: vi.fn()
     }
     return session
 }
@@ -921,6 +922,31 @@ describe('DshRemoteLauncher', () => {
         expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'unknown' }], [{ type: 'text', text: 'next' }]])
         expect(queue.cancelByLocalId('a')).toBe('indeterminate')
         expect(consumed.mock.calls).toEqual([[['b']]])
+    })
+
+    it('hands an undeliverable batch back to the hub instead of asking the user to press Send now', async () => {
+        harness.supportsResume = true
+        const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-forget-'))
+        profileDirs.push(profileDir)
+        process.env.BERRY_DSH_PROFILE_DIR = profileDir
+        const queue = createQueue()
+        const session = createSession(queue, 'dsh-stored-1')
+        const launcher = new DshRemoteLauncher(session as never)
+        const done = launcher.launch()
+        await vi.waitFor(() => expect(harness.backend?.initialize).toHaveBeenCalled())
+        await new Promise((resolve) => { setTimeout(resolve, 10) })
+        // 永久错误：不重试，告诉用户会自动重投，并把 id 从去重里放掉，
+        // 让 hub 的下一次心跳重放能把这一批再送过来。
+        harness.resumeError = new Error('Unsupported session log version')
+        writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: llm-pi-ai\n')
+        queue.push('cannot run here', {}, 'a')
+        await vi.waitFor(() => expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a']))
+        expect(session.sendSessionEvent).toHaveBeenCalledWith({
+            type: 'message',
+            message: expect.stringContaining('retried automatically')
+        })
+        queue.close()
+        await done
     })
 
     it('requeues a refused reservation after the hub re-confirms queued, then sends it once', async () => {
@@ -2436,7 +2462,8 @@ describe('DshRemoteLauncher', () => {
         harness.resumeError = new Error('Unsupported session log version')
         writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: llm-pi-ai\n')
         queue.push('must not run without previous context', {})
-        await vi.waitFor(() => expect(sessionEventMessages(session).some(message => message.includes('Use Send now'))).toBe(true))
+        // 永久错误（日志版本不兼容）不重试，直接说清楚，并且告诉用户会自动重投而不是让人去点按钮。
+        await vi.waitFor(() => expect(sessionEventMessages(session).some(message => message.includes('retried automatically'))).toBe(true))
         expect(harness.newSessionCalls).toHaveLength(0)
         expect(harness.prompts).toEqual([])
         expect(harness.resumeCalls).toHaveLength(2) // initial attach and one recovery attempt

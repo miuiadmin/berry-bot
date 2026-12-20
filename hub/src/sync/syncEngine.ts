@@ -2031,6 +2031,14 @@ export class SyncEngine {
                 // The `ready` row and the reply before it are already in the transcript when
                 // this event is handled (the socket handler writes before it emits).
                 this.receiptService?.onTurnEndMarker(event.sessionId as string)
+                // The agent says it is idle: hand any row still sitting in the queue back to it right
+                // away instead of waiting for the next heartbeat. A CLI that could not dispatch a
+                // batch (DSH unavailable) forgets those ids, so this replay is accepted and the
+                // message is retried on its own — nobody has to press "Send now" (2026-12-20).
+                const readySession = this.getSession(event.sessionId)
+                if (readySession?.active && !readySession.thinking) {
+                    this.messageService.replayImmediateQueuedMessages(event.sessionId)
+                }
             } else if (this.titleTurnCompletedIds.has(event.sessionId) && !this.getSession(event.sessionId)?.thinking) {
                 void this.automaticTitleSuggestionService.onTurnCompleted(event.sessionId)
             }

@@ -77,4 +77,9 @@ export class DshSession extends AgentSessionBase<DshMode> {
     sendSessionEvent = (event: Parameters<ApiSessionClient['sendSessionEvent']>[0]): void => {
         this.client.sendSessionEvent(event)
     }
+
+    /** See [ApiSessionClient.forgetIncomingMessages]: lets the hub replay a batch the agent could not dispatch. */
+    forgetIncomingMessages = (ids: readonly string[]): void => {
+        this.client.forgetIncomingMessages(ids)
+    }
 }

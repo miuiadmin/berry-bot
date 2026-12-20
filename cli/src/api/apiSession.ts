@@ -102,6 +102,19 @@ export class IncomingMessageFilter {
         }
     }
 
+    /**
+     * Forget ids this process accepted but never got to send: a batch the agent
+     * released back to the hub as un-dispatched. Without this the hub's replay
+     * of the same row (`replayImmediateQueuedMessages`, same message id) is
+     * dropped as a duplicate and the row stays queued until a person presses
+     * "Send now" (2026-12-20).
+     */
+    forget(ids: Iterable<string>): void {
+        for (const id of ids) {
+            if (typeof id === 'string' && id.length > 0) this.seenIds.delete(id)
+        }
+    }
+
     /** Advance the sequence cursor without occupying a dedupe LRU slot. */
     observeSeq(seq: number | null | undefined): void {
         if (typeof seq === 'number') {
@@ -425,6 +438,15 @@ export class ApiSessionClient extends EventEmitter {
     private readonly consumptionJournal?: ConsumptionJournal
     private readonly pendingConsumedAcks = new Map<string, { clearQueuedThinkingGrace?: boolean; steered?: boolean }>()
     private readonly incomingFilter = new IncomingMessageFilter()
+
+    /**
+     * Let the hub re-deliver these message ids: they were accepted here but the
+     * agent could not dispatch them (e.g. DSH failed to recover), so the next
+     * `session-alive` replay must not be swallowed by the duplicate filter.
+     */
+    forgetIncomingMessages(ids: readonly string[]): void {
+        this.incomingFilter.forget(ids)
+    }
     private reconciledRewindOperationId: string | undefined
     // truncateFromLocalId of the Claude rewind intent last seen in metadata.
     private observedClaudeRewindId: string | undefined
