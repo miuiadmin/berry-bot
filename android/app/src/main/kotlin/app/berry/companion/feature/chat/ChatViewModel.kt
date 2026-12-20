@@ -3337,6 +3337,37 @@ class ChatViewModel internal constructor(
         }
         uiScope.launch { healStalledEchoes() }
         uiScope.launch { healEchoedOutboxRows() }
+        uiScope.launch { autoVerifyUnknownDeliveries() }
+    }
+
+    /**
+     * 发送结果未知的行（`indeterminate`，不是本机仍在途的 `deliveryPending`）自己问 hub：
+     * 只读的 `verify-delivery`，退避重试、有上限，不再等人点「检查送达」（web `useAutoVerifyDelivery`）。
+     */
+    private suspend fun autoVerifyUnknownDeliveries() {
+        val delays = longArrayOf(2_000, 5_000, 15_000, 30_000)
+        val attempts = mutableMapOf<String, Int>()
+        val nextDue = mutableMapOf<String, Long>()
+        val store = awaitWindowStore()
+        while (true) {
+            delay(2_000)
+            val now = System.currentTimeMillis()
+            val pending = store.state.value.messages.filter {
+                it.localId != null && it.deliveryUnconfirmed && !it.deliveryPending
+            }
+            val ids = pending.mapNotNull { it.localId }.toSet()
+            attempts.keys.retainAll(ids)
+            nextDue.keys.retainAll(ids)
+            for (row in pending) {
+                val key = row.localId ?: continue
+                val attempt = attempts[key] ?: 0
+                if (attempt >= delays.size) continue
+                if (now < (nextDue[key] ?: 0L)) continue
+                attempts[key] = attempt + 1
+                nextDue[key] = now + delays[attempt.coerceAtMost(delays.lastIndex)]
+                scope.launch { runCatching { checkQueuedDelivery(store, row) } }
+            }
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

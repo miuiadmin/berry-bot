@@ -172,6 +172,7 @@ import { useForkFlow } from '@/hooks/useForkFlow'
 import { registerSessionStore } from '@/realtime/realtimeClientTools'
 import { registerVoiceHooksStore, voiceHooks } from '@/realtime/hooks/voiceHooks'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
+import { useAutoVerifyDelivery } from '@/hooks/mutations/useAutoVerifyDelivery'
 
 // Code splitting: the agent terminal (xterm vendor ~417KB raw) and the voice
 // backend chain (ElevenLabs/Gemini/Qwen SDKs) only load when actually used.
@@ -834,6 +835,8 @@ function QueuedActionsBridge(props: { capture: (actions: QueuedMessageActions | 
 // (each tail-sync step); the chat only re-renders when one of its props actually
 // changed. Message rows are shielded separately by the stable chat context.
 const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps) {
+    // 发送结果未知的行自己问 hub（只读的 verify-delivery），不再等人点「检查送达」。
+    useAutoVerifyDelivery(props.api, props.session.id)
     const { haptic } = usePlatform()
     const { t } = useTranslation()
     const { codexExplorationCollapsed } = useCodexExplorationCollapse()
