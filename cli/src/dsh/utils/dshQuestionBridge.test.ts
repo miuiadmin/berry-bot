@@ -57,7 +57,7 @@ describe('DshQuestionBridge files', () => {
         const baseDir = await mkdtemp(join(tmpdir(), 'berry-bridge-base-'))
         const bridge = await startDshQuestionBridge({
             authorize: () => true,
-            ask: async () => ({ status: 'cancelled' }),
+            ask: async () => ({ status: 'canceled' }),
         }, { baseDir })
         try {
             // 桥在调用方给的目录下（不是系统临时目录），并且两个文件都在。
