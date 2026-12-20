@@ -419,6 +419,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         && this.questionTokens.get(this.backend) === token
                         && (sessionId === undefined || sessionId === this.acpSessionId),
                     ask: (input, signal, toolCallId) => this.permissionHandler!.askUserUntilCancelled(input, signal, toolCallId),
+                }, {
+                    // 放在 runner 的 state 目录下，而不是系统临时目录：临时目录被清理后
+                    // DSH 再启动会读不到 patch.yml（「could not recover the existing session」）。
+                    baseDir: join(configuration.happyHomeDir, 'dsh-question-bridge'),
                 })
             } catch (error) {
                 if (process.env.BERRY_DSH_NATIVE_QUESTIONS?.trim() === '1') throw new Error('Failed to start the required native DSH question bridge', { cause: error })
@@ -1176,6 +1180,8 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             if (this.reloadGate?.isCandidateCoolingDown(generation)) throw new Error('The updated DSH is cooling down after a failed restore; try again shortly')
         }
         const catalogRevision = opts.prepared ? opts.prepared.catalogRevision : this.pendingCatalogRevision
+        // 每次起 DSH 之前确认桥的文件还在（系统清理/磁盘清理会删临时文件，删了这里补回去）。
+        if (!opts.prepared) await this.questionBridge?.ensure()
         const backend = opts.prepared?.backend ?? this.createBackend(env)
         if (this.catalogOverlayPath) {
             logger.debug('[dsh-acp] starting dsh with the model catalog routes', {
@@ -1450,6 +1456,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         const statusMessage = 'DSH profile changed; reloading the session…'
         this.session.sendSessionEvent({ type: 'message', message: statusMessage })
         this.messageBuffer.addMessage(statusMessage, 'status')
+        await this.questionBridge?.ensure()
         const prepared = {
             backend: this.createBackend(env),
             fingerprint,

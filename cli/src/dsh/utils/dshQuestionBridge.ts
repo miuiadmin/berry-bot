@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
-import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isObject } from '@berry/protocol'
@@ -78,6 +79,14 @@ export interface DshQuestionBridge {
     patchPath: string
     url: string
     stop(): Promise<void>
+    /**
+     * 把 `patch.yml` 与 `answerer.mjs` 补回去（缺哪个补哪个）。
+     *
+     * 这两个文件原来只活在 `tmpdir()` 里：系统清理临时目录（或磁盘紧张时的清理）会把它们删掉，
+     * 之后 DSH 再起进程就报 `ENOENT ... patch.yml`，整个会话「could not recover」。
+     * 每次起 DSH 之前调一次，文件被删了也能自愈（2026-12-20）。
+     */
+    ensure(): Promise<void>
 }
 
 export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
@@ -115,8 +124,11 @@ export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
 export async function startDshQuestionBridge(handlers: {
     authorize(token: string, sessionId?: string): boolean
     ask(input: unknown, signal: AbortSignal, toolCallId?: string): Promise<AcpAskUserOutcome>
-}): Promise<DshQuestionBridge> {
-    const directory = await mkdtemp(join(tmpdir(), 'berry-bot-dsh-questions-'))
+}, options: { baseDir?: string } = {}): Promise<DshQuestionBridge> {
+    // 放在调用方给的稳定目录下（runner 的 state 目录），系统清理 `tmpdir()` 时不会连带删掉。
+    const baseDir = options.baseDir ?? tmpdir()
+    if (options.baseDir) await mkdir(baseDir, { recursive: true })
+    const directory = await mkdtemp(join(baseDir, 'berry-bot-dsh-questions-'))
     const patchPath = join(directory, 'patch.yml')
     const modulePath = join(directory, 'answerer.mjs')
     const stopSignal = new AbortController()
@@ -154,17 +166,21 @@ export async function startDshQuestionBridge(handlers: {
             if (!response.destroyed) response.writeHead(400).end()
         }
     })
+    const patchSource = [
+        '- insert:',
+        '    - id: tool-ask-user',
+        "      name: '@deepseek-ai/dsh-tool-ask-user'",
+        '      config: { mode: legacy }',
+        '    - id: berry-user-questions',
+        `      name: ${JSON.stringify(modulePath)}`,
+        '',
+    ].join('\n')
+    const writeFiles = async (onlyMissing: boolean) => {
+        if (!onlyMissing || !existsSync(modulePath)) await writeFile(modulePath, answerer, { mode: 0o600 })
+        if (!onlyMissing || !existsSync(patchPath)) await writeFile(patchPath, patchSource, { mode: 0o600 })
+    }
     try {
-        await writeFile(modulePath, answerer, { mode: 0o600 })
-        await writeFile(patchPath, [
-            '- insert:',
-            '    - id: tool-ask-user',
-            "      name: '@deepseek-ai/dsh-tool-ask-user'",
-            '      config: { mode: legacy }',
-            '    - id: berry-user-questions',
-            `      name: ${JSON.stringify(modulePath)}`,
-            '',
-        ].join('\n'), { mode: 0o600 })
+        await writeFiles(false)
         await new Promise<void>((resolve, reject) => {
             server.once('error', reject)
             server.listen(0, '127.0.0.1', () => {
@@ -180,6 +196,10 @@ export async function startDshQuestionBridge(handlers: {
         return {
             patchPath,
             url: `http://127.0.0.1:${address.port}/question`,
+            async ensure() {
+                await mkdir(directory, { recursive: true })
+                await writeFiles(true)
+            },
             async stop() {
                 stopSignal.abort()
                 server.close()

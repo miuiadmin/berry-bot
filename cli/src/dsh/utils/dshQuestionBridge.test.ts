@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { shouldUseDshNativeQuestions, startDshQuestionBridge } from './dshQuestionBridge'
 
@@ -44,6 +48,31 @@ describe('native DSH question admission', () => {
         } finally {
             controller.abort()
             await bridge.stop()
+        }
+    })
+})
+
+describe('DshQuestionBridge files', () => {
+    it('re-creates patch.yml and answerer.mjs when they were removed under it', async () => {
+        const baseDir = await mkdtemp(join(tmpdir(), 'berry-bridge-base-'))
+        const bridge = await startDshQuestionBridge({
+            authorize: () => true,
+            ask: async () => ({ status: 'cancelled' }),
+        }, { baseDir })
+        try {
+            // 桥在调用方给的目录下（不是系统临时目录），并且两个文件都在。
+            expect(bridge.patchPath.startsWith(baseDir)).toBe(true)
+            expect(existsSync(bridge.patchPath)).toBe(true)
+            expect(existsSync(join(dirname(bridge.patchPath), 'answerer.mjs'))).toBe(true)
+
+            // 系统清理把整个目录删掉：下一次起 DSH 前 ensure() 要能补回来。
+            await rm(dirname(bridge.patchPath), { recursive: true, force: true })
+            await bridge.ensure()
+            expect(existsSync(bridge.patchPath)).toBe(true)
+            expect(existsSync(join(dirname(bridge.patchPath), 'answerer.mjs'))).toBe(true)
+        } finally {
+            await bridge.stop()
+            await rm(baseDir, { recursive: true, force: true })
         }
     })
 })
