@@ -2818,7 +2818,10 @@ export class SyncEngine {
 
     /** A session as the wake gate and the task scheduler see it: an archived one is never resumed. */
     private wakeableSession(sessionId: string): WakeableSession | null {
-        const session = this.sessionCache.getSession(sessionId)
+        // `getSession` falls back to the store: an inactive session that sat long enough to leave the cache is
+        // exactly the one a wake is for, and reading only the cache answered `session_not_found` forever
+        // (2026-12-22: a session task's prompt waited 8 hours with nothing waking its session).
+        const session = this.getSession(sessionId)
         if (!session) return null
         const stopping = this.stops.stopping.has(session.id) || this.stops.requests.has(session.id)
         const stopVersion = stopping ? undefined : this.recovery?.stopFenceVersion(session.namespace, session.id)
