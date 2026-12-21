@@ -11,6 +11,9 @@ import type {
 } from '@/api/types';
 import { logger } from '@/ui/logger';
 
+/** When this process began serving: the earliest row it can honestly call `absent` (see verifyLocalIdCovered). */
+const PROCESS_STARTED_AT = Date.now()
+
 export type AgentSessionBaseOptions<Mode> = {
     api: ApiClient;
     client: ApiSessionClient;
@@ -79,9 +82,47 @@ export class AgentSessionBase<Mode> {
             ? null
             : (localIds) => this.client.emitMessagesConsumed(localIds);
 
+        // Every flavor answers the hub's read-only `verify-delivery` from the queue this process actually holds — not
+        // only DSH. Without it every flavor answered `unknown`, so `absent` (never received) was never proved and the
+        // hub's automatic re-delivery never ran for them (2026-12-21 self-healing audit).
+        if (typeof this.client.setDeliveryVerifier === 'function') {
+            const startedAt = PROCESS_STARTED_AT;
+            this.client.setDeliveryVerifier((localIds, createdAtByLocalId) => {
+                const verdicts: Record<string, 'invoked' | 'held' | 'absent' | 'unknown'> = {};
+                for (const localId of localIds) {
+                    verdicts[localId] = this.queue.verifyLocalIdCovered(localId, {
+                        createdAt: createdAtByLocalId?.[localId],
+                        startedAt,
+                    });
+                }
+                return verdicts;
+            });
+        }
+        // A Stop (queue.reset) drops prompts back to the hub: let go of their dedup entries so the hub's replay lands.
+        this.queue.onQueueResetWithDropped = (ids) => this.client.forgetIncomingMessages(ids);
+
         this.client.keepAlive(this.thinking, this.mode, this.getKeepAliveRuntime());
         this.keepAliveInterval = setInterval(() => {
-            this.client.keepAlive(this.thinking, this.mode, this.getKeepAliveRuntime());
+            // Every flavor answers the hub's read-only `verify-delivery` from the queue this process actually holds — not
+        // only DSH. Without it every flavor answered `unknown`, so `absent` (never received) was never proved and the
+        // hub's automatic re-delivery never ran for them (2026-12-21 self-healing audit).
+        if (typeof this.client.setDeliveryVerifier === 'function') {
+            const startedAt = PROCESS_STARTED_AT;
+            this.client.setDeliveryVerifier((localIds, createdAtByLocalId) => {
+                const verdicts: Record<string, 'invoked' | 'held' | 'absent' | 'unknown'> = {};
+                for (const localId of localIds) {
+                    verdicts[localId] = this.queue.verifyLocalIdCovered(localId, {
+                        createdAt: createdAtByLocalId?.[localId],
+                        startedAt,
+                    });
+                }
+                return verdicts;
+            });
+        }
+        // A Stop (queue.reset) drops prompts back to the hub: let go of their dedup entries so the hub's replay lands.
+        this.queue.onQueueResetWithDropped = (ids) => this.client.forgetIncomingMessages(ids);
+
+        this.client.keepAlive(this.thinking, this.mode, this.getKeepAliveRuntime());
         }, SESSION_KEEP_ALIVE_INTERVAL_MS);
 
     }
@@ -92,6 +133,25 @@ export class AgentSessionBase<Mode> {
     };
 
     pushKeepAlive = () => {
+        // Every flavor answers the hub's read-only `verify-delivery` from the queue this process actually holds — not
+        // only DSH. Without it every flavor answered `unknown`, so `absent` (never received) was never proved and the
+        // hub's automatic re-delivery never ran for them (2026-12-21 self-healing audit).
+        if (typeof this.client.setDeliveryVerifier === 'function') {
+            const startedAt = PROCESS_STARTED_AT;
+            this.client.setDeliveryVerifier((localIds, createdAtByLocalId) => {
+                const verdicts: Record<string, 'invoked' | 'held' | 'absent' | 'unknown'> = {};
+                for (const localId of localIds) {
+                    verdicts[localId] = this.queue.verifyLocalIdCovered(localId, {
+                        createdAt: createdAtByLocalId?.[localId],
+                        startedAt,
+                    });
+                }
+                return verdicts;
+            });
+        }
+        // A Stop (queue.reset) drops prompts back to the hub: let go of their dedup entries so the hub's replay lands.
+        this.queue.onQueueResetWithDropped = (ids) => this.client.forgetIncomingMessages(ids);
+
         this.client.keepAlive(this.thinking, this.mode, this.getKeepAliveRuntime());
     };
 

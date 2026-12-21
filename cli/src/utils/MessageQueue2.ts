@@ -64,6 +64,12 @@ export class MessageQueue2<T> {
     private closed = false;
     private onMessageHandler: ((message: string, mode: T) => void) | null = null;
     onBatchConsumed: ((localIds: string[]) => void) | null = null;
+    /**
+     * Called by `reset()` with the localIds it dropped. Those rows are back in the hub's queue (never ACKed), and the
+     * hub replays them by message id on the next `session-alive`; without letting go of the dedup entry that replay was
+     * swallowed and the message waited forever for a person's "Send now" (2026-12-21 self-healing audit).
+     */
+    onQueueResetWithDropped: ((localIds: string[]) => void) | null = null;
     /** Optional synchronous admission, before removing or acknowledging a batch. */
     beforeDequeue: (() => void) | null = null;
     modeHasher: (mode: T) => string;
@@ -723,6 +729,10 @@ export class MessageQueue2<T> {
      */
     reset(options?: { preserveDispatchingReservations?: boolean }): void {
         logger.debug(`[MessageQueue2] reset() called. Clearing ${this.queue.length} messages`);
+        const droppedLocalIds = [
+            ...this.queue.map((item) => item.localId).filter((id): id is string => typeof id === 'string' && id.length > 0),
+            ...this.inFlightLocalIds,
+        ];
         if (this.queue.length > 0 || this.inFlightLocalIds.size > 0) {
             this.resetDroppedItems = true;
         }
@@ -736,6 +746,13 @@ export class MessageQueue2<T> {
 
         // Clear waiter without calling it since we're not closing
         this.waiter = null;
+        if (droppedLocalIds.length > 0) {
+            try {
+                this.onQueueResetWithDropped?.(droppedLocalIds);
+            } catch {
+                // A hook must never break a reset.
+            }
+        }
     }
 
     /**

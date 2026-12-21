@@ -3,6 +3,19 @@ import { MessageQueue2 } from './MessageQueue2';
 import { hashObject } from './deterministicJson';
 
 describe('MessageQueue2', () => {
+    it('reports the localIds a reset dropped so the hub can replay them', () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        const dropped: string[][] = [];
+        queue.onQueueResetWithDropped = (ids) => { dropped.push([...ids]); };
+        queue.push('a', 'm', 'lid-a');
+        queue.push('b', 'm', 'lid-b');
+        queue.reset();
+        expect(dropped).toEqual([['lid-a', 'lid-b']]);
+        // Nothing dropped → the hook is not called.
+        queue.reset();
+        expect(dropped).toHaveLength(1);
+    });
+
     it('should create a queue', () => {
         const queue = new MessageQueue2<string>(mode => mode);
         expect(queue.size()).toBe(0);
