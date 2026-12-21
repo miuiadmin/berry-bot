@@ -2505,7 +2505,7 @@ describe('MessageService redeliverAbsentMessages', () => {
         let emits = 0
         const service = new MessageService(store, makeIo(ack => {
             emits += 1
-            ack(null, [{ accepted: true }])
+            ack(null, [{ removed: false, accepted: true }])
         }), makePublisher() as unknown as EventPublisher)
         expect(await service.redeliverAbsentMessages(session.id)).toBe(1)
         expect(emits).toBe(1)
@@ -2525,7 +2525,7 @@ describe('MessageService redeliverAbsentMessages', () => {
         let emits = 0
         const service = new MessageService(store, makeIo(ack => {
             emits += 1
-            ack(null, [{ accepted: true }])
+            ack(null, [{ removed: false, accepted: true }])
         }), makePublisher() as unknown as EventPublisher)
         expect(await service.redeliverAbsentMessages(session.id)).toBe(0)
         expect(emits).toBe(0)
@@ -2540,7 +2540,7 @@ describe('MessageService redeliverAbsentMessages', () => {
         store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'gone' } }, 'absent-q')
         store.messages.setMessagesDeliveryState(session.id, ['absent-q'], 'indeterminate')
         store.messages.markMessagesVerified(session.id, 'absent-q', 'absent', Date.now())
-        const service = new MessageService(store, makeIo(ack => { ack(null, [{ accepted: true }]) }, 0), makePublisher() as unknown as EventPublisher)
+        const service = new MessageService(store, makeIo(ack => { ack(null, [{ removed: false, accepted: true }]) }, 0), makePublisher() as unknown as EventPublisher)
         expect(await service.redeliverAbsentMessages(session.id)).toBe(0)
         expect(store.messages.lookupQueuedMessage(session.id, 'absent-q').status).toBe('indeterminate')
         store.close()
