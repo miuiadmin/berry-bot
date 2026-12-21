@@ -404,6 +404,11 @@ export class Store {
         return this.messages.listUnverifiedLocalIds(sessionId, limit)
     }
 
+    /** Rows the answerer proved it does not hold — the only ones automation may hand over again. */
+    listAbsentLocalIds(sessionId: string, limit: number): string[] {
+        return this.messages.listAbsentLocalIds(sessionId, limit)
+    }
+
     recordMessagesIndeterminate(
         sessionId: string,
         localIds: string[],

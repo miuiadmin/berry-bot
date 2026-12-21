@@ -2038,6 +2038,9 @@ export class SyncEngine {
                 const readySession = this.getSession(event.sessionId)
                 if (readySession?.active && !readySession.thinking) {
                     this.messageService.replayImmediateQueuedMessages(event.sessionId)
+                    // Rows the agent proved it never received (`absent`) are handed over again on the hub's own
+                    // initiative — bounded and backed off — instead of waiting for a person's "Resend".
+                    this.scheduleAbsentRedelivery(event.sessionId)
                 }
             } else if (this.titleTurnCompletedIds.has(event.sessionId) && !this.getSession(event.sessionId)?.thinking) {
                 void this.automaticTitleSuggestionService.onTurnCompleted(event.sessionId)
@@ -2063,6 +2066,18 @@ export class SyncEngine {
                 }
             }
         }
+    }
+
+    /**
+     * Hand `absent` rows over again on the hub's own initiative (bounded, backed off). Stubbed message services in
+     * tests do not carry it; a hub without it simply leaves those rows to the person, as before.
+     */
+    private scheduleAbsentRedelivery(sessionId: string): void {
+        const redeliver = this.messageService.redeliverAbsentMessages
+        if (typeof redeliver !== 'function') return
+        void redeliver.call(this.messageService, sessionId).catch(() => {
+            // No single CLI socket, or the row is no longer absent: the next ready / heartbeat tries again.
+        })
     }
 
     handleSessionAlive(payload: {
@@ -2146,6 +2161,7 @@ export class SyncEngine {
             && !(this.archiveRequests?.has(payload.sid) ?? false)
             && !this.stops.requests.has(payload.sid) && !this.recovery?.stopFenced(reported.namespace, payload.sid)) {
             this.messageService.replayImmediateQueuedMessages(payload.sid)
+            this.scheduleAbsentRedelivery(payload.sid)
         }
         this.triggerDedupIfNeeded(payload.sid)
         // First inactive → active: catch toggles while inactive (fanout is

@@ -18,7 +18,7 @@ describe('the delivery state machine', () => {
     it('is the only source: no writer carries its own list', () => {
         // Every edge names its actor and its reason, so the table can be read as the answer to "who may do this and why".
         for (const edge of DELIVERY_EDGES) {
-            expect(['hub', 'verify', 'clock', 'person']).toContain(edge.actor)
+            expect(['hub', 'verify', 'clock', 'person', 'auto']).toContain(edge.actor)
             expect(edge.why.length).toBeGreaterThan(10)
         }
     })

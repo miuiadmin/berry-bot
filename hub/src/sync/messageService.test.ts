@@ -2495,6 +2495,58 @@ describe('tool-call upsert write skip', () => {
 // deliverQueuedMessageNow ("send now" recovery for abort-stranded rows)
 // ---------------------------------------------------------------------------
 
+describe('MessageService redeliverAbsentMessages', () => {
+    it('hands an absent row back to the sole CLI socket on its own, and stamps it dispatching', async () => {
+        const store = makeStore()
+        const session = makeSession(store, 'absent-redeliver')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'gone' } }, 'absent-q')
+        store.messages.setMessagesDeliveryState(session.id, ['absent-q'], 'indeterminate')
+        store.messages.markMessagesVerified(session.id, 'absent-q', 'absent', Date.now())
+        let emits = 0
+        const service = new MessageService(store, makeIo(ack => {
+            emits += 1
+            ack(null, [{ accepted: true }])
+        }), makePublisher() as unknown as EventPublisher)
+        expect(await service.redeliverAbsentMessages(session.id)).toBe(1)
+        expect(emits).toBe(1)
+        expect(store.messages.lookupQueuedMessage(session.id, 'absent-q').status).toBe('dispatching')
+        // Budget: the next call inside the backoff window does nothing.
+        expect(await service.redeliverAbsentMessages(session.id)).toBe(0)
+        store.close()
+    })
+
+    it('never touches a row that is merely queued, indeterminate, or lost', async () => {
+        const store = makeStore()
+        const session = makeSession(store, 'absent-only')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'still queued' } }, 'queued-q')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'unknown' } }, 'indeterminate-q')
+        store.messages.setMessagesDeliveryState(session.id, ['indeterminate-q'], 'indeterminate')
+        store.messages.markMessagesVerified(session.id, 'indeterminate-q', 'unknown', Date.now())
+        let emits = 0
+        const service = new MessageService(store, makeIo(ack => {
+            emits += 1
+            ack(null, [{ accepted: true }])
+        }), makePublisher() as unknown as EventPublisher)
+        expect(await service.redeliverAbsentMessages(session.id)).toBe(0)
+        expect(emits).toBe(0)
+        expect(store.messages.lookupQueuedMessage(session.id, 'queued-q').status).toBe('queued')
+        expect(store.messages.lookupQueuedMessage(session.id, 'indeterminate-q').status).toBe('indeterminate')
+        store.close()
+    })
+
+    it('does nothing without exactly one CLI socket in the room', async () => {
+        const store = makeStore()
+        const session = makeSession(store, 'absent-offline')
+        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'gone' } }, 'absent-q')
+        store.messages.setMessagesDeliveryState(session.id, ['absent-q'], 'indeterminate')
+        store.messages.markMessagesVerified(session.id, 'absent-q', 'absent', Date.now())
+        const service = new MessageService(store, makeIo(ack => { ack(null, [{ accepted: true }]) }, 0), makePublisher() as unknown as EventPublisher)
+        expect(await service.redeliverAbsentMessages(session.id)).toBe(0)
+        expect(store.messages.lookupQueuedMessage(session.id, 'absent-q').status).toBe('indeterminate')
+        store.close()
+    })
+})
+
 describe('MessageService deliverQueuedMessageNow', () => {
     it('force re-delivers a stranded queued row the CLI no longer holds (post-abort DSH shape)', async () => {
         const store = makeStore()

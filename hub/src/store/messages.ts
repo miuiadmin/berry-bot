@@ -1826,6 +1826,22 @@ export function markMessagesVerified(
  * Rows already settled as `unverified` (`unknown`) or `absent` stay parked until a person acts,
  * so the sweep never re-asks the same unanswerable row every minute forever.
  */
+/**
+ * Rows the answerer proved it does not hold (`absent`): the only settled state the hub may hand over again on its own
+ * (deliveryStateMachine `auto` edge). Oldest first; bounded by the caller.
+ */
+export function listAbsentLocalIds(db: Database, sessionId: string, limit: number): string[] {
+    const rows = prepareCached(db, `
+        SELECT local_id FROM messages
+        WHERE session_id = ? AND invoked_at IS NULL
+          AND delivery_state = 'absent'
+          AND local_id IS NOT NULL
+        ORDER BY seq ASC
+        LIMIT ?
+    `).all(sessionId, limit) as Array<{ local_id: string }>
+    return rows.map((row) => row.local_id)
+}
+
 export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: number): string[] {
     const rows = prepareCached(db, `
         SELECT local_id FROM messages

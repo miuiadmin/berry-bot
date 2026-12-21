@@ -302,6 +302,15 @@ export class MessageService {
     private static readonly FORCED_RETRY_ACK_TIMEOUT_MS = 5000
     /** In-flight deliver-now promises, keyed by (session:localId); a racing cancel awaits them. */
     private readonly inFlightDeliverNow = new Map<string, Promise<unknown>>()
+    /**
+     * Rows the agent proved it never received (`absent`) that the hub hands over again on its own: attempts and when the
+     * next try is due. Bounded — after the budget the row is left to the person, as before.
+     */
+    private readonly autoRedeliveries = new Map<string, { attempts: number; nextAt: number }>()
+    /** How often an `absent` row may be handed over again without a person asking. */
+    private static readonly AUTO_REDELIVERY_MAX_ATTEMPTS = 3
+    /** Wait before each automatic re-hand-over (the last repeats). */
+    private static readonly AUTO_REDELIVERY_DELAYS_MS = [10_000, 30_000, 120_000]
     /** By session, the local ids whose cancel is remembered, with when each stops counting. */
     private readonly cancelledBeforeArrival = new Map<string, Map<string, number>>()
     /** When expired ones were last swept out of every session. */
@@ -1468,6 +1477,73 @@ export class MessageService {
             this.activeDeliverNow.delete(deliverKey)
             this.inFlightDeliverNow.delete(deliverKey)
         }
+    }
+
+    /**
+     * Hand rows the agent answered `absent` back to the sole CLI socket, on the hub's own initiative.
+     *
+     * `absent` is the one settled answer that proves the agent does not hold the row, so sending it again cannot
+     * duplicate anything — which is why the state machine gives automation that single edge (`absent → dispatching`,
+     * actor `auto`). Bounded (3 attempts, 10s/30s/120s) and only with one CLI socket in the room; a row the agent holds
+     * (`held`), an unknown answer, or a `lost` one is never touched here.
+     */
+    async redeliverAbsentMessages(sessionId: string): Promise<number> {
+        if (this.store.isOpenCodeClearDeliveryGated(sessionId)) return 0
+        const roomName = `session:${sessionId}`
+        const members = this.io.of('/cli').adapter.rooms.get(roomName)
+        if (!members || members.size !== 1) return 0
+        const socketId = members.values().next().value as string | undefined
+        if (!socketId) return 0
+        const now = Date.now()
+        let delivered = 0
+        for (const localId of this.store.messages.listAbsentLocalIds(sessionId, 5)) {
+            const key = `${sessionId}:${localId}`
+            if (this.isDeliverySuppressed(sessionId, localId)) continue
+            const state = this.autoRedeliveries.get(key)
+            if (state && (state.attempts >= MessageService.AUTO_REDELIVERY_MAX_ATTEMPTS || now < state.nextAt)) continue
+            const lookup = this.store.messages.lookupQueuedMessage(sessionId, localId)
+            if (lookup.status !== 'indeterminate' || lookup.verifiedVerdict !== 'absent') continue
+            const message = this.store.messages.getMessageById(sessionId, lookup.resolvedId)
+            if (!message || !message.localId) continue
+            const attempts = (state?.attempts ?? 0) + 1
+            const delay = MessageService.AUTO_REDELIVERY_DELAYS_MS[Math.min(attempts - 1, MessageService.AUTO_REDELIVERY_DELAYS_MS.length - 1)]!
+            this.autoRedeliveries.set(key, { attempts, nextAt: now + delay })
+            this.activeDeliverNow.add(key)
+            try {
+                const accepted = await new Promise<boolean>((resolve) => {
+                    this.io.of('/cli').to(socketId).timeout(MessageService.FORCED_RETRY_ACK_TIMEOUT_MS).emit(
+                        'update',
+                        {
+                            id: message.id,
+                            seq: message.seq,
+                            createdAt: message.createdAt,
+                            body: {
+                                t: 'retry-queued-message' as const,
+                                sid: sessionId,
+                                messageId: message.id,
+                                localId: message.localId,
+                                message: {
+                                    id: message.id,
+                                    seq: message.seq,
+                                    createdAt: message.createdAt,
+                                    localId: message.localId,
+                                    content: contentForDeferredDelivery(message.content)
+                                }
+                            }
+                        },
+                        (_err: Error | null, responses: Array<{ accepted?: boolean }>) => {
+                            resolve(responses?.some((response) => response.accepted === true) ?? false)
+                        }
+                    )
+                })
+                if (!accepted) continue
+                this.store.messages.setMessagesDeliveryState(sessionId, [localId], 'dispatching')
+                delivered += 1
+            } finally {
+                this.activeDeliverNow.delete(key)
+            }
+        }
+        return delivered
     }
 
     private async deliverQueuedMessageNowAdmit(

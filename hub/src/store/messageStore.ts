@@ -39,6 +39,7 @@ import {
     markMessagesIndeterminate,
     markDispatchingMessagesIndeterminate,
     markMessagesVerified,
+    listAbsentLocalIds,
     listUnverifiedLocalIds,
     settleAbandonedDeliveries,
     createdAtOf,
@@ -363,6 +364,10 @@ export class MessageStore {
     /** Rows still waiting for an answer, oldest first (bounded by the caller). */
     listUnverifiedLocalIds(sessionId: string, limit: number): string[] {
         return listUnverifiedLocalIds(this.db, sessionId, limit)
+    }
+
+    listAbsentLocalIds(sessionId: string, limit: number): string[] {
+        return listAbsentLocalIds(this.db, sessionId, limit)
     }
 
     getLocalMessageCreatedAt(sessionId: string, localIds: readonly string[]): Record<string, number> {

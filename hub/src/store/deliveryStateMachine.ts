@@ -19,7 +19,7 @@ export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unveri
  * Who caused an edge. `hub` is the Core's own hand-off, `verify` is an answer to `verify-delivery`, `clock` is the passage
  * of time, `person` is a human act. Only `person` may reopen a settled row.
  */
-export type DeliveryActor = 'hub' | 'verify' | 'clock' | 'person'
+export type DeliveryActor = 'hub' | 'verify' | 'clock' | 'person' | 'auto'
 
 export type DeliveryEdge = {
     from: DeliveryState
@@ -67,6 +67,11 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'absent', to: 'dispatching', actor: 'person', why: 'a person resent a row the agent proved it never received' },
     { from: 'unverified', to: 'dispatching', actor: 'person', why: 'a person resent a row whose answer was unknown' },
     { from: 'indeterminate', to: 'dispatching', actor: 'person', why: 'a person resent an unresolved row' },
+
+    // Automation, only where the answerer PROVED it does not hold the row (`absent`): the hub may hand it over again
+    // on its own, bounded and with backoff (messageService.redeliverAbsentMessages). A row the agent still holds, or one
+    // whose answer was unknown or lost, is never moved by this actor — that is the "verify first, never resend blind" rule.
+    { from: 'absent', to: 'dispatching', actor: 'auto', why: 'the agent answered absent; the hub re-sent the row on its own' },
 ]
 /** Rows that are still asking a question: only these may take a new verdict. */
 export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified', 'absent']
