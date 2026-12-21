@@ -153,7 +153,10 @@ internal fun rememberDeliveryNotice(row: QueuedRowUi): Int? {
 @Composable
 internal fun DeliveryNotice(row: QueuedRowUi, @StringRes notice: Int, onCheck: ((String) -> Unit)?) {
     val isHeld = notice == R.string.queued_delivery_held
+    // `lost` 是 hub 的终局判决（可能已经跑过，是否重发由人决定）：和 held/absent/unknown 一样算已落定，
+    // 不再给「检查送达」的入口，避免把已结案的行又翻回未定（web 同改，2026-12-21）。
     val settled = isHeld || notice == R.string.queued_delivery_absent || notice == R.string.queued_delivery_unknown
+        || notice == R.string.queued_delivery_lost
     Column(Modifier.padding(top = 4.dp).testTag("queued-delivery-notice")) {
         Text(
             text = if (settled) stringResource(notice) else stringResource(notice) + " " + stringResource(R.string.queued_pickup_guidance),

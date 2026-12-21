@@ -52,8 +52,9 @@ describe('the delivery state machine', () => {
             const enterable = states.some((from) => deliveryFromStates(state).includes(from))
             expect(enterable, `${state} must be reachable`).toBe(true)
         }
-        // The clock may close a row from every unresolved state, and from none of the others.
-        expect(deliveryFromStates('lost', 'clock').sort()).toEqual(['absent', 'dispatching', 'indeterminate', 'unverified'])
+        // The clock may close a row from every unresolved state except `absent`: that answer proves the agent does not
+        // hold the row, so automation may hand it over again after an epoch change (see `absent → dispatching`, auto).
+        expect(deliveryFromStates('lost', 'clock').sort()).toEqual(['dispatching', 'indeterminate', 'unverified'])
         // And a closed row leaves only through a person.
         for (const to of ['queued', 'dispatching'] as const) {
             for (const automatic of ['hub', 'verify', 'clock'] as const) {

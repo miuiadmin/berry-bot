@@ -43,7 +43,10 @@ export function useAutoVerifyDelivery(api: ApiClient | null, sessionId: string |
             return state.messages
                 .filter((message) => message.localId
                     && message.deliveryState === 'indeterminate'
-                    && !message.deliveryPending)
+                    && !message.deliveryPending
+                    // A settled verdict (`lost`) is the hub's final word: asking again would only flip a
+                    // "may already have run" row back to unknown and invite a resend.
+                    && message.deliveryVerdict !== 'lost')
                 .map((message) => message.localId as string)
         }
 
@@ -57,17 +60,18 @@ export function useAutoVerifyDelivery(api: ApiClient | null, sessionId: string |
             }
             const attempt = attempts.get(localId) ?? 0
             if (attempt >= AUTO_VERIFY_MAX_ATTEMPTS) return
-            attempts.set(localId, attempt + 1)
             void checkQueuedDelivery(apiRef.current, sessionId, localId)
-                .catch(() => {
-                    // No answer: the next delay asks again, the row keeps its state.
-                })
-                .finally(() => {
+                .catch(() => null)
+                .then((result) => {
                     if (disposed) return
-                    const next = attempts.get(localId) ?? 0
+                    // A check that never reached the hub (offline, socket down) is not a failed answer: it costs no
+                    // attempt, so opening a chat offline does not burn the budget before the network comes back.
+                    const answered = result !== null && result !== undefined
+                    const next = answered ? attempt + 1 : attempt
+                    if (answered) attempts.set(localId, next)
                     if (next >= AUTO_VERIFY_MAX_ATTEMPTS) return
                     if (!unconfirmed().includes(localId)) return
-                    const delay = AUTO_VERIFY_DELAYS_MS[Math.min(next, AUTO_VERIFY_DELAYS_MS.length - 1)]!
+                    const delay = AUTO_VERIFY_DELAYS_MS[Math.min(answered ? next : attempt, AUTO_VERIFY_DELAYS_MS.length - 1)]!
                     const timer = setTimeout(() => ask(localId), delay)
                     timers.set(localId, timer)
                 })
@@ -88,10 +92,19 @@ export function useAutoVerifyDelivery(api: ApiClient | null, sessionId: string |
             }
         }
 
+        // Back online: the earlier attempts were spent while the hub was unreachable — start the ladder again.
+        const onOnline = () => {
+            attempts.clear()
+            for (const timer of timers.values()) clearTimeout(timer)
+            timers.clear()
+            sync()
+        }
+        window.addEventListener('online', onOnline)
         sync()
         const unsubscribe = subscribeMessageWindow(sessionId, sync)
         return () => {
             disposed = true
+            window.removeEventListener('online', onOnline)
             unsubscribe()
             for (const timer of timers.values()) clearTimeout(timer)
             timers.clear()

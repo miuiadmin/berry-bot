@@ -1956,7 +1956,13 @@ export class MessageService {
         // again, the agent would run the prompt a second time. A row still waiting is delivered
         // again, as the reconnect replay delivers it.
         const alreadyInvoked = msg.invokedAt !== null
-        const shouldEmitToCli = msg.deliveryState !== 'indeterminate' && !alreadyInvoked
+        // A duplicate POST must not hand over a row that is already in play: an unresolved/settled row (indeterminate,
+        // unverified, absent, dispatching, lost) is not a fresh turn, and re-emitting it is how a `lost` row — one that
+        // may already have run — got executed a second time on a restarted CLI whose dedup memory was empty
+        // (2026-12-21 self-healing audit). Only a row still waiting (`queued`) is delivered again.
+        const needsRecovery = msg.deliveryState === 'indeterminate' || msg.deliveryState === 'unverified'
+            || msg.deliveryState === 'absent' || msg.deliveryState === 'dispatching' || msg.deliveryState === 'lost'
+        const shouldEmitToCli = !needsRecovery && !alreadyInvoked
         if (!alreadyInvoked) this.onSessionActivity?.(actualSessionId, msg.createdAt)
 
         // Only emit to CLI if the message is not scheduled for the future.

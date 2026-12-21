@@ -11800,7 +11800,10 @@ export class SyncEngine {
             startedAt: Date.now(),
         }, Date.now())
         if (!changed) return
-        const settled = this.store.messages.settleAbandonedDeliveries(sessionId, Date.now(), DELIVERY_ABANDONED_BATCH)
+        // 按**当前进程开始的时间**结算：只有比它更早的行才可能属于已经死掉的那个进程（用 Date.now() 会把同一进程
+        // 刚派发的行一并判死，2026-12-21 审计）。
+        const epochStart = this.store.messages.sessionEpochStart(sessionId) ?? Date.now()
+        const settled = this.store.messages.settleAbandonedDeliveries(sessionId, epochStart, DELIVERY_ABANDONED_BATCH)
         if (settled.length === 0) return
         console.warn('[delivery] previous agent process left unresolved rows behind; settled as lost', {
             sessionId, count: settled.length
@@ -11913,12 +11916,15 @@ export class SyncEngine {
         const now = Date.now()
         for (const session of this.sessionCache.getSessions()) {
             if (!session.active || session.metadata?.lifecycleState === 'archived') continue
-            if (!this.isSessionDeliveryVerifyCapable(session)) continue
             const last = this.deliverySweeps.get(session.id) ?? 0
             if (now - last < DELIVERY_SWEEP_INTERVAL_MS) continue
+            // Paced per session from here on, whether or not anything is asked: the epoch settle below runs for every
+            // active session, and without this a session with no rows would repeat it on every 5s tick.
+            this.deliverySweeps.set(session.id, now)
             // What no living process can hold is settled before anything is asked: a row older than the epoch serving
-            // the session is not a question, it is a record (`lost`). This is also how rows stuck before this build
-            // existed are picked up — no separate migration pass, no ask that cannot be answered.
+            // the session is not a question, it is a record (`lost`). This also covers rows stuck before this build
+            // existed. It runs for every session, not just the ones that can answer a verify: a process that cannot
+            // answer still cannot hold a row from a dead epoch (2026-12-21 self-healing audit).
             const epochStart = this.store.messages.sessionEpochStart(session.id)
             if (epochStart !== null) {
                 const settled = this.store.messages.settleAbandonedDeliveries(session.id, epochStart, DELIVERY_ABANDONED_BATCH)
@@ -11930,9 +11936,11 @@ export class SyncEngine {
                     })
                 }
             }
+            // Asking is what needs an answerer: a process that never installed a verifier would answer `unknown`
+            // to everything, which only parks the row again (`unverified`), so it is left to the clock.
+            if (!this.isSessionDeliveryVerifyCapable(session)) continue
             const localIds = this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH)
             if (localIds.length === 0) continue
-            this.deliverySweeps.set(session.id, now)
             void this.verifyDelivery(session.id, session.namespace, localIds).catch((error) => {
                 console.warn(`[delivery-verify] sweep failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
             })

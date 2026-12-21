@@ -4368,6 +4368,9 @@ export function markMessagesVerified(
             if (!message.localId || typeof message.invokedAt === 'number') return message
             const state = byId.get(message.localId)
             if (!state) return message
+            // `lost` is terminal: a later answer must not reopen a row that may already have run
+            // (the hub's own state machine refuses that edge too — 2026-12-21 self-healing audit).
+            if (message.deliveryVerdict === 'lost') return message
             changed = true
             const { deliveryPending: _deliveryPending, ...rest } = message
             return state === 'held'

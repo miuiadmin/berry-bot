@@ -75,13 +75,15 @@ describe('verifyDelivery', () => {
         }
     })
 
-    it('names the rows the sweep should ask about, oldest first and bounded, and stops re-sweeping settled unverified rows', () => {
+    it('names the rows the sweep should ask about, oldest first and bounded; a settled answer is asked again on a later sweep (unverified is not a dead end)', () => {
         const { store, sessionId } = engineWithSession()
         for (const localId of ['a', 'b', 'c']) queueRow(store, sessionId, localId)
         expect(store.listUnverifiedLocalIds(sessionId, 2)).toEqual(['a', 'b'])
         expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['a', 'b', 'c'])
         store.applyDeliveryVerdicts(sessionId, [{ localId: 'a', state: 'unknown' }, { localId: 'b', state: 'absent' }], 'default', Date.now())
-        expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['c'])
+        // `a` was answered unknown (`unverified`) and `b` absent; both stay unfinalized for the person, and the sweep
+        // may ask again about the unknown one instead of parking it forever. A closed row (`lost`) is never listed.
+        expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['a', 'c'])
     })
 
     it('reports unsupported without asking when the session process is older than 0.2.13 even on a 0.2.13+ runner', async () => {

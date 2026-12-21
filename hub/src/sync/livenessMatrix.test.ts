@@ -112,8 +112,10 @@ describe('the task liveness matrix', () => {
                     }
                     // 1. the wait ended on its own
                     expect(h.task(task.id).pendingLocalId).not.toBe(localId)
-                    // 2. the row was closed as `lost`, never quietly re-opened for delivery
-                    expect(row?.deliveryState).toBe('lost')
+                    // 2. the row is not quietly re-opened for delivery. `lost` stays the clock's record; `absent` is the
+                    // one answer that proves the agent never received it, so it is kept as `absent` for the hub's own
+                    // bounded re-delivery instead of being closed (2026-12-21 self-healing audit).
+                    expect(row?.deliveryState).toBe(delivery === 'absent' ? 'absent' : 'lost')
                     // 3. and the loop moved on: a repeat takes its next slot, a queue its next prompt
                     expect(h.sent.length).toBeGreaterThan(1)
                 })

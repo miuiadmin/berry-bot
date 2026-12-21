@@ -1846,7 +1846,7 @@ export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: n
     const rows = prepareCached(db, `
         SELECT local_id FROM messages
         WHERE session_id = ? AND invoked_at IS NULL
-          AND delivery_state = 'indeterminate'
+          AND delivery_state IN ('indeterminate', 'unverified')
           AND local_id IS NOT NULL
         ORDER BY seq ASC
         LIMIT ?
@@ -1890,7 +1890,7 @@ export function recordSessionEpoch(
 ): boolean {
     const key = `${epoch.pid ?? 0}:${epoch.startMarker ?? ''}`
     const previous = prepareCached(db, 'SELECT epoch FROM session_epochs WHERE session_id = ?').get(sessionId) as
-        { epoch: string } | undefined
+        { epoch: string } | null | undefined
     prepareCached(db, `
         INSERT INTO session_epochs (session_id, namespace, epoch, pid, start_marker, started_at, seen_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1902,7 +1902,9 @@ export function recordSessionEpoch(
             started_at = CASE WHEN session_epochs.epoch = excluded.epoch THEN session_epochs.started_at ELSE excluded.started_at END,
             seen_at = excluded.seen_at
     `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, epoch.startedAt, now)
-    return previous?.epoch !== key
+    // The first record is not a change: a hub that just learned this process's epoch has nothing older to settle, and
+    // treating "no row" as "a different process" closed rows still held by the same live process (2026-12-21 audit).
+    return previous != null && previous.epoch !== key
 }
 
 /** When a row was created, or null when the session has no such row. */

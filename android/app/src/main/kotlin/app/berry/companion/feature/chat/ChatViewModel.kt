@@ -3210,6 +3210,9 @@ class ChatViewModel internal constructor(
      * so REST snapshots arriving before SSE reconnect never misclassify
      * in-flight messages as parked, and wakes owed stop resends on recovery.
      */
+    /** Bumped on every SSE reconnect so `autoVerifyUnknownDeliveries` restarts its attempt budget. */
+    @Volatile
+    private var autoVerifyEpoch = 0
     private val sseStreamsConnected: Flow<Boolean> = combine(
         sseEngine.connectionState(subscriptionKey),
         sseEngine.connectionState(SseSubscriptionKey.Global),
@@ -3332,7 +3335,11 @@ class ChatViewModel internal constructor(
         uiScope.launch {
             // When an SSE stream recovers after a line drop, re-send an owed stop abort.
             sseStreamsConnected.collect { connected ->
-                if (connected) stopFlow.onConnectionRecovered(afterStream = true)
+                if (connected) {
+                    stopFlow.onConnectionRecovered(afterStream = true)
+                    // 重新连上 hub：之前在断网时花掉的自动核验次数作废，重新开始计数。
+                    autoVerifyEpoch += 1
+                }
             }
         }
         uiScope.launch { healStalledEchoes() }
@@ -3348,12 +3355,20 @@ class ChatViewModel internal constructor(
         val delays = longArrayOf(2_000, 5_000, 15_000, 30_000)
         val attempts = mutableMapOf<String, Int>()
         val nextDue = mutableMapOf<String, Long>()
+        var seenEpoch = autoVerifyEpoch
         val store = awaitWindowStore()
         while (true) {
             delay(2_000)
+            if (seenEpoch != autoVerifyEpoch) {
+                seenEpoch = autoVerifyEpoch
+                attempts.clear()
+                nextDue.clear()
+            }
             val now = System.currentTimeMillis()
             val pending = store.state.value.messages.filter {
                 it.localId != null && it.deliveryUnconfirmed && !it.deliveryPending
+                    // `lost` 是终局判决：再问只会把它翻回 unknown 并诱导重发（web 同改）。
+                    && it.wire.deliveryVerdict != "lost"
             }
             val ids = pending.mapNotNull { it.localId }.toSet()
             attempts.keys.retainAll(ids)

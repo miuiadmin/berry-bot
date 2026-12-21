@@ -41,6 +41,12 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'indeterminate', to: 'unverified', actor: 'verify', why: 'the answer was unknown' },
     { from: 'indeterminate', to: 'absent', actor: 'verify', why: 'the answer was absent, provably' },
     { from: 'indeterminate', to: 'lost', actor: 'verify', why: 'the answer was lost' },
+    // A later answer may replace an earlier `unknown`: parked forever after one hiccup was the old behaviour, and it
+    // made `unverified` a dead end (2026-12-21 self-healing audit).
+    { from: 'unverified', to: 'dispatching', actor: 'verify', why: 'the process says it still holds it' },
+    { from: 'unverified', to: 'absent', actor: 'verify', why: 'the answer was absent, provably' },
+    { from: 'unverified', to: 'lost', actor: 'verify', why: 'the answer was lost' },
+    { from: 'unverified', to: 'unverified', actor: 'verify', why: 'the answer is still unknown' },
 
     // Consumption is the one automatic edge that ends a row. The column keeps a value (`NOT NULL`), and `invoked` is
     // what it holds: the row was delivered, `invoked_at` says when, and no delivery query will look at it again
@@ -56,7 +62,6 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'dispatching', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
     { from: 'indeterminate', to: 'lost', actor: 'clock', why: 'the grace expired and no process answered' },
     { from: 'unverified', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
-    { from: 'absent', to: 'lost', actor: 'clock', why: 'the epoch that owned it died' },
 
     // A person's acts: the only way back to deliverable, and the only way out of a settled row.
     { from: 'dispatching', to: 'queued', actor: 'person', why: 'a cancel the agent confirmed' },
