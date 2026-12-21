@@ -81,6 +81,12 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
 /** Rows that are still asking a question: only these may take a new verdict. */
 export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified', 'absent']
 
+/**
+ * Rows a `verify-delivery` ask can settle: the two states an answer may move (`unverified` is re-asked — an `unknown`
+ * answer is not a dead end). Listed here, not typed into a query: the lists live in this file.
+ */
+export const VERIFIABLE_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified']
+
 /** The rows a worker replacement may close: only a dispatch whose owner is gone, never a merely queued prompt. */
 export const DISPATCH_WITHOUT_OWNER: readonly DeliveryState[] = ['dispatching']
 

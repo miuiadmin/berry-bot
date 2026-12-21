@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { directChanges, prepareCached } from './statementCache'
-import { DISPATCH_WITHOUT_OWNER, deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
+import { DISPATCH_WITHOUT_OWNER, VERIFIABLE_STATES, deliveryFromStates, type DeliveryActor, type DeliveryState } from './deliveryStateMachine'
 import {
     dropCachedToolCallRow,
     dropCachedToolCallRowsForSession,
@@ -1862,7 +1862,7 @@ export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: n
     const rows = prepareCached(db, `
         SELECT local_id FROM messages
         WHERE session_id = ? AND invoked_at IS NULL
-          AND delivery_state IN ('indeterminate', 'unverified')
+          AND delivery_state IN (${sqlList(VERIFIABLE_STATES)})
           AND local_id IS NOT NULL
         ORDER BY seq ASC
         LIMIT ?
