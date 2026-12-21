@@ -75,6 +75,13 @@ export class MessageQueue2<T> {
     modeHasher: (mode: T) => string;
     private readonly reservations = new Map<string, QueueReservation<T>>();
     private readonly consumedReservations = new Set<string>();
+    /**
+     * Prompts this process handed to the agent without going through the deferred fence (non-deferred dequeue, plain
+     * commit). Used only to answer `verify-delivery` as `invoked` — a proving answer, never "absent" — and deliberately
+     * not consulted by `cancelByLocalId`, whose Cancel semantics (a Stop may still skip a just-dequeued prompt) stay
+     * as they were (2026-12-21 audit).
+     */
+    private readonly verifiedConsumed = new Set<string>();
     /** True once an entry rolled out of `consumedReservations`, or `reset()` dropped queued work; an absent lookup after that is `unknown`, never `absent`. */
     private consumedReservationEvicted = false;
     private resetDroppedItems = false;
@@ -518,7 +525,7 @@ export class MessageQueue2<T> {
             if (reservation.state === 'indeterminate') return 'unknown'
             return 'absent'
         }
-        if (this.consumedReservations.has(localId)) return 'invoked'
+        if (this.consumedReservations.has(localId) || this.verifiedConsumed.has(localId)) return 'invoked'
         if (this.consumedReservationEvicted || this.resetDroppedItems) return 'unknown'
         return 'absent'
     }
@@ -698,6 +705,17 @@ export class MessageQueue2<T> {
         return true;
     }
 
+    /** Remember a consumed prompt for `verify-delivery` only (LRU-bounded like the reservation set). */
+    private rememberVerifiedConsumed(localId: string): void {
+        this.verifiedConsumed.delete(localId);
+        this.verifiedConsumed.add(localId);
+        while (this.verifiedConsumed.size > 256) {
+            const oldest = this.verifiedConsumed.values().next().value;
+            if (oldest === undefined) break;
+            this.verifiedConsumed.delete(oldest);
+        }
+    }
+
     private rememberConsumedReservation(localId: string): void {
         this.consumedReservations.delete(localId);
         this.consumedReservations.add(localId);
@@ -860,9 +878,10 @@ export class MessageQueue2<T> {
     commitBatch(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
         const consumedLocalIds = this.clearInFlightBatch(batch);
         for (const localId of consumedLocalIds) {
-            // Every committed prompt is consumed — the fence flag only changes probe behavior, not this record.
-            this.dispatchedUnacknowledgedLocalIds.delete(localId);
-            this.rememberConsumedReservation(localId);
+            // Only callers opting into the dispatch fence change probe behavior.
+            if (this.dispatchedUnacknowledgedLocalIds.delete(localId)) this.rememberConsumedReservation(localId);
+            // Every committed prompt is consumed: verification must say so, never `absent`.
+            this.rememberVerifiedConsumed(localId);
         }
         if (consumedLocalIds.length > 0) {
             this.onBatchConsumed?.(consumedLocalIds);
@@ -984,10 +1003,9 @@ export class MessageQueue2<T> {
                 this.inFlightLocalIds.add(id);
             }
         } else if (consumedLocalIds.length > 0) {
-            // Consumed for good: remember it so `verify-delivery` answers `invoked` (not `absent`) and a forced
-            // retry is refused — without this every non-deferred flavor proved absence for a prompt it had already
-            // handed to the agent, and the hub's automatic re-delivery ran it a second time (2026-12-21 audit).
-            for (const id of consumedLocalIds) this.rememberConsumedReservation(id);
+            // Consumed for good: verification must answer `invoked` (never `absent`, which would let the hub's
+            // automatic re-delivery run a prompt the agent already took — 2026-12-21 audit).
+            for (const id of consumedLocalIds) this.rememberVerifiedConsumed(id);
             this.onBatchConsumed?.(consumedLocalIds);
         }
 

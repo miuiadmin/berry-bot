@@ -534,6 +534,24 @@ describe('the relay: what it knows from the catalog, and the tokens it gives', (
         expect(h.relay.revokeSession('s1')).toBe(true)
     })
 
+    it('keeps the token a live process is still using when the session mints past eight: last use decides, not age', async () => {
+        const h = make({ tokenIdleMs: 60_000 })
+        h.connect('m-home')
+        // The oldest token is the one a long-lived dsh process keeps calling with (2026-12-21: a session minted 33
+        // tokens over three days and the cap withdrew the one in use — every call answered 401 `not a token of any
+        // live session` until the session was re-planned).
+        const live = h.token('s1', 'm-home', [[HOME, 'claude']])
+        for (let index = 0; index < 8; index += 1) {
+            h.clock.now += 1_000
+            h.token('s1', 'm-home', [[index % 2 === 0 ? HOME : WORK, 'claude']])
+            if (index < 7) {
+                // A call with the live token every round: it is in use, so it must survive the cap.
+                expect(await statusOf(await call(h, request(live, 'claude', HOME, MESSAGES), 'claude', HOME, MESSAGES))).toBe(200)
+            }
+        }
+        expect(await statusOf(await call(h, request(live, 'claude', HOME, MESSAGES), 'claude', HOME, MESSAGES))).toBe(200)
+    })
+
     it('a session that asks for another set of gateways is given a new token at once, registered with the holders; the one put out for it (the oldest past eight) is refused at once, the runners told before it is asked', async () => {
         const h = make({ tokenIdleMs: 60_000 })
         const home = h.connect('m-home')

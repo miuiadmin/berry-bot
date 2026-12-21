@@ -105,6 +105,9 @@ const gatewayKey = (sourceId: string, agent: RelayAgent): string => `${agent}:${
 interface SessionToken {
     token?: string
     hash: string
+    /** When a call last used this token: the oldest-issued may be the one a long-lived process keeps, so age of
+     * *use* decides what may be withdrawn when the session has more tokens than are kept (2026-12-21). */
+    lastUsedAt?: number
     /** What the token is good for: gateway keys (see `gatewayKey`). */
     gateways: string[]
     issuedAt: number
@@ -658,10 +661,22 @@ export class ModelRelayService {
         next.tokens.push(minted)
         this.byHash.set(minted.hash, { sessionId: input.sessionId, token: minted })
         this.sessions.set(input.sessionId, next)
-        // A session with more tokens than are kept loses its oldest.
-        for (const dropped of next.tokens.splice(0, Math.max(0, next.tokens.length - TOKENS_PER_SESSION))) {
-            this.byHash.delete(dropped.hash)
-            for (const ws of this.sockets.values()) this.tell(ws, { t: 'revoke', session: input.sessionId, tokenHash: dropped.hash })
+        // A session with more tokens than are kept loses the ones nobody is using: a dsh process keeps the token it
+        // was started with (the oldest issued), so dropping by age of issue revoked the token a live session was
+        // calling with — every call then answered 401 `not a token of any live session` (2026-12-21). Drop by last
+        // use instead, and never the token just minted.
+        if (next.tokens.length > TOKENS_PER_SESSION) {
+            const excess = next.tokens.length - TOKENS_PER_SESSION
+            const victims = next.tokens
+                .filter((candidate) => candidate !== minted)
+                .sort((a, b) => (a.lastUsedAt ?? a.issuedAt) - (b.lastUsedAt ?? b.issuedAt))
+                .slice(0, excess)
+            const victimSet = new Set(victims)
+            next.tokens = next.tokens.filter((candidate) => !victimSet.has(candidate))
+            for (const dropped of victims) {
+                this.byHash.delete(dropped.hash)
+                for (const ws of this.sockets.values()) this.tell(ws, { t: 'revoke', session: input.sessionId, tokenHash: dropped.hash })
+            }
         }
         // A call waiting for a holder on one of those tokens is off it now.
         this.wakeAllHolderWaiters()
@@ -1085,6 +1100,7 @@ export class ModelRelayService {
         const bufferedAfterRead = (typeof holder.getBufferedAmount === 'function' ? holder.getBufferedAmount() : 0) + this.getPendingBodyBytes(holder)
         if (bufferedAfterRead > this.maxWsBufferedBytes) return refuse(503, "the machine holding this gateway's key is overloaded", 'holder-frame-dropped', holder.data.machineId, this.responseCapsHeaders(holder))
         record.lastUsedAt = this.now()
+        found.token.lastUsedAt = record.lastUsedAt
         this.tokensUsedSinceWrite = true
 
         const holderCaps = this.socketState.get(holder)?.caps
