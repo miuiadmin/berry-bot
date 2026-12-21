@@ -127,6 +127,8 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
     private currentBackendModel: string | null = null
     /** Live reasoning-effort preference ('' = Provider default); re-applied on respawn. */
     private currentReasoningEffort: string | null = null
+    /** 上一次请求的档位（收敛前）：模型不支持 `max` 时，请求每轮都是 `max`，用它对账避免每轮重发一次。 */
+    private lastRequestedEffort: string | null = null
     /** True after a model switch: dsh records the new route as a bare
      * `{provider, model}` selection, which drops the session's reasoning
      * effort back to the new model's default — so the next effort apply must
@@ -1315,6 +1317,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             const live = backend.getConfigOptionByCategory(acpSessionId, 'thought_level')?.currentValue
             if (live !== undefined) {
                 this.currentReasoningEffort = live
+                this.lastRequestedEffort = null
                 this.opts.onEffortDiscovered?.(live)
             }
         }
@@ -1820,7 +1823,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         effort: string | null
     ): Promise<string | null> {
         const value = effort ?? ''
-        if (!this.effortResetByModelSwitch && value === this.currentReasoningEffort) return value
+        // 请求值没变（哪怕上次被收敛成了模型支持的较低档）就不用再发一遍。
+        if (!this.effortResetByModelSwitch && this.lastRequestedEffort !== null && value === this.lastRequestedEffort) {
+            return this.currentReasoningEffort ?? value
+        }
+        if (!this.effortResetByModelSwitch && this.lastRequestedEffort === null && value === this.currentReasoningEffort) return value
         return this.applyEffortValue(backend, acpSessionId, value)
     }
 
@@ -1859,14 +1866,51 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             this.effortResetByModelSwitch = false
             return null
         }
+        // 请求的档位不是这个模型支持的（默认最高档 `max` 对很多模型都超纲）：先收敛到模型可用的最高档。
+        const clamped = value === '' ? value : clampEffortToOption(value, option)
+        if (clamped !== value) {
+            logger.debug('[dsh-acp] reasoning effort not offered by this model; using the highest supported level', {
+                requested: value,
+                using: clamped,
+            })
+        }
         try {
-            await backend.setConfigOption(acpSessionId, option.id, value)
-            this.currentReasoningEffort = value
+            await backend.setConfigOption(acpSessionId, option.id, clamped)
+            this.currentReasoningEffort = clamped
+            this.lastRequestedEffort = value
             this.effortResetByModelSwitch = false
-            this.messageBuffer.addMessage(`[EFFORT:${value || 'default'}]`, 'system')
-            return value
+            // 收敛过的档位要告诉 host，否则选择器一直显示模型不支持的 `max`。
+            if (clamped !== value) this.opts.onEffortDiscovered?.(clamped)
+            this.messageBuffer.addMessage(`[EFFORT:${clamped || 'default'}]`, 'system')
+            return clamped
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
+            // 选项列表可能滞后（模型目录刚变）：服务端说「不认识这个强度」时，退回它当前的值/最高可用档再试一次，
+            // 不把注定失败的消息每一轮都抛给用户。
+            if (/unknown reasoning effort/i.test(message)) {
+                // 选项表可能滞后：退到当前档、再退到「除被拒值以外可用的最高档」。
+                const others = effortChoices(option)
+                    .filter((choice) => choice.value !== '' && choice.value !== clamped)
+                    .map((choice, index) => ({ value: choice.value, rank: EFFORT_ORDER.indexOf(choice.value.toLowerCase() as typeof EFFORT_ORDER[number]), index }))
+                    .sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank))
+                const fallback = option.currentValue !== undefined && option.currentValue !== clamped
+                    ? option.currentValue
+                    : (others[others.length - 1]?.value ?? '')
+                if (fallback !== clamped) {
+                    try {
+                        await backend.setConfigOption(acpSessionId, option.id, fallback)
+                        this.currentReasoningEffort = fallback
+                        this.lastRequestedEffort = value
+                        this.effortResetByModelSwitch = false
+                        this.messageBuffer.addMessage(`[EFFORT:${fallback || 'default'}]`, 'system')
+                        return fallback
+                    } catch (retryError) {
+                        logger.warn('[dsh-acp] reasoning effort fallback failed', {
+                            message: retryError instanceof Error ? retryError.message : String(retryError),
+                        })
+                    }
+                }
+            }
             logger.warn('[dsh-acp] reasoning effort switch failed', { message })
             this.session.sendSessionEvent({
                 type: 'message',
@@ -1977,6 +2021,29 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
  * option without a choice list. */
 function effortChoices(option: AcpConfigOptionDescriptor): Array<{ value: string; name?: string }> {
     return Array.isArray(option.options) ? option.options : []
+}
+
+/** 从低到高的推理强度次序（provider 可能只实现其中一部分）。 */
+const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+/**
+ * 请求的档位不在当前模型暴露的选项里时，用它替：**可用选项里最高的一档**。
+ *
+ * 默认档位是「最高」（`DEFAULT_CLAUDE_EFFORT = 'max'`），但具体模型（例如
+ * `shadow/deepseek-v4-flash-aipm`）只认自己的几档，直接发 `max` 会被 DSH 以
+ * `Invalid params: unknown reasoning effort …: max` 拒绝，而且每一轮都重试失败一次
+ * （2026-12-21 用户反馈）。这里在发之前就收敛到模型真支持的档位，不发注定被拒的值。
+ */
+function clampEffortToOption(value: string, option: AcpConfigOptionDescriptor): string {
+    const choices = effortChoices(option)
+    if (choices.length === 0) return value
+    if (choices.some((choice) => choice.value === value)) return value
+    const rank = new Map<string, number>(EFFORT_ORDER.map((level, index) => [level, index]))
+    const ranked = choices
+        .filter((choice) => choice.value !== '')
+        .map((choice, index) => ({ value: choice.value, rank: rank.get(choice.value.toLowerCase()) ?? -1, index }))
+        .sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank))
+    return ranked[ranked.length - 1]?.value ?? value
 }
 
 function toAcpMcpServers(config: Record<string, { command: string; args: string[] }>): McpServerStdio[] {

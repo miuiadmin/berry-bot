@@ -1399,6 +1399,38 @@ describe('DshRemoteLauncher', () => {
         ])
     })
 
+    it('clamps a requested effort the model does not offer to its highest level instead of failing every turn', async () => {
+        // 用户反馈：默认最高档 `max` 被 `shadow/deepseek-v4-flash-aipm` 拒绝
+        // （Invalid params: unknown reasoning effort …: max），每一轮都报一次错。
+        harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
+        harness.thoughtLevelOption = {
+            id: 'reasoning_effort',
+            category: 'thought_level',
+            currentValue: 'medium',
+            options: [
+                { value: 'low', name: 'Low' },
+                { value: 'medium', name: 'Medium' },
+                { value: 'high', name: 'High' }
+            ]
+        }
+        const session = createSessionWithBatches([
+            ['first', { modelReasoningEffort: 'max' }],
+            ['second', { modelReasoningEffort: 'max', imageAttachments: [] }]
+        ])
+        const launcher = new DshRemoteLauncher(session as never)
+
+        await launcher.launch()
+
+        const effortCalls = harness.setConfigOptionCalls.filter((call) => call.configId === 'reasoning_effort')
+        // 收敛到模型真支持的档位；第二次请求值没变，不再重复发一遍。
+        expect(effortCalls).toEqual([{ sessionId: 'dsh-session-1', configId: 'reasoning_effort', value: 'high' }])
+        expect(sessionEventMessages(session).some((message) => message.includes('Failed to switch DSH reasoning effort'))).toBe(false)
+        expect(harness.prompts).toEqual([
+            [{ type: 'text', text: 'first' }],
+            [{ type: 'text', text: 'second' }]
+        ])
+    })
+
     it('skips reasoning effort with a status note when the model exposes no thought_level option', async () => {
         harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
         harness.thoughtLevelOption = null
