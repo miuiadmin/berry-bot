@@ -115,7 +115,7 @@ android {
         // upstream commit count: the standalone repository only has Android
         // history, so a commit count would go backwards on the first import.
         versionCode = chosenVersionCode
-        versionName = providers.gradleProperty("berryVersionName").orElse("0.2.62").get()
+        versionName = providers.gradleProperty("berryVersionName").orElse("0.2.63").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
