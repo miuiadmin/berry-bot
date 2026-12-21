@@ -40,6 +40,7 @@ import {
     markDispatchingMessagesIndeterminate,
     markMessagesVerified,
     listAbsentLocalIds,
+    listSessionsWithDeliverableQueuedMessages,
     listUnverifiedLocalIds,
     settleAbandonedDeliveries,
     createdAtOf,
@@ -368,6 +369,10 @@ export class MessageStore {
 
     listAbsentLocalIds(sessionId: string, limit: number): string[] {
         return listAbsentLocalIds(this.db, sessionId, limit)
+    }
+
+    listSessionsWithDeliverableQueuedMessages(): string[] {
+        return listSessionsWithDeliverableQueuedMessages(this.db)
     }
 
     getLocalMessageCreatedAt(sessionId: string, localIds: readonly string[]): Record<string, number> {

@@ -2495,6 +2495,22 @@ describe('tool-call upsert write skip', () => {
 // deliverQueuedMessageNow ("send now" recovery for abort-stranded rows)
 // ---------------------------------------------------------------------------
 
+describe('MessageService sessionsWithWaitingQueuedMessages', () => {
+    it('names only the sessions that still have a deliverable immediate prompt, and honours the caller\'s skip set', () => {
+        const store = makeStore()
+        const waiting = makeSession(store, 'waiting-queued')
+        const settled = makeSession(store, 'already-answered')
+        store.messages.addMessage(waiting.id, { role: 'user', content: { type: 'text', text: 'still waiting' } }, 'wait-q')
+        store.messages.addMessage(settled.id, { role: 'user', content: { type: 'text', text: 'asked' } }, 'asked-q')
+        store.messages.setMessagesDeliveryState(settled.id, ['asked-q'], 'indeterminate')
+        const service = new MessageService(store, makeIo(ack => ack(null, [{ removed: false }])), makePublisher() as unknown as EventPublisher)
+        expect(service.sessionsWithWaitingQueuedMessages(new Set())).toEqual([waiting.id])
+        // An archived / stopped session is skipped by the caller and must not be woken.
+        expect(service.sessionsWithWaitingQueuedMessages(new Set([waiting.id]))).toEqual([])
+        store.close()
+    })
+})
+
 describe('MessageService redeliverAbsentMessages', () => {
     it('hands an absent row back to the sole CLI socket on its own, and stamps it dispatching', async () => {
         const store = makeStore()

@@ -1282,7 +1282,9 @@ export class SyncEngine {
             probe: (row, expected) => this.rpcGateway.probeRecoverySession(row, expected),
             resumeBlocked: id => this.historyActionsInFlight.has(id) || this.inFlightDshRecycles.has(id) || this.archiveRequests.has(id)
                 || this.restartInFlight.has(id) || this.resumeTails.has(id) || this.endsInFlight.has(id)
-                || store.messages.getUninvokedLocalMessages(id, { limit: 1 }).length > 0,
+                // Only a *deliverable* row is a reason to hold back the resume; a terminal record (`lost` / `absent` /
+                // `unverified`) used to block recovery for the rest of the session's life (2026-12-21 audit).
+                || store.messages.getUninvokedLocalMessages(id, { deliverableOnly: true, limit: 1 }).length > 0,
             resumeIdle: async row => {
                 const result = await this.resumeSession(row.sessionId, row.namespace, { origin: 'automatic' })
                 return result.type === 'success' && result.sessionId === row.sessionId
@@ -3574,6 +3576,25 @@ export class SyncEngine {
      * the message goes out at the time it was scheduled for. A machine that
      * is offline makes this a no-op until it is back (see SessionWakeGate).
      */
+    /**
+     * A session with a deliverable prompt still queued but no process: the hub wakes it on its own (same gate as a
+     * scheduled message, so refusals back off and a user-stopped session is left alone). Its `session-alive` then
+     * replays the rows — previously nothing did, until a person opened the chat or sent another message
+     * (2026-12-21 self-healing audit).
+     */
+    private wakeSessionsWithWaitingQueuedMessages(held: ReadonlySet<string>): void {
+        const lister = (this.messageService as Partial<typeof this.messageService>).sessionsWithWaitingQueuedMessages
+        if (typeof lister !== 'function') return
+        for (const sessionId of lister.call(this.messageService, held)) {
+            const session = this.getSession(sessionId)
+            if (session?.active) continue
+            if (session?.metadata?.lifecycleState === 'archived') continue
+            if (session && this.recovery?.stopFenced(session.namespace, sessionId)) continue
+            if (this.endsInFlight?.has(sessionId) || this.archiveRequests?.has(sessionId)) continue
+            void this.deliveryWakeGate.wake(sessionId).catch(() => undefined)
+        }
+    }
+
     private wakeSessionsWithMatureMessages(sessionIds: readonly string[]): void {
         for (const sessionId of sessionIds) {
             void this.deliveryWakeGate
@@ -4757,6 +4778,7 @@ export class SyncEngine {
         }
         const maturedSessionIds = this.messageService.releaseMatureScheduledMessages(Date.now(), held)
         this.wakeSessionsWithMatureMessages(maturedSessionIds ?? [])
+        this.wakeSessionsWithWaitingQueuedMessages(held)
         // Same cadence as the scheduled-message scan above: one hub timer drives both.
         this.runSessionTaskTick()
         void this.startWhenWritable('opencodeClears', () => this.reconcileOpenCodeClears())

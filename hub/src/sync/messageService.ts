@@ -2141,6 +2141,26 @@ export class MessageService {
     }
 
     /**
+     * Sessions whose deliverable immediate prompt is waiting for a process that is gone.
+     *
+     * `replayImmediateQueuedMessages` only reaches a session whose CLI is already attached, so a session whose process
+     * died (crash, machine offline, upgrade) had rows nobody ever replayed until a person opened the chat. The hub tick
+     * wakes these sessions itself; the wake brings the process back and its `session-alive` replays the rows.
+     * Skip: an open-code clear gate, rows reserved by a probe, and sessions the caller holds (archived, stopped).
+     */
+    sessionsWithWaitingQueuedMessages(skipSessionIds: ReadonlySet<string>): string[] {
+        const ids: string[] = []
+        for (const sessionId of this.store.messages.listSessionsWithDeliverableQueuedMessages()) {
+            if (skipSessionIds.has(sessionId)) continue
+            if (this.store.isOpenCodeClearDeliveryGated(sessionId)) continue
+            const waiting = this.store.messages.getImmediateQueuedLocalMessages(sessionId)
+                .filter((msg) => !this.isDeliverySuppressed(sessionId, msg.localId))
+            if (waiting.length > 0) ids.push(sessionId)
+        }
+        return ids
+    }
+
+    /**
      * Nudge the owning runner when a message just became deliverable but no
      * session-scoped socket is around to receive it. The hub cannot tell a
      * "session process is gone" from a "session process is alive but its

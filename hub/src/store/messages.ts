@@ -1380,6 +1380,22 @@ export function getMatureScheduledMessages(
     return rows.map(toStoredMessage)
 }
 
+/**
+ * Sessions that still have a deliverable immediate prompt (`queued`, no `scheduled_at`, uninvoked). Used by the hub tick
+ * to wake a session whose process is gone: without a waker those rows sat in the database until someone opened the chat
+ * or sent another message (2026-12-21 self-healing audit).
+ */
+export function listSessionsWithDeliverableQueuedMessages(db: Database): string[] {
+    const rows = prepareCached(db, `
+        SELECT DISTINCT session_id FROM messages
+        WHERE invoked_at IS NULL
+          AND local_id IS NOT NULL
+          AND scheduled_at IS NULL
+          AND delivery_state = 'queued'
+    `).all() as Array<{ session_id: string }>
+    return rows.map((row) => row.session_id)
+}
+
 /** Returns immediate-queued local messages for a session — i.e. rows that have
  *  no scheduled_at (scheduled_at IS NULL).  These are prompts no runtime has
  *  acknowledged yet: what the attach-time replay hands a session's CLI
