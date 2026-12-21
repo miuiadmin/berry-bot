@@ -11,9 +11,23 @@ const paths = {
     shared: 'shared/src/buildInfo.ts',
     ios: 'ios/Berry.xcodeproj/project.pbxproj',
     android: 'android/app/build.gradle.kts',
+    gradleProps: 'android/gradle.properties',
+    sharedPkg: 'shared/package.json',
+    hubPkg: 'hub/package.json',
+    webPkg: 'web/package.json',
 };
 
 describe('updateReleaseVersions', () => {
+    it('keeps the workspace package.json files and the Gradle property on the same version', () => {
+        updateReleaseVersions(repoRoot, '1.2.3');
+        for (const key of ['sharedPkg', 'hubPkg', 'webPkg'] as const) {
+            expect(JSON.parse(read(paths[key])).version).toBe('1.2.3');
+        }
+        // gradle.properties wins over build.gradle.kts's orElse fallback, so it must move with the release too.
+        expect(read(paths.gradleProps)).toContain('berryVersionName=1.2.3');
+    });
+
+
     let repoRoot: string;
 
     function read(path: string): string {

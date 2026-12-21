@@ -40,6 +40,21 @@ export function updateReleaseVersions(repoRoot: string, version: string, dryRun 
             'android/app/build.gradle.kts',
             /(versionName\s*=\s*providers\.gradleProperty\(\s*"berryVersionName"\s*\)\s*\.orElse\(\s*")[^"]+(")/
         ),
+        // The Gradle property wins over the fallback above when it is set, so it is a release version too.
+        updateVersionFile(
+            'android/gradle.properties',
+            /(^berryVersionName=)[^\r\n]+/m
+        ),
+        // The other workspaces carry the same unified app version.
+        ...[
+            ['shared/package.json'],
+            ['hub/package.json'],
+            ['web/package.json'],
+        ].map(([relativePath]) => {
+            const path = join(repoRoot, relativePath);
+            const pkg = JSON.parse(readFileSync(path, 'utf-8'));
+            return { path, content: JSON.stringify({ ...pkg, version }, null, 2) + '\n' };
+        }),
     ];
 
     if (!dryRun) {

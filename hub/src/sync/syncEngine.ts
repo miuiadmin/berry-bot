@@ -11823,8 +11823,9 @@ export class SyncEngine {
         }, Date.now())
         if (!changed) return
         // 按**当前进程开始的时间**结算：只有比它更早的行才可能属于已经死掉的那个进程（用 Date.now() 会把同一进程
-        // 刚派发的行一并判死，2026-12-21 审计）。
-        const epochStart = this.store.messages.sessionEpochStart(sessionId) ?? Date.now()
+        // 刚派发的行一并判死，2026-12-21 审计）。0 表示这个纪元第一次被记录、起点未知——此时什么都不结算。
+        const epochStart = this.store.messages.sessionEpochStart(sessionId) ?? 0
+        if (epochStart <= 0) return
         const settled = this.store.messages.settleAbandonedDeliveries(sessionId, epochStart, DELIVERY_ABANDONED_BATCH)
         if (settled.length === 0) return
         console.warn('[delivery] previous agent process left unresolved rows behind; settled as lost', {
@@ -11948,7 +11949,8 @@ export class SyncEngine {
             // existed. It runs for every session, not just the ones that can answer a verify: a process that cannot
             // answer still cannot hold a row from a dead epoch (2026-12-21 self-healing audit).
             const epochStart = this.store.messages.sessionEpochStart(session.id)
-            if (epochStart !== null) {
+            // 0 = 纪元起点未知（这个进程第一次被记录）：不按时间判死，等真的换代或核验结果。
+            if (epochStart !== null && epochStart > 0) {
                 const settled = this.store.messages.settleAbandonedDeliveries(session.id, epochStart, DELIVERY_ABANDONED_BATCH)
                 if (settled.length > 0) {
                     this.eventPublisher.emit({

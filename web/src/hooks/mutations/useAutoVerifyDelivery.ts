@@ -66,7 +66,7 @@ export function useAutoVerifyDelivery(api: ApiClient | null, sessionId: string |
                     if (disposed) return
                     // A check that never reached the hub (offline, socket down) is not a failed answer: it costs no
                     // attempt, so opening a chat offline does not burn the budget before the network comes back.
-                    const answered = result !== null && result !== undefined
+                    const answered = result !== null && result !== undefined && result.reached !== false
                     const next = answered ? attempt + 1 : attempt
                     if (answered) attempts.set(localId, next)
                     if (next >= AUTO_VERIFY_MAX_ATTEMPTS) return

@@ -860,17 +860,28 @@ export class MessageQueue2<T> {
     commitBatch(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
         const consumedLocalIds = this.clearInFlightBatch(batch);
         for (const localId of consumedLocalIds) {
-            // Only callers opting into the dispatch fence change probe behavior.
-            if (this.dispatchedUnacknowledgedLocalIds.delete(localId)) this.rememberConsumedReservation(localId);
+            // Every committed prompt is consumed — the fence flag only changes probe behavior, not this record.
+            this.dispatchedUnacknowledgedLocalIds.delete(localId);
+            this.rememberConsumedReservation(localId);
         }
         if (consumedLocalIds.length > 0) {
             this.onBatchConsumed?.(consumedLocalIds);
         }
     }
 
-    /** Clear in-flight marks for a deferred batch that is dropped without ACK. */
+    /**
+     * Clear in-flight marks for a deferred batch that is dropped without ACK, and report its ids so the caller can
+     * let go of the hub dedup entries: those rows are still `queued` on the hub and its replay must be accepted.
+     */
     releaseBatch(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
-        this.clearInFlightBatch(batch);
+        const releasedLocalIds = this.clearInFlightBatch(batch);
+        if (releasedLocalIds.length > 0) {
+            try {
+                this.onQueueResetWithDropped?.(releasedLocalIds);
+            } catch {
+                // A hook must never break a release.
+            }
+        }
     }
 
     private clearInFlightBatch(batch: Pick<CollectedQueueBatch<T>, 'items'>): string[] {
@@ -973,6 +984,10 @@ export class MessageQueue2<T> {
                 this.inFlightLocalIds.add(id);
             }
         } else if (consumedLocalIds.length > 0) {
+            // Consumed for good: remember it so `verify-delivery` answers `invoked` (not `absent`) and a forced
+            // retry is refused — without this every non-deferred flavor proved absence for a prompt it had already
+            // handed to the agent, and the hub's automatic re-delivery ran it a second time (2026-12-21 audit).
+            for (const id of consumedLocalIds) this.rememberConsumedReservation(id);
             this.onBatchConsumed?.(consumedLocalIds);
         }
 

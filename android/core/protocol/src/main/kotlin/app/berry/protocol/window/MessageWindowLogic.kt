@@ -1704,6 +1704,9 @@ object MessageWindowLogic {
                 || (verdict != DeliveryVerdicts.HELD && verdict != DeliveryVerdicts.ABSENT
                     && verdict != DeliveryVerdicts.LOST && verdict != DeliveryVerdicts.UNKNOWN)
                 || message.invokedAtOrNull != null
+                // `lost` is the hub's final word (may already have run): a later answer must not reopen it into
+                // "still checking" and invite a resend (web `markMessagesVerified` keeps it sticky too — 2026-12-21).
+                || message.wire.deliveryVerdict == DeliveryVerdicts.LOST
                 || (onlyIf != null && message !== onlyIf[lid])
                 || (message.deliveryUnconfirmed && message.wire.deliveryVerdict == verdict)
             ) {

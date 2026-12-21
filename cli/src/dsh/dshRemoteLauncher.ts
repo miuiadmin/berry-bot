@@ -1887,7 +1887,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             const message = error instanceof Error ? error.message : String(error)
             // 选项列表可能滞后（模型目录刚变）：服务端说「不认识这个强度」时，退回它当前的值/最高可用档再试一次，
             // 不把注定失败的消息每一轮都抛给用户。
-            if (/unknown reasoning effort/i.test(message)) {
+            // Providers word it differently ("unknown reasoning effort …", "Unsupported value: … is not supported
+            // with the … model", "unsupported reasoning effort"); any of them means the same thing: this model does
+            // not take that level, so fall back once instead of failing every turn.
+            if (/unknown reasoning effort|unsupported (?:reasoning )?effort|unsupported value|not supported with the .* model/i.test(message)) {
                 // 选项表可能滞后：退到当前档、再退到「除被拒值以外可用的最高档」。
                 const others = effortChoices(option)
                     .filter((choice) => choice.value !== '' && choice.value !== clamped)
@@ -1902,6 +1905,9 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         this.currentReasoningEffort = fallback
                         this.lastRequestedEffort = value
                         this.effortResetByModelSwitch = false
+                        // The host must hear about the level that actually took, or its picker keeps showing the
+                        // rejected one and every client keeps sending it.
+                        this.opts.onEffortDiscovered?.(fallback)
                         this.messageBuffer.addMessage(`[EFFORT:${fallback || 'default'}]`, 'system')
                         return fallback
                     } catch (retryError) {

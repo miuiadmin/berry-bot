@@ -26,7 +26,7 @@ describe('the delivery state machine', () => {
     it('never lets anything but a person make a row deliverable again', () => {
         for (const from of deliveryEdgeMatrix().map((pair) => pair.from)) {
             for (const to of ['queued'] as const) {
-                for (const automatic of ['hub', 'verify', 'clock'] as const) {
+                for (const automatic of ['hub', 'verify', 'clock', 'auto'] as const) {
                     // Only a person reaches `queued`; no automatic actor does, from any state.
                     expect(deliveryFromStates(to, automatic), `${from} → ${to} by ${automatic}`).not.toContain(from)
                 }
@@ -39,7 +39,7 @@ describe('the delivery state machine', () => {
         expect(SETTLED_STATES).toEqual(['lost'])
         for (const settled of SETTLED_STATES) {
             for (const to of ['queued', 'dispatching', 'unverified'] as const) {
-                for (const actor of ['hub', 'verify', 'clock'] as const) {
+                for (const actor of ['hub', 'verify', 'clock', 'auto'] as const) {
                     expect(deliveryFromStates(to, actor), `${settled} → ${to} by ${actor}`).not.toContain(settled)
                 }
             }
@@ -57,10 +57,14 @@ describe('the delivery state machine', () => {
         expect(deliveryFromStates('lost', 'clock').sort()).toEqual(['dispatching', 'indeterminate', 'unverified'])
         // And a closed row leaves only through a person.
         for (const to of ['queued', 'dispatching'] as const) {
-            for (const automatic of ['hub', 'verify', 'clock'] as const) {
+            for (const automatic of ['hub', 'verify', 'clock', 'auto'] as const) {
                 expect(deliveryFromStates(to, automatic)).not.toContain('lost')
             }
         }
+        // Automation has exactly one edge: re-handing a row the agent proved it does not hold. Anything wider would
+        // be resending blind.
+        const autoEdges = DELIVERY_EDGES.filter((edge) => edge.actor === 'auto')
+        expect(autoEdges.map((edge) => `${edge.from}→${edge.to}`)).toEqual(['absent→dispatching'])
     })
 
     it('refuses, in the store, every edge the table does not have', () => {

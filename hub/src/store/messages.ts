@@ -1907,6 +1907,10 @@ export function recordSessionEpoch(
     const key = `${epoch.pid ?? 0}:${epoch.startMarker ?? ''}`
     const previous = prepareCached(db, 'SELECT epoch FROM session_epochs WHERE session_id = ?').get(sessionId) as
         { epoch: string } | null | undefined
+    // A first record is not a process change and its start time is unknown: the hub is only now meeting a process
+    // that may have been running for a while, so rows created before this moment can still be held by it. Storing 0
+    // keeps `settleAbandonedDeliveries` from closing live rows until a real change is seen (2026-12-21 audit).
+    const startedAt = previous == null ? 0 : epoch.startedAt
     prepareCached(db, `
         INSERT INTO session_epochs (session_id, namespace, epoch, pid, start_marker, started_at, seen_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1917,7 +1921,7 @@ export function recordSessionEpoch(
             start_marker = excluded.start_marker,
             started_at = CASE WHEN session_epochs.epoch = excluded.epoch THEN session_epochs.started_at ELSE excluded.started_at END,
             seen_at = excluded.seen_at
-    `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, epoch.startedAt, now)
+    `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, startedAt, now)
     // The first record is not a change: a hub that just learned this process's epoch has nothing older to settle, and
     // treating "no row" as "a different process" closed rows still held by the same live process (2026-12-21 audit).
     return previous != null && previous.epoch !== key

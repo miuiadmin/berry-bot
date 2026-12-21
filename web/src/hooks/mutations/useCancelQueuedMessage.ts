@@ -54,8 +54,12 @@ export async function checkQueuedDelivery(api: ApiClient, sessionId: string, loc
     const current = () => getMessageWindowState(sessionId).messages.find(row => row.localId === localId)
     const before = current()
     let state: Awaited<ReturnType<ApiClient['getQueuedState']>> | undefined
+    // `reached` is false only when neither request got an answer from the hub (offline, socket down). Callers that
+    // retry on their own (auto-verify) must not count that as an attempt.
+    let reached = false
     try {
         state = await api.getQueuedState(sessionId, [localId])
+        reached = true
     } catch {
         // No authoritative answer. Keep a visible hold, not a successful cancel.
     }
@@ -63,26 +67,27 @@ export async function checkQueuedDelivery(api: ApiClient, sessionId: string, loc
     const invokedAt = row?.invokedAt ?? state?.invokedLocalMessages?.find(item => item.localId === localId)?.invokedAt
     if (typeof invokedAt === 'number') {
         markMessagesConsumed(sessionId, [localId], invokedAt)
-        return { status: 'invoked', invokedAt } as const
+        return { status: 'invoked', invokedAt, reached } as const
     }
     // A newer SSE, including cancellation, wins over this nonterminal snapshot.
-    if (before !== row) return { status: 'unknown' } as const
+    if (before !== row) return { status: 'unknown', reached } as const
     let verdict: 'invoked' | 'held' | 'absent' | 'unknown' | undefined
     try {
         const verified = await api.verifyDelivery(sessionId, [localId])
+        reached = true
         if (verified.unsupported) {
             markMessagesVerified(sessionId, [{ localId, state: 'unknown' }])
-            return { status: 'unsupported', verdict: 'unknown' as const } as const
+            return { status: 'unsupported', verdict: 'unknown' as const, reached } as const
         }
         verdict = verified.verdicts.find((entry) => entry.localId === localId)?.state
         if (verdict === 'invoked') {
             const invokedAt = verified.verdicts.find((entry) => entry.localId === localId)?.invokedAt ?? Date.now()
             markMessagesConsumed(sessionId, [localId], invokedAt)
-            return { status: 'invoked', invokedAt, verdict } as const
+            return { status: 'invoked', invokedAt, verdict, reached } as const
         }
         if (verdict === 'held' || verdict === 'absent' || verdict === 'unknown') {
             markMessagesVerified(sessionId, [{ localId, state: verdict }])
-            return { status: verdict === 'held' ? 'queued' : 'unknown', verdict } as const
+            return { status: verdict === 'held' ? 'queued' : 'unknown', verdict, reached } as const
         }
     } catch {
         // The answer could not be had; the row keeps its state and the caller says the check did not land.
@@ -93,11 +98,11 @@ export async function checkQueuedDelivery(api: ApiClient, sessionId: string, loc
         markMessagesIndeterminate(sessionId, [localId])
     } else if (state?.queuedLocalIds?.includes(localId)) {
         markMessagesRequeued(sessionId, [localId])
-        return { status: 'queued' } as const
+        return { status: 'queued', reached } as const
     } else if (!row?.deliveryPending) {
         markMessagesIndeterminate(sessionId, [localId])
     }
-    return { status: 'unknown' } as const
+    return { status: 'unknown', reached } as const
 }
 
 /** Keep the row visible until DELETE is confirmed, so concurrent pickup events can land. */

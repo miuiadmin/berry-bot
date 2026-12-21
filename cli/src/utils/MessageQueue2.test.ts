@@ -41,7 +41,9 @@ describe('MessageQueue2', () => {
         // cleared immediately even while the queue stays idle.
         queue.commitBatch(batch!);
         expect(consumed).toEqual([['L']]);
-        expect(queue.cancelByLocalId('L')).toBe(false);
+        // Committed: the queue now remembers it as consumed, so a Cancel answers `consumed` (the hub settles the row
+        // as invoked) instead of "not found" — which would let the hub think the CLI never had it.
+        expect(queue.cancelByLocalId('L')).toBe('consumed');
         // A retry re-emit with the same localId must still be cancellable —
         // both while queued and when reserved via takeByLocalId.
         queue.push('M again', 'local', 'L');
@@ -93,12 +95,16 @@ describe('MessageQueue2', () => {
         queueWithAck.push('M1', 'local', 'L1');
         await queueWithAck.waitForMessagesAndGetAsString();
         expect(consumed).toEqual([['L1']]);
-        expect(queueWithAck.cancelByLocalId('L1')).toBe(false);
+        // Consumed without a deferred window: still remembered, so verify says `invoked` (never `absent`).
+        expect(queueWithAck.cancelByLocalId('L1')).toBe('consumed');
+        expect(queueWithAck.verifyLocalId('L1')).toBe('invoked');
 
         const queueWithoutAck = new MessageQueue2<string>(mode => mode);
         queueWithoutAck.push('M2', 'local', 'L2');
         await queueWithoutAck.waitForMessagesAndGetAsString();
-        expect(queueWithoutAck.cancelByLocalId('L2')).toBe(false);
+        // Even without an onBatchConsumed hook the queue records the consumption (no ACK was sent, but it is consumed).
+        expect(queueWithoutAck.cancelByLocalId('L2')).toBe('consumed');
+        expect(queueWithoutAck.verifyLocalId('L2')).toBe('invoked');
     });
 
     it('unshiftBatch restores a dequeued batch in original order with localIds intact and no extra ACK', async () => {

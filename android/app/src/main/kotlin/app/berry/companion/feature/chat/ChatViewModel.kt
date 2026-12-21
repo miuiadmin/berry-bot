@@ -3355,6 +3355,7 @@ class ChatViewModel internal constructor(
         val delays = longArrayOf(2_000, 5_000, 15_000, 30_000)
         val attempts = mutableMapOf<String, Int>()
         val nextDue = mutableMapOf<String, Long>()
+        val inFlight = mutableSetOf<String>()
         var seenEpoch = autoVerifyEpoch
         val store = awaitWindowStore()
         while (true) {
@@ -3373,14 +3374,26 @@ class ChatViewModel internal constructor(
             val ids = pending.mapNotNull { it.localId }.toSet()
             attempts.keys.retainAll(ids)
             nextDue.keys.retainAll(ids)
+            inFlight.retainAll(ids)
             for (row in pending) {
                 val key = row.localId ?: continue
+                if (key in inFlight) continue
                 val attempt = attempts[key] ?: 0
                 if (attempt >= delays.size) continue
                 if (now < (nextDue[key] ?: 0L)) continue
-                attempts[key] = attempt + 1
-                nextDue[key] = now + delays[attempt.coerceAtMost(delays.lastIndex)]
-                scope.launch { runCatching { checkQueuedDelivery(store, row) } }
+                inFlight.add(key)
+                scope.launch {
+                    try {
+                        // 只有 hub 真的回答了才扣一次尝试：断网时的核验不算失败，恢复后照样自动重问。
+                        val reached = runCatching { checkQueuedDelivery(store, row).second }.getOrDefault(false)
+                        if (reached) {
+                            attempts[key] = attempt + 1
+                            nextDue[key] = System.currentTimeMillis() + delays[attempt.coerceAtMost(delays.lastIndex)]
+                        }
+                    } finally {
+                        inFlight.remove(key)
+                    }
+                }
             }
         }
     }
@@ -8478,7 +8491,7 @@ class ChatViewModel internal constructor(
                     if (current == null) return
                     val pending = store.state.value.messages.filter { it.isQueuedForInvocation }.mapNotNull { it.localId }.toSet()
                     unconfirmedSkips.update { it.intersect(pending) + key }
-                    val checked = checkQueuedDelivery(store, current)
+                    val checked = checkQueuedDelivery(store, current).first
                     notice(if (checked == ChatNotice.PickupConfirmed) ChatNotice.SendCancelTooLate else ChatNotice.SendCancelBusy)
                 }
             }
@@ -8494,7 +8507,7 @@ class ChatViewModel internal constructor(
                 val store = awaitWindowStore()
                 val snapshot = store.state.value.messages.firstOrNull { it.id == messageId && it.isQueuedForInvocation }
                     ?: return@launch
-                notice(checkQueuedDelivery(store, snapshot))
+                notice(checkQueuedDelivery(store, snapshot).first)
             } finally {
                 queuedOpPending.value = false
             }
@@ -8502,8 +8515,8 @@ class ChatViewModel internal constructor(
     }
 
     /** Read a single local id, never resubmit. Only a matching invocation proves pickup (not completion). */
-    private suspend fun checkQueuedDelivery(store: MessageWindowStore, snapshot: WindowMessage): ChatNotice {
-        val key = snapshot.localId ?: return ChatNotice.DeliveryUncertain
+    private suspend fun checkQueuedDelivery(store: MessageWindowStore, snapshot: WindowMessage): Pair<ChatNotice, Boolean> {
+        val key = snapshot.localId ?: return ChatNotice.DeliveryUncertain to false
         val ids = listOf(key)
         val guard = mapOf(key to snapshot)
         // Ask the only process that can answer first (`verify-delivery`, web `api.verifyDelivery`): reading the row back
@@ -8515,6 +8528,7 @@ class ChatViewModel internal constructor(
         } catch (_: Exception) {
             null
         }
+        var reached = asked != null
         val askedVerdict = asked?.verdicts?.firstOrNull { it.localId == key }
         if (asked != null && !asked.unsupported && askedVerdict != null) {
             // Named constants from the generated contract, `lost` included: the hub settles on it when the process that
@@ -8523,11 +8537,11 @@ class ChatViewModel internal constructor(
                 DeliveryVerdicts.INVOKED -> {
                     val invokedAt = askedVerdict.invokedAt ?: System.currentTimeMillis()
                     store.markConsumed(ids, invokedAt)
-                    return ChatNotice.PickupConfirmed
+                    return ChatNotice.PickupConfirmed to true
                 }
                 DeliveryVerdicts.HELD, DeliveryVerdicts.ABSENT, DeliveryVerdicts.LOST, DeliveryVerdicts.UNKNOWN -> {
                     store.markDeliveryVerified(mapOf(key to askedVerdict.state), onlyIf = guard)
-                    return if (askedVerdict.state == DeliveryVerdicts.HELD) ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain
+                    return (if (askedVerdict.state == DeliveryVerdicts.HELD) ChatNotice.AwaitingPickup else ChatNotice.DeliveryUncertain) to true
                 }
             }
         }
@@ -8538,28 +8552,29 @@ class ChatViewModel internal constructor(
         } catch (_: Exception) {
             null
         }
+        if (result != null) reached = true
         val current = store.state.value.messages.firstOrNull { it.localId == key }
-        if (current?.invokedAtOrNull != null) return ChatNotice.PickupConfirmed
+        if (current?.invokedAtOrNull != null) return ChatNotice.PickupConfirmed to reached
         val invoked = result?.invokedLocalMessages?.firstOrNull { it.localId == key }
         if (invoked != null) {
             store.markConsumed(ids, invoked.invokedAt)
-            return ChatNotice.PickupConfirmed
+            return ChatNotice.PickupConfirmed to true
         }
-        if (current !== snapshot) return ChatNotice.DeliveryUncertain
+        if (current !== snapshot) return ChatNotice.DeliveryUncertain to reached
         if (asked?.unsupported == true) {
             store.markDeliveryVerified(mapOf(key to "unknown"), onlyIf = guard)
-            return ChatNotice.DeliveryUncertain
+            return ChatNotice.DeliveryUncertain to true
         }
         when {
             key in result?.dispatchingLocalIds.orEmpty() -> store.markDispatching(ids, onlyIf = guard)
             key in result?.indeterminateLocalIds.orEmpty() -> store.markIndeterminate(ids, onlyIf = guard)
             key in result?.queuedLocalIds.orEmpty() -> {
                 val written = store.markRequeued(ids, onlyIf = guard)[key] ?: snapshot
-                if (store.state.value.messages.any { it === written }) return ChatNotice.AwaitingPickup
+                if (store.state.value.messages.any { it === written }) return ChatNotice.AwaitingPickup to true
             }
             !snapshot.deliveryPending && !snapshot.isOptimistic -> store.markIndeterminate(ids, onlyIf = guard)
         }
-        return ChatNotice.DeliveryUncertain
+        return ChatNotice.DeliveryUncertain to reached
     }
 
     fun retryIndeterminateMessage(messageId: String) {

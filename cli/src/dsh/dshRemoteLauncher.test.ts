@@ -1431,6 +1431,26 @@ describe('DshRemoteLauncher', () => {
         ])
     })
 
+    it('retries once with a level the provider accepts when it rejects the requested one, and tells the host', async () => {
+        harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
+        // The option table still lists `max`, but the provider refuses it — the wording the user reported.
+        harness.thoughtLevelOption = { id: 'reasoning_effort', category: 'thought_level', currentValue: 'high', options: STOCK_EFFORTS }
+        harness.setConfigOptionErrorQueue = [
+            new Error('Invalid params: unknown reasoning effort for shadow/deepseek-v4-flash-aipm: max')
+        ]
+        const onEffortDiscovered = vi.fn()
+        const session = createSessionWithBatches([['first', { modelReasoningEffort: 'max' }]])
+        const launcher = new DshRemoteLauncher(session as never, { onEffortDiscovered })
+
+        await launcher.launch()
+
+        const effortCalls = harness.setConfigOptionCalls.filter((call) => call.configId === 'reasoning_effort')
+        expect(effortCalls.map((call) => call.value)).toEqual(['max', 'high'])
+        expect(onEffortDiscovered).toHaveBeenCalledWith('high')
+        expect(sessionEventMessages(session).some((message) => message.includes('Failed to switch DSH reasoning effort'))).toBe(false)
+        expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
+    })
+
     it('skips reasoning effort with a status note when the model exposes no thought_level option', async () => {
         harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
         harness.thoughtLevelOption = null
