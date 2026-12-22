@@ -10,6 +10,13 @@ import { waitBlocks, waitUntil, type Wait } from '@berry/protocol/wait'
 
 /** Default number of consecutive connect failures before rotating to the next hub entry. */
 export const DEFAULT_FAILOVER_AFTER = 3
+/**
+ * How long an automatic switch back (a state-file sync or a recovered authority probe) waits while the current
+ * entry's socket is connected. Two origins pulling a session back and forth on a flapping network tore the socket
+ * down every 10–20 s (2026-12-22: active-hub-entry.json reached revision 1746 in 13 h and every CLI session
+ * reconnected on each flip; in-flight acks were lost and prompts sat "queued").
+ */
+export const DEFAULT_MIN_SWITCH_DWELL_MS = 60_000
 
 /** Socket.IO connect handshake timeout (ms) so blackholed entries fail over in < 25s (3 × 8s). */
 export const DEFAULT_SOCKET_CONNECT_TIMEOUT_MS = 8_000
@@ -94,6 +101,8 @@ export interface HubEntryManagerOptions {
     initialActiveUrl?: string
     /** Consecutive connect failures before rotating to the next entry (default 3). */
     failoverAfter?: number
+    /** Minimum time between automatic switches while the current entry is connected (default 60s). */
+    minSwitchDwellMs?: number
     /** Sliding window (ms) for short-lived disconnect flap detection (default 5 min). */
     flapWindowMs?: number
     /** Disconnects within this duration (ms) of connect count as flaps (default 60s). */
@@ -517,6 +526,9 @@ export class HubEntryManager {
     /** The longer grace a hub wake gets — also a `Wait` (kept as its own so the two can be told apart in a log). */
     private wakeGraceWait: Wait | null = null
     private readonly failoverAfter: number
+    private readonly minSwitchDwellMs: number
+    private lastSwitchAt = 0
+    private dwellTimer: ReturnType<typeof setTimeout> | null = null
     private readonly flapWindowMs: number
     private readonly flapMaxLifetimeMs: number
     private readonly flapThreshold: number
@@ -566,6 +578,7 @@ export class HubEntryManager {
         const ring = buildHubEntryRotation(options.primaryUrl, options.fallbackUrlsEnv)
         this.entries = ring.length > 0 ? ring : [normalizeHubEntryUrl(options.primaryUrl)]
         this.failoverAfter = options.failoverAfter ?? DEFAULT_FAILOVER_AFTER
+        this.minSwitchDwellMs = options.minSwitchDwellMs ?? DEFAULT_MIN_SWITCH_DWELL_MS
         this.flapWindowMs = options.flapWindowMs ?? DEFAULT_FLAP_WINDOW_MS
         this.flapMaxLifetimeMs = options.flapMaxLifetimeMs ?? DEFAULT_FLAP_MAX_LIFETIME_MS
         this.flapThreshold = options.flapThreshold ?? DEFAULT_FLAP_FAILOVER_THRESHOLD
@@ -862,7 +875,30 @@ export class HubEntryManager {
         if (nextIndex === -1 || nextIndex === this.activeIndex) {
             return false
         }
+        // A working socket is not torn down by a state-file sync or a recovery probe inside the dwell window: the
+        // other side may flip back a moment later, and every flip costs in-flight frames (2026-12-22).
+        if ((reason === 'external-sync' || reason === 'authority-recovered') && this.connectedWithinDwell()) {
+            this.scheduleDwellRecheck()
+            return false
+        }
         return this.switchToIndex(nextIndex, reason)
+    }
+
+    /** True while the active entry's socket is connected and it was established (or switched to) less than the dwell ago. */
+    private connectedWithinDwell(): boolean {
+        if (this.lastConnectedAt === null) return false
+        return this.now() - Math.max(this.lastSwitchAt, this.lastConnectedAt) < this.minSwitchDwellMs
+    }
+
+    /** When the dwell is over, look at the state file again (an authority probe re-arms itself). */
+    private scheduleDwellRecheck(): void {
+        if (this.dwellTimer !== null || this.disposed || !this.persistState) return
+        const remaining = Math.max(1000, this.minSwitchDwellMs - (this.now() - Math.max(this.lastSwitchAt, this.lastConnectedAt ?? 0)))
+        this.dwellTimer = setTimeout(() => {
+            this.dwellTimer = null
+            if (!this.disposed) this.syncFromStateFile()
+        }, remaining)
+        this.dwellTimer.unref?.()
     }
 
     private switchToIndex(nextIndex: number, reason: HubEntryChangeReason): boolean {
@@ -871,6 +907,7 @@ export class HubEntryManager {
         }
         const previousEntry = this.getActiveBaseUrl()
         this.activeIndex = nextIndex
+        this.lastSwitchAt = this.now()
         const nextEntry = this.getActiveBaseUrl()
         this.connectFailureStreak = 0
         this.lastConnectErrorAt = null
@@ -1025,8 +1062,16 @@ export class HubEntryManager {
                 `[HUB ENTRY] authoritative entry health probe succeeded (${this.authorityHealthyStreak}/${this.authorityProbeSuccessThreshold}) for ${targetUrl}`
             )
             if (this.authorityHealthyStreak >= this.authorityProbeSuccessThreshold) {
-                this.stopAuthorityReconcileProbe()
-                this.selectEntry(targetUrl, 'authority-recovered')
+                if (this.selectEntry(targetUrl, 'authority-recovered')) {
+                    this.stopAuthorityReconcileProbe()
+                    return true
+                }
+                if (this.getActiveBaseUrl() === targetUrl) {
+                    this.stopAuthorityReconcileProbe()
+                    return false
+                }
+                // Inside the dwell window: keep the working socket and probe again later.
+                this.scheduleNextAuthorityProbe()
                 return true
             }
             this.scheduleNextAuthorityProbe()

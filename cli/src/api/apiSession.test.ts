@@ -374,6 +374,22 @@ describe('ApiSessionClient input buffered during initialization', () => {
         client.close()
     })
 
+    it('forgets by localId the hub message id it was accepted under, so the hub replay is delivered again', async () => {
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession({ namespace: 'default' }))
+        const socket = socketHarness.sockets[0]!
+        const update = socket.listeners.get('update')![0]!
+        const onMessage = vi.fn()
+        client.onUserMessage(onMessage)
+        await update({ body: { t: 'new-message', message: message('released', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(1)
+        // A released batch: the queue only knows the localId. That has to clear the dedup entry keyed by message.id.
+        client.forgetIncomingMessages(['local-1'])
+        await update({ body: { t: 'new-message', message: message('released', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(2)
+        client.close()
+    })
+
     it.each([false, true])('replaces buffered input on retry without flushing twice (callback=%s)', async (withCallback) => {
         socketHarness.sockets.length = 0
         const client = new ApiSessionClient('token', createSession({ namespace: 'default' }))

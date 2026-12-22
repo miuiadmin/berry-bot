@@ -354,11 +354,13 @@ export interface ModelRelayDeps {
 /** The file is written whole, under a lock of its own: one hub writes it. */
 interface TokenFile {
     version: 1
-    sessions: Array<{ id: string; machine: string; lastUsedAt: number; tokens: Array<{ hash: string; gateways: string[]; issuedAt: number }> }>
+    sessions: Array<{ id: string; machine: string; lastUsedAt: number; tokens: Array<{ hash: string; gateways: string[]; issuedAt: number; lastUsedAt?: number }> }>
 }
 
 export class ModelRelayService {
     private readonly gateways = new Map<string, RelayGateway>()
+    /** Token hash → when its last accepted call can no longer be running: protected from eviction until then. */
+    private readonly tokensInFlight = new Map<string, number>()
     /** Gateway key → the machines that hold a key for it. */
     private readonly holders = new Map<string, string[]>()
     /** The key a call names when it names a gateway by an id it no longer has (merged into another on upgrade) → that gateway's key now. */
@@ -651,6 +653,8 @@ export class ModelRelayService {
         const current = record?.tokens.at(-1)
         if (record && current?.token !== undefined && now - record.lastUsedAt < this.tokenIdleMs && keys.every((key) => current.gateways.includes(key))) {
             record.lastUsedAt = now
+            current.lastUsedAt = now
+            this.tokensUsedSinceWrite = true
             this.register(input.sessionId, record, current)
             return current.token
         }
@@ -667,9 +671,14 @@ export class ModelRelayService {
         // use instead, and never the token just minted.
         if (next.tokens.length > TOKENS_PER_SESSION) {
             const excess = next.tokens.length - TOKENS_PER_SESSION
-            const victims = next.tokens
-                .filter((candidate) => candidate !== minted)
-                .sort((a, b) => (a.lastUsedAt ?? a.issuedAt) - (b.lastUsedAt ?? b.issuedAt))
+            // A token with a call in flight is never a victim: the call is already on its way and would be refused
+            // mid-flight (`byHash` no longer knows it) — 2026-12-22 review.
+            const idle = next.tokens.filter((candidate) => candidate !== minted && !((this.tokensInFlight.get(candidate.hash) ?? 0) > now))
+            const chosen = (idle.length >= excess ? idle : next.tokens.filter((candidate) => candidate !== minted))
+            // A token never used since it was issued is the least valuable: `issuedAt` is NOT a use time, so an unused
+            // token minted after a used one must still go first (2026-12-22 review).
+            const victims = chosen
+                .sort((a, b) => ((a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0)) || (a.issuedAt - b.issuedAt))
                 .slice(0, excess)
             const victimSet = new Set(victims)
             next.tokens = next.tokens.filter((candidate) => !victimSet.has(candidate))
@@ -1008,6 +1017,12 @@ export class ModelRelayService {
         // Without a valid token a call names no session: counted, not kept — the page's rows are for calls — and it has an allowance of its own.
         if (token === undefined) return this.refuseNoToken(client, 401, 'no session token', 'no-token')
         if (!found || !record) return this.refuseNoToken(client, 401, 'not a token of any live session', 'token-unknown')
+        // Stamp the token as in use before anything awaits: a call waiting for the body or for a holder's socket is
+        // still a call using this token, and must not be evicted by a concurrent mint (2026-12-22 review).
+        found.token.lastUsedAt = this.now()
+        this.tokensInFlight.set(found.token.hash, found.token.lastUsedAt + this.maxCallMs)
+        this.tokensUsedSinceWrite = true
+        this.saveTokens()
         // The address's allowance is spent on calls that carry a valid token only: behind the hub's reverse proxy every caller has one address (see MODEL_CALL_ADDRESS_RATE).
         if (!this.allowance(this.addressAllowances, client.address ?? '', MODEL_CALL_ADDRESS_RATE).take()) return this.tooMany('address')
         if (this.now() - record.lastUsedAt >= this.tokenIdleMs) {
@@ -1664,7 +1679,14 @@ export class ModelRelayService {
                 for (const savedToken of saved.tokens.slice(0, TOKENS_PER_SESSION)) {
                     if (typeof savedToken.hash !== 'string' || !/^[0-9a-f]{64}$/.test(savedToken.hash) || !Array.isArray(savedToken.gateways)) continue
                     // The token itself was in the memory of the hub that minted it; its hash is what a call is checked against.
-                    const token: SessionToken = { hash: savedToken.hash, gateways: savedToken.gateways.filter((key): key is string => typeof key === 'string'), issuedAt: typeof savedToken.issuedAt === 'number' ? savedToken.issuedAt : this.now() }
+                    const token: SessionToken = {
+                        hash: savedToken.hash,
+                        gateways: savedToken.gateways.filter((key): key is string => typeof key === 'string'),
+                        issuedAt: typeof savedToken.issuedAt === 'number' ? savedToken.issuedAt : this.now(),
+                        // Kept across a restart: without it the eviction order fell back to issue time and could
+                        // withdraw the token a long-lived dsh process was still calling with (2026-12-22 review).
+                        ...(typeof savedToken.lastUsedAt === 'number' && Number.isFinite(savedToken.lastUsedAt) ? { lastUsedAt: savedToken.lastUsedAt } : {}),
+                    }
                     record.tokens.push(token)
                     this.byHash.set(token.hash, { sessionId: saved.id, token })
                 }
@@ -1716,7 +1738,12 @@ export class ModelRelayService {
                     id,
                     machine: record.machine,
                     lastUsedAt: record.lastUsedAt,
-                    tokens: record.tokens.map((token) => ({ hash: token.hash, gateways: token.gateways, issuedAt: token.issuedAt })),
+                    tokens: record.tokens.map((token) => ({
+                        hash: token.hash,
+                        gateways: token.gateways,
+                        issuedAt: token.issuedAt,
+                        ...(token.lastUsedAt !== undefined ? { lastUsedAt: token.lastUsedAt } : {}),
+                    })),
                 })),
             }
             try {

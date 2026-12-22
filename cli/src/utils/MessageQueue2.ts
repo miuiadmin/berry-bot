@@ -82,9 +82,14 @@ export class MessageQueue2<T> {
      * as they were (2026-12-21 audit).
      */
     private readonly verifiedConsumed = new Set<string>();
-    /** True once an entry rolled out of `consumedReservations`, or `reset()` dropped queued work; an absent lookup after that is `unknown`, never `absent`. */
+    /** True once an entry of a consumed set rolled out of memory; an absent lookup after that is `unknown`, never `absent`. */
     private consumedReservationEvicted = false;
-    private resetDroppedItems = false;
+    /**
+     * localIds this process dropped without handing them to the agent (a Stop reset, an isolating clear, a cancelled
+     * reservation). Verification answers `unknown` for exactly these — a bounded per-id taint. A process-wide sticky
+     * flag used to switch `absent` self-healing off for every later prompt after the first Stop (2026-12-22 review).
+     */
+    private readonly droppedLocalIds = new Set<string>();
     /** localIds dequeued in a deferred-ACK window and not yet settled. */
     private readonly inFlightLocalIds = new Set<string>();
     /** localIds whose transport dispatch has begun but whose ACK has not run
@@ -244,10 +249,22 @@ export class MessageQueue2<T> {
         logger.debug(`[MessageQueue2] pushIsolateAndClear() called with mode hash: ${modeHash} - clearing ${this.queue.length} pending messages`);
 
         // Clear any pending messages to ensure this message is processed in complete isolation
+        const clearedLocalIds = [
+            ...this.queue.map((item) => item.localId).filter((id): id is string => typeof id === 'string' && id.length > 0),
+            ...this.inFlightLocalIds,
+        ];
         this.queue = [];
         // Reservations live outside this.queue; a steer awaiting an explicit
         // rejection must not restore a prompt the clear command discarded.
-        this.cancelReservations();
+        clearedLocalIds.push(...this.cancelReservations());
+        this.rememberDropped(clearedLocalIds);
+        if (clearedLocalIds.length > 0) {
+            try {
+                this.onQueueResetWithDropped?.(clearedLocalIds);
+            } catch {
+                // A hook must never break a push.
+            }
+        }
 
         const item = {
             message,
@@ -523,10 +540,11 @@ export class MessageQueue2<T> {
         if (reservation) {
             if (reservation.state === 'dispatching') return 'held'
             if (reservation.state === 'indeterminate') return 'unknown'
-            return 'absent'
+            // `reserved`: the steer is still this queue's, waiting to be dispatched — never "never saw it".
+            return 'held'
         }
         if (this.consumedReservations.has(localId) || this.verifiedConsumed.has(localId)) return 'invoked'
-        if (this.consumedReservationEvicted || this.resetDroppedItems) return 'unknown'
+        if (this.droppedLocalIds.has(localId) || this.consumedReservationEvicted) return 'unknown'
         return 'absent'
     }
 
@@ -713,6 +731,23 @@ export class MessageQueue2<T> {
             const oldest = this.verifiedConsumed.values().next().value;
             if (oldest === undefined) break;
             this.verifiedConsumed.delete(oldest);
+            // An evicted consumption cannot be told apart from one never seen: never answer `absent` again.
+            this.consumedReservationEvicted = true;
+        }
+    }
+
+    /** Remember localIds dropped without an ack so verification answers `unknown` for them (never `absent`). */
+    private rememberDropped(localIds: Iterable<string>): void {
+        for (const id of localIds) {
+            if (!id) continue;
+            this.droppedLocalIds.delete(id);
+            this.droppedLocalIds.add(id);
+            while (this.droppedLocalIds.size > 512) {
+                const oldest = this.droppedLocalIds.values().next().value;
+                if (oldest === undefined) break;
+                this.droppedLocalIds.delete(oldest);
+                this.consumedReservationEvicted = true;
+            }
         }
     }
 
@@ -731,7 +766,9 @@ export class MessageQueue2<T> {
         }
     }
 
-    private cancelReservations(preserveDispatching = false): void {
+    /** Cancels the steer reservations in the queue; returns the localIds it dropped (so callers can taint/report them). */
+    private cancelReservations(preserveDispatching = false): string[] {
+        const cancelled: string[] = [];
         for (const [localId, reservation] of this.reservations) {
             if (preserveDispatching && (reservation.state === 'dispatching' || reservation.state === 'indeterminate')) {
                 continue;
@@ -739,7 +776,9 @@ export class MessageQueue2<T> {
             reservation.cancelReason = 'queue-reset';
             reservation.state = 'cancelled';
             this.reservations.delete(localId);
+            cancelled.push(localId);
         }
+        return cancelled;
     }
 
     /**
@@ -751,15 +790,16 @@ export class MessageQueue2<T> {
             ...this.queue.map((item) => item.localId).filter((id): id is string => typeof id === 'string' && id.length > 0),
             ...this.inFlightLocalIds,
         ];
-        if (this.queue.length > 0 || this.inFlightLocalIds.size > 0) {
-            this.resetDroppedItems = true;
-        }
         this.queue = [];
         this.inFlightLocalIds.clear();
         // Intentionally NOT clearing dispatchedUnacknowledgedLocalIds: reset
         // happens on Stop, which cannot un-write a request already handed to
         // the transport. Those ids stay guarded until commitBatch/release.
-        this.cancelReservations(options?.preserveDispatchingReservations === true);
+        // A steer reservation the Stop cancels is dropped work too: its localId must be tainted and reported, or a
+        // late verify would call it `absent` and the hub would run a prompt the person stopped (2026-12-22 review).
+        const cancelledReservations = this.cancelReservations(options?.preserveDispatchingReservations === true);
+        droppedLocalIds.push(...cancelledReservations);
+        this.rememberDropped(droppedLocalIds);
         this.closed = false;
 
         // Clear waiter without calling it since we're not closing
@@ -803,6 +843,9 @@ export class MessageQueue2<T> {
             }
             removed += 1;
             if (item.localId) {
+                // Dropped without an ack on purpose: taint it so verification says `unknown` (a forced hand-over on
+                // `absent` would keep re-running a slash the caller already satisfied — 2026-12-22 review).
+                this.rememberDropped([item.localId]);
                 const reservation = this.reservations.get(item.localId);
                 if (reservation) {
                     reservation.cancelReason = 'explicit';
@@ -821,8 +864,8 @@ export class MessageQueue2<T> {
     close(): void {
         logger.debug(`[MessageQueue2] close() called`);
         this.closed = true;
+        this.rememberDropped([...this.inFlightLocalIds, ...this.cancelReservations()]);
         this.inFlightLocalIds.clear();
-        this.cancelReservations();
 
         // Notify any waiting caller
         if (this.waiter) {

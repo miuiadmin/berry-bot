@@ -8,6 +8,7 @@ import {
     DEFAULT_AUTHORITY_RECONCILE_DELAY_MS,
     DEFAULT_FAILOVER_AFTER,
     DEFAULT_FLAP_FAILOVER_THRESHOLD,
+    DEFAULT_MIN_SWITCH_DWELL_MS,
     DEFAULT_FLAP_MAX_LIFETIME_MS,
     DEFAULT_FLAP_WINDOW_MS,
     DEFAULT_PRIMARY_PROBE_INTERVAL_MS,
@@ -848,5 +849,46 @@ describe('resolveDynamicModelRelayUrl', () => {
         expect(resolveDynamicModelRelayUrl(`${primary}${CALL}`, () => null)).toBe(`${primary}${CALL}`)
         // Only a hub relay address is ever rewritten.
         expect(resolveDynamicModelRelayUrl('https://gw.example.com/v1/messages', () => fallback)).toBe('https://gw.example.com/v1/messages')
+    })
+})
+
+
+describe('HubEntryManager switch dwell (2026-12-22: flapping state file tore the socket down every 10-20s)', () => {
+    it('does not follow a state-file sync away from a connected entry inside the dwell window, and follows once it is over', () => {
+        let clock = 1_000_000
+        const manager = new HubEntryManager({
+            primaryUrl: 'https://primary.example',
+            fallbackUrlsEnv: 'https://fallback-a.example,https://fallback-b.example',
+            enablePrimaryProbe: false,
+            persistState: false,
+            now: () => clock,
+        })
+        const changes: string[] = []
+        manager.onChange((entry, reason) => changes.push(`${reason}:${entry}`))
+        // Connected on the primary just now.
+        manager.recordConnect()
+        clock += 5_000
+        expect(manager.selectEntry('https://fallback-a.example', 'external-sync')).toBe(false)
+        expect(manager.getActiveBaseUrl()).toBe('https://primary.example')
+        expect(changes).toEqual([])
+        // Still inside the dwell: a second flip is ignored too.
+        clock += 10_000
+        expect(manager.selectEntry('https://fallback-b.example', 'external-sync')).toBe(false)
+        // Past the dwell: the sync is followed.
+        clock += DEFAULT_MIN_SWITCH_DWELL_MS
+        expect(manager.selectEntry('https://fallback-a.example', 'external-sync')).toBe(true)
+        expect(changes).toEqual(['external-sync:https://fallback-a.example'])
+        manager.dispose()
+    })
+
+    it('switches at once when there is no connected socket to protect', () => {
+        const manager = new HubEntryManager({
+            primaryUrl: 'https://primary.example',
+            fallbackUrlsEnv: 'https://fallback-a.example',
+            enablePrimaryProbe: false,
+            persistState: false,
+        })
+        expect(manager.selectEntry('https://fallback-a.example', 'external-sync')).toBe(true)
+        manager.dispose()
     })
 })

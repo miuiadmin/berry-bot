@@ -138,7 +138,9 @@ export class SessionWakeGate {
     private async attempt(sessionId: string): Promise<SessionWakeResult> {
         const session = this.deps.getSession(sessionId)
         if (!session) {
-            return { type: 'refused', failure: { code: 'session_not_found', message: 'Session not found' } }
+            // A session that is not there is backed off like any other refusal: an unresolvable row used to be asked
+            // about on every 5s tick, silently, for hours (2026-12-22 review).
+            return this.fail(sessionId, 'session_not_found', 'Session not found')
         }
         if (session.active) {
             this.clear(sessionId)

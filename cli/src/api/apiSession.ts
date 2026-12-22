@@ -90,6 +90,12 @@ export class IncomingMessageFilter {
      * replay stayed swallowed (2026-12-22).
      */
     private readonly seenLocalIds = new Set<string>()
+    /**
+     * localId → the hub's message id it was accepted under. `forget` is called with localIds (a released batch, a
+     * stopped queue) while `accept` dedups by the hub's id as well; without this link the message id stayed in
+     * `seenIds` and every replay was swallowed (2026-12-22 review).
+     */
+    private readonly localIdToMessageId = new Map<string, string>()
     private readonly capacity: number
     private lastSeenSeq: number | null = null
 
@@ -120,6 +126,18 @@ export class IncomingMessageFilter {
             if (typeof id !== 'string' || id.length === 0) continue
             this.seenIds.delete(id)
             this.seenLocalIds.delete(id)
+            const linked = this.localIdToMessageId.get(id)
+            if (linked) {
+                this.seenIds.delete(linked)
+                this.localIdToMessageId.delete(id)
+            }
+            // Also forget by hub message id: drop whatever localId pointed at it.
+            for (const [localId, messageId] of this.localIdToMessageId) {
+                if (messageId === id) {
+                    this.seenLocalIds.delete(localId)
+                    this.localIdToMessageId.delete(localId)
+                }
+            }
         }
     }
 
@@ -169,7 +187,19 @@ export class IncomingMessageFilter {
             this.seenLocalIds.add(localId)
             if (this.seenLocalIds.size > this.capacity) {
                 const oldest = this.seenLocalIds.values().next().value
-                if (oldest !== undefined) this.seenLocalIds.delete(oldest)
+                if (oldest !== undefined) {
+                    this.seenLocalIds.delete(oldest)
+                    this.localIdToMessageId.delete(oldest)
+                }
+            }
+            if (id) {
+                this.localIdToMessageId.delete(localId)
+                this.localIdToMessageId.set(localId, id)
+                while (this.localIdToMessageId.size > this.capacity) {
+                    const oldest = this.localIdToMessageId.keys().next().value
+                    if (oldest === undefined) break
+                    this.localIdToMessageId.delete(oldest)
+                }
             }
         }
         if (seq !== null) {
@@ -1510,10 +1540,18 @@ export class ApiSessionClient extends EventEmitter {
             // "Agent has not confirmed" (2026-12-22). Only a proven `absent` from the queue's own verifier counts:
             // a held row stays dropped, and an unknown one (memory rolled over) is left alone.
             const createdAt = typeof message.createdAt === 'number' ? message.createdAt : undefined
-            const verdict = localId && this.deliveryVerifier
-                ? this.deliveryVerifier([localId], createdAt !== undefined ? { [localId]: createdAt } : {})[localId]
-                : undefined
-            if (localId && verdict === 'absent') {
+            let verdict: string | undefined
+            try {
+                verdict = localId && this.deliveryVerifier
+                    ? this.deliveryVerifier([localId], createdAt !== undefined ? { [localId]: createdAt } : {})[localId]
+                    : undefined
+            } catch (error) {
+                logger.debug('[API] delivery verifier failed', error)
+            }
+            // Same proofs the socket `delivery-verify` handler demands before it accepts `absent`: a consumed record
+            // that rolled out of memory, or a row older than this process, cannot be re-run on a "never saw it".
+            const preProcess = createdAt !== undefined && createdAt < this.processStartedAt - 30_000
+            if (localId && verdict === 'absent' && !this.consumedLocalIdsEvicted && !preProcess) {
                 this.incomingFilter.forget([localId, ...(message.id ? [message.id] : [])])
                 accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq, localId })
             }

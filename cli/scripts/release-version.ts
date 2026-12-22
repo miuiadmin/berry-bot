@@ -64,3 +64,40 @@ export function updateReleaseVersions(repoRoot: string, version: string, dryRun 
     }
     return oldVersion;
 }
+
+/**
+ * Every place the unified application version lives, read back from disk: the list a release must keep in step.
+ * Returns one line per mismatching source (empty when all agree).
+ */
+export function checkReleaseVersions(repoRoot: string): string[] {
+    const read = (relativePath: string): string => readFileSync(join(repoRoot, relativePath), 'utf-8');
+    const expected = JSON.parse(read('cli/package.json')).version as string;
+    const problems: string[] = [];
+    const expect = (label: string, actual: string | null | undefined): void => {
+        if (actual !== expected) problems.push(`${label}: ${actual ?? 'missing'} (expected ${expected})`);
+    };
+    for (const manifest of ['shared/package.json', 'hub/package.json', 'web/package.json']) {
+        expect(manifest, JSON.parse(read(manifest)).version);
+    }
+    const buildInfo = /export const APP_VERSION = ['"]([^'"]+)['"]/.exec(read('shared/src/buildInfo.ts'));
+    expect('shared/src/buildInfo.ts', buildInfo?.[1]);
+    const gradleProps = /^berryVersionName=(.+)$/m.exec(read('android/gradle.properties'));
+    expect('android/gradle.properties', gradleProps?.[1]?.trim());
+    const gradleFallback = /\.orElse\(\s*"([^"]+)"\s*\)/.exec(read('android/app/build.gradle.kts'));
+    expect('android/app/build.gradle.kts', gradleFallback?.[1]);
+    const ios = [...read('ios/Berry.xcodeproj/project.pbxproj').matchAll(/^[ \t]*MARKETING_VERSION\s*=\s*([^;\r\n]+);/gm)].map((match) => match[1]!.trim());
+    if (ios.length === 0) problems.push('ios/Berry.xcodeproj/project.pbxproj: no MARKETING_VERSION found');
+    for (const value of ios) expect('ios/Berry.xcodeproj/project.pbxproj', value);
+    return problems;
+}
+
+// `bun cli/scripts/release-version.ts --check` — the gate CI runs.
+if (import.meta.main && process.argv.includes('--check')) {
+    const root = join(import.meta.dir, '..', '..');
+    const problems = checkReleaseVersions(root);
+    if (problems.length > 0) {
+        console.error('Version sources disagree:\n' + problems.map((line) => `  - ${line}`).join('\n'));
+        process.exit(1);
+    }
+    console.log('All release version sources agree.');
+}

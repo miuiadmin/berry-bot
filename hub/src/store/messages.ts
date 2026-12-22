@@ -1838,15 +1838,12 @@ export function markMessagesVerified(
 }
 
 /**
- * The rows waiting for an answer (`indeterminate`), oldest first: what the hub's sweep asks about.
- * Rows already settled as `unverified` (`unknown`) or `absent` stay parked until a person acts,
- * so the sweep never re-asks the same unanswerable row every minute forever.
- */
-/**
- * Queued prompts that have been waiting longer than `olderThan` while a process is attached: the sweep asks the
- * agent whether it actually holds them. A replay swallowed by the CLI's dedup (or a row the CLI released and forgot
- * to drop from its filter) stays `queued` for ever otherwise — the chat says "Agent has not confirmed" while nothing
- * will ever pick it up (2026-12-22).
+ * Queued prompts that have been waiting longer than `olderThan`: the sweep asks whether the agent actually holds them.
+ * A replay swallowed by the CLI's dedup (or a row a batch released) stays `queued` for ever otherwise — the chat says
+ * "Agent has not confirmed" while nothing will ever pick it up (2026-12-22). The SQL does not know whether a process
+ * is attached: the caller (sweep) only asks active sessions or ones with a connected CLI socket, and only verify-capable
+ * ones. `scheduled_at IS NOT NULL` rows are excluded on purpose — `releaseMatureScheduledMessages` re-emits them every
+ * 5 s and its CLI replay goes through the same absent re-acceptance path.
  */
 export function listStaleQueuedLocalIds(db: Database, sessionId: string, olderThan: number, limit: number): string[] {
     const rows = prepareCached(db, `
@@ -1878,6 +1875,11 @@ export function listAbsentLocalIds(db: Database, sessionId: string, limit: numbe
     return rows.map((row) => row.local_id)
 }
 
+/**
+ * The rows waiting for an answer (`indeterminate`, `unverified`), oldest first: what the hub's sweep asks about.
+ * `unverified` rows are asked again on a later sweep (an answer that timed out is not a verdict); `absent` is settled
+ * and waits for the automatic re-send's backoff rather than this list.
+ */
 export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: number): string[] {
     const rows = prepareCached(db, `
         SELECT local_id FROM messages

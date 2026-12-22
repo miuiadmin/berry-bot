@@ -155,7 +155,9 @@ describe('a REST call of a session that is in flight when the runner moves the s
     })
 
     it('moves the session client once, to the entry the runner chose — not back, and not on and on', async () => {
-        const manager = new HubEntryManager({ primaryUrl: PRIMARY, fallbackUrlsEnv: FALLBACK, enablePrimaryProbe: false, stateFilePath: null })
+        // `minSwitchDwellMs: 0`: this test is about the client moving once (never bouncing back), not about the dwell
+        // that keeps a flapping state file from tearing a connected socket down (see hubEntryManager.test.ts).
+        const manager = new HubEntryManager({ primaryUrl: PRIMARY, fallbackUrlsEnv: FALLBACK, enablePrimaryProbe: false, stateFilePath: null, minSwitchDwellMs: 0 })
         const moves: string[] = []
         // The loop these lines are about has no end of its own when the hub answers at once (as the mock here does);
         // it is cut after a few turns so that the test can say what it saw instead of spinning for ever.

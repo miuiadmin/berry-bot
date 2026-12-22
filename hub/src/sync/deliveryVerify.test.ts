@@ -115,6 +115,55 @@ describe('verifyDelivery', () => {
         expect(store.messages.lookupQueuedMessage(sessionId, 'lid-stale').status).toBe('queued')
     })
 
+    it('emits messages-consumed for a row its answer turns into invoked, so clients stop showing it unconfirmed', async () => {
+        const { engine, store, sessionId } = engineWithSession()
+        queueRow(store, sessionId, 'lid-invoked')
+        const events: Array<{ type: string; sessionId?: string; localIds?: string[] }> = []
+        ;(engine as any).eventPublisher = { emit: (event: any) => { events.push(event) } }
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({
+            localId, state: 'invoked', invokedAt: 1_700_000_000_123,
+        }))
+        await engine.verifyDelivery(sessionId, 'default', ['lid-invoked'])
+        expect(events.some((event) => event.type === 'messages-consumed' && event.localIds?.[0] === 'lid-invoked')).toBe(true)
+        const consumed = events.find((event) => event.type === 'messages-consumed') as { invokedAt?: number } | undefined
+        expect(consumed?.invokedAt).toBe(1_700_000_000_123)
+    })
+
+    it('bounds the forced re-send of a proven-absent queued row: three attempts with backoff, then quiet', async () => {
+        const { engine, store, sessionId } = engineWithSession()
+        store.messages.addMessage(sessionId, { role: 'user', content: { type: 'text', text: 'stuck' } }, 'lid-stuck')
+        ;(store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db
+            .prepare('UPDATE messages SET created_at = ? WHERE local_id = ?').run(Date.now() - 20 * 60_000, 'lid-stuck')
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({ localId, state: 'absent' }))
+        const attempts: string[] = []
+        const service = (engine as any).messageService
+        const original = service.deliverQueuedMessageNow
+        service.deliverQueuedMessageNow = async (_sid: string, id: string) => { attempts.push(id); return { status: 'unavailable' } }
+        const clock = { now: Date.now() }
+        ;(engine as any).now = () => clock.now
+        const { redeliverQueuedBounded } = engine as any
+        const deliver = (sid: string, id: string) => service.deliverQueuedMessageNow(sid, id)
+        redeliverQueuedBounded.call(engine, sessionId, 'lid-stuck', clock.now, deliver)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(attempts).toHaveLength(1)
+        // Inside the backoff window: no second attempt.
+        redeliverQueuedBounded.call(engine, sessionId, 'lid-stuck', clock.now + 1_000, deliver)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(attempts).toHaveLength(1)
+        // Past the backoff: second, then third; a fourth stays quiet.
+        clock.now += 11_000
+        redeliverQueuedBounded.call(engine, sessionId, 'lid-stuck', clock.now, deliver)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        clock.now += 31_000
+        redeliverQueuedBounded.call(engine, sessionId, 'lid-stuck', clock.now, deliver)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        clock.now += 121_000
+        redeliverQueuedBounded.call(engine, sessionId, 'lid-stuck', clock.now, deliver)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(attempts).toHaveLength(3)
+        service.deliverQueuedMessageNow = original
+    })
+
     it('reports unsupported without asking when the session process is older than 0.2.13 even on a 0.2.13+ runner', async () => {
         const store = new Store(':memory:')
         const engine = new SyncEngine(store, { of: () => ({ adapter: { rooms: new Map() }, sockets: new Map(), to: () => ({ emit() {} }) }) } as never, new RpcRegistry(), { broadcast() {} } as never)

@@ -25,13 +25,9 @@ if (!version) {
     process.exit(1);
 }
 
-const releaseFiles = [
-    'cli/package.json',
-    'shared/src/buildInfo.ts',
-    'ios/Berry.xcodeproj/project.pbxproj',
-    'android/app/build.gradle.kts',
-    'bun.lock',
-];
+// `git add -A` stages whatever the bump touched: the hand-written list missed shared/hub/web package.json and
+// android/gradle.properties, leaving four modified files uncommitted under a tag (2026-12-22 review).
+
 
 function git(cmd: string): string {
     return execSync(`git ${cmd}`, { encoding: 'utf-8', cwd: repoRoot }).trim();
@@ -78,13 +74,15 @@ function main(version: string): void {
     run('bun install --lockfile-only');
 
     console.log('\n📝 Step 3: Creating git commit and tag...');
-    run(`git add ${releaseFiles.join(' ')}`);
+    run('git add -A');
+    const staged = git('diff --cached --name-only');
+    if (staged === '') fail('Nothing staged for the release bump');
     run(`git commit -m "Release version ${version}"`);
     run(`git tag ${tag}`);
     run(`git push --atomic origin main ${tag}`);
 
-    console.log(`\n✅ Pushed ${tag}. The Release workflow will build and publish it:`);
-    console.log('   https://github.com/miuiadmin/berry-bot/actions/workflows/release.yml');
+    console.log(`\n✅ Pushed ${tag}. The build workflow will build and publish it:`);
+    console.log('   https://github.com/miuiadmin/berry-bot/actions/workflows/build.yml');
 }
 
 main(version);

@@ -676,6 +676,45 @@ describe('the relay: what it knows from the catalog, and the tokens it gives', (
         expect(restarted.relay.revokeSession('s1')).toBe(false)
     })
 
+    it('keeps each token\'s last use across a restart: after reload the eviction order is still by use, not by issue', async () => {
+        const dir = dataDir()
+        const first = make({ dataDir: dir, tokenIdleMs: 60_000 })
+        first.connect('m-home')
+        first.connect('m-work')
+        // The long-lived process's token: issued first, used — that use is what must survive the restart.
+        const live = first.token('s1', 'm-home', [[HOME, 'claude']])
+        first.clock.now += 10
+        expect(await statusOf(await call(first, request(live, 'claude', HOME, MESSAGES), 'claude', HOME, MESSAGES))).toBe(200)
+        // Seven more tokens minted for other gateway sets, never used.
+        for (let index = 0; index < 7; index += 1) {
+            first.clock.now += 1
+            first.token('s1', 'm-home', [[index % 2 === 0 ? WORK : HOME, index % 2 === 0 ? 'claude' : 'dsh']])
+        }
+        await first.relay.flush()
+
+        const restarted = make({ dataDir: dir, tokenIdleMs: 60_000 })
+        restarted.clock.now = first.clock.now + 5
+        restarted.connect('m-home')
+        restarted.connect('m-work')
+        // The ninth minted after the restart evicts the least recently used token — the unused ones, not the live one.
+        restarted.token('s1', 'm-home', [[WORK, 'claude']])
+        expect(await statusOf(await call(restarted, request(live, 'claude', HOME, MESSAGES), 'claude', HOME, MESSAGES))).toBe(200)
+    })
+
+    it('protects a token with a call in flight from being evicted by concurrent mints', async () => {
+        const h = make({ tokenIdleMs: 60_000 })
+        h.connect('m-home')
+        const live = h.token('s1', 'm-home', [[HOME, 'claude']])
+        // A call is accepted and is waiting for its body / holder (no further awaits in the test: mint right after).
+        h.clock.now += 1
+        const pending = call(h, request(live, 'claude', HOME, MESSAGES), 'claude', HOME, MESSAGES)
+        for (let index = 0; index < 8; index += 1) {
+            h.clock.now += 1
+            h.token('s1', 'm-home', [[index % 2 === 0 ? WORK : HOME, index % 2 === 0 ? 'claude' : 'dsh']])
+        }
+        expect(await statusOf(await pending)).toBe(200)
+    })
+
     it('skips rewriting the token file when sweep drops zero sessions (OPT-24d)', async () => {
         const dir = dataDir()
         const file = join(dir, 'model-relay-tokens.json')

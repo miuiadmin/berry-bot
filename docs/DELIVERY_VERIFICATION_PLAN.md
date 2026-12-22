@@ -6,6 +6,19 @@
 
 它出现一次是诚实，出现一整天是缺陷：**这一行没有任何东西能让它结束**。下面按证据 → 根因 → 方案 → 验收写清楚，本轮不改代码、不发版。
 
+
+> **修订（2026-12-22）——本文写成时的「任何路径都不自动重发」已不再成立，以本节为准。**
+> 之后两次修订改了口径：
+> 1. 0.2.57 起，`absent` 有自动出口：`deliveryStateMachine` 的 `absent → dispatching (auto)` 边；
+>    `messageService.redeliverAbsentMessages` 有界（3 次）+ 退避（10s / 30s / 120s）地重投——前提始终是
+>    **agent 自己证明没见过这一行**（`absent`），`held` / `unknown` / `lost` 一律不自动重投。
+> 2. 0.2.65 起，清扫追加等待 ≥10 分钟的 `queued` 行核验（`listStaleQueuedLocalIds`）；`absent` 时由
+>    `syncEngine.redeliverQueuedBounded` 强制重投一次（同样 3 次上限 + 退避、`stopFenced` 不投）。`invoked`
+>    裁决会补发 `messages-consumed`，客户端不再停在未确认态。
+> 3. 下列表格与验收条款中的「绝不自动重发」按上述语义理解：**只有可证明的 `absent` 才会自动重投，且是有界退避的**；
+>    `lost` 仍然永不自动重发（见 `DELIVERY_OWNERSHIP_EPOCH_PLAN.md`）。
+
+
 ---
 
 ## 1. 一条 steer 的命运（evidenc）

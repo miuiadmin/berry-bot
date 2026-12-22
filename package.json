@@ -51,7 +51,8 @@
         "check:pitfalls": "bun scripts/check-pitfalls.ts",
         "gen:contracts:check": "bun scripts/generate-contracts.ts --check",
         "clean-session": "bun run hub/scripts/cleanup-sessions.ts",
-        "release-all": "cd cli && bun run release-all"
+        "release-all": "cd cli && bun run release-all",
+        "check:versions": "bun cli/scripts/release-version.ts --check"
     },
     "overrides": {
         "ws": "8.21.0",

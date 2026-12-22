@@ -8,11 +8,13 @@
  * settled one. The fix is not "add the missing string in three more places": it is one table, consulted by all of them,
  * with the terminal states named.
  *
- * The rule the table encodes: a verdict answers a question about an *unresolved* row, and only a person's explicit act can
- * make a row deliverable again. Nothing automatic ever moves a row back to `queued`.
+ * The rule the table encodes: a verdict answers a question about an *unresolved* row. A person's explicit act or an
+ * automatic re-send proves the row worth handing over again — the latter only from `absent` (the agent proved it
+ * does not hold the row), bounded and with backoff (see the `auto` edges below). Nothing automatic ever moves a row
+ * back to `queued`, and nothing automatic ever releases a `lost` row.
  */
 
-/** Where a row can be. `queued` is the only state any delivery query accepts. */
+/** Where a row can be. `queued` is the only state any delivery query accepts (`absent` is the automatic re-send's source). */
 export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost' | 'invoked'
 
 /**
@@ -74,8 +76,10 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'indeterminate', to: 'dispatching', actor: 'person', why: 'a person resent an unresolved row' },
 
     // Automation, only where the answerer PROVED it does not hold the row (`absent`): the hub may hand it over again
-    // on its own, bounded and with backoff (messageService.redeliverAbsentMessages). A row the agent still holds, or one
-    // whose answer was unknown or lost, is never moved by this actor — that is the "verify first, never resend blind" rule.
+    // on its own, bounded and with backoff (messageService.redeliverAbsentMessages). The same proof on a row that was
+    // still `queued` (stale-queued sweep) makes the hub force one re-send (syncEngine.redeliverQueuedBounded) without
+    // changing its state. A row the agent still holds, or one whose answer was unknown or lost, is never moved by this
+    // actor — that is the "verify first, never resend blind" rule.
     { from: 'absent', to: 'dispatching', actor: 'auto', why: 'the agent answered absent; the hub re-sent the row on its own' },
 ]
 /** Rows that are still asking a question: only these may take a new verdict. */

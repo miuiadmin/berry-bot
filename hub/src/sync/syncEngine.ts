@@ -323,6 +323,10 @@ export const DELIVERY_SWEEP_BATCH = 20
  * real pick-up delay; the answer `held` leaves the row untouched.
  */
 export const DELIVERY_STALE_QUEUED_MS = 10 * 60_000
+/** Deliveries forced after a `queued` row was proven absent: bounded attempts with backoff, like the absent re-send. */
+export const DELIVERY_QUEUED_REDELIVERY_DELAYS_MS = [10_000, 30_000, 120_000] as const
+/** A `queued` row the agent still holds is asked about again only after this long (a long turn must not be polled each minute). */
+export const DELIVERY_HELD_QUEUE_QUIET_MS = 5 * 60_000
 
 /**
  * How many abandoned rows one epoch change settles at once. A session that a thousand upgrades passed through must not
@@ -11792,6 +11796,11 @@ export class SyncEngine {
      * a runner can auto-upgrade to 0.2.13+ while an older long-lived session process (0.2.10, 0.2.2) stays alive on
      * the same machine without `verify-delivery`. Asking that session anyway just times out for 5s every minute.
      */
+    /** Per `session:localId` forced re-send record (attempts + when the next one may run). */
+    private queuedRedeliveries?: Map<string, { attempts: number; nextAt: number }>
+    /** Per `session:localId` when a `queued` row the agent still holds may be asked about again. */
+    private heldQueuedAskAt?: Map<string, number>
+
     private isSessionDeliveryVerifyCapable(session: Session): boolean {
         const socket = this.cliSocketOf(session.id)
         // What the process said on its latest heartbeat is the truth: a launcher installs the answerer after the socket
@@ -11865,7 +11874,7 @@ export class SyncEngine {
         if (!session) return { verdicts: localIds.map((localId) => ({ localId, state: 'unknown' as const })), unsupported: false }
         const capable = this.isSessionDeliveryVerifyCapable(session)
         const ids = [...new Set(localIds)].slice(0, 200)
-        if (!capable || !session.active || ids.length === 0) {
+        if (!capable || (!session.active && this.cliSocketOf(sessionId) === null) || ids.length === 0) {
             const verdicts = ids.map((localId) => ({ localId, state: 'unknown' as const }))
             if (!capable) return { verdicts, unsupported: true }
             // A stopped session has nobody to ask: leave the rows as they are rather than inventing an answer.
@@ -11884,15 +11893,29 @@ export class SyncEngine {
         }
         const verdicts = normalizeVerdicts(ids, answer)
         const now = Date.now()
+        const stateOf = (localId: string): string | null => {
+            const lookup = this.store.messages?.lookupQueuedMessage
+            if (typeof lookup === 'function') return lookup.call(this.store.messages, sessionId, localId).status
+            return null
+        }
+        // Rows that were still `queued` before this answer (a verdict never moves a queued row except `invoked`).
+        const queuedBefore = verdicts
+            .filter((verdict: DeliveryVerdictEntry) => stateOf(verdict.localId) === 'queued')
+            .map((verdict: DeliveryVerdictEntry) => verdict.localId)
+        const queuedSet = new Set(queuedBefore)
         // A `queued` row the agent proves it never received (a replay its dedup swallowed, a released batch): the
         // hub asks its own forced re-delivery instead of waiting for a person. `held` and `invoked` need nothing.
-        const lookupQueued = this.store.messages?.lookupQueuedMessage
-        const neverReceivedWhileQueued = typeof lookupQueued === 'function'
-            ? verdicts
-                .filter((verdict: DeliveryVerdictEntry) => verdict.state === 'absent')
-                .map((verdict: DeliveryVerdictEntry) => verdict.localId)
-                .filter((localId: string) => lookupQueued.call(this.store.messages, sessionId, localId).status === 'queued')
-            : []
+        const neverReceivedWhileQueued = verdicts
+            .filter((verdict: DeliveryVerdictEntry) => verdict.state === 'absent')
+            .map((verdict: DeliveryVerdictEntry) => verdict.localId)
+            .filter((localId: string) => queuedSet.has(localId))
+        // Rows this answer turns into `invoked`: the same fact a CLI `messages-consumed` writes — tell the clients,
+        // which show "Agent has not confirmed" from this event, not from the stripped `delivery-verified` (2026-12-22 review).
+        const invokedNow = verdicts.filter((verdict: DeliveryVerdictEntry) => verdict.state === 'invoked')
+        const wasInvoked = typeof this.store.messages?.getLocalMessageStates === 'function'
+            ? new Map(this.store.messages.getLocalMessageStates(sessionId, invokedNow.map((verdict: DeliveryVerdictEntry) => verdict.localId))
+                .map((row) => [row.localId, row.invokedAt ?? null]))
+            : new Map<string, number | null>()
         this.store.applyDeliveryVerdicts(
             sessionId,
             verdicts.map((verdict: DeliveryVerdictEntry) => ({ ...verdict })),
@@ -11900,15 +11923,65 @@ export class SyncEngine {
             now
         )
         this.eventPublisher.emit({ type: 'delivery-verified', sessionId, verdicts })
+        for (const verdict of invokedNow) {
+            if (wasInvoked.get(verdict.localId) != null) continue
+            this.eventPublisher.emit({
+                type: 'messages-consumed',
+                sessionId,
+                localIds: [verdict.localId],
+                invokedAt: (verdict as { invokedAt?: number }).invokedAt ?? now,
+            })
+        }
+        // Remember a `queued` row the agent still holds: the sweep asks again after a while, not every minute.
+        this.heldQueuedAskAt ??= new Map()
+        for (const verdict of verdicts) {
+            if (verdict.state === 'held' && queuedSet.has(verdict.localId)) {
+                this.heldQueuedAskAt.set(`${sessionId}:${verdict.localId}`, now + DELIVERY_HELD_QUEUE_QUIET_MS)
+            } else if (verdict.state !== 'held') {
+                this.heldQueuedAskAt.delete(`${sessionId}:${verdict.localId}`)
+            }
+        }
         for (const localId of neverReceivedWhileQueued) {
             // A neighbouring test's message service need not offer the forced hand-over; nothing to do then.
             const handOver = this.messageService as unknown as { deliverQueuedMessageNow?: (sid: string, id: string) => Promise<unknown> } | undefined
             if (typeof handOver?.deliverQueuedMessageNow !== 'function') continue
-            void handOver.deliverQueuedMessageNow(sessionId, localId).catch(() => {
-                // No single socket right now: the next sweep asks again.
-            })
+            // A session its owner stopped (or one archived since) is not handed work by automation.
+            if (this.recovery?.stopFenced?.(namespace, sessionId) === true || this.stops?.stopping?.has(sessionId)) continue
+            this.redeliverQueuedBounded(sessionId, localId, now, handOver.deliverQueuedMessageNow.bind(handOver))
         }
         return { verdicts, unsupported: false }
+    }
+
+    /**
+     * Force a proven-absent `queued` row back to the agent, bounded and spaced: the same attempt budget and backoff
+     * shape the absent re-send uses. Without it a row the socket keeps refusing was asked for and re-sent every
+     * minute for ever, with nothing written down (2026-12-22 review).
+     */
+    private redeliverQueuedBounded(
+        sessionId: string,
+        localId: string,
+        now: number,
+        deliver: (sid: string, id: string) => Promise<unknown>
+    ): void {
+        this.queuedRedeliveries ??= new Map()
+        const key = `${sessionId}:${localId}`
+        const record = this.queuedRedeliveries.get(key) ?? { attempts: 0, nextAt: 0 }
+        if (record.attempts >= DELIVERY_QUEUED_REDELIVERY_DELAYS_MS.length || now < record.nextAt) return
+        record.attempts += 1
+        void deliver(sessionId, localId).then((result) => {
+            const status = (result as { status?: string } | undefined)?.status
+            if (status === 'delivered' || status === 'invoked') {
+                this.queuedRedeliveries!.delete(key)
+                return
+            }
+            record.nextAt = Date.now() + DELIVERY_QUEUED_REDELIVERY_DELAYS_MS[Math.min(record.attempts - 1, DELIVERY_QUEUED_REDELIVERY_DELAYS_MS.length - 1)]
+            this.queuedRedeliveries!.set(key, record)
+            console.warn(`[delivery-verify] forced re-send of ${localId} not taken (${status ?? 'unknown'}), attempt ${record.attempts}/${DELIVERY_QUEUED_REDELIVERY_DELAYS_MS.length}`)
+        }).catch((error: unknown) => {
+            record.nextAt = Date.now() + DELIVERY_QUEUED_REDELIVERY_DELAYS_MS[Math.min(record.attempts - 1, DELIVERY_QUEUED_REDELIVERY_DELAYS_MS.length - 1)]
+            this.queuedRedeliveries!.set(key, record)
+            console.warn(`[delivery-verify] forced re-send of ${localId} failed: ${error instanceof Error ? error.message : String(error)}; attempt ${record.attempts}/${DELIVERY_QUEUED_REDELIVERY_DELAYS_MS.length}`)
+        })
     }
 
     /** The socket ask itself: one question to the process that holds the queue, bounded in time. */
@@ -11962,9 +12035,15 @@ export class SyncEngine {
         if (typeof this.sessionCache?.getSessions !== 'function') return
         // `Object.create(SyncEngine.prototype)` never runs the field initializers, so the pace map may not exist yet.
         this.deliverySweeps ??= new Map()
+        this.heldQueuedAskAt ??= new Map()
+        const heldQueuedAskAt = this.heldQueuedAskAt
         const now = Date.now()
         for (const session of this.sessionCache.getSessions()) {
-            if (!session.active || session.metadata?.lifecycleState === 'archived') continue
+            if (session.metadata?.lifecycleState === 'archived') continue
+            // A session marked inactive whose CLI still has its socket is asked too: the hub's own `active` flag is a
+            // reconciliation record and can lag behind a live process (a stale flag used to switch every self-heal
+            // question off — 2026-12-22 review).
+            if (!session.active && this.cliSocketOf(session.id) === null) continue
             const last = this.deliverySweeps.get(session.id) ?? 0
             if (now - last < DELIVERY_SWEEP_INTERVAL_MS) continue
             // Paced per session from here on, whether or not anything is asked: the epoch settle below runs for every
@@ -11992,6 +12071,7 @@ export class SyncEngine {
             // A stand-in store in a neighbouring test may not know the stale-queued query: the sweep still runs.
             const staleQueued = typeof this.store.listStaleQueuedLocalIds === 'function'
                 ? this.store.listStaleQueuedLocalIds(session.id, now - DELIVERY_STALE_QUEUED_MS, DELIVERY_SWEEP_BATCH)
+                    .filter((localId) => (heldQueuedAskAt.get(`${session.id}:${localId}`) ?? 0) <= now)
                 : []
             const localIds = [
                 ...this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH),

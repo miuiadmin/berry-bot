@@ -7,6 +7,14 @@
 这不是一次运气不好的偶发，而是**三个"等待"都没有到期结算**的必然结果。下面按
 证据 → 死锁链 → 架构级修法 → 验收 写清楚。
 
+
+> **修订（2026-12-22）：** 本文的 `lost` 语义不变——`lost` 永不自动重发，只有人点重发才走探测路径。
+> 但「任何路径都不自动重发」只对 `queued`/`indeterminate`/`unverified`/`lost` 成立：自 0.2.57 起，agent 明确
+> 证明自己没收到（`absent`）的行由 `auto` 边有界退避地自动重投；0.2.65 起，等待 ≥10 分钟仍 `queued` 且被
+> 证明 `absent` 的行也会被强制重投（`syncEngine.redeliverQueuedBounded`，同样有上限与退避，`stopFenced` 不投）。
+> 详见 `docs/DELIVERY_VERIFICATION_PLAN.md` 头部修订。
+
+
 ---
 
 ## 1. 现场证据（生产库里的真实状态）

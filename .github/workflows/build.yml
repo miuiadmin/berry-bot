@@ -124,6 +124,8 @@ jobs:
             test "$(jq -r .version "$manifest")" = "$v"
           done
           test "$(bun -e 'import { APP_VERSION } from "./shared/src/buildInfo.ts"; process.stdout.write(APP_VERSION)')" = "$v"
+          # Every place the unified version lives: Android gradle.properties + fallback, iOS MARKETING_VERSION, manifests.
+          bun run check:versions
           tag="${DISPATCH_TAG:-v$v}"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           [[ "$tag" == "v$v" ]] || { echo 'Tag must match the unified application version'; exit 1; }

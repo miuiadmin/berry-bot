@@ -49,11 +49,56 @@ describe('MessageQueue2.verifyLocalId', () => {
         expect(q.verifyLocalId('never-seen')).toBe('unknown')
     })
 
-    it('never returns absent after reset() dropped queued items', () => {
+    it('never returns absent after reset() dropped queued items — and the taint is per id, not process-wide', () => {
         const q = queue()
         q.push('stopped', { text: 'stopped' }, 'lid-stopped')
         q.reset()
         expect(q.verifyLocalId('lid-stopped')).toBe('unknown')
+        // A prompt this process really never saw still gets the honest `absent`: one Stop must not switch the
+        // stale-queued self-healing off for the rest of the process (2026-12-22 review).
+        expect(q.verifyLocalId('never-seen')).toBe('absent')
+    })
+
+    it('never returns absent after consumedReservations-free consumption evicts past 256 (verifiedConsumed taint)', async () => {
+        const q = queue()
+        for (let i = 0; i <= 260; i += 1) {
+            const lid = `plain-${i}`
+            q.push(`m-${i}`, { text: `m-${i}` }, lid)
+            const batch = await q.waitForMessagesAndGetAsString()
+            q.commitBatch(batch!)
+        }
+        // The consumed record rolled out of memory: nothing here can prove absence any more.
+        expect(q.verifyLocalId('plain-0')).toBe('unknown')
+        expect(q.verifyLocalId('never-seen')).toBe('unknown')
+    })
+
+    it('answers held for a steer reservation that has not been dispatched yet', () => {
+        const q = queue()
+        q.push('steer', { text: 'steer' }, 'lid-reserved')
+        // Taken out of the queue as a steer reservation (still this queue's) — never "never saw it".
+        expect(q.takeByLocalId('lid-reserved')).not.toBeNull()
+        expect(q.verifyLocalId('lid-reserved')).toBe('held')
+    })
+
+    it('reports a reset that cancels only steer reservations and drops them by localId', () => {
+        const q = queue()
+        const reported: string[][] = []
+        q.onQueueResetWithDropped = (ids) => { reported.push([...ids]) }
+        q.push('steer', { text: 'steer' }, 'lid-steer')
+        expect(q.takeByLocalId('lid-steer')).not.toBeNull()
+        q.reset()
+        expect(reported).toEqual([['lid-steer']])
+        expect(q.verifyLocalId('lid-steer')).toBe('unknown')
+    })
+
+    it('taints and reports the prompts an isolating clear discards', async () => {
+        const q = queue()
+        const reported: string[][] = []
+        q.onQueueResetWithDropped = (ids) => { reported.push([...ids]) }
+        q.push('old', { text: 'old' }, 'lid-old')
+        q.pushIsolateAndClear('/clear', { text: '/clear' }, 'lid-clear')
+        expect(reported).toEqual([['lid-old']])
+        expect(q.verifyLocalId('lid-old')).toBe('unknown')
     })
 })
 

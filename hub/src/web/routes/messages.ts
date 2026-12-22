@@ -704,8 +704,9 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
      * Ask the agent whether it holds these rows (`verify-delivery`) and settle them.
      *
      * This is the real "check delivery": before it, the button re-read the same unresolved state it was asked about, so
-     * pressing it could only repeat the sentence (`docs/DELIVERY_VERIFICATION_PLAN.md`). It never resends anything — a
-     * row the agent proves it never saw is parked for a person to release.
+     * pressing it could only repeat the sentence (`docs/DELIVERY_VERIFICATION_PLAN.md`). The settle itself sends
+     * nothing; the sweep's bounded automatic re-send takes over from a proven `absent` (a stale `queued` row is forced
+     * once, with backoff and never across a stop fence — `syncEngine.verifyDelivery`).
      */
     app.post('/sessions/:id/messages/verify-delivery', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)

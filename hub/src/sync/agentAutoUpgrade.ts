@@ -37,7 +37,14 @@ export const AUTO_UPGRADE_MAX_ATTEMPTS = 3
 export { isNewerVersion } from './agentReleaseVersion'
 
 /** What the loop remembers about one device and one build: how many tries, and the wait that follows them. */
-export type AutoUpgradeRecord = { version: string; attempts: number; wait: Wait }
+export type AutoUpgradeRecord = {
+    version: string
+    attempts: number
+    wait: Wait
+    /** How the last attempt ended: accepted by the device, refused with a code, or unknown (a lost reply). */
+    lastOutcome?: 'accepted' | 'refused' | 'unknown'
+    lastCode?: string
+}
 
 export type AutoUpgradeMachine = {
     id: string
@@ -150,8 +157,10 @@ export class AgentAutoUpgradeLoop {
                             outcomes.push('skipped')
                         }
                     } else if (decision.reason === 'exhausted' && record && waitExpired(record.wait, this.now())) {
-                        this.log(`[AUTO-UPGRADE] ${machine.id} accepted ${record.version} and never reported it; `
-                            + 'the install did not land — re-checking the device and trying again')
+                        this.log(record.lastOutcome === 'refused'
+                            ? `[AUTO-UPGRADE] ${machine.id} refused ${record.version} ${record.attempts} time(s) (last: ${record.lastCode ?? 'error'}); re-checking the device and trying again`
+                            : `[AUTO-UPGRADE] ${machine.id} accepted ${record.version} and never reported it; `
+                                + 'the install did not land — re-checking the device and trying again')
                         // Say it once, then give the device a fresh budget: "exhausted" is a fact about the attempts, not a
                         // verdict about the device. A build that never landed must not become permanent because the
                         // counter ran out (2026-12-17 retrospective, category A).
@@ -174,6 +183,7 @@ export class AgentAutoUpgradeLoop {
                     version: decision.to,
                     attempts: AUTO_UPGRADE_MAX_ATTEMPTS,
                     wait: waitUntil('auto-upgrade:verify', this.now() + AUTO_UPGRADE_VERIFY_MS, 'retry'),
+                    lastOutcome: 'accepted',
                 })
                 this.log(`[AUTO-UPGRADE] ${machine.metadata?.happyCliVersion ?? '?'} → ${decision.to} accepted by ${decision.machineId}; re-reading in ${Math.round(AUTO_UPGRADE_VERIFY_MS / 60_000)}m`)
                 outcomes.push('upgraded')
@@ -185,8 +195,15 @@ export class AgentAutoUpgradeLoop {
                 version: decision.to,
                 attempts,
                 wait: waitUntil('auto-upgrade:retry', this.now() + AUTO_UPGRADE_RETRY_MS, attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'attention' : 'retry'),
+                lastOutcome: result.code === 'unknown_outcome' ? 'unknown' : 'refused',
+                lastCode: result.code ?? 'error',
             })
-            this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
+            // The message says why (a runner's install error, a 404 manifest, a gate conflict); without it a refusal
+            // was a bare code nobody could act on (2026-12-22 review).
+            const why = 'message' in result && typeof result.message === 'string' && result.message.length > 0
+                ? `: ${result.message.replace(/\s+/g, ' ').slice(0, 240)}`
+                : ''
+            this.log(`[AUTO-UPGRADE] ${decision.machineId} refused ${decision.to} (${result.code ?? 'error'}${why}); attempt ${attempts}/${AUTO_UPGRADE_MAX_ATTEMPTS}, next in ${Math.round(AUTO_UPGRADE_RETRY_MS / 60_000)}m`)
             outcomes.push(attempts >= AUTO_UPGRADE_MAX_ATTEMPTS ? 'skipped' : 'failed')
         }
         return outcomes
