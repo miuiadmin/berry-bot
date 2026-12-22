@@ -88,7 +88,7 @@ gh_api() {
         if [[ -z "$PORT" ]]; then open_tunnel || { sleep 3; continue; }; fi
         if out="$(curl -sS --max-time 40 --socks5-hostname "127.0.0.1:$PORT" \
             -X "$method" -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" \
-            "https://api.github.com/repos/$(git remote get-url origin | sed -E 's#.*github.com[:/]([^/]+/[^/]+)(\.git)?$#\1#')$path" 2>/dev/null)"; then
+            "https://api.github.com/repos/$REPO$path" 2>/dev/null)"; then
             printf '%s' "$out"
             return 0
         fi
@@ -101,6 +101,9 @@ gh_api() {
 }
 
 GH_TOKEN="$(gh auth token)"
+# `owner/repo` from the origin URL, without the trailing `.git` (the optional group in a sed never stripped it).
+REPO="$(git remote get-url origin | sed -E 's#.*github.com[:/]##; s#\.git$##')"
+[[ "$REPO" == */* ]] || { log "cannot read owner/repo from origin"; exit 1; }
 open_tunnel
 
 # ------------------------------------------------------------------------ CI
@@ -150,7 +153,7 @@ log "waiting for the GitHub release assets of $TAG"
 for attempt in $(seq 1 30); do
     code="$(curl -sS -o "$WORK/ota.json" -w '%{http_code}' --max-time 30 --socks5-hostname "127.0.0.1:$PORT" \
         -H "Authorization: Bearer $GH_TOKEN" \
-        "https://api.github.com/repos/$(git remote get-url origin | sed -E 's#.*github.com[:/]([^/]+/[^/]+)(\.git)?$#\1#')/releases/tags/$TAG")"
+        "https://api.github.com/repos/$REPO/releases/tags/$TAG")"
     if [[ "$code" == 200 ]]; then
         printf '%s' "$(cat "$WORK/ota.json")" | grep -q '"assets"' && { log "release $TAG is public"; break; }
     fi
