@@ -35,16 +35,16 @@ jobs:
           gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" | jq -s 'add | {jobs: .}' > /tmp/jobs.json
           echo "not-successful jobs: $(jq -r '.jobs[] | select(.conclusion != "success") | "\(.name)=\(.conclusion) steps=\((.steps // []) | length)"' /tmp/jobs.json)"
           verdict="$(python3 - <<'PY'
-import json
-data = json.load(open('/tmp/jobs.json'))
-darwin = [j for j in data['jobs'] if j['name'] == 'darwin-agent-signatures']
-others = [j for j in data['jobs'] if j['name'] not in ('darwin-agent-signatures', 'release')]
-cancelled_before_start = bool(darwin) and all(
-    j.get('conclusion') == 'cancelled' and len(j.get('steps') or []) == 0 for j in darwin
-)
-rest_green = all(j.get('conclusion') == 'success' for j in others)
-print('yes' if cancelled_before_start and rest_green else 'no')
-PY
+          import json
+          data = json.load(open('/tmp/jobs.json'))
+          darwin = [j for j in data['jobs'] if j['name'] == 'darwin-agent-signatures']
+          others = [j for j in data['jobs'] if j['name'] not in ('darwin-agent-signatures', 'release')]
+          cancelled_before_start = bool(darwin) and all(
+              j.get('conclusion') == 'cancelled' and len(j.get('steps') or []) == 0 for j in darwin
+          )
+          rest_green = all(j.get('conclusion') == 'success' for j in others)
+          print('yes' if cancelled_before_start and rest_green else 'no')
+          PY
           )"
           if [ "$verdict" != "yes" ]; then
             echo "Nothing to retry: the run did not fail only by a never-started macOS signature job."

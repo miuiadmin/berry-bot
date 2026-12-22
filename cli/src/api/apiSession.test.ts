@@ -3425,6 +3425,9 @@ describe('ApiSessionClient messages-consumed ACK retry & pendingConsumedAcks flu
                 enablePrimaryProbe: false,
                 stateFilePath: stateFile,
                 watchStateFile: false,
+                // This test is about the switch mechanics; the dwell that keeps a flapping state file from tearing a
+                // connected socket down is pinned in hubEntryManager.test.ts.
+                minSwitchDwellMs: 0,
             })
 
             const client = new ApiSessionClient('token', createSession(), { hubEntryManager: manager })
@@ -3881,6 +3884,7 @@ describe('ApiSessionClient R3-06 reconnect jitter, sequential sync, backfill ret
                 primaryUrl: 'https://primary.example',
                 fallbackUrlsEnv: 'https://fallback-a.example',
                 enablePrimaryProbe: false,
+                minSwitchDwellMs: 0,
             })
 
             const client = new ApiSessionClient('token', createSession(), {
