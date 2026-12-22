@@ -44,12 +44,14 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 TAG="v$VERSION"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/berry-deploy-XXXXXX")"
-SOCK="$WORK/tunnel.sock"
+# A unix socket path is limited to ~104 bytes: the ControlMaster socket lives in /tmp, not under $TMPDIR.
+SOCK="$(mktemp -u /tmp/berry-deploy-ssh-XXXXXX)"
 PORT=""
 TUNNEL_PID=""
 
 cleanup() {
     ssh -S "$SOCK" -O exit "$VPS" >/dev/null 2>&1 || true
+    rm -f "$SOCK"
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -64,9 +66,17 @@ head_version="$(bun -e 'import { APP_VERSION } from "./shared/src/buildInfo.ts";
 open_tunnel() {
     ssh -S "$SOCK" -O exit "$VPS" >/dev/null 2>&1 || true
     PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
-    ssh -M -S "$SOCK" -fN -D "127.0.0.1:$PORT" \
-        -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=15 "$VPS"
+    if ! ssh -M -S "$SOCK" -fN -D "127.0.0.1:$PORT" \
+        -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=15 "$VPS"; then
+        log "could not open the SOCKS tunnel through $VPS"
+        return 1
+    fi
     TUNNEL_PID="$PORT"
+    # Reachability is not enough: the API must answer through it before anything trusts the tunnel.
+    local code
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 --socks5-hostname "127.0.0.1:$PORT" \
+        -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/rate_limit || true)"
+    [[ "$code" == 200 ]] || { log "tunnel opened but GitHub API answered $code"; return 1; }
 }
 
 # One GitHub API entry point: through the tunnel, bounded, retried. Calls `open_tunnel` when the API is unreachable.
@@ -75,7 +85,7 @@ gh_api() {
     local path="$1"; shift
     local out
     for attempt in 1 2 3 4 5; do
-        [[ -n "$PORT" ]] || open_tunnel
+        if [[ -z "$PORT" ]]; then open_tunnel || { sleep 3; continue; }; fi
         if out="$(curl -sS --max-time 40 --socks5-hostname "127.0.0.1:$PORT" \
             -X "$method" -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" \
             "https://api.github.com/repos/$(git remote get-url origin | sed -E 's#.*github.com[:/]([^/]+/[^/]+)(\.git)?$#\1#')$path" 2>/dev/null)"; then
@@ -83,7 +93,7 @@ gh_api() {
             return 0
         fi
         log "github api attempt $attempt failed; rotating tunnel"
-        open_tunnel
+        open_tunnel || true
         sleep $((attempt * 2))
     done
     log "github api unreachable after 5 attempts: $path"
