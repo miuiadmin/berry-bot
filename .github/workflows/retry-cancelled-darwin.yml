@@ -19,8 +19,9 @@ concurrency:
 
 jobs:
   retry:
-    # Three reruns at most; a run that keeps failing for a real reason is left for a person.
-    if: github.event.workflow_run.run_attempt < 4
+    # Bounded, but generous: GitHub's macOS pool has kept the signature job queued until GitHub cancels it 15 minutes
+    # later, ten times in a row on 2026-12-22. A run failing for a real reason is not matched by the step's verdict.
+    if: github.event.workflow_run.run_attempt < 12
     runs-on: ubuntu-latest
     steps:
       - name: Rerun the build when only the macOS signature job was cancelled before it started
