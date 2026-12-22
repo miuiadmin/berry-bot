@@ -1843,6 +1843,26 @@ export function markMessagesVerified(
  * so the sweep never re-asks the same unanswerable row every minute forever.
  */
 /**
+ * Queued prompts that have been waiting longer than `olderThan` while a process is attached: the sweep asks the
+ * agent whether it actually holds them. A replay swallowed by the CLI's dedup (or a row the CLI released and forgot
+ * to drop from its filter) stays `queued` for ever otherwise — the chat says "Agent has not confirmed" while nothing
+ * will ever pick it up (2026-12-22).
+ */
+export function listStaleQueuedLocalIds(db: Database, sessionId: string, olderThan: number, limit: number): string[] {
+    const rows = prepareCached(db, `
+        SELECT local_id FROM messages
+        WHERE session_id = ? AND invoked_at IS NULL
+          AND local_id IS NOT NULL
+          AND scheduled_at IS NULL
+          AND delivery_state = 'queued'
+          AND created_at < ?
+        ORDER BY seq ASC
+        LIMIT ?
+    `).all(sessionId, olderThan, limit) as Array<{ local_id: string }>
+    return rows.map((row) => row.local_id)
+}
+
+/**
  * Rows the answerer proved it does not hold (`absent`): the only settled state the hub may hand over again on its own
  * (deliveryStateMachine `auto` edge). Oldest first; bounded by the caller.
  */

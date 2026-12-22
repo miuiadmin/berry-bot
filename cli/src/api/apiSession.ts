@@ -84,6 +84,12 @@ const AGENT_TERMINAL_MAX_PENDING_BYTES = 512 * 1024
  */
 export class IncomingMessageFilter {
     private readonly seenIds = new Set<string>()
+    /**
+     * localIds of the prompts this filter accepted. Callers (a released batch, a stopped queue) know a prompt by its
+     * localId, never by the hub's message id — forgetting only `seenIds` by localId deleted nothing and the hub's
+     * replay stayed swallowed (2026-12-22).
+     */
+    private readonly seenLocalIds = new Set<string>()
     private readonly capacity: number
     private lastSeenSeq: number | null = null
 
@@ -111,7 +117,9 @@ export class IncomingMessageFilter {
      */
     forget(ids: Iterable<string>): void {
         for (const id of ids) {
-            if (typeof id === 'string' && id.length > 0) this.seenIds.delete(id)
+            if (typeof id !== 'string' || id.length === 0) continue
+            this.seenIds.delete(id)
+            this.seenLocalIds.delete(id)
         }
     }
 
@@ -123,16 +131,23 @@ export class IncomingMessageFilter {
     }
 
     /** Returns true if this message should be processed; false to drop as a duplicate. */
-    accept(message: { id?: string | null; seq?: number | null }): boolean {
+    accept(message: { id?: string | null; seq?: number | null; localId?: string | null }): boolean {
         const id = typeof message.id === 'string' && message.id.length > 0 ? message.id : null
-        if (id && this.seenIds.has(id)) {
+        const localId = typeof message.localId === 'string' && message.localId.length > 0 ? message.localId : null
+        if ((localId !== null && this.seenLocalIds.has(localId)) || (id !== null && this.seenIds.has(id))) {
             // Refresh recency: the hub re-emits the same id every 5 s until the
             // CLI acks (releaseMatureScheduledMessages contract).  Without a
             // delete+re-add the entry stays at its first-insert position and can
             // be evicted by a burst of unrelated ids before the ack lands —
             // the next re-emit would then be treated as new and double-deliver.
-            this.seenIds.delete(id)
-            this.seenIds.add(id)
+            if (id !== null) {
+                this.seenIds.delete(id)
+                this.seenIds.add(id)
+            }
+            if (localId !== null) {
+                this.seenLocalIds.delete(localId)
+                this.seenLocalIds.add(localId)
+            }
             return false
         }
 
@@ -148,6 +163,13 @@ export class IncomingMessageFilter {
                 // (above) this becomes a true LRU eviction.
                 const oldest = this.seenIds.values().next().value
                 if (oldest !== undefined) this.seenIds.delete(oldest)
+            }
+        }
+        if (localId) {
+            this.seenLocalIds.add(localId)
+            if (this.seenLocalIds.size > this.capacity) {
+                const oldest = this.seenLocalIds.values().next().value
+                if (oldest !== undefined) this.seenLocalIds.delete(oldest)
             }
         }
         if (seq !== null) {
@@ -1434,7 +1456,7 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private handleIncomingMessage(
-        message: { id?: string; seq?: number; localId?: string | null; invokedAt?: number | null; content: unknown },
+        message: { id?: string; seq?: number; localId?: string | null; invokedAt?: number | null; createdAt?: number | null; content: unknown },
         force = false
     ): void {
         const userResult = UserMessageSchema.safeParse(message.content)
@@ -1480,11 +1502,22 @@ export class ApiSessionClient extends EventEmitter {
             return
         }
 
-        const accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq })
+        let accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq, localId })
         if (!force && !accepted) {
-            // Still waiting in this CLI's local queue (not yet consumed): drop
-            // the duplicate without emitting a premature messages-consumed ACK.
-            return
+            // This process saw the row once, but no longer holds it and never consumed it: the launcher released the
+            // batch without an ACK (a DSH turn that failed before dispatch, a dropped queue item). The hub's replay
+            // is the delivery then, not a duplicate — dropping it left the row `queued` for ever while the chat said
+            // "Agent has not confirmed" (2026-12-22). Only a proven `absent` from the queue's own verifier counts:
+            // a held row stays dropped, and an unknown one (memory rolled over) is left alone.
+            const createdAt = typeof message.createdAt === 'number' ? message.createdAt : undefined
+            const verdict = localId && this.deliveryVerifier
+                ? this.deliveryVerifier([localId], createdAt !== undefined ? { [localId]: createdAt } : {})[localId]
+                : undefined
+            if (localId && verdict === 'absent') {
+                this.incomingFilter.forget([localId, ...(message.id ? [message.id] : [])])
+                accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq, localId })
+            }
+            if (!accepted) return
         }
 
         if (force && localId) {

@@ -40,6 +40,7 @@ import {
     markDispatchingMessagesIndeterminate,
     markMessagesVerified,
     listAbsentLocalIds,
+    listStaleQueuedLocalIds,
     listSessionsWithDeliverableQueuedMessages,
     listUnverifiedLocalIds,
     settleAbandonedDeliveries,
@@ -369,6 +370,10 @@ export class MessageStore {
 
     listAbsentLocalIds(sessionId: string, limit: number): string[] {
         return listAbsentLocalIds(this.db, sessionId, limit)
+    }
+
+    listStaleQueuedLocalIds(sessionId: string, olderThan: number, limit: number): string[] {
+        return listStaleQueuedLocalIds(this.db, sessionId, olderThan, limit)
     }
 
     listSessionsWithDeliverableQueuedMessages(): string[] {

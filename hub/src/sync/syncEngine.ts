@@ -317,6 +317,12 @@ export const RESUMING_MARKER_MAX_MS = 10 * 60_000
  */
 export const DELIVERY_SWEEP_INTERVAL_MS = 60_000
 export const DELIVERY_SWEEP_BATCH = 20
+/**
+ * A queued prompt older than this, with the agent's process attached and answering, is asked about: the agent may
+ * have lost it (a replay its dedup swallowed, a released batch) and only it can say. Ten minutes is well past any
+ * real pick-up delay; the answer `held` leaves the row untouched.
+ */
+export const DELIVERY_STALE_QUEUED_MS = 10 * 60_000
 
 /**
  * How many abandoned rows one epoch change settles at once. A session that a thousand upgrades passed through must not
@@ -11878,6 +11884,15 @@ export class SyncEngine {
         }
         const verdicts = normalizeVerdicts(ids, answer)
         const now = Date.now()
+        // A `queued` row the agent proves it never received (a replay its dedup swallowed, a released batch): the
+        // hub asks its own forced re-delivery instead of waiting for a person. `held` and `invoked` need nothing.
+        const lookupQueued = this.store.messages?.lookupQueuedMessage
+        const neverReceivedWhileQueued = typeof lookupQueued === 'function'
+            ? verdicts
+                .filter((verdict: DeliveryVerdictEntry) => verdict.state === 'absent')
+                .map((verdict: DeliveryVerdictEntry) => verdict.localId)
+                .filter((localId: string) => lookupQueued.call(this.store.messages, sessionId, localId).status === 'queued')
+            : []
         this.store.applyDeliveryVerdicts(
             sessionId,
             verdicts.map((verdict: DeliveryVerdictEntry) => ({ ...verdict })),
@@ -11885,6 +11900,14 @@ export class SyncEngine {
             now
         )
         this.eventPublisher.emit({ type: 'delivery-verified', sessionId, verdicts })
+        for (const localId of neverReceivedWhileQueued) {
+            // A neighbouring test's message service need not offer the forced hand-over; nothing to do then.
+            const handOver = this.messageService as unknown as { deliverQueuedMessageNow?: (sid: string, id: string) => Promise<unknown> } | undefined
+            if (typeof handOver?.deliverQueuedMessageNow !== 'function') continue
+            void handOver.deliverQueuedMessageNow(sessionId, localId).catch(() => {
+                // No single socket right now: the next sweep asks again.
+            })
+        }
         return { verdicts, unsupported: false }
     }
 
@@ -11966,7 +11989,14 @@ export class SyncEngine {
             // Asking is what needs an answerer: a process that never installed a verifier would answer `unknown`
             // to everything, which only parks the row again (`unverified`), so it is left to the clock.
             if (!this.isSessionDeliveryVerifyCapable(session)) continue
-            const localIds = this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH)
+            // A stand-in store in a neighbouring test may not know the stale-queued query: the sweep still runs.
+            const staleQueued = typeof this.store.listStaleQueuedLocalIds === 'function'
+                ? this.store.listStaleQueuedLocalIds(session.id, now - DELIVERY_STALE_QUEUED_MS, DELIVERY_SWEEP_BATCH)
+                : []
+            const localIds = [
+                ...this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH),
+                ...staleQueued
+            ]
             if (localIds.length === 0) continue
             void this.verifyDelivery(session.id, session.namespace, localIds).catch((error) => {
                 console.warn(`[delivery-verify] sweep failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)

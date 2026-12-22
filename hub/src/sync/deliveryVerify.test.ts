@@ -86,6 +86,35 @@ describe('verifyDelivery', () => {
         expect(store.listUnverifiedLocalIds(sessionId, 10)).toEqual(['a', 'c'])
     })
 
+    it('asks about a queued prompt that has waited too long, and hands it over again when the agent says it never got it', async () => {
+        const { engine, store, sessionId } = engineWithSession()
+        store.messages.addMessage(sessionId, { role: 'user', content: { type: 'text', text: 'stale' } }, 'lid-stale')
+        // Ten minutes is the threshold; make it older than that.
+        ;(store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db
+            .prepare('UPDATE messages SET created_at = ? WHERE local_id = ?').run(Date.now() - 20 * 60_000, 'lid-stale')
+        const asked: string[][] = []
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => {
+            asked.push(ids)
+            return ids.map((localId) => ({ localId, state: 'absent' }))
+        }
+        const delivered: string[] = []
+        // Patch the real service's method: the engine's tick keeps using this object, so replacing it whole left the
+        // 5s timer calling a stub without `releaseMatureScheduledMessages` during a later test (2026-12-22).
+        const service = (engine as any).messageService
+        const original = service.deliverQueuedMessageNow
+        service.deliverQueuedMessageNow = async (_sid: string, id: string) => { delivered.push(id); return { status: 'delivered', localId: id } }
+        try {
+            ;(engine as any).sweepUnverifiedDeliveries()
+            await new Promise((resolve) => setTimeout(resolve, 10))
+        } finally {
+            service.deliverQueuedMessageNow = original
+        }
+        expect(asked).toEqual([['lid-stale']])
+        expect(delivered).toEqual(['lid-stale'])
+        // The row stays queued (a verdict never moves a queued row); the forced hand-over is what delivers it.
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-stale').status).toBe('queued')
+    })
+
     it('reports unsupported without asking when the session process is older than 0.2.13 even on a 0.2.13+ runner', async () => {
         const store = new Store(':memory:')
         const engine = new SyncEngine(store, { of: () => ({ adapter: { rooms: new Map() }, sockets: new Map(), to: () => ({ emit() {} }) }) } as never, new RpcRegistry(), { broadcast() {} } as never)

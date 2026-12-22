@@ -409,6 +409,10 @@ export class Store {
         return this.messages.listAbsentLocalIds(sessionId, limit)
     }
 
+    listStaleQueuedLocalIds(sessionId: string, olderThan: number, limit: number): string[] {
+        return this.messages.listStaleQueuedLocalIds(sessionId, olderThan, limit)
+    }
+
     /** Sessions with a deliverable immediate prompt still waiting — candidates for an automatic wake. */
     listSessionsWithDeliverableQueuedMessages(): string[] {
         return this.messages.listSessionsWithDeliverableQueuedMessages()

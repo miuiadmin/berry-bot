@@ -348,6 +348,32 @@ describe('ApiSessionClient input buffered during initialization', () => {
         client.close()
     })
 
+    it('accepts the hub replay of a row it saw before but no longer holds, and keeps dropping a held one', async () => {
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession({ namespace: 'default' }))
+        const socket = socketHarness.sockets[0]!
+        const update = socket.listeners.get('update')![0]!
+        const onMessage = vi.fn()
+        client.onUserMessage(onMessage)
+        await update({ body: { t: 'new-message', message: message('once', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(1)
+
+        // The batch was released without an ACK (a DSH turn that failed before dispatch): the queue's own verifier
+        // proves this process does not hold it, so the hub's replay is the delivery, not a duplicate.
+        client.setDeliveryVerifier(() => ({ 'local-1': 'absent' }))
+        await update({ body: { t: 'new-message', message: message('once', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(2)
+
+        // Held (still in the queue) and unknown (memory rolled over) stay deduped — no double delivery.
+        client.setDeliveryVerifier(() => ({ 'local-1': 'held' }))
+        await update({ body: { t: 'new-message', message: message('once', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(2)
+        client.setDeliveryVerifier(() => ({ 'local-1': 'unknown' }))
+        await update({ body: { t: 'new-message', message: message('once', 'local-1', 1) } })
+        expect(onMessage).toHaveBeenCalledTimes(2)
+        client.close()
+    })
+
     it.each([false, true])('replaces buffered input on retry without flushing twice (callback=%s)', async (withCallback) => {
         socketHarness.sockets.length = 0
         const client = new ApiSessionClient('token', createSession({ namespace: 'default' }))
