@@ -487,26 +487,32 @@ jobs:
           test "$GITHUB_REPOSITORY" = miuiadmin/berry-bot
           node release-source/deploy/scripts/ota-sign.mjs "$VERSION" stage
           test -s stage/ota.json
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.binaries.outputs.tag }}
-          name: Berry Bot ${{ needs.binaries.outputs.tag }}
-          target_commitish: ${{ needs.release-source.outputs.sha }}
-          fail_on_unmatched_files: true
-          body: |
-            **Berry Bot v${{ needs.binaries.outputs.v }}** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
+      - name: Publish the GitHub release (gh CLI — the action got 403 Resource not accessible by integration)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.binaries.outputs.tag }}"
+          V="${{ needs.binaries.outputs.v }}"
+          cat > /tmp/body.md <<EOF
+          **Berry Bot v$V** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
 
-            - Commit: `${{ github.repository }}` `${{ needs.binaries.outputs.tag }}` @ `${{ needs.release-source.outputs.sha }}`
-            - Unified App Version: `v${{ needs.binaries.outputs.v }}`
-            - API Contract Version: `v1`
+          - Commit: `${{ github.repository }}` `$TAG` @ `${{ needs.release-source.outputs.sha }}`
+          - Unified App Version: `v$V`
+          - API Contract Version: `v1`
 
-            ## 产物清单
-            - `berry-bot-linux-{x64-baseline,arm64}-<version>.tar.gz` — Linux Hub & Runner
-            - `berry-bot-darwin-{arm64,x64}-<version>.tar.gz` — macOS Runner & CLI
-            - `berry-bot-windows-x64-<version>.tar.gz` — Windows CLI（包含 berry-bot.exe）
-            - `berry-bot-android-*.apk` — Berry Bot 原生 Android 客户端（`com.berry.bot`，Berry 密钥签名，可直接覆盖升级）
-            - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
-          files: |
-            stage/*
-          make_latest: 'true'
-          prerelease: false
+          ## 产物清单
+          - `berry-bot-linux-{x64-baseline,arm64}-<version>.tar.gz` — Linux Hub & Runner
+          - `berry-bot-darwin-{arm64,x64}-<version>.tar.gz` — macOS Runner & CLI
+          - `berry-bot-windows-x64-<version>.tar.gz` — Windows CLI（包含 berry-bot.exe）
+          - `berry-bot-android-*.apk` — Berry Bot 原生 Android 客户端（`com.berry.bot`，Berry 密钥签名，可直接覆盖升级）
+          - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
+          - `ota.json` — 已签名的 OTA 清单
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
+            gh release upload "$TAG" stage/* --clobber
+          else
+            gh release create "$TAG" stage/* --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest --target "${{ needs.release-source.outputs.sha }}"
+          fi
+          gh release view "$TAG" --json name,isDraft,isLatest,assets --jq '{name,isDraft,isLatest,assets:[.assets[].name]}'
