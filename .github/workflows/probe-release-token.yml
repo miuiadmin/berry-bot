@@ -6,10 +6,12 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe release-create for tag v0.2.67 (draft)
+      - name: Probe release create on attempt 1 vs rerun
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          code="$(curl -sS -o /tmp/out.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${{ github.repository }}/releases" -d '{"tag_name":"v0.2.67","name":"probe draft","draft":true}')"
-          echo "status=$code"; head -c 400 /tmp/out.json; echo
+          echo "attempt=${{ github.run_attempt }}"
+          code="$(curl -sS -o /tmp/out.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${{ github.repository }}/releases" -d '{"tag_name":"probe-v0","name":"probe","draft":true}')"
+          echo "status=$code"; head -c 300 /tmp/out.json; echo
+          if [ "${{ github.run_attempt }}" = "1" ]; then echo "force rerun"; exit 1; fi
