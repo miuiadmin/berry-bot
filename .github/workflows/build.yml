@@ -494,11 +494,12 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.binaries.outputs.tag }}"
           V="${{ needs.binaries.outputs.v }}"
-          cat > /tmp/body.md <<EOF
-          **Berry Bot v$V** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
+          # Quoted heredoc: the body contains backticks, which an unquoted heredoc runs as commands (2026-12-23).
+          cat > /tmp/body.md <<'EOF'
+          **Berry Bot v__VERSION__** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
 
-          - Commit: `${{ github.repository }}` `$TAG` @ `${{ needs.release-source.outputs.sha }}`
-          - Unified App Version: `v$V`
+          - Commit: `miuiadmin/berry-bot` `__TAG__` @ `__SHA__`
+          - Unified App Version: `v__VERSION__`
           - API Contract Version: `v1`
 
           ## 产物清单
@@ -509,10 +510,12 @@ jobs:
           - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
           - `ota.json` — 已签名的 OTA 清单
           EOF
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
-            gh release upload "$TAG" stage/* --clobber
+          sed -i "s|__VERSION__|$V|g; s|__TAG__|$TAG|g; s|__SHA__|${{ needs.release-source.outputs.sha }}|g" /tmp/body.md
+          # --repo: the release job's workspace root is not a git repository (the checkout is in release-source/).
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
+            gh release upload "$TAG" stage/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" stage/* --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest --target "${{ needs.release-source.outputs.sha }}"
+            gh release create "$TAG" stage/* --repo "$GITHUB_REPOSITORY" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
           fi
-          gh release view "$TAG" --json name,isDraft,isLatest,assets --jq '{name,isDraft,isLatest,assets:[.assets[].name]}'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,isDraft,isLatest,assets --jq '{name,isDraft,isLatest,assets:[.assets[].name]}'

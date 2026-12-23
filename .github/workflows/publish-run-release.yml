@@ -1,0 +1,106 @@
+# Publish a GitHub release from the artifacts of an already-finished build run — without waiting for a macOS runner
+# again. On 2026-12-23 run 51268253478 succeeded in every job (darwin signature included) but its `release` step
+# failed twice on its own shell/gh mistakes (heredoc backticks, gh without --repo); rerunning it would have needed a
+# fresh macOS runner slot. This workflow stages the same artifacts and signs the OTA manifest with the same secret.
+name: publish-run-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.2.67)'
+        required: true
+      run_id:
+        description: 'Finished build run whose dist-binaries / dist-android / dist-darwin-verified artifacts to use'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-run-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag is the version being published
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"
+          [[ "$TAG" == v* && "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(jq -r .version cli/package.json)" = "$V"
+          test "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" || echo "note: publishing from main, tag points elsewhere"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+        id: ver
+      - name: Download the build artifacts of run ${{ inputs.run_id }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.run_id }}" --repo "$GITHUB_REPOSITORY" --dir all
+          ls -la all
+      - name: Stage and checksum (same layout as the release job)
+        run: |
+          set -e
+          mkdir -p stage
+          cp all/dist-binaries/* all/dist-android/* stage/
+          if compgen -G "stage/berry-bot-darwin-*.tar.gz" >/dev/null; then echo "unsigned darwin archive in binaries"; exit 1; fi
+          cp all/dist-darwin-verified/berry-bot-darwin-*.tar.gz stage/
+          V="${{ steps.ver.outputs.v }}"
+          test -s "stage/berry-bot-darwin-arm64-$V.tar.gz"
+          test -s "stage/berry-bot-darwin-x64-$V.tar.gz"
+          shopt -s nullglob
+          apks=(stage/*.apk); archives=(stage/*.tar.gz)
+          test "${#apks[@]}" -eq 1
+          test "${#archives[@]}" -eq 6
+          cd stage
+          sha256sum berry-bot-* > checksums.sha256
+          ls -la
+      - name: Sign Agent OTA and verify against the pinned release key
+        env:
+          VERSION: ${{ steps.ver.outputs.v }}
+          BERRY_OTA_SIGNING_KEY: ${{ secrets.BERRY_OTA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = miuiadmin/berry-bot
+          node deploy/scripts/ota-sign.mjs "$VERSION" stage
+          test -s stage/ota.json
+      - name: Publish the release with gh CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          V: ${{ steps.ver.outputs.v }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/body.md <<'EOF'
+          **Berry Bot v__VERSION__** (`API v1`) — Hub、Runner/CLI、Web 与 Berry Bot Android 四端统一正式构建。
+
+          - Unified App Version: `v__VERSION__`
+          - API Contract Version: `v1`
+          - Source run: `__RUN__`
+
+          ## 产物清单
+          - `berry-bot-linux-{x64-baseline,arm64}-<version>.tar.gz` — Linux Hub & Runner
+          - `berry-bot-darwin-{arm64,x64}-<version>.tar.gz` — macOS Runner & CLI
+          - `berry-bot-windows-x64-<version>.tar.gz` — Windows CLI（包含 berry-bot.exe）
+          - `berry-bot-android-*.apk` — Berry Bot 原生 Android 客户端（`com.berry.bot`，Berry 密钥签名，可直接覆盖升级）
+          - `checksums.sha256` — 全部二进制与 APK 的 SHA-256 校验清单
+          - `ota.json` — 已签名的 OTA 清单
+          EOF
+          sed -i "s|__VERSION__|$V|g; s|__RUN__|${{ inputs.run_id }}|g" /tmp/body.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
+            gh release upload "$TAG" stage/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" stage/* --repo "$GITHUB_REPOSITORY" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,isDraft,isLatest,assets --jq '{name,isDraft,isLatest,assets:[.assets[].name]}'
