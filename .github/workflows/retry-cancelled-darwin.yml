@@ -1,6 +1,6 @@
 # A GitHub-hosted macOS runner that never picks up `darwin-agent-signatures` makes GitHub cancel that job after ~15
 # minutes with no steps recorded; `release` waits on it, so an otherwise green run publishes nothing and the OTA
-# manifest never exists (0.2.61–0.2.64, 2026-12-22). This reruns only the failed jobs of such a run — bounded, once
+# manifest never exists (0.2.61–0.2.67, 2026-12-22). This reruns only the failed jobs of such a run — bounded, once
 # per attempt, and only when nothing else failed.
 name: retry-cancelled-darwin
 
@@ -33,25 +33,30 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" | jq -s 'add | {jobs: .}' > /tmp/jobs.json
-          echo "not-successful jobs: $(jq -r '.jobs[] | select(.conclusion != "success") | "\(.name)=\(.conclusion) steps=\((.steps // []) | length)"' /tmp/jobs.json)"
-          verdict="$(python3 - <<'PY'
-          import json
+          # The jobs endpoint answers `{total_count, jobs}` — not a bare array; `jq -s 'add'` turned it into one object
+          # whose `.jobs[]` walked numbers, which is why the retry step itself failed (2026-12-23).
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > /tmp/jobs.json
+          cat > /tmp/verdict.py <<'PY'
+          import json, sys
           data = json.load(open('/tmp/jobs.json'))
-          darwin = [j for j in data['jobs'] if j['name'] == 'darwin-agent-signatures']
-          others = [j for j in data['jobs'] if j['name'] not in ('darwin-agent-signatures', 'release')]
+          jobs = data.get('jobs', []) if isinstance(data, dict) else data
+          for j in jobs:
+              if j.get('conclusion') != 'success':
+                  print('not-successful:', j['name'], j.get('conclusion'), 'steps', len(j.get('steps') or []), file=sys.stderr)
+          darwin = [j for j in jobs if j['name'] == 'darwin-agent-signatures']
+          others = [j for j in jobs if j['name'] not in ('darwin-agent-signatures', 'release')]
           cancelled_before_start = bool(darwin) and all(
               j.get('conclusion') == 'cancelled' and len(j.get('steps') or []) == 0 for j in darwin
           )
           rest_green = all(j.get('conclusion') == 'success' for j in others)
           print('yes' if cancelled_before_start and rest_green else 'no')
           PY
-          )"
+          verdict="$(python3 /tmp/verdict.py)"
           if [ "$verdict" != "yes" ]; then
             echo "Nothing to retry: the run did not fail only by a never-started macOS signature job."
             exit 0
           fi
-          # A tag run that already has its immutable release is not rebuilt.
+          # A run that already has its immutable release is not rebuilt.
           if [[ "$HEAD_BRANCH" == v* ]] && gh api "repos/$REPO/releases/tags/$HEAD_BRANCH" >/dev/null 2>&1; then
             echo "Release $HEAD_BRANCH already exists; not rerunning."
             exit 0
