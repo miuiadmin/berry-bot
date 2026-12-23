@@ -518,4 +518,4 @@ jobs:
           else
             gh release create "$TAG" stage/* --repo "$GITHUB_REPOSITORY" --title "Berry Bot $TAG" --notes-file /tmp/body.md --latest
           fi
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,isDraft,isLatest,assets --jq '{name,isDraft,isLatest,assets:[.assets[].name]}'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,isDraft,assets --jq '{name,isDraft,assets:[.assets[].name]}'
