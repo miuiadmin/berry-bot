@@ -85,6 +85,8 @@ function createSession(clientOverrides: Record<string, unknown> = {}) {
         agyTranscript: (...args: unknown[]) => { sent.push(args); },
         onCancelQueuedMessage: vi.fn(),
         emitMessagesConsumed: vi.fn(),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         emitSessionReady: vi.fn(),
         sendSessionEvent: vi.fn(),
         updateMetadata: vi.fn(),
@@ -408,6 +410,9 @@ describe('AgyHeadlessDriver', () => {
         await launchPromise;
 
         expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['local-1']);
+        // Written down before the prompt went to the agent process (`DispatchJournal`): what lets the process that
+        // comes after a crash tell "never left" from "may have".
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['local-1'], 'hello');
     });
 
     it('acks the delivery on a FAILED result envelope (prompt was still accepted)', async () => {

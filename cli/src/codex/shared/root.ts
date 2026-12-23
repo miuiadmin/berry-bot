@@ -307,7 +307,8 @@ export class SharedCodexRoot {
                 this.publishCompaction();
             }, ids => this.session.emitSteerIndeterminate(ids),
             (id, input) => this.session.syncNativeQueuedMessage(id, input === null ? null : inputText(input)),
-            ids => this.session.setSteerDeliveryState(ids, 'queued'));
+            // `unknown` stays owed to the hub and is said again when it answers, instead of being dropped with the line.
+            ids => this.session.restoreSteerDelivery(ids));
         await this.queue.load();
         this.projection = new SharedCodexProjection(this.session, threadId, (id, content) => this.queue.committed(id, content),
             undefined, async () => record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread,

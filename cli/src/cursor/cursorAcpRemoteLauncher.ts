@@ -645,8 +645,22 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                 if (!session.queue.beginReservationDispatch(taken)) {
                     return { steered: false, error: 'Steer cancelled' };
                 }
-                const dispatchStatePersisted = await session.client.setSteerDeliveryState([localId], 'dispatching');
-                if (!dispatchStatePersisted) {
+                const dispatch = await session.client.requestSteerDeliveryState([localId], 'dispatching');
+                if (dispatch !== 'confirmed') {
+                    // `unknown` is "the hub never answered", which is not a fact about its row: nothing was steered, and
+                    // the row is not something this process keeps as "outcome unknown". Marking it that way made every
+                    // later replay of it a duplicate to refuse (2026-12-22).
+                    if (dispatch === 'unknown') {
+                        void session.client.restoreSteerDelivery([localId]);
+                        if (this.shouldExit) {
+                            // Leaving, as below: the reset already ran, so the reservation is released, not re-admitted.
+                            session.queue.markReservationIndeterminate(taken);
+                            session.queue.cancelByLocalId(localId);
+                        } else {
+                            session.queue.restoreReservation(taken);
+                        }
+                        return { steered: false, error: 'Hub unreachable; the message stays queued' };
+                    }
                     session.queue.markReservationIndeterminate(taken);
                     session.client.emitSteerIndeterminate([localId]);
                     return { steered: false, error: 'Steer state is indeterminate' };
@@ -665,8 +679,10 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         // and keep its reservation for explicit Cancel/Retry
                         // instead of deleting it with the stamp unreverted.
                         if (!taken.originIndeterminate) {
-                            const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                            if (!persisted) {
+                            const restored = await session.client.restoreSteerDelivery([localId]);
+                            // `unknown` is left owed to the hub and said again when it answers; only its own `denied`
+                            // is a refusal to record.
+                            if (restored === 'denied') {
                                 session.queue.markReservationIndeterminate(taken);
                                 session.client.emitSteerIndeterminate([localId]);
                                 return false;
@@ -681,8 +697,8 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         return false;
                     }
                     if (!taken.originIndeterminate) {
-                        const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                        if (!persisted) {
+                        const restored = await session.client.restoreSteerDelivery([localId]);
+                        if (restored === 'denied') {
                             session.queue.markReservationIndeterminate(taken);
                             session.client.emitSteerIndeterminate([localId]);
                             return false;
@@ -723,6 +739,15 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                     // Mark before dispatch so a 429 that settles after steer
                     // start still fail-closes Bridge (lastUserMessage is A).
                     this.turnHasSteeredInput = true;
+                    // Written down before the fact (`DispatchJournal`): the process that comes after a crash tells
+                    // "this never left for the agent" from "it may have" by this record. One that cannot be made
+                    // leaves nothing false behind (ApiSessionClient.notePromptWritten) and the row stays queued: it is
+                    // not sent in a way no later process could account for.
+                    if (!session.client.notePromptWritten([localId], taken.item.message)) {
+                        this.turnHasSteeredInput = false;
+                        await restoreQueuedReservation();
+                        return { steered: false, error: 'The message could not be written down before sending (is the disk full or read-only?); it stays queued' };
+                    }
                     steer = backend.beginSoftSteerPrompt(acpSessionId, [{
                         type: 'text',
                         text: taken.item.message
@@ -1150,6 +1175,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         type: 'text',
                         text: batch.message
                     }];
+                    const batchLocalIds = batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id));
 
                     // One auto-Continue after post-tool interrupt (#1724) — not a full
                     // prompt replay (duplicate tool risk). Matches operator "Continue".
@@ -1188,10 +1214,21 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                                 if (message.type === 'turn_complete') turnCompleted = true;
                                 this.handleAgentMessage(message);
                             }, {
-                                shouldSend: () => !this.userAbortRequested
-                                    && !this.shouldExit
-                                    && !(this.bridgingForEventId !== null
-                                        && this.session.queue.hasPendingNonBridgeTurn())
+                                shouldSend: () => {
+                                    if (this.userAbortRequested
+                                        || this.shouldExit
+                                        || (this.bridgingForEventId !== null
+                                            && this.session.queue.hasPendingNonBridgeTurn())) {
+                                        return false;
+                                    }
+                                    // Written down before the fact (`DispatchJournal`), at the last moment before the
+                                    // bytes go out. The hub already counts this batch as delivered, so it goes out
+                                    // whether or not the record could be made; one that could not leaves nothing false
+                                    // behind (ApiSessionClient.notePromptWritten), so the answer about it later is
+                                    // "unknown", never a false "never sent".
+                                    session.client.notePromptWritten(batchLocalIds, batch.message);
+                                    return true;
+                                }
                             });
                             if (sent === false) {
                                 this.bridgingForEventId = null;

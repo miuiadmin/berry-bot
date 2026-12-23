@@ -172,6 +172,12 @@ export async function claudeRemote(opts: {
     onInputUndelivered?: () => void,
     /** The native prompt uuid of a just-submitted user message (queue batches only). */
     onInputSubmitted?: (nativePromptUuid: string) => void,
+    /**
+     * The agent took a prompt this run sent it: it echoed the prompt back (`--replay-user-messages`), or handled it
+     * itself without a turn (`/clear` in the first turn's place, `null`). Until this, nothing may say the prompt was
+     * consumed — a process that dies between sending it and hearing this leaves the hub a row it can ask about.
+     */
+    onInputAccepted?: (nativePromptUuid: string | null) => void,
     onCompletionEvent?: (message: string) => void,
     getClearHookSessionId?: () => string | undefined,
     onSessionReset?: (sessionId?: string) => void,
@@ -269,6 +275,9 @@ export async function claudeRemote(opts: {
     // Every stdin message carries a uuid that `--replay-user-messages` echoes
     // back. The echoes are acks only: relaying them would duplicate prompts.
     const pushedUuids = new Set<string>();
+    // The prompts that are turns — not steers into one. Their echoes are the agent's receipt for a prompt (see
+    // `onInputAccepted`); a steer's echo is accounted for by the steer itself.
+    const turnUuids = new Set<string>();
     const pushUserMessage = (content: string, uuid: string = randomUUID()) => {
         pushedUuids.add(uuid);
         messages.push({ type: 'user', uuid, message: { role: 'user', content } });
@@ -426,6 +435,8 @@ export async function claudeRemote(opts: {
             if (opts.onSessionReset) {
                 opts.onSessionReset();
             }
+            // Handled here, never sent: as good as taken.
+            opts.onInputAccepted?.(null);
             messages.end();
             return null;
         }
@@ -433,6 +444,7 @@ export async function claudeRemote(opts: {
         // Push first: an optional call would short-circuit its argument when
         // no hook is set, and the message must reach the prompt regardless.
         const submittedUuid = pushUserMessage(next.message);
+        turnUuids.add(submittedUuid);
         if (specialCommand.type === 'compact') {
             beginCompactCommand(submittedUuid, true);
         }
@@ -711,6 +723,7 @@ export async function claudeRemote(opts: {
                 mode = next.mode;
                 specialCommand = nextSpecialCommand;
                 const followUpUuid = pushUserMessage(next.message);
+                turnUuids.add(followUpUuid);
                 if (waitingForClearFollowUp && nextSpecialCommand.type === null && !clearAlias) {
                     clearFollowUp = { uuid: followUpUuid, sessionId: currentSessionId, command: nativeCommand };
                     waitingForClearFollowUp = nativeCommand !== undefined;
@@ -969,6 +982,8 @@ export async function claudeRemote(opts: {
             if (message.type === 'user' && (message as SDKUserMessage).isReplay === true) {
                 const uuid = (message as SDKUserMessage).uuid;
                 if (uuid && pushedUuids.delete(uuid)) {
+                    // The agent's receipt for a prompt that is a turn.
+                    if (turnUuids.delete(uuid)) opts.onInputAccepted?.(uuid);
                     const resolveSteer = pendingSteers.get(uuid);
                     if (resolveSteer) {
                         pendingSteers.delete(uuid);

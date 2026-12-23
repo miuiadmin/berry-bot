@@ -1,4 +1,4 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
@@ -196,6 +196,82 @@ export function decodeZstdFramesTolerant(raw: Buffer): Buffer {
         const { parts } = decodeFramesByLength(raw)
         if (parts.length === 0) throw error
         return parts.length === 1 ? parts[0]! : Buffer.concat(parts)
+    }
+}
+
+/** How much of the file the frame walk holds at a time while it reads headers. */
+const WALK_WINDOW_BYTES = 256 * 1024
+
+
+/**
+ * Where each whole frame of a multi-frame zstd file begins and ends, oldest first. The frames are found by walking
+ * their headers with small positioned reads out of a window of the file (a frame's length is in its block headers,
+ * which nothing compresses), so a long file is neither read nor decoded whole to find its end. `null` when the file
+ * cannot be read; a tail torn by a crash, and anything after it, is left out.
+ */
+export function listZstdFrames(path: string): Array<{ start: number; end: number }> | null {
+    let handle: number | null = null
+    try {
+        handle = openSync(path, 'r')
+        const size = fstatSync(handle).size
+        // Headers are read a few bytes at a time, thousands of times over a long log: each read comes out of a window
+        // of the file rather than the file.
+        let window: Buffer = Buffer.alloc(0)
+        let windowAt = 0
+        const bytes = (position: number, length: number): Buffer | null => {
+            if (position + length > size) return null
+            if (position < windowAt || position + length > windowAt + window.length) {
+                windowAt = position
+                window = Buffer.alloc(Math.min(WALK_WINDOW_BYTES, size - position))
+                readSync(handle!, window, 0, window.length, position)
+            }
+            return window.subarray(position - windowAt, position - windowAt + length)
+        }
+        const frames: Array<{ start: number; end: number }> = []
+        let offset = 0
+        while (offset < size) {
+            const head = bytes(offset, 18)
+            // Not a frame start: a skippable frame, or a tail torn by a crash. Nothing after it is walked.
+            if (!head || head.readUInt32LE(0) !== ZSTD_MAGIC) break
+            const descriptor = head[4]!
+            if ((descriptor & 0x08) !== 0) break
+            const singleSegment = (descriptor & 0x20) !== 0
+            const contentSizeFlag = descriptor >> 6
+            const dictionaryIdFlag = descriptor & 0x03
+            const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0)
+                : contentSizeFlag === 1 ? 2
+                : contentSizeFlag === 2 ? 4
+                : 8
+            const dictionaryIdBytes = dictionaryIdFlag === 0 ? 0 : dictionaryIdFlag === 1 ? 1 : dictionaryIdFlag === 2 ? 2 : 4
+            let cursor = offset + 5 + (singleSegment ? 0 : 1) + dictionaryIdBytes + contentSizeBytes
+            let lastBlock = false
+            let torn = false
+            while (!lastBlock) {
+                const blockHeader = bytes(cursor, 3)
+                if (!blockHeader) {
+                    torn = true
+                    break
+                }
+                const header = blockHeader[0]! | (blockHeader[1]! << 8) | (blockHeader[2]! << 16)
+                lastBlock = (header & 1) === 1
+                const blockType = (header >> 1) & 0x03
+                if (blockType === 3) {
+                    torn = true
+                    break
+                }
+                cursor += 3 + (blockType === 1 ? 1 : header >> 3)
+            }
+            if (torn) break
+            const end = cursor + ((descriptor & 0x04) !== 0 ? 4 : 0)
+            if (end > size) break
+            frames.push({ start: offset, end })
+            offset = end
+        }
+        return frames
+    } catch {
+        return null
+    } finally {
+        if (handle !== null) closeSync(handle)
     }
 }
 

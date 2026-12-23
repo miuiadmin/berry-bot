@@ -469,6 +469,10 @@ function makeClient() {
         emitMessagesConsumed: vi.fn(),
         emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
+        requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         sendClaudeSessionMessage: vi.fn(),
         keepAlive: vi.fn(),
         emitSessionReady: vi.fn()
@@ -1074,17 +1078,19 @@ describe('cursorAcpRemoteLauncher', () => {
         const stateCalls: Array<[string[], string]> = [];
         let releaseDispatch!: () => void;
         let dispatchParked = false;
-        const client = session.client as unknown as {
-            setSteerDeliveryState: (ids: string[], state: string) => Promise<boolean>;
-        };
-        const setSteerDeliveryState = session.client.setSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
-        setSteerDeliveryState.mockImplementation(async (localIds: string[], state: string) => {
+        const requestSteerDeliveryState = session.client.requestSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
+        const restoreSteerDelivery = session.client.restoreSteerDelivery as unknown as ReturnType<typeof vi.fn>;
+        requestSteerDeliveryState.mockImplementation(async (localIds: string[], state: string) => {
             stateCalls.push([localIds, state]);
             if (state === 'dispatching' && !dispatchParked) {
                 dispatchParked = true;
                 await new Promise<void>(resolve => { releaseDispatch = resolve; });
             }
-            return true;
+            return 'confirmed';
+        });
+        restoreSteerDelivery.mockImplementation(async (localIds: string[]) => {
+            stateCalls.push([localIds, 'queued']);
+            return 'confirmed';
         });
         try {
             session.queue.push('correction', mode, 'steer');
@@ -1103,7 +1109,8 @@ describe('cursorAcpRemoteLauncher', () => {
             expect(await runPromise).toBe('switch');
         } finally {
             releaseDispatch?.();
-            setSteerDeliveryState.mockImplementation(async () => true);
+            requestSteerDeliveryState.mockImplementation(async () => 'confirmed');
+            restoreSteerDelivery.mockImplementation(async () => 'confirmed');
             releasePrompt?.();
             session.queue.close();
             await runPromise.catch(() => {});
@@ -1138,10 +1145,10 @@ describe('cursorAcpRemoteLauncher', () => {
         // make the dispatch itself fail definitively so the restore runs.
         harness.softSteerDispatchError = new Error('stdin closed');
         let releaseStamp!: () => void;
-        const setSteer = session.client.setSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
-        setSteer.mockImplementation(async (_localIds: string[], state: string) => {
-            if (state === 'dispatching') await new Promise<void>(resolve => { releaseStamp = resolve; });
-            return true;
+        const requestSteer = session.client.requestSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
+        requestSteer.mockImplementation(async () => {
+            await new Promise<void>(resolve => { releaseStamp = resolve; });
+            return 'confirmed';
         });
         let releaseCancel!: () => void;
         const backend = vi.mocked(createCursorAcpBackend).mock.results.at(-1)!.value as {
@@ -1176,11 +1183,54 @@ describe('cursorAcpRemoteLauncher', () => {
         } finally {
             releaseStamp?.();
             releaseCancel?.();
-            setSteer.mockImplementation(async () => true);
+            requestSteer.mockImplementation(async () => 'confirmed');
             harness.deferPrompt = null;
             releasePrompt?.();
             session.queue.close();
             await Promise.all([runPromise.catch(() => {}), retry?.catch(() => {})]);
+        }
+    });
+
+    it('writes a steer down before it is sent, and keeps it queued when that cannot be written', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for the
+        // agent" from "it may have" — so one that cannot be made is never sent without.
+        let releasePrompt!: () => void;
+        harness.deferPrompt = new Promise((resolve) => { releasePrompt = resolve; });
+        // The stand-in backend asks `shouldSend` only on its deferred path; the real one asks it before every send.
+        harness.deferBeforeSend = Promise.resolve();
+        const session = makeSession(null, { keepQueueOpen: true });
+        const mode = { permissionMode: 'default' } as EnhancedMode;
+        session.queue.push('first', mode, 'first');
+        const notePromptWritten = session.client.notePromptWritten as unknown as ReturnType<typeof vi.fn>;
+
+        const runPromise = cursorAcpRemoteLauncher(session);
+        try {
+            await vi.waitFor(() => expect(harness.promptCalls).toBe(1));
+            // The turn itself was written down before it went out.
+            expect(notePromptWritten).toHaveBeenCalledWith(['first'], 'first');
+            const handlers = (session.client as unknown as {
+                rpcHandlerManager: { handlers: Map<string, (payload?: unknown) => Promise<unknown>> };
+            }).rpcHandlerManager.handlers;
+
+            notePromptWritten.mockReturnValue(false);
+            session.queue.push('correction', mode, 'steer');
+            await expect(handlers.get(RPC_METHODS.SteerQueuedMessage)!({ localId: 'steer' }))
+                .resolves.toEqual({ steered: false, error: expect.stringContaining('could not be written down before sending') });
+            const backend = vi.mocked(createCursorAcpBackend).mock.results.at(-1)!.value as {
+                beginSoftSteerPrompt: ReturnType<typeof vi.fn>;
+            };
+            // Nothing reached Cursor, so nothing is "outcome unknown": the row is plainly still waiting, here and at the hub.
+            expect(backend.beginSoftSteerPrompt).not.toHaveBeenCalled();
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled();
+            expect(session.client.emitMessagesConsumed).not.toHaveBeenCalledWith(['steer'], { steered: true });
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['steer']);
+            expect(session.queue.size()).toBe(1);
+        } finally {
+            harness.deferPrompt = null;
+            harness.deferBeforeSend = null;
+            releasePrompt();
+            session.queue.close();
+            await runPromise;
         }
     });
 
@@ -1208,6 +1258,42 @@ describe('cursorAcpRemoteLauncher', () => {
         releasePrompt();
         session.queue.close();
         await runPromise;
+    });
+
+    it('leaves a steer waiting and unmarked when the hub does not answer the dispatch', async () => {
+        let releasePrompt!: () => void;
+        harness.deferPrompt = new Promise((resolve) => { releasePrompt = resolve; });
+        const session = makeSession(null, { keepQueueOpen: true });
+        const mode = { permissionMode: 'default' } as EnhancedMode;
+        session.queue.push('first', mode, 'first');
+
+        const requestSteerDeliveryState = session.client.requestSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
+        const runPromise = cursorAcpRemoteLauncher(session);
+        try {
+            await vi.waitFor(() => expect(harness.promptCalls).toBe(1));
+            const handlers = (session.client as unknown as {
+                rpcHandlerManager: { handlers: Map<string, (payload?: unknown) => Promise<unknown>> };
+            }).rpcHandlerManager.handlers;
+
+            requestSteerDeliveryState.mockResolvedValueOnce('unknown');
+            session.queue.push('correction', mode, 'steer');
+            await expect(handlers.get(RPC_METHODS.SteerQueuedMessage)!({ localId: 'steer' }))
+                .resolves.toEqual({ steered: false, error: 'Hub unreachable; the message stays queued' });
+            const backend = vi.mocked(createCursorAcpBackend).mock.results.at(-1)!.value as {
+                beginSoftSteerPrompt: ReturnType<typeof vi.fn>;
+            };
+            expect(backend.beginSoftSteerPrompt).not.toHaveBeenCalled();
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled();
+            expect(session.client.emitMessagesConsumed).not.toHaveBeenCalledWith(['steer'], { steered: true });
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['steer']);
+            expect(session.queue.pendingLocalIds()).toEqual(['steer']);
+        } finally {
+            requestSteerDeliveryState.mockImplementation(async () => 'confirmed');
+            harness.deferPrompt = null;
+            releasePrompt();
+            session.queue.close();
+            await runPromise.catch(() => {});
+        }
     });
 
     it('restores the row when ACP explicitly rejects after dispatch', async () => {
@@ -7477,18 +7563,13 @@ describe('cursorAcpRemoteLauncher', () => {
             rpcHandlerManager: { handlers: Map<string, (payload?: unknown) => Promise<unknown>> };
         }).rpcHandlerManager.handlers;
         let releaseQueued: (() => void) | undefined;
-        const setSteer = session.client.setSteerDeliveryState as unknown as ReturnType<typeof vi.fn>;
+        const restoreSteerDelivery = session.client.restoreSteerDelivery as unknown as ReturnType<typeof vi.fn>;
         try {
             await vi.waitFor(() => expect(harness.promptCalls).toBe(1));
-            // Park the restore's durable 'queued' persist (the 2nd steer
-            // state call; the 1st is the 'dispatching' stamp).
-            let steerStateCalls = 0;
-            setSteer.mockImplementation(async (_ids: unknown[], state: string) => {
-                steerStateCalls += 1;
-                if (state === 'queued' && steerStateCalls === 2) {
-                    await new Promise<void>(resolve => { releaseQueued = resolve; });
-                }
-                return true;
+            // Park the restore's durable 'queued' persist.
+            restoreSteerDelivery.mockImplementation(async () => {
+                await new Promise<void>(resolve => { releaseQueued = resolve; });
+                return 'confirmed';
             });
             session.queue.push('correction', mode, 'steer');
             const steering = handlers.get(RPC_METHODS.SteerQueuedMessage)!({ localId: 'steer' }) as Promise<{ steered: boolean; error?: string }>;
@@ -7509,7 +7590,7 @@ describe('cursorAcpRemoteLauncher', () => {
             expect(await runPromise).toBe('switch');
         } finally {
             harness.softSteerDispatchError = null;
-            setSteer.mockImplementation(async () => true);
+            restoreSteerDelivery.mockImplementation(async () => 'confirmed');
             releasePrompt?.();
             session.queue.close();
             await runPromise.catch(() => {});

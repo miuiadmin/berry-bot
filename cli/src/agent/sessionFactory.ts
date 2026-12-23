@@ -18,6 +18,8 @@ import { CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES } from '@berry/proto
 import { hasStableProcessIdentity } from '@/utils/codeIdentity'
 import { resolveDshHistoricalToolchain } from '@/dsh/utils/dshHistoricalForkSupport'
 import { exportBerryBotEnv, exportBerrySessionEnv } from '@/agent/berrySessionEnv'
+import { WRITE_AHEAD_FLAVORS } from '@/api/dispatchJournal'
+import { AGENT_RECORD_FLAVORS } from '@/api/deliveryEvidence'
 import packageJson from '../../package.json'
 
 export { BERRY_SESSION_ID_ENV, BERRY_BOT_ID_ENV, exportBerrySessionEnv, exportBerryBotEnv, exportBerryHubAuthEnv } from '@/agent/berrySessionEnv'
@@ -53,6 +55,35 @@ export type SessionBootstrapOptions = {
 }
 
 /** Hub create/load accepts optional `id` only as UUID — match that gate. */
+/** What a flavor's session client is asked for at construction, on account of how its launcher accounts for prompts. */
+type DeliveryRecordOptions = { dispatchJournal?: true; agentRecord?: true }
+
+/**
+ * Whether this flavor's session keeps the write-ahead record of what became of each prompt on its way into the agent.
+ * Decided here, before the session's socket connects, and not by the launcher when it starts: the connection's first
+ * heartbeat must already carry it, because that is the heartbeat on which the hub decides what to do with the rows the
+ * previous process left behind (`SyncEngine.observeDeliveryEpoch`). Only a launcher that writes the record before every
+ * byte it sends may have its flavor in `WRITE_AHEAD_FLAVORS`.
+ *
+ * `agentRecord` says the launcher can read the agent's own record back (`AGENT_RECORD_FLAVORS`): it too is read before
+ * the first prompt arrives, because a prompt replayed on connection is looked up in that record before it is run.
+ */
+function deliveryRecordOptionsFor(flavor: string): DeliveryRecordOptions | undefined {
+    const options: DeliveryRecordOptions = {}
+    if (WRITE_AHEAD_FLAVORS.has(flavor)) options.dispatchJournal = true
+    if (AGENT_RECORD_FLAVORS.has(flavor)) options.agentRecord = true
+    return Object.keys(options).length > 0 ? options : undefined
+}
+
+/**
+ * The session's client, with the record asked for where the flavor keeps one. For every other flavor the call has
+ * exactly the arguments it had before the record existed.
+ */
+function openSessionClient(api: Pick<ApiClient, 'sessionSyncClient'>, sessionInfo: Session, flavor: string) {
+    const options = deliveryRecordOptionsFor(flavor)
+    return options ? api.sessionSyncClient(sessionInfo, options) : api.sessionSyncClient(sessionInfo)
+}
+
 export function resolveReservedHubSessionId(reservedSessionId: string | undefined): string | undefined {
     if (!reservedSessionId) return undefined
     const parsed = HubReservedSessionIdSchema.safeParse(reservedSessionId)
@@ -316,7 +347,7 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
         )
     }
 
-    const session = api.sessionSyncClient(sessionInfo)
+    const session = openSessionClient(api, sessionInfo, options.flavor)
 
     if (options.exportSessionEnv !== false) {
         exportBerrySessionEnv(sessionInfo.id)
@@ -493,7 +524,7 @@ export async function bootstrapExistingSession(options: {
     }
     const metadata = buildUpdatedMetadata(sessionInfo.metadata)
 
-    const session = api.sessionSyncClient(sessionInfo)
+    const session = openSessionClient(api, sessionInfo, options.flavor)
     session.updateMetadata(buildUpdatedMetadata)
     if (options.requireMetadataFlush?.(sessionInfo.metadata) && !await session.flushMetadata()) {
         throw new Error('Unable to persist existing-session metadata')

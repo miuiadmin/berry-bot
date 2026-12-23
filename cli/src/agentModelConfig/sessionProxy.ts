@@ -16,7 +16,7 @@ import { logger } from '@/ui/logger'
 import { resolveDynamicModelRelayUrl } from '@/api/hubEntryManager'
 import type { CatalogDshRoute } from './sessionLaunch'
 import { MODEL_RELAY_CONTENT_TYPE, deframingFetch, hasZstdSupport, zstdCompressRelay } from './relayFrames'
-import { ttlExpired, ttlUntil, waitBlocks, waitExpired, waitFor, type Ttl, type Wait } from '@berry/protocol/wait'
+import { ttlExpired, ttlUntil, waitBlocks, waitExpired, waitRemainingMs, waitFor, waitUntil, type Ttl, type Wait } from '@berry/protocol/wait'
 
 export type ClaudeProxyUpstream = {
     baseUrl: string
@@ -47,6 +47,13 @@ export type SessionModelProxyOptions = {
     hubEntries?: readonly string[]
     /** How long an entry that could not be connected to is left alone. */
     entryHoldDownMs?: number
+    /**
+     * How long a request is held when no upstream could be connected to, with the entries tried again meanwhile, before
+     * the proxy answers that the gateway could not be reached. `0` answers at once, as before 2026-12-24.
+     */
+    upstreamWaitMs?: number
+    /** Delay before each further try of the entries while a request is held; the last value repeats. */
+    upstreamRetryDelaysMs?: readonly number[]
     now?: () => number
     /** Optional dynamic hub entry resolver for `/cli/model-call/` relay URLs (defaults to shared HubEntryManager + active-hub-entry.json). */
     resolveHubEntry?: () => string | null
@@ -56,9 +63,54 @@ const DEFAULT_MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024 // 64 MiB (covers base64
 
 /** How long an entry of the hub that could not be connected to is left alone (a minute: the runner itself comes back to its primary entry after half an hour at the soonest). */
 export const DEFAULT_ENTRY_HOLD_DOWN_MS = 60_000
+/**
+ * How long a request no upstream answered is held while the entries are tried again. A drop of the line used to fail
+ * a running turn within seconds, and the agent spent its own retry budget just as fast (2026-12-22); five minutes
+ * covers a short drop without hiding an outage from the agent for long.
+ */
+export const DEFAULT_UPSTREAM_WAIT_MS = 5 * 60_000
+/** Delay before each further try of the entries while a request is held; the last value repeats. */
+export const DEFAULT_UPSTREAM_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 15_000, 30_000]
+/** The variable that says how long a request is held instead of failing at once (milliseconds; `0` turns the hold off). */
+export const BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV = 'BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS'
+const UPSTREAM_WAIT_SOURCE = 'session-proxy:upstream-wait'
 /** TTL for cached per-(hubEntry, gatewayKey) relay capabilities (10 minutes). */
 export const RELAY_CAPS_TTL_MS = 10 * 60_000
 const MAX_RELAY_CAPS_ENTRIES = 512
+
+/** Delay before the `retry`-th further try of the entries while a request is held (1-based). */
+export function upstreamRetryDelayMs(retry: number, delays: readonly number[] = DEFAULT_UPSTREAM_RETRY_DELAYS_MS): number {
+    if (delays.length === 0) return 0
+    return delays[Math.min(Math.max(retry, 1), delays.length) - 1]!
+}
+
+/**
+ * Read `BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS`: how long a request no upstream answered is held, in milliseconds.
+ * Anything but a non-negative integer falls back to the default.
+ */
+export function resolveUpstreamWaitMs(raw: string | undefined, fallback: number = DEFAULT_UPSTREAM_WAIT_MS): number {
+    if (raw === undefined || raw.trim() === '') return fallback
+    if (!/^\d+$/.test(raw.trim())) return fallback
+    const value = Number(raw.trim())
+    return Number.isSafeInteger(value) ? value : fallback
+}
+
+/** Resolve after `ms`, or as soon as `signal` aborts — so that a cancelled turn, or a client that gave up, never sits out a held request's wait. */
+function holdFor(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+        const settle = () => {
+            clearTimeout(timer)
+            signal.removeEventListener('abort', settle)
+            resolve()
+        }
+        const timer = setTimeout(settle, ms)
+        if (signal.aborted) {
+            settle()
+            return
+        }
+        signal.addEventListener('abort', settle, { once: true })
+    })
+}
 
 /** Extract `(hubEntry, agent:sourceId)` cache key from a `/cli/model-call/` URL; `null` for direct gateway URLs. */
 function parseRelayCacheKey(url: string): string | null {
@@ -320,6 +372,9 @@ export class SessionModelProxy {
     /** A hub entry held down after a connect failure: a `Wait` per entry, read through `waitBlocks`/`waitExpired`. */
     private readonly entryDownWait = new Map<string, Wait>()
     private readonly entryHoldDownMs: number
+    /** How long a request is held when no upstream could be connected to (also a `Wait` per held request, see `handleRequest`); `0` answers with a failure at once. */
+    private readonly upstreamWaitMs: number
+    private readonly upstreamRetryDelaysMs: readonly number[]
     /** Per-(hubEntry, gatewayKey) negotiated relay capabilities cached with a 10-minute TTL. */
     private readonly relayCaps = new Map<string, { caps: Set<string>; ttl: Ttl }>()
     private readonly now: () => number
@@ -351,6 +406,8 @@ export class SessionModelProxy {
         this.maxRequestBodyBytes = options.maxRequestBodyBytes ?? DEFAULT_MAX_REQUEST_BODY_BYTES
         this.hubEntries = normalizeHubEntries(options.hubEntries)
         this.entryHoldDownMs = options.entryHoldDownMs ?? DEFAULT_ENTRY_HOLD_DOWN_MS
+        this.upstreamWaitMs = options.upstreamWaitMs ?? resolveUpstreamWaitMs(process.env[BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV])
+        this.upstreamRetryDelaysMs = options.upstreamRetryDelaysMs ?? DEFAULT_UPSTREAM_RETRY_DELAYS_MS
         this.now = options.now ?? Date.now
         this.resolveHubEntry = options.resolveHubEntry
         this.claudeUpstream = options.claude ? { ...options.claude } : null
@@ -540,7 +597,11 @@ export class SessionModelProxy {
     private setEntryAside(url: string, error: unknown, anotherFollows: boolean): void {
         const entry = this.hubEntryOf(url)
         if (entry === null) return
+        const alreadyAside = this.entryHeldDown(url)
         this.entryDownWait.set(entry, waitFor('session-proxy:entry-down', this.entryHoldDownMs, this.now(), 'retry'))
+        // One that was already left alone says nothing more: the held request's own line (see `handleRequest`) says
+        // that nothing answers, and each further try of the entries would otherwise repeat this for each of them.
+        if (alreadyAside) return
         const code = (error as { code?: unknown } | null)?.code
         logger.info(
             `[session-proxy] The hub's entry ${this.hubEntries.indexOf(entry) + 1} of ${this.hubEntries.length} could not be connected to`
@@ -770,69 +831,103 @@ export class SessionModelProxy {
                 writeJsonError(res, 502, 'api_error', 'Refusing to forward session proxy back to itself')
                 return
             }
-            // Where the request goes, in order: its address on the entry it is on now, then the same path on each
-            // of the hub's other entries. An entry that could not be connected to lately is left out — unless
-            // nothing else is left, when every entry is tried rather than none. Only a connection that comes to
-            // nothing (refused, a name that does not resolve, a timeout, a connection that breaks before any
-            // answer) moves the request on: an entry that answers, with whatever status, has answered. An entry
-            // that would be this proxy itself is not tried: it could only answer with a loop.
-            const candidates = this.entryCandidatesFor(dynamicUpstreamUrl).filter((url) => !isSelfUpstream(url, this.port))
-            const notSetAside = candidates.filter((url) => !this.entryHeldDown(url))
-            const attempts = notSetAside.length > 0 ? notSetAside : candidates
             const rawBodyView = body === null ? undefined : asZeroCopyUint8Array(body)
             const zstdAvailable = hasZstdSupport()
             let compressedReady = false
             let compressedBody: Uint8Array | null = null
             let modelReady = resolved.parsedModel !== undefined
             let parsedModel: string | null = resolved.parsedModel ?? null
-            let upstreamRes: Awaited<ReturnType<typeof fetch>> | undefined
+            /** What the last entry asked threw when none could be connected to. */
             let failure: unknown
-            for (const [index, attemptUrl] of attempts.entries()) {
-                try {
-                    const caps = zstdAvailable ? this.getRelayCaps(attemptUrl) : null
-                    let attemptHeaders = headers
-                    let attemptBody: Uint8Array<ArrayBuffer> | undefined = rawBodyView
-                    if (caps && (caps.has(MODEL_RELAY_CAP_REQ_ZSTD) || caps.has(MODEL_RELAY_CAP_DOWN_ZSTD))) {
-                        attemptHeaders = { ...headers }
-                        if (caps.has(MODEL_RELAY_CAP_DOWN_ZSTD)) {
-                            attemptHeaders[MODEL_RELAY_ACCEPT_ENCODING_HEADER] = 'zstd'
-                        }
-                        if (caps.has(MODEL_RELAY_CAP_REQ_ZSTD) && body !== null && body.byteLength >= MODEL_RELAY_REQ_ZSTD_MIN_BYTES) {
-                            if (!compressedReady) {
-                                compressedReady = true
-                                const z = zstdCompressRelay(rawBodyView!, 3)
-                                if (z && z.byteLength < body.byteLength) {
-                                    compressedBody = z
+            /**
+             * Where the request goes, in order: its address on the entry it is on now, then the same path on each of the
+             * hub's other entries. An entry that could not be connected to lately is left out — unless nothing else is
+             * left, when every entry is tried rather than none. Only a connection that comes to nothing (refused, a name
+             * that does not resolve, a timeout, a connection that breaks before any answer) moves the request on: an entry
+             * that answers, with whatever status, has answered. An entry that would be this proxy itself is not tried:
+             * it could only answer with a loop.
+             *
+             * Says what answered, or `undefined` when no entry could be connected to.
+             */
+            const askEntries = async (): Promise<Awaited<ReturnType<typeof fetch>> | undefined> => {
+                const candidates = this.entryCandidatesFor(dynamicUpstreamUrl).filter((url) => !isSelfUpstream(url, this.port))
+                const notSetAside = candidates.filter((url) => !this.entryHeldDown(url))
+                const attempts = notSetAside.length > 0 ? notSetAside : candidates
+                let answer: Awaited<ReturnType<typeof fetch>> | undefined
+                for (const [index, attemptUrl] of attempts.entries()) {
+                    try {
+                        const caps = zstdAvailable ? this.getRelayCaps(attemptUrl) : null
+                        let attemptHeaders = headers
+                        let attemptBody: Uint8Array<ArrayBuffer> | undefined = rawBodyView
+                        if (caps && (caps.has(MODEL_RELAY_CAP_REQ_ZSTD) || caps.has(MODEL_RELAY_CAP_DOWN_ZSTD))) {
+                            attemptHeaders = { ...headers }
+                            if (caps.has(MODEL_RELAY_CAP_DOWN_ZSTD)) {
+                                attemptHeaders[MODEL_RELAY_ACCEPT_ENCODING_HEADER] = 'zstd'
+                            }
+                            if (caps.has(MODEL_RELAY_CAP_REQ_ZSTD) && body !== null && body.byteLength >= MODEL_RELAY_REQ_ZSTD_MIN_BYTES) {
+                                if (!compressedReady) {
+                                    compressedReady = true
+                                    const z = zstdCompressRelay(rawBodyView!, 3)
+                                    if (z && z.byteLength < body.byteLength) {
+                                        compressedBody = z
+                                    }
+                                }
+                                if (compressedBody) {
+                                    if (!modelReady) {
+                                        modelReady = true
+                                        parsedModel = extractModelName(body)
+                                    }
+                                    attemptHeaders[MODEL_RELAY_BODY_ENCODING_HEADER] = 'zstd'
+                                    attemptHeaders[MODEL_RELAY_RAW_BYTES_HEADER] = String(body.byteLength)
+                                    if (parsedModel) {
+                                        attemptHeaders[MODEL_RELAY_MODEL_HEADER] = parsedModel
+                                    }
+                                    attemptBody = asZeroCopyUint8Array(compressedBody)
                                 }
                             }
-                            if (compressedBody) {
-                                if (!modelReady) {
-                                    modelReady = true
-                                    parsedModel = extractModelName(body)
-                                }
-                                attemptHeaders[MODEL_RELAY_BODY_ENCODING_HEADER] = 'zstd'
-                                attemptHeaders[MODEL_RELAY_RAW_BYTES_HEADER] = String(body.byteLength)
-                                if (parsedModel) {
-                                    attemptHeaders[MODEL_RELAY_MODEL_HEADER] = parsedModel
-                                }
-                                attemptBody = asZeroCopyUint8Array(compressedBody)
-                            }
                         }
+                        answer = await this.fetchImpl(`${attemptUrl}${search}`, {
+                            method: req.method ?? 'POST',
+                            headers: attemptHeaders,
+                            // Zero-copy view over the bounded request buffer (safe across entry retries).
+                            body: attemptBody,
+                            signal: abortController.signal,
+                            redirect: 'manual',
+                        })
+                        break
+                    } catch (error) {
+                        // The agent gave up: not the entry's doing, and nothing is retried.
+                        if (abortController.signal.aborted) throw error
+                        failure = error
+                        this.setEntryAside(attemptUrl, error, index + 1 < attempts.length)
                     }
-                    upstreamRes = await this.fetchImpl(`${attemptUrl}${search}`, {
-                        method: req.method ?? 'POST',
-                        headers: attemptHeaders,
-                        // Zero-copy view over the bounded request buffer (safe across entry retries).
-                        body: attemptBody,
-                        signal: abortController.signal,
-                        redirect: 'manual',
-                    })
-                    break
-                } catch (error) {
-                    // The agent gave up: not the entry's doing, and nothing is retried.
-                    if (abortController.signal.aborted) throw error
-                    failure = error
-                    this.setEntryAside(attemptUrl, error, index + 1 < attempts.length)
+                }
+                return answer
+            }
+
+            let upstreamRes = await askEntries()
+            if (upstreamRes === undefined && failure !== undefined && !abortController.signal.aborted && this.upstreamWaitMs > 0) {
+                // No entry could be connected to: that is the line down, not the gateway's answer. The request is held
+                // and the entries are tried again — an entry that answers, with whatever status, ends the hold — until
+                // the wait runs out, when the request fails as it would have at once. No further try starts after the
+                // wait's end; a try that started before it is allowed to finish.
+                const wait = waitUntil(UPSTREAM_WAIT_SOURCE, this.now() + this.upstreamWaitMs, 'settle')
+                const heldSince = this.now()
+                const lastCode = (failure as { code?: unknown } | null)?.code
+                logger.info(
+                    `[session-proxy] No upstream could be connected to${typeof lastCode === 'string' ? ` (${lastCode})` : ''}`
+                    + `; the request is held for up to ${Math.round(this.upstreamWaitMs / 1000)} s and they are tried again`
+                )
+                for (let retry = 1; upstreamRes === undefined; retry += 1) {
+                    await holdFor(Math.min(upstreamRetryDelayMs(retry, this.upstreamRetryDelaysMs), waitRemainingMs(wait, this.now())), abortController.signal)
+                    if (abortController.signal.aborted || waitExpired(wait, this.now())) break
+                    upstreamRes = await askEntries()
+                }
+                const heldForSeconds = Math.round((this.now() - heldSince) / 1000)
+                if (upstreamRes !== undefined) {
+                    logger.info(`[session-proxy] An upstream answered again after the request had been held for ${heldForSeconds} s; it goes on`)
+                } else if (!abortController.signal.aborted) {
+                    logger.info(`[session-proxy] Still no upstream after ${heldForSeconds} s; the request is answered with a failure`)
                 }
             }
             if (upstreamRes === undefined) throw failure

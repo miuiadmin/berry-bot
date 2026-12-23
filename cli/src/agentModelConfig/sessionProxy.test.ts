@@ -13,10 +13,14 @@ import {
 } from '@berry/protocol/modelCatalog'
 import { HubEntryManager, getSharedHubEntryManager, resetSharedHubEntryManagerForTests, setSharedHubEntryManager } from '@/api/hubEntryManager'
 import {
+    BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV,
+    DEFAULT_UPSTREAM_WAIT_MS,
     RELAY_CAPS_TTL_MS,
     SessionModelProxy,
     extractClaudeProxyUpstream,
     mergeLoopbackNoProxy,
+    resolveUpstreamWaitMs,
+    upstreamRetryDelayMs,
 } from './sessionProxy'
 import { safeZstdDecompressRelay, zstdCompressRelay } from './relayFrames'
 
@@ -424,7 +428,8 @@ describe('SessionModelProxy', () => {
     })
 
     it('blocks self-forwarding loops (502) and never leaks keys in 502 error bodies', async () => {
-        const proxy = await SessionModelProxy.start()
+        // The hold is off here: this is about what the failure answer says, not when it comes.
+        const proxy = await SessionModelProxy.start({ upstreamWaitMs: 0 })
         proxies.push(proxy)
         proxy.setClaudeUpstream({
             baseUrl: proxy.claudeBaseUrl,
@@ -831,13 +836,14 @@ describe('the hub has more than one entry', () => {
         expect(proxy.entriesSetAsideUntil()).toEqual(new Map())
     })
 
-    it('when every entry refuses, the call fails as it does today, and every entry is set aside', async () => {
+    it('when every entry refuses and the hold is off, the call fails at once, and every entry is set aside', async () => {
         const deadA = await refusedPort()
         const deadB = await refusedPort()
         const { fetch: noted, asked } = notingFetch()
         const proxy = await SessionModelProxy.start({
             claude: { baseUrl: `${deadA}/cli/model-call/claude/src_aaaaaaaa`, authEnvName: 'ANTHROPIC_AUTH_TOKEN', apiKey: TOKEN },
             hubEntries: [deadA, deadB],
+            upstreamWaitMs: 0,
             fetch: noted,
         })
         proxies.push(proxy)
@@ -877,7 +883,7 @@ describe('the hub has more than one entry', () => {
         expect(asked[asked.length - 1]).toBe(`${live.url}/cli/model-call/dsh/src_cccccccc/v1/messages`)
     })
 
-    it('with the one entry it was started with, nothing changes: one attempt, however it fails', async () => {
+    it('with the one entry it was started with, the ladder is that one entry: it is asked once per try, however it fails', async () => {
         const dead = await refusedPort()
         const other = await startEntry(framedOk)
         for (const hubEntries of [undefined, [dead]]) {
@@ -885,6 +891,7 @@ describe('the hub has more than one entry', () => {
             const proxy = await SessionModelProxy.start({
                 claude: { baseUrl: `${dead}/cli/model-call/claude/src_aaaaaaaa`, authEnvName: 'ANTHROPIC_AUTH_TOKEN', apiKey: TOKEN },
                 hubEntries,
+                upstreamWaitMs: 0,
                 fetch: noted,
             })
             proxies.push(proxy)
@@ -893,12 +900,13 @@ describe('the hub has more than one entry', () => {
             expect(asked).toEqual([`${dead}/cli/model-call/claude/src_aaaaaaaa/v1/messages?beta=true`])
             expect(proxy.entriesSetAsideUntil()).toEqual(new Map())
         }
-        // An address that is not one of the entries (a gateway this machine holds the key for) is asked once, whatever the table.
+        // An address that is not one of the entries (a gateway this machine holds the key for) is asked once per try, whatever the table.
         const { fetch: noted, asked } = notingFetch()
         const gw = await refusedPort()
         const proxy = await SessionModelProxy.start({
             claude: { baseUrl: `${gw}/v1`, authEnvName: 'ANTHROPIC_AUTH_TOKEN', apiKey: 'sk-own-key' },
             hubEntries: [dead, other.url],
+            upstreamWaitMs: 0,
             fetch: noted,
         })
         proxies.push(proxy)
@@ -924,6 +932,161 @@ describe('the hub has more than one entry', () => {
         expect(BERRY_HUB_ENTRIES_ENV in env).toBe(false)
         expect(env.BERRY_HUB_ENTRY).toBe('https://a.example.com')
         expect(hubEntriesFromEnv({ [BERRY_HUB_ENTRIES_ENV]: JSON.stringify(Array.from({ length: 40 }, (_, i) => `https://h${i}.example.com`)) })).toBeUndefined()
+    })
+
+    // The line down: no entry can be connected to. That is not the gateway's answer, so the request is held and the
+    // entries tried again, for a while that has an end (2026-12-22: a dropped line failed a running turn in seconds).
+    describe('and none can be connected to', () => {
+        const PATH = '/cli/model-call/claude/src_aaaaaaaa/v1/messages?beta=true'
+        const on = (entry: string) => ({ baseUrl: `${entry}/cli/model-call/claude/src_aaaaaaaa`, authEnvName: 'ANTHROPIC_AUTH_TOKEN' as const, apiKey: TOKEN })
+
+        /**
+         * A fetch that stands in for the line. While it is down every address is refused, as a dropped line refuses
+         * them (the error Bun and Node hand on for a connection that never opened); each address asked is noted, and
+         * once the line is back it does the real thing.
+         */
+        function line(onAsked?: () => void): { fetch: typeof globalThis.fetch; asked: string[]; back(): void } {
+            const asked: string[] = []
+            const state = { down: true }
+            const standing = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+                asked.push(url)
+                onAsked?.()
+                if (state.down) throw Object.assign(new TypeError('fetch failed'), { code: 'ECONNREFUSED' })
+                return fetch(input, init)
+            }) as typeof globalThis.fetch
+            return { fetch: standing, asked, back: () => { state.down = false } }
+        }
+
+        it('the request is held and the entries tried again, and goes on whole once an entry answers: the body to the byte, exactly once', async () => {
+            const a = await startEntry(framedOk)
+            const b = await startEntry(framedOk)
+            const wire = line()
+            const proxy = await SessionModelProxy.start({ claude: on(a.url), hubEntries: [a.url, b.url], upstreamRetryDelaysMs: [5, 5, 5], fetch: wire.fetch })
+            proxies.push(proxy)
+            // The body: non-ASCII and long enough to be worth a byte-for-byte comparison.
+            const body = JSON.stringify({ model: 'made-up-model', messages: [{ role: 'user', content: '字节能一样吗 '.repeat(400) }], stream: true })
+
+            const pending = call(proxy, body)
+            // Each try asks both entries in order, and goes on trying: while nothing answers, none is left out.
+            await vi.waitFor(() => expect(wire.asked.length).toBeGreaterThanOrEqual(6))
+            expect(wire.asked.slice(0, 4)).toEqual([`${a.url}${PATH}`, `${b.url}${PATH}`, `${a.url}${PATH}`, `${b.url}${PATH}`])
+            expect(a.seen).toEqual([])
+            expect(b.seen).toEqual([])
+
+            wire.back()
+            const res = await pending
+            expect(res.status).toBe(200)
+            expect(await res.json()).toEqual(JSON.parse(body))
+            // The line is back: the first entry of that try answered, and it is the only one that ever saw the request.
+            expect(wire.asked.at(-1)).toBe(`${a.url}${PATH}`)
+            expect(a.seen).toHaveLength(1)
+            expect(Buffer.compare(a.seen[0]!.body, Buffer.from(body, 'utf8'))).toBe(0)
+            expect(b.seen).toEqual([])
+        })
+
+        it('the hold has an end: with nothing answering until it passes, the call fails as it would have at once, and nothing is asked after it', async () => {
+            // The clock moves only when an address is asked, so where the hold ends is exact: two more tries, then no more.
+            let clock = 1_000_000
+            const wire = line(() => { clock += 25 })
+            const proxy = await SessionModelProxy.start({
+                claude: on('http://a.example.com'), hubEntries: ['http://a.example.com', 'http://b.example.com'],
+                upstreamWaitMs: 60, upstreamRetryDelaysMs: [10, 10, 10], now: () => clock, fetch: wire.fetch,
+            })
+            proxies.push(proxy)
+
+            const res = await call(proxy, '{}')
+            expect(res.status).toBe(502)
+            // The proxy's own answer, saying what happened and nothing of the key.
+            expect(res.headers.get('x-hapi-session-proxy')).toBe('upstream-failed')
+            const text = await res.text()
+            expect(text).not.toContain(TOKEN)
+            expect((JSON.parse(text) as { error: { message: string } }).error.message).toBe('Upstream model gateway request failed')
+            expect(wire.asked).toEqual([
+                `http://a.example.com${PATH}`, `http://b.example.com${PATH}`,
+                `http://a.example.com${PATH}`, `http://b.example.com${PATH}`,
+                `http://a.example.com${PATH}`, `http://b.example.com${PATH}`,
+            ])
+            expect(proxy.abortInFlight()).toBe(0)
+        })
+
+        it('a cancelled turn is not held: the wrapper saying so ends the hold at once, and nothing is asked again', async () => {
+            const wire = line()
+            // One entry, no table: the hold is not a matter of how many entries there are.
+            const proxy = await SessionModelProxy.start({ claude: on('http://a.example.com'), upstreamRetryDelaysMs: [20, 20, 20], fetch: wire.fetch })
+            proxies.push(proxy)
+
+            const pending = call(proxy, '{}')
+            await vi.waitFor(() => expect(wire.asked.length).toBeGreaterThanOrEqual(2))
+            expect(proxy.abortInFlight()).toBe(1)
+            await expect(pending).rejects.toThrow()
+            const askedWhenStopped = wire.asked.length
+            await new Promise<void>((resolve) => setTimeout(resolve, 80))
+            expect(wire.asked).toHaveLength(askedWhenStopped)
+            expect(proxy.abortInFlight()).toBe(0)
+        })
+
+        it('an error status is an answer: the call is not held, and nothing is tried again', async () => {
+            const failing = await startEntry((res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"error":"overloaded"}') })
+            const { fetch: noted, asked } = notingFetch()
+            const proxy = await SessionModelProxy.start({ claude: on(failing.url), hubEntries: [failing.url], fetch: noted })
+            proxies.push(proxy)
+
+            const res = await call(proxy, '{}')
+            expect(res.status).toBe(500)
+            expect(await res.text()).toBe('{"error":"overloaded"}')
+            expect(asked).toHaveLength(1)
+            expect(failing.seen).toHaveLength(1)
+            expect(proxy.entriesSetAsideUntil()).toEqual(new Map())
+        })
+
+        it('an answer that breaks after it began is not asked for again: the agent\'s connection breaks, and it is never given a second answer', async () => {
+            const cutting = await startEntry((res) => {
+                res.writeHead(200, { 'content-type': FRAMED })
+                res.write(relayHead(200, { 'content-type': 'text/event-stream' }))
+                res.write(relayData('event: message_start\n'))
+                // The line drops mid-answer: no END frame.
+                setTimeout(() => res.destroy(), 15)
+            })
+            const { fetch: noted, asked } = notingFetch()
+            const proxy = await SessionModelProxy.start({ claude: on(cutting.url), hubEntries: [cutting.url], fetch: noted })
+            proxies.push(proxy)
+
+            const res = await call(proxy, '{}')
+            expect(res.status).toBe(200)
+            await expect(res.text()).rejects.toThrow()
+            expect(asked).toHaveLength(1)
+            expect(cutting.seen).toHaveLength(1)
+        })
+
+        it('the variable is read when the proxy starts: with it at 0, a refused upstream fails at once', async () => {
+            const dead = await refusedPort()
+            const previous = process.env[BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV]
+            process.env[BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV] = '0'
+            try {
+                const proxy = await SessionModelProxy.start({ claude: on(dead) })
+                proxies.push(proxy)
+                expect((await call(proxy, '{}')).status).toBe(502)
+            } finally {
+                if (previous === undefined) delete process.env[BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV]
+                else process.env[BERRY_SESSION_PROXY_UPSTREAM_WAIT_MS_ENV] = previous
+            }
+        })
+
+        it('the hold is five minutes by default, and its delays are named', () => {
+            expect(DEFAULT_UPSTREAM_WAIT_MS).toBe(5 * 60_000)
+            expect(resolveUpstreamWaitMs(undefined)).toBe(DEFAULT_UPSTREAM_WAIT_MS)
+            expect(resolveUpstreamWaitMs('')).toBe(DEFAULT_UPSTREAM_WAIT_MS)
+            expect(resolveUpstreamWaitMs(' 0 ')).toBe(0)
+            expect(resolveUpstreamWaitMs('90000')).toBe(90_000)
+            for (const raw of ['-1', '1.5', 'five', '99999999999999999999']) expect(resolveUpstreamWaitMs(raw)).toBe(DEFAULT_UPSTREAM_WAIT_MS)
+            expect(upstreamRetryDelayMs(0)).toBe(1_000)
+            expect(upstreamRetryDelayMs(1)).toBe(1_000)
+            expect(upstreamRetryDelayMs(6)).toBe(30_000)
+            expect(upstreamRetryDelayMs(50)).toBe(30_000)
+            expect(upstreamRetryDelayMs(3, [5, 7])).toBe(7)
+            expect(upstreamRetryDelayMs(1, [])).toBe(0)
+        })
     })
 })
 
@@ -1043,7 +1206,7 @@ describe('the hub has more than one entry, and the runner moves', () => {
             // An address built on an entry nothing here knows (a gateway reached as if it were the hub's) is sent as it is: refused, not moved.
             const strayEntry = await refusedPort()
             process.env.BERRY_HUB_ENTRY = strayEntry
-            const stray = await SessionModelProxy.start({ claude: claudeOn(strayEntry) })
+            const stray = await SessionModelProxy.start({ claude: claudeOn(strayEntry), upstreamWaitMs: 0 })
             proxies.push(stray)
             expect((await call(stray)).status).toBe(502)
             expect(second.seen).toEqual([PATH])

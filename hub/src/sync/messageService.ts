@@ -330,7 +330,13 @@ export class MessageService {
         /** Hub-wide `translateInputByDefault`, used when a session has no explicit choice. */
         private readonly readTranslateInputDefault?: () => Promise<boolean>,
         private readonly taskDeliveryHeld?: (sessionId: string, localId: string) => boolean,
-        private readonly logCancelProbe: (event: string, detail: Record<string, unknown>) => void = console.info
+        private readonly logCancelProbe: (event: string, detail: Record<string, unknown>) => void = console.info,
+        /**
+         * Which waiting rows were handed to a session's process, and on which socket: a first hand-over, a replay, or a
+         * scheduled message come due. The engine keeps that record: it is what separates "still waiting" from "handed
+         * over and refused" when the process answers `unknown` (2026-12-22 — see `SyncEngine.verifyDelivery`).
+         */
+        private readonly noteQueuedHandedOver?: (sessionId: string, localIds: string[], socketId: string | undefined) => void
     ) {
     }
 
@@ -1993,6 +1999,8 @@ export class MessageService {
                 }
             }
             this.io.of('/cli').to(`session:${actualSessionId}`).emit('update', update)
+            // A first hand-over is one too: from here the hub knows it gave this very row to this very connection.
+            this.noteHandedOver(actualSessionId, [msg])
             this.emitSessionWakeIfDisconnected(actualSessionId)
         }
 
@@ -2017,10 +2025,16 @@ export class MessageService {
         return { actualSessionId, createdAt: msg.createdAt, ...(alreadyInvoked ? { alreadyInvoked: true as const } : {}) }
     }
 
-    /** Replay durable immediate prompts whenever their CLI session attaches. */
-    replayImmediateQueuedMessages(sessionId: string): number {
+    /**
+     * Replay durable immediate prompts whenever their CLI session attaches — and on every heartbeat. `skipLocalIds`
+     * names rows the process has just said it holds (`heldLocalIds` on that heartbeat): they are left out, and the
+     * whole text of a prompt already in the process's queue is not sent again every ten seconds (2026-12-24). Only a
+     * heartbeat passes it; the replay on connect and on `ready` is always whole.
+     */
+    replayImmediateQueuedMessages(sessionId: string, skipLocalIds?: ReadonlySet<string>): number {
         const queued = this.store.messages.getImmediateQueuedLocalMessages(sessionId)
-            .filter((msg) => !this.isDeliverySuppressed(sessionId, msg.localId))
+            .filter((msg) => !this.isDeliverySuppressed(sessionId, msg.localId)
+                && !skipLocalIds?.has(msg.localId ?? ''))
         if (queued.length === 0 || this.store.isOpenCodeClearDeliveryGated(sessionId)) return 0
         for (const msg of queued) {
             const update = {
@@ -2041,6 +2055,7 @@ export class MessageService {
             }
             this.io.of('/cli').to(`session:${sessionId}`).emit('update', update)
         }
+        this.noteHandedOver(sessionId, queued)
         return queued.length
     }
 
@@ -2069,7 +2084,21 @@ export class MessageService {
             }
             this.io.of('/cli').to(`session:${sessionId}`).emit('update', update)
         }
+        this.noteHandedOver(sessionId, queued)
         return queued.length
+    }
+
+    /**
+     * Report a replay to the engine, with the one socket that received it. A room nobody is in, or one a shared
+     * process shares, hands nothing to anyone in particular: no socket is reported, and nothing is owed.
+     */
+    private noteHandedOver(sessionId: string, rows: ReadonlyArray<{ localId: string | null }>): void {
+        if (!this.noteQueuedHandedOver) return
+        const localIds = rows.flatMap((row) => typeof row.localId === 'string' ? [row.localId] : [])
+        if (localIds.length === 0) return
+        const members = this.io.of('/cli').adapter?.rooms?.get(`session:${sessionId}`)
+        const socketId = members?.size === 1 ? members.values().next().value as string : undefined
+        this.noteQueuedHandedOver(sessionId, localIds, socketId)
     }
 
     /** Called by the hub 5-second tick (syncEngine.expireInactive).
@@ -2129,6 +2158,7 @@ export class MessageService {
                 }
             }
             this.io.of('/cli').to(`session:${msg.sessionId}`).emit('update', update)
+            this.noteHandedOver(msg.sessionId, [msg])
             this.emitSessionWakeIfDisconnected(msg.sessionId)
             releasedSessionIds.add(msg.sessionId)
             // NOTE: do NOT call markMessagesInvoked here (pitfall #2).

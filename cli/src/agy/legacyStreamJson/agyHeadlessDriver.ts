@@ -726,7 +726,13 @@ export class AgyHeadlessDriver extends RemoteLauncherBase {
         try {
             if (stream.closed) finalize(stream.closeCode);
             else if (signal.aborted || stream.retiring) await stream.retire();
-            else stream.writePrompt(prompt);
+            else {
+                // Written down before the fact (`DispatchJournal`), right before the prompt goes to the agent process.
+                // The turn is under way: it goes out whether or not the record could be made, and one that could not
+                // leaves nothing false behind (ApiSessionClient.notePromptWritten) — "unknown" later, never a false "never sent".
+                this.session.client.notePromptWritten(localIds, prompt);
+                stream.writePrompt(prompt);
+            }
             await completed;
         } finally {
             if (stream.onLine === handleLine) stream.onLine = null;

@@ -239,16 +239,26 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 if (!session.queue.beginReservationDispatch(taken)) {
                     return { steered: false, error: 'Steer cancelled' };
                 }
-                const dispatchStatePersisted = await session.client.setSteerDeliveryState([localId], 'dispatching');
-                if (!dispatchStatePersisted) {
+                const dispatch = await session.client.requestSteerDeliveryState([localId], 'dispatching');
+                if (dispatch !== 'confirmed') {
+                    // `unknown` is "the hub never answered", which is not a fact about its row: nothing was steered, and
+                    // the row — wherever the hub keeps it — is not something this process keeps as "outcome unknown".
+                    // Marking it that way made every later replay of it a duplicate to refuse (2026-12-22).
+                    if (dispatch === 'unknown') {
+                        void session.client.restoreSteerDelivery([localId]);
+                        session.queue.restoreReservation(taken);
+                        return { steered: false, error: 'Hub unreachable; the message stays queued' };
+                    }
                     session.queue.markReservationIndeterminate(taken);
                     session.client.emitSteerIndeterminate([localId]);
                     return { steered: false, error: 'Steer state is indeterminate' };
                 }
                 const restoreQueuedReservation = async (): Promise<boolean> => {
                     if (!taken.originIndeterminate) {
-                        const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                        if (!persisted) {
+                        const restored = await session.client.restoreSteerDelivery([localId]);
+                        // `unknown` is left owed to the hub and said again when it answers; only its own `denied` is a
+                        // refusal to record.
+                        if (restored === 'denied') {
                             session.queue.markReservationIndeterminate(taken);
                             session.client.emitSteerIndeterminate([localId]);
                             return false;
@@ -271,6 +281,13 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
 
                 const deliveredText = session.expandSkillReference(taken.item.message);
                 session.client.notePendingHubPromptEcho(deliveredText, [localId]);
+                // Written down before the fact (`DispatchJournal`). A record that cannot be made leaves nothing false
+                // behind (ApiSessionClient.notePromptWritten), and the steer is not started: it stays queued.
+                if (!session.client.notePromptWritten([localId], deliveredText)) {
+                    session.client.discardPendingHubPromptEcho(localId);
+                    await restoreQueuedReservation();
+                    return { steered: false, error: 'The message could not be written down before sending (is the disk full or read-only?); it stays queued' };
+                }
                 const delivery = active.target.steer(deliveredText);
                 if (!delivery) {
                     session.client.discardPendingHubPromptEcho(localId);
@@ -566,16 +583,25 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 // Tracks the most recent message batch handed to the SDK via
                 // nextMessage() that has not yet been confirmed complete by a
                 // following onReady(). If claudeRemote() throws while a
-                // message is in flight, it is dequeued+acked already (see
-                // MessageQueue2.collectBatch) but never delivered -- the catch
-                // block below restores it with queue.unshift()/unshiftIsolated()
-                // (per original item, preserving each item's localId) so it is
-                // not silently dropped.
+                // message is in flight, it is dequeued (see
+                // MessageQueue2.collectBatch) but not yet acknowledged -- the
+                // batch is taken with waitForDeferredBatch(), and only the
+                // agent's own receipt for it acknowledges it (onInputAccepted;
+                // see acceptInFlight). The catch block below restores an
+                // unacknowledged one with queue.unshiftBatch() (per original
+                // item, preserving each item's localId) so it is neither run
+                // twice nor silently dropped.
+                //
+                // Until 2026-12-24 the batch was acknowledged at dequeue. A process that died between that and the
+                // agent taking the prompt left the hub a row it had already written down as run: "the message was sent
+                // and nothing happened", with nothing anywhere to say otherwise.
                 type InFlightMessage = {
                     items: Array<{ message: string; localId?: string }>;
                     mode: EnhancedMode;
                     isolate: boolean;
                     deliveredText: string;
+                    /** The agent's receipt for it has been heard, and the hub told. */
+                    accepted: boolean;
                 };
                 // The `as InFlightMessage | null` (rather than plain `= null`)
                 // is required, not decorative: the only assignments of a
@@ -587,10 +613,34 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 // typecheck with "Property 'isolate' does not exist on type
                 // 'never'" (verified against `bun run typecheck`).
                 let inFlightMessage: InFlightMessage | null = null as InFlightMessage | null;
+                /** Tell the hub the agent took the batch in flight — once: the receipt is a fact, not a count. */
+                const acceptInFlight = () => {
+                    if (!inFlightMessage || inFlightMessage.accepted) return;
+                    inFlightMessage.accepted = true;
+                    session.queue.commitBatch(inFlightMessage);
+                };
                 const restoreInFlightMessage = () => {
-                    if (!inFlightMessage) return;
+                    // Taken by the agent, or handled by the run: nothing to restore.
+                    if (!inFlightMessage || inFlightMessage.accepted) return;
                     session.queue.unshiftBatch(inFlightMessage);
                     inFlightMessage = null;
+                };
+                /**
+                 * Written down the moment before a batch goes to the agent (`DispatchJournal.written`), so that a
+                 * process that starts after a crash can ask the agent's own transcript whether it took the prompt.
+                 * Only a plain prompt: Claude Code logs a slash command as the XML it expands the command into, not as
+                 * the text that was sent, so for a command there is nothing to look up — it is left as "received, not
+                 * sent", and sent again after a crash rather than guessed about.
+                 */
+                const notePromptWritten = (batch: InFlightMessage) => {
+                    const localIds = batch.items.flatMap((item) => item.localId ? [item.localId] : []);
+                    if (localIds.length === 0) return;
+                    const nativeCommand = getClaudeNativeSlashCommand(batch.deliveredText);
+                    if (parseSpecialCommand(batch.deliveredText).type !== null) return;
+                    if (nativeCommand !== undefined && !spawnArgs?.includes('--disable-slash-commands')) return;
+                    // The turn is under way: it goes out whether or not the record could be made, and one that could
+                    // not leaves nothing false behind (ApiSessionClient.notePromptWritten).
+                    session.client.notePromptWritten(localIds, batch.deliveredText);
                 };
                 // A resume-at respawn (rewind restart or crash re-arm) starts
                 // query() before any prompt exists, so the first-mode
@@ -654,6 +704,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                         session.onSessionFound(sessionId);
                         clearHookSessionId = sessionId;
                         awaitingLateClearHook = false;
+                        // The command did what it was sent for: as good as taken.
+                        acceptInFlight();
                         inFlightMessage = null;
                     }
                     return true;
@@ -692,7 +744,11 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             // and the web can show the per-message affordances.
                             const localId = inFlightMessage?.items.find((item) => item.localId)?.localId;
                             recordHistoryPoint(localId, nativePromptUuid);
+                            // The agent's own record files the prompt under this uuid: name the record by it too.
+                            const sent = inFlightMessage?.items.flatMap((item) => item.localId ? [item.localId] : []) ?? [];
+                            if (sent.length > 0) session.client.notePromptNativeId(sent, nativePromptUuid);
                         },
+                        onInputAccepted: () => acceptInFlight(),
                         onInputUndelivered: restoreInFlightMessage,
                         nextMessage: async (correlatesResults, streamSignal) => {
                             // Flush any pending outgoing messages before consuming the next user
@@ -730,15 +786,17 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                 sdkToLogConverter.updateSelectedModel(p.mode.model ?? null);
                                 deliveredMessageThisAttempt = true;
                                 const deliveredText = session.expandSkillReference(p.message)
-                                inFlightMessage = { items: p.items, mode: p.mode, isolate: p.isolate, deliveredText };
+                                inFlightMessage = { items: p.items, mode: p.mode, isolate: p.isolate, deliveredText, accepted: false };
                                 session.client.notePendingHubPromptEcho(
                                     deliveredText,
                                     p.items.flatMap((item) => item.localId ? [item.localId] : [])
                                 )
+                                notePromptWritten(inFlightMessage);
                                 return { ...p, message: deliveredText };
                             }
 
-                            const msg = await session.queue.waitForMessagesAndGetAsString(dequeueSignal);
+                            // Deferred: the batch is not acknowledged until the agent's receipt for it is heard.
+                            const msg = await session.queue.waitForDeferredBatch(dequeueSignal);
 
                             if (msg) {
                                 if (dequeueSignal.aborted) {
@@ -793,11 +851,12 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                 sdkToLogConverter.updateSelectedModel(mode.model ?? null);
                                 deliveredMessageThisAttempt = true;
                                 const deliveredText = session.expandSkillReference(msg.message)
-                                inFlightMessage = { items: msg.items, mode: msg.mode, isolate: msg.isolate, deliveredText };
+                                inFlightMessage = { items: msg.items, mode: msg.mode, isolate: msg.isolate, deliveredText, accepted: false };
                                 session.client.notePendingHubPromptEcho(
                                     deliveredText,
                                     msg.items.flatMap((item) => item.localId ? [item.localId] : [])
                                 )
+                                notePromptWritten(inFlightMessage);
                                 return {
                                     message: deliveredText,
                                     mode: msg.mode
@@ -855,6 +914,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             // a steer follow-up turn). A later stream failure
                             // must not replay it.
                             reachedReadyThisAttempt = true;
+                            // A result came of it, so the agent took it — whatever became of the echo that says so.
+                            acceptInFlight();
                             inFlightMessage = null;
                             clearHookSessionId = undefined;
                             awaitingLateClearHook = keepClearHookPending;
@@ -875,6 +936,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             // respawn-storm guard. The turn that led here is no
                             // longer "in flight" either.
                             reachedReadyThisAttempt = true;
+                            acceptInFlight();
                             inFlightMessage = null;
                             clearHookSessionId = undefined;
                             session.consumeStartupResumeSessionAt?.();
@@ -937,12 +999,20 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     });
 
                     if (!this.exitReason && controller.signal.aborted) {
+                        // The run was stopped with a prompt sent and not yet echoed back. A Stop is a person's word
+                        // that this prompt is not to run — it is closed as taken, as it was when the batch was
+                        // acknowledged at dequeue — never handed back to be run the moment the person looks away.
+                        acceptInFlight();
                         if (this.restartRequested) {
                             this.restartRequested = false;
                         } else {
                             session.client.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
                         }
                     }
+                    // The launcher is leaving (a switch, an exit) with a prompt sent and not echoed back: it is put
+                    // back, so that the queue hands it to the hub with everything else it holds — a waiting prompt
+                    // again, not one left neither run nor acknowledged.
+                    if (this.exitReason) restoreInFlightMessage();
 
                     // A full attempt completed without throwing. Clear the
                     // immediate-failure streak if this attempt either reached
@@ -995,6 +1065,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             if (inFlightMessage?.deliveredText) {
                                 session.client.discardPendingHubPromptEchoText(inFlightMessage.deliveredText)
                             }
+                            // It belongs to the history being rewound: run, as far as the hub is concerned.
+                            acceptInFlight();
                             inFlightMessage = null;
                             this.restartRequested = false;
                         } else if (immediateFailureCount >= MAX_IMMEDIATE_RESPAWN_FAILURES) {
@@ -1017,6 +1089,9 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                 if (inFlightMessage.deliveredText) {
                                     session.client.discardPendingHubPromptEchoText(inFlightMessage.deliveredText);
                                 }
+                                // Given up on, with the person told: closed as taken, as it was when the batch was
+                                // acknowledged at dequeue.
+                                acceptInFlight();
                                 inFlightMessage = null;
                             } else if (pending) {
                                 for (const item of pending.items) {
@@ -1024,9 +1099,11 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                         session.client.discardPendingHubPromptEcho(item.localId);
                                     }
                                 }
+                                session.queue.commitBatch(pending);
                                 pending = null;
                             } else if (session.queue.size() > 0) {
                                 const dropped = await session.queue.waitForMessagesAndGetAsString(controller.signal);
+                                session.queue.commitBatch(dropped!);
                                 for (const item of dropped?.items ?? []) {
                                     if (item.localId) {
                                         session.client.discardPendingHubPromptEcho(item.localId);
@@ -1079,6 +1156,9 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 }
             }
             if (pending) {
+                // Parked, never sent, and now the launcher is leaving: back to the hub as a waiting prompt, not
+                // acknowledged and lost — which is what it was when the batch was acknowledged at dequeue.
+                session.queue.releaseBatch(pending);
                 const { items, mode, isolate } = pending;
                 for (const item of [...items].reverse()) {
                     if (isolate) {

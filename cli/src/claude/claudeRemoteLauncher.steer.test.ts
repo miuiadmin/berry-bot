@@ -12,6 +12,8 @@ const harness = vi.hoisted(() => ({
     deliveries: [] as Array<(delivered: boolean) => void>,
     endTurn: null as (() => void) | null,
     signal: null as AbortSignal | null,
+    /** Says the agent took the turn's prompt; set by the mock once there is one to take. */
+    acceptInput: null as (() => void) | null,
     denyPendingForSteer: vi.fn()
 }))
 
@@ -20,6 +22,8 @@ vi.mock('./claudeRemote', () => ({
         const initial = await opts.nextMessage()
         if (!initial) return
         harness.signal = opts.signal
+        // The agent's receipt for the prompt (its echo of what it was sent) comes when a test says it does.
+        harness.acceptInput = () => opts.onInputAccepted('native-uuid-first')
         let open = true
         opts.onSteerTargetChange({
             steer: (message: string) => {
@@ -96,8 +100,12 @@ function createClientStub() {
         updateMetadata: (mutator: (current: any) => any) => { metadata = mutator(metadata) },
         updateAgentState: (mutator: (state: any) => any) => { agentState = mutator(agentState) },
         emitMessagesConsumed: vi.fn(),
+        notePromptWritten: () => true,
+        notePromptNativeId: vi.fn(),
         emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
+        requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
         sendClaudeSessionMessage: () => {},
         sendSessionEvent: (_event: unknown) => {},
         sendAgentMessage: vi.fn(),
@@ -110,6 +118,7 @@ function createClientStub() {
 const DEFAULT_MODE: EnhancedMode = { permissionMode: 'default' }
 
 async function startTurn() {
+    harness.acceptInput = null
     const client = createClientStub()
     const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode))
     const session = new Session({
@@ -162,7 +171,7 @@ describe('claudeRemoteLauncher steer', () => {
             await expect(steer('steer-1')).resolves.toEqual({ steered: true })
             expect(harness.steered).toEqual(['Also run lint'])
             expect(harness.denyPendingForSteer).toHaveBeenCalledOnce()
-            expect(client.setSteerDeliveryState).toHaveBeenCalledWith(['steer-1'], 'dispatching')
+            expect(client.requestSteerDeliveryState).toHaveBeenCalledWith(['steer-1'], 'dispatching')
             expect(client.notePendingHubPromptEcho).toHaveBeenCalledWith('Also run lint', ['steer-1'])
             expect(queue.size()).toBe(0)
             expect(client.emitMessagesConsumed).not.toHaveBeenCalledWith(['steer-1'], { steered: true })
@@ -222,7 +231,7 @@ describe('claudeRemoteLauncher steer', () => {
             await expect(steer('steer-1')).resolves.toEqual({ steered: true })
 
             harness.deliveries[0]!(false)
-            await vi.waitFor(() => expect(client.setSteerDeliveryState).toHaveBeenCalledWith(['steer-1'], 'queued'))
+            await vi.waitFor(() => expect(client.restoreSteerDelivery).toHaveBeenCalledWith(['steer-1']))
             expect(queue.pendingLocalIds()).toContain('steer-1')
             expect(client.discardPendingHubPromptEcho).toHaveBeenCalledWith('steer-1')
             expect(client.emitSteerIndeterminate).not.toHaveBeenCalled()
@@ -231,6 +240,28 @@ describe('claudeRemoteLauncher steer', () => {
             expect(onNativeInputSubmitted).not.toHaveBeenCalled()
         } finally {
             await stop()
+        }
+    })
+
+    it('closes a sent prompt as taken when a person stops the run before the agent has echoed it', async () => {
+        // A Stop is the person's word that this prompt is not to run. It must not come back as a waiting prompt.
+        const { client, stop } = await startTurn()
+        try {
+            await client.rpcHandlers.get(RPC_METHODS.Abort)!()
+            await vi.waitFor(() => expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['first']))
+        } finally {
+            await stop()
+        }
+    })
+
+    it('puts a sent prompt back when the launcher leaves before the agent has echoed it', async () => {
+        const { client, queue, stop } = await startTurn()
+        try {
+            await stop()
+            expect(client.emitMessagesConsumed).not.toHaveBeenCalled()
+            expect(queue.cancelByLocalId('first')).toBe(true)
+        } finally {
+            // Nothing left to stop: the launcher has already left.
         }
     })
 
@@ -252,10 +283,50 @@ describe('claudeRemoteLauncher steer', () => {
         }
     })
 
-    it('never marks a non-deferred claude dequeue as in-flight', async () => {
-        const { queue, stop } = await startTurn()
+    it('keeps a dequeued prompt in flight until the agent\'s receipt for it is heard, and acknowledges it then', async () => {
+        const { client, queue, stop } = await startTurn()
         try {
+            // Sent, and the agent has not said it took it: the hub is told nothing yet, and the row is this process's.
+            expect(client.emitMessagesConsumed).not.toHaveBeenCalled()
+            expect(queue.cancelByLocalId('first')).toBe('in-flight')
+            harness.acceptInput?.()
+            expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['first'])
             expect(queue.cancelByLocalId('first')).toBe(false)
+        } finally {
+            await stop()
+        }
+    })
+
+    it('leaves the row waiting and unmarked when the hub does not answer the dispatch', async () => {
+        const { client, queue, steer, stop } = await startTurn()
+        try {
+            client.requestSteerDeliveryState.mockResolvedValueOnce('unknown')
+            queue.push('Also run lint', DEFAULT_MODE, 'steer-1')
+
+            await expect(steer('steer-1')).resolves.toEqual({ steered: false, error: 'Hub unreachable; the message stays queued' })
+            expect(harness.steered).toEqual([])
+            expect(client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(client.notePendingHubPromptEcho).not.toHaveBeenCalledWith('Also run lint', ['steer-1'])
+            expect(queue.pendingLocalIds()).toContain('steer-1')
+            expect(queue.size()).toBe(1)
+            expect(client.restoreSteerDelivery).toHaveBeenCalledWith(['steer-1'])
+        } finally {
+            await stop()
+        }
+    })
+
+    it('still holds the row as indeterminate when the hub refuses to record the dispatch', async () => {
+        const { client, queue, steer, stop } = await startTurn()
+        try {
+            client.requestSteerDeliveryState.mockResolvedValueOnce('denied')
+            queue.push('Also run lint', DEFAULT_MODE, 'steer-1')
+
+            await expect(steer('steer-1')).resolves.toEqual({ steered: false, error: 'Steer state is indeterminate' })
+            expect(harness.steered).toEqual([])
+            expect(client.emitSteerIndeterminate).toHaveBeenCalledWith(['steer-1'])
+            expect(queue.pendingLocalIds()).not.toContain('steer-1')
+            expect(queue.size()).toBe(0)
+            expect(client.restoreSteerDelivery).not.toHaveBeenCalled()
         } finally {
             await stop()
         }

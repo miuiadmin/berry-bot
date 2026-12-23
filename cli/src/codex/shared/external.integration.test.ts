@@ -35,7 +35,7 @@ class BridgeSession extends EventEmitter {
     sendAgentMessage(body: unknown, id?: string) { if (!id || !this.seen.has(id)) this.messages.push(body); if (id) this.seen.add(id); }
     sendUserMessage(text: string) { this.messages.push({ user: text }); }
     sendSessionEvent() {} emitMessagesConsumed() {} emitSteerIndeterminate() {} syncNativeQueuedMessage() {}
-    async setSteerDeliveryState() { return true; }
+    async restoreSteerDelivery() { return 'confirmed' as const; }
     keepAlive() {} emitSessionReady() {} isPending() { return false; }
     sendSessionDeath() { this.dead = true; } async flush() { return true; } async flushMetadata() { return true; } close() {}
 }

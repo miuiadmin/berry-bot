@@ -22,6 +22,8 @@ const harness = vi.hoisted(() => ({
         onCancelQueuedMessage: vi.fn(),
         onBeforeReuseLocalId: vi.fn(),
         emitMessagesConsumed: vi.fn(),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         sendSessionEvent: vi.fn(),
         sendAgentMessage: vi.fn(),
         updateAgentState: vi.fn(),
@@ -521,6 +523,31 @@ describe('Pi abort queue boundary', () => {
 
         expect(pathReads).toBe(0);
         expect(harness.sent).not.toContainEqual(expect.objectContaining({ type: 'prompt', message: '' }));
+        harness.onError?.(new Error('finish test'));
+        await running;
+    });
+
+    it('writes the prompt down before it goes to the agent process', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for the
+        // agent" from "it may have".
+        const running = runPi({ workingDirectory: '/work' });
+        await vi.waitFor(() => expect(harness.onEvent).not.toBeNull());
+        harness.onEvent!({ type: 'response', command: 'get_state', success: true, data: {} });
+        await completeHistoryInitialization();
+        const promptsSent = () => harness.sent.filter((item) => (item as { type?: string }).type === 'prompt').length;
+        // How many prompts had gone out when the record was asked for: the record must come before its own send.
+        const sentWhenNoted: number[] = [];
+        harness.session.notePromptWritten.mockImplementation(() => {
+            sentWhenNoted.push(promptsSent());
+            return true;
+        });
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (message: unknown, localId: string) => void;
+
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'write me down' } }, 'noted-id');
+        await vi.waitFor(() => expect(promptsSent()).toBe(1));
+
+        expect(harness.session.notePromptWritten).toHaveBeenCalledWith(['noted-id'], 'write me down');
+        expect(sentWhenNoted).toEqual([0]);
         harness.onError?.(new Error('finish test'));
         await running;
     });

@@ -14,6 +14,7 @@ import { z } from 'zod'
 
 import { hasUnreadMessageContent, getLiveReasoningStreamId, getReasoningStreamId, getTextLiveStreamId, getTextStreamId, getToolCallId, unwrapRoleWrappedRecordEnvelope } from '@berry/protocol/messages'
 import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
+import { waitFor } from '@berry/protocol/wait'
 
 import type { StoredMessage } from './types'
 import { decodeMessageContent, encodeMessageContent, truncateOversizedMessageContent } from './contentCodec'
@@ -1700,12 +1701,12 @@ export function claimIndeterminateMessage(
     return db.transaction(() => {
         const claimed = prepareCached(db, `
             UPDATE messages
-            SET delivery_state = 'dispatching'
+            SET delivery_state = 'dispatching', owner_epoch = ?
             WHERE session_id = ?
               AND (id = ? OR local_id = ?)
               AND invoked_at IS NULL
               AND delivery_state IN (${sqlList(deliveryFromStates('dispatching'))})
-        `).run(sessionId, messageId, messageId)
+        `).run(ownerEpochOf(db, sessionId), sessionId, messageId, messageId)
         if (claimed.changes === 0) return null
         const updated = prepareCached(db, `
             SELECT * FROM messages
@@ -1797,6 +1798,19 @@ export function setMessagesDeliveryState(
     const placeholders = localIds.map(() => '?').join(', ')
     // Only a person's retry moves a row back to deliverable, and it says so by passing `queued` explicitly.
     const fromStates = sqlList(deliveryFromStates(state))
+    if (state === 'dispatching') {
+        // Who took the row: the clock settles what a dead process left behind, and tells it by this — not by when the
+        // prompt was made. A row queued before a restart and sent by the process that came after is that process's own.
+        prepareCached(db,
+            `UPDATE messages
+             SET delivery_state = ?, owner_epoch = ?
+             WHERE session_id = ?
+               AND local_id IN (${placeholders})
+               AND invoked_at IS NULL
+               AND delivery_state IN (${fromStates})`
+        ).run(state, ownerEpochOf(db, sessionId), sessionId, ...localIds)
+        return directChanges(db)
+    }
     prepareCached(db,
         `UPDATE messages
          SET delivery_state = ?
@@ -1806,6 +1820,11 @@ export function setMessagesDeliveryState(
            AND delivery_state IN (${fromStates})`
     ).run(state, sessionId, ...localIds)
     return directChanges(db)
+}
+
+/** The process now serving a session, as named on every row it takes for delivery; `null` until the hub has met one. */
+function ownerEpochOf(db: Database, sessionId: string): string | null {
+    return sessionEpoch(db, sessionId)?.epoch ?? null
 }
 
 /**
@@ -1827,13 +1846,22 @@ export function markMessagesVerified(
     void now
     // From-states are the whole guard: a verdict answers a question about an *unresolved* row. Writing it over a row that
     // has moved on (`queued` — the only deliverable state — or `dispatching`) silently drops the prompt, and writing
-    // `held` over a settled `lost` row reopens a case the hub already closed.
+    // `held` over a settled `lost` row reopens a case the hub already closed. The one way a waiting row takes by answer
+    // is the `refusal` edge, which no caller reaches without the hub's own record of having handed that row over.
     const fromStates = sqlList(deliveryFromStates(state, actor))
-    const result = prepareCached(db, `
-        UPDATE messages SET delivery_state = ?
-        WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
-          AND delivery_state IN (${fromStates})
-    `).run(state, sessionId, localId)
+    // "Held" puts the row in the answering process's hands: it is that process's from then on (`owner_epoch`), and the
+    // clock — which closes what dead processes left behind — has nothing to say about it while that process lives.
+    const result = (verdict === 'held'
+        ? prepareCached(db, `
+            UPDATE messages SET delivery_state = ?, owner_epoch = ?
+            WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
+              AND delivery_state IN (${fromStates})
+        `).run(state, ownerEpochOf(db, sessionId), sessionId, localId)
+        : prepareCached(db, `
+            UPDATE messages SET delivery_state = ?
+            WHERE session_id = ? AND local_id = ? AND invoked_at IS NULL
+              AND delivery_state IN (${fromStates})
+        `).run(state, sessionId, localId))
     return (result as { changes?: number }).changes ? (result as { changes: number }).changes > 0 : false
 }
 
@@ -1896,6 +1924,14 @@ export function listUnverifiedLocalIds(db: Database, sessionId: string, limit: n
  * Settle rows whose owning process is gone (`lost`): created before the current epoch began, still uninvoked, and not
  * claimed by it. Nothing living can hold them — a fresh process starts with an empty queue and the hub re-sends through
  * `queued` — so the honest record is "may have run, will not be resent". Bounded by the caller.
+ *
+ * The caller decides *when* this may run: for a process that writes records down before every send, the rows it inherited
+ * are asked about first, and only past a deadline is the clock allowed to close them (`recordSessionEpoch`).
+ *
+ * And it only ever closes what a *dead* process left behind. When a prompt was made does not say whose it is: a row
+ * queued before a restart and taken by the process that came after is that process's own, however old the prompt. So a
+ * row named for the process now serving the session (`owner_epoch`) is left alone, and one with no name — made before
+ * the column was written — is judged by its age, as it always was.
  */
 export function settleAbandonedDeliveries(
     db: Database,
@@ -1909,44 +1945,114 @@ export function settleAbandonedDeliveries(
             SELECT id FROM messages
             WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL
               AND created_at < ?
+              AND (owner_epoch IS NULL OR owner_epoch <> ?)
               AND delivery_state IN (${sqlList(deliveryFromStates('lost', 'clock'))})
             ORDER BY seq ASC
             LIMIT ?
         )
         RETURNING local_id
-    `).all(sessionId, before, limit) as Array<{ local_id: string }>
+    `).all(sessionId, before, ownerEpochOf(db, sessionId), limit) as Array<{ local_id: string }>
     return rows.map((row) => row.local_id)
 }
 
-/** Remember which process serves a session, so a later one can tell which rows it inherited and cannot hold. */
+/** `session_epochs.journaled` before this hub has heard the process say whether it writes records down. */
+export const SESSION_EPOCH_JOURNALED_UNKNOWN = -1
+
+/**
+ * How long the rows an epoch inherited from the one before are asked about before the clock may settle them. An absolute
+ * bound, so that a process that never answers cannot keep a row "being verified" for ever: past it the row is `lost`,
+ * exactly where the clock would have put it at once.
+ */
+export const DELIVERY_INHERITED_SETTLE_WAIT_MS = 10 * 60_000
+
+/** What the hub knows about the process serving a session (`session_epochs`, one row per session). */
+export type SessionEpochRow = {
+    epoch: string
+    started_at: number
+    seen_at: number
+    /** 1 when the process says it writes a record down before every send, 0 when it says it does not, unknown before it has said. */
+    journaled: number
+    /** When the rows this epoch inherited may be settled by the clock; 0 is "at once". */
+    inherited_settle_at: number
+    /**
+     * The latest moment a process that keeps no record is known to have served this session. A row made before it may
+     * have gone out without any record saying so, so a later process's "received, never written down" proves nothing
+     * for it.
+     */
+    unjournaled_since: number
+}
+
+export type SessionEpochObservation = {
+    /** The process serving the session is not the one recorded before. */
+    changed: boolean
+    /**
+     * The rows this epoch inherited may be answerable by the process now serving the session: it writes a record down
+     * before every send, and the one before it did too as far as the hub knows. They are not settled by the clock here —
+     * they are asked about, and the clock waits for its deadline (`inherited_settle_at`).
+     */
+    inheritedAnswerable: boolean
+}
+
+/**
+ * Remember which process serves a session, so a later one can tell which rows it inherited and cannot hold.
+ *
+ * Until 2026-12-24 a change of process settled those rows as `lost` on the spot — "may have run; resend or cancel is
+ * yours to decide" — without asking the process that took over, which can read what the one before it wrote down. Now,
+ * when both keep records, the rows are left to the ask and the clock waits (`DELIVERY_INHERITED_SETTLE_WAIT_MS`). A
+ * process that keeps no record is asked nothing: its rows are settled exactly as before.
+ */
 export function recordSessionEpoch(
     db: Database,
     sessionId: string,
     namespace: string,
-    epoch: { pid: number | null; startMarker: string | null; startedAt: number },
+    epoch: { pid: number | null; startMarker: string | null; startedAt: number; journaled: boolean },
     now: number
-): boolean {
+): SessionEpochObservation {
     const key = `${epoch.pid ?? 0}:${epoch.startMarker ?? ''}`
-    const previous = prepareCached(db, 'SELECT epoch FROM session_epochs WHERE session_id = ?').get(sessionId) as
-        { epoch: string } | null | undefined
+    const previous = prepareCached(db, `
+        SELECT epoch, started_at, seen_at, journaled, inherited_settle_at, unjournaled_since
+        FROM session_epochs WHERE session_id = ?
+    `).get(sessionId) as SessionEpochRow | undefined
     // A first record is not a process change and its start time is unknown: the hub is only now meeting a process
     // that may have been running for a while, so rows created before this moment can still be held by it. Storing 0
     // keeps `settleAbandonedDeliveries` from closing live rows until a real change is seen (2026-12-21 audit).
-    const startedAt = previous == null ? 0 : epoch.startedAt
+    const first = previous == null
+    const changed = !first && previous.epoch !== key
+    const startedAt = first ? 0 : epoch.startedAt
+    const journaled = epoch.journaled ? 1 : 0
+    let unjournaledSince = previous?.unjournaled_since ?? 0
+    if (journaled === 0) {
+        // A process that keeps no record is serving the session now: anything made before this moment may leave it
+        // without a record, for as long as it runs.
+        unjournaledSince = Math.max(unjournaledSince, now)
+    } else if (changed) {
+        // The one before kept no record (its last heartbeat is the latest it could have handed a row over) — or this hub
+        // never heard it say: then only what was made before its own epoch began is beyond its records, and what it
+        // inherited and answered for itself is not taken away from the process that follows it.
+        unjournaledSince = Math.max(unjournaledSince, previous.journaled === 0 ? previous.seen_at : previous.started_at)
+    }
+    const inheritedAnswerable = changed && journaled === 1 && previous.journaled !== 0
+    const inheritedSettleAt = inheritedAnswerable
+        ? waitFor('delivery:inherited-rows', DELIVERY_INHERITED_SETTLE_WAIT_MS, now, 'settle').deadlineAt
+        : 0
     prepareCached(db, `
-        INSERT INTO session_epochs (session_id, namespace, epoch, pid, start_marker, started_at, seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO session_epochs
+            (session_id, namespace, epoch, pid, start_marker, started_at, seen_at, journaled, inherited_settle_at, unjournaled_since)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
             namespace = excluded.namespace,
             epoch = excluded.epoch,
             pid = excluded.pid,
             start_marker = excluded.start_marker,
             started_at = CASE WHEN session_epochs.epoch = excluded.epoch THEN session_epochs.started_at ELSE excluded.started_at END,
-            seen_at = excluded.seen_at
-    `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, startedAt, now)
+            seen_at = excluded.seen_at,
+            journaled = excluded.journaled,
+            inherited_settle_at = CASE WHEN session_epochs.epoch = excluded.epoch THEN session_epochs.inherited_settle_at ELSE excluded.inherited_settle_at END,
+            unjournaled_since = MAX(session_epochs.unjournaled_since, excluded.unjournaled_since)
+    `).run(sessionId, namespace, key, epoch.pid, epoch.startMarker, startedAt, now, journaled, inheritedSettleAt, unjournaledSince)
     // The first record is not a change: a hub that just learned this process's epoch has nothing older to settle, and
     // treating "no row" as "a different process" closed rows still held by the same live process (2026-12-21 audit).
-    return previous != null && previous.epoch !== key
+    return { changed, inheritedAnswerable }
 }
 
 /** When a row was created, or null when the session has no such row. */
@@ -1956,21 +2062,38 @@ export function createdAtOf(db: Database, sessionId: string, localId: string): n
     return row?.created_at ?? null
 }
 
-/** When the process now serving the session started, if one is recorded. */
-export function sessionEpochStart(db: Database, sessionId: string): number | null {
-    const row = prepareCached(db, 'SELECT started_at FROM session_epochs WHERE session_id = ?').get(sessionId) as
-        { started_at: number } | undefined
-    return row?.started_at ?? null
+/** What is recorded about the process serving a session, if anything. */
+export function sessionEpoch(db: Database, sessionId: string): SessionEpochRow | null {
+    const row = prepareCached(db, `
+        SELECT epoch, started_at, seen_at, journaled, inherited_settle_at, unjournaled_since
+        FROM session_epochs WHERE session_id = ?
+    `).get(sessionId) as SessionEpochRow | undefined
+    return row ?? null
 }
 
-/** Release confirmation-only state when the owning OpenCode worker ends or is replaced. */
-export function markDispatchingMessagesIndeterminate(db: Database, sessionId: string): string[] {
-    const rows = prepareCached(db, `
-        UPDATE messages SET delivery_state = 'indeterminate'
-        WHERE session_id = ? AND delivery_state IN (${sqlList(DISPATCH_WITHOUT_OWNER)})
-          AND invoked_at IS NULL AND local_id IS NOT NULL
-        RETURNING local_id
-    `).all(sessionId) as Array<{ local_id: string }>
+/** When the process now serving the session started, if one is recorded. */
+export function sessionEpochStart(db: Database, sessionId: string): number | null {
+    return sessionEpoch(db, sessionId)?.started_at ?? null
+}
+
+/**
+ * Release confirmation-only state when the owning worker ends or is replaced. `before` limits it to rows made before
+ * that moment — the ones a process that has just taken over cannot have taken for delivery itself.
+ */
+export function markDispatchingMessagesIndeterminate(db: Database, sessionId: string, before?: number): string[] {
+    const rows = (before === undefined
+        ? prepareCached(db, `
+            UPDATE messages SET delivery_state = 'indeterminate'
+            WHERE session_id = ? AND delivery_state IN (${sqlList(DISPATCH_WITHOUT_OWNER)})
+              AND invoked_at IS NULL AND local_id IS NOT NULL
+            RETURNING local_id
+        `).all(sessionId)
+        : prepareCached(db, `
+            UPDATE messages SET delivery_state = 'indeterminate'
+            WHERE session_id = ? AND delivery_state IN (${sqlList(DISPATCH_WITHOUT_OWNER)})
+              AND invoked_at IS NULL AND local_id IS NOT NULL AND created_at < ?
+            RETURNING local_id
+        `).all(sessionId, before)) as Array<{ local_id: string }>
     return rows.map(row => row.local_id)
 }
 

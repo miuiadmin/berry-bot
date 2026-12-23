@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configuration } from '@/configuration'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import type { DeliveryAssertionOutcome } from '@/api/deliveryAssertions'
 import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import type { DshMode } from './types'
 
@@ -348,7 +349,11 @@ function createSession(queue = createQueue(), sessionId: string | null = null) {
             flushMetadata: vi.fn(async () => true),
             reserveDshPromptDelivery: vi.fn(async (_ids: string[]) => true),
             setSteerDeliveryState: vi.fn(async (_ids: string[], _state: 'queued' | 'dispatching') => true),
-            emitSteerIndeterminate: vi.fn()
+            // The hub's word about handing rows back, or `unknown` when it did not answer (ApiSessionClient.restoreSteerDelivery).
+            restoreSteerDelivery: vi.fn(async (_ids: string[]): Promise<DeliveryAssertionOutcome> => 'confirmed'),
+            emitSteerIndeterminate: vi.fn(),
+            // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+            notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true)
         },
         queue,
         sessionId,
@@ -970,7 +975,7 @@ describe('DshRemoteLauncher', () => {
             expect(reserveAttempts).toBe(2)
             expect(waits).toEqual([1_000])
             // Evidence was requested on this connection before the requeue.
-            expect(session.client.setSteerDeliveryState).toHaveBeenCalledWith(['a'], 'queued')
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a'])
             expect(consumed).toHaveBeenCalledExactlyOnceWith(['a'])
             expect(queue.cancelByLocalId('a')).toBe('consumed')
             expect(session.sendSessionEvent).toHaveBeenCalledWith({
@@ -1017,7 +1022,7 @@ describe('DshRemoteLauncher', () => {
         }
     })
 
-    it('does not retry a refused reservation the hub did not re-confirm as queued', async () => {
+    it('does not retry a refused reservation the hub refused to put back in the queue', async () => {
         const queue = createQueue()
         const consumed = vi.fn()
         queue.onBatchConsumed = consumed
@@ -1025,7 +1030,8 @@ describe('DshRemoteLauncher', () => {
         queue.push('later', { imageAttachments: [] }, 'b')
         const session = createSession(queue)
         session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
-        session.client.setSteerDeliveryState = vi.fn(async () => false)
+        // The hub answered, and its answer was no: the rows are not this batch's to take again.
+        session.client.restoreSteerDelivery = vi.fn(async () => 'denied')
         const waits: number[] = []
         const launcher = new DshRemoteLauncher(session as never, {
             waitBeforeTurnRetry: async (ms: number) => { waits.push(ms) }
@@ -1039,6 +1045,122 @@ describe('DshRemoteLauncher', () => {
             expect(session.client.emitSteerIndeterminate).toHaveBeenCalledWith(['a'])
             expect(queue.cancelByLocalId('a')).toBe('indeterminate')
             expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('hands a row back to an unreachable hub without marking it, so the replay can deliver it', async () => {
+        // 2026-12-22: the line dropped between the batch leaving the queue and the reservation. Nothing had reached
+        // the agent and nothing had reached the hub, yet the batch was kept as "outcome unknown" — which made every
+        // later replay of it a duplicate to refuse, while the hub, still holding the row as plain `queued`, kept
+        // replaying it. The two waited on each other for 3h27m.
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('dropped on the line', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        session.client.reserveDshPromptDelivery = vi.fn(async (ids: string[]) => !ids.includes('a'))
+        session.client.restoreSteerDelivery = vi.fn(async (ids: string[]) => (ids.includes('a') ? 'unknown' : 'confirmed') as 'unknown' | 'confirmed')
+        // Wired as AgentSessionBase wires it: a batch the queue drops without an ACK lets go of its dedup entries.
+        queue.onQueueResetWithDropped = (ids) => session.forgetIncomingMessages(ids)
+        const launcher = new DshRemoteLauncher(session as never)
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            // The restore was asked for (the hub may hold the row as dispatched) and, unanswered, is the client's to
+            // keep asking — not a fact about the hub's rows.
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a'])
+            // No "outcome unknown" to keep: the row is not marked, nothing is asserted about it, and its dedup entry
+            // is let go, so the hub's next replay of it is a delivery.
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(queue.cancelByLocalId('a')).toBe(false)
+            expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a'])
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('could not reach the hub to reserve the queued message')
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('writes the prompt down before it goes out, and does not send what could not be written down', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for
+        // the agent" from "it may have". A prompt sent without it is one no later process could account for — so a
+        // record that cannot be made stops the send, and the prompt goes back to the hub as plainly not sent.
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('cannot be written down', {}, 'a')
+        queue.push('later', { imageAttachments: [] }, 'b')
+        const session = createSession(queue)
+        queue.onQueueResetWithDropped = (ids) => session.forgetIncomingMessages(ids)
+        // How many prompts had gone out when each record was asked for: the record must come before its own send.
+        const sentWhenNoted: number[] = []
+        session.client.notePromptWritten = vi.fn((ids: readonly string[], _text?: string) => {
+            sentWhenNoted.push(harness.promptsSent.length)
+            return !ids.includes('a')
+        })
+        const launcher = new DshRemoteLauncher(session as never)
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
+            // The digest is of what the agent is sent, never the text itself.
+            // With the text that goes out, as the session log holds it (not the content-block wrapper).
+            expect(session.client.notePromptWritten).toHaveBeenCalledWith(['b'], 'later')
+            expect(sentWhenNoted).toEqual([0, 0])
+            // Not sent, and not kept as "outcome unknown": there is nothing unknown about it.
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a'])
+            expect(queue.cancelByLocalId('a')).toBe(false)
+            expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a'])
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('could not be written down before sending')
+            })
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('tells the transcript once that a prompt is held up unwritten, and sends it as soon as a record can be made', async () => {
+        // While the cause lasts the hub brings the row again on every heartbeat and every attempt fails the same way;
+        // the person who has to clear a full disk is told once, not six times a minute. Nothing is asked of them.
+        const queue = createQueue()
+        const session = createSession(queue)
+        queue.onQueueResetWithDropped = (ids) => session.forgetIncomingMessages(ids)
+        let writable = false
+        session.client.notePromptWritten = vi.fn(() => writable)
+        const launcher = new DshRemoteLauncher(session as never)
+        const done = launcher.launch()
+        try {
+            queue.push('held up', {}, 'a')
+            await vi.waitFor(() => expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a']))
+            await vi.waitFor(() => expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a']))
+            // The hub's next heartbeat brings the same row again.
+            queue.push('held up', {}, 'a')
+            await vi.waitFor(() => expect(session.client.notePromptWritten).toHaveBeenCalledTimes(2))
+            // The disk has room again: the third time the row comes it goes out — once.
+            writable = true
+            queue.push('held up', {}, 'a')
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'held up' }]]))
+            await new Promise((resolve) => { setTimeout(resolve, 20) })
+            expect(harness.promptsSent).toHaveLength(1)
+            const notices = session.sendSessionEvent.mock.calls.filter(call => call[0]?.type === 'message'
+                && String(call[0].message).includes('could not be written down before sending'))
+            expect(notices).toHaveLength(1)
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(queue.cancelByLocalId('a')).toBe('consumed')
         } finally {
             await launcher.kill()
             queue.close()

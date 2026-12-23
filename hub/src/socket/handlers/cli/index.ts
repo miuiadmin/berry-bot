@@ -20,6 +20,10 @@ type SessionAlivePayload = {
     thinking?: boolean
     /** Whether this process can answer `verify-delivery`; a launcher installs it after the socket connects. */
     deliveryVerify?: boolean
+    /** The waiting prompts this process says it holds (ids); the heartbeat replay leaves them out. */
+    heldLocalIds?: string[]
+    /** This process writes a record down before every prompt it sends (`SyncEngine.observeDeliveryEpoch`). */
+    deliveryJournal?: boolean
     mode?: 'local' | 'remote'
     permissionMode?: PermissionMode
     model?: string | null

@@ -99,6 +99,8 @@ function createHarness(configureChild?: (child: PersistentChild, index: number) 
         agyTranscript: (...args: unknown[]) => { sent.push(args); },
         onCancelQueuedMessage: vi.fn(),
         emitMessagesConsumed: vi.fn(),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         emitSessionReady: vi.fn(),
         sendSessionEvent: vi.fn(),
         updateMetadata: vi.fn(),

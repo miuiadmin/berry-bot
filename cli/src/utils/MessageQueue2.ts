@@ -824,6 +824,22 @@ export class MessageQueue2<T> {
             .filter((id): id is string => typeof id === 'string');
     }
 
+    /**
+     * The prompts this process holds that the hub may still show as waiting — queued here, taken and not yet
+     * acknowledged, or inside a steer — so that the hub's heartbeat replay need not send them again. `null` when there
+     * are more than `limit`: a list that cannot be complete says nothing, and the hub sends everything as before.
+     */
+    heldLocalIds(limit: number): string[] | null {
+        const ids = new Set<string>();
+        for (const item of this.queue) {
+            if (item.localId) ids.add(item.localId);
+        }
+        for (const id of this.inFlightLocalIds) ids.add(id);
+        for (const id of this.dispatchedUnacknowledgedLocalIds) ids.add(id);
+        for (const id of this.reservations.keys()) ids.add(id);
+        return ids.size > limit ? null : [...ids];
+    }
+
     /** True if any pending (not yet dequeued) message matches the predicate. */
     hasMessageMatching(predicate: (message: string) => boolean): boolean {
         return this.queue.some((item) => predicate(item.message));

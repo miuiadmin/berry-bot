@@ -5,6 +5,8 @@ import type { EnhancedMode, PermissionMode } from './loop';
 import type { CodexCliOverrides } from './utils/codexCliOverrides';
 import type { LocalLaunchExitReason } from '@/agent/localLaunchPolicy';
 import type { Metadata, SessionModel, SessionModelReasoningEffort } from '@/api/types';
+import { codexAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 type LocalLaunchFailure = {
     message: string;
@@ -63,6 +65,8 @@ export class CodexSession extends AgentSessionBase<EnhancedMode> {
             modelReasoningEffort: opts.modelReasoningEffort,
             collaborationMode: opts.collaborationMode
         });
+        // The thread's rollout answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, codexAgentRecordSource(this));
 
         this.codexArgs = opts.codexArgs;
         this.codexCliOverrides = opts.codexCliOverrides;

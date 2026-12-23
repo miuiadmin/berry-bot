@@ -255,3 +255,185 @@ describe('the capability is the process’s, and a timeout is not an answer', ()
         expect(store.messages.getLocalMessageStates(sessionId, ['lid-slow'])[0]?.deliveryState).toBe('indeterminate')
     })
 })
+
+/**
+ * A session whose process is in the room, on a socket with an id of its own — so that a replay can be recorded as
+ * handed to that socket, which is what tells "still waiting" from "handed over and refused".
+ */
+function engineWithSessionSocket() {
+    const store = new Store(':memory:')
+    const rooms = new Map<string, Set<string>>()
+    const sockets = new Map<string, { id: string; connected: boolean; handshake: { auth: Record<string, unknown> } }>()
+    const io = {
+        of: () => ({
+            adapter: { rooms },
+            sockets,
+            to: () => ({ emit() {} }),
+        }),
+    }
+    const engine = new SyncEngine(store, io as never, new RpcRegistry(), { broadcast() {} } as never)
+    const session = store.sessions.getOrCreateSession('dv-waiting', { path: '/tmp', flavor: 'dsh', machineId: 'm-1', host: 'h' }, null, 'default')
+    const room = `session:${session.id}`
+    /** Put a process's socket in the session's room, alone — the only arrangement the hub asks or hands rows over in. */
+    const sitInRoom = (socketId: string) => {
+        sockets.set(socketId, { id: socketId, connected: true, handshake: { auth: { sessionId: session.id } } })
+        rooms.set(room, new Set([socketId]))
+    }
+    sitInRoom('sock-1')
+    engine.getSession(session.id)
+    engine.getOrCreateMachine('m-1', {
+        host: 'h', platform: 'linux', happyCliVersion: '0.2.10', capabilities: ['delivery-verify-v1'],
+    }, { status: 'running' }, 'default')
+    engine.handleMachineAlive({ machineId: 'm-1', time: Date.now() })
+    engine.handleSessionAlive({ sid: session.id, time: Date.now() })
+    /** A second session, with a process's socket alone in its room. */
+    const addSessionSocket = (socketId: string, sessionId: string) => {
+        sockets.set(socketId, { id: socketId, connected: true, handshake: { auth: { sessionId } } })
+        rooms.set(`session:${sessionId}`, new Set([socketId]))
+        engine.getSession(sessionId)
+    }
+    const ageRow = (localId: string, ageMs: number) => {
+        ;(store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db
+            .prepare('UPDATE messages SET created_at = ? WHERE local_id = ?').run(Date.now() - ageMs, localId)
+    }
+    return { store, engine, sessionId: session.id, rooms, ageRow, reconnect: sitInRoom, addSessionSocket }
+}
+
+function waitingRow(store: Store, sessionId: string, localId: string) {
+    store.messages.addMessage(sessionId, { role: 'user', content: { type: 'text', text: `prompt ${localId}` } }, localId)
+}
+
+describe('a waiting row the process was handed and will not take', () => {
+    /**
+     * 2026-12-22: a task prompt was queued, the line dropped, and the process came back keeping the prompt as "outcome
+     * unknown". The hub replayed it on every heartbeat, the process refused it every time and answered `unknown` when
+     * asked, and the hub — holding the row as plain `queued` — did nothing with that answer for 3h27m. The wait had no
+     * end because nothing distinguished "still waiting" from "handed over and refused".
+     */
+    it('records it as unverified, so the wait ends and a person or a task\'s clock can settle it', async () => {
+        const { store, engine, sessionId } = engineWithSessionSocket()
+        waitingRow(store, sessionId, 'lid-682')
+        // A heartbeat: the hub hands the waiting row to the process's socket.
+        engine.handleSessionAlive({ sid: sessionId, time: Date.now() })
+        const events: Array<{ type: string; sessionId?: string; verdicts?: unknown }> = []
+        ;(engine as any).eventPublisher = { emit: (event: (typeof events)[number]) => { events.push(event) } }
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({ localId, state: 'unknown' }))
+
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-682'])
+
+        expect(result.verdicts).toEqual([{ localId: 'lid-682', state: 'unknown' }])
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-682')).toMatchObject({ status: 'indeterminate', verifiedVerdict: 'unknown' })
+        expect(events.filter((event) => event.type === 'delivery-verified')).toEqual([
+            { type: 'delivery-verified', sessionId, verdicts: [{ localId: 'lid-682', state: 'unknown' }] },
+        ])
+        // Not waiting any more, so not handed over any more: nothing is replayed into a refusal.
+        expect((engine as any).messageService.replayImmediateQueuedMessages(sessionId)).toBe(0)
+        // And never resent on the hub's own authority: only the proof of `absent` allows that.
+        expect(store.messages.listAbsentLocalIds(sessionId, 10)).toEqual([])
+    })
+
+    it('counts a first hand-over too: a row the hub gave the process as it was sent — not replayed — is refused on the same terms', async () => {
+        const { store, engine, sessionId, ageRow } = engineWithSessionSocket()
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({ localId, state: 'unknown' }))
+
+        // The line drops right after the hub hands the row over: there is no later heartbeat to record the hand-over.
+        await engine.sendMessage(sessionId, { text: 'prompt at a first hand-over', localId: 'lid-first' })
+        const handed = (engine as any).queuedHandedTo as Map<string, Map<string, string>>
+        expect(handed.get(sessionId)?.get('lid-first')).toBe('sock-1')
+
+        ageRow('lid-first', 61_000)
+        await engine.verifyDelivery(sessionId, 'default', ['lid-first'])
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-first')).toMatchObject({ status: 'indeterminate', verifiedVerdict: 'unknown' })
+    })
+
+    it('leaves a waiting row alone when the process answering was never handed it', async () => {
+        const { store, engine, sessionId, reconnect } = engineWithSessionSocket()
+        waitingRow(store, sessionId, 'lid-new')
+        // The process came back on a new connection: to this one nothing has been handed yet.
+        reconnect('sock-2')
+        const events: Array<{ type: string; verdicts?: unknown }> = []
+        ;(engine as any).eventPublisher = { emit: (event: (typeof events)[number]) => { events.push(event) } }
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({ localId, state: 'unknown' }))
+
+        const result = await engine.verifyDelivery(sessionId, 'default', ['lid-new'])
+
+        // A process that has just started answers `unknown` about every row older than itself. That is not a refusal:
+        // the row is still waiting, and taking it for refused would drop a prompt nothing ever ran.
+        expect(result.verdicts[0]?.state).toBe('unknown')
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-new').status).toBe('queued')
+        // Nothing is written, and nothing is announced about the row to the clients either.
+        expect(events.filter((event) => event.type === 'delivery-verified')).toEqual([])
+
+        // The next heartbeat hands it over like any other waiting row — and from then on its answer counts.
+        engine.handleSessionAlive({ sid: sessionId, time: Date.now() })
+        await engine.verifyDelivery(sessionId, 'default', ['lid-new'])
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-new')).toMatchObject({ status: 'indeterminate', verifiedVerdict: 'unknown' })
+    })
+
+    it('asks about a handed-over row a minute after it was queued — not ten', async () => {
+        const { store, engine, sessionId, ageRow } = engineWithSessionSocket()
+        waitingRow(store, sessionId, 'lid-old-enough')
+        waitingRow(store, sessionId, 'lid-too-young')
+        ageRow('lid-old-enough', 61_000)
+        ageRow('lid-too-young', 30_000)
+        // A heartbeat hands over every row waiting at that moment.
+        engine.handleSessionAlive({ sid: sessionId, time: Date.now() })
+        // …and one more arrives afterwards, nine minutes old by its own clock: to this connection nothing has been
+        // handed of it, so for it only the ten-minute rule applies.
+        waitingRow(store, sessionId, 'lid-never-handed')
+        ageRow('lid-never-handed', 9 * 60_000)
+        const asked: string[][] = []
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => {
+            asked.push(ids)
+            return ids.map((localId) => ({ localId, state: 'held' }))
+        }
+
+        ;(engine as any).sweepUnverifiedDeliveries()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+
+        // Asked at once: the one row this connection was handed that has waited a minute.
+        expect(asked).toEqual([['lid-old-enough']])
+        for (const localId of ['lid-old-enough', 'lid-too-young', 'lid-never-handed']) {
+            expect(store.messages.lookupQueuedMessage(sessionId, localId).status, localId).toBe('queued')
+        }
+    })
+
+    it('stops tracking a handed-over row once it is taken, so a reused localId starts clean', async () => {
+        const { store, engine, sessionId } = engineWithSessionSocket()
+        waitingRow(store, sessionId, 'lid-once')
+        engine.handleSessionAlive({ sid: sessionId, time: Date.now() })
+        const handed = (engine as any).queuedHandedTo as Map<string, Map<string, string>>
+        expect(handed.get(sessionId)?.get('lid-once')).toBe('sock-1')
+
+        // Taken by the process: the record of the hand-over has done its job.
+        store.messages.markMessagesInvoked(sessionId, ['lid-once'], Date.now())
+        ;(engine as any).askDeliveryVerification = async () => []
+        ;(engine as any).sweepUnverifiedDeliveries()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(handed.get(sessionId)?.has('lid-once') ?? false).toBe(false)
+    })
+
+    it('keeps each session’s handed-over rows to itself: one session’s pile of waiting prompts never pushes another’s out of the record', async () => {
+        // 2026-12-24: the record was one list of 2048 for the whole hub, so at 300 sessions with 20 prompts each the
+        // earliest sessions' rows fell out of it — and a row that then got refused had nothing left to settle it.
+        const { store, engine, sessionId, addSessionSocket, ageRow } = engineWithSessionSocket()
+        const other = store.sessions.getOrCreateSession('dv-pile', { path: '/tmp', flavor: 'dsh', machineId: 'm-1', host: 'h' }, null, 'default')
+        const pile = other.id
+        addSessionSocket('sock-pile', pile)
+        waitingRow(store, sessionId, 'lid-mine')
+        for (let i = 0; i < 1_050; i += 1) waitingRow(store, pile, `lid-pile-${i}`)
+        engine.handleSessionAlive({ sid: pile, time: Date.now() })
+        engine.handleSessionAlive({ sid: sessionId, time: Date.now() })
+        const handed = (engine as any).queuedHandedTo as Map<string, Map<string, string>>
+        // The pile is cut to what one session may keep (its oldest go first); the other session's row is untouched.
+        expect(handed.get(pile)?.size).toBe(1_000)
+        expect(handed.get(pile)?.has('lid-pile-0')).toBe(false)
+        expect(handed.get(sessionId)?.get('lid-mine')).toBe('sock-1')
+
+        // And the other session's row is still settled when its process refuses it.
+        ageRow('lid-mine', 61_000)
+        ;(engine as any).askDeliveryVerification = async (_sid: string, ids: string[]) => ids.map((localId) => ({ localId, state: 'unknown' }))
+        await engine.verifyDelivery(sessionId, 'default', ['lid-mine'])
+        expect(store.messages.lookupQueuedMessage(sessionId, 'lid-mine')).toMatchObject({ status: 'indeterminate', verifiedVerdict: 'unknown' })
+    })
+})

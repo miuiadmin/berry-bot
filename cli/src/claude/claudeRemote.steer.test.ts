@@ -79,7 +79,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 1000): Promise<void
     }
 }
 
-async function startRemote(firstMessage = 'Run the tests') {
+async function startRemote(firstMessage = 'Run the tests', reachesTheAgent = true) {
     const fake = createFakeClaude();
     const querySpy = vi.spyOn(claudeSdk, 'query').mockImplementation(fake.query as unknown as typeof claudeSdk.query);
     const { claudeRemote } = await import('./claudeRemote');
@@ -88,6 +88,7 @@ async function startRemote(firstMessage = 'Run the tests') {
     const thinking: boolean[] = [];
     const onReady = vi.fn();
     const onResultAccepted = vi.fn();
+    const onInputAccepted = vi.fn();
     let delivered = false;
     const run = claudeRemote({
         sessionId: null,
@@ -105,13 +106,15 @@ async function startRemote(firstMessage = 'Run the tests') {
         },
         onReady,
         onResultAccepted,
+        onInputAccepted,
         isAborted: () => false,
         onSessionFound: () => {},
         onThinkingChange: (value) => thinking.push(value),
         onMessage: (message) => relayed.push(message),
         onSteerTargetChange: (target) => targets.push(target)
     });
-    await waitFor(() => fake.stdin.length === 1);
+    // A command the run handles itself (`/clear`) is never sent to the agent.
+    if (reachesTheAgent) await waitFor(() => fake.stdin.length === 1);
     return {
         fake,
         run,
@@ -120,6 +123,7 @@ async function startRemote(firstMessage = 'Run the tests') {
         thinking,
         onReady,
         onResultAccepted,
+        onInputAccepted,
         currentTarget: () => targets.at(-1) ?? null,
         restore: () => querySpy.mockRestore()
     };
@@ -130,6 +134,33 @@ describe('claudeRemote steering', () => {
     afterEach(() => {
         restore?.();
         restore = null;
+    });
+
+    it('reports the agent taking a prompt when it echoes it — not before, and not for a steer', async () => {
+        const remote = await startRemote();
+        restore = remote.restore;
+        const { fake } = remote;
+        // Sent, and not echoed back yet: the agent has not said it took it.
+        expect(fake.stdin).toHaveLength(1);
+        expect(remote.onInputAccepted).not.toHaveBeenCalled();
+        fake.replay(fake.stdin[0]!);
+        await waitFor(() => remote.onInputAccepted.mock.calls.length === 1);
+        expect(remote.onInputAccepted.mock.calls[0]![0]).toBe(fake.stdin[0]!.uuid);
+        // A steer's echo is the steer's own receipt; it is not a second word about the prompt.
+        remote.currentTarget()!.steer('Also run lint');
+        await waitFor(() => fake.stdin.length === 2);
+        fake.replay(fake.stdin[1]!);
+        fake.result();
+        await waitFor(() => remote.onReady.mock.calls.length === 1);
+        expect(remote.onInputAccepted).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a /clear handled without a turn as taken, with no prompt to name', async () => {
+        const remote = await startRemote('/clear', false);
+        restore = remote.restore;
+        await remote.run;
+        expect(remote.onInputAccepted.mock.calls).toEqual([[null]]);
+        expect(remote.fake.stdin).toHaveLength(0);
     });
 
     it('injects a steered message into the running turn and acks it by its echo', async () => {

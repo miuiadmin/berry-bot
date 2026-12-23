@@ -2284,16 +2284,26 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 if (!session.queue.beginReservationDispatch(taken)) {
                     return { steered: false, error: 'Steer cancelled' };
                 }
-                const dispatchStatePersisted = await session.client.setSteerDeliveryState([localId], 'dispatching');
-                if (!dispatchStatePersisted) {
+                const dispatch = await session.client.requestSteerDeliveryState([localId], 'dispatching');
+                if (dispatch !== 'confirmed') {
+                    // `unknown` is "the hub never answered", which is not a fact about its row: nothing was steered, and
+                    // the row is not something this process keeps as "outcome unknown". Marking it that way made every
+                    // later replay of it a duplicate to refuse (2026-12-22).
+                    if (dispatch === 'unknown') {
+                        void session.client.restoreSteerDelivery([localId]);
+                        session.queue.restoreReservation(taken);
+                        return { steered: false, error: 'Hub unreachable; the message stays queued' };
+                    }
                     session.queue.markReservationIndeterminate(taken);
                     session.client.emitSteerIndeterminate([localId]);
                     return { steered: false, error: 'Steer state is indeterminate' };
                 }
                 const restoreQueuedReservation = async (): Promise<boolean> => {
                     if (!taken.originIndeterminate) {
-                        const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                        if (!persisted) {
+                        const restored = await session.client.restoreSteerDelivery([localId]);
+                        // `unknown` is left owed to the hub and said again when it answers; only its own `denied` is a
+                        // refusal to record.
+                        if (restored === 'denied') {
                             session.queue.markReservationIndeterminate(taken);
                             session.client.emitSteerIndeterminate([localId]);
                             return false;
@@ -3863,6 +3873,33 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
         let hasThread = false;
         let pending: QueuedMessage | null = null;
         let suppressReadyForAdminCommand = false;
+        // Prompts leave the queue unacknowledged (waitForDeferredBatch) and are acknowledged when the app-server says
+        // it started their turn, or when something else here settles them (`acknowledge`). Until 2026-12-24 they were
+        // acknowledged as they left the queue: a process that died before the app-server took the prompt left the hub
+        // a row it had written down as run — the message sent, and nothing happening.
+        const acknowledgedLocalIds = new Set<string>();
+        const localIdsOf = (batch: QueuedMessage): string[] => (batch.items ?? [])
+            .map((item) => item.localId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0);
+        const isAcknowledged = (batch: QueuedMessage): boolean => {
+            const ids = localIdsOf(batch);
+            return ids.length === 0 || ids.every((id) => acknowledgedLocalIds.has(id));
+        };
+        /** Tell the hub the app-server took these prompts — once per prompt: the receipt is a fact, not a count. */
+        const acknowledge = (batch: QueuedMessage): void => {
+            const ids = localIdsOf(batch).filter((id) => !acknowledgedLocalIds.has(id));
+            for (const id of ids) acknowledgedLocalIds.add(id);
+            if (ids.length > 0) session.queue.commitBatch({ items: ids.map((localId) => ({ localId, message: '' })) });
+        };
+        /** Give a batch back to the hub as a waiting prompt: the row is sent again, and must be taken again. */
+        const handBack = (batch: QueuedMessage): void => {
+            for (const id of localIdsOf(batch)) acknowledgedLocalIds.delete(id);
+            session.queue.releaseBatch({ items: batch.items ?? [] });
+        };
+        /** Prompts handed back once already in this process: a second failure is reported, not retried again. */
+        const handedBack = new Set<string>();
+        /** Whether the prompt's text was already put in the chat here, so a re-delivery does not show it twice. */
+        const shown = new Set<string>();
 
         clearReadyAfterTurnTimer = () => {
             if (!readyAfterTurnTimer) {
@@ -4225,6 +4262,37 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             return true;
         };
 
+        /**
+         * The turn could not be started, and the app-server is gone. Whether it ever got the prompt is not for this
+         * process to guess: its own record says (`ApiSessionClient.agentRecordVerdict`, the thread's rollout).
+         *
+         * - the prompt is on the record — the app-server took it before it went: closed as taken;
+         * - it is not — given back to the hub, which sends it again. Once: a prompt that fails the same way twice is
+         *   reported and closed, as every failure was before, rather than retried for ever.
+         *
+         * An app-server still connected that answered with an error got the request and refused it: reported and closed.
+         */
+        const settleAfterFailedStart = async (batch: QueuedMessage): Promise<void> => {
+            if (appServerClient.isConnected() && appServerClient.isInitialized()) {
+                acknowledge(batch);
+                return;
+            }
+            const taken = typeof session.client.agentRecordVerdict === 'function'
+                ? await session.client.agentRecordVerdict(localIdsOf(batch))
+                : 'unknown';
+            if (taken === 'invoked') {
+                acknowledge(batch);
+                return;
+            }
+            const key = localIdsOf(batch).join('\n');
+            if (key.length > 0 && !handedBack.has(key)) {
+                handedBack.add(key);
+                handBack(batch);
+                return;
+            }
+            acknowledge(batch);
+        };
+
         while (!this.shouldExit) {
             logActiveHandles('loop-top');
             if (!appServerClient.isConnected() || !appServerClient.isInitialized()) {
@@ -4259,7 +4327,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 sameThreadCompactAttempt = 0;
                 activeMessage = null;
                 const waitSignal = this.abortController.signal;
-                const batch = await session.queue.waitForMessagesAndGetAsString(waitSignal);
+                const batch = await session.queue.waitForDeferredBatch(waitSignal);
                 if (!batch) {
                     if (waitSignal.aborted && !this.shouldExit) {
                         logger.debug('[codex]: Wait aborted while idle; ignoring and continuing');
@@ -4274,9 +4342,13 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             if (!message) {
                 break;
             }
+            // The batch this iteration holds, under a name nothing in the error paths below shadows.
+            const held: QueuedMessage = message;
 
-            if (!isRetryMessage) {
+            const firstLocalId = localIdsOf(message)[0];
+            if (!isRetryMessage && !(firstLocalId !== undefined && shown.has(firstLocalId))) {
                 messageBuffer.addMessage(message.message, 'user');
+                if (firstLocalId !== undefined) shown.add(firstLocalId);
             }
             activeMessage = message;
             const isGoalCommand = parseGoalCommand(message.message) !== null;
@@ -4287,11 +4359,14 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             }
 
             try {
+                // Handled here, never sent to the app-server: as good as taken.
                 if (await handleGoalCommand(message)) {
+                    acknowledge(message);
                     continue;
                 }
 
                 if (await handleSpecialCommand(message)) {
+                    acknowledge(message);
                     continue;
                 }
 
@@ -4340,6 +4415,8 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                             const failureMessage = `Task failed: Codex conversation ${resumeCandidate} could not be resumed; no new conversation was created. Reason: ${resumeError}`;
                             messageBuffer.addMessage(failureMessage, 'status');
                             session.sendSessionEvent({ type: 'message', message: failureMessage });
+                            // Reported to the person, and not retried: closed as taken, as it was at dequeue.
+                            acknowledge(message);
                             pending = null;
                             continue;
                         }
@@ -4412,6 +4489,13 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 ) {
                     throw new Error(PLAN_MODE_NOT_SUPPORTED_MESSAGE);
                 }
+                const promptLocalIds = localIdsOf(message);
+                if (promptLocalIds.length > 0) {
+                    // Written down before the fact (`DispatchJournal`), with the text of the turn: a process that
+                    // starts after a crash finds the prompt in the thread's rollout, or does not. It cannot be made:
+                    // the turn goes out anyway, with nothing false left behind (ApiSessionClient.notePromptWritten).
+                    session.client.notePromptWritten(promptLocalIds, message.message, clientUserMessageId);
+                }
                 let turnResponse: unknown;
                 try {
                     turnResponse = await appServerClient.startTurn(buildParams(!shouldSendCollaborationMode), {
@@ -4430,6 +4514,8 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                         throw error;
                     }
                 }
+                // The app-server answered for the turn: it has the prompt.
+                acknowledge(message);
                 const turnRecord = asRecord(turnResponse);
                 const turn = turnRecord ? asRecord(turnRecord.turn) : null;
                 const turnId = asString(turn?.id);
@@ -4467,16 +4553,22 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 if (isAbortError) {
                     messageBuffer.addMessage('Aborted by user', 'status');
                     session.sendSessionEvent({ type: 'message', message: 'Aborted by user' });
+                    // Stopped by a person: it was shown, and it is closed. The session ending is not that: the prompt
+                    // is given back, and is the first thing the next process is handed.
+                    if (this.shouldExit) handBack(held);
+                    else acknowledge(held);
                 } else if (error instanceof Error && error.message === PLAN_MODE_NOT_SUPPORTED_MESSAGE) {
-                    const message = `Task failed: ${PLAN_MODE_NOT_SUPPORTED_MESSAGE}`;
-                    messageBuffer.addMessage(message, 'status');
-                    session.sendSessionEvent({ type: 'message', message });
+                    const failure = `Task failed: ${PLAN_MODE_NOT_SUPPORTED_MESSAGE}`;
+                    messageBuffer.addMessage(failure, 'status');
+                    session.sendSessionEvent({ type: 'message', message: failure });
+                    acknowledge(held);
                 } else {
                     messageBuffer.addMessage('Process exited unexpectedly', 'status');
                     session.sendSessionEvent({ type: 'message', message: 'Process exited unexpectedly' });
                     this.currentTurnId = null;
                     this.currentThreadId = null;
                     hasThread = false;
+                    await settleAfterFailedStart(held);
                 }
             } finally {
                 if (!turnInFlight) {
@@ -4507,6 +4599,8 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             }
         }
 
+        // Parked for a retry that will not happen now, and never taken by the app-server: the hub's to send again.
+        if (pending && !isAcknowledged(pending)) handBack(pending);
         failPendingAgentStarts('spawn_agent did not return an agent id before the Codex session ended');
         clearDeferredThreadStatusFailure();
         cancelSafetyBufferingRequest('Session ended');

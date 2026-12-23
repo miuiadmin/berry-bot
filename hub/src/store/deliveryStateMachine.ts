@@ -11,17 +11,19 @@
  * The rule the table encodes: a verdict answers a question about an *unresolved* row. A person's explicit act or an
  * automatic re-send proves the row worth handing over again — the latter only from `absent` (the agent proved it
  * does not hold the row), bounded and with backoff (see the `auto` edges below). Nothing automatic ever moves a row
- * back to `queued`, and nothing automatic ever releases a `lost` row.
+ * back to `queued`, and nothing automatic ever releases a `lost` row. The one edge a waiting row takes on an answer is
+ * the `refusal` below, and it leaves the row unresolved — never deliverable again by itself.
  */
 
 /** Where a row can be. `queued` is the only state any delivery query accepts (`absent` is the automatic re-send's source). */
 export type DeliveryState = 'queued' | 'dispatching' | 'indeterminate' | 'unverified' | 'absent' | 'lost' | 'invoked'
 
 /**
- * Who caused an edge. `hub` is the Core's own hand-off, `verify` is an answer to `verify-delivery`, `clock` is the passage
- * of time, `person` is a human act. Only `person` may reopen a settled row.
+ * Who caused an edge. `hub` is the Core's own hand-off, `verify` is an answer to `verify-delivery`, `refusal` is the one
+ * answer about a row that was still waiting (see its single edge below), `clock` is the passage of time, `person` is a
+ * human act. Only `person` may reopen a settled row.
  */
-export type DeliveryActor = 'hub' | 'verify' | 'clock' | 'person' | 'auto'
+export type DeliveryActor = 'hub' | 'verify' | 'refusal' | 'clock' | 'person' | 'auto'
 
 export type DeliveryEdge = {
     from: DeliveryState
@@ -49,6 +51,17 @@ export const DELIVERY_EDGES: readonly DeliveryEdge[] = [
     { from: 'unverified', to: 'absent', actor: 'verify', why: 'the answer was absent, provably' },
     { from: 'unverified', to: 'lost', actor: 'verify', why: 'the answer was lost' },
     { from: 'unverified', to: 'unverified', actor: 'verify', why: 'the answer is still unknown' },
+    // The one answer about a row that was still waiting: the hub handed it to the agent's process, the process will not
+    // take it, and it cannot say whether it ran. Until this edge that answer changed nothing — the hub went on
+    // replaying the row on every heartbeat, the process went on refusing it, and each waited for the other (2026-12-22:
+    // a task prompt sat there for 3h27m after the line dropped).
+    //
+    // Its own actor, not `verify`: an ordinary answer is about an *unresolved* row and must never touch a waiting one —
+    // a stale `unknown` used to take a deliverable prompt for unverified, which is the prompt silently dropped. This
+    // edge rests on a fact the hub observed itself, not on the answer alone: it handed this very row to the very
+    // connection that is answering (`SyncEngine.noteQueuedHandedOver`). A process that has just started answers
+    // `unknown` about every row older than itself; those were handed to no one on this connection, and stay waiting.
+    { from: 'queued', to: 'unverified', actor: 'refusal', why: 'the agent was handed the waiting row and cannot account for it' },
 
     // Consumption is the one automatic edge that ends a row. The column keeps a value (`NOT NULL`), and `invoked` is
     // what it holds: the row was delivered, `invoked_at` says when, and no delivery query will look at it again
@@ -87,7 +100,9 @@ export const UNRESOLVED_STATES: readonly DeliveryState[] = ['indeterminate', 'un
 
 /**
  * Rows a `verify-delivery` ask can settle: the two states an answer may move (`unverified` is re-asked — an `unknown`
- * answer is not a dead end). Listed here, not typed into a query: the lists live in this file.
+ * answer is not a dead end). Listed here, not typed into a query: the lists live in this file. A `queued` row is not
+ * among them — it is waiting, and waiting is not a question; the `refusal` edge is the one way out of it that is not
+ * a person's or the hub's own hand-off.
  */
 export const VERIFIABLE_STATES: readonly DeliveryState[] = ['indeterminate', 'unverified']
 

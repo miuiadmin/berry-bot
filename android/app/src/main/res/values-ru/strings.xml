@@ -1312,7 +1312,7 @@
     <string name="chat_notice_send_cancel_failed">Не удалось отменить — сообщение на месте</string>
     <string name="chat_notice_send_cancel_busy">Отмена не подтверждена. Проверьте доставку, не отправляйте повторно.</string>
     <string name="queued_awaiting_pickup">Сервер получил сообщение. Агент ещё не подтвердил получение.</string>
-    <string name="queued_delivery_uncertain">Доставка не подтверждена. Агент мог получить сообщение.</string>
+    <string name="queued_delivery_uncertain">Проверяем, выполнено ли это сообщение. Система обработает это сама.</string>
     <string name="queued_pickup_guidance">Не отправляйте повторно. При зависании перезапустите сессию из меню. Если мешают фоновые задачи, проверьте условия принудительного перезапуска.</string>
     <string name="queued_pickup_confirmed">Агент подтвердил получение. Это не означает завершение задачи.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Удалено из очереди, но агент недоступен. Если сообщение уже дошло до него, оно может быть выполнено.</string>
@@ -2573,9 +2573,9 @@
     <string name="tasks_paused_with_reason">Приостановлено · %1$s</string>
     <string name="queued_delivery_held">Агент держит это в своей очереди; ждёт выполнения.</string>
     <string name="queued_delivery_absent">Агент это не получал. Отправьте снова или удалите — сам он не отправит.</string>
-    <string name="queued_delivery_unknown">Агент не может подтвердить получение. Отправляйте снова, только если повторное выполнение допустимо.</string>
+    <string name="queued_delivery_unknown">Проверяем, выполнено ли это сообщение. Система обработает это сама.</string>
     <string name="pending_action_resend">Отправить снова</string>
-    <string name="queued_delivery_lost">Процесс агента завершился до подтверждения. Возможно, выполнилось; само не отправится.</string>
+    <string name="queued_delivery_lost">Не удалось выяснить, выполнено ли это сообщение. Отправить снова или отменить — решать вам; перед повторной отправкой убедитесь, что оно не выполнялось.</string>
     <string name="tasks_waiting_until">Ожидание · %1$s · пропуск в %2$s</string>
     <string name="tasks_waiting_prompt_not_taken">запрос ещё не принят</string>
     <string name="tasks_waiting_cancel_unconfirmed">ждём подтверждения отмены</string>

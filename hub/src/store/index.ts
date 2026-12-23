@@ -369,8 +369,18 @@ export class Store {
                 if (state !== 'indeterminate' && rows.some(row => row.deliveryState === 'indeterminate')) return false
             }
             const changes = this.messages.setMessagesDeliveryState(sessionId, ids, state)
-            if (changes > 0) this.sessions.touchSessionUpdatedAt(sessionId, Date.now(), namespace)
-            return confirmEntireBatch || changes > 0
+            if (changes > 0) {
+                this.sessions.touchSessionUpdatedAt(sessionId, Date.now(), namespace)
+                return true
+            }
+            // Nothing moved because nothing had to: every row was already in the state asked for. That is the hub doing
+            // what was asked of it, not refusing — and answering `false` here made the caller record a refusal (a mark
+            // of "outcome unknown" on a row that was never touched) whenever the line dropped before its first request
+            // went out (2026-12-22).
+            const rows = this.messages.getLocalMessageStates(sessionId, ids)
+            // A waiting row reads back without a state: that is `queued`.
+            return ids.length > 0 && rows.length === ids.length
+                && rows.every(row => row.invokedAt === null && (row.deliveryState ?? 'queued') === state) ? true : confirmEntireBatch
         })()
     }
 
@@ -393,6 +403,23 @@ export class Store {
                     continue
                 }
                 if (this.messages.markMessagesVerified(sessionId, verdict.localId, verdict.state, now)) changed += 1
+            }
+            if (changed > 0) this.sessions.touchSessionUpdatedAt(sessionId, now, namespace)
+        return changed
+    })()
+    }
+
+    /**
+     * Prompts the agent's process was handed and cannot account for: `unknown` about a row that was still waiting. The
+     * one answer that takes a deliverable row out of delivery, so it has an actor of its own in the state machine, and
+     * the caller (`SyncEngine.verifyDelivery`) writes it only with the hub's own record that it handed this very row to
+     * the very connection that answered.
+     */
+    recordRefusedQueuedPrompts(sessionId: string, localIds: string[], namespace: string, now: number): number {
+        return this.db.transaction(() => {
+            let changed = 0
+            for (const localId of localIds) {
+                if (this.messages.markMessagesVerified(sessionId, localId, 'unknown', now, 'refusal')) changed += 1
             }
             if (changed > 0) this.sessions.touchSessionUpdatedAt(sessionId, now, namespace)
             return changed
@@ -1885,6 +1912,19 @@ export class Store {
                 seen_at INTEGER NOT NULL
             )
         `)
+        // Added to the table rather than written into the CREATE above: the table may be there from the build before.
+        // Each has a default the build before never reads and a rollback cannot trip on (`recordSessionEpoch` says what
+        // they mean). `journaled` starts at "unknown" for rows that were written before this column existed: whether
+        // those processes kept records was never asked of them.
+        const epochColumns = this.db.prepare('PRAGMA table_info(session_epochs)').all() as Array<{ name: string }>
+        const addEpochColumn = (name: string, ddl: string) => {
+            if (!epochColumns.some((col) => col.name === name)) {
+                this.db.exec(`ALTER TABLE session_epochs ADD COLUMN ${name} ${ddl}`)
+            }
+        }
+        addEpochColumn('journaled', 'INTEGER NOT NULL DEFAULT -1')
+        addEpochColumn('inherited_settle_at', 'INTEGER NOT NULL DEFAULT 0')
+        addEpochColumn('unjournaled_since', 'INTEGER NOT NULL DEFAULT 0')
     }
 
     private ensureUsageScanParserVersion(): void {

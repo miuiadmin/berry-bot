@@ -1315,7 +1315,7 @@
     <string name="chat_notice_send_cancel_failed">没取消成，消息还在</string>
     <string name="chat_notice_send_cancel_busy">取消未确认，请核验消息状态，勿重复发送。</string>
     <string name="queued_awaiting_pickup">服务端已收到，Agent 尚未确认接收。</string>
-    <string name="queued_delivery_uncertain">投递结果待核验，Agent 可能已接收。</string>
+    <string name="queued_delivery_uncertain">正在核实这条消息是否已执行，系统会自动处理。</string>
     <string name="queued_pickup_guidance">请勿重发。若一直卡住，可从会话菜单重启；若后台任务阻塞，再确认是否强制重启。</string>
     <string name="queued_pickup_confirmed">Agent 已确认接收，不代表任务已完成。</string>
     <string name="chat_notice_send_cancelled_unconfirmed">已从排队中移除，但没连上代理。代理若已收到这条消息，仍可能执行。</string>
@@ -2552,9 +2552,9 @@
     <string name="tasks_paused_with_reason">已暂停 · %1$s</string>
     <string name="queued_delivery_held">Agent 已把它放进本机队列，等待执行。</string>
     <string name="queued_delivery_absent">Agent 从未收到这条消息。可以重发或删除——它不会自己再发一次。</string>
-    <string name="queued_delivery_unknown">Agent 无法确认是否收到。只有在允许重复执行时才重发。</string>
+    <string name="queued_delivery_unknown">正在核实这条消息是否已执行，系统会自动处理。</string>
     <string name="pending_action_resend">重发</string>
-    <string name="queued_delivery_lost">它的 Agent 进程在确认前结束了。可能已执行；除非你手动重发，否则不会再发。</string>
+    <string name="queued_delivery_lost">没能查明这条消息是否已执行。重发或取消由你决定；重发前请确认它没有运行过。</string>
     <string name="tasks_waiting_until">等待中 · %1$s · 到 %2$s 自动跳过</string>
     <string name="tasks_waiting_prompt_not_taken">提示尚未被接走</string>
     <string name="tasks_waiting_cancel_unconfirmed">等待取消确认</string>

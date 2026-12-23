@@ -209,6 +209,13 @@ class CursorRemoteLauncher extends RemoteLauncherBase {
             session.onThinkingChange(true);
 
             try {
+                // Written down before the fact (`DispatchJournal`), right before the prompt goes to the agent process.
+                // The batch was acknowledged as it left the queue, so it goes out whether or not the record could be
+                // made; one that could not leaves nothing false behind (ApiSessionClient.notePromptWritten).
+                session.client.notePromptWritten(
+                    batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id)),
+                    message
+                );
                 const { exitCode, stderr } = await this.runAgentProcess(args, session.path, (event) => {
                     if (event.type === 'system' && event.subtype === 'init' && event.session_id) {
                         cursorSessionId = event.session_id;

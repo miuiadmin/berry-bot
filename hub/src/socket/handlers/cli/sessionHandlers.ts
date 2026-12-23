@@ -37,6 +37,18 @@ type SessionAlivePayload = {
     thinking?: boolean
     /** Whether this process can answer `verify-delivery`; a launcher installs it after the socket connects. */
     deliveryVerify?: boolean
+    /**
+     * The waiting prompts this process holds (ids). A heartbeat that names them is answered by a replay that leaves
+     * them out: the hub sends only what is missing. Absent on an older build, or when there are too many to name — the
+     * hub then replays everything, as it always did.
+     */
+    heldLocalIds?: string[]
+    /**
+     * This process writes a record down before every prompt it sends, so it can answer for rows the process before it
+     * left behind. Read off the heartbeat that carries it — not remembered on the socket — because the heartbeat is
+     * also where the hub learns that the process changed, and decides there whether to ask before it settles.
+     */
+    deliveryJournal?: boolean
     mode?: 'local' | 'remote'
     permissionMode?: PermissionMode
     model?: string | null

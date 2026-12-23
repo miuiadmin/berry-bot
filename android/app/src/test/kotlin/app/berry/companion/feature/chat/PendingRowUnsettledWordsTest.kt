@@ -115,9 +115,10 @@ class PendingRowUnsettledWordsTest {
         mount(row(indeterminate = true))
         // The panel row keeps its own wording (pending_row_unknown); the send
         // line beneath the bubble now says the shared uncertain-notice too.
-        // The old fault's leftover row says what to do at once: the shared
-        // uncertain notice and its guidance, joined as the notice's one line.
-        compose.onNodeWithText("Delivery is uncertain. The Agent may have received this message. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.").assertExists()
+        // The old fault's leftover row says where it stands: the system is
+        // checking and will settle it itself (the shared notice), with the
+        // do-not-resend guidance joined as the notice's one line.
+        compose.onNodeWithText("Checking whether this message has run. The system handles it on its own. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.").assertExists()
     }
 
     @Test
@@ -140,7 +141,7 @@ class PendingRowUnsettledWordsTest {
     @Test
     fun `settled delivery verdicts never append do-not-resend or offer check-delivery`() {
         mount(row(indeterminate = true).copy(deliveryVerdict = "unknown"))
-        compose.onNodeWithText("The agent cannot say whether it received this. Resend only if it should run twice.").assertExists()
+        compose.onNodeWithText("Checking whether this message has run. The system handles it on its own.").assertExists()
         compose.onNodeWithText("Do not resend", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("queued-delivery-check").assertDoesNotExist()
     }

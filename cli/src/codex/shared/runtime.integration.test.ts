@@ -34,7 +34,7 @@ class MockSession extends EventEmitter {
     sendSessionEvent(body: unknown) { this.messages.push(body); }
     emitMessagesConsumed(ids: string[]) { this.consumed.push(...ids); }
     emitSteerIndeterminate() {} keepAlive() {} emitSessionReady() {}
-    async setSteerDeliveryState() { return true; }
+    async restoreSteerDelivery() { return 'confirmed' as const; }
     syncNativeQueuedMessage() {}
     sendSessionDeath() { this.dead = true; } async flush() {} close() {} isPending() { return false; }
 }

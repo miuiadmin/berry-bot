@@ -4,6 +4,8 @@ import { AgentSessionBase } from '@/agent/sessionBase';
 import type { AgyMode, PermissionMode } from './types';
 import type { LocalLaunchExitReason } from '@/agent/localLaunchPolicy';
 import type { SessionEffort, SessionModel } from '@/api/types';
+import { agyAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 type LocalLaunchFailure = {
     message: string;
@@ -54,6 +56,8 @@ export class AgySession extends AgentSessionBase<AgyMode> {
             effort: opts.effort,
             acknowledgeMessagesOnDequeue: false
         });
+        // The conversation transcript answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, agyAgentRecordSource(this));
 
         this.startedBy = opts.startedBy;
         this.permissionMode = opts.permissionMode;

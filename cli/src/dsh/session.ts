@@ -5,6 +5,8 @@ import type { SessionModelReasoningEffort } from '@/api/types'
 import type { PermissionMode } from '@berry/protocol/types'
 
 import type { DshMode } from './types'
+import { dshAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 /** Remote-only Berry Bot session wrapper for the DSH ACP server. */
 export class DshSession extends AgentSessionBase<DshMode> {
@@ -48,6 +50,8 @@ export class DshSession extends AgentSessionBase<DshMode> {
                 dshSessionId: sessionId
             })
         })
+        // The session log answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, dshAgentRecordSource(this));
         this.startedBy = opts.startedBy
     }
 

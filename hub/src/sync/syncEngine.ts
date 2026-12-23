@@ -68,6 +68,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { BranchConversationRequest, BranchConversationResponse } from '@berry/protocol/apiTypes'
 import { branchSessionId, buildBranchPrompt } from './branchTranscript'
 import type { Store, CancelQueuedMessageOptions, CancelQueuedMessageResult } from '../store'
+import type { SessionEpochRow } from '../store/messages'
 import { isLockError } from '../store/lockError'
 import type { StoredMessage } from '../store/types'
 import type {
@@ -299,7 +300,7 @@ export type {
     RpcUploadFileResponse
 } from './rpcGateway'
 import type { SpawnPlanOutcome } from './rpcGateway'
-import { ttlExpired, ttlUntil, waitBlocks, waitFor, type Ttl, type Wait } from '@berry/protocol/wait'
+import { deadlinePassed, ttlExpired, ttlUntil, waitBlocks, waitFor, type Ttl, type Wait } from '@berry/protocol/wait'
 
 export type ResumeSessionResult =
     | { type: 'success'; sessionId: string }
@@ -323,10 +324,33 @@ export const DELIVERY_SWEEP_BATCH = 20
  * real pick-up delay; the answer `held` leaves the row untouched.
  */
 export const DELIVERY_STALE_QUEUED_MS = 10 * 60_000
+/**
+ * How long a waiting prompt must have waited before the sweep asks about it when the hub has handed it to the process
+ * on the connection now in the room. A prompt that was replayed and not picked up within a minute, on a process that
+ * is answering, is asked at once: the answer `held` costs nothing and leaves the row, and the answer `unknown` ends the
+ * wait truthfully instead of letting the hub replay it for ever. Ten minutes remains for rows nobody in the room was
+ * handed (they arrive by the CLI's own backfill too).
+ */
+export const DELIVERY_QUEUED_ASK_AFTER_MS = 60_000
+/**
+ * The record of handed-over rows is a mirror of the sessions' waiting prompts, kept per session and bounded twice: per
+ * session, and across the hub. Per session, because one session's waiting prompts must not push another's out of the
+ * record — a row pushed out and then refused has nobody to settle it (2026-12-24: one list of 2048 for the whole hub did
+ * exactly that at 300 sessions with 20 prompts each).
+ */
+const QUEUED_HANDED_OVER_PER_SESSION = 1_000
+const QUEUED_HANDED_OVER_TOTAL = 50_000
 /** Deliveries forced after a `queued` row was proven absent: bounded attempts with backoff, like the absent re-send. */
 export const DELIVERY_QUEUED_REDELIVERY_DELAYS_MS = [10_000, 30_000, 120_000] as const
 /** A `queued` row the agent still holds is asked about again only after this long (a long turn must not be polled each minute). */
 export const DELIVERY_HELD_QUEUE_QUIET_MS = 5 * 60_000
+/**
+ * How many held prompts one heartbeat may name for the hub to act on. A longer list, or one with anything but short
+ * strings in it, is not a list the hub can trust to be whole: it says nothing, and every waiting prompt is replayed as before.
+ */
+export const DELIVERY_HELD_LIST_MAX = 200
+/** No prompt id is anywhere near this long; an entry that is, is not an id. */
+const DELIVERY_HELD_LIST_ENTRY_MAX = 200
 
 /**
  * How many abandoned rows one epoch change settles at once. A session that a thousand upgrades passed through must not
@@ -1263,7 +1287,9 @@ export class SyncEngine {
                 if (!prompt) return false
                 const task = this.store.sessionTasks.getById(prompt.taskId)
                 return !!task && task.sessionId === sid && task.state !== 'active'
-            }
+            },
+            console.info,
+            (sessionId, localIds, socketId) => this.noteQueuedHandedOver(sessionId, localIds, socketId)
         )
         this.titleSuggestionService = createTitleSuggestionService(store)
         this.automaticTitleSuggestionService = new AutomaticTitleSuggestionService(
@@ -2097,6 +2123,14 @@ export class SyncEngine {
         time: number
         thinking?: boolean
         mode?: 'local' | 'remote'
+        /** The waiting prompts this process says it holds (`SessionAlivePayload.heldLocalIds`); the heartbeat replay leaves them out. */
+        heldLocalIds?: string[]
+        /**
+         * This process writes a record down before every prompt it sends, so it can answer for the rows it inherited from
+         * the one before it (`SessionAlivePayload.deliveryJournal`). Said on every heartbeat, the first one included: the
+         * hub decides on that heartbeat whether to ask before it settles anything.
+         */
+        deliveryJournal?: boolean
         permissionMode?: PermissionMode
         model?: string | null
         modelReasoningEffort?: string | null
@@ -2137,7 +2171,7 @@ export class SyncEngine {
             ? this.sessionCache.getQueuedThinkingGraceWait(payload.sid)
             : null
         this.sessionCache.handleSessionAlive(payload)
-        this.observeDeliveryEpoch(payload.sid)
+        this.observeDeliveryEpoch(payload.sid, payload.deliveryJournal === true)
         // The process this row was being opened for has answered: the marker (and the lifecycle value that came with it)
         // has done its job, and every client that reloaded stops saying "restoring".
         const reported0 = this.sessionCache.getSession(payload.sid)
@@ -2172,7 +2206,7 @@ export class SyncEngine {
             && !this.stops.recycling.has(payload.sid) && !(this.endsInFlight?.has(payload.sid) ?? false)
             && !(this.archiveRequests?.has(payload.sid) ?? false)
             && !this.stops.requests.has(payload.sid) && !this.recovery?.stopFenced(reported.namespace, payload.sid)) {
-            this.messageService.replayImmediateQueuedMessages(payload.sid)
+            this.messageService.replayImmediateQueuedMessages(payload.sid, this.heldByHeartbeat(payload.sid, payload.heldLocalIds))
             this.scheduleAbsentRedelivery(payload.sid)
         }
         this.triggerDedupIfNeeded(payload.sid)
@@ -11800,6 +11834,13 @@ export class SyncEngine {
     private queuedRedeliveries?: Map<string, { attempts: number; nextAt: number }>
     /** Per `session:localId` when a `queued` row the agent still holds may be asked about again. */
     private heldQueuedAskAt?: Map<string, number>
+    /**
+     * Per session, the waiting rows the hub last handed to a socket (`localId` → socket id, in the order handed). Only a
+     * row handed to the connection now in the room can be "refused" by an answer of `unknown`: a new connection starts
+     * with nothing handed to it, so a freshly started process — which answers `unknown` about every row older than
+     * itself — never has a prompt that is still deliverable taken for refused.
+     */
+    private queuedHandedTo?: Map<string, Map<string, string>>
 
     private isSessionDeliveryVerifyCapable(session: Session): boolean {
         const socket = this.cliSocketOf(session.id)
@@ -11824,26 +11865,46 @@ export class SyncEngine {
     }
 
     /**
-     * Note which process serves a session, and — when that changes — settle what the previous one left behind.
+     * Note which process serves a session, and — when that changes — deal with what the previous one left behind.
      *
      * A process starts with an empty queue and the hub re-sends through `queued`, so a row older than the current epoch
-     * that no living process has invoked cannot be held by anyone: the honest record is `lost` (may have run, will not
-     * be resent). This is what keeps one upgrade from leaving a row nobody can ever resolve.
+     * that no living process has invoked cannot be held by anyone. What to call that row depends on the process that
+     * took over:
+     *
+     * - One that keeps no record cannot be asked, and the honest record is `lost` (may have run, will not be resent).
+     *   This is what keeps one upgrade from leaving a row nobody can ever resolve.
+     * - One that writes a record down before every send (`deliveryJournal`) can be asked, and answers from what the one
+     *   before it wrote down: "taken into a queue, never sent" is `absent`, and the hub sends the row again itself.
+     *   So the rows it inherited are marked `indeterminate` — a question, not a record — asked about now and on every
+     *   sweep, and only past an absolute deadline does the clock settle what is still unanswered
+     *   (`recordSessionEpoch`, `DELIVERY_INHERITED_SETTLE_WAIT_MS`).
+     *
+     * Until 2026-12-24 both kinds were settled on the spot, and the second left a "?" for a person: "may have run —
+     * resend or cancel?".
      */
-    private observeDeliveryEpoch(sessionId: string): void {
+    private observeDeliveryEpoch(sessionId: string, journaled: boolean): void {
         const session = this.sessionCache.getSession(sessionId)
         if (!session?.active) return
         const metadata = session.metadata
-        const changed = this.store.messages.recordSessionEpoch(sessionId, session.namespace, {
+        const now = Date.now()
+        const observed = this.store.messages.recordSessionEpoch(sessionId, session.namespace, {
             pid: typeof metadata?.hostPid === 'number' ? metadata.hostPid : null,
             startMarker: metadata?.hostStartMarker ?? null,
-            startedAt: Date.now(),
-        }, Date.now())
-        if (!changed) return
+            startedAt: now,
+            journaled,
+        }, now)
+        if (!observed.changed) return
         // 按**当前进程开始的时间**结算：只有比它更早的行才可能属于已经死掉的那个进程（用 Date.now() 会把同一进程
         // 刚派发的行一并判死，2026-12-21 审计）。0 表示这个纪元第一次被记录、起点未知——此时什么都不结算。
         const epochStart = this.store.messages.sessionEpochStart(sessionId) ?? 0
         if (epochStart <= 0) return
+        if (observed.inheritedAnswerable) {
+            // Only what the old process took for delivery: a row made since this one started is its own to hold.
+            const taken = this.store.messages.markDispatchingMessagesIndeterminate(sessionId, epochStart)
+            if (taken.length > 0) this.eventPublisher.emit({ type: 'messages-indeterminate', sessionId, localIds: taken })
+            this.askAboutInheritedRows(sessionId, session.namespace)
+            return
+        }
         const settled = this.store.messages.settleAbandonedDeliveries(sessionId, epochStart, DELIVERY_ABANDONED_BATCH)
         if (settled.length === 0) return
         console.warn('[delivery] previous agent process left unresolved rows behind; settled as lost', {
@@ -11854,6 +11915,65 @@ export class SyncEngine {
             sessionId,
             verdicts: settled.map((localId) => ({ localId, state: 'lost' as const })),
         })
+    }
+
+    /**
+     * Put the rows a process just inherited to it at once, rather than on the next sweep a minute from now: the answer
+     * it can give — `absent` and the row is sent again, `held` and it is where the row belongs — is worth having now.
+     * A process that cannot be asked yet (its answerer is installed after the socket connects) answers on the sweep.
+     */
+    private askAboutInheritedRows(sessionId: string, namespace: string): void {
+        const localIds = this.store.listUnverifiedLocalIds(sessionId, DELIVERY_SWEEP_BATCH)
+        if (localIds.length === 0) return
+        void this.verifyDelivery(sessionId, namespace, localIds).catch((error: unknown) => {
+            console.warn(`[delivery-verify] asking about inherited rows failed for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+        })
+    }
+
+    /**
+     * Whether the clock may settle the rows a session's current epoch inherited from the one before. A process that
+     * keeps records is asked first, and the clock waits for a deadline it wrote down when the epoch changed; for any
+     * other process, or past that deadline, it is `true` as it always was.
+     */
+    private inheritedRowsMaySettleByClock(sessionId: string, now: number): boolean {
+        return deadlinePassed(this.sessionEpochRecord(sessionId)?.inherited_settle_at ?? 0, now)
+    }
+
+    /**
+     * Take an `absent` for what it is worth. The answerer proves it from a record written down before the fact, and a
+     * record can be true of itself and false of the world: between the process that wrote "received" and the one now
+     * reading it, a process that kept no record may have served the session and handed the row to the agent, leaving
+     * nothing to say so. Such a process dates the rows it could have touched (`unjournaled_since`, `recordSessionEpoch`).
+     * An `absent` about a row made before that — and before the answering process itself started, since what that
+     * process received itself it knows first-hand — is not the answerer's to give: it is `unknown`, and the clock decides.
+     *
+     * Not so an `absent` the agent's own record answers (`by: 'agent-record'`): what the agent wrote down about the
+     * prompts it took is true of every process that ever handed it one, and of none of them in particular.
+     */
+    private absentWithinRecords(
+        sessionId: string,
+        verdicts: DeliveryVerdictEntry[],
+        createdAtByLocalId: Record<string, number> | undefined
+    ): DeliveryVerdictEntry[] {
+        const epoch = this.sessionEpochRecord(sessionId)
+        const since = epoch?.unjournaled_since ?? 0
+        if (!(since > 0)) return verdicts
+        return verdicts.map((verdict) => {
+            if (verdict.state !== 'absent') return verdict
+            // Read off the agent's own record, which speaks for every process that ever served the session.
+            if (verdict.by === 'agent-record') return verdict
+            const createdAt = createdAtByLocalId?.[verdict.localId]
+            if (createdAt === undefined || createdAt >= since || createdAt >= (epoch?.started_at ?? 0)) return verdict
+            console.warn(`[delivery-verify] session ${sessionId}: "absent" for ${verdict.localId} is not taken — the row predates the last process that kept no record`)
+            return { localId: verdict.localId, state: 'unknown' as const }
+        })
+    }
+
+    /** What is recorded about the process serving a session, or `null` when the store keeps no such record. */
+    private sessionEpochRecord(sessionId: string): SessionEpochRow | null {
+        // A stand-in store (a test of a neighbouring behaviour) may not have the table: read as "nothing recorded".
+        const messages = this.store.messages as { sessionEpoch?: (sessionId: string) => SessionEpochRow | null } | undefined
+        return typeof messages?.sessionEpoch === 'function' ? messages.sessionEpoch(sessionId) : null
     }
 
     /**
@@ -11880,6 +12000,7 @@ export class SyncEngine {
             // A stopped session has nobody to ask: leave the rows as they are rather than inventing an answer.
             return { verdicts, unsupported: false }
         }
+        const askedSocket = this.cliSocketOf(sessionId)
         const createdAtByLocalId = this.store.messages.getLocalMessageCreatedAt(sessionId, ids)
         const answer = await this.askDeliveryVerification(sessionId, ids, createdAtByLocalId)
         if (answer === null) {
@@ -11891,18 +12012,34 @@ export class SyncEngine {
                 unsupported: false,
             }
         }
-        const verdicts = normalizeVerdicts(ids, answer)
+        const verdicts = this.absentWithinRecords(sessionId, normalizeVerdicts(ids, answer), createdAtByLocalId)
         const now = Date.now()
         const stateOf = (localId: string): string | null => {
             const lookup = this.store.messages?.lookupQueuedMessage
             if (typeof lookup === 'function') return lookup.call(this.store.messages, sessionId, localId).status
             return null
         }
-        // Rows that were still `queued` before this answer (a verdict never moves a queued row except `invoked`).
+        // Rows that were still `queued` before this answer.
         const queuedBefore = verdicts
             .filter((verdict: DeliveryVerdictEntry) => stateOf(verdict.localId) === 'queued')
             .map((verdict: DeliveryVerdictEntry) => verdict.localId)
         const queuedSet = new Set(queuedBefore)
+        // Which of those this connection was actually handed (see `noteQueuedHandedOver`): only those can be refused.
+        const handedToThisConnection = (localId: string): boolean => typeof askedSocket?.id === 'string'
+            && this.queuedHandedTo?.get(sessionId)?.get(localId) === askedSocket.id
+        // A waiting row the agent was handed and answers `unknown` about: it will not take it, and cannot say whether it
+        // ran. That is not a wait any more, it is an unresolved delivery — recorded as one, so that a person can retry
+        // or cancel it and a task's clock can release it. Left as `queued` instead, the hub replayed it on every
+        // heartbeat and the process refused it every time, each waiting for the other to go first (2026-12-22).
+        const refusedWhileQueued = verdicts
+            .filter((verdict: DeliveryVerdictEntry) => verdict.state === 'unknown'
+                && queuedSet.has(verdict.localId) && handedToThisConnection(verdict.localId))
+            .map((verdict: DeliveryVerdictEntry) => verdict.localId)
+        // `unknown` about a waiting row nobody in the room was handed says nothing: a process that has just started
+        // answers that about every row older than itself, and those rows are still waiting, not refused. Nothing is
+        // written or announced for them — the next replay hands them over like any other.
+        const recorded = verdicts.filter((verdict: DeliveryVerdictEntry) => !(verdict.state === 'unknown'
+            && queuedSet.has(verdict.localId) && !handedToThisConnection(verdict.localId)))
         // A `queued` row the agent proves it never received (a replay its dedup swallowed, a released batch): the
         // hub asks its own forced re-delivery instead of waiting for a person. `held` and `invoked` need nothing.
         const neverReceivedWhileQueued = verdicts
@@ -11916,13 +12053,19 @@ export class SyncEngine {
             ? new Map(this.store.messages.getLocalMessageStates(sessionId, invokedNow.map((verdict: DeliveryVerdictEntry) => verdict.localId))
                 .map((row) => [row.localId, row.invokedAt ?? null]))
             : new Map<string, number | null>()
+        // A refused row takes its own edge (`refusal`), never the generic one an ordinary answer uses.
+        const refusedSet = new Set(refusedWhileQueued)
         this.store.applyDeliveryVerdicts(
             sessionId,
-            verdicts.map((verdict: DeliveryVerdictEntry) => ({ ...verdict })),
+            recorded.filter((verdict: DeliveryVerdictEntry) => !refusedSet.has(verdict.localId))
+                .map((verdict: DeliveryVerdictEntry) => ({ ...verdict })),
             namespace,
             now
         )
-        this.eventPublisher.emit({ type: 'delivery-verified', sessionId, verdicts })
+        if (refusedWhileQueued.length > 0 && typeof this.store.recordRefusedQueuedPrompts === 'function') {
+            this.store.recordRefusedQueuedPrompts(sessionId, refusedWhileQueued, namespace, now)
+        }
+        if (recorded.length > 0) this.eventPublisher.emit({ type: 'delivery-verified', sessionId, verdicts: recorded })
         for (const verdict of invokedNow) {
             if (wasInvoked.get(verdict.localId) != null) continue
             this.eventPublisher.emit({
@@ -11940,6 +12083,12 @@ export class SyncEngine {
             } else if (verdict.state !== 'held') {
                 this.heldQueuedAskAt.delete(`${sessionId}:${verdict.localId}`)
             }
+        }
+        for (const localId of refusedWhileQueued) {
+            // Refused and recorded: no longer a waiting row, so no longer one the hub is waiting on the process to take.
+            const handed = this.queuedHandedTo?.get(sessionId)
+            if (handed?.delete(localId) && handed.size === 0) this.queuedHandedTo?.delete(sessionId)
+            console.warn(`[delivery-verify] session ${sessionId}: the agent cannot account for the prompt ${localId} it was handed; recorded as unverified`)
         }
         for (const localId of neverReceivedWhileQueued) {
             // A neighbouring test's message service need not offer the forced hand-over; nothing to do then.
@@ -12008,6 +12157,7 @@ export class SyncEngine {
 
     /** The session's own socket, when it is the only member of its room (a shared process is not asked). */
     private cliSocketOf(sessionId: string): {
+        id?: string
         handshake?: { auth?: Record<string, unknown> }
         timeout: (ms: number) => { emitWithAck: (event: string, payload: unknown) => Promise<unknown> }
     } | null {
@@ -12024,6 +12174,95 @@ export class SyncEngine {
         const socket = cli.sockets?.get([...members][0]!)
         if (!socket?.connected || (socket.handshake?.auth as { sessionId?: string } | undefined)?.sessionId !== sessionId) return null
         return socket as never
+    }
+
+    /**
+     * The waiting rows the heartbeat's process says it holds, as a set its heartbeat replay leaves out.
+     *
+     * Until 2026-12-24 every heartbeat (ten seconds) made the hub send the whole text of every waiting prompt back to the
+     * process, which dropped it as a repeat — on a weak line, traffic that competed with the answer for nothing. The
+     * process now says what it holds and the hub sends only what is missing.
+     *
+     * The list counts only when it can be whole: bounded, every entry a short string, and the room holding the one
+     * session socket that can be speaking. Anything else says nothing, and everything is replayed as before — which is
+     * also what a process on an older build gets, since it sends no list at all. It is good for this one heartbeat: a
+     * row the process drops is named by no later heartbeat and is replayed by the next, and a new connection's first
+     * heartbeat replays everything before it says anything.
+     */
+    private heldByHeartbeat(sessionId: string, held: unknown): ReadonlySet<string> | undefined {
+        if (!Array.isArray(held) || held.length === 0 || held.length > DELIVERY_HELD_LIST_MAX) return undefined
+        if (typeof this.cliSocketOf(sessionId)?.id !== 'string') return undefined
+        const ids = new Set<string>()
+        for (const id of held) {
+            if (typeof id !== 'string' || id.length === 0 || id.length > DELIVERY_HELD_LIST_ENTRY_MAX) return undefined
+            ids.add(id)
+        }
+        return ids
+    }
+
+    /** A replay handed these waiting rows to that one socket (`MessageService.noteHandedOver`). */
+    private noteQueuedHandedOver(sessionId: string, localIds: string[], socketId: string | undefined): void {
+        // Nobody in particular received them — an empty room, or one a shared process shares: nothing is owed.
+        if (typeof socketId !== 'string') return
+        this.queuedHandedTo ??= new Map()
+        const handed = this.queuedHandedTo.get(sessionId) ?? new Map<string, string>()
+        for (const localId of localIds) {
+            handed.delete(localId)
+            handed.set(localId, socketId)
+        }
+        while (handed.size > QUEUED_HANDED_OVER_PER_SESSION) {
+            const oldest = handed.keys().next().value
+            if (oldest === undefined) break
+            handed.delete(oldest)
+        }
+        this.queuedHandedTo.set(sessionId, handed)
+        // Across the hub: the session holding the most gives up the oldest of what it holds, so no session is emptied.
+        while (this.queuedHandedSize() > QUEUED_HANDED_OVER_TOTAL) {
+            let fullest: [string, Map<string, string>] | undefined
+            for (const entry of this.queuedHandedTo) {
+                if (fullest === undefined || entry[1].size > fullest[1].size) fullest = entry
+            }
+            const oldest = fullest?.[1].keys().next().value
+            if (fullest === undefined || oldest === undefined) break
+            fullest[1].delete(oldest)
+        }
+    }
+
+    private queuedHandedSize(): number {
+        let total = 0
+        for (const handed of this.queuedHandedTo?.values() ?? []) total += handed.size
+        return total
+    }
+
+    /**
+     * The waiting rows the hub handed to the session's current connection and that have not been picked up since
+     * `DELIVERY_QUEUED_ASK_AFTER_MS`. The record is pruned here of everything that stopped waiting: consumed, moved on
+     * by a person, or handed to a connection that is gone.
+     */
+    private handedOverWaiting(sessionId: string, now: number, mayAsk: (localId: string) => boolean): string[] {
+        const handed = this.queuedHandedTo?.get(sessionId)
+        if (!handed || handed.size === 0) return []
+        const socketId = this.cliSocketOf(sessionId)?.id
+        if (typeof socketId !== 'string') return []
+        const mine = [...handed.keys()].filter((localId) => handed.get(localId) === socketId)
+        if (mine.length === 0) return []
+        const lookup = this.store.messages?.lookupQueuedMessage
+        if (typeof lookup !== 'function') return []
+        const createdAtOf = typeof this.store.messages?.getLocalMessageCreatedAt === 'function'
+            ? this.store.messages.getLocalMessageCreatedAt(sessionId, mine)
+            : {}
+        const due: string[] = []
+        for (const localId of mine) {
+            if (lookup.call(this.store.messages, sessionId, localId).status !== 'queued') {
+                handed.delete(localId)
+                continue
+            }
+            const createdAt = createdAtOf?.[localId]
+            if (typeof createdAt !== 'number' || now - createdAt < DELIVERY_QUEUED_ASK_AFTER_MS || !mayAsk(localId)) continue
+            due.push(localId)
+        }
+        if (handed.size === 0) this.queuedHandedTo?.delete(sessionId)
+        return due.slice(0, DELIVERY_SWEEP_BATCH)
     }
 
     /**
@@ -12053,9 +12292,12 @@ export class SyncEngine {
             // the session is not a question, it is a record (`lost`). This also covers rows stuck before this build
             // existed. It runs for every session, not just the ones that can answer a verify: a process that cannot
             // answer still cannot hold a row from a dead epoch (2026-12-21 self-healing audit).
+            //
+            // Except while the process that took over is still being asked: one that keeps records can settle an
+            // inherited row better than the clock — `absent` and it is sent again — so the clock waits for its deadline.
             const epochStart = this.store.messages.sessionEpochStart(session.id)
             // 0 = 纪元起点未知（这个进程第一次被记录）：不按时间判死，等真的换代或核验结果。
-            if (epochStart !== null && epochStart > 0) {
+            if (epochStart !== null && epochStart > 0 && this.inheritedRowsMaySettleByClock(session.id, now)) {
                 const settled = this.store.messages.settleAbandonedDeliveries(session.id, epochStart, DELIVERY_ABANDONED_BATCH)
                 if (settled.length > 0) {
                     this.eventPublisher.emit({
@@ -12069,14 +12311,17 @@ export class SyncEngine {
             // to everything, which only parks the row again (`unverified`), so it is left to the clock.
             if (!this.isSessionDeliveryVerifyCapable(session)) continue
             // A stand-in store in a neighbouring test may not know the stale-queued query: the sweep still runs.
-            const staleQueued = typeof this.store.listStaleQueuedLocalIds === 'function'
+            const staleQueued = (typeof this.store.listStaleQueuedLocalIds === 'function'
                 ? this.store.listStaleQueuedLocalIds(session.id, now - DELIVERY_STALE_QUEUED_MS, DELIVERY_SWEEP_BATCH)
-                    .filter((localId) => (heldQueuedAskAt.get(`${session.id}:${localId}`) ?? 0) <= now)
-                : []
-            const localIds = [
+                : []).filter((localId) => (heldQueuedAskAt.get(`${session.id}:${localId}`) ?? 0) <= now)
+            // A row this very connection was handed and has not picked up in a minute is not made to wait the ten:
+            // the process is there and answering, so it is asked now (see `handedOverWaiting`).
+            const handedOver = this.handedOverWaiting(session.id, now, (localId) => (heldQueuedAskAt.get(`${session.id}:${localId}`) ?? 0) <= now)
+            const localIds = [...new Set([
                 ...this.store.listUnverifiedLocalIds(session.id, DELIVERY_SWEEP_BATCH),
-                ...staleQueued
-            ]
+                ...handedOver,
+                ...staleQueued,
+            ])]
             if (localIds.length === 0) continue
             void this.verifyDelivery(session.id, session.namespace, localIds).catch((error) => {
                 console.warn(`[delivery-verify] sweep failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)

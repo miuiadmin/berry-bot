@@ -91,6 +91,10 @@ function makeClient() {
         emitMessagesConsumed: vi.fn(),
         emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
+        requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         getMetadata: vi.fn(() => null),
         keepAlive: vi.fn(),
         emitSessionReady: vi.fn()

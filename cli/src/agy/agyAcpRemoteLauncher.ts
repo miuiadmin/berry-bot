@@ -55,6 +55,7 @@ import { buildAgyPromptContent } from './utils/agyPromptContent';
 import { AGY_SAFE_BERRY_MCP_TOOLS, getAgySystemPromptAppend } from './utils/systemPrompt';
 import { applyAgySessionTitleFallback } from './agySessionTitle';
 import { readAgyConversationTitle } from './agyNativeTitle';
+import { recordText } from '@/api/agentRecordFile';
 import {
     QUESTION_TOOL_NAME,
     agyQuestionContent,
@@ -1355,6 +1356,15 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             try {
                 await backend.prompt(acpSessionId, prompt, (update) => this.handleTurnUpdate(turn, update), {
                     ...(live ? { beforeHandlerSwap: beginWindow } : {}),
+                    shouldSend: () => {
+                        // Written down before the fact (`DispatchJournal`), at the last moment before the bytes go out.
+                        // It cannot: the turn goes out anyway. Putting it back here is the abort path, which hands the
+                        // text to a person to send again — a prompt made to wait on a full disk is not "never lost".
+                        // One that could not be made leaves nothing false behind (ApiSessionClient.notePromptWritten),
+                        // so the answer about it later is "unknown", never a false "never sent".
+                        session.client.notePromptWritten(localIds, recordText(prompt) ?? undefined);
+                        return true;
+                    },
                     timing: {
                         onSent: () => {
                             turn.sentAt = Date.now();
@@ -1603,7 +1613,16 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         if (!session.queue.beginReservationDispatch(taken)) {
             return { steered: false, error: 'Steer cancelled' };
         }
-        if (!await session.client.setSteerDeliveryState([localId], 'dispatching')) {
+        const dispatch = await session.client.requestSteerDeliveryState([localId], 'dispatching');
+        if (dispatch !== 'confirmed') {
+            // `unknown` is "the hub never answered", which is not a fact about its row: nothing was steered, and the
+            // row is not something this process keeps as "outcome unknown". Marking it that way made every later replay
+            // of it a duplicate to refuse (2026-12-22).
+            if (dispatch === 'unknown') {
+                void session.client.restoreSteerDelivery([localId]);
+                session.queue.restoreReservation(taken);
+                return { steered: false, error: 'Hub unreachable; the message stays queued' };
+            }
             session.queue.markReservationIndeterminate(taken);
             session.client.emitSteerIndeterminate([localId]);
             return { steered: false, error: 'Steer state is indeterminate' };
@@ -1627,8 +1646,9 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 steerCounted = false;
                 turn.steersTaken -= 1;
             }
+            // `unknown` is left owed to the hub and said again when it answers; only its own `denied` is a refusal to record.
             if (!taken.originIndeterminate
-                && !await session.client.setSteerDeliveryState([localId], 'queued')) {
+                && (await session.client.restoreSteerDelivery([localId])) === 'denied') {
                 if (session.queue.markReservationIndeterminate(taken)) {
                     session.client.emitSteerIndeterminate([localId]);
                 }
@@ -1675,6 +1695,13 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
         let steer: ReturnType<AcpSdkBackend['beginSoftSteerPrompt']>;
         try {
+            // Written down before the fact (`DispatchJournal`): the process that comes after a crash tells "this never
+            // left for the agent" from "it may have" by this record. One that cannot be made leaves nothing false behind
+            // (ApiSessionClient.notePromptWritten) and the row stays queued — it goes out with the next turn.
+            if (!session.client.notePromptWritten([localId], taken.item.message)) {
+                await restoreQueued();
+                return { steered: false, error: 'The message could not be written down before sending (is the disk full or read-only?); it stays queued' };
+            }
             steer = backend.beginSoftSteerPrompt(
                 acpSessionId,
                 steerPrompt,

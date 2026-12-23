@@ -1,5 +1,5 @@
 import { ApiClient, ApiSessionClient } from '@/lib';
-import { SESSION_KEEP_ALIVE_INTERVAL_MS } from '@/api/keepAlive';
+import { HELD_LOCAL_IDS_LIMIT, SESSION_KEEP_ALIVE_INTERVAL_MS } from '@/api/keepAlive';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import type {
     Metadata,
@@ -97,6 +97,16 @@ export class AgentSessionBase<Mode> {
                 }
                 return verdicts;
             });
+        }
+        // The agent's own session id, for the record a launcher writes down before sending a prompt: it names the
+        // record to look that prompt up in when a later process has to ask whether the agent took it.
+        if (typeof this.client.setNativeSessionSource === 'function') {
+            this.client.setNativeSessionSource(() => this.sessionId);
+        }
+        // The heartbeat names what this process holds, so that the hub's replay sends only what is missing: until
+        // 2026-12-24 it sent every waiting prompt's full text on every beat, to be dropped as a repeat.
+        if (typeof this.client.setHeldLocalIdsSource === 'function') {
+            this.client.setHeldLocalIdsSource(() => this.queue.heldLocalIds(HELD_LOCAL_IDS_LIMIT));
         }
         // A Stop (queue.reset) drops prompts back to the hub: let go of their dedup entries so the hub's replay lands.
         this.queue.onQueueResetWithDropped = (ids) => this.client.forgetIncomingMessages(ids);

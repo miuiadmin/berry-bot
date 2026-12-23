@@ -4,6 +4,8 @@ import type { Metadata } from '@/api/types';
 import type { PiCommandSummary, PiThinkingLevel } from './types';
 import type { PiModelSummary } from '@berry/protocol/apiTypes';
 import type { PiRpcResolver } from './loop';
+import { piAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 /**
  * The parts of `get_state` which must move atomically with a native session
@@ -137,6 +139,14 @@ export class PiSession {
         }
         this.expectedNativeSessionId = opts.expectedNativeSessionId?.trim() || null;
         this.currentThinkingLevel = undefined;
+        // Pi's own session file answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, piAgentRecordSource({
+            nativeSessionId: () => this.currentNativeSessionFile === null ? null : this.expectedNativeSessionId,
+            nativeSessionFile: () => this.currentNativeSessionFile,
+        }));
+        if (typeof this.client.setNativeSessionSource === 'function') {
+            this.client.setNativeSessionSource(() => this.currentNativeSessionFile === null ? null : this.expectedNativeSessionId);
+        }
     }
 
     /** True once Pi RPC startup has completed and buffered sends have drained. */

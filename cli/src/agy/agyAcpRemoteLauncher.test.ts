@@ -139,7 +139,7 @@ class FakeAgyBackend {
             shouldSend?: () => boolean
             timing?: { onSent?: () => void; onAnswered?: () => void }
         }
-    ): Promise<void> {
+    ): Promise<boolean> {
         const timing = options?.timing;
         if (this.preSendDelayMs) await new Promise((resolve) => setTimeout(resolve, this.preSendDelayMs));
         if (this.disconnected) {
@@ -147,6 +147,8 @@ class FakeAgyBackend {
             Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true });
             throw error;
         }
+        // Like AcpSdkBackend: re-checked immediately before the send; false and nothing is sent.
+        if (options?.shouldSend && !options.shouldSend()) return false;
         this.prompts.push(content);
         this.promptInFlight = true;
         timing?.onSent?.();
@@ -167,6 +169,7 @@ class FakeAgyBackend {
             await new Promise((resolve) => setTimeout(resolve, this.postResponseDrainMs));
             this.draining = false;
         }
+        return true;
     }
     async cancelPrompt(sessionId: string): Promise<void> {
         this.cancelCalls.push(sessionId);
@@ -273,6 +276,10 @@ function makeClient() {
         emitMessagesConsumed: vi.fn(),
         emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
+        requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         getMetadata: vi.fn(() => null),
         keepAlive: vi.fn(),
         emitSessionReady: vi.fn()
@@ -842,7 +849,7 @@ describe('AgyAcpRemoteLauncher steer', () => {
 
         expect(result).toEqual({ steered: true });
         expect(backend.steerPrompts).toEqual([[{ type: 'text', text: 'also lint' }]]);
-        expect(client.setSteerDeliveryState).toHaveBeenCalledWith(['steer-1'], 'dispatching');
+        expect(client.requestSteerDeliveryState).toHaveBeenCalledWith(['steer-1'], 'dispatching');
         expect(queue.size()).toBe(0);
 
         // agy answers the interrupted request at once; the turn goes on.
@@ -966,7 +973,7 @@ describe('AgyAcpRemoteLauncher steer', () => {
         const result = await handlers.get(RPC_METHODS.SteerQueuedMessage)!({ localId: 'steer-1' });
 
         expect(result).toEqual({ steered: false, error: 'Failed to steer into the active turn' });
-        expect(client.setSteerDeliveryState).toHaveBeenLastCalledWith(['steer-1'], 'queued');
+        expect(client.restoreSteerDelivery).toHaveBeenLastCalledWith(['steer-1']);
         expect(queue.size()).toBe(1);
         releaseFirst();
         await vi.waitFor(() => expect(backend.prompts).toHaveLength(2));
@@ -1103,6 +1110,35 @@ describe('AgyAcpRemoteLauncher delivery and recovery', () => {
             [{ type: 'text', text: 'run the tests' }],
             [{ type: 'text', text: 'also lint' }]
         ]));
+        queue.close();
+        await run;
+    });
+
+    it('writes a steer down before it is sent, and keeps it queued when that cannot be written', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for the
+        // agent" from "it may have" — so one that cannot be made is never sent without.
+        const backend = new FakeAgyBackend();
+        const { queue, client, run, release } = await heldTurn(backend);
+        // With the text that goes out, as the agent's own transcript holds it (not the content-block wrapper).
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['first'], 'run the tests');
+        queue.push('also lint', REVIEW, 'steer-1');
+        (client.notePromptWritten as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
+        expect(await steerRpc(client)({ localId: 'steer-1' })).toEqual({
+            steered: false, error: expect.stringContaining('could not be written down before sending')
+        });
+        // Nothing reached agy, so nothing is "outcome unknown": the row is plainly still waiting.
+        expect(backend.steerPrompts).toEqual([]);
+        expect(client.emitSteerIndeterminate).not.toHaveBeenCalled();
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalledWith(['steer-1'], { steered: true });
+        expect(queue.size()).toBe(1);
+
+        // It goes out with the next turn, written down first like any turn, exactly once.
+        release();
+        await vi.waitFor(() => expect(backend.prompts).toEqual([
+            [{ type: 'text', text: 'run the tests' }],
+            [{ type: 'text', text: 'also lint' }]
+        ]));
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['steer-1'], expect.stringContaining('also lint'));
         queue.close();
         await run;
     });
@@ -1643,7 +1679,7 @@ describe('AgyAcpRemoteLauncher permissions', () => {
             error: 'Antigravity is waiting for your approval or answer; respond to it, then steer'
         });
         expect(backend.steerPrompts).toEqual([]);
-        expect(client.setSteerDeliveryState).not.toHaveBeenCalled();
+        expect(client.requestSteerDeliveryState).not.toHaveBeenCalled();
         expect(queue.size()).toBe(1);
 
         finish();
@@ -1910,15 +1946,32 @@ describe('AgyAcpRemoteLauncher steer state matrix', () => {
         await run;
     });
 
-    it('holds a steer whose delivery state the hub could not record, without sending it', async () => {
+    it('still holds a steer the hub refuses to record, without sending it', async () => {
         const backend = new FakeAgyBackend();
         const { queue, client, run, release } = await heldTurn(backend);
-        client.setSteerDeliveryState.mockResolvedValueOnce(false);
+        client.requestSteerDeliveryState.mockResolvedValueOnce('denied');
         queue.push('also lint', REVIEW, 'steer-1');
         expect(await rpc(client, RPC_METHODS.SteerQueuedMessage)({ localId: 'steer-1' }))
             .toEqual({ steered: false, error: 'Steer state is indeterminate' });
         expect(backend.steerPrompts).toEqual([]);
         expect(client.emitSteerIndeterminate).toHaveBeenCalledWith(['steer-1']);
+        expect(client.restoreSteerDelivery).not.toHaveBeenCalled();
+        release();
+        queue.close();
+        await run;
+    });
+
+    it('leaves a steer waiting and unmarked when the hub does not answer the dispatch', async () => {
+        const backend = new FakeAgyBackend();
+        const { queue, client, run, release } = await heldTurn(backend);
+        client.requestSteerDeliveryState.mockResolvedValueOnce('unknown');
+        queue.push('also lint', REVIEW, 'steer-1');
+        expect(await rpc(client, RPC_METHODS.SteerQueuedMessage)({ localId: 'steer-1' }))
+            .toEqual({ steered: false, error: 'Hub unreachable; the message stays queued' });
+        expect(backend.steerPrompts).toEqual([]);
+        expect(client.emitSteerIndeterminate).not.toHaveBeenCalled();
+        expect(client.restoreSteerDelivery).toHaveBeenCalledWith(['steer-1']);
+        expect(queue.pendingLocalIds()).toContain('steer-1');
         release();
         queue.close();
         await run;

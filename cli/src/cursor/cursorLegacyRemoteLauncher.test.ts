@@ -89,7 +89,9 @@ function makeClient() {
         sendSessionEvent: vi.fn(),
         sendAgentMessage: vi.fn(),
         keepAlive: vi.fn(),
-        emitMessagesConsumed: vi.fn()
+        emitMessagesConsumed: vi.fn(),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true)
     };
 }
 
@@ -142,6 +144,34 @@ describe('cursorLegacyRemoteLauncher', () => {
         expect(args).toContain('--resume');
         expect(args).toContain('legacy-id');
         expect(args).not.toContain('acp');
+    });
+
+    it('writes the prompt down before it starts the agent process for it', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for the
+        // agent" from "it may have".
+        const child = makeChild();
+        spawnMock.mockReturnValue(child);
+
+        const queue = new MessageQueue2<EnhancedMode>(() => 'm');
+        queue.push('hello', { permissionMode: 'default' }, 'local-1');
+        queue.close();
+
+        const client = makeClient();
+        const spawnsWhenNoted: number[] = [];
+        (client.notePromptWritten as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => {
+            spawnsWhenNoted.push(spawnMock.mock.calls.length);
+            return true;
+        });
+        const session = makeSession(queue, client);
+
+        const { cursorLegacyRemoteLauncher } = await import('./cursorLegacyRemoteLauncher');
+        await cursorLegacyRemoteLauncher(session);
+
+        expect(spawnsWhenNoted).toEqual([0]);
+        expect(spawnMock).toHaveBeenCalledTimes(1);
+        // And one that cannot be written stops nothing: the batch was acknowledged as it left the queue.
+        (client.notePromptWritten as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['local-1'], 'hello');
     });
 
     it('pins the session peer-tools preference into the legacy agent env (#2056)', async () => {

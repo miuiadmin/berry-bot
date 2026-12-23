@@ -1641,6 +1641,19 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     try {
                         await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                             this.handleAgentMessage(message);
+                        }, {
+                            shouldSend: () => {
+                                // Written down before the fact (`DispatchJournal`), at the last moment before the bytes go
+                                // out. The hub already counts this batch as delivered (committed just above), so it goes
+                                // out whether or not the record could be made; one that could not leaves nothing false
+                                // behind (ApiSessionClient.notePromptWritten), so the answer about it later is "unknown",
+                                // never a false "never sent".
+                                session.client.notePromptWritten(
+                                    batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id)),
+                                    batch.message
+                                );
+                                return true;
+                            }
                         });
                     } catch (error) {
                         if (isDefiniteAcpError(error)) {
@@ -1827,8 +1840,18 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     return { steered: false, error: 'Steer cancelled' };
                 }
 
-                const dispatchStatePersisted = await session.client.setSteerDeliveryState([localId], 'dispatching');
-                if (!dispatchStatePersisted) {
+                const dispatch = await session.client.requestSteerDeliveryState([localId], 'dispatching');
+                if (dispatch !== 'confirmed') {
+                    if (dispatch === 'unknown') {
+                        // The hub never answered, so nothing was steered and its
+                        // row is still 'queued'. Nothing here may be marked: a
+                        // local "outcome unknown" made every later replay of the
+                        // row a duplicate to refuse (2026-12-22).
+                        void session.client.restoreSteerDelivery([localId]);
+                        session.queue.restoreReservation(taken);
+                        releaseOperation();
+                        return { steered: false, error: 'Hub unreachable; the message stays queued' };
+                    }
                     // Never send without a durable dispatching state: a crash
                     // after this point must not look like a delivered row.
                     session.queue.markReservationIndeterminate(taken);
@@ -1864,8 +1887,9 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                             // mode instead of deleting it with the stamp
                             // unreverted.
                             if (!taken.originIndeterminate) {
-                                const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                                if (!persisted) {
+                                // `unknown` is owed to the hub and said again when it answers; only `denied` refuses.
+                                const persisted = await session.client.restoreSteerDelivery([localId]);
+                                if (persisted === 'denied') {
                                     session.queue.markReservationIndeterminate(taken);
                                     session.client.emitSteerIndeterminate([localId]);
                                     return 'indeterminate';
@@ -1882,8 +1906,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                         return 'indeterminate';
                     }
                     if (!taken.originIndeterminate) {
-                        const persisted = await session.client.setSteerDeliveryState([localId], 'queued');
-                        if (!persisted) {
+                        const persisted = await session.client.restoreSteerDelivery([localId]);
+                        if (persisted === 'denied') {
                             session.queue.markReservationIndeterminate(taken);
                             session.client.emitSteerIndeterminate([localId]);
                             return 'indeterminate';
@@ -1957,6 +1981,16 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 const nativeInput = { uncertain: false };
                 this.nativeInputWriters.add(nativeInput);
                 try {
+                    // Written down before the fact (`DispatchJournal`): the process that comes after a crash tells
+                    // "this never left for the agent" from "it may have" by this record. One that cannot be made leaves
+                    // nothing false behind (ApiSessionClient.notePromptWritten) and the row stays queued — it goes out
+                    // with the next turn.
+                    if (!session.client.notePromptWritten([localId], taken.item.message)) {
+                        this.completeNativeInput(nativeInput);
+                        await restoreQueuedReservation();
+                        releaseOperation();
+                        return { steered: false, error: 'The message could not be written down before sending (is the disk full or read-only?); it stays queued' };
+                    }
                     steer = backend.beginSoftSteerPrompt(acpSessionId, [{
                         type: 'text',
                         text: taken.item.message
@@ -2121,6 +2155,19 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         const opts = { ...rest, sessionId, text: taken.item.message, inputId: opencodeV2InputId({
             berrySessionId: session.client.sessionId, sessionId, localId, text: taken.item.message
         }) };
+        // Written down before the fact (`DispatchJournal`): the process that comes after a crash tells "this never left
+        // for the agent" from "it may have" by this record. One that cannot be made leaves nothing false behind
+        // (ApiSessionClient.notePromptWritten), nothing is posted, and the row stays queued.
+        if (!session.client.notePromptWritten([localId], taken.item.message)) {
+            const restored = await restore();
+            release();
+            return {
+                steered: false,
+                error: restored === 'restored'
+                    ? 'The message could not be written down before sending (is the disk full or read-only?); it stays queued'
+                    : restored === 'dropped' ? 'Active turn changed' : 'Steer state is indeterminate'
+            };
+        }
         let accepted = false;
         let admissionKnown = false;
         let cancelRequested = false;

@@ -172,6 +172,8 @@ function createClientStub() {
             harness.metadataWrites.push(mutator({}))
         },
         emitMessagesConsumed: () => {},
+        notePromptWritten: () => true,
+        notePromptNativeId: vi.fn(),
         sendClaudeSessionMessage: () => {},
         sendSessionEvent: (_event: unknown) => {},
         sendAgentMessage: vi.fn(),

@@ -16,6 +16,33 @@ describe('MessageQueue2', () => {
         expect(dropped).toHaveLength(1);
     });
 
+    it('names for the heartbeat what it holds — queued, taken for a steer, or in flight — and says nothing when that is too much to name', async () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        expect(queue.heldLocalIds(10)).toEqual([]);
+
+        queue.push('a', 'm', 'lid-a');
+        queue.push('b', 'm', 'lid-b');
+        expect(queue.heldLocalIds(10)).toEqual(['lid-a', 'lid-b']);
+
+        // Taken for a steer: still held, until the steer settles.
+        const taken = queue.takeByLocalId('lid-a');
+        expect(taken).not.toBeNull();
+        expect(queue.heldLocalIds(10)).toEqual(['lid-b', 'lid-a']);
+        queue.restoreReservation(taken!);
+
+        // A deferred batch is in flight until it is acknowledged: the hub may still show it as waiting.
+        const batch = await queue.waitForDeferredBatch();
+        expect(batch?.items.map((item) => item.localId)).toEqual(['lid-a', 'lid-b']);
+        expect(queue.heldLocalIds(10)).toEqual(['lid-a', 'lid-b']);
+        queue.commitBatch(batch!);
+        expect(queue.heldLocalIds(10)).toEqual([]);
+
+        // Too many to name whole: nothing is said, and the hub sends everything.
+        for (let i = 0; i < 4; i++) queue.push(`m${i}`, 'm', `lid-${i}`);
+        expect(queue.heldLocalIds(3)).toBeNull();
+        expect(queue.heldLocalIds(4)).toEqual(['lid-0', 'lid-1', 'lid-2', 'lid-3']);
+    });
+
     it('should create a queue', () => {
         const queue = new MessageQueue2<string>(mode => mode);
         expect(queue.size()).toBe(0);

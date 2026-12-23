@@ -94,6 +94,10 @@ const harness = vi.hoisted(() => ({
     deferSteerState: null as Promise<void> | null,
     steerStateCalls: [] as Array<{ localIds: string[]; state: string }>,
     steerStateResult: true as boolean,
+    // `false` and no record can be written down before a prompt is sent (a full disk); `undefined` and every one can.
+    promptWritten: undefined as boolean | undefined,
+    // When set, the hub's whole answer regardless of `steerStateResult`: `unknown` is "no answer at all".
+    steerStateOutcome: null as 'confirmed' | 'denied' | 'unknown' | null,
     promptGeneration: 1,
     abortSoftSteersCalls: 0,
     // Explicit override for isPromptRequestInFlight(); null keeps the
@@ -619,6 +623,8 @@ function createSessionStub(
     const emitMessagesConsumedCalls: Array<{ localIds: string[]; options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean } }> = [];
     const thinkingChangeCalls: boolean[] = [];
     const steerIndeterminateCalls: string[][] = [];
+    /** Every "this prompt is about to be sent" the launcher wrote down before sending it (`notePromptWritten`). */
+    const promptWrittenCalls: Array<{ localIds: readonly string[]; text?: string }> = [];
     const agentState: Record<string, unknown> = {};
     const steeringActiveCalls: boolean[] = [];
     const steerStateImpl = vi.fn(async (localIds: string[], state: 'queued' | 'dispatching') => {
@@ -628,6 +634,11 @@ function createSessionStub(
         }
         return harness.steerStateResult;
     });
+    // The launcher asks with a tri-state; the scripted boolean above still decides between confirmed and denied.
+    const steerOutcome = async (localIds: string[], state: 'queued' | 'dispatching'): Promise<'confirmed' | 'denied' | 'unknown'> => {
+        const persisted = await steerStateImpl(localIds, state);
+        return harness.steerStateOutcome ?? (persisted ? 'confirmed' : 'denied');
+    };
 
     const client = {
         sessionId: `entry-fixture-${crypto.randomUUID()}`,
@@ -671,7 +682,14 @@ function createSessionStub(
             Object.assign(agentState, handler(agentState));
             steeringActiveCalls.push(Boolean(agentState.steeringActive));
         },
-        setSteerDeliveryState: steerStateImpl
+        setSteerDeliveryState: steerStateImpl,
+        requestSteerDeliveryState: steerOutcome,
+        restoreSteerDelivery: (localIds: string[]) => steerOutcome(localIds, 'queued'),
+        // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
+        notePromptWritten: (localIds: readonly string[], text?: string) => {
+            promptWrittenCalls.push({ localIds, text });
+            return harness.promptWritten !== false;
+        }
     };
 
     const killHandlers: Array<() => void | Promise<void>> = [];
@@ -712,7 +730,7 @@ function createSessionStub(
         }
     };
 
-    return { killHandlers, session, sessionEvents, sentAgentMessages, deliveryEvents, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls, steeringActiveCalls, steerIndeterminateCalls, steerStateImpl };
+    return { killHandlers, session, sessionEvents, sentAgentMessages, deliveryEvents, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls, steeringActiveCalls, steerIndeterminateCalls, steerStateImpl, promptWrittenCalls };
 
 }
 
@@ -798,7 +816,9 @@ afterEach(async () => {
     harness.softSteerThrow = null;
     harness.deferSteerState = null;
     harness.steerStateCalls = [];
+    harness.promptWritten = undefined;
     harness.steerStateResult = true;
+    harness.steerStateOutcome = null;
     harness.promptGeneration = 1;
     harness.abortSoftSteersCalls = 0;
     harness.promptRequestInFlight = null;
@@ -5613,7 +5633,9 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
         harness.softSteerThrow = null;
         harness.deferSteerState = null;
         harness.steerStateCalls = [];
+        harness.promptWritten = undefined;
         harness.steerStateResult = true;
+        harness.steerStateOutcome = null;
         harness.promptGeneration = 1;
         harness.abortSoftSteersCalls = 0;
         harness.promptRequestInFlight = null;
@@ -6049,6 +6071,36 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
         } finally {
             releaseState?.(); harness.deferSteerState = null; await leaving;
             await stopTurn(stub, releasePrompt, runPromise); nativeFetch.mockRestore(); setup.mockRestore();
+        }
+    });
+
+    it('v2 keeps a steer queued and posts nothing when its record cannot be written down first', async () => {
+        harness.detectedVersion = 'v2'; harness.discoveredPort = 48274; harness.discoveredPassword = 'test-only';
+        const posts: string[] = [];
+        const nativeFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 404 }));
+        const { stub, releasePrompt, runPromise } = await startTurn();
+        try {
+            nativeFetch.mockImplementation(async (url, init) => {
+                if (init?.method === 'POST') posts.push(String(url));
+                return new Response(null, { status: 404 });
+            });
+            harness.promptWritten = false;
+            stub.session.queue.push('correction', createMode(), 'steer');
+            await expect(steerHandlerOf(stub)({ localId: 'steer' })).resolves.toEqual({
+                steered: false,
+                error: expect.stringContaining('could not be written down before sending')
+            });
+            // Nothing was posted to OpenCode, so nothing is "outcome unknown": the row is plainly still waiting.
+            expect(posts).toEqual([]);
+            expect(stub.emitMessagesConsumedCalls).toEqual([]);
+            expect(stub.steerIndeterminateCalls).toEqual([]);
+            expect(harness.steerStateCalls).toEqual([
+                { localIds: ['steer'], state: 'dispatching' },
+                { localIds: ['steer'], state: 'queued' }
+            ]);
+            expect(stub.session.queue.pendingLocalIds()).toEqual(['steer']);
+        } finally {
+            await stopTurn(stub, releasePrompt, runPromise); nativeFetch.mockRestore();
         }
     });
 
@@ -7409,6 +7461,24 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
         await stopTurn(stub, releasePrompt, runPromise);
     });
 
+    it('leaves the row waiting and unmarked when the hub does not answer the dispatch', async () => {
+        harness.steerStateOutcome = 'unknown';
+        const { stub, releasePrompt, runPromise } = await startTurn();
+
+        stub.session.queue.push('mid-turn correction', createMode(), 'steer');
+        await expect(steerHandlerOf(stub)({ localId: 'steer' })).resolves.toEqual({
+            steered: false,
+            error: 'Hub unreachable; the message stays queued'
+        });
+        expect(harness.softSteerCalls).toEqual([]);
+        expect(stub.steerIndeterminateCalls).toEqual([]);
+        // Nothing reached opencode, so the row is an ordinary waiting one again, and the hub is told so.
+        expect(stub.session.queue.pendingLocalIds()).toContain('steer');
+        await vi.waitFor(() => expect(harness.steerStateCalls).toContainEqual({ localIds: ['steer'], state: 'queued' }));
+
+        await stopTurn(stub, releasePrompt, runPromise);
+    });
+
     it('does not send into a finished turn, restores the row, and does not start the next prompt until bookkeeping finished', async () => {
         let releaseSteerState!: () => void;
         harness.deferSteerState = new Promise<void>((resolve) => { releaseSteerState = resolve; });
@@ -7470,6 +7540,36 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             { localIds: ['steer'], state: 'queued' }
         ]);
         // Exact FIFO restoration: before, steer, after.
+        expect(stub.session.queue.queue.map((item: { localId?: string }) => item.localId))
+            .toEqual(['before', 'steer', 'after']);
+
+        await stopTurn(stub, releasePrompt, runPromise);
+    });
+
+    it('writes a steer down before it is sent, and keeps it queued when that cannot be written', async () => {
+        // The record written before the send is what tells the process that comes after a crash "this never left for the
+        // agent" from "it may have" — so one that cannot be made is never sent without.
+        const { stub, releasePrompt, runPromise } = await startTurn();
+
+        // The turn itself was written down before it went out.
+        expect(stub.promptWrittenCalls).toEqual([{ localIds: ['first'], text: 'first' }]);
+        stub.session.queue.push('before', createMode(), 'before');
+        stub.session.queue.push('mid-turn correction', createMode(), 'steer');
+        stub.session.queue.push('after', createMode(), 'after');
+        harness.promptWritten = false;
+
+        await expect(steerHandlerOf(stub)({ localId: 'steer' })).resolves.toEqual({
+            steered: false,
+            error: expect.stringContaining('could not be written down before sending')
+        });
+        // Nothing reached OpenCode, so nothing is "outcome unknown": the row is plainly still waiting, here and at the hub.
+        expect(harness.softSteerCalls).toEqual([]);
+        expect(stub.emitMessagesConsumedCalls).toEqual([]);
+        expect(stub.steerIndeterminateCalls).toEqual([]);
+        expect(harness.steerStateCalls).toEqual([
+            { localIds: ['steer'], state: 'dispatching' },
+            { localIds: ['steer'], state: 'queued' }
+        ]);
         expect(stub.session.queue.queue.map((item: { localId?: string }) => item.localId))
             .toEqual(['before', 'steer', 'after']);
 

@@ -47,7 +47,9 @@ function makeClient() {
         discardPendingHubPromptEchoText: vi.fn(),
         sendAgentMessage: vi.fn(),
         keepAlive: vi.fn(),
-        emitMessagesConsumed: vi.fn()
+        emitMessagesConsumed: vi.fn(),
+        notePromptWritten: vi.fn(() => true),
+        notePromptNativeId: vi.fn()
     };
 }
 
@@ -101,6 +103,71 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
 
     afterEach(() => {
         delete process.env.CLAUDE_REMOTE_RESPAWN_BACKOFF_MS;
+    });
+
+    it('acknowledges a prompt only when the agent has taken it: not before, and not across a run that dies first', async () => {
+        // Until 2026-12-24 the batch was acknowledged as it left the queue. A run that then died before the agent
+        // took the prompt left the hub a row it had written down as run — and the launcher, restoring the prompt to
+        // run it again, could never tell the hub otherwise.
+        const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode));
+        const client = makeClient();
+        const session = makeSession(queue, client);
+        queue.push('hello', { permissionMode: 'default' }, 'first');
+        const seen: Array<{ told: number; delivered: string | null | undefined }> = [];
+        claudeRemoteMock
+            .mockImplementationOnce(async (opts) => {
+                await opts.nextMessage();
+                throw new Error('spawn failed');
+            })
+            .mockImplementationOnce(async (opts) => {
+                const delivered = (await opts.nextMessage())?.message;
+                // Sent, and the agent has not said it took it: the hub has been told nothing.
+                seen.push({ told: client.emitMessagesConsumed.mock.calls.length, delivered });
+                // The agent files the prompt under the uuid it is submitted with: the record is named by it.
+                opts.onInputSubmitted?.('native-uuid');
+                opts.onInputAccepted('native-uuid');
+                await opts.onReady();
+                triggerSwitch(client);
+            });
+        try {
+            const { claudeRemoteLauncher } = await import('./claudeRemoteLauncher');
+            await claudeRemoteLauncher(session);
+            // The prompt that was not taken was not dropped either: it was the next run's to send.
+            expect(seen).toEqual([{ told: 0, delivered: 'hello' }]);
+            // Written down as about to go out — with the text that went — each time it was sent.
+            expect(client.notePromptWritten.mock.calls).toEqual([[['first'], 'hello'], [['first'], 'hello']]);
+            expect(client.notePromptNativeId.mock.calls).toEqual([[['first'], 'native-uuid']]);
+            expect(client.emitMessagesConsumed.mock.calls).toEqual([[['first']]]);
+        } finally {
+            session.stopKeepAlive();
+        }
+    });
+
+    it('hands a parked prompt back unacknowledged when the launcher leaves', async () => {
+        // Parked for a process with another configuration, and then the launcher is done: it is the hub's to send
+        // again, not a row acknowledged and never delivered.
+        const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode));
+        const client = makeClient();
+        const session = makeSession(queue, client);
+        const mode: EnhancedMode = { permissionMode: 'default' };
+        queue.push('first', mode, 'first');
+        claudeRemoteMock.mockImplementationOnce(async (opts) => {
+            await opts.nextMessage();
+            opts.onInputAccepted('native-uuid');
+            await opts.onReady();
+            queue.push('second', { permissionMode: 'plan' }, 'second');
+            const parked = await opts.nextMessage();
+            expect(parked).toBeNull();
+            triggerSwitch(client);
+        });
+        try {
+            const { claudeRemoteLauncher } = await import('./claudeRemoteLauncher');
+            await claudeRemoteLauncher(session);
+            expect(client.emitMessagesConsumed.mock.calls).toEqual([[['first']]]);
+            expect(queue.cancelByLocalId('second')).toBe(true);
+        } finally {
+            session.stopKeepAlive();
+        }
     });
 
     it('restores the dequeued message into the queue when claudeRemote throws before onReady', async () => {
@@ -204,6 +271,12 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
             await claudeRemoteLauncher(session);
             expect(delivered).toEqual(['first', command, 'follow-up']);
             expect(claudeRemoteMock).toHaveBeenCalledTimes(1);
+            // The command is not written down as sent: Claude Code does not log the text it was sent, so there would
+            // be nothing to find. It is the prompts that are looked up after a crash.
+            expect(client.notePromptWritten.mock.calls).toEqual([
+                [['first'], 'first'],
+                [['follow-up'], 'follow-up'],
+            ]);
         } finally {
             session.stopKeepAlive();
         }
@@ -653,6 +726,8 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
             // seeded before a mode-changed batch arrived.
             const initial = await opts.nextMessage();
             expect(initial?.message).toBe('first\nsecond');
+            // The agent echoes the prompt back: taken.
+            opts.onInputAccepted('native-uuid');
             // Push a mode-changed follow-up batch that nextMessage() parks into
             // `pending` and returns null for, then switch before Attempt 2 runs.
             queue.push('parked-a', { permissionMode: 'plan' }, 'parked-1');

@@ -1308,7 +1308,7 @@
     <string name="chat_notice_send_cancel_failed">キャンセルできませんでした。メッセージは残っています</string>
     <string name="chat_notice_send_cancel_busy">キャンセルは未確認です。再送せず配信状態を確認してください。</string>
     <string name="queued_awaiting_pickup">サーバーは受信しましたが、エージェントの受信は未確認です。</string>
-    <string name="queued_delivery_uncertain">配信結果は未確認です。エージェントが受信済みの可能性があります。</string>
+    <string name="queued_delivery_uncertain">このメッセージが実行されたかどうかを確認しています。システムが自動的に処理します。</string>
     <string name="queued_pickup_guidance">再送せず、停止したままならセッションメニューから再起動してください。バックグラウンド処理で止まる場合は強制再起動の確認内容を確認してください。</string>
     <string name="queued_pickup_confirmed">エージェントの受信を確認しました。タスク完了を意味しません。</string>
     <string name="chat_notice_send_cancelled_unconfirmed">キューから削除しましたが、エージェントに接続できません。すでに受け取っている場合は実行されることがあります。</string>
@@ -2550,9 +2550,9 @@
     <string name="tasks_paused_with_reason">一時停止 · %1$s</string>
     <string name="queued_delivery_held">エージェントのローカルキューにあり、実行待ちです。</string>
     <string name="queued_delivery_absent">エージェントはこれを受け取っていません。再送または削除できます（自動では再送しません）。</string>
-    <string name="queued_delivery_unknown">エージェントは受信を確認できません。二重実行が許される場合のみ再送してください。</string>
+    <string name="queued_delivery_unknown">このメッセージが実行されたかどうかを確認しています。システムが自動的に処理します。</string>
     <string name="pending_action_resend">再送信</string>
-    <string name="queued_delivery_lost">確認前にエージェントのプロセスが終了しました。実行済みの可能性があり、手動で再送しない限り再送されません。</string>
+    <string name="queued_delivery_lost">このメッセージが実行されたかどうかを確認できませんでした。再送するかキャンセルするかはあなたが決められます。再送する前に、実行されていないことを確認してください。</string>
     <string name="tasks_waiting_until">待機中 · %1$s · %2$s にスキップ</string>
     <string name="tasks_waiting_prompt_not_taken">プロンプトはまだ受け取られていません</string>
     <string name="tasks_waiting_cancel_unconfirmed">キャンセルの確認待ち</string>

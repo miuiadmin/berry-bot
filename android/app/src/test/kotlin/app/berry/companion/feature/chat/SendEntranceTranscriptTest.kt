@@ -156,9 +156,9 @@ class SendEntranceTranscriptTest {
                 emptyList(),
             )
         }
-        // An unresolved old row now shows the shared uncertain notice (with its
+        // An unresolved old row now shows the shared notice (with its
         // do-not-resend guidance) instead of the panel's own verdict line.
-        compose.onNodeWithText("Delivery is uncertain. The Agent may have received this message. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Checking whether this message has run. The system handles it on its own. Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("send-spinner", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("chat-waiting-actions").performClick()
         compose.runOnIdle { assertEquals(1, menusOpened) }

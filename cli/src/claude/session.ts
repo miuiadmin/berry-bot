@@ -9,6 +9,8 @@ import type { SessionEffort, SessionModel } from '@/api/types';
 import type { EnhancedMode } from './loop';
 import type { PermissionMode } from './loop';
 import type { LocalLaunchExitReason } from '@/agent/localLaunchPolicy';
+import { claudeAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 type LocalLaunchFailure = {
     message: string;
@@ -101,6 +103,8 @@ export class Session extends AgentSessionBase<EnhancedMode> {
             model: opts.model,
             effort: opts.effort
         });
+        // The agent's own transcript answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, claudeAgentRecordSource(this));
 
         this.claudeEnvVars = opts.claudeEnvVars;
         this.peerToolsDisabled = opts.client.peerToolsDisabled ?? isPeerToolsDisabled();

@@ -105,6 +105,8 @@ function createClientStub() {
         getMetadata: () => ({}),
         updateMetadata: (mutator: (metadata: any) => any) => { mutator({}) },
         emitMessagesConsumed: () => {},
+        notePromptWritten: () => true,
+        notePromptNativeId: vi.fn(),
         sendClaudeSessionMessage: () => {},
         sendSessionEvent: () => {},
         notePendingHubPromptEcho: () => {},

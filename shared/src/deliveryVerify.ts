@@ -43,6 +43,12 @@ export const DeliveryVerdictSchema = z.object({
     state: z.enum(DELIVERY_VERDICTS),
     /** Set with `invoked`: when the agent took it, if it can say. */
     invokedAt: z.number().optional(),
+    /**
+     * Set with `absent` when the proof is the agent's own record of what it took — a transcript, a rollout — and not
+     * the answering process's memory of the prompt. Such a record speaks for every process that ever served the
+     * session, so the hub does not hold it to the rows a single process could know about (`absentWithinRecords`).
+     */
+    by: z.literal('agent-record').optional(),
 })
 export type DeliveryVerdictEntry = z.infer<typeof DeliveryVerdictSchema>
 

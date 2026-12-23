@@ -217,7 +217,7 @@ describe('the messages waiting for the agent', () => {
             open: true,
         })
         await screen.findByRole('dialog', { name: 'Pending' })
-        expect(panelRows()[0]).toHaveTextContent('Delivery is uncertain. The Agent may have received this message.')
+        expect(panelRows()[0]).toHaveTextContent('Checking whether this message has run. The system handles it on its own.')
         expect(within(panelRows()[0]!).getByRole('button', { name: 'Check delivery' })).toBeEnabled()
         expect(panelRows()[0]).not.toHaveTextContent('Queued ·')
         expect(panelRows()[1]).toHaveTextContent('Queued · 2 in line to send')
@@ -243,7 +243,7 @@ describe('the messages waiting for the agent', () => {
         await waitFor(() => expect(panelRows()).toHaveLength(1))
         expect(panel()).not.toBeNull()
         expect(view.api.getQueuedState).toHaveBeenCalledWith(sid, ['l-a'])
-        await waitFor(() => expect(panelRows()[0]).toHaveTextContent('Delivery is uncertain. The Agent may have received this message.'))
+        await waitFor(() => expect(panelRows()[0]).toHaveTextContent('Checking whether this message has run. The system handles it on its own.'))
         expect(panelRows()[0]).toHaveTextContent('Do not resend.')
         expect(view.onOpenChange).not.toHaveBeenCalledWith(false)
     })

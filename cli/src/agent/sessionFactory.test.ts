@@ -156,7 +156,9 @@ describe('bootstrapExistingSession', () => {
         expect(result.sessionInfo.id).toBe('berry-bot-session-1')
         expect(process.env[BERRY_SESSION_ID_ENV]).toBe('berry-bot-session-1')
         expect(result.workingDirectory).toBe('/tmp/project')
-        expect(sessionSyncClientMock).toHaveBeenCalledWith(session)
+        // Codex writes each prompt down before sending it and can read the agent's own record back, and says both
+        // before the socket connects.
+        expect(sessionSyncClientMock).toHaveBeenCalledWith(session, { dispatchJournal: true, agentRecord: true })
         expect(sessionClient.updateMetadata).toHaveBeenCalledOnce()
         expect(sessionClient.flushMetadata).not.toHaveBeenCalled()
         expect(notifyRunnerSessionStartedMock).toHaveBeenCalledWith(

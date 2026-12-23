@@ -1324,7 +1324,7 @@
     <string name="chat_notice_send_cancel_failed">Could not cancel — the message is still there</string>
     <string name="chat_notice_send_cancel_busy">Cancellation unconfirmed. Check delivery before sending again.</string>
     <string name="queued_awaiting_pickup">The server received this message. Agent pickup is not confirmed.</string>
-    <string name="queued_delivery_uncertain">Delivery is uncertain. The Agent may have received this message.</string>
+    <string name="queued_delivery_uncertain">Checking whether this message has run. The system handles it on its own.</string>
     <string name="queued_pickup_guidance">Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.</string>
     <string name="queued_pickup_confirmed">Agent receipt confirmed. This does not mean the task is complete.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Removed from the queue, but the agent could not be reached. If it already has the message, it may still run.</string>
@@ -2577,9 +2577,9 @@
     <string name="tasks_paused_with_reason">Paused · %1$s</string>
     <string name="queued_delivery_held">The agent has this in its queue; waiting to run.</string>
     <string name="queued_delivery_absent">The agent never received this. Resend or delete it — it will not go out again by itself.</string>
-    <string name="queued_delivery_unknown">The agent cannot say whether it received this. Resend only if it should run twice.</string>
+    <string name="queued_delivery_unknown">Checking whether this message has run. The system handles it on its own.</string>
     <string name="pending_action_resend">Send again</string>
-    <string name="queued_delivery_lost">Its agent process ended before confirming. It may have run; it is not resent unless you resend it.</string>
+    <string name="queued_delivery_lost">Could not determine whether this message has run. Resending or cancelling is your call; before you resend, make sure it has not run.</string>
     <string name="tasks_waiting_until">Waiting · %1$s · skipped at %2$s</string>
     <string name="tasks_waiting_prompt_not_taken">the prompt has not been taken</string>
     <string name="tasks_waiting_cancel_unconfirmed">waiting for the cancel to be confirmed</string>

@@ -5,6 +5,7 @@ import { decodeMessageContent } from './contentCodec'
 import { prepareCached } from './statementCache'
 
 import type { RowHashOptions } from './messages'
+import type { DeliveryActor } from './deliveryStateMachine'
 import type { StoredMessage } from './types'
 import {
     addMessage,
@@ -46,6 +47,7 @@ import {
     settleAbandonedDeliveries,
     createdAtOf,
     recordSessionEpoch,
+    sessionEpoch,
     sessionEpochStart,
     getLocalMessageCreatedAt,
     setMessagesDeliveryState,
@@ -70,6 +72,8 @@ import {
     type LookupQueuedMessageResult,
     type LocalMessageState,
     type MessagePosition,
+    type SessionEpochObservation,
+    type SessionEpochRow,
     type UpsertToolCallResult,
 
 } from './messages'
@@ -321,8 +325,8 @@ export class MessageStore {
         return markMessagesInvoked(this.db, sessionId, localIds, invokedAt)
     }
 
-    markDispatchingMessagesIndeterminate(sessionId: string): string[] {
-        return markDispatchingMessagesIndeterminate(this.db, sessionId)
+    markDispatchingMessagesIndeterminate(sessionId: string, before?: number): string[] {
+        return markDispatchingMessagesIndeterminate(this.db, sessionId, before)
     }
 
     markMessagesIndeterminate(sessionId: string, localIds: string[]): number {
@@ -335,8 +339,8 @@ export class MessageStore {
         localId: string,
         verdict: 'held' | 'absent' | 'lost' | 'unknown',
         now: number,
-        /** `verify` for an answer to `verify-delivery`, `clock` for a row the passage of time closed. */
-        actor: 'verify' | 'clock' = 'verify'
+        /** `verify` for an answer to `verify-delivery`, `refusal` for one about a waiting row the hub handed over, `clock` for a row the passage of time closed. */
+        actor: DeliveryActor = 'verify'
     ): boolean {
         return markMessagesVerified(this.db, sessionId, localId, verdict, now, actor)
     }
@@ -353,10 +357,14 @@ export class MessageStore {
     recordSessionEpoch(
         sessionId: string,
         namespace: string,
-        epoch: { pid: number | null; startMarker: string | null; startedAt: number },
+        epoch: { pid: number | null; startMarker: string | null; startedAt: number; journaled: boolean },
         now: number
-    ): boolean {
+    ): SessionEpochObservation {
         return recordSessionEpoch(this.db, sessionId, namespace, epoch, now)
+    }
+
+    sessionEpoch(sessionId: string): SessionEpochRow | null {
+        return sessionEpoch(this.db, sessionId)
     }
 
     sessionEpochStart(sessionId: string): number | null {

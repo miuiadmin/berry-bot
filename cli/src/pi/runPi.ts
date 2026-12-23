@@ -607,6 +607,11 @@ export async function runPi(opts: {
         if (dequeued.localId) {
             conversationHistory.registerUserEntry(dequeued.localId);
             pendingLocalIds.push(dequeued.localId);
+            // Written down before the fact (`DispatchJournal`), right before the prompt goes to the agent process. It
+            // has left the queue, so it goes out whether or not the record could be made; one that could not leaves
+            // nothing false behind (ApiSessionClient.notePromptWritten), so the answer about it later is "unknown",
+            // never a false "never sent".
+            piSession.client.notePromptWritten([dequeued.localId], dequeued.message);
         }
         transport.send({ id: promptId, type: 'prompt', message: dequeued.message, ...(dequeued.images.length > 0 ? { images: dequeued.images } : {}) });
     };

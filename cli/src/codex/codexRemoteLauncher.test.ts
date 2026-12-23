@@ -55,6 +55,12 @@ const harness = vi.hoisted(() => ({
     safetyBufferingFasterModel: null as string | null,
     emitModelSafetyNotices: false,
     startTurnMessages: [] as string[],
+    /** `startTurn` records that it was asked, then waits here before it answers. */
+    startTurnGate: null as Promise<void> | null,
+    startTurnCalls: 0,
+    /** The app-server is gone from the moment the next turn is asked for (and until a test says otherwise). */
+    disconnectOnStartTurn: false as boolean,
+    disconnected: false as boolean,
     failResumeThreadIds: [] as string[],
     nextThreadSystemErrorMessage: null as string | null,
     failNextCompact: false,
@@ -107,7 +113,7 @@ vi.mock('./codexAppServerClient', () => {
         async connect(): Promise<void> {}
 
         isConnected(): boolean {
-            return true;
+            return !harness.disconnected;
         }
 
         isInitialized(): boolean {
@@ -265,6 +271,9 @@ vi.mock('./codexAppServerClient', () => {
         }
 
         async startTurn(params?: { threadId?: string; input?: Array<{ text?: string }>; message?: string; userMessage?: string }): Promise<{ turn: { id?: string } }> {
+            harness.startTurnCalls += 1;
+            if (harness.disconnectOnStartTurn) harness.disconnected = true;
+            if (harness.startTurnGate) await harness.startTurnGate;
             harness.startTurnParams.push((params ?? {}) as Record<string, unknown>);
             const nextError = harness.startTurnErrors.shift();
             if (nextError) {
@@ -1125,16 +1134,18 @@ function createSessionStub(
     messages = ['hello from launcher test'],
     mode = createMode(),
     isolateMessages = false,
-    closeQueue = true
+    closeQueue = true,
+    localIds: Array<string | undefined> = []
 ) {
     const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode));
     messages.forEach((message, index) => {
+        const localId = localIds[index];
         if (isolateMessages) {
-            queue.pushIsolated(message, mode);
+            queue.pushIsolated(message, mode, localId);
         } else if (index === 0 && messages.length > 1) {
-            queue.pushIsolateAndClear(message, mode);
+            queue.pushIsolateAndClear(message, mode, localId);
         } else {
-            queue.push(message, mode);
+            queue.push(message, mode, localId);
         }
     });
     if (closeQueue) {
@@ -1188,8 +1199,13 @@ function createSessionStub(
             sessionEvents.push(event);
         },
         emitMessagesConsumed: vi.fn(),
+        notePromptWritten: vi.fn(() => true),
+        forgetIncomingMessages: vi.fn(),
+        agentRecordVerdict: vi.fn(async (): Promise<'invoked' | 'absent' | 'unknown'> => 'unknown'),
         emitSteerIndeterminate: vi.fn(),
-        setSteerDeliveryState: vi.fn(async () => true)
+        setSteerDeliveryState: vi.fn(async () => true),
+        requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
+        restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed')
     };
 
     const session = {
@@ -1254,7 +1270,10 @@ function createSessionStub(
         foundSessionIds,
         resetThreadCalls,
         rpcHandlers,
+        client,
+        queue,
         emitMessagesConsumed: client.emitMessagesConsumed,
+        notePromptWritten: client.notePromptWritten,
         emitSteerIndeterminate: client.emitSteerIndeterminate,
         setPermissionMode: (nextMode: EnhancedMode['permissionMode']) => {
             currentPermissionMode = nextMode;
@@ -1268,6 +1287,88 @@ function createSessionStub(
 }
 
 describe('codexRemoteLauncher', () => {
+    const PROCESS_EXITED = { type: 'message', message: 'Process exited unexpectedly' };
+
+    it('acknowledges a prompt when the app-server answers for its turn, and not as it leaves the queue', async () => {
+        // Until 2026-12-24 the batch was acknowledged as it left the queue. A process that then died before the
+        // app-server took the prompt left the hub a row it had written down as run.
+        harness.suppressTurnCompletion = true;
+        let answer!: () => void;
+        harness.startTurnGate = new Promise<void>((resolve) => { answer = resolve; });
+        const { session, emitMessagesConsumed, notePromptWritten, queue } = createSessionStub(['deploy the release'], createMode(), false, true, ['local-1']);
+        queue.onBatchConsumed = (ids) => emitMessagesConsumed(ids);
+        const running = codexRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(harness.startTurnCalls).toBe(1));
+            // Sent, and not answered for: the hub has been told nothing.
+            expect(emitMessagesConsumed).not.toHaveBeenCalled();
+            // Written down first, with the text of the turn and the id the turn is started under.
+            expect(notePromptWritten).toHaveBeenCalledWith(['local-1'], 'deploy the release', 'local-1');
+            answer();
+            await vi.waitFor(() => expect(emitMessagesConsumed).toHaveBeenCalledWith(['local-1']));
+            harness.dispatchNotification?.('turn/completed', { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } });
+            await expect(running).resolves.toBe('exit');
+        } finally {
+            harness.startTurnGate = null;
+            queue.close();
+        }
+    });
+
+    it('gives a prompt back to the hub when the app-server dies before starting its turn — and only once', async () => {
+        harness.suppressTurnCompletion = true;
+        harness.disconnectOnStartTurn = true;
+        harness.startTurnErrors.push(new Error('Codex app-server disconnected'), new Error('Codex app-server disconnected'));
+        const { session, emitMessagesConsumed, client, queue, sessionEvents } = createSessionStub(['deploy the release'], createMode(), false, false, ['local-1']);
+        queue.onBatchConsumed = (ids) => emitMessagesConsumed(ids);
+        queue.onQueueResetWithDropped = (ids) => client.forgetIncomingMessages(ids);
+        const exited = () => sessionEvents.filter((event) => event.type === PROCESS_EXITED.type && event.message === PROCESS_EXITED.message).length;
+        const running = codexRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(exited()).toBe(1));
+            // The app-server's own record does not hold the prompt: it never took it. Not acknowledged — given back,
+            // and let go of here so that the hub's next delivery of it is taken.
+            expect(client.agentRecordVerdict).toHaveBeenCalledWith(['local-1']);
+            expect(emitMessagesConsumed).not.toHaveBeenCalled();
+            expect(client.forgetIncomingMessages).toHaveBeenCalledWith(['local-1']);
+
+            harness.disconnectOnStartTurn = false;
+            harness.disconnected = false;
+            // The hub sends it again, and it fails the same way.
+            queue.push('deploy the release', createMode(), 'local-1');
+            await vi.waitFor(() => expect(exited()).toBe(2));
+            // Not retried a third time: reported, and closed as taken, as every such failure was before.
+            expect(emitMessagesConsumed.mock.calls).toEqual([[['local-1']]]);
+            // The prompt is shown in the chat once, not once per delivery.
+            expect(harness.startTurnCalls).toBe(2);
+        } finally {
+            harness.disconnectOnStartTurn = false;
+            harness.disconnected = false;
+            queue.close();
+            void running;
+        }
+    });
+
+    it('closes a prompt as taken when the app-server died after putting it on its record', async () => {
+        harness.suppressTurnCompletion = true;
+        harness.disconnectOnStartTurn = true;
+        harness.startTurnErrors.push(new Error('Codex app-server disconnected'));
+        const { session, emitMessagesConsumed, client, queue, sessionEvents } = createSessionStub(['deploy the release'], createMode(), false, true, ['local-1']);
+        queue.onBatchConsumed = (ids) => emitMessagesConsumed(ids);
+        client.agentRecordVerdict.mockResolvedValue('invoked');
+        const running = codexRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(sessionEvents.some((event) => event.type === PROCESS_EXITED.type && event.message === PROCESS_EXITED.message)).toBe(true));
+            await vi.waitFor(() => expect(emitMessagesConsumed).toHaveBeenCalledWith(['local-1']));
+            expect(client.forgetIncomingMessages).not.toHaveBeenCalled();
+            harness.disconnected = false;
+            await expect(running).resolves.toBe('exit');
+        } finally {
+            harness.disconnectOnStartTurn = false;
+            harness.disconnected = false;
+            queue.close();
+        }
+    });
+
     it('keeps plan cards distinct across native turns and stable within each turn', async () => {
         harness.suppressTurnCompletion = true;
         const { session, codexMessages } = createSessionStub(['first'], createMode(), false, false);
@@ -1460,6 +1561,28 @@ describe('codexRemoteLauncher', () => {
         expect(emitMessagesConsumed).not.toHaveBeenCalledWith(['local-1'], { steered: true });
         session.queue.close();
     });
+
+    it('leaves the row waiting and unmarked when the hub does not answer the dispatch', async () => {
+        harness.suppressTurnCompletion = true;
+        const { session, rpcHandlers, emitMessagesConsumed, emitSteerIndeterminate } = createSessionStub(['first'], createMode(), false, false);
+        const runPromise = codexRemoteLauncher(session as never);
+        await vi.waitFor(() => expect(harness.startTurnThreadIds.length).toBe(1));
+
+        session.client.requestSteerDeliveryState.mockResolvedValueOnce('unknown');
+        session.queue.push('steer me', createMode(), 'local-1');
+        const handler = rpcHandlers.get(RPC_METHODS.SteerQueuedMessage)!;
+        const result = await handler({ localId: 'local-1' });
+
+        // Nothing reached the app-server, so nothing is "outcome unknown":
+        // the row goes back to waiting for the hub's own replay.
+        expect(result).toEqual({ steered: false, error: 'Hub unreachable; the message stays queued' });
+        expect(harness.steerTurnParams).toHaveLength(0);
+        expect(emitSteerIndeterminate).not.toHaveBeenCalled();
+        expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['local-1']);
+        expect(session.queue.pendingLocalIds()).toContain('local-1');
+        expect(emitMessagesConsumed).not.toHaveBeenCalledWith(['local-1'], { steered: true });
+        session.queue.close();
+    });
     afterEach(() => {
         harness.notifications = [];
         harness.dispatchNotification = null;
@@ -1512,6 +1635,10 @@ describe('codexRemoteLauncher', () => {
         harness.safetyBufferingFasterModel = null;
         harness.emitModelSafetyNotices = false;
         harness.startTurnMessages = [];
+        harness.startTurnGate = null;
+        harness.startTurnCalls = 0;
+        harness.disconnectOnStartTurn = false;
+        harness.disconnected = false;
         harness.failResumeThreadIds = [];
         harness.remainingThreadSystemErrors = 0;
         harness.nextThreadSystemErrorMessage = null;

@@ -897,6 +897,54 @@ describe('SessionTaskRunner', () => {
         })
     })
 
+    describe('a prompt the process was handed and cannot account for', () => {
+        it('is recorded as unresolved, released by the clock, and the loop goes on — nobody has to restart the session', async () => {
+            // 2026-12-22: the line dropped while the process held a repeat task's prompt. It came back keeping the prompt
+            // as "outcome unknown" and refusing every replay, the hub kept the row as plain `queued`, and the loop stood
+            // still for 3h27m — until a person restarted the session. `SyncEngine.verifyDelivery` now records such a
+            // row (handed over, answered `unknown`) through the `refusal` edge; this is what the runner does with it.
+            const h: Harness = makeHarness()
+            const created = h.create({
+                sessionId: h.sessionId, kind: 'repeat', items: ['keep the pipelines busy'], intervalMs: 10 * MINUTE, maxRuns: null, nextRunAt: T0
+            })
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            const refused = h.sent[0].localId
+
+            h.store.recordRefusedQueuedPrompts(h.sessionId, [refused], 'default', h.now())
+
+            // Said plainly, with an end to the wait.
+            await h.runner.tick()
+            expect(h.task(created.id)).toMatchObject({
+                lastError: 'prompt_indeterminate', waitingReason: 'delivery_unresolved', pendingLocalId: refused,
+            })
+            const deadlineAt = h.task(created.id)?.deadlineAt
+            expect(deadlineAt).toBe(T0 + 30 * MINUTE)
+
+            // Nothing is sent twice meanwhile: the later slots wait for this one.
+            h.advance(10 * MINUTE)
+            await h.runner.tick()
+            expect(h.sent).toHaveLength(1)
+            expect(h.store.messages.lookupQueuedMessage(h.sessionId, refused).status).toBe('indeterminate')
+
+            // The clock settles it — it may have run, so it is not resent — and the loop takes its next slot.
+            h.setClock(deadlineAt! + 1)
+            await h.runner.tick()
+            await h.runner.tick()
+            const refusedLookup = h.store.messages.lookupQueuedMessage(h.sessionId, refused)
+            expect(refusedLookup.status === 'indeterminate' ? refusedLookup.verifiedVerdict : undefined).toBe('lost')
+            expect(h.sent).toHaveLength(2)
+            expect(h.sent[1].localId).not.toBe(refused)
+            expect(h.task(created.id)).toMatchObject({ lastError: null, pendingLocalId: h.sent[1].localId, runCount: 2 })
+            // The audit trail says both things: the prompt was sent once and never taken, and the slot it held was
+            // skipped because its delivery could not be accounted for.
+            const history = h.runs()
+            expect(history.find((run) => run.localId === refused)).toMatchObject({ outcome: 'sent', takenAt: null })
+            expect(history.filter((run) => run.outcome === 'skipped' && run.detail === 'delivery_unresolved')).toHaveLength(1)
+            expect(h.sent.filter((sent) => sent.localId === refused)).toHaveLength(1)
+        })
+    })
+
     describe('OpenCode /clear redirect', () => {
         it('finds a pending prompt that the clear redirected to the replacement session', async () => {
             const h: Harness = makeHarness()

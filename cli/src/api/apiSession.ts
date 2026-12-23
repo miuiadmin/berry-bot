@@ -1,6 +1,10 @@
 type QueueCancelResult = boolean | 'in-flight' | 'indeterminate' | 'consumed'
 import { OperationObserver } from './observe'
 import { ConsumptionJournal } from './consumptionJournal'
+import { DispatchJournal, dispatchDigest, type DispatchRecord } from './dispatchJournal'
+import { AGENT_ABSENT_GRACE_MS, judgeByAgentRecord, type AgentRecord, type AgentRecordSource, type AgentRecordVerdict } from './deliveryEvidence'
+import type { DeliveryVerdictEntry } from '@berry/protocol/deliveryVerify'
+import { DeliveryAssertionOutbox, type DeliveryAssertionOutcome } from './deliveryAssertions'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { io, type Socket } from 'socket.io-client'
@@ -219,6 +223,20 @@ export type PendingSessionSnapshot = {
 export type ApiSessionClientOptions = {
     /** Session factory enables the normal durable location. Tests may supply an isolated directory. */
     persistConsumption?: boolean | string
+    /**
+     * Keep the write-ahead record of what became of each prompt on its way into the agent (`DispatchJournal`). The
+     * session factory turns it on for the flavors in `WRITE_AHEAD_FLAVORS` — at construction, so that the connection's
+     * very first heartbeat already says so: that is the heartbeat on which the hub decides whether to ask this process
+     * about the rows it inherited before settling any of them.
+     */
+    dispatchJournal?: boolean
+    /**
+     * This launcher can read the agent's own record back (`AgentRecordSource`, `deliveryEvidence.ts`). With it, a
+     * prompt an earlier process of this session wrote down as about to go out is looked up in that record before it is
+     * run again, and a `written` prompt the hub asks about is answered from the record instead of `unknown`. The
+     * session factory turns it on for the flavors in `AGENT_RECORD_FLAVORS`.
+     */
+    agentRecord?: boolean
     materialize?: (snapshot: PendingSessionSnapshot, signal: AbortSignal) => Promise<Session>
     onMaterialized?: (session: Session, snapshot: PendingSessionSnapshot) => void
     hubEntryManager?: HubEntryManager
@@ -393,6 +411,25 @@ function hasSameJsonValue(left: unknown, right: unknown): boolean {
     return JSON.stringify(left) === JSON.stringify(right)
 }
 
+
+/** How long the agent's own record may take to read before the answer goes out without it. */
+const AGENT_RECORD_READ_TIMEOUT_MS = 3_000
+
+/** The read itself, or `null` — "not read" — if it fails or is not back in time (`AGENT_RECORD_READ_TIMEOUT_MS`). */
+function withinAgentRecordTimeout(read: Promise<AgentRecord | null>): Promise<AgentRecord | null> {
+    return new Promise((resolve) => {
+        let settled = false
+        const settle = (value: AgentRecord | null): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            resolve(value)
+        }
+        const timer = setTimeout(() => settle(null), AGENT_RECORD_READ_TIMEOUT_MS)
+        timer.unref?.()
+        read.then((value) => settle(value), () => settle(null))
+    })
+}
 export class ApiSessionClient extends EventEmitter {
     readonly observer = new OperationObserver()
     private reconnectHandler: ((metadataRefreshed?: boolean) => void) | null = null
@@ -484,20 +521,74 @@ export class ApiSessionClient extends EventEmitter {
      */
     private readonly deliveryCoverageStart = Date.now()
     /**
+     * Says which waiting prompts this process holds, for the heartbeat (see `keepAlive`); installed by the launcher
+     * from the queue it serves. `null` when the launcher gave none: the heartbeat then says nothing, and the hub
+     * replays everything on every beat, as it did before 2026-12-24.
+     */
+    private heldLocalIdsSource: (() => string[] | null) | null = null
+    /**
      * Unacknowledged `messages-consumed` localIds awaiting hub receipt. Retained
      * on disconnect, ack timeout, or `{ ok: false }` and flushed automatically on reconnect.
      */
     private readonly consumptionJournal?: ConsumptionJournal
+    /**
+     * What became of each prompt on its way into the agent, written down before the fact (`DispatchJournal`). Present
+     * only for a launcher that writes `written` before every byte it sends; for any other, memory is all there is and
+     * a prompt older than this process is answered `unknown`, as it always was.
+     */
+    private readonly dispatchJournal: DispatchJournal | null = null
+    /** True for a flavor whose launcher reads the agent's own record back (`agentRecord` option, `deliveryEvidence.ts`). */
+    private readonly agentRecordExpected: boolean
+    /** The launcher's read of the agent's own record of the prompts it took (`AgentRecordSource`); `null` until installed. */
+    private agentRecordSource: AgentRecordSource | null = null
+    /** The agent's own session a prompt is being written into, when the launcher knows it (`notePromptWritten`). */
+    private nativeSessionSource: (() => string | null) | null = null
+    /** Prompts the agent's record is being read for right now, so that one prompt gets one read and one answer. */
+    private readonly settlingByRecord = new Set<string>()
+    /** The one re-read a replayed prompt is given once the agent has had time to put it on its record. */
+    private readonly agentRecordRetries = new Map<string, ReturnType<typeof setTimeout>>()
     private readonly pendingConsumedAcks = new Map<string, { clearQueuedThinkingGrace?: boolean; steered?: boolean }>()
     private readonly incomingFilter = new IncomingMessageFilter()
+    /**
+     * What this process still owes the hub about prompt rows: one it took for dispatch and is not going to run, or one
+     * it keeps as "outcome unknown". Kept until the hub answers and said again on every reconnect, so that a line that
+     * drops at the wrong moment cannot leave the hub's ledger and this process disagreeing (2026-12-22: a task prompt
+     * waited 3h27m while each end waited on the other). See `DeliveryAssertionOutbox`.
+     */
+    private readonly deliveryAssertions = new DeliveryAssertionOutbox({
+        onExhausted: (entry) => logger.warn('[API] the hub never answered a delivery assertion; its own clock settles the row', {
+            localId: entry.localId, kind: entry.kind, sends: entry.sends
+        })
+    })
+    /** Prompts whose replay this process refused and already said so: a hub that keeps replaying does not flood the log. */
+    private readonly reportedReplayRefusals = new Set<string>()
+    private static readonly REPLAY_REFUSAL_CAPACITY = 256
 
     /**
      * Let the hub re-deliver these message ids: they were accepted here but the
      * agent could not dispatch them (e.g. DSH failed to recover), so the next
      * `session-alive` replay must not be swallowed by the duplicate filter.
+     *
+     * What was written down about them stays. "Taken into the queue, never written to the agent" is exactly what the
+     * process after a crash needs to read for a row that was let go with the line down — the hub may still hold it as
+     * taken for delivery, and only that record lets it answer `absent` and have the row sent again
+     * (`DispatchJournal`). A record is retired by the hub's acknowledgement, or by its own lifetime — not by this.
      */
     forgetIncomingMessages(ids: readonly string[]): void {
         this.incomingFilter.forget(ids)
+    }
+
+    /** One line per prompt: the hub handed it over again, and this process would not take it. */
+    private reportReplayRefusal(localId: string): void {
+        if (this.reportedReplayRefusals.has(localId)) return
+        this.reportedReplayRefusals.add(localId)
+        if (this.reportedReplayRefusals.size > ApiSessionClient.REPLAY_REFUSAL_CAPACITY) {
+            const oldest = this.reportedReplayRefusals.values().next().value
+            if (oldest !== undefined) this.reportedReplayRefusals.delete(oldest)
+        }
+        logger.warn('[API] the hub replayed a prompt this process keeps as outcome unknown; not taking it again, and telling the hub', {
+            localId
+        })
     }
     private reconciledRewindOperationId: string | undefined
     // truncateFromLocalId of the Claude rewind intent last seen in metadata.
@@ -573,6 +664,13 @@ export class ApiSessionClient extends EventEmitter {
                 this.consumedLocalIds.set(id, flags)
             }
         }
+        if (session.id && Number.isFinite(session.createdAt) && options.dispatchJournal && options.persistConsumption) {
+            const home = typeof options.persistConsumption === 'string' ? options.persistConsumption : configuration.happyHomeDir
+            this.dispatchJournal = new DispatchJournal(home, configuration.apiUrl, session.namespace, session.id, session.createdAt)
+            // What the process before this one wrote down and never settled is read before the first prompt arrives.
+            this.dispatchJournal.restore()
+        }
+        this.agentRecordExpected = options.agentRecord === true && this.dispatchJournal !== null
         this.metadata = session.metadata
         this.reconcileCommittedRewindCursor(this.metadata)
         this.metadataVersion = session.metadataVersion
@@ -711,41 +809,7 @@ export class ApiSessionClient extends EventEmitter {
         // `shared/src/deliveryVerify.ts`). An id this process cannot speak to is `unknown`, never `absent`.
         socket.on('verify-delivery', (data, ack) => {
             const reply = typeof ack === 'function' ? ack : () => {}
-            const asked = Array.isArray(data?.localIds) ? data.localIds.filter((id): id is string => typeof id === 'string') : []
-            const created = data?.createdAtByLocalId ?? {}
-            if (data?.sid !== this.sessionId || asked.length === 0) {
-                reply({ verdicts: [] })
-                return
-            }
-            const createdAtByLocalId = data && typeof data === 'object' && 'createdAtByLocalId' in data
-                && data.createdAtByLocalId && typeof data.createdAtByLocalId === 'object'
-                ? data.createdAtByLocalId as Record<string, unknown>
-                : null
-            const fromQueue = (() => {
-                try {
-                    return this.deliveryVerifier?.(asked, created) ?? {}
-                } catch (error) {
-                    logger.debug('[API] delivery verifier failed', error)
-                    return {}
-                }
-            })()
-            const verdicts = asked.map((localId) => {
-                if (this.consumedLocalIds.has(localId) || this.pendingConsumedAcks.has(localId)) {
-                    return { localId, state: 'invoked' as const }
-                }
-                const state = fromQueue[localId]
-                if (!state) return { localId, state: 'unknown' as const }
-                if (state === 'absent') {
-                    const createdAt = createdAtByLocalId?.[localId]
-                    const preProcess = typeof createdAt === 'number' && Number.isFinite(createdAt)
-                        && createdAt < this.processStartedAt - 30_000
-                    if (this.consumedLocalIdsEvicted || preProcess) {
-                        return { localId, state: 'unknown' as const }
-                    }
-                }
-                return { localId, state }
-            })
-            reply({ verdicts })
+            void this.answerDeliveryVerify(socket, data, reply)
         })
 
         socket.on('observation-ready', () => {
@@ -771,12 +835,15 @@ export class ApiSessionClient extends EventEmitter {
             }
             this.hasConnectedOnce = true
             this.flushPendingConsumedAcks()
+            // A new connection is where what the last one did not deliver is said again.
+            this.flushDeliveryAssertions(true)
             this.socket.emit('session-alive', {
                 sid: this.sessionId,
                 time: Date.now(),
                 thinking: false,
                 ...this.latestKeepAlive,
-                deliveryVerify: this.deliveryVerifier !== null
+                deliveryVerify: this.deliveryVerifier !== null,
+                ...this.journalHeartbeat
             })
 
             // Hub may have archived while we were offline (KillSession miss +
@@ -1549,19 +1616,47 @@ export class ApiSessionClient extends EventEmitter {
                 logger.debug('[API] delivery verifier failed', error)
             }
             // Same proofs the socket `delivery-verify` handler demands before it accepts `absent`: a consumed record
-            // that rolled out of memory, or a row older than this process, cannot be re-run on a "never saw it".
+            // that rolled out of memory, or a row older than this process, cannot be re-run on a "never saw it" — unless
+            // the record an earlier process wrote down proves it never left for the agent. And that record outranks
+            // memory the other way too: one that says "about to go out" makes this process's "never saw it" say nothing.
             const preProcess = createdAt !== undefined && createdAt < this.processStartedAt - 30_000
-            if (localId && verdict === 'absent' && !this.consumedLocalIdsEvicted && !preProcess) {
+            if (verdict === 'absent' && this.dispatchJournal?.get(localId ?? '')?.hop === 'written') verdict = 'unknown'
+            if (localId && verdict === 'absent'
+                && ((!this.consumedLocalIdsEvicted && !preProcess) || this.provenNeverWritten(localId))) {
                 this.incomingFilter.forget([localId, ...(message.id ? [message.id] : [])])
                 accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq, localId })
             }
-            if (!accepted) return
+            if (!accepted) {
+                // `unknown` is this process saying it keeps the row as "outcome unknown" and will not take it again on
+                // its own. Dropping the replay without a word left the hub showing the prompt as merely waiting and
+                // handing it over again on every heartbeat, while nothing would ever run it (2026-12-22). So it is
+                // said — to the log, and to the hub, which then holds a row it can settle instead of one it keeps
+                // re-sending into a refusal.
+                if (localId && verdict === 'unknown') {
+                    this.reportReplayRefusal(localId)
+                    this.emitSteerIndeterminate([localId])
+                }
+                return
+            }
         }
 
         if (force && localId) {
             this.consumedLocalIds.delete(localId)
+            // The hub's explicit retry released the row: whatever this process was still saying about it is withdrawn.
+            this.deliveryAssertions.remove([localId])
+            this.reportedReplayRefusals.delete(localId)
         }
         this.observer?.record({kind:'message_received', outcome:'waiting'}, localId)
+        // An earlier process of this session wrote this prompt down as about to go out, and nothing says whether the
+        // agent took it. Queuing it would run it a second time on a guess; the agent's own record is asked first
+        // (`acceptByAgentRecord`). Only a launcher that can read that record may leave a prompt unrun here — for any
+        // other it is queued as it always was.
+        if (localId && this.agentRecordExpected && this.dispatchJournal?.writtenByEarlierProcess(localId) === true) {
+            void this.acceptByAgentRecord(userResult.data, localId)
+            return
+        }
+        // Written down first, so that a process that starts after a crash can tell "never left this process" from "may have".
+        if (localId) this.dispatchJournal?.received(localId)
         this.enqueueUserMessage(userResult.data, localId ?? undefined)
     }
 
@@ -2402,11 +2497,21 @@ export class ApiSessionClient extends EventEmitter {
         if (this.state !== 'active' || !this.socket.connected) {
             return
         }
+        // Which waiting prompts this process holds. Until 2026-12-24 every heartbeat made the hub send the full text
+        // of every waiting prompt back to a process that already had it, to be dropped as a repeat — on a weak line
+        // that is the last thing worth carrying. A list that is empty or missing says nothing: the hub sends
+        // everything, as before. The connect-time heartbeat never carries it, so a connection's first replay is whole.
+        const held = this.heldLocalIdsSource?.()
         this.socket.volatile.emit('session-alive', {
             sid: this.sessionId,
             time: Date.now(),
-            ...this.latestKeepAlive
+            ...this.latestKeepAlive,
+            ...(held && held.length > 0 ? { heldLocalIds: held } : {}),
+            ...this.journalHeartbeat
         })
+        // The heartbeat is also the beat on which an assertion the hub did not answer is asked again: one line that is
+        // known to be up, and no timer of this client's own to keep in step with the connection.
+        this.flushDeliveryAssertions(false)
     }
 
     /** Hub waits for this before mergeSessions on Cursor ACP reopen (tiann/hapi#939). */
@@ -2509,6 +2614,8 @@ export class ApiSessionClient extends EventEmitter {
                 if (!flags || this.pendingConsumedAcks.get(id) !== flags || this.state !== 'active') continue
                 if ((flags.steered && !payload.steered) || (flags.clearQueuedThinkingGrace && !payload.clearQueuedThinkingGrace)) continue
                 this.consumptionJournal?.confirm(id)
+                // The hub has the last word about this prompt: nothing is left for a later process to prove about it.
+                this.dispatchJournal?.forget([id])
                 this.observer?.record({kind:'receipt_acked',outcome:'ok',durationMs:Date.now()-receiptStarted,attempt,count:localIds.length}, id)
                 this.pendingConsumedAcks.delete(id)
             }
@@ -2541,6 +2648,8 @@ export class ApiSessionClient extends EventEmitter {
         const normalized = Array.from(new Set(localIds.filter((id) => Boolean(id))))
         if (normalized.length === 0) return
         this.recordConsumedLocalIds(normalized, options)
+        // Consumed is the last word about a row: nothing this process still owed the hub about it is left to say.
+        this.deliveryAssertions.remove(normalized)
         if (this.state === 'closed') return
         this.enqueuePendingConsumedAcks(normalized, options)
         if (this.state === 'active' && this.socket.connected) {
@@ -2551,6 +2660,208 @@ export class ApiSessionClient extends EventEmitter {
     /** Whether records kept by this process can speak for a row created at `createdAt`. */
     private deliveryCovers(createdAt: number | undefined): boolean {
         return createdAt !== undefined && Number.isFinite(createdAt) && this.deliveryCoverageStart <= createdAt + 1
+    }
+
+    /**
+     * Answer "do you hold this prompt?" (`verify-delivery`) from what this process remembers, and then — for a prompt
+     * memory can only call `unknown` because an earlier process wrote it down as about to go out — from what the agent
+     * itself wrote down (`deliveryEvidence.ts`).
+     *
+     * Reading the agent's record is the one step that takes time (a file, a request to the agent's server), so the
+     * answer goes out when it is ready rather than at once. It is still well inside the time the hub waits
+     * (`DELIVERY_VERIFY_TIMEOUT_MS`); a read that is not back by then is no read, and the prompt stays `unknown` for the
+     * hub to ask about again.
+     */
+    private async answerDeliveryVerify(
+        socket: Socket<ServerToClientEvents, ClientToServerEvents>,
+        data: unknown,
+        reply: (response: { verdicts: DeliveryVerdictEntry[] }) => void
+    ): Promise<void> {
+        // An answer is this process's record of the row; a socket this client has let go of speaks for nobody.
+        if (this.socket !== socket) {
+            reply({ verdicts: [] })
+            return
+        }
+        const request = data && typeof data === 'object' ? data as Record<string, unknown> : {}
+        const asked = Array.isArray(request.localIds) ? request.localIds.filter((id): id is string => typeof id === 'string') : []
+        const created = (request.createdAtByLocalId ?? {}) as Record<string, number>
+        if (request.sid !== this.sessionId || asked.length === 0) {
+            reply({ verdicts: [] })
+            return
+        }
+        const createdAtByLocalId = request.createdAtByLocalId && typeof request.createdAtByLocalId === 'object'
+            ? request.createdAtByLocalId as Record<string, unknown>
+            : null
+        const fromQueue = (() => {
+            try {
+                return this.deliveryVerifier?.(asked, created) ?? {}
+            } catch (error) {
+                logger.debug('[API] delivery verifier failed', error)
+                return {}
+            }
+        })()
+        const verdicts = asked.map((localId) => {
+            if (this.consumedLocalIds.has(localId) || this.pendingConsumedAcks.has(localId)) {
+                return { localId, state: 'invoked' as const }
+            }
+            const state = fromQueue[localId]
+            if (!state) return { localId, state: 'unknown' as const }
+            if (state === 'absent') {
+                // What is written down outranks what is remembered, both ways.
+                const record = this.dispatchJournal?.get(localId)
+                if (record?.hop === 'written') {
+                    // An earlier process of this session wrote this one down as about to go out. Memory saying "never
+                    // saw it" is true of this process and says nothing about that one.
+                    return { localId, state: 'unknown' as const }
+                }
+                const createdAt = createdAtByLocalId?.[localId]
+                const preProcess = typeof createdAt === 'number' && Number.isFinite(createdAt)
+                    && createdAt < this.processStartedAt - 30_000
+                if (this.consumedLocalIdsEvicted || preProcess) {
+                    // Memory cannot speak for it. The record an earlier process of this session wrote down can: a
+                    // prompt it received and never wrote to the agent never reached the agent (`DispatchJournal`).
+                    // Nothing else may turn "I do not remember it" into `absent` — that is what lets the hub send it again.
+                    return { localId, state: this.provenNeverWritten(localId) ? 'absent' as const : 'unknown' as const }
+                }
+            }
+            return { localId, state }
+        })
+        // Memory has said all it can. For a prompt it calls `unknown` because the record says "written", the agent's
+        // own record has the last word.
+        const byRecord = verdicts
+            .filter((verdict) => verdict.state === 'unknown')
+            .map((verdict) => verdict.localId)
+            .filter((localId) => this.dispatchJournal?.get(localId)?.hop === 'written')
+        if (byRecord.length === 0) {
+            reply({ verdicts })
+            return
+        }
+        const settled = await this.settleByAgentRecord(byRecord)
+        if (this.socket !== socket) {
+            reply({ verdicts: [] })
+            return
+        }
+        reply({
+            verdicts: verdicts.map((verdict) => {
+                const byTheAgent = settled.get(verdict.localId)
+                if (byTheAgent !== 'invoked' && byTheAgent !== 'absent') return verdict
+                return { localId: verdict.localId, state: byTheAgent, ...(byTheAgent === 'absent' ? { by: 'agent-record' as const } : {}) }
+            }),
+        })
+    }
+
+    /**
+     * Ask the agent's own record about prompts that were written down as about to go out and never accounted for
+     * (`deliveryEvidence.ts`). One read per agent session; a prompt already being asked about is left to that answer.
+     * The map holds only what the record proved — `invoked` or `absent`; a prompt it does not mention is `unknown`.
+     */
+    private async settleByAgentRecord(localIds: readonly string[]): Promise<Map<string, AgentRecordVerdict>> {
+        const settled = new Map<string, AgentRecordVerdict>()
+        const journal = this.dispatchJournal
+        const source = this.agentRecordSource
+        if (!journal || !source) return settled
+        const written: Array<{ localId: string; record: DispatchRecord }> = []
+        for (const localId of localIds) {
+            if (this.settlingByRecord.has(localId)) continue
+            const record = journal.get(localId)
+            if (record?.hop === 'written') written.push({ localId, record })
+        }
+        for (const { localId } of written) this.settlingByRecord.add(localId)
+        const reads = new Map<string, Promise<AgentRecord | null>>()
+        // A long record is read from the oldest of these prompts on; before that nothing is looked for.
+        const since = Math.min(...written.map(({ record }) => record.at))
+        try {
+            for (const { localId, record } of written) {
+                const session = record.session ?? null
+                let read = reads.get(session ?? '')
+                if (!read) {
+                    read = withinAgentRecordTimeout(Promise.resolve().then(() => source.read(session, since)))
+                    reads.set(session ?? '', read)
+                }
+                settled.set(localId, judgeByAgentRecord(record, await read))
+            }
+        } finally {
+            for (const { localId } of written) this.settlingByRecord.delete(localId)
+        }
+        return settled
+    }
+
+    /**
+     * The hub handed over a prompt that an earlier process of this session wrote down as about to go out. It is not run
+     * on the strength of the hub's word alone: the agent may have taken it already, and running a prompt twice is the
+     * one thing the whole record exists to prevent. The agent's own record is asked first.
+     *
+     * - `invoked` — the agent took it. The hub is told so, exactly as the launcher would have told it had the first
+     *   receipt come back, and the prompt is not run again.
+     * - `absent` — the agent's record cannot have missed it and does not have it. This delivery is the real one: the
+     *   record goes back to "received", and the prompt is queued like any other.
+     * - anything else — not known, not run, and not dropped either: the hub is told the outcome is unknown, which puts
+     *   the row where the hub asks about it again, on every sweep, until the record can answer.
+     */
+    private async acceptByAgentRecord(message: UserMessage, localId: string): Promise<void> {
+        const verdict = (await this.settleByAgentRecord([localId])).get(localId) ?? 'unknown'
+        if (this.state === 'closed') return
+        if (verdict === 'invoked') {
+            this.emitMessagesConsumed([localId])
+            return
+        }
+        if (verdict !== 'absent') {
+            // Written down a moment ago, so "not on the agent's record yet" does not yet mean "never arrived". Give the
+            // agent the time it may need to put the prompt on its record, then ask once more; until then nothing is run
+            // and nothing is told to the hub.
+            const wait = this.agentRecordGraceRemaining(localId)
+            if (wait !== null && !this.agentRecordRetries.has(localId)) {
+                const timer = setTimeout(() => {
+                    this.agentRecordRetries.delete(localId)
+                    // Settled another way meanwhile — the hub's own re-delivery, a person's resend — is left as it is.
+                    if (this.state !== 'closed' && this.dispatchJournal?.writtenByEarlierProcess(localId) === true) {
+                        void this.acceptByAgentRecord(message, localId)
+                    }
+                }, wait)
+                timer.unref?.()
+                this.agentRecordRetries.set(localId, timer)
+                return
+            }
+            this.reportReplayRefusal(localId)
+            this.emitSteerIndeterminate([localId])
+            return
+        }
+        this.dispatchJournal?.received(localId)
+        this.enqueueUserMessage(message, localId)
+    }
+
+    /**
+     * How much longer "not on the agent's record" has to wait before it may mean "never arrived" for this prompt
+     * (`AGENT_ABSENT_GRACE_MS`); `null` when it could never mean that — the record has no session to look the prompt up
+     * in — or when the wait is already over.
+     */
+    private agentRecordGraceRemaining(localId: string): number | null {
+        const record = this.dispatchJournal?.get(localId)
+        if (!record || record.hop !== 'written' || record.session === undefined || record.digest === undefined) return null
+        const remaining = AGENT_ABSENT_GRACE_MS - (Date.now() - record.at)
+        return remaining > 0 ? remaining : null
+    }
+
+    /**
+     * What the agent's own record says about prompts this process wrote down as about to go out and then lost the
+     * answer to (`deliveryEvidence.ts`): `invoked` once the agent has taken any of them, `absent` when it provably took
+     * none, and `unknown` when the record does not say.
+     */
+    async agentRecordVerdict(localIds: readonly string[]): Promise<AgentRecordVerdict> {
+        const settled = await this.settleByAgentRecord(localIds)
+        const verdicts = localIds.map((localId) => settled.get(localId) ?? 'unknown')
+        if (verdicts.includes('invoked')) return 'invoked'
+        return verdicts.length > 0 && verdicts.every((verdict) => verdict === 'absent') ? 'absent' : 'unknown'
+    }
+
+    /** Install the launcher's read of the agent's own record of the prompts it took (see `deliveryEvidence.ts`). */
+    setAgentRecordSource(source: AgentRecordSource): void {
+        this.agentRecordSource = source
+    }
+
+    /** Say which agent session a prompt is being written into, for the record made by `notePromptWritten`. */
+    setNativeSessionSource(source: () => string | null): void {
+        this.nativeSessionSource = source
     }
 
     /** Install the launcher's read-only answer to `verify-delivery` (see `MessageQueue2.verifyLocalId`). */
@@ -2568,8 +2879,77 @@ export class ApiSessionClient extends EventEmitter {
                 thinking: false,
                 ...this.latestKeepAlive,
                 deliveryVerify: verifier !== null,
+                ...this.journalHeartbeat,
             })
         }
+    }
+
+    /**
+     * Said in every heartbeat, the first one included: on it the hub decides whether to ask this process about the rows
+     * it inherited before settling any of them (`SyncEngine.observeDeliveryEpoch`). Only a session whose launcher writes
+     * a record down before every send may say it (`WRITE_AHEAD_FLAVORS`).
+     */
+    private get journalHeartbeat(): { deliveryJournal: true } | Record<string, never> {
+        return this.dispatchJournal ? { deliveryJournal: true } : {}
+    }
+
+    /**
+     * Install the launcher's answer to "which waiting prompts do you hold?", read on each heartbeat
+     * (see `MessageQueue2.heldLocalIds`). `null` when the launcher gave none.
+     */
+    setHeldLocalIdsSource(source: (() => string[] | null) | null): void {
+        this.heldLocalIdsSource = source
+    }
+
+    /**
+     * Whether the durable record — not memory — proves the prompt never left this process for the agent: an earlier
+     * process of the session took it into its queue, and no process wrote it down as about to go out. Only a launcher in
+     * `WRITE_AHEAD_FLAVORS` writes that second record before every send, which is what makes its absence a fact.
+     */
+    private provenNeverWritten(localId: string): boolean {
+        return this.dispatchJournal?.provesNeverWritten(localId) === true
+    }
+
+    /**
+     * Write down, before the fact, that these prompts' bytes are about to go to the agent (`DispatchJournal.written`).
+     * `text` is exactly what goes out — the launcher's own form of the prompt, not the hub's — so that the record can
+     * be found again in the agent's own record; `nativeId` an id the agent writes down with it, when the launcher gave it one.
+     *
+     * Every launcher in `WRITE_AHEAD_FLAVORS` calls it at each point where it hands a prompt over — no exceptions,
+     * because the absence of this record is what later proves a prompt never left the process.
+     *
+     * Returns false when the record could not be made durable, and leaves nothing false behind: the records it had for
+     * these prompts are removed, so that no later process reads "received, never written down" about a prompt that
+     * may yet go out. What the caller does then is its own to decide, by what it holds:
+     *
+     * - a prompt it can still put back (a batch not yet acknowledged, a steer not yet started) is not sent — it waits
+     *   for a record it can write, and nothing is lost by the wait;
+     * - a prompt the hub has already counted as delivered goes out anyway. Dropping an acknowledged prompt is the one
+     *   outcome worse than sending one without a record, and with no record the answer later is `unknown`, never a
+     *   false `absent`.
+     *
+     * `true` at once for a session without the journal: there is nothing to write down, and nothing to prove.
+     */
+    notePromptWritten(localIds: readonly string[], text?: string, nativeId?: string): boolean {
+        const journal = this.dispatchJournal
+        if (!journal) return true
+        const digest = text === undefined ? undefined : dispatchDigest(text)
+        // The agent's own session, when the launcher knows it by now: it names the record to look the prompt up in later.
+        const session = this.nativeSessionSource?.() ?? undefined
+        for (const localId of localIds) {
+            if (journal.written(localId, { digest, nativeId, session })) continue
+            journal.forget(localIds)
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Name the prompts by the id the agent will know them by (`DispatchJournal.noteNativeId`), for a launcher that
+     * chooses that id as it sends: a prompt is then found in the agent's own record by the id, not only by its text.
+     */
+    notePromptNativeId(localIds: readonly string[], nativeId: string): void {
+        this.dispatchJournal?.noteNativeId(localIds, nativeId)
     }
 
     /** Persist the durable pre-dispatch/restore state with a hub ACK. */
@@ -2577,7 +2957,12 @@ export class ApiSessionClient extends EventEmitter {
         return await this.requestSteerDeliveryState(localIds, state) === 'confirmed'
     }
 
-    private async requestSteerDeliveryState(localIds: string[], state: 'queued' | 'dispatching'): Promise<'confirmed' | 'denied' | 'unknown'> {
+    /**
+     * The hub's answer about these rows, with "it never answered" kept apart from "it refused". A caller that acts on
+     * the difference reads this and not the boolean above: `unknown` says nothing about the hub's rows, and a mark made
+     * on the strength of it is a guess (2026-12-22: one such mark kept a task prompt from running for 3h27m).
+     */
+    async requestSteerDeliveryState(localIds: string[], state: 'queued' | 'dispatching'): Promise<DeliveryAssertionOutcome> {
         const socket = this.socket
         const connection = socket.id
         if (localIds.length === 0 || this.state !== 'active' || !connection || !socket.connected) return 'unknown'
@@ -2593,6 +2978,29 @@ export class ApiSessionClient extends EventEmitter {
             logger.debug('[API] Failed to persist steer delivery state', error)
             return 'unknown'
         }
+    }
+
+    /**
+     * Ask the hub to make these rows deliverable again: this process took them for dispatch and is not going to run
+     * them. `unknown` — the hub did not answer — is not a failure to record. Its rows are wherever they were, and the
+     * request is kept and put on the wire again when the hub answers, rather than left in a socket that is already
+     * dead (see `DeliveryAssertionOutbox`).
+     */
+    async restoreSteerDelivery(localIds: string[]): Promise<DeliveryAssertionOutcome> {
+        const ids = Array.from(new Set(localIds.filter((id) => Boolean(id))))
+        if (ids.length === 0) return 'confirmed'
+        if (this.state === 'closed') return 'unknown'
+        const asked = this.state === 'active' && this.socket.connected
+        const outcome = await this.requestSteerDeliveryState(ids, 'queued')
+        if (outcome !== 'unknown') {
+            this.deliveryAssertions.remove(ids)
+            return outcome
+        }
+        this.deliveryAssertions.add(ids, 'queued', Date.now())
+        // Asked and not answered: wait before asking again. Not asked at all — the line was down — it is owed from
+        // the first flush of the next connection.
+        if (asked) this.deliveryAssertions.noteOutcome(ids, 'unknown', Date.now())
+        return outcome
     }
 
     /** Confirm every DSH prompt row, also on a pre-idempotent Hub. */
@@ -2619,13 +3027,57 @@ export class ApiSessionClient extends EventEmitter {
         return sameConnection() && confirmed.every(Boolean)
     }
 
-    /** Persist a steer whose transport completed ambiguously; no consumed ACK. */
+    /**
+     * Tell the hub a prompt's outcome is unknown here: it may have reached the agent. The hub does not answer this
+     * event, so it goes out once now and again on every reconnect for as long as this process still keeps the row that
+     * way — a line that drops right after a write leaves the hub with a row it shows as merely being dispatched, and
+     * nothing else would ever correct it.
+     */
     emitSteerIndeterminate(localIds: string[]): void {
-        if (localIds.length === 0) return
-        this.emitOrQueue(() => this.socket.emit('messages-indeterminate', {
-            sid: this.sessionId,
-            localIds
-        }))
+        const ids = Array.from(new Set(localIds.filter((id) => Boolean(id))))
+        if (ids.length === 0) return
+        if (this.state === 'closed') return
+        this.deliveryAssertions.add(ids, 'indeterminate', Date.now())
+        this.flushDeliveryAssertions(false)
+    }
+
+    /**
+     * Put what this process owes the hub on the wire. Called where the line is known to be up: on connect (where
+     * `reconnect` also says again what the last connection failed to deliver), on each heartbeat (which retries what
+     * the hub did not answer, after its backoff), and as an assertion is made.
+     */
+    private flushDeliveryAssertions(reconnect: boolean): void {
+        if (this.state !== 'active' || !this.socket.connected) return
+        const due = this.deliveryAssertions.takeDue(Date.now(), reconnect, (localId) => this.holdsOutcomeUnknown(localId))
+        const indeterminate = due.filter((entry) => entry.kind === 'indeterminate').map((entry) => entry.localId)
+        if (indeterminate.length > 0) {
+            this.deliveryAssertions.noteSent(indeterminate)
+            this.socket.emit('messages-indeterminate', {
+                sid: this.sessionId,
+                localIds: indeterminate
+            })
+        }
+        const queued = due.filter((entry) => entry.kind === 'queued').map((entry) => entry.localId)
+        if (queued.length > 0) void this.sendSteerRestore(queued)
+    }
+
+    private async sendSteerRestore(localIds: string[]): Promise<void> {
+        const socket = this.socket
+        const connection = socket.id
+        this.deliveryAssertions.noteSent(localIds)
+        const outcome = await this.requestSteerDeliveryState(localIds, 'queued')
+        // A connection that changed under the request says nothing about the hub's rows: the entry stays owed.
+        if (this.socket !== socket || socket.id !== connection) return
+        this.deliveryAssertions.noteOutcome(localIds, outcome, Date.now())
+    }
+
+    /** Whether this process's own verifier still keeps the row as "outcome unknown". */
+    private holdsOutcomeUnknown(localId: string): boolean {
+        try {
+            return this.deliveryVerifier?.([localId])?.[localId] === 'unknown'
+        } catch {
+            return false
+        }
     }
 
     sendSessionDeath(reason?: SessionEndReason, options?: { preserveUploads?: boolean }): void {

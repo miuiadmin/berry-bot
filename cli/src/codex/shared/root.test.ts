@@ -53,6 +53,12 @@ vi.mock('../codexAppServerClient', () => ({
                 this.queue.push(entry);
                 return { queuedSubmission: entry };
             }
+            if (method === 'thread/queue/delete') {
+                const index = this.queue.findIndex(item => item.id === params.queuedSubmissionId);
+                if (index < 0) return { deleted: false };
+                this.queue.splice(index, 1);
+                return { deleted: true };
+            }
             throw new Error(`Unexpected request: ${method}`);
         }
     },
@@ -85,6 +91,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
     const consumed = vi.fn();
     const uncertain = vi.fn();
     const sessionReady = vi.fn();
+    const restored = vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed');
     const hubArchivedListeners: Array<() => void> = [];
     const session = {
         sessionId: 'sid', getMetadata: () => metadata,
@@ -101,6 +108,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
         rpcHandlerManager: { registerHandler: (name: string, handler: (raw: unknown) => Promise<unknown>) => rpc.set(name, handler) },
         sendSessionEvent: events, sendAgentMessage: send, emitSessionReady: sessionReady,
         sendUserMessage() {}, emitMessagesConsumed: consumed, emitSteerIndeterminate: uncertain, syncNativeQueuedMessage() {},
+        restoreSteerDelivery: restored,
         sendSessionDeath() {}, async flush() {}, close() {}
     } as unknown as ApiSessionClient;
     const end = opts?.end ?? (async () => { throw new Error('Unexpected root archive'); });
@@ -123,7 +131,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
         responses: Array<{ id: string | number; result: unknown }>;
     };
     return {
-session, root, native, rpc, send, events, consumed, uncertain, sessionReady,
+session, root, native, rpc, send, events, consumed, uncertain, sessionReady, restored,
         ledger: async () => JSON.parse(await readFile(join(directory, 'sid.queue.json'), 'utf8')),
         retry: (id: string) => retryMessage?.(id),
         submit: (text: string, id: string) => userMessage?.({ role: 'user', content: { type: 'text', text } }, id), metadata: () => metadata, state: () => state, updateState,
@@ -827,6 +835,22 @@ describe('shared plan actions', () => {
         f.native.queue = []; // Absence is not proof of cancellation or delivery.
         expect(await action()).toMatchObject({ ok: false, code: 'indeterminate' });
         expect(spy.mock.calls.filter(([method]) => method === 'thread/queue/add')).toHaveLength(1);
+    });
+});
+
+describe('shared root released input', () => {
+    it('returns never-run input to the hub as waiting again when the shared root suspends', async () => {
+        const f = await fixture();
+        await f.root.activate();
+        f.submit('still waiting', 'dropped-id');
+        await vi.waitFor(() => expect(f.native.queue).toHaveLength(1));
+        // Suspending takes the input out of the native queue; the hub's own replay must then be able to deliver
+        // it again. The ask is the kept one, so a hub that cannot be reached now hears it when it answers.
+        await f.root.suspend();
+        expect(f.native.queue).toHaveLength(0);
+        expect(f.restored).toHaveBeenCalledWith(['dropped-id']);
+        expect(f.consumed).not.toHaveBeenCalled();
+        expect(f.uncertain).not.toHaveBeenCalled();
     });
 });
 
