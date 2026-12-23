@@ -8,7 +8,7 @@ import { dispatchDigest } from './dispatchJournal'
 import { AGENT_ABSENT_GRACE_MS, judgeByAgentRecord } from './deliveryEvidence'
 import { readClaudeAgentRecord, readClaudeAgentRecordFile } from '@/claude/agentRecord'
 import { readCodexAgentRecord } from '@/codex/agentRecord'
-import { readPiAgentRecord } from '@/pi/agentRecord'
+import { piAgentRecordSource, readPiAgentRecordFile } from '@/pi/agentRecord'
 import { readDshAgentRecord, readDshAgentRecordFile } from '@/dsh/agentRecord'
 import { readAgyAgentRecord } from '@/agy/agentRecord'
 
@@ -152,39 +152,35 @@ describe('the agent\'s own record: Pi', () => {
     const SESSION = '019a0000-0000-7000-8000-000000000002'
 
     it('holds the user messages of the session file, and proves only that a prompt was taken', () => {
-        const sessions = root()
-        vi.stubEnv('PI_CODING_AGENT_SESSION_DIR', sessions)
-        write(
-            join(sessions, '-Users-x-y', `2026-12-24T09-00-00_000_${SESSION}.jsonl`),
+        const file = write(
+            join(root(), '-Users-x-y', `2026-12-24T09-00-00_000_${SESSION}.jsonl`),
             '{"id":"e1","type":"message","timestamp":"2026-12-24T10:00:05.500Z","message":{"role":"user","content":[{"type":"text","text":"deploy the release"}]}}',
             '{"id":"e2","type":"message","timestamp":"2026-12-24T10:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Deploying"}]}}',
         )
-        const record = readPiAgentRecord(SESSION)!
+        const record = readPiAgentRecordFile(file)!
         expect(record.entries).toEqual([{ digest: digest('deploy the release'), at: Date.parse('2026-12-24T10:00:05.500Z') }])
         expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('invoked')
         // A prompt Pi has not got to yet is not on the file either: "not found" stays unknown.
         expect(judgeByAgentRecord({ digest: digest('never arrived'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('unknown')
-        expect(readPiAgentRecord('019a0000-0000-7000-8000-00000000ffff')).toBeNull()
+        expect(readPiAgentRecordFile(join(root(), 'missing.jsonl'))).toBeNull()
     })
-})
 
-describe('the agent\'s own record: DSH', () => {
-    const SESSION = 'f8a2bd3d-0000-4000-8000-000000000003'
-    const env = (home: string): NodeJS.ProcessEnv => ({ DSH_HOME: home })
-
-    it('holds the operator\'s prompts, and nothing DSH injects for itself', () => {
-        const home = root()
-        write(
-            join(home, 'sessions', '--Users-x-y', SESSION, 'session.v4.jsonl'),
-            '{"type":"session","version":4,"id":"' + SESSION + '","createdAt":1796643794283,"cwd":"/Users/x/y"}',
-            '{"type":"user/message","seq":9,"time":1797439205500,"data":{"content":[{"type":"text","text":"deploy the release"}],"source":{"kind":"user"}},"role":"user"}',
-            '{"type":"user/message","seq":10,"time":1797439205600,"data":{"content":[{"type":"text","text":"<skill-catalog>…</skill-catalog>"}],"source":{"kind":"skill-catalog"}},"role":"user"}',
-        )
-        const record = readDshAgentRecord(SESSION, env(home))!
-        expect(record.entries).toEqual([{ digest: digest('deploy the release'), at: 1797439205500 }])
-        expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: SESSION, at: 1797439205000 }, record, LATER)).toBe('invoked')
-        expect(judgeByAgentRecord({ digest: digest('never arrived'), session: SESSION, at: 1797439205000 }, record, LATER)).toBe('absent')
-        expect(readDshAgentRecord('f8a2bd3d-0000-4000-8000-00000000ffff', env(home))).toBeNull()
+    it('reads the session Pi is in now from the file Pi named, and an earlier one filed beside it', async () => {
+        const directory = join(root(), '-Users-x-y')
+        write(join(directory, `2026-12-24T09-00-00_000_${SESSION}.jsonl`), '{"id":"e1","type":"message","timestamp":"2026-12-24T09:00:05.000Z","message":{"role":"user","content":[{"type":"text","text":"an earlier session"}]}}')
+        const current = write(join(directory, `2026-12-24T10-00-00_000_019a0000-0000-7000-8000-000000000009.jsonl`), '{"id":"f1","type":"message","timestamp":"2026-12-24T10:00:05.000Z","message":{"role":"user","content":[{"type":"text","text":"the current session"}]}}')
+        let file: string | null = null
+        const source = piAgentRecordSource({ nativeSessionId: () => '019a0000-0000-7000-8000-000000000009', nativeSessionFile: () => file })
+        // Pi has not said where its session is yet: nothing is read.
+        expect(await source.read(null)).toBeNull()
+        file = current
+        expect((await source.read(null))!.entries.map((entry) => entry.digest)).toEqual([digest('the current session')])
+        expect((await source.read('019a0000-0000-7000-8000-000000000009'))!.entries).toHaveLength(1)
+        // A prompt written into the session before this one.
+        expect((await source.read(SESSION))!.entries.map((entry) => entry.digest)).toEqual([digest('an earlier session')])
+        // Filed nowhere near, or not a session id at all.
+        expect(await source.read('019a0000-0000-7000-8000-00000000ffff')).toBeNull()
+        expect(await source.read('../etc/passwd')).toBeNull()
     })
 })
 

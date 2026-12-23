@@ -283,6 +283,7 @@
 
 - `bun run typecheck`（relay / hub / cli / web）：0 个类型错误。
 - `bun run check:pitfalls`：10 条规则无发现。`bun run gen:contracts:check`：生成物与源一致。
+- `bun scripts/architecture/check.ts`（RFC 001）：0 处新增违规。**第一次推送时漏跑了这一项**：Pi 读取器引用了 `cli/src/modules/common/piSessions.ts`（模块私有），CI 的 `imports` 任务拦下了发布，`v0.2.68` 因此没有发布出来；修正后以 0.2.69 重发。已推送的标签不挪动。
 - 中枢 `bun test`：4235 通过、3 跳过、0 失败（316 个文件）。shared：849 通过。relay：118 通过。
 - CLI `bun run test`：526 个文件通过、10 个按设计跳过；8404 通过、42 跳过、0 失败。
 - web `vitest run`：593 个文件通过；7681 通过、0 失败（1 条标记为预期失败）。
@@ -357,7 +358,7 @@
 | Claude | `~/.claude/projects/<cwd>/<session>.jsonl` 里 `type:'user'` 的外部输入；字符串原样，内容块则取文本块 | 完整（回合开始时写入） | 4 个文件，最大 373 MB，10–12 ms |
 | Codex | `~/.codex/sessions/…/rollout-*-<thread>.jsonl` 的 `event_msg/user_message` | 完整 | 4 个文件，条数与文件里的 `user_message` 逐条相等 |
 | DSH | `~/.dsh/sessions/<project>/<session>/session.v4.jsonl.zstd` 的 `user/message`（source 为 user） | 完整（仓库自己的文档写明每次追加都 fsync） | 3 个压缩日志，66–144 MB，只解尾部 |
-| Pi | `<sessions root>/**/*_<session>.jsonl` 的 user 消息 | 仅证明"已接收" | 4 个文件 |
+| Pi | Pi 自己报告的当前会话文件（`get_state` 给出的路径）里的 user 消息；同一项目的更早会话在它旁边 | 仅证明"已接收" | 4 个文件 |
 | agy | `~/.gemini/antigravity-cli/brain/<session>/…/transcript.jsonl` 的 `USER_EXPLICIT/USER_INPUT`，解开 `<USER_REQUEST>` | 仅证明"已接收" | 本机未装该 Agent，按仓库已有解析器接入 |
 
 DSH 的日志是"一次追加一帧"的 zstd：先只走帧头定位（不读内容），再从最后一帧往前逐帧解压，直到覆盖到要核对的时刻。整份解压 145 MB 要好几秒，现在整份读最坏 343 ms、只读最近两小时 23–70 ms。
