@@ -127,6 +127,8 @@ export const LEGACY_HAPI_MIGRATION_FILES = [
     'shared/src/scratchlistAttachments.ts',
     'deploy/scripts/swap-hub.sh',
     'deploy/scripts/deploy-local.sh',
+    'deploy/scripts/migrate-local-naming.sh',
+    'deploy/scripts/migrate-hub-naming.sh',
 ]
 
 export const RULES: Rule[] = [
