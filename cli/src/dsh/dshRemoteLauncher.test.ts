@@ -1225,7 +1225,7 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('says when DSH has taken a prompt and then sent nothing for minutes, instead of a turn that only spins', async () => {
-        // 2026-12-24: a turn fifteen minutes open with a "thinking" line for its last word. The prompt had been taken and
+        // 2026-12-24: a turn left open for hours on a tool call that never came back. The prompt had been taken and
         // the process was answering the hub's heartbeats; what the person lacked was the one thing the system knew and
         // had not said — that nothing was happening. The backend measures the silence and says it here, minutes apart.
         const queue = createQueue()

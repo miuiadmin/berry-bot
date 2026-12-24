@@ -109,6 +109,7 @@ import type {
     UpdateSessionTaskResult
 } from './sessionTaskTypes'
 import { SessionWakeGate, type SessionWakeResult, type WakeableSession } from './sessionWakeGate'
+import { TurnNotices } from './turnNotices'
 import { getSessionName } from '../notifications/sessionInfo'
 import { SessionReceiptService } from './sessionReceiptService'
 import { BotService } from '../bots/botService'
@@ -823,6 +824,8 @@ export class SyncEngine {
     private readonly eventPublisher: EventPublisher
     private readonly sessionCache: SessionCache
     private readonly machineCache: MachineCache
+    /** What the hub says itself about a turn: that it ended with no text reply, or that it is open and quiet. */
+    private readonly turnNotices: TurnNotices
     private agentModelConfigCoordinator: AgentModelConfigCoordinator | null = null
     private get agentModelConfig(): AgentModelConfigCoordinator {
         this.agentModelConfigCoordinator ??= new AgentModelConfigCoordinator({
@@ -1280,6 +1283,12 @@ export class SyncEngine {
             // dedup alike — so enumeration cleanup rides on one hook.
             onSessionMergedAway: (oldSessionId, newSessionId) => this.onSessionMergedAway(oldSessionId, newSessionId)
         })
+        this.turnNotices = new TurnNotices({
+            store: this.store,
+            getSession: (sessionId) => this.sessionCache.getSession(sessionId),
+            turnSilences: (now) => this.sessionCache.agentTurnSilences(now),
+            publish: (event) => this.eventPublisher.emit(event)
+        })
         this.eventPublisher.subscribe((event) => {
             if (event.type === 'message-received') {
                 if (isUserInputMessage(event.message.content)) {
@@ -1365,6 +1374,9 @@ export class SyncEngine {
         this.inactivityTimer = setInterval(() => this.store.writeGate.guard('expireInactive', () => {
             this.expireInactive()
             this.pumpReopens()
+            // A turn the agent holds open and has stopped adding to: said on the tick, for processes whose launcher
+            // does not say it themselves. Last, so it sees the state the tick left behind.
+            this.turnNotices.sweep()
         }), INACTIVITY_SWEEP_MS)
         // Hub start: undelivered opt-in wakes survive process restart as eligible
         // SQLite rows — requeue after caches are warm.
@@ -2103,6 +2115,9 @@ export class SyncEngine {
                 // The `ready` row and the reply before it are already in the transcript when
                 // this event is handled (the socket handler writes before it emits).
                 this.receiptService?.onTurnEndMarker(event.sessionId as string)
+                // The turn is over; if it ended on anything but a text reply, the last thing on screen does not say
+                // so (2026-12-24: a DSH turn that ended after a thinking block read as a dropped connection).
+                this.turnNotices.onTurnEnd(event.sessionId as string, event.message.id)
                 // The agent says it is idle: hand any row still sitting in the queue back to it right
                 // away instead of waiting for the next heartbeat. A CLI that could not dispatch a
                 // batch (DSH unavailable) forgets those ids, so this replay is accepted and the
@@ -5446,6 +5461,7 @@ export class SyncEngine {
         if (this.openCodeRewindPending(sessionId)) throw new Error(OPENCODE_REWIND_PENDING_MESSAGE)
         this.recovery?.cancel(sessionId, 'aborted')
         this.sessionCache.clearQueuedThinkingGrace(sessionId)
+        this.turnNotices.noteAbort(sessionId)
         await this.rpcGateway.abortSession(sessionId, timeoutMs)
     }
 
@@ -7180,6 +7196,7 @@ export class SyncEngine {
         // Same as for any Abort: a prompt queued before is parked, so the grace that would keep
         // the session shown as running after an idle report is not wanted here.
         this.sessionCache.clearQueuedThinkingGrace(sessionId)
+        this.turnNotices.noteAbort(sessionId)
         const stopped = (): boolean => {
             const session = this.sessionCache.getSession(sessionId)
             return session != null && !session.thinking

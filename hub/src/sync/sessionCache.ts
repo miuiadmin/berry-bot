@@ -1079,6 +1079,27 @@ export class SessionCache {
     }
 
     /**
+     * Every session whose turn the agent itself holds open, with how long it has produced nothing — no stored
+     * row, no stream fragment. For the hub's own notice about a turn gone quiet (`turnNotices`).
+     *
+     * Only the agent's own turn counts: `thinking` that is on because the hub is holding a queued prompt for
+     * the session is a prompt waiting to be picked up, not an agent at work. A turn this hub process has seen
+     * nothing of (open before a restart) has no measure here and is left out rather than guessed at.
+     * `updatedAt` is deliberately not a floor, unlike `getAgentProgressAt`: a settings or todos write says
+     * nothing about the agent.
+     */
+    agentTurnSilences(now: number = Date.now()): Array<{ sessionId: string; silentMs: number }> {
+        const out: Array<{ sessionId: string; silentMs: number }> = []
+        for (const session of this.sessions.values()) {
+            if (!session.thinking || this.queuedThinkingOnlySessionIds.has(session.id)) continue
+            const observed = this.agentProgressAtBySessionId.get(session.id)
+            if (observed === undefined) continue
+            out.push({ sessionId: session.id, silentMs: Math.max(0, now - observed) })
+        }
+        return out
+    }
+
+    /**
      * A cold cache (hub restart) has observed no progress of its own, so seed
      * it once from disk.
      *

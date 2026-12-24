@@ -4,10 +4,13 @@ import { logger } from '@/ui/logger';
  * How long a turn that is still open may hear nothing from the agent before that is said — then how often it is said
  * again while the silence goes on.
  *
- * An open turn is not a sign of life. On 2026-12-24 a DSH session sat 15 minutes into a turn with its last output a
- * "thinking" line: the prompt had been taken, the process was answering heartbeats every 20 seconds, the hub had no
- * error to show — and the person looking at a spinning stop button could not tell a slow model from a dead connection.
+ * An open turn is not a sign of life. On 2026-12-24 a DSH session spent hours in a turn whose tool call never came
+ * back: the prompt had been taken, the process was answering heartbeats every 20 seconds, the hub had no error to
+ * show — and the person looking at a spinning stop button could not tell a slow model from a dead connection.
  * Everything the system knew said "nothing is wrong"; what it did not say was that nothing was happening either.
+ *
+ * This watch covers a turn that stays open. It does not cover the other way a session looks broken — a turn that ends
+ * after thinking or a tool call with no text reply at all, which the hub speaks to when it sees the turn end.
  *
  * Three minutes, because that is past any ordinary step and short of the time after which a person starts sending the
  * message again; every five after that, which is often enough to show the count is still running and rare enough not

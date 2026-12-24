@@ -959,7 +959,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             // Where the batch is committed and the hub told "consumed" (`takeBatch`).
                             onTaken: () => takeBatch(delivery),
                             // DSH has taken the prompt and then sends nothing for minutes: said, not left to a spinner
-                            // (2026-12-24: a turn 15 minutes open with a "thinking" line for its last word).
+                            // (2026-12-24: a turn left open for hours on a tool call that never came back).
                             onStall: this.promptSends.onStall
                         },
                     })

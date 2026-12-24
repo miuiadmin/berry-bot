@@ -1090,8 +1090,9 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             fault = false;
             if (problem === 'corrupt-journal' || problem === 'unfinished-journal') writeJournal('finalized');
             connected!();
-            await vi.waitFor(() => expect(harness.promptCount).toBe(1));
-            expect(acknowledged).toEqual(['held']);
+            // The batch is acknowledged when the agent shows it has the prompt, which the fake agent does one tick
+            // after the count moves: wait for the acknowledgement itself.
+            await vi.waitFor(() => expect(acknowledged).toEqual(['held']));
         } finally { session.queue.close(); await launcher; }
     });
 
@@ -1132,7 +1133,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             // failure must recover through the scheduled retry, not a reconnect.
             await vi.waitFor(() => expect(gate.isBlocked()).toBe(false), { timeout: 5000 });
             await vi.waitFor(() => expect(harness.promptCount).toBe(1));
-            expect(acknowledged).toEqual(['queued']);
+            await vi.waitFor(() => expect(acknowledged).toEqual(['queued']));
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(harness.promptCount).toBe(1);
         } finally { session.queue.close(); await launcher; }
@@ -1165,7 +1166,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             session.queue.push('queued input', createMode(), 'queued');
             await vi.waitFor(() => expect(gate.isBlocked()).toBe(false), { timeout: 5000 });
             await vi.waitFor(() => expect(harness.promptCount).toBe(1));
-            expect(acknowledged).toEqual(['queued']);
+            await vi.waitFor(() => expect(acknowledged).toEqual(['queued']));
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(harness.promptCount).toBe(1);
         } finally { session.queue.close(); await launcher; }
@@ -1381,8 +1382,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(acknowledged).toEqual([]); expect(harness.promptCount).toBe(0); expect(gate.isBlocked()).toBe(true);
             releaseReport();
-            await vi.waitFor(() => expect(harness.promptCount).toBe(1));
-            expect(acknowledged).toEqual(['after-stop']); expect(reports).toBe(1); expect(mutations).toBe(0);
+            await vi.waitFor(() => expect(acknowledged).toEqual(['after-stop'])); expect(reports).toBe(1); expect(mutations).toBe(0);
             expect((await hub.call('snapshot')).session.metadata.opencodeRewind.phase).toBe('rejected');
         } finally {
             releaseOriginal?.(); releaseCancel(); releaseReport(); await stop?.catch(() => {});
@@ -1432,8 +1432,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             session.queue.push('after reset', createMode(), 'after-reset');
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(acknowledged).toEqual([]); expect(harness.promptCount).toBe(0); expect(gate.isBlocked()).toBe(true);
-            releaseConfirmation(); await vi.waitFor(() => expect(harness.promptCount).toBe(1));
-            expect(acknowledged).toEqual(['preserved-before-reset', 'after-reset']);
+            releaseConfirmation(); await vi.waitFor(() => expect(acknowledged).toEqual(['preserved-before-reset', 'after-reset']));
         } finally {
             original?.(); releaseCancel(); releaseConfirmation(); await stopping?.catch(() => {});
             session.queue.close(); await launcher; harness.cancelPromptImpl = null;
