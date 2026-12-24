@@ -2697,6 +2697,12 @@ export class ApiSessionClient extends EventEmitter {
      * prompt down itself, a process that dies would leave the hub a row written down as run and nothing anywhere to say
      * what became of it. A few milliseconds, on the agents measured (`CONSUMED_UNTIL_ON_RECORD_MS`); and then the word
      * goes out whatever the record said, for a record this build cannot read must not hold a prompt up.
+     *
+     * It is waited only where there is a record to read. One that cannot be read now — the agent has not made its file
+     * yet (a new session's first prompt), or this is a stand-in for an agent — will not hold the prompt a moment from
+     * now either. To hold the word for it anyway left the row open for the whole wait after the agent was done with it:
+     * a process dying in it turned a prompt that had run into one nobody could account for, and a session read as idle
+     * with a prompt not yet settled (2026-12-24, the continuity exercise).
      */
     private async sendConsumedOnceTheAgentHasIt(localIds: string[], options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean }): Promise<void> {
         const journal = this.dispatchJournal
@@ -2708,6 +2714,7 @@ export class ApiSessionClient extends EventEmitter {
                 // Still to wait for: not on the agent's record, and still written down as about to go out. One settled
                 // another way meanwhile — told to the hub, given back — is no longer this wait's to hold.
                 waiting = waiting.filter((localId) => settled.get(localId) !== 'invoked' && journal.get(localId)?.hop === 'written')
+                waiting = await this.readableByTheAgentRecord(waiting)
                 if (waiting.length === 0) break
                 await new Promise<void>((resolve) => {
                     const timer = setTimeout(resolve, CONSUMED_RECORD_POLL_MS)
@@ -2717,6 +2724,30 @@ export class ApiSessionClient extends EventEmitter {
         }
         if (this.state !== 'active' || !this.socket.connected) return
         void this.sendMessagesConsumedWithAck(localIds, options)
+    }
+
+    /** Of these prompts, those whose agent record can be read now — one read per agent session among them. */
+    private async readableByTheAgentRecord(localIds: string[]): Promise<string[]> {
+        const journal = this.dispatchJournal
+        const source = this.agentRecordSource
+        if (!journal || !source || localIds.length === 0) return []
+        const readable = new Map<string | null, Promise<boolean>>()
+        const canRead = (session: string | null): Promise<boolean> => {
+            let running = readable.get(session)
+            if (!running) {
+                running = withinAgentRecordTimeout(Promise.resolve().then(() => source.read(session))).then(
+                    (record) => record !== null,
+                    () => false
+                )
+                readable.set(session, running)
+            }
+            return running
+        }
+        const kept: string[] = []
+        for (const localId of localIds) {
+            if (await canRead(journal.get(localId)?.session ?? null)) kept.push(localId)
+        }
+        return kept
     }
 
     /**

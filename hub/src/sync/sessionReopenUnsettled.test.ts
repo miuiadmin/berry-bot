@@ -492,12 +492,14 @@ describe('a hub that starts over sessions whose processes are gone', () => {
         const restarted = make(store)
         try {
             restarted.engine.handleMachineAlive({ machineId: MACHINE, time: Date.now() })
-            restarted.internals.pumpReopens(Date.now() + REOPEN_UNSETTLED_HUB_START_MS - 1)
+            // By the clock the sweep keeps: up to the moment they are due, and past it.
+            const dueAt = Math.min(...owed.map((id) => restarted.internals.reopenWanted.get(id)!.dueAt))
+            restarted.internals.pumpReopens(dueAt - 1)
             expect(restarted.asks).toEqual([])
 
             // One of the two is running after all, and slow to say so.
             restarted.engine.handleSessionAlive({ sid: owed[0]!, time: Date.now(), thinking: true, mode: 'remote', deliveryJournal: true })
-            restarted.internals.pumpReopens(Date.now() + REOPEN_UNSETTLED_HUB_START_MS + 1)
+            restarted.internals.pumpReopens(dueAt + 1)
             expect(restarted.internals.reopenWanted.has(owed[0]!)).toBe(false)
             expect(restarted.asks.map((ask) => ask.sessionId)).toEqual([owed[1]])
         } finally { restarted.engine.stop() }

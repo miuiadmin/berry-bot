@@ -4847,6 +4847,21 @@ describe('ApiSessionClient and the agent\'s own record', () => {
             } finally {
                 held.close()
             }
+            // A record that cannot be read at all — a new session's first prompt, before the agent has made its file;
+            // a stand-in for an agent: the prompt is not going to appear on it a moment from now, and the word goes out
+            // at once. Held for the whole wait, it left a session that had answered for the prompt reading as not done
+            // with it (2026-12-24, the continuity exercise).
+            const unreadable = open(root)
+            try {
+                socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: true })
+                unreadable.setAgentRecordSource({ read: async () => null })
+                unreadable.notePromptWritten(['w'], 'deploy the release')
+                unreadable.emitMessagesConsumed(['w'])
+                await vi.advanceTimersByTimeAsync(0)
+                expect(lastTheHubHeard()).toEqual(['w'])
+            } finally {
+                unreadable.close()
+            }
             // No launcher reads an agent's record back here (Cursor, OpenCode): nothing to wait for.
             const cursor = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true })
             try {
