@@ -129,7 +129,7 @@ cd android
 # Debug APK 构建
 ./gradlew :app:assembleDebug
 
-# 正式签名 Release APK（需配置 HAPI_UPLOAD_KEYSTORE / PASSWORD / ALIAS 环境变量）
+# 正式签名 Release APK（需配置 BERRY_UPLOAD_KEYSTORE / BERRY_UPLOAD_KEYSTORE_PASSWORD / BERRY_UPLOAD_KEY_ALIAS 环境变量）
 ./gradlew -PberryVersionCode=$(date +%s) -PberryVersionName=0.1.0 :app:assembleRelease
 ```
 
@@ -142,5 +142,5 @@ cd android
    - 核验二进制 `wireguard` 命中数为 `0` 及 SHA-256；
    - 经 `zstd` 压缩传输到 Hub 宿主机暂存目录；
    - 执行 `deploy/scripts/swap-hub.sh --tag <tag> --asset <path> --sha256 <sha>`；
-   - 执行 `deploy/scripts/acceptance-restart.sh --token-file /root/.hapi/settings.json#cliApiToken --expect-version <tag>`，全部门禁 PASS 才算交付完成。
+   - 执行 `deploy/scripts/acceptance-restart.sh --token-file /root/.berry-bot/settings.json#cliApiToken --expect-version <tag>`，全部门禁 PASS 才算交付完成。
 3. **详情参考**：[RELEASE.md](RELEASE.md) 与 `deploy/scripts/`。

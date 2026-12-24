@@ -11,7 +11,9 @@ import type { CommandDefinition } from './types'
 
 const app = '/Applications/ChatGPT.app'
 const codex = `${app}/Contents/Resources/codex-cli/bin/codex`
-const label = 'com.hapi.chatgpt-desktop'
+const label = 'com.berry.bot.chatgpt-desktop'
+// The label before the rename: a Mac that ran `codex-desktop setup` earlier still has this LaunchAgent.
+const legacyLabel = 'com.hapi.chatgpt-desktop'
 const flag = 'CODEX_APP_SERVER_USE_LOCAL_DAEMON'
 // launchd clears both values at logout. Track ownership per login so removal
 // does not undo a flag the user had already set before Berry Bot.
@@ -147,58 +149,74 @@ async function readManagedFile(path: string, uid: number): Promise<string | null
     const foreign = new Error(`Refusing to change an unrecognized LaunchAgent: ${path}`)
     if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o022) !== 0) throw foreign
     const content = await readFile(path, 'utf8')
-    if (!content.includes(`\n${managedMarker}\n`) || !content.includes(`<key>Label</key>${xmlString(label)}`)) throw foreign
+    const labelLine = (value: string) => `<key>Label</key>${xmlString(value)}`
+    if (!content.includes(`\n${managedMarker}\n`) || (!content.includes(labelLine(label)) && !content.includes(labelLine(legacyLabel)))) throw foreign
     return content
 }
 
 export async function configureDesktop(action: 'setup' | 'remove', restart: boolean, user: { uid: number; homedir: string }, run: Run, sync?: SyncLaunch): Promise<string> {
     const domain = `gui/${user.uid}`
     const target = `${domain}/${label}`
+    const legacyTarget = `${domain}/${legacyLabel}`
     const agents = join(user.homedir, 'Library', 'LaunchAgents')
     const path = join(agents, `${label}.plist`)
+    const legacyPath = join(agents, `${legacyLabel}.plist`)
     const codexHome = join(user.homedir, '.codex')
     const runInGui: Run = (file, args) => run(launchctl, ['asuser', String(user.uid), file, ...args])
 
-    const installed = await readManagedFile(path, user.uid)
+    const installedNew = await readManagedFile(path, user.uid)
+    // A pre-rename agent (`com.hapi.chatgpt-desktop`) is one of ours: `setup` migrates it to the new label, `remove`
+    // removes it. A file that is not ours is refused by readManagedFile, never touched.
+    const installedLegacy = installedNew === null ? await readManagedFile(legacyPath, user.uid) : null
+    const installed = installedNew ?? installedLegacy
+    const activePath = installedNew !== null ? path : installedLegacy !== null ? legacyPath : path
+    const activeTarget = installedNew !== null ? target : installedLegacy !== null ? legacyTarget : target
     if (await runInGui(launchctl, ['managername']).catch(() => '') !== 'Aqua') {
         throw new Error('No macOS GUI login session is available for this user. Run from the logged-in Mac without sudo.')
     }
-    const loaded = await run(launchctl, ['print', target]).then(() => true, (error: unknown) => {
+    const loaded = await run(launchctl, ['print', activeTarget]).then(() => true, (error: unknown) => {
         if (errorCode(error) === 113) return false // launchctl: could not find service
         throw error
     })
-    if (loaded && !installed) throw new Error(`A LaunchAgent named ${label} is already loaded without the Berry Bot configuration`)
+    if (loaded && !installed) throw new Error(`A LaunchAgent named ${activeTarget.slice(domain.length + 1)} is already loaded without the Berry Bot configuration`)
 
     if (action === 'remove') {
         if (!installed) return 'No Berry Bot desktop setup is installed.'
-        if (loaded) await run(launchctl, ['bootout', target])
+        if (loaded) await run(launchctl, ['bootout', activeTarget])
         if (await runInGui(launchctl, ['getenv', ownerFlag]) === '1') {
             const current = await runInGui(launchctl, ['getenv', flag])
             await runInGui(launchctl, ['unsetenv', ...(current === '1' ? [flag] : []), ownerFlag])
         }
-        await unlink(path)
+        await unlink(activePath)
         if (restart) await restartChatGPT(runInGui, 'Setup was removed')
         return `Desktop sync was removed. ${restart ? 'ChatGPT was reopened.' : 'Quit and reopen ChatGPT when ready.'} The running daemon was left intact.`
     }
 
     if (!sync) throw new Error('The desktop sync command was not configured')
     const plist = desktopPlist(codexHome, sync)
-    if (installed && installed !== plist) throw new Error('Desktop sync is already installed for another Berry Bot profile or executable. Run berry-bot codex-desktop remove first.')
+    const asNewLabel = (content: string) => content.replaceAll(`<key>Label</key>${xmlString(legacyLabel)}`, `<key>Label</key>${xmlString(label)}`)
+    if (installed && (installedNew !== null ? installed : asNewLabel(installed)) !== plist) {
+        throw new Error('Desktop sync is already installed for another Berry Bot profile or executable. Run berry-bot codex-desktop remove first.')
+    }
     // Fail before installing anything if the bundled CLI, daemon or existing GUI
     // environment is incompatible. The login agent can then repeat this preparation.
     await runInGui('/bin/sh', [...daemonArgs(codexHome), 'start-only'])
-    if (!installed) {
+    // Migrating: the old label's job is booted out before the new one is loaded, and its plist is removed only after
+    // the new job is loaded (a failed bootstrap leaves the legacy file in place to retry from).
+    if (installedLegacy !== null && loaded) await run(launchctl, ['bootout', legacyTarget])
+    if (installedNew === null) {
         await mkdir(agents, { recursive: true })
         await writeFile(path, plist, { flag: 'wx', mode: 0o600 })
     }
-    if (!loaded) {
+    if (!loaded || installedLegacy !== null) {
         try {
             await run(launchctl, ['bootstrap', domain, path])
         } catch (error) {
-            if (!installed) await unlink(path)
+            if (installedNew === null) await unlink(path)
             throw error
         }
     }
+    if (installedLegacy !== null) await unlink(legacyPath)
     // RunAtLoad is asynchronous; before opening ChatGPT we need the flag now.
     const current = await runInGui(launchctl, ['getenv', flag])
     if (!current) await runInGui(launchctl, ['setenv', flag, '1', ownerFlag, '1'])

@@ -8,7 +8,7 @@ describe.skipIf(process.platform === 'win32')('macOS desktop setup', () => {
     const launchctl = '/bin/launchctl'
     const flag = 'CODEX_APP_SERVER_USE_LOCAL_DAEMON'
     const ownerFlag = 'BERRY_CODEX_DESKTOP_DAEMON_FLAG_OWNER'
-    const label = 'com.hapi.chatgpt-desktop'
+    const label = 'com.berry.bot.chatgpt-desktop'
     const uid = process.getuid?.() ?? -1
     const domain = `gui/${uid}`
     const target = `${domain}/${label}`
@@ -86,6 +86,26 @@ describe.skipIf(process.platform === 'win32')('macOS desktop setup', () => {
         ])
         expect(output).toContain('appear automatically in Berry Bot')
         expect(output).not.toContain('berry-bot attach')
+    })
+
+    it('migrates a pre-rename com.hapi.chatgpt-desktop login agent to the new label', async () => {
+        const oldLabel = 'com.hapi.chatgpt-desktop'
+        const oldPath = join(homedir, 'Library', 'LaunchAgents', `${oldLabel}.plist`)
+        await configure('setup')
+        const content = await readFile(plistPath, 'utf8')
+        await rm(plistPath)
+        await writeFile(oldPath, content.replaceAll(`<key>Label</key><string>${label}</string>`, `<key>Label</key><string>${oldLabel}</string>`), { mode: 0o600 })
+        loaded = true
+        run.mockClear()
+
+        expect(await configure('setup')).toContain('installed')
+
+        await expect(lstat(oldPath)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readFile(plistPath, 'utf8')).toContain(`<key>Label</key><string>${label}</string>`)
+        const calls = run.mock.calls.map((call) => call[1] as string[])
+        expect(calls).toContainEqual(['print', `${domain}/${oldLabel}`])
+        expect(calls).toContainEqual(['bootout', `${domain}/${oldLabel}`])
+        expect(calls).toContainEqual(['bootstrap', domain, plistPath])
     })
 
     it('is repeatable and does not quit the app without --restart', async () => {

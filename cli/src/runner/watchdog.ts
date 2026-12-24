@@ -29,7 +29,7 @@
  * per-home runner lock forces a same-home duplicate to exit), so the
  * resolved home is the instance key. The default single-instance setup
  * (BERRY_HOME unset) keeps the historical ~/.berry-bot paths and the unsuffixed
- * com.hapi.watchdog label; a custom BERRY_HOME gets a short-hash-suffixed
+ * com.berry.bot.watchdog label; a custom BERRY_HOME gets a short-hash-suffixed
  * label and state inside its own home, so one instance's heartbeat can
  * never satisfy — or arm a kill against — another instance's watchdog.
  *
@@ -45,7 +45,9 @@ import { resolveBerryHomeDir } from '@/configuration';
 import { logger } from '@/ui/logger';
 import { getProcessStartMarker } from '@/utils/process';
 
-export const WATCHDOG_LABEL = 'com.hapi.watchdog';
+export const WATCHDOG_LABEL = 'com.berry.bot.watchdog';
+/** The label before the rename; an existing install still carries its LaunchAgent until the next start tidies it. */
+export const LEGACY_WATCHDOG_LABEL = 'com.hapi.watchdog';
 export const WATCHDOG_STALE_SECONDS = 300;
 /**
  * pgrep -f pattern (ERE) recognizing a live runner process in EITHER launch
@@ -440,7 +442,7 @@ export async function ensureWatchdogInstalled(): Promise<WatchdogInstallResult> 
         // BERRY_HOME (same resolution as the runner state file), and the
         // launchd label carries a short hash of that home so concurrent
         // instances never fight over one agent. With BERRY_HOME unset the
-        // historical ~/.berry-bot paths and com.hapi.watchdog label are kept.
+        // historical ~/.berry-bot paths are kept; the pre-rename com.hapi.watchdog agent is retired on install.
         const home = os.homedir();
         const berryHome = resolveBerryHomeDir();
         const label = watchdogLabel();
@@ -526,6 +528,20 @@ export async function ensureWatchdogInstalled(): Promise<WatchdogInstallResult> 
         if (!bootstrapped) {
             logger.debug(`[RUNNER WATCHDOG] launchctl bootstrap did not report success (continuing anyway): ${plistPath}`);
             return 'skipped';
+        }
+        // The rename (2026-12-25): an install that predates it still has a LaunchAgent under the old label, for this
+        // same home (the suffix is derived from the same resolved home). Now that the new label is loaded, boot the
+        // old one out and delete its plist: one watchdog, not two. A failure to tidy never undoes the install.
+        try {
+            const suffix = label.slice(WATCHDOG_LABEL.length);
+            const legacyPlistPath = join(dirname(plistPath), `${LEGACY_WATCHDOG_LABEL}${suffix}.plist`);
+            if (readFileIfExists(legacyPlistPath) !== undefined) {
+                await runLaunchctl(['bootout', `gui/${uid}`, legacyPlistPath]);
+                try { rmSync(legacyPlistPath, { force: true }); } catch { /* best-effort cleanup */ }
+                logger.debug(`[RUNNER WATCHDOG] retired legacy LaunchAgent ${legacyPlistPath}`);
+            }
+        } catch (error) {
+            logger.debug('[RUNNER WATCHDOG] Legacy label cleanup failed (continuing anyway)', error);
         }
         logger.debug(`[RUNNER WATCHDOG] LaunchAgent ${label} installed (${plistPath})`);
         return 'installed';

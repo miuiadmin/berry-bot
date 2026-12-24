@@ -200,7 +200,7 @@ Create plist files for automatic startup on macOS.
 </plist>
 ```
 
-**Runner** (`~/Library/LaunchAgents/com.hapi.runner.plist`):
+**Runner** (`~/Library/LaunchAgents/com.berry.bot.runner.plist`):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -208,7 +208,7 @@ Create plist files for automatic startup on macOS.
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.hapi.runner</string>
+    <string>com.berry.bot.runner</string>
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/berry-bot</string>
@@ -242,11 +242,11 @@ Load/unload services:
 ```bash
 # Load (start)
 launchctl load ~/Library/LaunchAgents/com.berry.hub.plist
-launchctl load ~/Library/LaunchAgents/com.hapi.runner.plist
+launchctl load ~/Library/LaunchAgents/com.berry.bot.runner.plist
 
 # Unload (stop)
 launchctl unload ~/Library/LaunchAgents/com.berry.hub.plist
-launchctl unload ~/Library/LaunchAgents/com.hapi.runner.plist
+launchctl unload ~/Library/LaunchAgents/com.berry.bot.runner.plist
 ```
 
 > **macOS sleep note:** macOS may suspend background processes when the display sleeps. Use `caffeinate` to prevent this:

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isKeepAliveOwner, waitForLaunchdOwnerExit } from './launchdStandby'
+import { KEEPALIVE_LABELS, isKeepAliveOwner, waitForLaunchdOwnerExit } from './launchdStandby'
 
 describe('launchd KeepAlive after a detached Agent handoff', () => {
     let dir: string
@@ -16,6 +16,10 @@ describe('launchd KeepAlive after a detached Agent handoff', () => {
         writeFileSync(lock, String(pid))
     })
     afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true }) })
+    it('recognises both the current and the pre-rename runner label', () => {
+        expect(KEEPALIVE_LABELS).toContain('com.berry.bot.runner')
+        expect(KEEPALIVE_LABELS).toContain('com.hapi.runner')
+    })
     it('only waits for the exact launchd child with KeepAlive, not a nested/inherited pid', () => {
         const live = `gui/501/com.hapi.runner = {\n\tstate = running\n\tpid = 555\n\tproperties = keepalive | runatload\n}`
         expect(isKeepAliveOwner(live, 555)).toBe(true)

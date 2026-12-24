@@ -698,10 +698,13 @@ export function createWebApp(options: {
     // carry their own Core swap.
     const hubUpgrade = options.relayMode === true ? undefined : new HubUpgradeService({
         dataDir: configuration.dataDir,
+        databasePath: configuration.dbPath,
         publicBaseUrl: configuration.publicUrl,
         healthUrl: `http://127.0.0.1:${configuration.listenPort}/health`,
         binaryPath: process.execPath,
-        serviceName: readHubEnv('BERRY_HUB_UPGRADE_SERVICE') ?? 'hapi-hub',
+        // berry-hub is the unit a current install runs; an unmigrated unit (hapi-hub) overrides through
+        // BERRY_HUB_UPGRADE_SERVICE (readHubEnv also honours the legacy HAPI_ name).
+        serviceName: readHubEnv('BERRY_HUB_UPGRADE_SERVICE') ?? 'berry-hub',
         gateFile: readHubEnv('BERRY_HUB_UPGRADE_GATE_FILE') || null,
         store: options.store,
         abortSession: (sessionId) => {

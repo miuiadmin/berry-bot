@@ -25,7 +25,7 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 
 ## 生产空闲检查
 
-生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前、准备停机前以及旧进程退出后各检查一次。末次检查若发现新写入，保留原配置和数据库，恢复原服务并记录 `deferred-after-drain`；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /path/to/hapi.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间）、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装须显式传 `--service hapi-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
+生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前、准备停机前以及旧进程退出后各检查一次。末次检查若发现新写入，保留原配置和数据库，恢复原服务并记录 `deferred-after-drain`；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /root/.berry-bot/berry.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间）、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装（unit `hapi-hub` / 二进制 `/usr/local/bin/hapi` / 数据目录 `/root/.hapi`）须显式传 `--service hapi-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH；迁移到 `berry-hub` / `/usr/local/bin/berry-bot` / `/root/.berry-bot` 后按默认调用即可。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
 
 ### 未决事项的处理
 

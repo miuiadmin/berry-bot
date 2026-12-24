@@ -111,6 +111,24 @@ export function longTimerInCall(text: string, offset: number): boolean {
 
 const isTest = (file: string) => /\.(test|spec)\.[a-z]+$/.test(file) || /\/test\//.test(file) || /\/__tests__\//.test(file)
 
+/**
+ * The files that MUST mention the pre-rename names: they read them to migrate or to keep a legacy install working.
+ * The list only shrinks — a new file spelling com.hapi.* is a finding.
+ */
+export const LEGACY_HAPI_MIGRATION_FILES = [
+    'cli/src/runtime/compatibility.ts',
+    'cli/src/runner/watchdog.ts',
+    'cli/src/runner/launchdStandby.ts',
+    'cli/src/runner/upgrade.ts',
+    'cli/src/commands/codexDesktop.ts',
+    'cli/src/ui/stdioCap.ts',
+    'hub/src/config/paths.ts',
+    'hub/src/hubUpgrade/executor.ts',
+    'shared/src/scratchlistAttachments.ts',
+    'deploy/scripts/swap-hub.sh',
+    'deploy/scripts/deploy-local.sh',
+]
+
 export const RULES: Rule[] = [
     {
         id: 'no-infinite-wait',
@@ -246,6 +264,24 @@ export const RULES: Rule[] = [
             if (!context.text.slice(head, index).includes('SessionTaskError.')) return false
             return elseHidesACase(context.text, index, 'code', TASK_ERROR_CODES)
         },
+    },
+    {
+        id: 'no-new-legacy-hapi-identifier',
+        why: 'the product is berry-bot: a new deploy path, LaunchAgent label, data dir or service name spelled with the pre-rename name would drag a second legacy name into every future install (the rename never finishes)',
+        dirs: ['cli/src', 'hub/src', 'shared/src', 'web/src', 'deploy/scripts'],
+        extensions: ['.ts', '.tsx', '.sh'],
+        // The literals the rename exists to remove: launchd labels, the hub unit, the database/home paths, the
+        // operator's binary. Wire fields, headers, localId prefixes, MCP names and the upstream repository are out of
+        // this list on purpose — those stay for compatibility (docs/NAMING.md).
+        matches: (line) =>
+            /com\.(?:user\.)?hapi\./.test(line)
+            || /\bhapi-hub\b/.test(line)
+            || /\bhapi\.db\b/.test(line)
+            || /~\/\.hapi\b/.test(line)
+            || /\/root\/\.hapi\b/.test(line)
+            || /\.hapi-happy-guard\b/.test(line)
+            || /\/usr\/local\/bin\/hapi\b/.test(line),
+        except: (file) => isTest(file) || LEGACY_HAPI_MIGRATION_FILES.some((entry) => file.replace(/\\/g, '/').endsWith(entry)),
     },
     {
         id: 'no-else-on-delivery-verdict',

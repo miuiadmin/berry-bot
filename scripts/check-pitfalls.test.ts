@@ -211,3 +211,20 @@ describe('no-else-on-task-error-code', () => {
         expect(hits('no-else-on-task-error-code', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
     })
 })
+
+describe('no-new-legacy-hapi-identifier', () => {
+    it('catches a new launchd label, unit name or data path spelled with the pre-rename name', () => {
+        expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runner/newThing.ts', "const label = 'com.hapi.watchdog'")).toHaveLength(1)
+        expect(hits('no-new-legacy-hapi-identifier', 'deploy/scripts/new.sh', 'SERVICE="hapi-hub"')).toHaveLength(1)
+        expect(hits('no-new-legacy-hapi-identifier', 'hub/src/new.ts', "const db = join(home, 'hapi.db')")).toHaveLength(1)
+        expect(hits('no-new-legacy-hapi-identifier', 'cli/src/new.ts', "const home = join(home, '.hapi-happy-guard')")).toHaveLength(1)
+    })
+
+    it('leaves the current name, the migration files, tests and wire compatibility alone', () => {
+        expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runner/newThing.ts', "const label = 'com.berry.bot.watchdog'")).toHaveLength(0)
+        expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runtime/compatibility.ts', "join(home, '.hapi')")).toHaveLength(0)
+        expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runner/watchdog.test.ts', "const label = 'com.hapi.runner'")).toHaveLength(0)
+        expect(hits('no-new-legacy-hapi-identifier', 'hub/src/new.ts', "const field = 'hapiMcpUrl'")).toHaveLength(0)
+        expect(hits('no-new-legacy-hapi-identifier', 'hub/src/new.ts', "// the old hapi-hub unit is gone")).toHaveLength(0)
+    })
+})

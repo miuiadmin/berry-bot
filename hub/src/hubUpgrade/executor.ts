@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { APP_VERSION } from '@berry/protocol/buildInfo'
 
 export type HubUpgradeRunMode = 'idle' | 'forced'
@@ -25,6 +25,11 @@ export interface HubUpgradePlan {
     mode: HubUpgradeRunMode
     /** Where settings.json and the database live. */
     dataDir: string
+    /**
+     * The actual database file (berry.db after the rename; hapi.db on an unmigrated install). Optional so a plan
+     * written by an older planner still reads; a missing value keeps the historical file name beside `dataDir`.
+     */
+    databasePath?: string
     assetPath: string
     sha256: string
     binaryPath: string
@@ -162,9 +167,12 @@ export async function executeHubUpgrade(rawPlan: HubUpgradePlan, deps: ExecutorD
         } catch { /* the binary's directory exists by definition */ }
         const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-')
         const settingsBackup = join(statusDir, `settings.json.bak.pre-${plan.targetVersion}-${stamp}`)
-        const databaseBackup = join(statusDir, `hapi.db.bak.pre-${plan.targetVersion}-${stamp}`)
+        // The database's real path, not a hardcoded `hapi.db`: after the rename the file is berry.db and the
+        // hardcoded name made existsSync() quietly false, skipping the backup with nothing but a log line (2026-12-25).
+        const databasePath = plan.databasePath ?? join(plan.dataDir, 'hapi.db')
+        const databaseBackup = join(statusDir, `${basename(databasePath)}.bak.pre-${plan.targetVersion}-${stamp}`)
         for (const [source, target] of [[join(plan.dataDir, 'settings.json'), settingsBackup],
-        [join(plan.dataDir, 'hapi.db'), databaseBackup]] as const) {
+        [databasePath, databaseBackup]] as const) {
             try {
                 if (existsSync(source)) {
                     copyFileSync(source, target)

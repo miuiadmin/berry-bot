@@ -50,7 +50,7 @@ if ($berry_write_gate = 1) { return 503; }
 ```ini
 [Service]
 Environment=BERRY_HUB_UPGRADE_GATE_FILE=/run/berry-write-gate
-Environment=BERRY_HUB_UPGRADE_SERVICE=hapi-hub
+Environment=BERRY_HUB_UPGRADE_SERVICE=berry-hub
 ```
 
 未配置闸门文件时执行器跳过闸门步骤并照常换装（收据如实记录

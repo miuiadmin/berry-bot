@@ -4,6 +4,7 @@ export interface HubUpgradePlan {
     currentVersion: string
     mode: HubUpgradeRunMode
     dataDir: string
+    databasePath?: string
     assetPath: string
     sha256: string
     binaryPath: string

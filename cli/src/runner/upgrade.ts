@@ -6,6 +6,7 @@ import {
     chmodSync,
     copyFileSync,
     existsSync,
+    lstatSync,
     mkdtempSync,
     readdirSync,
     readFileSync,
@@ -13,6 +14,7 @@ import {
     renameSync,
     rmSync,
     statSync,
+    symlinkSync,
     writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,8 +115,9 @@ export function rewriteMirrorUrl(url: string, mirror?: string): string {
 
 /**
  * The real installed executable path when running as a compiled binary.
- * Resolves symlinks (e.g. `berry-bot -> hapi`) so atomic replacement updates
- * the actual file whose mtime the running runner watches.
+ * Resolves symlinks (so an alias like `hapi -> berry-bot` still points at the
+ * file whose mtime the running runner watches) so atomic replacement updates
+ * the actual file.
  */
 export function installedBinaryPath(): string | null {
     const compiled = (process.argv[1] ?? '').startsWith('/$bunfs/')
@@ -123,6 +126,39 @@ export function installedBinaryPath(): string | null {
         return realpathSync(process.execPath)
     } catch {
         return process.execPath
+    }
+}
+
+/**
+ * Move a pre-rename install (`…/hapi`) to the canonical name (`…/berry-bot`) beside it and keep `hapi` as a relative
+ * symlink, so the old launchd plist / guard scripts / open sessions that spell `hapi` keep resolving while every
+ * future upgrade, backup and receipt is written under `berry-bot`. Idempotent and fail-open: any surprise (both names
+ * present, rename refused, readonly dir) leaves the old path working exactly as before instead of breaking an upgrade.
+ */
+export function migrateLegacyInstalledBinary(installed: string | null): string | null {
+    if (!installed) return null
+    const name = basename(installed)
+    if (!/^hapi(\.exe)?$/i.test(name)) return installed
+    const dir = dirname(installed)
+    const canonicalName = binaryName()
+    const canonical = join(dir, canonicalName)
+    try {
+        const stat = lstatSync(installed)
+        if (!stat.isFile()) return installed
+        if (existsSync(canonical)) return installed
+        renameSync(installed, canonical)
+        if (process.platform !== 'win32') {
+            try {
+                // Relative link: the install stays valid if its directory moves (i.e. a Homebrew relocation).
+                symlinkSync(canonicalName, installed)
+            } catch {
+                try { renameSync(canonical, installed) } catch { /* keep the canonical copy if the rename back fails */ }
+                return existsSync(installed) ? installed : canonical
+            }
+        }
+        return canonical
+    } catch {
+        return installed
     }
 }
 
@@ -325,14 +361,19 @@ function cleanupStaleUpgradeLeftovers(installed: string): void {
     }
 }
 
-/** List `<installed>.bak-<version>` backup files ordered newest version first. */
+/**
+ * List `<installed>.bak-<version>` backup files ordered newest version first. Backups a pre-rename install (`hapi`)
+ * wrote beside the binary stay listed, so rolling back across the rename still finds them.
+ */
 export function listAvailableBackups(installed: string): Array<{ version: string; path: string }> {
     const dir = dirname(installed)
-    const prefix = `${basename(installed)}.bak-`
+    const base = basename(installed)
+    const prefixes = [...new Set([`${base}.bak-`, 'berry-bot.bak-', 'berry-bot.exe.bak-', 'hapi.bak-', 'hapi.exe.bak-'])]
     const backups: Array<{ version: string; path: string }> = []
     try {
         for (const entry of readdirSync(dir)) {
-            if (!entry.startsWith(prefix)) continue
+            const prefix = prefixes.find((candidate) => entry.startsWith(candidate))
+            if (!prefix) continue
             const version = entry.slice(prefix.length)
             const fullPath = join(dir, entry)
             try {
@@ -701,7 +742,9 @@ async function performRunnerUpgradeImpl(options: RunnerUpgradeOptions = {}, infl
         }
     }
 
-    const installed = installedBinaryPath()
+    // An install from before the rename (`…/hapi`) converges here: the real file becomes `berry-bot`, `hapi` a
+    // relative symlink to it, and this upgrade (backup, replace, receipt) is written under the canonical path.
+    const installed = migrateLegacyInstalledBinary(installedBinaryPath())
     if (!installed) {
         return {
             status: 'error',
@@ -927,7 +970,7 @@ async function rollbackInstalledRunner(options: RunnerRollbackOptions): Promise<
     const log = (line: string) => {
         if (!options.quiet) console.log(line)
     }
-    const installed = installedBinaryPath()
+    const installed = migrateLegacyInstalledBinary(installedBinaryPath())
     if (!installed) {
         console.error(chalk.red('Error:'), 'this is not a compiled berry-bot; rollback requires a compiled binary installation')
         process.exit(1)

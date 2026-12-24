@@ -102,7 +102,7 @@ CLI wraps agents → Hub (Socket.IO) → Web / Berry Bot Android / iOS clients (
 - CLI↔Hub uses Socket.IO `/cli` with the CLI access token. Web terminals use `/terminal` with a client JWT; ordinary web/native updates use REST + SSE. Preserve namespace isolation (`CLI_API_TOKEN:<namespace>`).
 - Metadata/state updates are versioned; preserve stale-update rejection. Permission controls use per-flavor catalogs in `shared/src/modes.ts`, further constrained by session capabilities.
 - `shared/fixtures/**` is generated from the web chat pipeline and serves as the wire/state conformance fixture source for native clients. Never hand-edit fixtures: run `bun run gen:fixtures` whenever fixture inputs change.
-- `shared/tokens/hapi-tokens.json` + `android/app/src/main/kotlin/app/berry/companion/ui/theme/BerryTokens.kt` and `shared/icons/hapi-icons.json` + `android/app/src/main/kotlin/app/berry/companion/ui/components/BerryIcons.kt` are generated via `bun run gen:tokens` and `bun run gen:icons` (`--check` verifies parity). Never hand-edit generated files.
+- `shared/tokens/berry-tokens.json` + `android/app/src/main/kotlin/app/berry/companion/ui/theme/BerryTokens.kt` and `shared/icons/berry-icons.json` + `android/app/src/main/kotlin/app/berry/companion/ui/components/BerryIcons.kt` are generated via `bun run gen:tokens` and `bun run gen:icons` (`--check` verifies parity). Never hand-edit generated files.
 
 ---
 
