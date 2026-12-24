@@ -1,15 +1,19 @@
 import { dirname, resolve } from 'node:path'
 import { readdirSync } from 'node:fs'
 import { dispatchDigest } from '@/api/dispatchJournal'
-import { isRecordSessionId, readJsonlTail, recordText, recordTime } from '@/api/agentRecordFile'
+import { isRecordSessionId, readJsonlRecord, recordText, recordTime } from '@/api/agentRecordFile'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
 
 /**
- * Pi's own record of the prompts it was given: the session file, in which a prompt is a `message` entry with the `user`
- * role and the text that was sent.
+ * Pi's own record of the prompts it was given: the session file, in which a prompt that starts a turn is a `message`
+ * entry with the `user` role and the text that was sent — kept as a list of text parts, read here joined as it was sent.
  *
- * It proves a prompt was taken. It does not prove one was not: a prompt handed to Pi while a turn is running is
- * entered when Pi gets to it, so one missing from the file may only be waiting.
+ * Measured on pi 1.8.0 (2026-12-24, RPC mode over stdio, the model a local stand-in): the entry is on disk before the
+ * model is asked. A prompt found here was taken, and at that moment nothing had been done with it yet.
+ *
+ * It proves nothing about a prompt that is not here. A prompt handed to Pi while a turn is running is carried into that
+ * turn — the model is asked with it — and is never entered in the file as a message. A missing prompt may be one that
+ * ran. So the record is never `complete`: a prompt not found in it is `unknown`, never `absent`.
  *
  * Where the file is comes from Pi itself (`get_state` names it). Nothing here works out where Pi keeps its sessions:
  * that knowledge is the local-session importer's (`modules/common/piSessions.ts`), which is not this module's to import.
@@ -18,12 +22,11 @@ import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/del
 export const PI_AGENT_RECORD_CLOCK_SLACK_MS = 5_000
 
 /** The prompts on one Pi session file; `null` when it cannot be read. */
-export function readPiAgentRecordFile(path: string): AgentRecord | null {
-    const read = readJsonlTail(path)
+export function readPiAgentRecordFile(path: string, since?: number): AgentRecord | null {
+    const read = readJsonlRecord(path, { since, keep: (line) => line.type === 'message' })
     if (!read) return null
     const entries: AgentRecordEntry[] = []
     for (const line of read.objects) {
-        if (line.type !== 'message') continue
         const message = line.message
         if (message === null || typeof message !== 'object' || Array.isArray(message)) continue
         if ((message as Record<string, unknown>).role !== 'user') continue
@@ -57,12 +60,12 @@ export function piAgentRecordSource(session: {
     nativeSessionFile: () => string | null
 }): AgentRecordSource {
     return {
-        read: async (nativeSession) => {
+        read: async (nativeSession, since) => {
             const current = session.nativeSessionFile()
             if (!current) return null
-            if (nativeSession === null || nativeSession === session.nativeSessionId()) return readPiAgentRecordFile(current)
+            if (nativeSession === null || nativeSession === session.nativeSessionId()) return readPiAgentRecordFile(current, since)
             const beside = isRecordSessionId(nativeSession) ? filedBeside(current, nativeSession) : null
-            return beside ? readPiAgentRecordFile(beside) : null
+            return beside ? readPiAgentRecordFile(beside, since) : null
         },
     }
 }

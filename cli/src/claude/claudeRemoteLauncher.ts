@@ -281,14 +281,16 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
 
                 const deliveredText = session.expandSkillReference(taken.item.message);
                 session.client.notePendingHubPromptEcho(deliveredText, [localId]);
-                // Written down before the fact (`DispatchJournal`). A record that cannot be made leaves nothing false
-                // behind (ApiSessionClient.notePromptWritten), and the steer is not started: it stays queued.
-                if (!session.client.notePromptWritten([localId], deliveredText)) {
+                // Written down before the fact (`DispatchJournal`), under the id the message is sent with: Claude Code
+                // files it in its own record under that id. A record that cannot be made leaves nothing false behind
+                // (ApiSessionClient.notePromptWritten), and the steer is not started: it stays queued.
+                const inputUuid = randomUUID();
+                if (!session.client.notePromptWritten([localId], deliveredText, inputUuid)) {
                     session.client.discardPendingHubPromptEcho(localId);
                     await restoreQueuedReservation();
                     return { steered: false, error: 'The message could not be written down before sending (is the disk full or read-only?); it stays queued' };
                 }
-                const delivery = active.target.steer(deliveredText);
+                const delivery = active.target.steer(deliveredText, inputUuid);
                 if (!delivery) {
                     session.client.discardPendingHubPromptEcho(localId);
                     await restoreQueuedReservation();
@@ -628,19 +630,28 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 /**
                  * Written down the moment before a batch goes to the agent (`DispatchJournal.written`), so that a
                  * process that starts after a crash can ask the agent's own transcript whether it took the prompt.
-                 * Only a plain prompt: Claude Code logs a slash command as the XML it expands the command into, not as
-                 * the text that was sent, so for a command there is nothing to look up — it is left as "received, not
-                 * sent", and sent again after a crash rather than guessed about.
+                 *
+                 * The record is named by the id the batch is sent under: Claude Code keeps that id as the `uuid` of the
+                 * entry it writes for the prompt — a plain prompt and a slash command alike, the latter being logged as
+                 * the XML it is expanded into and not as the text sent, in a layout that differs between versions.
+                 *
+                 * Not written down: a command this launcher follows by its outcome rather than by the agent's
+                 * (`/compact`, `/clear`, `/plan`), and any slash command for a process that may run Claude's own
+                 * commands itself. Either is left as "received, not sent" and sent again after a crash, as it always was.
+                 *
+                 * Returns the id to send the batch under.
                  */
-                const notePromptWritten = (batch: InFlightMessage) => {
+                const notePromptWritten = (batch: InFlightMessage): string => {
                     const localIds = batch.items.flatMap((item) => item.localId ? [item.localId] : []);
-                    if (localIds.length === 0) return;
+                    const inputUuid = randomUUID();
+                    if (localIds.length === 0) return inputUuid;
                     const nativeCommand = getClaudeNativeSlashCommand(batch.deliveredText);
-                    if (parseSpecialCommand(batch.deliveredText).type !== null) return;
-                    if (nativeCommand !== undefined && !spawnArgs?.includes('--disable-slash-commands')) return;
+                    if (parseSpecialCommand(batch.deliveredText).type !== null) return inputUuid;
+                    if (nativeCommand !== undefined && !spawnArgs?.includes('--disable-slash-commands')) return inputUuid;
                     // The turn is under way: it goes out whether or not the record could be made, and one that could
                     // not leaves nothing false behind (ApiSessionClient.notePromptWritten).
-                    session.client.notePromptWritten(localIds, batch.deliveredText);
+                    session.client.notePromptWritten(localIds, batch.deliveredText, inputUuid);
+                    return inputUuid;
                 };
                 // A resume-at respawn (rewind restart or crash re-arm) starts
                 // query() before any prompt exists, so the first-mode
@@ -744,9 +755,6 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                             // and the web can show the per-message affordances.
                             const localId = inFlightMessage?.items.find((item) => item.localId)?.localId;
                             recordHistoryPoint(localId, nativePromptUuid);
-                            // The agent's own record files the prompt under this uuid: name the record by it too.
-                            const sent = inFlightMessage?.items.flatMap((item) => item.localId ? [item.localId] : []) ?? [];
-                            if (sent.length > 0) session.client.notePromptNativeId(sent, nativePromptUuid);
                         },
                         onInputAccepted: () => acceptInFlight(),
                         onInputUndelivered: restoreInFlightMessage,
@@ -791,8 +799,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                     deliveredText,
                                     p.items.flatMap((item) => item.localId ? [item.localId] : [])
                                 )
-                                notePromptWritten(inFlightMessage);
-                                return { ...p, message: deliveredText };
+                                return { ...p, message: deliveredText, inputUuid: notePromptWritten(inFlightMessage) };
                             }
 
                             // Deferred: the batch is not acknowledged until the agent's receipt for it is heard.
@@ -856,10 +863,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                     deliveredText,
                                     msg.items.flatMap((item) => item.localId ? [item.localId] : [])
                                 )
-                                notePromptWritten(inFlightMessage);
                                 return {
                                     message: deliveredText,
-                                    mode: msg.mode
+                                    mode: msg.mode,
+                                    inputUuid: notePromptWritten(inFlightMessage)
                                 };
                             }
 
@@ -867,6 +874,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                         },
                         onSessionFound: (sessionId) => {
                             session.onSessionFound(sessionId);
+                            // A session the agent created with the batch in flight was not known when that batch was
+                            // written down. Name the record by it now, while the agent is only beginning the turn.
+                            const sent = inFlightMessage?.items.flatMap((item) => item.localId ? [item.localId] : []) ?? [];
+                            if (sent.length > 0) session.client.notePromptSession(sent);
                             // The one-time --resume/--fork-session flags must only
                             // be dropped once the launched session materialized on
                             // disk. If claudeRemote() exits before the transcript

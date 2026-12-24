@@ -227,6 +227,61 @@ export function probeRecoveredProcessGeneration(
   return classifyRecoveredProcessGeneration(true, currentMarker !== undefined ? currentMarker : getProcessStartMarker(pid), record.processStartMarker, evidence);
 }
 
+/** One line of `resume-processes.json`, as far as sorting the lines needs to see them. */
+export type ProcessOfRecord = {
+  requestedSessionId: string;
+  confirmedSessionId?: string;
+  pid: number;
+  processStartMarker?: string;
+};
+
+/** What a runner starting finds of the processes the last one left on record. */
+export type ProcessesFoundAtStart<Record extends ProcessOfRecord> = {
+  /** The process of record, and provably the one it says it is: a session may be handed to it again. */
+  verified: Record[];
+  /**
+   * Gone, and nobody watched it go — the runner that would have was gone first. Each is told to the hub once there is
+   * a line to say it on, by the generation the hub knows that process by; until then the hub shows the session as
+   * running, and whatever prompts it had unsettled wait for a process that is not coming.
+   */
+  gone: ChildExitNotice[];
+  /** Sessions whose process is gone and whose pid no process has now: a fact a later start can stand on. */
+  goneForGood: string[];
+  /** Alive, but not provably the process of record: kept on record, and handed nothing. */
+  unproven: Record[];
+};
+
+export function sortProcessesFoundAtStart<Record extends ProcessOfRecord>(
+  records: Iterable<Record>,
+  probe: (pid: number, record: Record) => ReturnType<typeof probeRecoveredProcessGeneration>,
+  isAlive: (pid: number) => boolean,
+  now = Date.now()
+): ProcessesFoundAtStart<Record> {
+  const found: ProcessesFoundAtStart<Record> = { verified: [], gone: [], goneForGood: [], unproven: [] };
+  for (const record of records) {
+    const generation = probe(record.pid, record);
+    if (generation === 'verified') {
+      found.verified.push(record);
+    } else if (generation === 'exited') {
+      // Not alive, or alive as something else (the pid was reused): either way the process of record is gone.
+      found.gone.push({
+        sid: record.confirmedSessionId ?? record.requestedSessionId,
+        pid: record.pid,
+        processStartMarker: record.processStartMarker,
+        exitKind: 'unexpected_exit',
+        time: now,
+      });
+      if (!isAlive(record.pid)) {
+        found.goneForGood.push(record.requestedSessionId);
+        if (record.confirmedSessionId) found.goneForGood.push(record.confirmedSessionId);
+      }
+    } else {
+      found.unproven.push(record);
+    }
+  }
+  return found;
+}
+
 export function releaseRecoveredSpawnDedupe(
   pid: number,
   existingSessionIdByChildPid: Map<number, string>,
@@ -604,24 +659,24 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
         logger.debug('[RUNNER RUN] Failed to persist resume processes:', error);
       }
     };
-    for (const [pid, record] of [...persistedResumeProcesses]) {
-      const alive = isProcessAlive(pid);
-      const generation = probeRecoveredProcessGeneration(pid, record);
-      if (generation === 'verified') {
-        pidToRequestedSessionId.set(pid, record.requestedSessionId);
-        if (record.confirmedSessionId) pidToConfirmedSessionId.set(pid, record.confirmedSessionId);
-      } else if (generation === 'exited') {
-        persistedResumeProcesses.delete(pid);
-        if (!alive) {
-          rememberVerifiedExit(record.requestedSessionId);
-          if (record.confirmedSessionId) rememberVerifiedExit(record.confirmedSessionId);
-        }
-      } else {
-        // PID is live but generation probing failed: keep the durable record and
-        // fail closed instead of manufacturing verified-exit evidence.
-        logger.debug(`[RUNNER RUN] Could not verify process generation for PID ${pid}; keeping persisted resume quarantine`);
-      }
+    // A process the last runner left behind that is gone was never reported: nobody watched it go — the runner that
+    // would have was gone first. It is said of now, by the generation the hub knows that process by, once the hub
+    // line is there to say it on (below, where the reporter is installed). Without it the hub shows the session as
+    // running until its keepalives have been silent for five minutes, and then as stopped with whatever prompts it
+    // had unsettled — which wait, as nothing is left to settle them.
+    const foundAtStart = sortProcessesFoundAtStart([...persistedResumeProcesses.values()], probeRecoveredProcessGeneration, isProcessAlive);
+    for (const record of foundAtStart.verified) {
+      pidToRequestedSessionId.set(record.pid, record.requestedSessionId);
+      if (record.confirmedSessionId) pidToConfirmedSessionId.set(record.pid, record.confirmedSessionId);
     }
+    for (const gone of foundAtStart.gone) persistedResumeProcesses.delete(gone.pid);
+    for (const sessionId of foundAtStart.goneForGood) rememberVerifiedExit(sessionId);
+    for (const record of foundAtStart.unproven) {
+      // PID is live but generation probing failed: keep the durable record and
+      // fail closed instead of manufacturing verified-exit evidence.
+      logger.debug(`[RUNNER RUN] Could not verify process generation for PID ${record.pid}; keeping persisted resume quarantine`);
+    }
+    const exitsFoundAtStart: ChildExitNotice[] = foundAtStart.gone;
     persistResumeProcesses();
 
     // Session spawning awaiter system
@@ -2529,6 +2584,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     }
     // Route unexpected child exits to the hub on the same machine socket.
     reportChildExitToHub = (notice) => apiMachine.reportSessionChildExited(notice);
+    if (exitsFoundAtStart.length > 0) {
+      logger.debug(`[RUNNER RUN] Reporting ${exitsFoundAtStart.length} session process(es) the last runner left that are gone`);
+      for (const notice of exitsFoundAtStart) reportChildExitToHub(notice);
+    }
     scheduleCursorModelsPrewarm();
 
     // Visible startup banner. Use console.log so it always appears on stdout,

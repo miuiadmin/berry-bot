@@ -65,6 +65,7 @@ import {
 } from '@/modules/common/remote/RemoteLauncherBase';
 import { CodexConversationHistory } from './conversationHistory';
 import { ttlExpired, ttlUntil, type Ttl } from '@berry/protocol/wait'
+import { codexPromptForms } from './agentRecord'
 
 const CODEX_STEER_RECONCILE_MS = 1_000
 const CODEX_STEER_RECONCILE_RETRY_MS = 1_000
@@ -3877,6 +3878,9 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
         // it started their turn, or when something else here settles them (`acknowledge`). Until 2026-12-24 they were
         // acknowledged as they left the queue: a process that died before the app-server took the prompt left the hub
         // a row it had written down as run — the message sent, and nothing happening.
+        // The hub is not told the moment this says so: for a prompt on its way to the agent, the client holds the word
+        // back until the thread's own record holds the prompt (`ApiSessionClient.emitMessagesConsumed`), which is a few
+        // milliseconds after `turn/start` is answered and before the model is first asked.
         const acknowledgedLocalIds = new Set<string>();
         const localIdsOf = (batch: QueuedMessage): string[] => (batch.items ?? [])
             .map((item) => item.localId)
@@ -4491,10 +4495,16 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 }
                 const promptLocalIds = localIdsOf(message);
                 if (promptLocalIds.length > 0) {
-                    // Written down before the fact (`DispatchJournal`), with the text of the turn: a process that
-                    // starts after a crash finds the prompt in the thread's rollout, or does not. It cannot be made:
-                    // the turn goes out anyway, with nothing false left behind (ApiSessionClient.notePromptWritten).
-                    session.client.notePromptWritten(promptLocalIds, message.message, clientUserMessageId);
+                    // Written down before the fact (`DispatchJournal`), with the text of the turn and the forms the
+                    // app-server keeps it in: a process that starts after a crash finds the prompt in the thread's
+                    // rollout, or does not. It cannot be made: the turn goes out anyway, with nothing false left behind
+                    // (ApiSessionClient.notePromptWritten).
+                    session.client.notePromptWritten(
+                        promptLocalIds,
+                        message.message,
+                        clientUserMessageId,
+                        codexPromptForms(buildParams(!shouldSendCollaborationMode).input)
+                    );
                 }
                 let turnResponse: unknown;
                 try {

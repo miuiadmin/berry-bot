@@ -25,6 +25,13 @@ export const DELIVERY_VERIFY_CAPABILITY = 'delivery-verify-v1'
 export const DELIVERY_VERIFY_EVENT = 'verify-delivery'
 /** How long the hub waits for that answer before treating the session as unable to reply. */
 export const DELIVERY_VERIFY_TIMEOUT_MS = 5_000
+/**
+ * Socket event the hub sends the process that answered `verify-delivery`, naming the prompts that answer settled as
+ * taken. It is the last word about a row, as a `messages-consumed` receipt is: on it the process retires what it wrote
+ * down about those prompts. Not acknowledged, and nothing is lost when it is — a record left behind only expires, and
+ * is answered from again until then.
+ */
+export const DELIVERY_SETTLED_EVENT = 'delivery-settled'
 
 export const DeliveryVerifyRequestSchema = z.object({
     sid: z.string().min(1),

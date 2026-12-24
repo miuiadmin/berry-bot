@@ -437,3 +437,50 @@ describe('a waiting row the process was handed and will not take', () => {
         expect(store.messages.lookupQueuedMessage(sessionId, 'lid-mine')).toMatchObject({ status: 'indeterminate', verifiedVerdict: 'unknown' })
     })
 })
+
+describe('verifyDelivery and the process that answered', () => {
+    it('tells the process which prompts its answer settled, once they are written down — and tells it once', async () => {
+        const store = new Store(':memory:')
+        const rooms = new Map<string, Set<string>>()
+        const sockets = new Map<string, unknown>()
+        const engine = new SyncEngine(
+            store,
+            { of: () => ({ adapter: { rooms }, sockets, to: () => ({ emit() {} }) }) } as never,
+            new RpcRegistry(),
+            { broadcast() {} } as never
+        )
+        const session = store.sessions.getOrCreateSession('dv-settled', { path: '/tmp', flavor: 'dsh', machineId: 'm-1', host: 'h' }, null, 'default')
+        engine.getSession(session.id)
+        engine.getOrCreateMachine('m-1', {
+            host: 'h', platform: 'linux', happyCliVersion: '0.2.70',
+            capabilities: ['delivery-verify-v1'],
+        }, { status: 'running' }, 'default')
+        engine.handleMachineAlive({ machineId: 'm-1', time: Date.now() })
+        engine.handleSessionAlive({ sid: session.id, time: Date.now() })
+        for (const localId of ['lid-invoked', 'lid-held']) queueRow(store, session.id, localId)
+
+        const said: Array<{ event: string; payload: unknown }> = []
+        sockets.set('socket-1', {
+            id: 'socket-1',
+            connected: true,
+            handshake: { auth: { sessionId: session.id } },
+            emit: (event: string, payload: unknown) => { said.push({ event, payload }) },
+            timeout: () => ({
+                emitWithAck: async () => ({ verdicts: [
+                    { localId: 'lid-invoked', state: 'invoked', invokedAt: 1_700_000_000_000 },
+                    { localId: 'lid-held', state: 'held' },
+                ] }),
+            }),
+        })
+        rooms.set(`session:${session.id}`, new Set(['socket-1']))
+
+        await engine.verifyDelivery(session.id, 'default', ['lid-invoked', 'lid-held'])
+        // Written down first (`invokedAt` is the row's now), then said: a `held` row is not settled and is not named.
+        expect(store.messages.getLocalMessageStates(session.id, ['lid-invoked'])[0]?.invokedAt).toBe(1_700_000_000_000)
+        expect(said).toEqual([{ event: 'delivery-settled', payload: { sid: session.id, localIds: ['lid-invoked'] } }])
+
+        // Asked about again, a row that was already settled is not named a second time.
+        await engine.verifyDelivery(session.id, 'default', ['lid-invoked'])
+        expect(said).toHaveLength(1)
+    })
+})

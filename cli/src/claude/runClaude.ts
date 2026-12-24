@@ -933,6 +933,11 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     type UserMessageArgs = Parameters<UserMessageHandler>;
     const deferredMessages: UserMessageArgs[] = [];
     let messagePipelineReady = false;
+    // A prompt held here is taken and not yet queued: it counts as held when the hub asks, and is left out of the
+    // hub's heartbeat replay (ApiSessionClient.setHandoffHeldSource).
+    if (typeof session.setHandoffHeldSource === 'function') {
+        session.setHandoffHeldSource(() => deferredMessages.flatMap(([, localId]) => localId ? [localId] : []));
+    }
     const handleUserMessage: UserMessageHandler = (message, localId) => {
         const sessionPermissionMode = currentSessionRef.current?.getPermissionMode();
         if (sessionPermissionMode && isPermissionModeAllowedForFlavor(sessionPermissionMode, 'claude')) {

@@ -40,9 +40,10 @@ export interface ClaudeSteerTarget {
      * Null when the turn can no longer accept a message. `delivered` resolves
      * true once Claude echoes the message (it is processing it), false when the
      * stream closes first. `uuid` is the native transcript entry id assigned to
-     * the injected user message.
+     * the injected user message — the one given, when the caller chose it before
+     * writing the send down (`nextMessage`'s `inputUuid`).
      */
-    steer(message: string): { delivered: Promise<boolean>; uuid: string } | null;
+    steer(message: string, uuid?: string): { delivered: Promise<boolean>; uuid: string } | null;
 }
 
 /**
@@ -116,6 +117,19 @@ function nativePermissionMode(mode: PermissionMode): PermissionMode {
     return mode === 'acceptEdits' || mode === 'bypassPermissions' ? 'default' : mode;
 }
 
+/** A prompt on its way to the process, as the caller hands it over. */
+export interface RemotePrompt {
+    message: string,
+    mode: EnhancedMode,
+    /**
+     * The id to send the prompt under. Claude Code keeps it as the `uuid` of the user entry it writes for the prompt in
+     * its own session record (verified on 2.1.357), so a caller that writes the send down before the fact
+     * (`DispatchJournal`) names the record by this id and finds the prompt again after a crash whatever form Claude Code
+     * logs it in. Left out: the id is chosen here.
+     */
+    inputUuid?: string,
+}
+
 export async function claudeRemote(opts: {
 
     // Fixed parameters
@@ -139,7 +153,7 @@ export async function claudeRemote(opts: {
     bootstrapMode?: EnhancedMode,
 
     // Dynamic parameters
-    nextMessage: (correlatesResults?: boolean, signal?: AbortSignal) => Promise<{ message: string, mode: EnhancedMode } | null>,
+    nextMessage: (correlatesResults?: boolean, signal?: AbortSignal) => Promise<RemotePrompt | null>,
     onReady: (completionEvent?: string, compactSummary?: CompactSummaryPayload, compactContextTokens?: number) => void | Promise<void>,
     isAborted: (toolCallId: string) => boolean,
 
@@ -252,7 +266,7 @@ export async function claudeRemote(opts: {
     // the first child prompt arrives. plan/auto must be present at process start.
     const bootstrapMode: EnhancedMode = opts.bootstrapMode ?? { permissionMode: 'default' };
     let mode: EnhancedMode = bootstrapMode;
-    let initial: { message: string; mode: EnhancedMode } | null = null;
+    let initial: RemotePrompt | null = null;
     let specialCommand: ReturnType<typeof parseSpecialCommand> = { type: null };
     // Owns all mutable state from command enqueue through its result. Null
     // means no manual compact turn can claim stream status or boundaries.
@@ -297,9 +311,9 @@ export async function claudeRemote(opts: {
             return;
         }
         const target: ClaudeSteerTarget = {
-            steer: (message) => {
+            steer: (message, chosenUuid) => {
                 if (steerTarget !== target || responseClosed || inputEnded) return null;
-                const uuid = randomUUID();
+                const uuid = chosenUuid ?? randomUUID();
                 const delivered = new Promise<boolean>((resolve) => pendingSteers.set(uuid, resolve));
                 pushUserMessage(message, uuid);
                 logger.debug(`${debugPrefix} steered message pushed uuid=${uuid} length=${message.length}`);
@@ -408,8 +422,8 @@ export async function claudeRemote(opts: {
         }
     };
 
-    const applyInitialTurn = async (): Promise<{ message: string; mode: EnhancedMode } | null> => {
-        let next: { message: string; mode: EnhancedMode } | null;
+    const applyInitialTurn = async (): Promise<RemotePrompt | null> => {
+        let next: RemotePrompt | null;
         try {
             next = await opts.nextMessage();
         } catch (e) {
@@ -443,7 +457,7 @@ export async function claudeRemote(opts: {
         mode = next.mode;
         // Push first: an optional call would short-circuit its argument when
         // no hook is set, and the message must reach the prompt regardless.
-        const submittedUuid = pushUserMessage(next.message);
+        const submittedUuid = pushUserMessage(next.message, next.inputUuid);
         turnUuids.add(submittedUuid);
         if (specialCommand.type === 'compact') {
             beginCompactCommand(submittedUuid, true);
@@ -722,7 +736,7 @@ export async function claudeRemote(opts: {
                 const clearAlias = nativeCommand === 'clear' && !opts.claudeArgs?.includes('--disable-slash-commands');
                 mode = next.mode;
                 specialCommand = nextSpecialCommand;
-                const followUpUuid = pushUserMessage(next.message);
+                const followUpUuid = pushUserMessage(next.message, next.inputUuid);
                 turnUuids.add(followUpUuid);
                 if (waitingForClearFollowUp && nextSpecialCommand.type === null && !clearAlias) {
                     clearFollowUp = { uuid: followUpUuid, sessionId: currentSessionId, command: nativeCommand };

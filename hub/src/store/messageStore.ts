@@ -30,6 +30,7 @@ import {
     bumpMessageEpoch,
     getLocalMessageStates,
     getUninvokedLocalMessages,
+    hasUnsettledLocalMessages,
     getMatureScheduledMessages,
     getImmediateQueuedLocalMessages,
     countFutureScheduledBySessionIds,
@@ -229,6 +230,10 @@ export class MessageStore {
 
     getUninvokedLocalMessages(sessionId: string, options?: { deliverableOnly?: boolean; withRowHash?: boolean; limit?: number }): StoredMessage[] {
         return getUninvokedLocalMessages(this.db, sessionId, options)
+    }
+
+    hasUnsettledLocalMessages(sessionId: string, now: number): boolean {
+        return hasUnsettledLocalMessages(this.db, sessionId, now)
     }
 
     getMatureScheduledMessages(beforeTime: number): StoredMessage[] {

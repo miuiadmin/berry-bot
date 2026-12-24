@@ -13,7 +13,7 @@
  *
  * - The prompt is on the record → `invoked`. The agent took it; the hub is told so and the row is closed.
  * - The prompt is not on the record → `absent` **only** from a record that cannot miss a prompt it was given
- *   (`AgentRecord.complete`), read for the very session the prompt was written into, read back at least as far as the
+ *   (`AgentRecord.complete`), read for the very session the prompt was written into, read at least as far back as the
  *   prompt (`AgentRecord.coversSince`), and only once `AGENT_ABSENT_GRACE_MS` has passed since the write. `absent` is what makes the hub send the prompt again, so
  *   "not found" in a record that might merely be incomplete, in the wrong session's record, or read too soon, stays
  *   `unknown`.
@@ -45,10 +45,15 @@ export type AgentRecord = {
     /** How far behind the moment the prompt was written down the agent's own timestamp for it may fall. */
     clockSlackMs: number
     /**
-     * When only the end of the record was read: the instant from which it is whole. An entry cannot be missing from
-     * before it — it was not looked for. `undefined` when all of the record was read.
+     * How much of the record was read, which decides whether a prompt missing from it may be called never arrived:
+     *
+     * - `undefined` — all of it. A prompt missing from the whole record never arrived.
+     * - a number — a record whose lines are in time order, read whole from that instant on. A prompt written down
+     *   before it was not looked for.
+     * - `null` — a part of one whose lines are not in time order (Claude Code's, for one), so where the part begins
+     *   says nothing about what was written before it. A prompt missing from it may merely be earlier: `unknown`.
      */
-    coversSince?: number
+    coversSince?: number | null
 }
 
 export type AgentRecordSource = {
@@ -56,8 +61,9 @@ export type AgentRecordSource = {
      * The record of `nativeSession` — the agent's own session a prompt was written into — or, with `null`, of the
      * session the agent is in now. `null` when it cannot be read: nothing is concluded from a record that was not read.
      *
-     * `since` is the earliest moment a prompt in question was written down: a long record need only be read from there.
-     * What it does read before it is the caller's to know (`AgentRecord.coversSince`).
+     * Without `since` only the end of a long record need be read: a prompt found there was taken, and the caller asks
+     * again with `since` — the earliest moment a prompt in question was written down — when one is missing. With it the
+     * record is to be read as far back as anything reads one, for only what was read can be said not to hold the prompt.
      */
     read: (nativeSession: string | null, since?: number) => Promise<AgentRecord | null>
 };
@@ -75,7 +81,14 @@ export function installAgentRecordSource(
 }
 
 /** What a process wrote down about a prompt before sending it (`DispatchRecord`, at hop `written`). */
-export type WrittenPrompt = { digest?: string; nativeId?: string; session?: string; at: number };
+export type WrittenPrompt = {
+    digest?: string;
+    /** The prompt in the other forms its text took on the way to the agent (`DispatchRecord.digests`). */
+    digests?: readonly string[];
+    nativeId?: string;
+    session?: string;
+    at: number;
+};
 
 export type AgentRecordVerdict = 'invoked' | 'absent' | 'unknown';
 
@@ -103,20 +116,22 @@ export const AGENT_RECORD_FLAVORS: ReadonlySet<string> = new Set(['claude', 'cod
  */
 export function judgeByAgentRecord(written: WrittenPrompt, record: AgentRecord | null, now: number = Date.now()): AgentRecordVerdict {
     if (!record) return 'unknown'
-    if (written.digest === undefined && written.nativeId === undefined) return 'unknown'
+    const wanted = new Set<string>()
+    if (written.digest !== undefined) wanted.add(written.digest)
+    for (const digest of written.digests ?? []) wanted.add(digest)
+    if (wanted.size === 0 && written.nativeId === undefined) return 'unknown'
     // The agent stamps an entry with its own clock reading, taken after the bytes left this process; allow for its
     // resolution and for the two reading the same instant differently.
     const since = written.at - record.clockSlackMs
     const found = record.entries.some((entry) => {
         if (written.nativeId !== undefined && entry.nativeId === written.nativeId) return true
-        return written.digest !== undefined && entry.digest === written.digest && entry.at !== undefined && entry.at >= since
+        return entry.digest !== undefined && entry.at !== undefined && entry.at >= since && wanted.has(entry.digest)
     });
     if (found) return 'invoked'
-    // A record that claims to be complete but stamps an entry with no time cannot vouch that the entry is not this prompt.
     if (now - written.at < AGENT_ABSENT_GRACE_MS) return 'unknown'
     // A record that claims to be complete but stamps an entry with no time cannot vouch that the entry is not this prompt.
     const complete = record.complete && record.entries.every((entry) => entry.at !== undefined)
-    // Only the end of a long record was read, and the prompt was written before where it begins.
-    const covered = record.coversSince === undefined || record.coversSince <= written.at
+    // Only part of the record was read, and it cannot vouch for the moment the prompt was written down.
+    const covered = record.coversSince === undefined || (record.coversSince !== null && record.coversSince <= written.at)
     return complete && covered && written.session !== undefined ? 'absent' : 'unknown'
 }

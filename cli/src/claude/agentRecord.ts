@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { dispatchDigest } from '@/api/dispatchJournal'
-import { coveredSince, isRecordSessionId, readJsonlTail, recordTime } from '@/api/agentRecordFile'
+import { isRecordSessionId, readJsonlRecord, recordTime } from '@/api/agentRecordFile'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
 import { getProjectPath } from './utils/path'
 import { extractRawUserTextContent, isExternalUserMessage } from './utils/transcriptEntry'
@@ -8,10 +8,19 @@ import { extractRawUserTextContent, isExternalUserMessage } from './utils/transc
 /**
  * Claude Code's own record of the prompts it was given: the session transcript, `~/.claude/projects/<cwd>/<session>.jsonl`.
  *
- * A prompt is written to it as a `user` entry when the turn for it begins — before any work on it — and the text is the
- * string that was pushed to the process. So a prompt that is on the record was taken, and a plain prompt that is not on
- * it never began. The second half is why only plain prompts are written down as `written` for Claude: a slash command
- * is logged as the XML Claude Code expands it into, which is not the text that was sent and cannot be looked up.
+ * A prompt is written to it as a `user` entry when the turn for it begins — before any work on it — under the very
+ * `uuid` it was sent with (the stdin message's `uuid`; verified on Claude Code 2.1.357), and a plain prompt's text is
+ * the string that was pushed to the process. So a prompt that is on the record was taken, and a plain prompt that is
+ * not on it never began.
+ *
+ * A slash command is on the record under that same `uuid` too, as the XML Claude Code expands it into — in a layout
+ * that differs between versions, so it is looked up by the id alone and never by its text. One limit: a command Claude
+ * Code runs without writing an entry (on 2.1.357: `/status`, `/export`, `/add-dir`, …) is not on the record after it
+ * ran. Such a command is only ever at issue in the moment between being sent and its result, and sending one of those
+ * a second time does the same thing again.
+ *
+ * The entry reaches the file a little after the turn begins — within the time the agent takes to answer, and long
+ * before the grace `deliveryEvidence.ts` gives a missing prompt.
  */
 
 export const CLAUDE_AGENT_RECORD_CLOCK_SLACK_MS = 5_000
@@ -33,29 +42,61 @@ function submittedTexts(content: unknown): string[] {
     return typed.length > 1 ? [typed.join('\n'), ...typed] : typed
 }
 
-export function readClaudeAgentRecord(workingDirectory: string, nativeSession: string): AgentRecord | null {
+export function readClaudeAgentRecord(workingDirectory: string, nativeSession: string, since?: number): AgentRecord | null {
     if (!isRecordSessionId(nativeSession)) return null
-    return readClaudeAgentRecordFile(join(getProjectPath(workingDirectory), `${nativeSession}.jsonl`))
+    return readClaudeAgentRecordFile(join(getProjectPath(workingDirectory), `${nativeSession}.jsonl`), since)
 }
 
-/** The prompts on one transcript's end; `null` when it cannot be read. */
-export function readClaudeAgentRecordFile(path: string): AgentRecord | null {
-    const read = readJsonlTail(path)
+/** The text of a transcript entry, whatever form its content takes; `null` when there is none. */
+function entryText(content: unknown): string | null {
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return null
+    const texts: string[] = []
+    for (const block of content) {
+        if (block === null || typeof block !== 'object' || Array.isArray(block)) continue
+        const record = block as Record<string, unknown>
+        if (record.type === 'text' && typeof record.text === 'string') texts.push(record.text)
+    }
+    return texts.length > 0 ? texts.join('\n') : null
+}
+
+/**
+ * Whether a `user` entry is Claude Code's own echo of a slash command it was given: not a person's text, but the
+ * record that the command was taken.
+ */
+function isCommandEcho(content: unknown): boolean {
+    const text = entryText(content)?.trimStart() ?? ''
+    return text.startsWith('<command-name>') || text.startsWith('<command-message>')
+}
+
+/** The prompts on one transcript's end — from `since` on, when given; `null` when it cannot be read. */
+export function readClaudeAgentRecordFile(path: string, since?: number): AgentRecord | null {
+    const read = readJsonlRecord(path, {
+        since,
+        // Only what can be a prompt on this record: a person's text, or the echo of a command. The rest is read past.
+        keep: (line) => line.type === 'user',
+    })
     if (!read) return null
     const entries: AgentRecordEntry[] = []
     for (const body of read.objects) {
-        if (!isExternalUserMessage(body as never)) continue
+        if (body.isMeta === true || body.isSidechain === true) continue
         const content = (body as { message?: { content?: unknown } }).message?.content
-        if (extractRawUserTextContent(content) === null) continue
         const at = recordTime(body.timestamp)
         const nativeId = typeof body.uuid === 'string' ? body.uuid : undefined
-        for (const text of submittedTexts(content)) {
-            entries.push({ digest: dispatchDigest(text), ...(nativeId ? { nativeId } : {}), ...(at !== undefined ? { at } : {}) })
+        // The echo of a command first: in one of its layouts it opens with a tag the transcript classifier does not
+        // know as Claude's own, and would take for a person's text.
+        if (isCommandEcho(content)) {
+            if (nativeId) entries.push({ nativeId, ...(at !== undefined ? { at } : {}) })
+        } else if (isExternalUserMessage(body as never)) {
+            if (extractRawUserTextContent(content) === null) continue
+            for (const text of submittedTexts(content)) {
+                entries.push({ digest: dispatchDigest(text), ...(nativeId ? { nativeId } : {}), ...(at !== undefined ? { at } : {}) })
+            }
         }
     }
-    const coversSince = coveredSince(read.objects, read.cut, (line) => recordTime(line.timestamp))
-    if (coversSince === null) return null
-    return { entries, complete: true, clockSlackMs: CLAUDE_AGENT_RECORD_CLOCK_SLACK_MS, ...(coversSince !== undefined ? { coversSince } : {}) }
+    // Only the whole transcript can show that a prompt is not on it: its lines are not in time order, so where the
+    // part read begins says nothing about what lies before it.
+    return { entries, complete: true, clockSlackMs: CLAUDE_AGENT_RECORD_CLOCK_SLACK_MS, coversSince: read.whole ? undefined : null }
 }
 
 /** The record of the session a prompt was written into; without one, of the session the agent is in now. */
@@ -63,7 +104,7 @@ export function claudeAgentRecordSource(session: { path: string; sessionId: stri
     return {
         read: async (nativeSession, since) => {
             const id = nativeSession ?? session.sessionId
-            return id ? readClaudeAgentRecord(session.path, id) : null
+            return id ? readClaudeAgentRecord(session.path, id, since) : null
         },
     }
 }

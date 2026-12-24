@@ -107,6 +107,7 @@ function createClientStub() {
         emitMessagesConsumed: () => {},
         notePromptWritten: () => true,
         notePromptNativeId: vi.fn(),
+        notePromptSession: vi.fn(),
         sendClaudeSessionMessage: () => {},
         sendSessionEvent: () => {},
         notePendingHubPromptEcho: () => {},

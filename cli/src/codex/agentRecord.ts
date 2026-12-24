@@ -2,16 +2,31 @@ import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dispatchDigest } from '@/api/dispatchJournal'
-import { coveredSince, isRecordSessionId, readJsonlTail, recordTime } from '@/api/agentRecordFile'
+import { isRecordSessionId, readJsonlRecord, recordTime } from '@/api/agentRecordFile'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
 
 /**
  * Codex's own record of the prompts it was given: the thread's rollout, `~/.codex/sessions/<Y>/<M>/<D>/rollout-<time>-<thread>.jsonl`.
  *
- * The app-server appends an `event_msg` of kind `user_message`, carrying the typed text, when the turn for it begins —
- * before any work on it — and resumes a thread into the same file. So a prompt on the record was taken, and one that is
- * not on it never began. (The `clientId` a turn is started with is echoed by `thread/read` but not written here, so the
- * prompt is looked up by its text and its time.)
+ * A prompt is on it before any work on it begins. The line is written as the turn takes the prompt in — on 0.175.0,
+ * 5–13 ms after `turn/start` is answered and 2–5 ms before the model is first asked — and a thread resumed is continued
+ * in the same file. So a prompt that is on the rollout was taken.
+ *
+ * What a prompt looks like on it has changed from one version to the next, and nothing here is told when it does:
+ *
+ * - up to 0.146: an `event_msg` of kind `user_message`, carrying the typed text;
+ * - from 0.175: an `event_msg` of kind `item_completed` whose item is a `UserMessage` — under the client id the turn
+ *   was started with — and the same message once more as a `response_item` of role `user`.
+ *
+ * Each is read. And the record vouches for a prompt that is *not* on it (`AgentRecord.complete`) only when it has made
+ * sense of the file at all: every turn the rollout says began (`task_started`) has its prompt on it. On 2026-12-24 a
+ * build that knew only the first shape read a rollout written by 0.175.0, found no prompt in a thread that had run
+ * three, and called the record complete — which would have settled every prompt an earlier process had written down as
+ * never arrived, and had the hub send each of them again.
+ *
+ * The prompt is looked up by its client id where the rollout keeps one, and otherwise by its text. A prompt that names
+ * files (`@"…"`) goes out as pieces of text, and is kept as pieces: it is held here in each of the ways the launcher
+ * may have written those pieces down (`DispatchRecord.digests`).
  */
 
 export const CODEX_AGENT_RECORD_CLOCK_SLACK_MS = 5_000
@@ -20,7 +35,40 @@ function sessionsRoot(env: NodeJS.ProcessEnv = process.env): string {
     return join(env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'sessions')
 }
 
-export function readCodexAgentRecord(threadId: string, env: NodeJS.ProcessEnv = process.env): AgentRecord | null {
+const asRecord = (value: unknown): Record<string, unknown> | null => (
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+)
+
+/** The text parts of a message's content, in order; `null` when there is no text in it. */
+function textParts(content: unknown): string[] | null {
+    if (typeof content === 'string') return [content]
+    if (!Array.isArray(content)) return null
+    const texts: string[] = []
+    for (const part of content) {
+        const record = asRecord(part)
+        if (record?.type !== 'text' && record?.type !== 'input_text') continue
+        if (typeof record.text === 'string') texts.push(record.text)
+    }
+    return texts.length > 0 ? texts : null
+}
+
+/** The ways a launcher may have written pieces of one prompt down as one text. */
+const JOINERS: readonly string[] = ['\n', '', ' ']
+
+/**
+ * The forms a launcher is to write a prompt down in, beyond its text as the hub sent it: a prompt that goes to the
+ * app-server as pieces of text is kept as pieces, and is found again only if one of these was written down
+ * (`ApiSessionClient.notePromptWritten`). `undefined` when the prompt goes out as one text, which is its text itself.
+ */
+export function codexPromptForms(input: readonly unknown[]): string[] | undefined {
+    const texts = input.flatMap((item) => {
+        const record = asRecord(item)
+        return record?.type === 'text' && typeof record.text === 'string' ? [record.text] : []
+    })
+    return texts.length > 1 ? [...new Set(JOINERS.map((joiner) => texts.join(joiner)))] : undefined
+}
+
+export function readCodexAgentRecord(threadId: string, env: NodeJS.ProcessEnv = process.env, since?: number): AgentRecord | null {
     if (!isRecordSessionId(threadId)) return null
     const root = sessionsRoot(env)
     let files: string[]
@@ -30,39 +78,66 @@ export function readCodexAgentRecord(threadId: string, env: NodeJS.ProcessEnv = 
         return null
     }
     const rollout = files.find((file) => file.endsWith(`-${threadId}.jsonl`))
-    return rollout ? readCodexAgentRecordFile(join(root, rollout)) : null
+    return rollout ? readCodexAgentRecordFile(join(root, rollout), since) : null
 }
 
-/** The prompts on one rollout's end; `null` when it cannot be read or is not a rollout. */
-export function readCodexAgentRecordFile(path: string): AgentRecord | null {
-    const read = readJsonlTail(path)
+/** The prompts on one rollout — from `since` on, when given; `null` when it cannot be read or is not a rollout. */
+export function readCodexAgentRecordFile(path: string, since?: number): AgentRecord | null {
+    const read = readJsonlRecord(path, {
+        since,
+        // The header row, the events that say a turn began or a message was taken, and the messages themselves. The rest
+        // is read past.
+        keep: (line) => line.type === 'session_meta' || line.type === 'event_msg'
+            || (line.type === 'response_item' && asRecord(line.payload)?.role === 'user'),
+    })
     if (!read) return null
-    let isTheThread = false
     const entries: AgentRecordEntry[] = []
+    /** One recorded prompt: by each of its forms, once. */
+    const hold = (texts: string[] | null, nativeId: string | undefined, at: number | undefined): void => {
+        if (!texts) return
+        const forms = texts.length === 1 ? [texts[0]!] : JOINERS.map((joiner) => texts.join(joiner))
+        for (const form of new Set(forms)) {
+            entries.push({ digest: dispatchDigest(form), ...(nativeId ? { nativeId } : {}), ...(at !== undefined ? { at } : {}) })
+        }
+    }
+    let isTheThread = false
+    let turns = 0
+    let userMessages = 0
+    let userItems = 0
+    let userResponseItems = 0
     for (const line of read.objects) {
         if (line.type === 'session_meta') isTheThread = true
-        if (line.type !== 'event_msg') continue
-        const payload = line.payload
-        if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) continue
-        const event = payload as Record<string, unknown>
-        if (event.type !== 'user_message' || typeof event.message !== 'string') continue
+        const payload = asRecord(line.payload)
         const at = recordTime(line.timestamp)
-        entries.push({ digest: dispatchDigest(event.message), ...(at !== undefined ? { at } : {}) })
+        if (line.type === 'event_msg' && payload?.type === 'task_started') turns++
+        if (line.type === 'event_msg' && payload?.type === 'user_message') {
+            userMessages++
+            hold(typeof payload.message === 'string' ? [payload.message] : null, undefined, at)
+        } else if (line.type === 'event_msg' && payload?.type === 'item_completed') {
+            const item = asRecord(payload.item)
+            if (item?.type !== 'UserMessage') continue
+            userItems++
+            hold(textParts(item.content), typeof item.client_id === 'string' ? item.client_id : undefined, at)
+        } else if (line.type === 'response_item' && payload?.type === 'message' && payload.role === 'user') {
+            // The context Codex itself puts in the thread's mouth is a user message too; a person's is marked as their text.
+            if (!JSON.stringify(payload.internal_chat_message_metadata_passthrough ?? '').includes('user.text')) continue
+            userResponseItems++
+            hold(textParts(payload.content), undefined, at)
+        }
     }
     // A file that is not a rollout says nothing: a log format that no longer records user messages would otherwise
     // read as "no prompt ever arrived".
     // A cut read no longer holds the header row: the file was found by its thread id, which is what the row would say.
     if (!isTheThread && !read.cut) return null
-    const coversSince = coveredSince(read.objects, read.cut, (line) => recordTime(line.timestamp))
-    if (coversSince === null) return null
-    return { entries, complete: true, clockSlackMs: CODEX_AGENT_RECORD_CLOCK_SLACK_MS, ...(coversSince !== undefined ? { coversSince } : {}) }
+    const recognised = Math.max(userMessages, userItems, userResponseItems)
+    return { entries, complete: read.whole && recognised >= turns, clockSlackMs: CODEX_AGENT_RECORD_CLOCK_SLACK_MS, coversSince: read.whole ? undefined : null }
 }
 
 export function codexAgentRecordSource(session: { sessionId: string | null }): AgentRecordSource {
     return {
         read: async (nativeSession, since) => {
             const id = nativeSession ?? session.sessionId
-            return id ? readCodexAgentRecord(id) : null
+            return id ? readCodexAgentRecord(id, process.env, since) : null
         },
     }
 }

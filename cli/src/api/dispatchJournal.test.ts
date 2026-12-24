@@ -202,6 +202,24 @@ describe('DispatchJournal: what a later process may ask the agent about', () => 
         expect(new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1, () => 1_000).restore().get('sent')?.nativeId).toBe('uuid-7')
     })
 
+    it('names the session of a prompt sent into one the agent had not created yet, once the agent says which it is', () => {
+        const root = home()
+        const process = new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1, () => 1_000)
+        // The first prompt of a new session goes out before the agent has an id for it.
+        process.received('first')
+        process.written('first', { digest: dispatchDigest('x'), nativeId: 'uuid-1' })
+        process.received('known')
+        process.written('known', { digest: dispatchDigest('y'), session: 'native-1' })
+        process.received('never-sent')
+        process.noteSession(['first', 'known', 'never-sent'], 'native-7')
+        // Named where nothing named it; a session already named is not replaced; a prompt not sent is not touched.
+        expect(process.get('first')).toEqual({ id: 'first', hop: 'written', digest: dispatchDigest('x'), nativeId: 'uuid-1', session: 'native-7', at: 1_000 })
+        expect(process.get('known')?.session).toBe('native-1')
+        expect(process.get('never-sent')).toEqual({ id: 'never-sent', hop: 'received', at: 1_000 })
+        // And it is what a later process reads back: without a session, "not on the record" could never be "never arrived".
+        expect(new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1, () => 1_000).restore().get('first')?.session).toBe('native-7')
+    })
+
     it('tells a prompt an earlier process wrote down as about to go out from one this process did', () => {
         const root = home()
         const first = new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1)

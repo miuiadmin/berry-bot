@@ -3,11 +3,11 @@ import * as zlib from 'node:zlib'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { readJsonlTail } from './agentRecordFile'
+import { readJsonlRecord, recordTime } from './agentRecordFile'
 import { dispatchDigest } from './dispatchJournal'
-import { AGENT_ABSENT_GRACE_MS, judgeByAgentRecord } from './deliveryEvidence'
+import { AGENT_ABSENT_GRACE_MS, judgeByAgentRecord, type AgentRecord } from './deliveryEvidence'
 import { readClaudeAgentRecord, readClaudeAgentRecordFile } from '@/claude/agentRecord'
-import { readCodexAgentRecord } from '@/codex/agentRecord'
+import { codexPromptForms, readCodexAgentRecord, readCodexAgentRecordFile } from '@/codex/agentRecord'
 import { piAgentRecordSource, readPiAgentRecordFile } from '@/pi/agentRecord'
 import { readDshAgentRecord, readDshAgentRecordFile } from '@/dsh/agentRecord'
 import { readAgyAgentRecord } from '@/agy/agentRecord'
@@ -41,12 +41,32 @@ function verdictOf(text: string, session: string, record: ReturnType<typeof read
     return judgeByAgentRecord({ digest: digest(text), session, at: WRITTEN_AT }, record, LATER)
 }
 
-describe('readJsonlTail', () => {
+describe('readJsonlRecord', () => {
+    const keepKept = (line: Record<string, unknown>): boolean => line.type === 'kept'
+    /** As many lines of about a kilobyte as asked for. */
+    const bulk = (count: number): string[] => Array.from({ length: count }, () => JSON.stringify({ type: 'other', text: 'x'.repeat(1_000) }))
+    const last = { type: 'kept', text: 'last' }
+
     it('reads whole lines only: a first line cut by the read and a last one torn by a crash are dropped', () => {
         const path = write(join(root(), 'log.jsonl'), '{"a":1}', '{"a":2}', '{"a":3', '{"a":')
-        expect(readJsonlTail(path)).toEqual({ objects: [{ a: 1 }, { a: 2 }], cut: false })
-        expect(readJsonlTail(join(root(), 'missing.jsonl'))).toBeNull()
-        expect(readJsonlTail(write(join(root(), 'empty.jsonl')))).toEqual({ objects: [], cut: false })
+        expect(readJsonlRecord(path)).toEqual({ objects: [{ a: 1 }, { a: 2 }], cut: false, whole: true })
+        expect(readJsonlRecord(join(root(), 'missing.jsonl'))).toBeNull()
+        expect(readJsonlRecord(write(join(root(), 'empty.jsonl')))).toEqual({ objects: [], cut: false, whole: true })
+    })
+
+    it('holds only the lines the reader keeps', () => {
+        const path = write(join(root(), 'log.jsonl'), '{"type":"other","text":"1"}', '{"type":"kept","text":"a"}', '{"type":"other","text":"2"}', '{"type":"kept","text":"b"}')
+        expect(readJsonlRecord(path, { keep: keepKept })!.objects.map((line) => line.text)).toEqual(['a', 'b'])
+    })
+
+    it('reads the end of a long file on its own, and all of it when asked about a moment that may lie before the end', () => {
+        // Longer than is read at once: the last line is the end; the others lie before it.
+        const path = write(join(root(), 'long.jsonl'), ...bulk(6_000), JSON.stringify(last))
+        expect(readJsonlRecord(path, { keep: keepKept })).toEqual({ objects: [last], cut: true, whole: false })
+        // With a moment: the whole file, for only all of it can show that something is missing.
+        expect(readJsonlRecord(path, { since: 0, keep: keepKept })).toEqual({ objects: [last], cut: false, whole: true })
+        // Unless it is longer than anything reads of one.
+        expect(readJsonlRecord(path, { since: 0, keep: keepKept, maxBytes: 2 * 1024 * 1024 })).toEqual({ objects: [last], cut: true, whole: false })
     })
 })
 
@@ -89,8 +109,10 @@ describe('the agent\'s own record: Claude', () => {
         expect(verdictOf('deploy the release', SESSION, record())).toBe('unknown')
     })
 
-    it('says where a long transcript was only read from, so a prompt older than that is not called never arrived', () => {
-        // More transcript than is read at once: what was written before the read begins was not looked for.
+    it('reads the end of a long transcript on its own: a prompt on it was taken, and one missing from it is for the whole record to say', () => {
+        // More transcript than is read at once. Its lines are not in time order — Claude Code's bookkeeping carries
+        // moments of its own — so where the read begins says nothing about what was written before it: until the whole
+        // record has been read, a prompt missing from it is not "never arrived".
         const lines: string[] = ['{"type":"user","uuid":"old","timestamp":"2026-12-23T09:00:00.000Z","message":{"role":"user","content":"an old prompt"}}']
         let size = 0
         while (size < 5 * 1024 * 1024) {
@@ -99,15 +121,104 @@ describe('the agent\'s own record: Claude', () => {
             size += line.length
         }
         lines.push('{"type":"user","uuid":"new","timestamp":"2026-12-24T10:00:05.000Z","message":{"role":"user","content":"deploy the release"}}')
-        const record = readClaudeAgentRecordFile(transcript(...lines))!
-        expect(record.entries.map((entry) => entry.digest)).toEqual([digest('deploy the release')])
-        expect(record.coversSince).toBeGreaterThanOrEqual(Date.parse('2026-12-24T09:30:00.000Z'))
-        // Before where the read begins: not looked for.
-        expect(judgeByAgentRecord({ digest: digest('an old prompt'), session: SESSION, at: WRITTEN_AT - 3_600_000 }, record, LATER)).toBe('unknown')
-        expect(judgeByAgentRecord({ digest: digest('a prompt that is not on it'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('absent')
-        // A transcript read whole covers all of it.
+        const path = transcript(...lines)
+        const end = readClaudeAgentRecordFile(path)!
+        expect(end.entries.map((entry) => entry.digest)).toEqual([digest('deploy the release')])
+        expect(end.coversSince).toBeNull()
+        const OLD_AT = Date.parse('2026-12-23T09:00:00.000Z')
+        expect(judgeByAgentRecord({ digest: digest('an old prompt'), session: SESSION, at: OLD_AT }, end, LATER)).toBe('unknown')
+        // Until 2026-12-24 this was settled as never arrived, on the timestamp of the first line of the end alone.
+        expect(judgeByAgentRecord({ digest: digest('a prompt that is not on it'), session: SESSION, at: WRITTEN_AT }, end, LATER)).toBe('unknown')
+        // Asked about that moment, the whole transcript is read — and then it is had.
+        const whole = readClaudeAgentRecordFile(path, WRITTEN_AT)!
+        expect(whole.entries.map((entry) => entry.digest)).toEqual([digest('an old prompt'), digest('deploy the release')])
+        expect(whole.coversSince).toBeUndefined()
+        expect(judgeByAgentRecord({ digest: digest('a prompt that is not on it'), session: SESSION, at: WRITTEN_AT }, whole, LATER)).toBe('absent')
+        expect(judgeByAgentRecord({ digest: digest('an old prompt'), session: SESSION, at: OLD_AT }, whole, LATER)).toBe('invoked')
+        // A short transcript is the whole record.
         expect(readClaudeAgentRecordFile(transcript(lines.at(-1)!))!.coversSince).toBeUndefined()
     })
+
+    /**
+     * A transcript longer than is read at once: `early` lies before the end, with minutes of other lines on either
+     * side of it.
+     */
+    function longTranscript(afterEarlyBytes: number): string {
+        const filler = (timestamp: string, text: string): string => JSON.stringify({ type: 'assistant', uuid: 'a', timestamp, message: { role: 'assistant', content: [{ type: 'text', text }] } })
+        const lines: string[] = [JSON.stringify({ type: 'user', uuid: 'before', timestamp: '2026-12-24T09:30:00.000Z', message: { role: 'user', content: 'a prompt from long before' } })]
+        let size = 0
+        while (size < 5 * 1024 * 1024) {
+            const line = filler('2026-12-24T09:30:01.000Z', 'x'.repeat(100_000))
+            lines.push(line)
+            size += line.length
+        }
+        lines.push(JSON.stringify({ type: 'user', uuid: 'early', timestamp: '2026-12-24T09:59:59.000Z', message: { role: 'user', content: 'the early prompt' } }))
+        size = 0
+        while (size < afterEarlyBytes) {
+            // Not only ASCII: a piece boundary must not split a character.
+            const line = filler('2026-12-24T10:00:00.000Z', '結' + 'y'.repeat(100_000))
+            lines.push(line)
+            size += line.length
+        }
+        lines.push('{"type":"user","uuid":"new","timestamp":"2026-12-24T10:00:05.000Z","message":{"role":"user","content":"deploy the release"}}')
+        return transcript(...lines)
+    }
+    const EARLY_AT = Date.parse('2026-12-24T09:59:59.000Z')
+    const digestsOf = (record: AgentRecord | null): Array<string | undefined> => record?.entries.map((entry) => entry.digest) ?? []
+
+    it('reads a long transcript back, in pieces, when asked about a prompt older than its end', () => {
+        const path = longTranscript(5 * 1024 * 1024)
+        // On its own it reads the end, where that prompt is not.
+        expect(digestsOf(readClaudeAgentRecordFile(path))).toEqual([digest('deploy the release')])
+        // Asked about the moment it was written down, it reads everything — more than one piece of it, and no
+        // character split where the pieces meet.
+        const read = readClaudeAgentRecordFile(path, EARLY_AT - 5_000)!
+        expect(digestsOf(read)).toEqual([digest('a prompt from long before'), digest('the early prompt'), digest('deploy the release')])
+        expect(read.coversSince).toBeUndefined()
+        expect(judgeByAgentRecord({ digest: digest('the early prompt'), session: SESSION, at: EARLY_AT }, read, LATER)).toBe('invoked')
+        expect(judgeByAgentRecord({ digest: digest('a prompt that is not on it'), session: SESSION, at: EARLY_AT }, read, LATER)).toBe('absent')
+        // Three times what is read in one piece.
+        const longer = readClaudeAgentRecordFile(longTranscript(12 * 1024 * 1024), EARLY_AT - 5_000)!
+        expect(digestsOf(longer)).toEqual(digestsOf(read))
+    })
+
+    it('finds the prompt though the lines around it are not in time order', () => {
+        // Claude Code's own bookkeeping lines carry moments of their own, so a real transcript is not in time order
+        // (measured on this machine: every large one has steps backwards, the largest by four hours). Nothing here may
+        // look for a moment by comparing times: the stretch is read, not searched — and until it has been, a prompt
+        // missing from the end of one is not called never arrived.
+        const lines: string[] = [JSON.stringify({ type: 'user', uuid: 'early', timestamp: '2026-12-24T09:59:59.000Z', message: { role: 'user', content: 'the early prompt' } })]
+        // A line stamped four hours later than the prompt, written right after it — and then lines stamped before it.
+        lines.push(JSON.stringify({ type: 'attachment', timestamp: '2026-12-24T13:59:59.000Z', attachment: { type: 'queued_command' } }))
+        let size = 0
+        while (size < 5 * 1024 * 1024) {
+            const line = JSON.stringify({ type: 'assistant', uuid: 'a', timestamp: '2026-12-24T08:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(100_000) }] } })
+            lines.push(line)
+            size += line.length
+        }
+        lines.push('{"type":"user","uuid":"new","timestamp":"2026-12-24T10:00:05.000Z","message":{"role":"user","content":"deploy the release"}}')
+        const path = transcript(...lines)
+        const end = readClaudeAgentRecordFile(path)!
+        expect(judgeByAgentRecord({ digest: digest('the early prompt'), session: SESSION, at: EARLY_AT }, end, LATER)).toBe('unknown')
+        const whole = readClaudeAgentRecordFile(path, EARLY_AT - 5_000)!
+        expect(judgeByAgentRecord({ digest: digest('the early prompt'), session: SESSION, at: EARLY_AT }, whole, LATER)).toBe('invoked')
+    })
+
+    it('says a prompt older than the most it reads is not for this record to settle, rather than never arrived', () => {
+        // A record longer than anything is read of: the early prompt lies before where the read begins.
+        const read = readWithReach(longTranscript(5 * 1024 * 1024), 4_500_000)
+        expect(digestsOf(read)).toEqual([digest('deploy the release')])
+        expect(read.coversSince).toBeNull()
+        expect(judgeByAgentRecord({ digest: digest('the early prompt'), session: SESSION, at: EARLY_AT }, read, LATER)).toBe('unknown')
+        expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: SESSION, at: Date.parse('2026-12-24T10:00:05.000Z') }, read, LATER)).toBe('invoked')
+    })
+
+    /** The transcript as a reader with less reach than a real one has would read it. */
+    function readWithReach(path: string, maxBytes: number): AgentRecord {
+        const read = readJsonlRecord(path, { since: EARLY_AT - 5_000, maxBytes, keep: (line) => line.type === 'user' })!
+        const entries = read.objects.map((body) => ({ digest: digest((body.message as { content: string }).content), nativeId: body.uuid as string, at: recordTime(body.timestamp) }))
+        return { entries, complete: true, clockSlackMs: 5_000, coversSince: read.whole ? undefined : null }
+    }
 
     it('refuses a session id that is not one', () => {
         expect(readClaudeAgentRecord('/Users/x/y', '../../etc/passwd')).toBeNull()
@@ -125,18 +236,87 @@ describe('the agent\'s own record: Codex', () => {
         return { home, path }
     }
     const env = (home: string): NodeJS.ProcessEnv => ({ CODEX_HOME: home })
+    const META = '{"timestamp":"2026-12-24T10:00:00.000Z","type":"session_meta","payload":{"id":"' + THREAD + '","cwd":"/Users/x/y"}}'
+    const STARTED = (time: string): string => `{"timestamp":"${time}","type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}`
 
-    it('holds the typed text of each turn the thread was given', () => {
+    it('holds the typed text of each turn the thread was given, as written up to 0.146', () => {
         rollout(
-            '{"timestamp":"2026-12-24T10:00:00.000Z","type":"session_meta","payload":{"id":"' + THREAD + '","cwd":"/Users/x/y"}}',
-            '{"timestamp":"2026-12-24T10:00:05.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}',
+            META,
+            STARTED('2026-12-24T10:00:05.000Z'),
+            '{"timestamp":"2026-12-24T10:00:05.100Z","type":"turn_context","payload":{}}',
             '{"timestamp":"2026-12-24T10:00:05.500Z","type":"event_msg","payload":{"type":"user_message","message":"deploy the release"}}',
             '{"timestamp":"2026-12-24T10:00:06.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Deploying"}}',
-            '{"timestamp":"2026-12-24T10:00:07.000Z","type":"turn_context","payload":{}}',
         )
         const { entries, complete } = readCodexAgentRecord(THREAD, env(roots.at(-1)!))!
         expect(entries).toEqual([{ digest: digest('deploy the release'), at: Date.parse('2026-12-24T10:00:05.500Z') }])
         expect(complete).toBe(true)
+    })
+
+    it('holds them as written from 0.175 too: a completed item under the client id, and a response item', () => {
+        // The shapes of a rollout the real codex-cli 0.175.0 wrote on 2026-12-24, for three turns started by this code.
+        rollout(
+            META,
+            STARTED('2026-12-24T10:00:05.000Z'),
+            '{"timestamp":"2026-12-24T10:00:05.100Z","type":"turn_context","payload":{"turn_id":"t"}}',
+            // The context Codex puts in the thread's mouth is a user message too, and not a prompt.
+            '{"timestamp":"2026-12-24T10:00:05.200Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["environments.environment"]}}}',
+            '{"timestamp":"2026-12-24T10:00:05.500Z","type":"response_item","payload":{"type":"message","id":"m1","role":"user","content":[{"type":"input_text","text":"deploy the release"}],"internal_chat_message_metadata_passthrough":{"turn_id":"t","content_item_kinds":["user.text"]}}}',
+            '{"timestamp":"2026-12-24T10:00:05.501Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"' + THREAD + '","turn_id":"t","item":{"type":"UserMessage","id":"m1","client_id":"local-1","content":[{"type":"text","text":"deploy the release","text_elements":[]}]}}}',
+            '{"timestamp":"2026-12-24T10:00:05.600Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"' + THREAD + '","turn_id":"t","item":{"type":"AgentMessage","id":"m2","content":[{"type":"Text","text":"Deploying"}]}}}',
+        )
+        const record = readCodexAgentRecord(THREAD, env(roots.at(-1)!))!
+        const AT = Date.parse('2026-12-24T10:00:05.500Z')
+        // Twice — once per shape — and under the client id where the rollout keeps one.
+        expect(record.entries).toEqual([
+            { digest: digest('deploy the release'), at: AT },
+            { digest: digest('deploy the release'), nativeId: 'local-1', at: AT + 1 },
+        ])
+        expect(record.complete).toBe(true)
+        expect(judgeByAgentRecord({ digest: digest('deploy the release'), nativeId: 'local-1', session: THREAD, at: AT - 200 }, record, LATER)).toBe('invoked')
+        // By the id alone, and at once: within the grace.
+        expect(judgeByAgentRecord({ nativeId: 'local-1', session: THREAD, at: AT - 200 }, record, AT + 1)).toBe('invoked')
+    })
+
+    it('finds a prompt that names files by any of the forms its pieces may have been written down in', () => {
+        rollout(
+            META,
+            STARTED('2026-12-24T10:00:05.000Z'),
+            // A prompt that names a file goes to the app-server as pieces, and is kept as pieces.
+            '{"timestamp":"2026-12-24T10:00:05.500Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"look at ","text_elements":[]},{"type":"mention","name":"README.md","path":"README.md"},{"type":"text","text":" please","text_elements":[]}]}}}',
+        )
+        const forms = codexPromptForms([
+            { type: 'text', text: 'look at ' },
+            { type: 'mention', name: 'README.md', path: 'README.md' },
+            { type: 'text', text: ' please' },
+        ])!
+        expect(forms).toEqual(['look at \n please', 'look at  please', 'look at   please'])
+        const record = readCodexAgentRecord(THREAD, env(roots.at(-1)!))!
+        const AT = Date.parse('2026-12-24T10:00:05.500Z')
+        const written = { digest: digest('look at @"README.md" please'), session: THREAD, at: AT - 200 }
+        // By the text as the hub sent it alone, it is not to be found — and so would be sent again.
+        expect(judgeByAgentRecord(written, record, AT + 60_000)).toBe('absent')
+        expect(judgeByAgentRecord({ ...written, digests: forms.map(digest) }, record, AT + 60_000)).toBe('invoked')
+        // One text is its own form: nothing else is written down for it.
+        expect(codexPromptForms([{ type: 'text', text: 'one text' }])).toBeUndefined()
+    })
+
+    it('vouches for a missing prompt only when it has made sense of the file: every turn begun has its prompt', () => {
+        // Until 2026-12-24 a build that knew only the first shape read a rollout written by 0.175.0 — three turns, no
+        // `user_message` in any of them — found no prompt, and called the record complete.
+        const { path } = rollout(
+            META,
+            STARTED('2026-12-24T10:00:05.000Z'),
+            '{"timestamp":"2026-12-24T10:00:05.500Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"SomethingNew","content":[{"type":"text","text":"deploy the release"}]}}}',
+            STARTED('2026-12-24T10:00:06.000Z'),
+            '{"timestamp":"2026-12-24T10:00:06.500Z","type":"event_msg","payload":{"type":"something_else_again"}}',
+        )
+        const record = readCodexAgentRecordFile(path, 0)!
+        expect(record.entries).toEqual([])
+        expect(record.complete).toBe(false)
+        expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: THREAD, at: WRITTEN_AT }, record, LATER)).toBe('unknown')
+        // A thread that has begun no turn has taken no prompt: there, a missing one never arrived.
+        const idle = rollout(META)
+        expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: THREAD, at: WRITTEN_AT }, readCodexAgentRecordFile(idle.path, 0)!, LATER)).toBe('absent')
     })
 
     it('says nothing from a file that is not a rollout of a thread', () => {
@@ -160,9 +340,28 @@ describe('the agent\'s own record: Pi', () => {
         const record = readPiAgentRecordFile(file)!
         expect(record.entries).toEqual([{ digest: digest('deploy the release'), at: Date.parse('2026-12-24T10:00:05.500Z') }])
         expect(judgeByAgentRecord({ digest: digest('deploy the release'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('invoked')
-        // A prompt Pi has not got to yet is not on the file either: "not found" stays unknown.
-        expect(judgeByAgentRecord({ digest: digest('never arrived'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('unknown')
+        // A prompt Pi was handed while a turn ran is never on the file, ran or not: "not found" stays unknown.
+        expect(record.complete).toBe(false)
+        expect(judgeByAgentRecord({ digest: digest('steered into a turn'), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('unknown')
         expect(readPiAgentRecordFile(join(root(), 'missing.jsonl'))).toBeNull()
+    })
+
+    it('finds a prompt exactly as pi 1.8.0 keeps one, among the other lines of a real session file', () => {
+        // The line types of a session file written by pi 1.8.0 in RPC mode, in order; the prompt is one sent with
+        // line breaks, characters outside ASCII, quotes and trailing spaces, and comes out as it went in.
+        const text = 'line one of the prompt\nline two: 日本語 🙂 and "quotes" and trailing spaces   '
+        const file = write(
+            join(root(), '--private-tmp-work--', `2026-12-24T04-54-20-402Z_${SESSION}.jsonl`),
+            JSON.stringify({ type: 'session', version: 3, id: SESSION, timestamp: '2026-12-24T10:00:05.402Z', cwd: '/private/tmp/work' }),
+            JSON.stringify({ type: 'model_change', id: 'e1e514aa', parentId: null, timestamp: '2026-12-24T10:00:05.805Z', provider: 'fake', modelId: 'fake-model' }),
+            JSON.stringify({ type: 'thinking_level_change', id: 'f2a9310f', parentId: 'e1e514aa', timestamp: '2026-12-24T10:00:05.805Z', thinkingLevel: 'off' }),
+            JSON.stringify({ type: 'message', id: 'a1', parentId: 'f2a9310f', timestamp: '2026-12-24T10:00:05.809Z', message: { role: 'system', content: [{ type: 'text', text: '' }], timestamp: 1798106405809 } }),
+            JSON.stringify({ type: 'message', id: 'a2', parentId: 'a1', timestamp: '2026-12-24T10:00:05.809Z', message: { role: 'user', content: [{ type: 'text', text }], timestamp: 1798106405809 } }),
+            JSON.stringify({ type: 'message', id: 'a3', parentId: 'a2', timestamp: '2026-12-24T10:00:08.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], timestamp: 1798106408000 } }),
+        )
+        const record = readPiAgentRecordFile(file)!
+        expect(record.entries).toEqual([{ digest: dispatchDigest(text), at: Date.parse('2026-12-24T10:00:05.809Z') }])
+        expect(judgeByAgentRecord({ digest: dispatchDigest(text), session: SESSION, at: WRITTEN_AT }, record, LATER)).toBe('invoked')
     })
 
     it('reads the session Pi is in now from the file Pi named, and an earlier one filed beside it', async () => {

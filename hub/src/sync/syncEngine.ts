@@ -7,7 +7,7 @@
  * - No E2E encryption; data is stored as JSON in SQLite
  */
 
-import { DELIVERY_VERIFY_EVENT, DELIVERY_VERIFY_TIMEOUT_MS, normalizeVerdicts, type DeliveryVerdictEntry } from '@berry/protocol/deliveryVerify'
+import { DELIVERY_SETTLED_EVENT, DELIVERY_VERIFY_EVENT, DELIVERY_VERIFY_TIMEOUT_MS, normalizeVerdicts, type DeliveryVerdictEntry } from '@berry/protocol/deliveryVerify'
 import { isNewerVersion } from './agentReleaseVersion'
 import { RecoveryStore, type RecoveryItem } from '../store/recoveryStore'
 import { RecoveryCoordinator } from './recoveryCoordinator'
@@ -318,6 +318,32 @@ export const RESUMING_MARKER_MAX_MS = 10 * 60_000
  */
 export const DELIVERY_SWEEP_INTERVAL_MS = 60_000
 export const DELIVERY_SWEEP_BATCH = 20
+/**
+ * When a session is opened again for prompts nobody has settled (`wantReopenForUnsettledPrompts`): the first try that
+ * long after its process was confirmed gone — the hub has only just marked it stopped — then again after each of these
+ * pauses, the last one for as long as there is something to settle for.
+ *
+ * A process the hub opened that died again within `REOPEN_UNSETTLED_STABLE_MS` is the same incident going on, and its
+ * tries go on counting: a session whose process dies at once is not started again at a steady pace for ever. A machine
+ * that is away is waited for, and the wait is not a try. A day of tries that failed (`REOPEN_UNSETTLED_GIVE_UP_MS`) is
+ * a machine nobody has looked at, and the session is left as it always was, for a person to open.
+ */
+export const REOPEN_UNSETTLED_FIRST_MS = 2_000
+export const REOPEN_UNSETTLED_BACKOFF_MS: readonly number[] = [5_000, 15_000, 30_000, 60_000, 120_000]
+export const REOPEN_UNSETTLED_STABLE_MS = 60_000
+export const REOPEN_UNSETTLED_GIVE_UP_MS = 24 * 60 * 60 * 1000
+/**
+ * How long after the hub itself started the sessions it reads off the store are first tried for. A process that is
+ * running says so again within moments of the hub's coming up; one that says nothing for this long is not running.
+ */
+export const REOPEN_UNSETTLED_HUB_START_MS = 3 * 60_000
+
+/** How long before try number `tries` of one incident; `tries` counts the tries before it that failed (0 = the first). */
+function reopenPauseMs(tries: number): number {
+    return tries === 0
+        ? REOPEN_UNSETTLED_FIRST_MS
+        : REOPEN_UNSETTLED_BACKOFF_MS[Math.min(tries, REOPEN_UNSETTLED_BACKOFF_MS.length) - 1]!
+}
 /**
  * A queued prompt older than this, with the agent's process attached and answering, is asked about: the agent may
  * have lost it (a replay its dedup swallowed, a released batch) and only it can say. Ten minutes is well past any
@@ -1330,12 +1356,16 @@ export class SyncEngine {
         this.recovery.restore()
         this.sessionCache.closeTurnsLeftOpen()
         this.reloadAll()
+        this.wantReopensForWhatWasLeft()
         this.healAbortedTaskFences()
         // Hub start: prompts a task cancelled without a CLI's confirmation are
         // still marked in the run history; keep asking about them.
         this.cancelFollowUpList = this.loadCancelFollowUps()
         // Through the write gate: a lock error in a tick is let go of there, instead of ending the hub (store/writeGate.ts).
-        this.inactivityTimer = setInterval(() => this.store.writeGate.guard('expireInactive', () => this.expireInactive()), INACTIVITY_SWEEP_MS)
+        this.inactivityTimer = setInterval(() => this.store.writeGate.guard('expireInactive', () => {
+            this.expireInactive()
+            this.pumpReopens()
+        }), INACTIVITY_SWEEP_MS)
         // Hub start: undelivered opt-in wakes survive process restart as eligible
         // SQLite rows — requeue after caches are warm.
         this.requeuePendingJobTerminalWakes()
@@ -1363,6 +1393,10 @@ export class SyncEngine {
         if (this.inactivityTimer) {
             clearInterval(this.inactivityTimer)
             this.inactivityTimer = null
+        }
+        if (this.reopenTimer) {
+            clearTimeout(this.reopenTimer)
+            this.reopenTimer = null
         }
         if (this.jobWakeRequeueTimer) {
             clearTimeout(this.jobWakeRequeueTimer)
@@ -2567,12 +2601,199 @@ export class SyncEngine {
             && !this.inFlightDshRecycles.has(session.id) && !this.restartInFlight.has(session.id)
             && !this.endsInFlight.has(session.id) && !this.historyActionsInFlight.has(session.id)) {
             this.recovery.recordExit(session)
-            if (!session.active && !session.thinking) return true
+            if (!session.active && !session.thinking) {
+                // Stopped already, and what its process left unsettled still needs a process.
+                this.wantReopenForUnsettledPrompts(session)
+                return true
+            }
         }
         if (!session.active && !session.thinking) return false
 
         this.handleSessionEnd({ sid: session.id, time: payload.time, reason: 'error' })
+        this.wantReopenForUnsettledPrompts(session)
         return true
+    }
+
+    /** Sessions to open again for prompts nobody has settled, by session id: when next to try, how many tries have gone. */
+    private readonly reopenWanted = new Map<string, {
+        sessionId: string
+        namespace: string
+        machineId: string
+        dueAt: number
+        tries: number
+        inFlight: boolean
+    }>()
+    /**
+     * One incident per session: the tries that failed, when the first of them failed, and when the last try's process
+     * was seen running (`null` while none was). Kept past the try itself because the proof that a try was no good —
+     * its process dying again — arrives as a later notice.
+     */
+    private readonly reopenStreak = new Map<string, { tries: number; failedSince: number | null; openedAt: number | null }>()
+    private reopenTimer: ReturnType<typeof setTimeout> | null = null
+
+    /**
+     * The session's process is gone — its runner says so — and prompts of this session are not settled. They are settled
+     * by a process: the one that comes after reads what was written down before each send, tells the hub what became of
+     * each prompt, and runs what never ran.
+     *
+     * Until 2026-12-24 that process waited for a person to open the session. The recovery coordinator holds back a
+     * session with a prompt still to deliver, and one that died mid-task, because a restart on a guess could run a
+     * prompt twice. For a session whose processes write those records down there is no guess left in it
+     * (`session_epochs.journaled`): the hub opens it again itself, one session per machine at a time — a machine that
+     * just lost every process at once gets them back one by one — and on the machine the process died on, where those
+     * records are. A session its owner stopped is still opened only by hand (`resumeSession` refuses it, and it is not
+     * tried again).
+     */
+    private wantReopenForUnsettledPrompts(session: Session): void {
+        const sessionId = session.id
+        if (this.reopenWanted.has(sessionId)) return
+        if (session.metadata?.lifecycleState === 'archived') return
+        if (this.sessionEpochRecord(sessionId)?.journaled !== 1) return
+        if (!this.hasUnsettledPrompts(sessionId)) return
+        const machineId = session.metadata?.machineId
+        if (!machineId) return
+        const now = Date.now()
+        const last = this.reopenStreak.get(sessionId)
+        // The process a try of this incident opened, dead again at once: the incident goes on and its tries count on.
+        const diedAtOnce = last !== undefined && last.openedAt !== null && now - last.openedAt < REOPEN_UNSETTLED_STABLE_MS
+        const streak = diedAtOnce ? last : { tries: 0, failedSince: null, openedAt: null }
+        if (diedAtOnce) {
+            streak.tries += 1
+            streak.failedSince ??= now
+        }
+        streak.openedAt = null
+        this.reopenStreak.set(sessionId, streak)
+        if (streak.failedSince !== null && now - streak.failedSince >= REOPEN_UNSETTLED_GIVE_UP_MS) {
+            this.reopenStreak.delete(sessionId)
+            console.warn(`[delivery] session ${sessionId} is left for a person to open: its process has died again at once for a day`)
+            return
+        }
+        const wait = reopenPauseMs(streak.tries)
+        this.reopenWanted.set(sessionId, {
+            sessionId, namespace: session.namespace, machineId, dueAt: now + wait, tries: streak.tries, inFlight: false,
+        })
+        this.pumpReopensSoon(wait)
+    }
+
+    /** Whether prompts of this session are still without an outcome: waiting, or taken for delivery, and not `lost`. */
+    private hasUnsettledPrompts(sessionId: string, now: number = Date.now()): boolean {
+        // A stand-in store (a test of a neighbouring behaviour) may not answer this: read as "nothing to settle".
+        const messages = this.store.messages as { hasUnsettledLocalMessages?: (sessionId: string, now: number) => boolean } | undefined
+        return typeof messages?.hasUnsettledLocalMessages === 'function' ? messages.hasUnsettledLocalMessages(sessionId, now) : false
+    }
+
+    /**
+     * What a hub process finds on starting: sessions with prompts nobody has settled, whose process is not there to
+     * settle them. Which sessions those are was kept in the hub's memory alone (`reopenWanted`), and a hub that
+     * restarted had none of it — a session waiting for a machine that was away when the hub went down was waited for
+     * by nobody after it came up. It is read back off the store, and waits as any other does.
+     */
+    private wantReopensForWhatWasLeft(): void {
+        const now = Date.now()
+        for (const session of this.sessionCache.getSessions()) {
+            const sessionId = session.id
+            if (session.active || this.reopenWanted.has(sessionId)) continue
+            if (session.metadata?.lifecycleState === 'archived') continue
+            if (this.sessionEpochRecord(sessionId)?.journaled !== 1) continue
+            if (!this.hasUnsettledPrompts(sessionId, now)) continue
+            const machineId = session.metadata?.machineId
+            if (!machineId || this.machineCache.getMachine(machineId) === undefined) continue
+            this.reopenStreak.set(sessionId, { tries: 0, failedSince: null, openedAt: null })
+            this.reopenWanted.set(sessionId, {
+                sessionId, namespace: session.namespace, machineId, dueAt: now + REOPEN_UNSETTLED_HUB_START_MS, tries: 0, inFlight: false,
+            })
+        }
+        if (this.reopenWanted.size > 0) {
+            console.info(`[delivery] ${this.reopenWanted.size} session(s) with prompts nobody has settled are looked after from hub start`)
+        }
+    }
+
+    /** The first try after a process was reported gone does not wait for the inactivity sweep's next tick. */
+    private pumpReopensSoon(delayMs: number): void {
+        if (this.reopenTimer !== null) return
+        this.reopenTimer = setTimeout(() => {
+            this.reopenTimer = null
+            this.pumpReopens()
+        }, delayMs)
+        this.reopenTimer.unref?.()
+    }
+
+    /** Try what is due: one session per machine at a time. A session that needs no opening any more is let go. */
+    private pumpReopens(now: number = Date.now()): void {
+        if (this.reopenWanted.size === 0) return
+        const busyMachines = new Set<string>()
+        for (const [sessionId, wanted] of [...this.reopenWanted]) {
+            if (wanted.inFlight) {
+                busyMachines.add(wanted.machineId)
+                continue
+            }
+            const session = this.sessionCache.getSessionByNamespace(sessionId, wanted.namespace)
+            if (!session || session.active || session.metadata?.lifecycleState === 'archived' || !this.hasUnsettledPrompts(sessionId, now)) {
+                // Opened by someone else, or nothing left to settle for.
+                this.reopenWanted.delete(sessionId)
+                this.reopenStreak.delete(sessionId)
+                continue
+            }
+            if (wanted.dueAt > now || busyMachines.has(wanted.machineId)) continue
+            // What settles these prompts is written down on the machine the process died on, and is nowhere else. The
+            // machine as the resume itself would pick it — itself, or a runner of the same host; never another host —
+            // and a machine that is away is waited for: the wait is not a try.
+            const machine = this.resolveOnlineMachineForSession(session, wanted.namespace)
+            if (!machine) continue
+            wanted.machineId = machine.id
+            busyMachines.add(wanted.machineId)
+            wanted.inFlight = true
+            void this.resumeSession(sessionId, wanted.namespace, { origin: 'automatic' })
+                .then(
+                    result => this.reopenTried(wanted, result),
+                    (error: unknown) => this.reopenTried(wanted, {
+                        type: 'error', code: 'resume_failed', message: error instanceof Error ? error.message : String(error),
+                    })
+                )
+        }
+    }
+
+    private reopenTried(
+        wanted: { sessionId: string; namespace: string; machineId: string; dueAt: number; tries: number; inFlight: boolean },
+        result: ResumeSessionResult
+    ): void {
+        wanted.inFlight = false
+        if (this.reopenWanted.get(wanted.sessionId) === wanted) {
+            const sessionId = wanted.sessionId
+            if (result.type === 'success') {
+                // Seen running. If it dies again at once that is this incident going on, not a new one (`reopenStreak`).
+                this.reopenStreak.set(sessionId, {
+                    tries: wanted.tries, failedSince: this.reopenStreak.get(sessionId)?.failedSince ?? null, openedAt: Date.now(),
+                })
+                this.reopenWanted.delete(sessionId)
+                console.info(`[delivery] session ${sessionId} opened again for the prompts its last process left unsettled`)
+            } else if (result.code === 'user_stopped' || result.code === 'session_not_found' || result.code === 'access_denied') {
+                // Stopped by its owner, gone, or not this hub's to open: a person's decision, or nothing to open.
+                this.reopenWanted.delete(sessionId)
+                this.reopenStreak.delete(sessionId)
+                console.warn(`[delivery] session ${sessionId} is not opened again for its unsettled prompts (${result.code}: ${result.message})`)
+            } else {
+                // The machine went away between the sweep and the ask: not a try. Anything else is.
+                const notATry = result.code === 'no_machine_online'
+                const tries = notATry ? wanted.tries : wanted.tries + 1
+                const streak = this.reopenStreak.get(sessionId) ?? { tries, failedSince: null, openedAt: null }
+                streak.tries = tries
+                streak.openedAt = null
+                if (!notATry) streak.failedSince ??= Date.now()
+                this.reopenStreak.set(sessionId, streak)
+                if (streak.failedSince !== null && Date.now() - streak.failedSince >= REOPEN_UNSETTLED_GIVE_UP_MS) {
+                    this.reopenWanted.delete(sessionId)
+                    this.reopenStreak.delete(sessionId)
+                    console.warn(`[delivery] session ${sessionId} is left for a person to open: a day of tries has failed (last: ${result.code}: ${result.message})`)
+                } else {
+                    wanted.tries = tries
+                    wanted.dueAt = Date.now() + reopenPauseMs(tries)
+                    console.warn(`[delivery] session ${sessionId} not opened again yet for its unsettled prompts (try ${tries + 1} in ${Math.round(reopenPauseMs(tries) / 1000)} s; ${result.code}: ${result.message})`)
+                }
+            }
+        }
+        // The next of its machine, if one was waiting behind this one.
+        this.pumpReopens()
     }
 
     handleBackgroundTasks(sessionId: string, tasks: BackgroundTask[]): void {
@@ -5029,6 +5250,13 @@ export class SyncEngine {
         // the resume (2026-12-11 audit).
         const inflightRestart = this.restartInFlight?.get(sessionId)
         if (inflightRestart) await inflightRestart.catch(() => undefined)
+        // The session is being opened again — by a person, or by the hub itself for prompts an earlier process left
+        // unsettled (`wantReopenForUnsettledPrompts`). The process that comes reports life a moment before the resume
+        // is done with the transcript, and the session then already reads as running: a message sent in that moment
+        // waits for the resume instead of being refused as `transcript_busy`, which would hand a client its own text
+        // back while nothing looks wrong (2026-12-24 exercise).
+        const opening = this.resumeTails.get(sessionId)
+        if (opening) await opening.catch(() => undefined)
         if (this.historyActionsInFlight.has(sessionId) || this.openCodeRewindPending(sessionId)
             || this.sessionCache.getSession(sessionId)?.metadata?.dshForkPending) {
             throw new Error('Conversation history action already in progress')
@@ -6871,7 +7099,7 @@ export class SyncEngine {
      */
     private forgetRestartStateOfGoneSessions(): void {
         const known = new Set(this.sessionCache.getSessions().map((session) => session.id))
-        for (const map of [this.lastRestartAt, this.dshRecycleAttempts, this.dshRecycleRetryAt, this.dshProcessesReplaced, this.endedProcesses]) {
+        for (const map of [this.lastRestartAt, this.dshRecycleAttempts, this.dshRecycleRetryAt, this.dshProcessesReplaced, this.endedProcesses, this.reopenStreak]) {
             for (const sessionId of map.keys()) {
                 if (!known.has(sessionId)) map.delete(sessionId)
             }
@@ -12064,6 +12292,16 @@ export class SyncEngine {
         )
         if (refusedWhileQueued.length > 0 && typeof this.store.recordRefusedQueuedPrompts === 'function') {
             this.store.recordRefusedQueuedPrompts(sessionId, refusedWhileQueued, namespace, now)
+        }
+        // The prompts this answer settled as taken are told back to the process that answered, now that it is written
+        // down: it retires the records it kept for them. A process that settled a row an earlier one wrote down as about
+        // to go out — the case this whole exchange exists for — is otherwise left with that record until it expires.
+        const settledNow = invokedNow
+            .filter((verdict: DeliveryVerdictEntry) => wasInvoked.get(verdict.localId) == null)
+            .map((verdict: DeliveryVerdictEntry) => verdict.localId)
+        if (settledNow.length > 0) {
+            const answerer = askedSocket as unknown as { emit?: (event: string, payload: unknown) => void } | null
+            answerer?.emit?.(DELIVERY_SETTLED_EVENT, { sid: sessionId, localIds: settledNow })
         }
         if (recorded.length > 0) this.eventPublisher.emit({ type: 'delivery-verified', sessionId, verdicts: recorded })
         for (const verdict of invokedNow) {

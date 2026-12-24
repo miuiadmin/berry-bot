@@ -220,6 +220,15 @@ export async function runOpencode(opts: {
     // short-circuit when it resumes.
     const preparingLocalIds = new Set<string>();
     const cancelledBeforeEnqueue = new Set<string>();
+
+    // A prompt being prepared, or held behind a queued clear, is taken and not yet queued: it counts as held when the
+    // hub asks, and is left out of the hub's heartbeat replay (ApiSessionClient.setHandoffHeldSource).
+    if (typeof session.setHandoffHeldSource === 'function') {
+        session.setHandoffHeldSource(() => [
+            ...preparingLocalIds,
+            ...heldDuringClear.flatMap((held) => held.localId ? [held.localId] : []),
+        ]);
+    }
     // Mirrors `cancelledBeforeEnqueue` above, but for the other side of the
     // queued-compact ack: `onCancelQueuedMessage` below can still fire for a
     // localId that's neither in the queue nor in `preparingLocalIds`. Track

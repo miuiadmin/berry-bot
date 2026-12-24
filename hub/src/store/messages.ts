@@ -2062,6 +2062,23 @@ export function createdAtOf(db: Database, sessionId: string, localId: string): n
     return row?.created_at ?? null
 }
 
+/**
+ * Whether any prompt of the session is still without an outcome: waiting, or taken for delivery and not known to have
+ * been taken — and not `lost`, which is a record, not something a process can settle. A prompt scheduled for later is
+ * not one yet. Reads one row at most (`idx_messages_uninvoked_local`).
+ */
+export function hasUnsettledLocalMessages(db: Database, sessionId: string, now: number): boolean {
+    const row = prepareCached(db, `
+        SELECT 1 AS unsettled FROM messages
+        WHERE session_id = ? AND invoked_at IS NULL AND local_id IS NOT NULL AND delivery_state != 'lost'
+          AND (scheduled_at IS NULL OR scheduled_at <= ?)
+        LIMIT 1
+    `).get(sessionId, now)
+    // No row is `null` here (bun:sqlite), not `undefined`: read the other way round this answered "yes" always
+    // (2026-12-24).
+    return row != null
+}
+
 /** What is recorded about the process serving a session, if anything. */
 export function sessionEpoch(db: Database, sessionId: string): SessionEpochRow | null {
     const row = prepareCached(db, `

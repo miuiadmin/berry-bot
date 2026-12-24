@@ -17,11 +17,14 @@ import { logger } from '@/ui/logger'
  *   written is not started and stays queued; a turn the hub has already counted as delivered goes out anyway, with its
  *   records removed rather than left saying "received, never written down" (`ApiSessionClient.notePromptWritten`).
  *
- * - `claude` since 2026-12-24: a plain prompt is written down as it is handed to the run, and acknowledged when the
- *   agent echoes it back rather than as it leaves the queue. A slash command is not written down — Claude Code logs
- *   the command as the XML it expands it into, so there is nothing to look up — and is sent again after a crash.
- * - `codex` since 2026-12-24: written down as the turn is started, and acknowledged when the app-server answers that
- *   it started. A turn that could not be started on an app-server that is gone is settled from the thread's rollout.
+ * - `claude` since 2026-12-24: a prompt is written down as it is handed to the run, under the id it is sent with —
+ *   Claude Code keeps that id as the `uuid` of its own entry for the prompt — and acknowledged when the agent echoes
+ *   it back rather than as it leaves the queue. A slash command is written down the same way: Claude Code logs it as
+ *   XML, not as the text sent, but under that same id. Only a command the launcher handles by its outcome (`/compact`,
+ *   `/clear`, `/plan`) is not written down, and is sent again after a crash.
+ * - `codex` since 2026-12-24: written down as the turn is started, and acknowledged once the thread's rollout holds
+ *   the prompt — a moment after the app-server answers that it started the turn, and before it asks the model. A turn
+ *   that could not be started on an app-server that is gone is settled from the same rollout.
  */
 export const WRITE_AHEAD_FLAVORS: ReadonlySet<string> = new Set(['dsh', 'cursor', 'agy', 'opencode', 'pi', 'claude', 'codex'])
 
@@ -38,6 +41,11 @@ const recordSchema = z.object({
     hop: z.enum(['received', 'written']),
     /** Of what actually went to the agent, when it was known at the write. Never the text itself. */
     digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    /**
+     * The same prompt in the other forms its text takes on the way to the agent — Codex splits a prompt that names
+     * files into pieces, and keeps them as pieces. A prompt is found in the agent's own record by any one of them.
+     */
+    digests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(8).optional(),
     /**
      * An id the launcher chose for the prompt and the agent writes down with it (Claude's per-prompt `uuid`, Codex's
      * `clientUserMessageId`): what lets the agent's own record be read back for this prompt exactly, not by its text.
@@ -161,10 +169,16 @@ export class DispatchJournal {
      * The prompt's bytes are about to go to the agent. Returns false when the record could not be made durable — the
      * caller must then not send: a send nothing was written down about is a send no later process can account for.
      */
-    written(id: string, detail?: { digest?: string; nativeId?: string; session?: string }): boolean {
+    written(id: string, detail?: { digest?: string; digests?: readonly string[]; nativeId?: string; session?: string }): boolean {
         const { digest, nativeId, session } = detail ?? {}
+        // Only the forms other than the first, and only whole ones.
+        const digests = [...new Set(detail?.digests ?? [])].filter((value) => /^[a-f0-9]{64}$/.test(value) && value !== digest).slice(0, 8)
         const made = this.put(
-            { id, hop: 'written', at: this.now(), ...(digest ? { digest } : {}), ...(nativeId ? { nativeId } : {}), ...(session ? { session } : {}) },
+            {
+                id, hop: 'written', at: this.now(), ...(digest ? { digest } : {}),
+                ...(digests.length > 0 ? { digests } : {}),
+                ...(nativeId ? { nativeId } : {}), ...(session ? { session } : {}),
+            },
             true
         )
         if (made) this.inherited.delete(id)
@@ -190,6 +204,19 @@ export class DispatchJournal {
             const record = this.records.get(localId)
             if (!record || record.hop !== 'written') continue
             this.put({ ...record, nativeId }, false)
+        }
+    }
+
+    /**
+     * Give prompts already written down as about to go out the agent session they went into, when the launcher could
+     * not name it before the send: a session the agent creates with its first prompt says which it is only after that
+     * prompt has gone out. A record that names no session can never prove a prompt absent (`deliveryEvidence.ts`).
+     */
+    noteSession(localIds: readonly string[], session: string): void {
+        for (const localId of localIds) {
+            const record = this.records.get(localId)
+            if (!record || record.hop !== 'written' || record.session !== undefined) continue
+            this.put({ ...record, session }, false)
         }
     }
 

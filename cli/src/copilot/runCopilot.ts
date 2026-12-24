@@ -143,6 +143,9 @@ export async function runCopilot(opts: {
 
     const preparingLocalIds = new Set<string>();
     const cancelledBeforeEnqueue = new Set<string>();
+    // A prompt being prepared is taken and not yet queued: it counts as held when the hub asks, and is left out of the
+    // hub's heartbeat replay (ApiSessionClient.setHandoffHeldSource).
+    if (typeof session.setHandoffHeldSource === 'function') session.setHandoffHeldSource(() => [...preparingLocalIds]);
     let userMessageChain: Promise<void> = Promise.resolve();
 
     session.onUserMessage((message, localId) => {

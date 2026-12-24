@@ -5,6 +5,8 @@
 
 import { query } from './query'
 import type { SDKSystemMessage } from './types'
+import { getDefaultClaudeCodePath } from './utils'
+import { answerCatalog, catalogCacheKey, claudeConfigDir, type CatalogCacheIo } from '../catalogCache'
 import { logger } from '@/ui/logger'
 import type { SkillSummary } from '@/modules/common/skills'
 
@@ -79,10 +81,10 @@ export function classifyClaudeSlashCatalog(
  * Extract SDK metadata by running a minimal query and capturing the init message
  * @returns SDK metadata containing tools and slash commands
  */
-export async function extractSDKMetadata(options: {
+async function probeSdkMetadata(options: {
     cwd?: string
-    claudeArgs?: readonly string[]
-} = {}): Promise<SDKMetadata> {
+    catalogArgs?: string[]
+}): Promise<SDKMetadata> {
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), METADATA_EXTRACT_TIMEOUT_MS)
     
@@ -94,7 +96,7 @@ export async function extractSDKMetadata(options: {
             prompt: 'hello',
             options: {
                 cwd: options.cwd,
-                additionalArgs: filterCatalogAffectingClaudeArgs(options.claudeArgs),
+                additionalArgs: options.catalogArgs,
                 allowedTools: ['Bash(echo)'],
                 maxTurns: 1,
                 abort: abortController.signal
@@ -135,4 +137,34 @@ export async function extractSDKMetadata(options: {
     } finally {
         clearTimeout(timeout)
     }
+}
+
+/**
+ * What Claude will say about itself for a session of this project: asked of a Claude process of its own, unless a
+ * session that started close by has asked already (`catalogCache`).
+ * @returns SDK metadata containing tools and slash commands
+ */
+export async function extractSDKMetadata(
+    options: {
+        cwd?: string
+        claudeArgs?: readonly string[]
+    } = {},
+    cache?: CatalogCacheIo
+): Promise<SDKMetadata> {
+    const catalogArgs = filterCatalogAffectingClaudeArgs(options.claudeArgs)
+    const key = catalogCacheKey({
+        cwd: options.cwd ?? process.cwd(),
+        catalogArgs,
+        claudePath: getDefaultClaudeCodePath(),
+        configDir: claudeConfigDir(),
+    })
+    const answer = await answerCatalog(
+        key,
+        () => probeSdkMetadata({ cwd: options.cwd, catalogArgs }),
+        cache ? { io: cache } : {}
+    )
+    if (answer.from !== 'probe') {
+        logger.debug(`[metadataExtractor] SDK metadata taken from ${answer.from === 'cache' ? 'an earlier probe' : "another session's probe"}`)
+    }
+    return answer.metadata
 }

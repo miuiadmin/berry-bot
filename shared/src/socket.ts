@@ -315,6 +315,10 @@ export interface ServerToClientEvents {
         /** When each row was created: a process may only prove absence for a row it could have seen (`deliveryVerify.ts`). */
         createdAtByLocalId?: Record<string, number>
     }, cb: (response: { verdicts: Array<{ localId: string; state: 'invoked' | 'held' | 'absent' | 'lost' | 'unknown'; invokedAt?: number }> }) => void) => void
+    /**
+     * The hub settled these prompts as taken on this process's answer to `verify-delivery` (`shared/src/deliveryVerify.ts`).
+     */
+    'delivery-settled': (data: { sid: string; localIds: string[] }) => void
 }
 
 export interface ClientToServerEvents {

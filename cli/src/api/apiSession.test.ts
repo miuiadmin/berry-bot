@@ -165,6 +165,7 @@ import {
 import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 import { dispatchDigest } from './dispatchJournal'
 import { AGENT_ABSENT_GRACE_MS, type AgentRecord } from './deliveryEvidence'
+import { HELD_LOCAL_IDS_LIMIT } from './keepAlive'
 import { registerSessionConfigRpc } from '@/agent/sessionConfigRpc'
 
 beforeEach(() => {
@@ -4514,6 +4515,10 @@ describe('ApiSessionClient and the agent\'s own record', () => {
         { entries, complete, clockSlackMs: 5_000 }
     )
     const OLD = () => Date.now() - 120_000
+    /** The batches of prompts this client has told the hub were consumed. */
+    const hubHeard = (client: ApiSessionClient): string[][] => socketHarness.sockets.at(-1)!.ackEmits
+        .filter(entry => entry.event === 'messages-consumed' && (entry.args[0] as { sid?: string })?.sid === client.sessionId)
+        .map(entry => (entry.args[0] as { localIds?: string[] }).localIds ?? [])
 
     /** The process that served the session before: it wrote a prompt down as about to go out, and died. */
     const crashedAfterWriting = async (root: string, localId: string, text: string): Promise<void> => {
@@ -4749,6 +4754,126 @@ describe('ApiSessionClient and the agent\'s own record', () => {
         }
     })
 
+    it('answers the hub\'s question about a prompt with the verdict being read for it, not "unknown"', async () => {
+        // The hub asks "do you hold this prompt?" at the very moment the replay of that prompt is being judged against
+        // the agent's record. Until 2026-12-24 a prompt already being asked about was answered `unknown` — which the
+        // hub takes as a refusal to account for it.
+        const root = home()
+        const text = 'deploy the release'
+        await crashedAfterWriting(root, 'x', text)
+
+        const after = open(root)
+        try {
+            const delivered = vi.fn()
+            after.onUserMessage(delivered)
+            let finishRead: ((record: AgentRecord | null) => void) | undefined
+            const read = vi.fn(() => new Promise<AgentRecord | null>((resolve) => { finishRead = resolve }))
+            after.setAgentRecordSource({ read })
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            const socket = socketHarness.sockets.at(-1)!
+            // The replay arrives, and its read of the agent's record is under way...
+            await deliver(after, message(text, 'x', 1, OLD()))
+            await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+            // ...when the hub asks about the same prompt.
+            const answer = vi.fn()
+            socket.listeners.get('verify-delivery')![0]!({ sid: after.sessionId, localIds: ['x'], createdAtByLocalId: { x: OLD() } }, answer)
+            await new Promise(resolve => setTimeout(resolve, 20))
+            expect(answer).not.toHaveBeenCalled()
+            expect(read).toHaveBeenCalledTimes(1)
+            // One read; both waiting on it get what it says.
+            finishRead!({ entries: [{ digest: dispatchDigest(text), at: Date.now() }], complete: true, clockSlackMs: 5_000 })
+            await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1))
+            expect(answer.mock.calls[0]![0]).toEqual({ verdicts: [{ localId: 'x', state: 'invoked' }] })
+            await vi.waitFor(() => expect(socket.ackEmits.some(entry => entry.event === 'messages-consumed')).toBe(true))
+            expect(delivered).not.toHaveBeenCalled()
+            expect(read).toHaveBeenCalledTimes(1)
+        } finally {
+            after.close()
+        }
+    })
+
+    it('tells the hub a prompt was taken only once the agent\'s own record holds it', async () => {
+        // The launcher says "taken" as it sends, or as the agent answers for the turn. The agent writes the prompt to
+        // its own record a few milliseconds after that (5–13 on Codex 0.175.0) — and until it has, a process that died
+        // would leave the hub a row written down as run, with nothing anywhere to say what became of the prompt.
+        const root = home()
+        const text = 'deploy the release'
+        const client = open(root)
+        try {
+            client.setNativeSessionSource(() => 'native-1')
+            let onTheRecord = false
+            const read = vi.fn(async (): Promise<AgentRecord | null> => (onTheRecord
+                ? { entries: [{ digest: dispatchDigest(text), at: Date.now() }], complete: true, clockSlackMs: 5_000 }
+                : { entries: [], complete: true, clockSlackMs: 5_000 }))
+            client.setAgentRecordSource({ read })
+            socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: true })
+            client.notePromptWritten(['x'], text)
+            client.emitMessagesConsumed(['x'])
+            await vi.waitFor(() => expect(read).toHaveBeenCalled())
+            // Taken, as far as the launcher is concerned — and the hub has not been told.
+            expect(socketHarness.sockets.at(-1)!.ackEmits.filter(entry => entry.event === 'messages-consumed')).toHaveLength(0)
+            // The agent writes the prompt down: that is when the hub is told, and when the record is let go of.
+            onTheRecord = true
+            await vi.waitFor(() => expect(socketHarness.sockets.at(-1)!.ackEmits.filter(entry => entry.event === 'messages-consumed')).toHaveLength(1))
+            expect(await hubHeard(client)).toEqual([['x']])
+            // Told, and acknowledged: nothing is left to prove.
+            await vi.waitFor(() => expect(recordsOnDisk(root)).toHaveLength(0))
+        } finally {
+            client.close()
+        }
+    })
+
+    it('tells the hub anyway once the agent\'s record has had long enough, and at once when there is no record to consult', async () => {
+        vi.useFakeTimers()
+        const firstSocketOfThisTest = socketHarness.sockets.length
+        /** The last batch of prompts a client of this test told the hub was consumed. */
+        const lastTheHubHeard = (): string[] | undefined => {
+            const acks = socketHarness.sockets.slice(firstSocketOfThisTest).flatMap(socket => socket.ackEmits).filter(entry => entry.event === 'messages-consumed')
+            return (acks.at(-1)?.args[0] as { localIds?: string[] } | undefined)?.localIds
+        }
+        try {
+            const root = home()
+            // A record this build cannot make sense of: the word is held, and then goes out.
+            const held = open(root)
+            try {
+                socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: true })
+                held.setAgentRecordSource({ read: agentRecord([]) })
+                held.notePromptWritten(['x'], 'deploy the release')
+                held.emitMessagesConsumed(['x'])
+                await vi.advanceTimersByTimeAsync(2_000)
+                expect(lastTheHubHeard()).toBeUndefined()
+                await vi.advanceTimersByTimeAsync(1_100)
+                expect(lastTheHubHeard()).toEqual(['x'])
+            } finally {
+                held.close()
+            }
+            // No launcher reads an agent's record back here (Cursor, OpenCode): nothing to wait for.
+            const cursor = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true })
+            try {
+                socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: true })
+                cursor.notePromptWritten(['y'], 'deploy the release')
+                cursor.emitMessagesConsumed(['y'])
+                await vi.advanceTimersByTimeAsync(0)
+                expect(lastTheHubHeard()).toEqual(['y'])
+            } finally {
+                cursor.close()
+            }
+            // A prompt the launcher handled itself was never written down as about to go out: nothing to wait for.
+            const plain = open(root)
+            try {
+                socketHarness.sockets.at(-1)!.emitWithAckImpl = async () => ({ ok: true })
+                plain.setAgentRecordSource({ read: agentRecord([]) })
+                plain.emitMessagesConsumed(['z'])
+                await vi.advanceTimersByTimeAsync(0)
+                expect(lastTheHubHeard()).toEqual(['z'])
+            } finally {
+                plain.close()
+            }
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('runs the replay as it always did for a flavor whose agent keeps no record anything here can read', async () => {
         const root = home()
         const text = 'deploy the release'
@@ -4774,3 +4899,233 @@ function recordsOnDisk(root: string): string[] {
         return []
     }
 }
+
+describe('ApiSessionClient and the stretch before the launcher\'s queue', () => {
+    const roots: string[] = []
+    afterEach(() => {
+        for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+    })
+    const home = (): string => {
+        const root = mkdtempSync(join(tmpdir(), 'handoff-held-'))
+        roots.push(root)
+        return root
+    }
+    const message = (text: string, localId: string, seq: number, createdAt?: number) => ({
+        id: `message-${seq}`, seq, localId, ...(createdAt !== undefined ? { createdAt } : {}),
+        content: { role: 'user', content: { type: 'text', text, meta: { sentFrom: 'webapp' } } },
+    })
+    const deliver = async (row: ReturnType<typeof message>) => {
+        await socketHarness.sockets.at(-1)!.listeners.get('update')![0]!({ body: { t: 'new-message', message: row } })
+    }
+    const ask = async (client: ApiSessionClient, localIds: string[], createdAtByLocalId?: Record<string, number>) => {
+        const answer = vi.fn()
+        socketHarness.sockets.at(-1)!.listeners.get('verify-delivery')![0]!({ sid: client.sessionId, localIds, createdAtByLocalId }, answer)
+        await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1))
+        return (answer.mock.calls[0]![0] as { verdicts: Array<{ localId: string; state: string }> }).verdicts
+    }
+    const settle = (client: ApiSessionClient, localIds: string[], sid: string = client.sessionId): void => {
+        socketHarness.sockets.at(-1)!.listeners.get('delivery-settled')![0]!({ sid, localIds })
+    }
+    const OLD = () => Date.now() - 120_000
+    /** The process that served the session before: it wrote a prompt down as about to go out, and died. */
+    const crashedAfterWriting = async (root: string, localId: string, text: string): Promise<void> => {
+        const first = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true })
+        first.setNativeSessionSource(() => 'native-1')
+        const written = vi.fn((_taken?: boolean) => true)
+        first.onUserMessage(() => { written(first.notePromptWritten([localId], text)) })
+        await deliver(message(text, localId, 1, OLD()))
+        expect(written).toHaveBeenCalledWith(true)
+        first.close()
+    }
+
+    // Until 2026-12-24 a prompt the hub sent again while the launcher was still making it ready read as one the process
+    // had seen, did not hold and never consumed: the queue's "never saw it" was all there was, so the replay was taken
+    // for the delivery. A session's first prompt ran twice in one turn as a matter of course — the hub sends it once as
+    // it is stored and once more as the session comes up, milliseconds apart.
+
+    it('drops the hub\'s replay of a prompt it has taken and parked, the launcher not being ready for it', async () => {
+        const client = new ApiSessionClient('token', createSession())
+        try {
+            await deliver(message('first', 'local-1', 1))
+            // The queue has not been given it: as far as the queue is concerned this process never saw it.
+            client.setDeliveryVerifier(() => ({ 'local-1': 'absent' }))
+            await deliver(message('first', 'local-1', 1))
+            const onMessage = vi.fn()
+            client.onUserMessage(onMessage)
+            expect(onMessage).toHaveBeenCalledTimes(1)
+            expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ content: { type: 'text', text: 'first' } }), 'local-1')
+        } finally {
+            client.close()
+        }
+    })
+
+    it('drops the hub\'s replay of a prompt the launcher has taken and not yet queued, and delivers it once the launcher lets go of it', async () => {
+        const client = new ApiSessionClient('token', createSession())
+        try {
+            // What a launcher does with a prompt it cannot queue yet: it keeps it aside, and says so.
+            const aside = new Set<string>()
+            const onMessage = vi.fn((_message: unknown, localId?: string) => { if (localId) aside.add(localId) })
+            client.onUserMessage(onMessage)
+            client.setHandoffHeldSource(() => [...aside])
+            client.setDeliveryVerifier(() => ({ 'local-1': 'absent' }))
+            await deliver(message('first', 'local-1', 1))
+            await deliver(message('first', 'local-1', 1))
+            expect(onMessage).toHaveBeenCalledTimes(1)
+
+            // Let go without queuing it — a batch released back to the hub — and no longer listed: the next delivery
+            // is the delivery, as it always was.
+            aside.clear()
+            await deliver(message('first', 'local-1', 1))
+            expect(onMessage).toHaveBeenCalledTimes(2)
+        } finally {
+            client.close()
+        }
+    })
+
+    it('answers held when the hub asks about a prompt on its way to the launcher\'s queue', async () => {
+        const client = new ApiSessionClient('token', createSession())
+        try {
+            const aside = new Set<string>()
+            client.onUserMessage((_message: unknown, localId?: string) => { if (localId) aside.add(localId) })
+            client.setHandoffHeldSource(() => [...aside])
+            client.setDeliveryVerifier(() => ({ 'local-1': 'absent' }))
+            await deliver(message('first', 'local-1', 1))
+            expect(await ask(client, ['local-1'], { 'local-1': Date.now() })).toEqual([{ localId: 'local-1', state: 'held' }])
+
+            // A launcher that gave no list leaves only what is parked in the client to speak.
+            aside.clear()
+            expect(await ask(client, ['local-1'], { 'local-1': Date.now() })).toEqual([{ localId: 'local-1', state: 'absent' }])
+        } finally {
+            client.close()
+        }
+        const parked = new ApiSessionClient('token', createSession())
+        try {
+            parked.setDeliveryVerifier(() => ({ 'local-2': 'absent' }))
+            await deliver(message('parked', 'local-2', 1))
+            expect(await ask(parked, ['local-2'], { 'local-2': Date.now() })).toEqual([{ localId: 'local-2', state: 'held' }])
+        } finally {
+            parked.close()
+        }
+    })
+
+    it('says nothing it should not about a prompt written down as about to go out: the agent\'s record still has the last word', async () => {
+        const root = home()
+        await crashedAfterWriting(root, 'x', 'deploy the release')
+        const after = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true, agentRecord: true })
+        try {
+            // The hub hands the row over, and the launcher keeps it aside while it asks the agent's record.
+            const aside = new Set<string>()
+            after.onUserMessage((_message: unknown, localId?: string) => { if (localId) aside.add(localId) })
+            after.setHandoffHeldSource(() => [...aside])
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            const read = vi.fn(async (): Promise<AgentRecord | null> => (
+                { entries: [{ digest: dispatchDigest('deploy the release'), at: Date.now() }], complete: true, clockSlackMs: 5_000 }
+            ))
+            after.setAgentRecordSource({ read })
+            await deliver(message('deploy the release', 'x', 1, OLD()))
+            // Not `held` off the hand-off list: what became of it is read from the agent's record.
+            expect(await ask(after, ['x'], { x: OLD() })).toEqual([{ localId: 'x', state: 'invoked' }])
+            expect(read).toHaveBeenCalled()
+            expect(aside).toEqual(new Set())
+        } finally {
+            after.close()
+        }
+    })
+
+    it('names in its heartbeat the prompts on their way to the launcher\'s queue, with the ones already in it', async () => {
+        const client = new ApiSessionClient('token', createSession())
+        try {
+            const socket = socketHarness.sockets.at(-1)!
+            const lastHeartbeat = () => socket.emitted.filter(entry => entry.event === 'session-alive').map(entry => entry.args[0] as Record<string, unknown>).at(-1)
+            socket.emitted.length = 0
+            const aside = new Set(['in-hand-1'])
+            client.setHandoffHeldSource(() => [...aside])
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()?.heldLocalIds).toEqual(['in-hand-1'])
+
+            client.setHeldLocalIdsSource(() => ['queued-1', 'in-hand-1'])
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()?.heldLocalIds).toEqual(['queued-1', 'in-hand-1'])
+
+            // Parked in the client, for a launcher that is not there yet: on its way too.
+            await deliver(message('parked', 'parked-1', 1))
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()?.heldLocalIds).toEqual(['queued-1', 'in-hand-1', 'parked-1'])
+
+            // The queue would not name all of its own: the list cannot be complete, and says nothing.
+            client.setHeldLocalIdsSource(() => null)
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()).not.toHaveProperty('heldLocalIds')
+
+            // Nor when the two together are more than the hub reads.
+            client.setHeldLocalIdsSource(() => [])
+            client.setHandoffHeldSource(() => Array.from({ length: HELD_LOCAL_IDS_LIMIT + 1 }, (_, index) => `in-hand-${index}`))
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()).not.toHaveProperty('heldLocalIds')
+
+            // Nothing parked, nothing aside, nothing queued: nothing to name.
+            client.onUserMessage(vi.fn())
+            client.setHandoffHeldSource(() => [])
+            client.setHeldLocalIdsSource(() => [])
+            client.keepAlive(false, 'remote')
+            expect(lastHeartbeat()).not.toHaveProperty('heldLocalIds')
+        } finally {
+            client.close()
+        }
+    })
+
+    // The answer to `verify-delivery` is not acknowledged the way `messages-consumed` is. Until 2026-12-24 nothing
+    // retired the record of a prompt a later process had proven taken from the agent's record: it stayed on disk until
+    // it expired, an hour later.
+
+    it('retires what was written down about a prompt once the hub says it settled it on this process\'s answer', async () => {
+        const root = home()
+        await crashedAfterWriting(root, 'x', 'deploy the release')
+        expect(recordsOnDisk(root)).toHaveLength(1)
+        const after = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true, agentRecord: true })
+        try {
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            after.setAgentRecordSource({ read: async () => (
+                { entries: [{ digest: dispatchDigest('deploy the release'), at: Date.now() }], complete: true, clockSlackMs: 5_000 }
+            ) })
+            expect(await ask(after, ['x'], { x: OLD() })).toEqual([{ localId: 'x', state: 'invoked' }])
+            // On the answer alone nothing is retired: the hub may not have got it.
+            expect(recordsOnDisk(root)).toHaveLength(1)
+
+            // A notice about another session, or one that is not shaped as one, changes nothing.
+            settle(after, ['x'], 'some-other-session')
+            settle(after, ['x'], 'default')
+            socketHarness.sockets.at(-1)!.listeners.get('delivery-settled')![0]!({ sid: after.sessionId })
+            socketHarness.sockets.at(-1)!.listeners.get('delivery-settled')![0]!({ sid: after.sessionId, localIds: 'x' })
+            expect(recordsOnDisk(root)).toHaveLength(1)
+
+            settle(after, ['x', 'never-heard-of'])
+            expect(recordsOnDisk(root)).toEqual([])
+
+            // Settled is the last word here too: a delivery of that row from now on is a repeat, not a prompt to run.
+            const delivered = vi.fn()
+            after.onUserMessage(delivered)
+            await deliver(message('deploy the release', 'x', 1, OLD()))
+            expect(delivered).not.toHaveBeenCalled()
+        } finally {
+            after.close()
+        }
+    })
+
+    it('keeps the record of a prompt whose own receipt the hub still owes, until that receipt', async () => {
+        const root = home()
+        const client = new ApiSessionClient('token', createSession(), { persistConsumption: root, dispatchJournal: true })
+        try {
+            const written = vi.fn((_taken?: boolean) => true)
+            client.onUserMessage(() => { written(client.notePromptWritten(['x'], 'deploy the release')) })
+            await deliver(message('deploy the release', 'x', 1))
+            expect(written).toHaveBeenCalledWith(true)
+            client.emitMessagesConsumed(['x'])
+            // The receipt is owed: in the harness nothing answers it.
+            settle(client, ['x'])
+            expect(recordsOnDisk(root)).toHaveLength(1)
+        } finally {
+            client.close()
+        }
+    })
+})

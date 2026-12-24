@@ -1291,7 +1291,9 @@ describe('codexRemoteLauncher', () => {
 
     it('acknowledges a prompt when the app-server answers for its turn, and not as it leaves the queue', async () => {
         // Until 2026-12-24 the batch was acknowledged as it left the queue. A process that then died before the
-        // app-server took the prompt left the hub a row it had written down as run.
+        // app-server took the prompt left the hub a row it had written down as run. (That the hub is not told even
+        // now, but a few milliseconds later once the thread's record holds the prompt, is the client's doing:
+        // `ApiSessionClient.emitMessagesConsumed`.)
         harness.suppressTurnCompletion = true;
         let answer!: () => void;
         harness.startTurnGate = new Promise<void>((resolve) => { answer = resolve; });
@@ -1303,13 +1305,30 @@ describe('codexRemoteLauncher', () => {
             // Sent, and not answered for: the hub has been told nothing.
             expect(emitMessagesConsumed).not.toHaveBeenCalled();
             // Written down first, with the text of the turn and the id the turn is started under.
-            expect(notePromptWritten).toHaveBeenCalledWith(['local-1'], 'deploy the release', 'local-1');
+            expect(notePromptWritten).toHaveBeenCalledWith(['local-1'], 'deploy the release', 'local-1', undefined);
             answer();
             await vi.waitFor(() => expect(emitMessagesConsumed).toHaveBeenCalledWith(['local-1']));
             harness.dispatchNotification?.('turn/completed', { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } });
             await expect(running).resolves.toBe('exit');
         } finally {
             harness.startTurnGate = null;
+            queue.close();
+        }
+    });
+
+    it('writes a prompt that names files down in the forms its pieces are kept in', async () => {
+        harness.suppressTurnCompletion = true;
+        // `look at @"README.md" please` goes to the app-server as two texts and a mention between them.
+        const { session, notePromptWritten, queue } = createSessionStub(['look at @"README.md" please'], createMode(), false, true, ['local-1']);
+        const running = codexRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(harness.startTurnCalls).toBe(1));
+            const [, text, nativeId, forms] = notePromptWritten.mock.calls[0]! as unknown as [string[], string, string, string[]];
+            expect([text, nativeId]).toEqual(['look at @"README.md" please', 'local-1']);
+            expect(forms).toEqual(['look at \n please', 'look at  please', 'look at   please']);
+            harness.dispatchNotification?.('turn/completed', { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } });
+            await expect(running).resolves.toBe('exit');
+        } finally {
             queue.close();
         }
     });

@@ -102,6 +102,7 @@ function createClientStub() {
         emitMessagesConsumed: vi.fn(),
         notePromptWritten: () => true,
         notePromptNativeId: vi.fn(),
+        notePromptSession: vi.fn(),
         emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true),
         requestSteerDeliveryState: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),

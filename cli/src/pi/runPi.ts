@@ -420,6 +420,9 @@ export async function runPi(opts: {
 
     const promptQueue = new PiPromptQueue();
     const preparingLocalIds = new Set<string>();
+    // A prompt being prepared is taken and not yet queued: it counts as held when the hub asks, and is left out of the
+    // hub's heartbeat replay (ApiSessionClient.setHandoffHeldSource).
+    if (typeof apiSession.setHandoffHeldSource === 'function') apiSession.setHandoffHeldSource(() => [...preparingLocalIds]);
     const cancelledWhilePreparing = new Set<string>();
     // LocalIds whose owner pressed Steer while image preparation was still in
     // flight, mapped to the streaming generation observed at request time.

@@ -48,8 +48,9 @@ function makeClient() {
         sendAgentMessage: vi.fn(),
         keepAlive: vi.fn(),
         emitMessagesConsumed: vi.fn(),
-        notePromptWritten: vi.fn(() => true),
-        notePromptNativeId: vi.fn()
+        notePromptWritten: vi.fn((_localIds: string[], _text?: string, _nativeId?: string) => true),
+        notePromptNativeId: vi.fn(),
+        notePromptSession: vi.fn()
     };
 }
 
@@ -113,19 +114,19 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
         const client = makeClient();
         const session = makeSession(queue, client);
         queue.push('hello', { permissionMode: 'default' }, 'first');
-        const seen: Array<{ told: number; delivered: string | null | undefined }> = [];
+        const seen: Array<{ told: number; delivered: string | null | undefined; under: string | undefined }> = [];
         claudeRemoteMock
             .mockImplementationOnce(async (opts) => {
                 await opts.nextMessage();
                 throw new Error('spawn failed');
             })
             .mockImplementationOnce(async (opts) => {
-                const delivered = (await opts.nextMessage())?.message;
+                const next = await opts.nextMessage();
                 // Sent, and the agent has not said it took it: the hub has been told nothing.
-                seen.push({ told: client.emitMessagesConsumed.mock.calls.length, delivered });
-                // The agent files the prompt under the uuid it is submitted with: the record is named by it.
-                opts.onInputSubmitted?.('native-uuid');
-                opts.onInputAccepted('native-uuid');
+                seen.push({ told: client.emitMessagesConsumed.mock.calls.length, delivered: next?.message, under: next?.inputUuid });
+                // The agent files the prompt under the uuid it is submitted with — the very id it was sent under.
+                opts.onInputSubmitted?.(next?.inputUuid ?? 'native-uuid');
+                opts.onInputAccepted(next?.inputUuid ?? 'native-uuid');
                 await opts.onReady();
                 triggerSwitch(client);
             });
@@ -133,10 +134,14 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
             const { claudeRemoteLauncher } = await import('./claudeRemoteLauncher');
             await claudeRemoteLauncher(session);
             // The prompt that was not taken was not dropped either: it was the next run's to send.
-            expect(seen).toEqual([{ told: 0, delivered: 'hello' }]);
-            // Written down as about to go out — with the text that went — each time it was sent.
-            expect(client.notePromptWritten.mock.calls).toEqual([[['first'], 'hello'], [['first'], 'hello']]);
-            expect(client.notePromptNativeId.mock.calls).toEqual([[['first'], 'native-uuid']]);
+            expect(seen).toEqual([{ told: 0, delivered: 'hello', under: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+            // Written down as about to go out — with the text that goes and the id it goes under — each time it is
+            // sent, and so before it: the process that comes after a crash finds the prompt by that id.
+            const written = client.notePromptWritten.mock.calls as unknown as Array<[string[], string, string]>;
+            expect(written.map(([ids, text]) => [ids, text])).toEqual([[['first'], 'hello'], [['first'], 'hello']]);
+            expect(written[1][2]).toBe(seen[0].under);
+            expect(written[0][2]).toMatch(/^[0-9a-f-]{36}$/);
+            expect(client.notePromptNativeId.mock.calls).toEqual([]);
             expect(client.emitMessagesConsumed.mock.calls).toEqual([[['first']]]);
         } finally {
             session.stopKeepAlive();
@@ -271,12 +276,52 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
             await claudeRemoteLauncher(session);
             expect(delivered).toEqual(['first', command, 'follow-up']);
             expect(claudeRemoteMock).toHaveBeenCalledTimes(1);
-            // The command is not written down as sent: Claude Code does not log the text it was sent, so there would
-            // be nothing to find. It is the prompts that are looked up after a crash.
-            expect(client.notePromptWritten.mock.calls).toEqual([
+            // The command is not written down as sent: the launcher follows /compact and /clear by their outcome, not
+            // by the agent's record. The prompts are written down — with the text that goes and the id it goes under.
+            expect(client.notePromptWritten.mock.calls.map(([ids, text]) => [ids, text])).toEqual([
                 [['first'], 'first'],
                 [['follow-up'], 'follow-up'],
             ]);
+            for (const [, , inputUuid] of client.notePromptWritten.mock.calls as unknown as Array<[string[], string, string]>) {
+                expect(inputUuid).toMatch(/^[0-9a-f-]{36}$/)
+            }
+        } finally {
+            session.stopKeepAlive();
+        }
+    });
+
+    it('writes a slash command down under the id it is sent with, and names the session once the agent has said which it is', async () => {
+        // Until 2026-12-24 a slash command was not written down at all: Claude Code logs it as XML, in a layout that
+        // differs between versions, so it could not be found again by its text. It keeps the id it was sent with.
+        const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode));
+        const client = makeClient();
+        const session = makeSession(queue, client);
+        session.claudeArgs = ['--disable-slash-commands'];
+        queue.push('/deploy staging', { permissionMode: 'default' }, 'cmd');
+        let sentUnder: string | undefined;
+        claudeRemoteMock.mockImplementationOnce(async (opts) => {
+            const next = await opts.nextMessage();
+            sentUnder = next?.inputUuid;
+            // A session the agent creates with this prompt says which it is only once the prompt has gone out.
+            opts.onSessionFound('native-new');
+            opts.onInputSubmitted?.(next!.inputUuid!);
+            opts.onInputAccepted(next!.inputUuid!);
+            await opts.onReady();
+            triggerSwitch(client);
+        });
+        try {
+            const { claudeRemoteLauncher } = await import('./claudeRemoteLauncher');
+            await claudeRemoteLauncher(session);
+            // Written down as about to go out — the text that goes, and the id it goes under, which is the id it
+            // is sent with.
+            expect(client.notePromptWritten.mock.calls).toHaveLength(1);
+            const [ids, text, inputUuid] = client.notePromptWritten.mock.calls[0]!;
+            expect([ids, text]).toEqual([['cmd'], '/deploy staging']);
+            expect(inputUuid).toMatch(/^[0-9a-f-]{36}$/);
+            expect(sentUnder).toBe(inputUuid);
+            // And the record is told which session it went into, while the turn is only beginning.
+            expect(client.notePromptSession.mock.calls).toEqual([[['cmd']]]);
+            expect(client.emitMessagesConsumed.mock.calls).toEqual([[['cmd']]]);
         } finally {
             session.stopKeepAlive();
         }
