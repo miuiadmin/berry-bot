@@ -133,8 +133,9 @@ if [ "$DRY" != 1 ]; then
                 "$f"
         done
     fi
-    rm -f "$SERVICE_DIR/$OLD_UNIT"
     systemctl disable "$OLD_UNIT" >/dev/null 2>&1 || true
+    rm -f "$SERVICE_DIR/$OLD_UNIT"
+    rm -f /etc/systemd/system/multi-user.target.wants/hapi-hub.service 2>/dev/null || true
     systemctl daemon-reload
     systemctl enable "$NEW_UNIT" >/dev/null 2>&1 || true
     systemctl reset-failed "$NEW_UNIT" >/dev/null 2>&1 || true

@@ -126,7 +126,6 @@ export const LEGACY_HAPI_MIGRATION_FILES = [
     'hub/src/hubUpgrade/executor.ts',
     'shared/src/scratchlistAttachments.ts',
     'deploy/scripts/swap-hub.sh',
-    'deploy/scripts/deploy-local.sh',
     'deploy/scripts/migrate-local-naming.sh',
     'deploy/scripts/migrate-hub-naming.sh',
 ]

@@ -25,9 +25,6 @@ set -euo pipefail
 VERSION=""
 VPS="${VPS:-root@121.205.88.108}"
 MAX_RERUNS="${MAX_RERUNS:-2}"
-SERVICE="hapi-hub"
-BIN="/usr/local/bin/hapi"
-DATA_DIR="/root/.hapi"
 HUB_HEALTH="${HUB_HEALTH:-https://berry.ucyy.cn/health}"
 WEB_DIR_BASE="/var/www"
 
@@ -173,7 +170,9 @@ done
 # The repo's swap-hub.sh (version guard, lock, receipt, rollback) is kept in step with the VPS copy.
 ssh -S "$SOCK" "$VPS" 'test -f /root/deploy/swap-hub.sh && cp /root/deploy/swap-hub.sh "/root/deploy/swap-hub.sh.bak-$(date +%Y%m%d-%H%M%S)" || true'
 rsync -az -e "ssh -S $SOCK" deploy/scripts/swap-hub.sh "$VPS:/root/deploy/swap-hub.sh"
-ssh -S "$SOCK" "$VPS" "chmod +x /root/deploy/swap-hub.sh && /root/deploy/swap-hub.sh --tag $TAG --expect-app-version $VERSION --service $SERVICE --bin $BIN --data-dir $DATA_DIR --asset $REMOTE_ASSET --sha256 $SHA"
+# swap-hub.sh defaults are the real names now (berry-hub / /usr/local/bin/berry-bot / /root/.berry-bot); passing the
+# pre-rename --service/--bin/--data-dir would target a unit that no longer exists.
+ssh -S "$SOCK" "$VPS" "chmod +x /root/deploy/swap-hub.sh && /root/deploy/swap-hub.sh --tag $TAG --expect-app-version $VERSION --asset $REMOTE_ASSET --sha256 $SHA"
 
 # ------------------------------------------------------------------------ web
 log "building and swapping web"
