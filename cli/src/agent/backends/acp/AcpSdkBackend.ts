@@ -1066,9 +1066,9 @@ export class AcpSdkBackend implements AgentBackend {
             // the agent showed no sign of the prompt, so the failure is about delivery and not about the turn.
             //
             // `onStall` receives how long the agent has sent nothing, while the request is unanswered: first after three
-            // minutes, then every five (`TurnStallWatch`). It says what an open turn does not — whether anything is
-            // still happening in it.
-            timing?: { onSent?: () => void; onAnswered?: () => void; onTaken?: () => void; onStall?: (silentMs: number) => void }
+            // minutes, then every five (`TurnStallWatch`), six times at most — the last one says so. It says what an
+            // open turn does not — whether anything is still happening in it.
+            timing?: { onSent?: () => void; onAnswered?: () => void; onTaken?: () => void; onStall?: (silentMs: number, last: boolean) => void }
         }
     ): Promise<boolean> {
         if (!this.transport) {
@@ -1119,7 +1119,7 @@ export class AcpSdkBackend implements AgentBackend {
             }
         };
         this.promptTakenListener = noteTaken;
-        const stallWatch = new TurnStallWatch((silentMs) => options?.timing?.onStall?.(silentMs));
+        const stallWatch = new TurnStallWatch((silentMs, last) => options?.timing?.onStall?.(silentMs, last));
         this.promptActivityMark = stallWatch.activity;
 
         try {

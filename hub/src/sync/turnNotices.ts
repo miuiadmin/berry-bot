@@ -176,12 +176,18 @@ export function turnEndNotice(agent: string, reading: TurnEndReading): string | 
     }
 }
 
+/** How many times the silences of one turn are spoken of — the same number the launcher's own watch keeps to (cli
+ *  `TURN_STALL_MAX_NOTICES`): a turn left open for hours on a tool call must not fill the chat with the same line.
+ *  The last one says so. */
+export const HUB_TURN_STALL_MAX_NOTICES = 6
+
 /** The sentence the launcher's own watch uses (cli `turnStalledNotice`), so one silence reads the same whichever side says it. */
-export function turnStallNotice(agent: string, silentMs: number): string {
+export function turnStallNotice(agent: string, silentMs: number, last = false): string {
     const minutes = Math.max(1, Math.floor(silentMs / 60_000))
     return `${agent} has sent nothing for ${minutes} minute${minutes === 1 ? '' : 's'} and the turn is still open. `
         + 'It may be waiting on the model or running a long tool call. If this goes on for far longer than usual, '
         + 'stop the turn and send the message again.'
+        + (last ? ` This is the last time it is said until ${agent} sends something; the turn stays open until it is stopped.` : '')
 }
 
 function hasPendingRequests(session: Session): boolean {
@@ -201,6 +207,7 @@ export type TurnNoticesDeps = {
 export class TurnNotices {
     private readonly abortedAtBySessionId = new Map<string, number>()
     private readonly nextStallNoticeAtBySessionId = new Map<string, number>()
+    private readonly stallNoticesBySessionId = new Map<string, number>()
     private readonly now: () => number
 
     constructor(private readonly deps: TurnNoticesDeps) {
@@ -225,25 +232,33 @@ export class TurnNotices {
         if (text !== null) this.say(sessionId, text)
     }
 
-    /** On the hub's inactivity tick: one line per open turn that has gone quiet, then one every five minutes. */
+    /** On the hub's inactivity tick: one line per open turn that has gone quiet, then one every five minutes, six times at most. */
     sweep(): void {
         const now = this.now()
         const open = this.deps.turnSilences(now)
         const openIds = new Set<string>()
         for (const { sessionId, silentMs } of open) {
             openIds.add(sessionId)
-            if (silentMs < HUB_TURN_STALL_FIRST_NOTICE_MS) continue
+            const said = this.stallNoticesBySessionId.get(sessionId) ?? 0
+            // The first line of a turn waits six minutes; a silence that follows it is worth a repeat's worth, and is
+            // counted from whatever came last (a line, or something the agent produced).
+            if (silentMs < (said === 0 ? HUB_TURN_STALL_FIRST_NOTICE_MS : HUB_TURN_STALL_REPEAT_MS)) continue
+            if (said >= HUB_TURN_STALL_MAX_NOTICES) continue
             const nextAt = this.nextStallNoticeAtBySessionId.get(sessionId)
             if (nextAt !== undefined && now < nextAt) continue
             const session = this.deps.getSession(sessionId)
             if (!session?.active || now - session.activeAt > HEARTBEAT_FRESH_MS) continue
             // A question or a permission is on screen: the turn is waiting on the person, not gone quiet.
             if (hasPendingRequests(session)) continue
-            this.say(sessionId, turnStallNotice(agentName(session), silentMs))
+            this.say(sessionId, turnStallNotice(agentName(session), silentMs, said + 1 >= HUB_TURN_STALL_MAX_NOTICES))
+            this.stallNoticesBySessionId.set(sessionId, said + 1)
             this.nextStallNoticeAtBySessionId.set(sessionId, now + HUB_TURN_STALL_REPEAT_MS)
         }
         for (const sessionId of this.nextStallNoticeAtBySessionId.keys()) {
             if (!openIds.has(sessionId)) this.nextStallNoticeAtBySessionId.delete(sessionId)
+        }
+        for (const sessionId of this.stallNoticesBySessionId.keys()) {
+            if (!openIds.has(sessionId)) this.stallNoticesBySessionId.delete(sessionId)
         }
         for (const [sessionId, at] of this.abortedAtBySessionId) {
             if (now - at > ABORT_RELEVANT_MS) this.abortedAtBySessionId.delete(sessionId)

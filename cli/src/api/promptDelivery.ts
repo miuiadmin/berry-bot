@@ -52,8 +52,8 @@ export type PromptDeliveryDeps = {
     readonly queue: Pick<MessageQueue2<unknown>, 'isClosed' | 'commitBatch' | 'markBatchDispatched' | 'finishBatchDispatch' | 'releaseBatch' | 'unshiftBatch' | 'settleBatchIndeterminate'>;
     readonly batch: Pick<CollectedQueueBatch<unknown>, 'items' | 'mode' | 'isolate'>;
     readonly record?: PromptDeliveryRecord;
-    /** For `timing.onStall`: the agent has sent nothing for this long while the prompt is unanswered (`PromptSendSettler.noteStalled`). */
-    readonly onStall?: (silentMs: number) => void;
+    /** For `timing.onStall`: the agent has sent nothing for this long while the prompt is unanswered (`PromptSendSettler.noteStalled`); `last` when it is the last time this silence is spoken of. */
+    readonly onStall?: (silentMs: number, last?: boolean) => void;
 };
 
 /** Where a prompt that never reached the agent is given back to. */
@@ -104,7 +104,7 @@ export class PromptDelivery {
     };
 
     /** What `AcpSdkBackend.prompt` takes for this send: `shouldSend` and `timing`. */
-    get promptOptions(): { shouldSend: () => boolean; timing: { onSent: () => void; onTaken: () => void; onStall?: (silentMs: number) => void } } {
+    get promptOptions(): { shouldSend: () => boolean; timing: { onSent: () => void; onTaken: () => void; onStall?: (silentMs: number, last?: boolean) => void } } {
         const onStall = this.deps.onStall;
         return {
             shouldSend: this.shouldSend,
@@ -289,12 +289,16 @@ export const promptOutcomeUnknownNotice = (agent: string): string =>
  * Said while the turn is still open and the agent has sent nothing for a while. What is known, in the order a person
  * needs it: how long, that the turn has not ended, what it can be, and what to do if it is not any of those.
  */
-export const turnStalledNotice = (agent: string, silentMs: number): string => {
+export const turnStalledNotice = (agent: string, silentMs: number, last = false): string => {
     const minutes = Math.max(1, Math.round(silentMs / 60_000));
     return `${agent} has sent nothing for ${minutes} minute${minutes === 1 ? '' : 's'} and the turn is still open. `
         + 'It may be waiting on the model or running a long tool call. '
-        + 'If this goes on for far longer than usual, stop the turn and send the message again.';
+        + 'If this goes on for far longer than usual, stop the turn and send the message again.'
+        + (last ? ` This is the last time it is said until ${agent} sends something; the turn stays open until it is stopped.` : '');
 };
+
+// One silence is spoken of six times at most, here and on the hub (`TURN_STALL_MAX_NOTICES`, `hub/src/sync/turnNotices.ts`):
+// a turn left open for hours must not fill the chat with the same line.
 
 /** What may be said of a prompt, for the once-a-minute pacing: how a send ended, that its record could not be made, or that the turn went quiet. */
 export type PromptNoticeKind = PromptSendOutcome | 'not-recorded' | 'stalled';
@@ -326,8 +330,8 @@ export class PromptSendSettler {
      * Paced like every other notice — the backend already spaces them minutes apart, the pacing only guards against two
      * prompts of one launcher speaking at once.
      */
-    readonly onStall = (silentMs: number): void => {
-        this.sayOnce('stalled', turnStalledNotice(this.opts.agent, silentMs));
+    readonly onStall = (silentMs: number, last = false): void => {
+        this.sayOnce('stalled', turnStalledNotice(this.opts.agent, silentMs, last));
     };
 
     /** A prompt reached the agent: the next failure of any kind is news again, and the next retry starts from a second. */

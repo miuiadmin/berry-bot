@@ -310,6 +310,12 @@ describe('PromptSendSettler', () => {
         expect(said).toHaveLength(2);
         // One minute reads as one minute; so does anything under it.
         expect(turnStalledNotice('DSH', 20_000)).toContain('DSH has sent nothing for 1 minute and');
+        expect(turnStalledNotice('DSH', 20_000)).not.toContain('last time');
+        // The last line of one silence says that it is the last.
+        vi.advanceTimersByTime(60_000);
+        settler.onStall(31 * 60_000, true);
+        expect(said[2]).toBe(turnStalledNotice('Copilot', 31 * 60_000, true));
+        expect(said[2]).toContain('This is the last time it is said until Copilot sends something');
     });
 
     it('gives a prompt back to the queue when no fresh agent could be brought up, and waits before it may go again', async () => {

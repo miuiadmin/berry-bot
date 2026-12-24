@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AcpSdkBackend } from './AcpSdkBackend';
-import { TURN_STALL_CHECK_MS, TURN_STALL_FIRST_NOTICE_MS, TURN_STALL_REPEAT_MS, TurnStallWatch } from './turnStall';
+import { TURN_STALL_CHECK_MS, TURN_STALL_FIRST_NOTICE_MS, TURN_STALL_MAX_NOTICES, TURN_STALL_REPEAT_MS, TurnStallWatch } from './turnStall';
 
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
@@ -57,6 +57,31 @@ describe('TurnStallWatch', () => {
         // One that could not be shown does not end the watch: the next is still on its way.
         vi.advanceTimersByTime(1_000);
         expect(said).toHaveBeenCalledTimes(2);
+    });
+
+    it('speaks of a turn\'s silences six times at most, the sixth saying it is the last; after the first, a new silence is a repeat\'s worth', () => {
+        vi.useFakeTimers();
+        const said: Array<[number, boolean]> = [];
+        const watch = new TurnStallWatch((silentMs, last) => { said.push([silentMs, last]); }, { firstNoticeMs: 3_000, repeatMs: 1_000, checkMs: 250 });
+        watch.start();
+        vi.advanceTimersByTime(2_750);
+        expect(said).toHaveLength(0);
+        vi.advanceTimersByTime(500);
+        expect(said).toHaveLength(1);
+        // The agent speaks: the silence that follows is counted from there — and is worth a repeat, not a first.
+        watch.activity();
+        vi.advanceTimersByTime(750);
+        expect(said).toHaveLength(1);
+        vi.advanceTimersByTime(500);
+        expect(said).toHaveLength(2);
+        // Then quiet for the rest of the turn: a turn left open for hours must not fill the chat with the same line.
+        for (let second = 0; second < 30; second += 1) vi.advanceTimersByTime(1_000);
+        expect(said).toHaveLength(TURN_STALL_MAX_NOTICES);
+        expect(said.map(([, last]) => last)).toEqual([false, false, false, false, false, true]);
+        watch.activity();
+        vi.advanceTimersByTime(5_000);
+        expect(said).toHaveLength(TURN_STALL_MAX_NOTICES);
+        watch.stop();
     });
 
     it('spaces the notices minutes apart: three first, then every five, measured four times a minute', () => {

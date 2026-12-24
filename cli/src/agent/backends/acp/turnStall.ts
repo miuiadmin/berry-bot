@@ -20,11 +20,18 @@ export const TURN_STALL_FIRST_NOTICE_MS = 3 * 60_000;
 export const TURN_STALL_REPEAT_MS = 5 * 60_000;
 /** How often the silence is measured. */
 export const TURN_STALL_CHECK_MS = 15_000;
+/**
+ * How many times the silences of one turn are spoken of: the first after `TURN_STALL_FIRST_NOTICE_MS`, then one every
+ * `TURN_STALL_REPEAT_MS`, and then the watch is quiet for the rest of the turn. A turn left open for hours on a tool
+ * call must not fill the chat with the same line; the last notice says that it is the last.
+ */
+export const TURN_STALL_MAX_NOTICES = 6;
 
 export type TurnStallWatchOptions = {
     firstNoticeMs?: number;
     repeatMs?: number;
     checkMs?: number;
+    maxNotices?: number;
     now?: () => number;
 };
 
@@ -36,12 +43,13 @@ export type TurnStallWatchOptions = {
 export class TurnStallWatch {
     private lastActivityAt = 0;
     private nextNoticeMs = 0;
+    private said = 0;
     private timer: ReturnType<typeof setInterval> | undefined;
     private readonly now: () => number;
 
     constructor(
-        /** Receives how long the agent has been silent, in ms. */
-        private readonly say: (silentMs: number) => void,
+        /** Receives how long the agent has been silent, in ms, and whether this is the last time it is said. */
+        private readonly say: (silentMs: number, last: boolean) => void,
         private readonly opts: TurnStallWatchOptions = {}
     ) {
         this.now = opts.now ?? Date.now;
@@ -50,12 +58,16 @@ export class TurnStallWatch {
     /** The agent said something. An arrow field: the backend keeps it and calls it unbound. */
     readonly activity = (): void => {
         this.lastActivityAt = this.now();
+        // The silence is counted from here again. Once one notice has been said in this turn, the next silence is
+        // worth a repeat, not a first: three minutes is news at the start of a turn, not after it has gone quiet before.
+        if (this.said > 0) this.nextNoticeMs = this.opts.repeatMs ?? TURN_STALL_REPEAT_MS;
     };
 
     /** The request is on its way to the agent: the silence is counted from here. */
     start(): void {
         this.lastActivityAt = this.now();
         this.nextNoticeMs = this.opts.firstNoticeMs ?? TURN_STALL_FIRST_NOTICE_MS;
+        this.said = 0;
         this.stop();
         this.timer = setInterval(() => this.check(), this.opts.checkMs ?? TURN_STALL_CHECK_MS);
         this.timer.unref?.();
@@ -70,9 +82,12 @@ export class TurnStallWatch {
     private check(): void {
         const silentMs = this.now() - this.lastActivityAt;
         if (silentMs < this.nextNoticeMs) return;
+        const max = this.opts.maxNotices ?? TURN_STALL_MAX_NOTICES;
+        if (this.said >= max) return;
+        this.said += 1;
         this.nextNoticeMs += this.opts.repeatMs ?? TURN_STALL_REPEAT_MS;
         try {
-            this.say(silentMs);
+            this.say(silentMs, this.said >= max);
         } catch (error) {
             // A notice that could not be shown must not take the turn down with it.
             logger.debug('[ACP] stall notice failed:', error instanceof Error ? error.message : String(error));

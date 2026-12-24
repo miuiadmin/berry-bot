@@ -7,6 +7,7 @@ import type { EventPublisher } from './eventPublisher'
 import { SessionCache } from './sessionCache'
 import {
     HUB_TURN_STALL_FIRST_NOTICE_MS,
+    HUB_TURN_STALL_MAX_NOTICES,
     HUB_TURN_STALL_REPEAT_MS,
     TurnNotices,
     readTurnEnd,
@@ -274,6 +275,48 @@ describe('TurnNotices.sweep', () => {
         expect(storedNotices(store, session.id)[1]).toContain('for 11 minutes')
     })
 
+    it('speaks of a turn\'s silences six times at most, the sixth saying so, however much the agent then produces', () => {
+        const { store, cache, session, notices, advance, heartbeat } = setupAndTrack()
+        openTurn(cache, session.id, Date.now())
+        // An hour, swept every five minutes with the process still answering.
+        for (let i = 0; i < 12; i += 1) {
+            advance(5 * MINUTE)
+            heartbeat()
+            notices.sweep()
+        }
+        const lines = storedNotices(store, session.id)
+        expect(lines).toHaveLength(HUB_TURN_STALL_MAX_NOTICES)
+        expect(lines[4]).not.toContain('last time')
+        expect(lines[5]).toContain('This is the last time it is said until')
+        // Something produced after the last line does not start the count over within the same turn.
+        cache.recordAgentProgress(session.id, Date.now())
+        advance(5 * MINUTE)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(6)
+    })
+
+    it('after the first line, a new silence of the same turn is five minutes in, counted from whatever came last', () => {
+        const { store, cache, session, notices, advance, heartbeat } = setupAndTrack()
+        openTurn(cache, session.id, Date.now())
+        advance(HUB_TURN_STALL_FIRST_NOTICE_MS)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(1)
+        cache.recordAgentProgress(session.id, Date.now())
+        advance(HUB_TURN_STALL_REPEAT_MS - MINUTE)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(1)
+        advance(MINUTE)
+        heartbeat()
+        notices.sweep()
+        const again = storedNotices(store, session.id)
+        expect(again).toHaveLength(2)
+        expect(again[1]).toContain('for 5 minutes')
+        expect(again[1]).not.toContain('last time')
+    })
+
     it('is quiet again as soon as the agent produces something, and for good once the turn closes', () => {
         const { store, cache, session, notices, advance, heartbeat } = setupAndTrack()
         const start = Date.now()
@@ -282,9 +325,10 @@ describe('TurnNotices.sweep', () => {
         heartbeat()
         notices.sweep()
         expect(storedNotices(store, session.id)).toHaveLength(1)
-        // A launcher's own line is a stored row: it counts as progress and starts the clock over.
+        // A launcher's own line is a stored row: it counts as progress and starts the clock over — from here the
+        // next silence of this turn is a repeat's worth, so nothing is said at four minutes.
         cache.recordAgentProgress(session.id, start + 6 * MINUTE)
-        advance(5 * MINUTE)
+        advance(HUB_TURN_STALL_REPEAT_MS - MINUTE)
         heartbeat()
         notices.sweep()
         expect(storedNotices(store, session.id)).toHaveLength(1)
