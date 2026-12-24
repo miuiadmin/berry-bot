@@ -1,11 +1,13 @@
 import * as shutdown from '@/modules/common/remote/settleAcpLauncherShutdown';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCopilotBackend } from './utils/copilotBackend';
 import { expectAcpKill } from '@/test/expectAcpKill';
 import type { CopilotSession } from './session';
 import { CopilotRemoteLauncher } from './copilotRemoteLauncher';
 import type { AgentMessage } from '@/agent/types';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { ACP_NOT_DISPATCHED_SYMBOL, markAcpIndeterminate } from '@/agent/backends/acp/AcpStdioTransport';
+import { PROMPT_NOT_RECORDED_NOTICE } from '@/api/promptDelivery';
 import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import type { RemoteLauncherTerminalHandlers } from '@/modules/common/remote/RemoteLauncherBase';
 
@@ -17,9 +19,16 @@ const abortHarness = vi.hoisted(() => {
     let cancelAllRejects = false;
     let cancelAllHook: (() => Promise<void>) | null = null;
     let cancelPromptSettles = true;
+    let takenSignHeld = false;
     const cancelAllEntered = new Promise<void>((resolve) => { resolveCancelAllEntered = resolve; });
     return {
         prompts: [] as Array<Array<{ type: string; text: string }>>,
+        /** The waiting prompt's `timing.onTaken`, while its sign is held. */
+        takenSign: null as (() => void) | null,
+        /** What the fake agent does with the request it is sent next: nothing, or an error — after a sign of the prompt, if `sign`. */
+        nextPrompt: null as { error: Error; sign?: boolean } | null,
+        /** `true` while a retry wait is under way, for a test that wants to look at the queue meanwhile. */
+        failNextPrompt: (error: Error, sign = false) => { abortHarness.nextPrompt = { error, sign }; },
         backends: [] as Array<Record<string, ReturnType<typeof vi.fn>>>,
         cancelAllEntered,
         setCancelAllGated: (gated: boolean) => { cancelAllGated = gated; },
@@ -30,6 +39,11 @@ const abortHarness = vi.hoisted(() => {
         runCancelAllHook: () => cancelAllHook?.(),
         setCancelPromptSettles: (settles: boolean) => { cancelPromptSettles = settles; },
         cancelPromptSettles: () => cancelPromptSettles,
+        /** The fake agent stops showing it has a prompt (the `onTaken` hook) until let go of it. */
+        holdTakenSign: () => { takenSignHeld = true; },
+        takenSignHeld: () => takenSignHeld,
+        /** The fake agent shows it has the prompt it was sent last. */
+        showTakenSign: () => { takenSignHeld = false; abortHarness.takenSign?.(); },
         settleActivePrompt: () => { resolveActivePrompt?.(); resolveActivePrompt = null; },
         waitActivePrompt: () => new Promise<void>((resolve) => { resolveActivePrompt = resolve; }),
         gateCancelAll: () => new Promise<void>((resolve) => { releaseCancelAll = resolve; }),
@@ -49,9 +63,27 @@ vi.mock('./utils/copilotBackend', () => ({
             getThoughtLevelConfigOption: vi.fn(() => undefined),
             getConfigOptionByCategory: vi.fn(),
             getSessionModelsMetadata: vi.fn(),
-            prompt: vi.fn(async (_id: string, content: Array<{ type: string; text: string }>) => {
+            prompt: vi.fn(async (
+                _id: string,
+                content: Array<{ type: string; text: string }>,
+                _onUpdate: unknown,
+                options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } },
+            ): Promise<boolean> => {
+                if (options?.shouldSend && !options.shouldSend()) return false;
                 abortHarness.prompts.push(content);
+                // The agent's stdin took the request, and it shows it has the prompt at once — unless the test holds
+                // that sign, to look at the stretch between the two.
+                options?.timing?.onSent?.();
+                const next = abortHarness.nextPrompt;
+                abortHarness.nextPrompt = null;
+                if (next) {
+                    if (next.sign) options?.timing?.onTaken?.();
+                    throw next.error;
+                }
+                if (abortHarness.takenSignHeld()) abortHarness.takenSign = options?.timing?.onTaken ?? null;
+                else options?.timing?.onTaken?.();
                 await abortHarness.waitActivePrompt();
+                return true;
             }),
             cancelPrompt: vi.fn(async () => {
                 if (abortHarness.cancelPromptSettles()) abortHarness.settleActivePrompt();
@@ -282,6 +314,9 @@ function createAbortSession(queue: MessageQueue2<CopilotTestMode>) {
             getMetadata: () => ({}),
             updateMetadata: vi.fn(),
             emitMessagesConsumed: vi.fn(),
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn(),
         },
         queue,
         sessionId: null as string | null,
@@ -305,6 +340,8 @@ beforeEach(() => {
     abortHarness.setCancelAllHook(null);
     abortHarness.setCancelPromptSettles(true);
     abortHarness.prompts.length = 0;
+    abortHarness.showTakenSign();
+    abortHarness.failNextPrompt; // (the next-prompt slot is cleared by the prompt that reads it)
 });
 
 describe('CopilotRemoteLauncher Abort queue preservation', () => {
@@ -1015,5 +1052,114 @@ describe('CopilotRemoteLauncher effort', () => {
         await internals.applyQueuedEffort('s', { effort: 'high' });
 
         expect(setConfigOption).toHaveBeenCalledWith('s', 'reasoning_effort', 'high');
+    });
+});
+
+describe('CopilotRemoteLauncher prompt delivery', () => {
+    /** A launcher whose fake Copilot holds one prompt until the test lets it finish. */
+    async function started() {
+        const queue = new MessageQueue2<CopilotTestMode>((mode) => mode.permissionMode);
+        const consumed = vi.fn();
+        queue.onBatchConsumed = consumed;
+        const { session, rpcHandlers } = createAbortSession(queue);
+        const launcher = new CopilotRemoteLauncher(session as never, {});
+        const launched = launcher.launch().catch((error: unknown) => error);
+        await vi.waitFor(() => expect(rpcHandlers.has(RPC_METHODS.Abort)).toBe(true));
+        queue.push('A', { permissionMode: 'default' }, 'id-a');
+        return { queue, consumed, session, launched, finish: async () => { queue.close(); abortHarness.settleActivePrompt(); await launched; } };
+    }
+
+    function notDispatched(message: string): Error {
+        return Object.assign(markAcpIndeterminate(new Error(message)), { [ACP_NOT_DISPATCHED_SYMBOL]: true });
+    }
+
+    const statusLines = (session: ReturnType<typeof createAbortSession>['session']): string[] =>
+        session.sendSessionEvent.mock.calls.map(([event]) => event).filter((event) => event.type === 'message').map((event) => event.message);
+
+    afterEach(() => {
+        abortHarness.showTakenSign();
+        abortHarness.nextPrompt = null;
+    });
+
+    it('does not tell the hub "consumed" until Copilot shows it has the prompt', async () => {
+        abortHarness.holdTakenSign();
+        const { consumed, finish } = await started();
+        try {
+            await vi.waitFor(() => expect(abortHarness.prompts).toHaveLength(1));
+            // Written toward the agent — on its way is not in its hands.
+            expect(consumed).not.toHaveBeenCalled();
+
+            abortHarness.showTakenSign();
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']);
+        } finally {
+            await finish();
+        }
+    });
+
+    it('gives the prompt back and sends it again when the request never reached Copilot', async () => {
+        abortHarness.failNextPrompt(notDispatched('ACP transport is closed'));
+        const { queue, consumed, session, finish } = await started();
+        try {
+            // Failed once; nothing was consumed, and the prompt is back in the launcher's queue, waiting to go again.
+            await vi.waitFor(() => expect(statusLines(session).some((line) => line.startsWith('Copilot could not be reached'))).toBe(true), { timeout: 3000 });
+            expect(consumed).not.toHaveBeenCalled();
+            expect(queue.pendingLocalIds()).toEqual(['id-a']);
+
+            // Sent again by itself, and consumed when Copilot shows it has it.
+            await vi.waitFor(() => expect(abortHarness.prompts).toHaveLength(2), { timeout: 4000 });
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']);
+        } finally {
+            await finish();
+        }
+    });
+
+    it('keeps the prompt as "outcome unknown" and tells the hub when the line failed after a write, before any sign of it', async () => {
+        abortHarness.holdTakenSign();
+        abortHarness.failNextPrompt(markAcpIndeterminate(new Error('transport closed')));
+        const { queue, consumed, session, finish } = await started();
+        try {
+            await vi.waitFor(() => expect(session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['id-a']));
+            expect(consumed).not.toHaveBeenCalled();
+            expect(statusLines(session)).toContainEqual(expect.stringContaining('not being sent again on a guess'));
+            // Run again by no one: out of the queue, answered "unknown" to a verification.
+            expect(queue.pendingLocalIds()).toEqual([]);
+            expect(queue.verifyLocalId('id-a')).toBe('unknown');
+            await new Promise<void>(resolve => setTimeout(resolve, 30));
+            expect(abortHarness.prompts).toHaveLength(1);
+        } finally {
+            await finish();
+        }
+    });
+
+    it("reports Copilot's own error for a request it answered as a failed turn, and counts the prompt taken", async () => {
+        abortHarness.failNextPrompt(Object.assign(new Error('rate limited'), { code: -32000 }));
+        const { queue, consumed, session, finish } = await started();
+        try {
+            await vi.waitFor(() => expect(statusLines(session)).toContainEqual('Copilot prompt failed: rate limited'));
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']);
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled();
+            expect(queue.pendingLocalIds()).toEqual([]);
+        } finally {
+            await finish();
+        }
+    });
+
+    it('does not send a prompt that could not be written down first, and says so once', async () => {
+        const { queue, consumed, session, finish } = await started();
+        (session.client.notePromptWritten as ReturnType<typeof vi.fn>).mockReturnValue(false);
+        try {
+            await vi.waitFor(() => expect(statusLines(session)).toContainEqual(PROMPT_NOT_RECORDED_NOTICE), { timeout: 3000 });
+            // Asked again after the wait, and said nothing new the second time.
+            await vi.waitFor(() => expect(queue.size()).toBe(1));
+            expect(abortHarness.prompts).toHaveLength(0);
+            expect(consumed).not.toHaveBeenCalled();
+
+            (session.client.notePromptWritten as ReturnType<typeof vi.fn>).mockReturnValue(true);
+            await vi.waitFor(() => expect(abortHarness.prompts).toHaveLength(1), { timeout: 4000 });
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']);
+            expect(statusLines(session).filter((line) => line === PROMPT_NOT_RECORDED_NOTICE)).toHaveLength(1);
+        } finally {
+            await finish();
+        }
     });
 });

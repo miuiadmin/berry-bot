@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import type { ZcodeMode } from './types'
 
@@ -16,6 +16,10 @@ const harness = vi.hoisted(() => ({
     resumeConfig: null as unknown,
     prompts: [] as unknown[][],
     promptErrorQueue: [] as unknown[],
+    /** While set, the fake agent takes a request off stdin but does not show it has the prompt. */
+    takenSignHeld: false,
+    /** Lets the fake agent show the sign it was holding. */
+    releaseSign: null as null | (() => void),
     initializeErrorQueue: [] as unknown[],
     resumeError: null as Error | null,
     resumeSupported: true,
@@ -81,7 +85,15 @@ vi.mock('./utils/zcodeBackend', () => ({
                 if (harness.resumeError) throw harness.resumeError
                 return config.sessionId
             }),
-            prompt: vi.fn(async (_sessionId: string, content: unknown[], onUpdate: (message: unknown) => void) => {
+            // Shaped like the real one: the record is the launcher's to make (`shouldSend`), the agent's stdin
+            // takes the request (`onSent`), and it shows it has the prompt (`onTaken`) — unless a test holds that sign.
+            prompt: vi.fn(async (
+                _sessionId: string,
+                content: unknown[],
+                onUpdate: (message: unknown) => void,
+                options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } },
+            ): Promise<boolean> => {
+                if (options?.shouldSend && !options.shouldSend()) return false
                 // Record every attempt (failed ones too) so respawn tests can
                 // prove the SAME batch was retried.
                 harness.prompts.push(content)
@@ -89,11 +101,15 @@ vi.mock('./utils/zcodeBackend', () => ({
                 if (blocker) {
                     await blocker
                 }
+                options?.timing?.onSent?.()
                 if (harness.promptErrorQueue.length > 0) {
                     const error = harness.promptErrorQueue.shift()
                     if (error) throw error
                 }
+                if (harness.takenSignHeld) await new Promise<void>(resolve => { harness.releaseSign = resolve })
+                options?.timing?.onTaken?.()
                 onUpdate({ type: 'text', text: 'answer' })
+                return true
             }),
             cancelPrompt: vi.fn(async () => {}),
             getConfigOptionByCategory: vi.fn((_sessionId: string, category: string) =>
@@ -182,15 +198,18 @@ vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
 vi.mock('@/ui/ink/RemoteModeDisplay', () => ({ RemoteModeDisplay: () => null }))
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }))
 
-import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport'
+import { ACP_INDETERMINATE_SYMBOL, ACP_NOT_DISPATCHED_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport'
 import { ZCODE_ACP_MODE_BY_PERMISSION, ZcodeRemoteLauncher } from './zcodeRemoteLauncher'
 
 /** The transport's own typed marker for dead-transport failures (process
  *  exit, closed transport, failed stdin write) — what a real dead-child
  *  session/prompt rejection carries. */
-function deadTransportError(message = 'ACP process exited (code=1, signal=null)'): Error {
+function deadTransportError(message = 'ACP process exited (code=1, signal=null)', notDispatched = true): Error {
     const error = new Error(message)
     Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true })
+    // A request the transport finds its child already gone rejects as never written; one that was written and
+    // then lost the child carries only the indeterminate mark.
+    if (notDispatched) Object.defineProperty(error, ACP_NOT_DISPATCHED_SYMBOL, { value: true })
     return error
 }
 
@@ -214,6 +233,9 @@ function createSessionFromQueue(queue: MessageQueue2<ZcodeMode>, sessionId: stri
             getMetadata: vi.fn(() => ({})),
             updateMetadata: vi.fn(),
             sendClaudeSessionMessage: vi.fn(),
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn(),
             flushMetadata: vi.fn(async () => true)
         },
         queue,
@@ -266,6 +288,9 @@ describe('ZCODE_ACP_MODE_BY_PERMISSION', () => {
 
 describe('ZcodeRemoteLauncher', () => {
     afterEach(() => {
+        harness.takenSignHeld = false
+        harness.releaseSign?.()
+        harness.releaseSign = null
         harness.backend = null
         harness.backends = []
         harness.createCalls = []
@@ -725,7 +750,8 @@ describe('ZcodeRemoteLauncher', () => {
         expect(harness.backends[1].prompt).toHaveBeenCalledWith(
             'zcode-session-1',
             [{ type: 'text', text: 'second' }],
-            expect.any(Function)
+            expect.any(Function),
+            expect.objectContaining({ shouldSend: expect.any(Function), timing: expect.any(Object) })
         )
         expect(harness.prompts).toEqual([
             [{ type: 'text', text: 'first' }], // failed attempt, recorded too
@@ -819,5 +845,98 @@ describe('ZcodeRemoteLauncher', () => {
         // fallback — the bridge expects exactly this).
         expect(harness.backend?.cancelPrompt).toHaveBeenCalledWith('zcode-session-1')
         expect(session.sendSessionEvent).toHaveBeenCalledWith({ type: 'message', message: 'Session aborted' })
+    })
+})
+
+describe('ZcodeRemoteLauncher prompt delivery', () => {
+    beforeEach(() => {
+        harness.backend = null
+        harness.backends = []
+        harness.createCalls = []
+        harness.prompts = []
+        harness.promptErrorQueue = []
+        harness.initializeErrorQueue = []
+        harness.resumeError = null
+        harness.resumeSupported = true
+        harness.authError = null
+        harness.takenSignHeld = false
+        harness.releaseSign = null
+    })
+
+    /** A launcher parked on its queue; the prompt arrives once it is. */
+    async function started(sessionId: string | null = null) {
+        const queue = new MessageQueue2<ZcodeMode>((m) => JSON.stringify(m))
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        const session = createSessionFromQueue(queue, sessionId)
+        const launcher = new ZcodeRemoteLauncher(session as never)
+        const launched = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.backend?.newSession ?? harness.backend?.resumeSession).toHaveBeenCalled())
+        } catch (error) {
+            queue.close()
+            await launched
+            throw error
+        }
+        queue.push('A', {}, 'id-a')
+        return { session, queue, consumed, launched }
+    }
+
+    const finish = async (state: Awaited<ReturnType<typeof started>>) => {
+        harness.releaseSign?.()
+        state.queue.close()
+        await state.launched
+    }
+
+    it('does not tell the hub "consumed" until ZCode shows it has the prompt', async () => {
+        harness.takenSignHeld = true
+        const state = await started()
+        try {
+            await vi.waitFor(() => expect(harness.prompts).toHaveLength(1))
+            expect(state.session.client.notePromptWritten).toHaveBeenCalledExactlyOnceWith(['id-a'], 'A', undefined, undefined, undefined)
+            await new Promise<void>(resolve => setTimeout(resolve, 50))
+            expect(state.consumed).not.toHaveBeenCalled()
+
+            harness.releaseSign?.()
+            await vi.waitFor(() => expect(state.consumed).toHaveBeenCalledExactlyOnceWith(['id-a']))
+        } finally {
+            await finish(state)
+        }
+    })
+
+    it('brings a fresh ZCode up but does not send the prompt again when the dead one may have read it', async () => {
+        harness.takenSignHeld = true
+        harness.promptErrorQueue = [deadTransportError(undefined, false)]
+        const state = await started()
+        try {
+            await vi.waitFor(() => expect(state.session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['id-a']))
+            expect(harness.backends).toHaveLength(2)
+            expect(harness.prompts).toHaveLength(1)
+            expect(state.consumed).not.toHaveBeenCalled()
+            expect(state.session.client.notePromptHeld).not.toHaveBeenCalled()
+            expect(state.queue.pendingLocalIds()).toEqual([])
+            expect(state.queue.verifyLocalId('id-a')).toBe('unknown')
+            expect(state.session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('not being sent again on a guess')
+            })
+        } finally {
+            await finish(state)
+        }
+    })
+
+    it("reports ZCode's own error for a request it answered as a failed turn, and counts the prompt taken", async () => {
+        harness.promptErrorQueue = [new Error('rate limited')]
+        const state = await started()
+        try {
+            await vi.waitFor(() => expect(state.session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message', message: 'ZCode prompt failed: rate limited'
+            }))
+            expect(state.consumed).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(state.session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(harness.backends).toHaveLength(1)
+        } finally {
+            await finish(state)
+        }
     })
 })

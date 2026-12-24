@@ -47,6 +47,11 @@ const harness = vi.hoisted(() => ({
     // error. The counter is per-backend, so a respawned backend starts
     // healthy — the death does not follow the respawn.
     dieAfterPrompts: null as number | null,
+    /** One-shot: the next request is written toward the agent, and the child dies without a sign of the prompt. */
+    dieOnWrite: false,
+    takenSignHeld: false,
+    /** Lets the fake agent show the sign it was holding. */
+    releaseSign: null as null | (() => void),
     // One-shot prompt failure that does NOT kill the transport (an ordinary
     // in-band error, e.g. an unknown model).
     promptError: null as Error | null,
@@ -99,22 +104,42 @@ vi.mock('./utils/berryBackend', () => ({
             }),
             isTransportAlive: vi.fn(() => !state.dead),
             supportsImagePrompts: vi.fn(() => harness.supportsImages),
-            prompt: vi.fn(async (_sessionId: string, content: unknown[], onUpdate: (message: unknown) => void) => {
+            // Shaped like the real one: the record is the launcher's to make (`shouldSend`), the agent's stdin
+            // takes the request (`onSent`), and it shows it has the prompt (`onTaken`) — unless a test holds that sign.
+            prompt: vi.fn(async (
+                _sessionId: string,
+                content: unknown[],
+                onUpdate: (message: unknown) => void,
+                options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } },
+            ): Promise<boolean> => {
                 state.prompts += 1
                 if (harness.promptBlocker) {
                     await harness.promptBlocker
+                }
+                if (options?.shouldSend && !options.shouldSend()) return false
+                // The child is already gone when the request is made: nothing is written. (The real transport
+                // answers such a request "not dispatched".)
+                if (harness.dieAfterPrompts !== null && state.prompts > harness.dieAfterPrompts) {
+                    state.dead = true
+                    throw deadTransportError()
+                }
+                options?.timing?.onSent?.()
+                if (harness.dieOnWrite) {
+                    // Written toward the agent, and it died without a sign of the prompt.
+                    harness.dieOnWrite = false
+                    state.dead = true
+                    throw deadTransportError(undefined, false)
                 }
                 if (harness.promptError) {
                     const error = harness.promptError
                     harness.promptError = null
                     throw error
                 }
-                if (harness.dieAfterPrompts !== null && state.prompts > harness.dieAfterPrompts) {
-                    state.dead = true
-                    throw deadTransportError()
-                }
+                if (harness.takenSignHeld) await new Promise<void>(resolve => { harness.releaseSign = resolve })
+                options?.timing?.onTaken?.()
                 harness.prompts.push(content)
                 onUpdate({ type: 'text', text: 'answer' })
+                return true
             }),
             cancelPrompt: vi.fn(async () => {
                 if (harness.cancelBlocker) {
@@ -201,15 +226,18 @@ vi.mock('@/modules/common/permission/AcpPermissionHandler', () => ({
 vi.mock('@/ui/ink/RemoteModeDisplay', () => ({ RemoteModeDisplay: () => null }))
 vi.mock('@/ui/logger', () => ({ logger: { debug: vi.fn(), warn: vi.fn() } }))
 
-import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport'
+import { ACP_INDETERMINATE_SYMBOL, ACP_NOT_DISPATCHED_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport'
 import { BerryRemoteLauncher } from './berryRemoteLauncher'
 
 /** The transport's own typed marker for dead-transport failures (process
  *  exit, closed transport, failed stdin write) — what a real dead-child
  *  session/prompt rejection carries. */
-function deadTransportError(message = 'ACP process exited (code=1, signal=null)'): Error {
+function deadTransportError(message = 'ACP process exited (code=1, signal=null)', notDispatched = true): Error {
     const error = new Error(message)
     Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true })
+    // A request the transport finds its child already gone rejects as never written; one that was written and
+    // then lost the child carries only the indeterminate mark.
+    if (notDispatched) Object.defineProperty(error, ACP_NOT_DISPATCHED_SYMBOL, { value: true })
     return error
 }
 
@@ -229,7 +257,10 @@ function createSessionFromQueue(queue: MessageQueue2<BerryMode>, sessionId: stri
             sessionId: BERRY_ROW_ID,
             getMetadata: vi.fn(() => ({})),
             updateMetadata: vi.fn(),
-            sendClaudeSessionMessage: vi.fn()
+            sendClaudeSessionMessage: vi.fn(),
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         },
         queue,
         sessionId,
@@ -279,6 +310,10 @@ describe('BerryRemoteLauncher', () => {
         harness.promptContentInputs = []
         harness.permissionHandlerArgs = []
         harness.dieAfterPrompts = null
+        harness.dieOnWrite = false
+        harness.takenSignHeld = false
+        harness.releaseSign?.()
+        harness.releaseSign = null
         harness.promptError = null
         harness.promptBlocker = null
         harness.cancelBlocker = null
@@ -592,7 +627,8 @@ describe('BerryRemoteLauncher', () => {
         expect(harness.backends[1].prompt).toHaveBeenCalledWith(
             'berry-session-1',
             [{ type: 'text', text: 'second' }],
-            expect.any(Function)
+            expect.any(Function),
+            expect.objectContaining({ shouldSend: expect.any(Function), timing: expect.any(Object) })
         )
         expect(harness.prompts).toEqual([
             [{ type: 'text', text: 'first' }],
@@ -703,6 +739,7 @@ describe('BerryRemoteLauncher', () => {
     it('reports the failure without a second respawn when the retried prompt fails again', async () => {
         // Every prompt attempt dies (dieAfterPrompts = 0): the respawn runs
         // once, its retry fails, and the error is reported — no respawn cycle.
+        // Nothing reached the agent either time, so the prompt is handed back, not reported as a failed turn.
         harness.dieAfterPrompts = 0
         const session = createSessionWithBatches([['first', {}]])
         const launcher = new BerryRemoteLauncher(session as never)
@@ -710,9 +747,105 @@ describe('BerryRemoteLauncher', () => {
         await launcher.launch()
 
         expect(harness.backends).toHaveLength(2)
+        expect(session.sendSessionEvent).not.toHaveBeenCalledWith({
+            type: 'message',
+            message: expect.stringContaining('Berry prompt failed')
+        })
+        // Not consumed, and not kept as "outcome unknown": the hub still holds it as waiting, for whoever brings the
+        // session up next. Nothing is said of a retry this launcher will not make — its queue here is closed.
+        expect(session.sendSessionEvent).not.toHaveBeenCalledWith({
+            type: 'message',
+            message: expect.stringContaining('Berry could not be reached')
+        })
+        expect(session.client.notePromptHeld).toHaveBeenCalledWith([])
+        expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+    })
+
+    it('does not tell the hub "consumed" until Berry shows it has the prompt', async () => {
+        harness.takenSignHeld = true
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        const session = createSessionFromQueue(queue)
+        const launcher = new BerryRemoteLauncher(session as never)
+        const launched = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.backend?.newSession).toHaveBeenCalled())
+            queue.push('first', {}, 'first-id')
+            await vi.waitFor(() => expect(harness.backend?.prompt).toHaveBeenCalledOnce())
+            expect(session.client.notePromptWritten).toHaveBeenCalledExactlyOnceWith(['first-id'], 'first', undefined, undefined, undefined)
+            await new Promise<void>(resolve => setTimeout(resolve, 50))
+            expect(consumed).not.toHaveBeenCalled()
+
+            harness.releaseSign?.()
+            await vi.waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith(['first-id']))
+        } finally {
+            harness.releaseSign?.()
+            queue.close()
+            await launched
+        }
+    })
+
+    it('says when Berry has sent nothing for minutes of a turn, instead of a turn that only spins', async () => {
+        // The backend measures the silence and speaks through the hook the launcher hands it with the send
+        // (`PromptDelivery` `onStall`): what is said is the agent's name and how long.
+        harness.takenSignHeld = true
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        const session = createSessionFromQueue(queue)
+        const launcher = new BerryRemoteLauncher(session as never)
+        const launched = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.backend?.newSession).toHaveBeenCalled())
+            queue.push('first', {}, 'first-id')
+            await vi.waitFor(() => expect(harness.backend?.prompt).toHaveBeenCalledOnce())
+            const options = harness.backend!.prompt.mock.calls[0]![3] as { timing: { onStall?: (silentMs: number) => void } }
+            options.timing.onStall!(4 * 60_000)
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('Berry has sent nothing for 4 minutes and the turn is still open')
+            })
+            // The notice is all: the prompt is neither consumed nor held by it, and goes out once.
+            expect(consumed).not.toHaveBeenCalled()
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+
+            harness.releaseSign?.()
+            await vi.waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith(['first-id']))
+            expect(harness.backend?.prompt).toHaveBeenCalledOnce()
+        } finally {
+            harness.releaseSign?.()
+            queue.close()
+            await launched
+        }
+    })
+
+    it('brings a fresh Berry up but does not send the prompt again when the dead one may have read it', async () => {
+        // The request was written toward the agent, and the child died without any sign of the prompt. The launcher
+        // used to send it again on the fresh agent — twice run, whenever the first had in fact read it.
+        harness.dieOnWrite = true
+        const session = createSessionWithBatches([['first', {}]], 'berry-persisted')
+        // The batch needs its id from the hub for this to be the real situation.
+        session.queue.reset()
+        session.queue.push('first', {}, 'first-id')
+        session.queue.close()
+        const launcher = new BerryRemoteLauncher(session as never)
+
+        await launcher.launch()
+
+        expect(harness.backends).toHaveLength(2)
+        expect(harness.backends[1].loadSession).toHaveBeenCalledWith({ sessionId: 'berry-persisted', cwd: '/tmp/berry-test', mcpServers: [] })
+        expect(harness.backends[1].prompt).not.toHaveBeenCalled()
+        expect(session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['first-id'])
+        // Not consumed and not "never left": the record stays one a later process looks up in Berry's own session.
+        expect(session.client.notePromptHeld).not.toHaveBeenCalled()
         expect(session.sendSessionEvent).toHaveBeenCalledWith({
             type: 'message',
-            message: 'Berry prompt failed: ACP process exited (code=1, signal=null)'
+            message: expect.stringContaining('not being sent again on a guess')
+        })
+        expect(session.sendSessionEvent).not.toHaveBeenCalledWith({
+            type: 'message',
+            message: expect.stringContaining('Berry prompt failed')
         })
     })
 

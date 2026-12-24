@@ -3142,6 +3142,12 @@ export class SyncEngine {
         this.taskRunner ??= new SessionTaskRunner({
             store: this.store,
             getSession: (sessionId) => this.wakeableSession(sessionId),
+            // At work, or held inside its turn by a question or an approval: what the CLI's own word is (`thinking`),
+            // and a turn the hub saw start and not end.
+            turnOpen: (sessionId) => {
+                const live = this.sessionCache.getSession(sessionId)
+                return live?.thinking === true || live?.activeTurnStartedAt != null
+            },
             wake: (sessionId) => this.deliveryWakeGate.wake(sessionId),
             sendMessage: (sessionId, payload, accept) => this.sendMessage(sessionId, { ...payload, sentFrom: 'webapp' }, accept),
             canAdvanceIndeterminate: (sessionId, localId, nextLocalId) => {

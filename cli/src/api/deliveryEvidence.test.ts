@@ -75,6 +75,8 @@ describe('judgeByAgentRecord', () => {
 
 describe('AGENT_RECORD_FLAVORS', () => {
     it('lists every flavor with a reader of the agent\'s own record, and leaves out the ones without', () => {
-        expect([...AGENT_RECORD_FLAVORS].sort()).toEqual(['agy', 'claude', 'codex', 'dsh', 'pi'])
+        // `opencode` and `berry` read a SQLite database of the agent's (2026-12-24); opencode's reader had been wired into
+        // its session on 2026-12-24 without its flavor being listed here.
+        expect([...AGENT_RECORD_FLAVORS].sort()).toEqual(['agy', 'berry', 'claude', 'codex', 'dsh', 'opencode', 'pi'])
     })
 })

@@ -1,9 +1,12 @@
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dispatchDigest } from '@/api/dispatchJournal'
 import { isRecordSessionId } from '@/api/agentRecordFile'
+import { hasRecordRow, hasRecordTable, openRecordDatabase, recordJsonObject as parse, recordRowTime as rowTime } from '@/api/agentRecordSqlite'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
+import type { RecordDatabase, RecordDatabaseOpener } from '@/api/agentRecordSqlite'
+
+export type { RecordDatabase, RecordDatabaseOpener } from '@/api/agentRecordSqlite'
 
 /**
  * OpenCode's own record of the prompts it was given: its database, `opencode.db` in its data directory (where the
@@ -46,73 +49,6 @@ export function opencodeDatabasePath(env: NodeJS.ProcessEnv = process.env): stri
 /** The ways the text parts of one message may have been written down as one text (`DispatchRecord.digests`). */
 const JOINERS: readonly string[] = ['\n', '', ' ']
 
-/** The least of a SQLite database the reader uses: `bun:sqlite`'s `Database` has it. */
-export type RecordDatabase = {
-    query: (sql: string) => { all: (...params: unknown[]) => unknown[]; get: (...params: unknown[]) => unknown }
-    close: () => void
-}
-
-export type RecordDatabaseOpener = (path: string) => Promise<RecordDatabase | null>
-
-/** Whether a query gave a row: `bun:sqlite` answers `null` for none, `node:sqlite` `undefined`. */
-const hasRow = (row: unknown): boolean => row !== null && row !== undefined
-
-let defaultOpener: RecordDatabaseOpener | null = null
-
-/**
- * Opens the database read-only, waiting for a writer rather than failing: OpenCode is writing to it all the while. One
- * that cannot be opened is simply not read — a runtime without `bun:sqlite`, or a database a read-only connection cannot
- * bring back in order after OpenCode itself was killed. Nothing is concluded from it, and the question is asked again.
- */
-const resolveOpener = async (): Promise<RecordDatabaseOpener> => {
-    if (!defaultOpener) {
-        defaultOpener = async (path) => {
-            if (!existsSync(path)) return null
-            try {
-                const { Database } = await import('bun:sqlite')
-                const db = new Database(path, { readonly: true }) as unknown as RecordDatabase & { exec?: (sql: string) => void }
-                try {
-                    db.exec?.('PRAGMA busy_timeout = 5000')
-                } catch {
-                    // An older runtime without `exec`: the read fails, and nothing is concluded from it.
-                }
-                return db
-            } catch {
-                return null
-            }
-        }
-    }
-    return defaultOpener
-}
-
-const asRecord = (value: unknown): Record<string, unknown> | null => (
-    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
-)
-
-const parse = (value: unknown): Record<string, unknown> | null => {
-    if (typeof value !== 'string' || !value.trim()) return null
-    try {
-        return asRecord(JSON.parse(value))
-    } catch {
-        return null
-    }
-}
-
-/** Table names are constants here, so they are inlined: SQLite takes none as bound parameters. */
-const hasTable = (db: RecordDatabase, table: string): boolean => {
-    try {
-        const row = db.query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = '${table}'`).get() as { name?: unknown } | null | undefined
-        return row?.name === table
-    } catch {
-        return false
-    }
-}
-
-/** The moment of a row's creation, in ms since epoch; OpenCode writes milliseconds. */
-const rowTime = (value: unknown): number | undefined => (
-    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
-)
-
 /**
  * The prompts on one session's record. `null` when nothing can be read — no database, a session id that is not one, a
  * layout this reader does not know, or a session the database does not have.
@@ -123,7 +59,7 @@ const rowTime = (value: unknown): number | undefined => (
  */
 export async function readOpencodeAgentRecord(sessionId: string, opener?: RecordDatabaseOpener): Promise<AgentRecord | null> {
     if (!isRecordSessionId(sessionId)) return null
-    const db = await (opener ?? await resolveOpener())(opencodeDatabasePath())
+    const db = await (opener ?? openRecordDatabase)(opencodeDatabasePath())
     if (!db) return null
     try {
         const entries: AgentRecordEntry[] = []
@@ -135,9 +71,9 @@ export async function readOpencodeAgentRecord(sessionId: string, opener?: Record
                 entries.push({ digest: dispatchDigest(form), ...(typeof nativeId === 'string' ? { nativeId } : {}), ...(at !== undefined ? { at } : {}) })
             }
         }
-        const inTable = (table: string): boolean => hasTable(db, table) && hasRow(db.query(`SELECT id FROM ${table} WHERE id = ?`).get(sessionId))
-        const rows = hasTable(db, 'message') && hasTable(db, 'part')
-        const laterRows = hasTable(db, 'session_message')
+        const inTable = (table: string): boolean => hasRecordTable(db, table) && hasRecordRow(db.query(`SELECT id FROM ${table} WHERE id = ?`).get(sessionId))
+        const rows = hasRecordTable(db, 'message') && hasRecordTable(db, 'part')
+        const laterRows = hasRecordTable(db, 'session_message')
         if (!rows && !laterRows) return null
         if (rows) {
             for (const row of db.query('SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC').all(sessionId)) {

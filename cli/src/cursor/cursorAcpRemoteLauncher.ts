@@ -42,6 +42,7 @@ import { readSharedCursorModelsCache } from '@/modules/common/cursorModelsShared
 import type { AcpSdkBackend } from '@/agent/backends/acp';
 import type { AcpStderrError } from '@/agent/backends/acp/AcpStdioTransport';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
+import { PromptDelivery, PromptSendSettler } from '@/api/promptDelivery';
 import { createAcpSessionTitleSync, registerAcpSessionTitleSync } from '@/agent/acpSessionTitle';
 import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import {
@@ -102,6 +103,14 @@ export type CursorAcpRemoteLauncherOptions = {
 
 class CursorAcpRemoteLauncher extends RemoteLauncherBase {
     private readonly session: CursorSession;
+    /** Settles a send that did not end in Cursor showing it has the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'Cursor',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message });
+            this.messageBuffer.addMessage(message, 'status');
+        },
+    });
     private readonly titleSync: ReturnType<typeof createAcpSessionTitleSync>;
     private readonly exhaustedRetrySteerWaitTimeoutMs: number;
     private backend: ReturnType<typeof createCursorAcpBackend> | null = null;
@@ -869,6 +878,10 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                 break;
             }
 
+            // A prompt the last iteration gave back (it never reached Cursor) waits here before it goes again — at the
+            // top of the loop, where nothing of a turn is held.
+            await this.promptSends.awaitRetry(waitSignal);
+
             // Defer hub ack until we confirm a live backend can take the turn.
             const batch = await session.queue.waitForDeferredBatch(waitSignal);
 
@@ -1157,10 +1170,9 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         this.markModelErrorSupersededByUserTurn();
                     }
 
-                    // Hub ack: every pre-dispatch bail-out above requeued the
-                    // never-ACKed batch instead of losing it.
-                    batchSettled = true;
-                    this.session.queue.commitBatch(batch);
+                    // Every pre-dispatch bail-out above requeued the never-ACKed batch instead of losing it. Nothing is
+                    // committed here: the batch is — the hub's "consumed" goes out — when Cursor shows it has the prompt
+                    // (`PromptDelivery` below).
                     this.lastUserMessage = batch.message;
 
                     const specialCommand = parseCursorSpecialCommand(batch.message);
@@ -1176,6 +1188,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         text: batch.message
                     }];
                     const batchLocalIds = batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id));
+                    const delivery = new PromptDelivery({ client: session.client, queue: session.queue, batch, record: { text: batch.message } });
 
                     // One auto-Continue after post-tool interrupt (#1724) — not a full
                     // prompt replay (duplicate tool risk). Matches operator "Continue".
@@ -1221,21 +1234,40 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                                             && this.session.queue.hasPendingNonBridgeTurn())) {
                                         return false;
                                     }
-                                    // Written down before the fact (`DispatchJournal`), at the last moment before the
-                                    // bytes go out. The hub already counts this batch as delivered, so it goes out
-                                    // whether or not the record could be made; one that could not leaves nothing false
-                                    // behind (ApiSessionClient.notePromptWritten), so the answer about it later is
-                                    // "unknown", never a false "never sent".
-                                    session.client.notePromptWritten(batchLocalIds, batch.message);
-                                    return true;
+                                    // Written down before the fact (`DispatchJournal`), at the last moment before the bytes go out
+                                    // (`PromptDelivery.shouldSend`). A record that cannot be made stops the send.
+                                    return delivery.shouldSend();
+                                },
+                                timing: {
+                                    // Cursor's stdin took the request. From here a failure is about a prompt it may
+                                    // have (`PromptDelivery.outcomeOf`), never "never sent".
+                                    onSent: delivery.noteSent,
+                                    onStall: this.promptSends.onStall,
+                                    onTaken: () => {
+                                        if (delivery.noteTaken()) batchSettled = true;
+                                    },
                                 }
                             });
                             if (sent === false) {
                                 this.bridgingForEventId = null;
                                 this.bridgingSource = null;
+                                if (delivery.recordFailed) {
+                                    // The record that has to be written down first could not be: not sent. Given back and
+                                    // tried again after a wait — with nothing marked superseded, the turn is still to come.
+                                    await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : waitSignal, { wait: false });
+                                    batchSettled = true;
+                                    break;
+                                }
                                 this.markModelErrorSupersededByUserTurn();
+                                // Stopped on the way to Cursor (a Stop, a teardown, a Bridge a newer turn superseded). The
+                                // batch was committed at this point before: it is not sent again.
+                                delivery.noteTaken();
+                                batchSettled = true;
                                 break;
                             }
+                            delivery.noteTaken();
+                            batchSettled = true;
+                            this.promptSends.noteDelivered();
                             if (this.userAbortRequested) break;
                             if (turnCompleted && this.pendingRetryableFromStderr && !this.pendingInlineRetryableError) {
                                 this.pendingRetryableError = null;
@@ -1285,6 +1317,14 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                             if (this.shouldExit) break;
                             logger.warn('[cursor-acp] prompt failed', error);
                             if (this.userAbortRequested) break;
+                            if (delivery.outcomeOf(error) === 'unknown') {
+                                // The request was written toward Cursor, the line failed, and it showed no sign of the
+                                // prompt: it may have read it. Held and reported — not sent again, not by the retries
+                                // below either.
+                                await this.promptSends.settleRejected(delivery, error, undefined, { wait: false });
+                                batchSettled = true;
+                                break;
+                            }
                             if (!isRetryableCursorError(error)) {
                                 const message = error instanceof Error ? error.message : String(error);
                                 this.surfacePromptFailure(message, { deferFooter: true });
@@ -1415,6 +1455,14 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                             if (!bridgeQueued) this.stampBlockedFooter(message);
                         }
                     }
+                    // The retries are over. A prompt that was written toward Cursor but that it never showed it has is
+                    // accounted for the way this turn is — reported failed — unless the batch is going back on the queue
+                    // (`requeueBatch`), or the launcher is exiting and the question is left to the agent's own record.
+                    if (delivery.isSent && !delivery.isSettled && !requeueBatch) {
+                        if (this.shouldExit) delivery.markIndeterminate();
+                        else delivery.noteTaken();
+                    }
+                    if (delivery.isSettled) batchSettled = true;
                 }
             } finally {
                 this.activePromptGenerationAtStart = null;

@@ -14,6 +14,7 @@ import { createKimiBackend } from './utils/kimiBackend';
 import { KimiPermissionHandler } from './utils/permissionHandler';
 import { resolveKimiRuntimeConfig } from './utils/config';
 import { RPC_METHODS } from '@berry/protocol/rpcMethods';
+import { PromptDelivery, PromptSendSettler } from '@/api/promptDelivery';
 class KimiRemoteLauncher extends RemoteLauncherBase {
     private readonly session: KimiSession;
     private readonly model?: string;
@@ -32,6 +33,14 @@ class KimiRemoteLauncher extends RemoteLauncherBase {
     private defaultBackendEffort: string | null = null;
     private setModelSupported: boolean | undefined = undefined;
     private lastDisplayedToolCall = new Map<string, string>();
+    /** Settles a send that did not end in Kimi having the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'Kimi',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message });
+            this.messageBuffer.addMessage(message, 'status');
+        },
+    });
     constructor(session: KimiSession, opts: {
         model?: string;
         onEffortRollback?: (effort: string | null) => void;
@@ -197,6 +206,8 @@ class KimiRemoteLauncher extends RemoteLauncherBase {
             }
 
             let batchSettled = false;
+            /** The send below owns the batch from where the bail-outs end; the `finally` only lets go of what they left. */
+            let withTheSend = false;
             const requeue = () => {
                 if (!session.queue.isClosed()) {
                     session.queue.unshiftBatch(batch);
@@ -270,13 +281,12 @@ class KimiRemoteLauncher extends RemoteLauncherBase {
                     continue;
                 }
 
-                // Dispatch commit point: every pre-dispatch bail-out above
-                // requeued the never-ACKed batch, so the hub ack only fires once
-                // the turn is really going out.
-                batchSettled = true;
-                session.queue.commitBatch(batch);
+                // Nothing is committed here. The batch is committed when the agent shows it has the prompt
+                // (`PromptDelivery`); until then a failure is about delivery, and the batch is the send's to give back
+                // or to hold as "outcome unknown" — never a prompt the hub was told was consumed and that never ran.
+                withTheSend = true;
             } finally {
-                if (!batchSettled) {
+                if (!batchSettled && !withTheSend) {
                     session.queue.releaseBatch(batch);
                 }
             }
@@ -290,27 +300,39 @@ class KimiRemoteLauncher extends RemoteLauncherBase {
                 type: 'text',
                 text: batch.message
             }];
+            const delivery = new PromptDelivery({ client: session.client, queue: session.queue, batch, record: { text: batch.message }, onStall: this.promptSends.onStall });
 
             session.onThinkingChange(true);
 
             try {
-                await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
+                const sent = await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                     this.handleAgentMessage(message);
-                });
-                void backend.refreshSessionInfo(acpSessionId, session.path);
+                }, delivery.promptOptions);
+                if (sent === false) {
+                    batchSettled = true;
+                    await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : waitSignal);
+                } else {
+                    delivery.noteTaken();
+                    batchSettled = true;
+                    this.promptSends.noteDelivered();
+                    void backend.refreshSessionInfo(acpSessionId, session.path);
+                }
             } catch (error) {
-                if (this.shouldExit) break;
-                const errorMessage = error instanceof Error ? error.message : String(error);
-                logger.warn('[kimi-remote] prompt failed', { message: errorMessage });
-                session.sendSessionEvent({
-                    type: 'message',
-                    message: `Kimi prompt failed: ${errorMessage}`
-                });
-                messageBuffer.addMessage(`Kimi prompt failed: ${errorMessage}`, 'status');
+                batchSettled = true;
+                const settlement = await this.promptSends.settleRejected(delivery, error, this.shouldExit ? undefined : waitSignal);
+                if (settlement === 'turn-failed' && !this.shouldExit) {
+                    const errorMessage = error instanceof Error ? error.message : String(error);
+                    logger.warn('[kimi-remote] prompt failed', { message: errorMessage });
+                    session.sendSessionEvent({
+                        type: 'message',
+                        message: `Kimi prompt failed: ${errorMessage}`
+                    });
+                    messageBuffer.addMessage(`Kimi prompt failed: ${errorMessage}`, 'status');
+                }
             } finally {
                 session.onThinkingChange(false);
                 await this.permissionHandler?.cancelAll('Prompt finished');
-                if (session.queue.size() === 0 && !this.shouldExit) {
+                if (batchSettled && session.queue.size() === 0 && !this.shouldExit) {
                     sendReady();
                 }
             }

@@ -8,7 +8,7 @@ import { hashObject } from '@/utils/deterministicJson';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentMessage, FormElicitationRequest, FormElicitationResponse, PermissionRequest, PromptContent } from '@/agent/types';
 import { formatAcpImageEchoToken, type AcpSdkBackend } from '@/agent/backends/acp';
-import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
+import { ACP_INDETERMINATE_SYMBOL, ACP_NOT_DISPATCHED_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
 import agySteeredTurn from '@/agent/backends/acp/__fixtures__/agy-steered-turn.json';
 import { AgySession } from './session';
 import * as agyNativeTitle from './agyNativeTitle';
@@ -108,7 +108,9 @@ class FakeAgyBackend {
     getSessionModelsMetadata() {
         return { availableModels: [], currentModelId: this.currentModelId };
     }
+    modeSwitchError: Error | null = null;
     async setMode(_sessionId: string, modeId: string): Promise<void> {
+        if (this.modeSwitchError) throw this.modeSwitchError;
         this.setModeCalls.push(modeId);
     }
     setModelGate: Promise<void> | null = null;
@@ -131,20 +133,26 @@ class FakeAgyBackend {
     get processingMessage(): boolean {
         return this.promptInFlight || this.draining || this.openSteers > 0;
     }
+    // Like AcpSdkBackend: the agent shows it has the prompt at its first sign of working on it, and in any case
+    // when it answers. `takenSignHeld` is an agent that was written to and showed nothing.
+    takenSignHeld = false;
+    failAfterSend: Error | null = null;
     async prompt(
         _sessionId: string,
         content: PromptContent[],
         onUpdate: (message: AgentMessage) => void,
         options?: {
             shouldSend?: () => boolean
-            timing?: { onSent?: () => void; onAnswered?: () => void }
+            timing?: { onSent?: () => void; onAnswered?: () => void; onTaken?: () => void }
         }
     ): Promise<boolean> {
         const timing = options?.timing;
         if (this.preSendDelayMs) await new Promise((resolve) => setTimeout(resolve, this.preSendDelayMs));
         if (this.disconnected) {
+            // Like AcpStdioTransport for a request made on a closed transport: nothing was written.
             const error = new Error('ACP transport closed');
             Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true });
+            Object.defineProperty(error, ACP_NOT_DISPATCHED_SYMBOL, { value: true });
             throw error;
         }
         // Like AcpSdkBackend: re-checked immediately before the send; false and nothing is sent.
@@ -152,15 +160,29 @@ class FakeAgyBackend {
         this.prompts.push(content);
         this.promptInFlight = true;
         timing?.onSent?.();
+        if (this.failAfterSend) throw this.failAfterSend;
+        let taken = false;
+        const noteTaken = () => {
+            if (taken) return;
+            taken = true;
+            timing?.onTaken?.();
+        };
+        const forward = (message: AgentMessage) => {
+            if (!this.takenSignHeld && ['text', 'reasoning', 'tool_call', 'plan'].includes(message.type)) noteTaken();
+            onUpdate(message);
+        };
+        let answered = false;
         try {
             const script = this.promptScripts.shift();
             if (script) {
-                await script(onUpdate);
+                await script(forward);
             } else {
-                onUpdate({ type: 'text', text: 'answer' });
-                onUpdate({ type: 'turn_complete', stopReason: 'end_turn' });
+                forward({ type: 'text', text: 'answer' });
+                forward({ type: 'turn_complete', stopReason: 'end_turn' });
             }
+            answered = true;
         } finally {
+            if (answered) noteTaken();
             this.promptInFlight = false;
             timing?.onAnswered?.();
         }
@@ -280,6 +302,7 @@ function makeClient() {
         restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
         // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
         notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
+        notePromptHeld: vi.fn(),
         getMetadata: vi.fn(() => null),
         keepAlive: vi.fn(),
         emitSessionReady: vi.fn()
@@ -377,7 +400,7 @@ describe('AgyAcpRemoteLauncher', () => {
         expect(backend.disconnected).toBe(true);
     });
 
-    it('acknowledges a prompt as soon as session/prompt is sent even without a user_message_chunk echo', async () => {
+    it('does not tell the hub "consumed" until agy shows it has the prompt', async () => {
         const { session, queue, client } = makeSession();
         const backend = new FakeAgyBackend();
         let finishPrompt!: () => void;
@@ -391,10 +414,19 @@ describe('AgyAcpRemoteLauncher', () => {
         const { run } = launch(session, [backend]);
 
         await vi.waitFor(() => expect(backend.prompts).toHaveLength(1));
-        expect(client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
-        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['local-1']);
+        // The request is in agy's stdin, and that is all that is known. agy taking the request is not agy having the
+        // prompt: the hub has not been told "consumed" ...
+        expect(backend.promptInFlight).toBe(true);
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalled();
+        // ... and the prompt is this process's to answer for — "in flight" to a cancel or a verification, never
+        // "never arrived" (which is the hub's leave to send it again).
+        expect(queue.verifyLocalId('local-1')).toBe('held');
+        expect(queue.cancelByLocalId('local-1')).toBe('in-flight');
+        expect(queue.size()).toBe(0);
 
         finishPrompt();
+        await vi.waitFor(() => expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['local-1']));
+        expect(queue.verifyLocalId('local-1')).toBe('invoked');
         await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({ type: 'ready' }));
         queue.close();
         await run;
@@ -537,10 +569,11 @@ describe('AgyAcpRemoteLauncher', () => {
         });
     });
 
-    it('restores a prompt agy never started and relaunches after the process dies', async () => {
+    it('keeps a prompt whose send ended without a sign of it as "outcome unknown", and relaunches after the process dies', async () => {
         const { session, queue, client } = makeSession();
         const first = new FakeAgyBackend();
         first.promptScripts.push(async () => {
+            // agy's transport goes after the request was written to it, before agy showed anything of it.
             const error = new Error('ACP transport closed');
             Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true });
             throw error;
@@ -557,7 +590,18 @@ describe('AgyAcpRemoteLauncher', () => {
         expect(first.disconnected).toBe(true);
         expect(second.resumeCalls).toEqual(['agy-conv-new']);
         expect(second.prompts).toEqual([[{ type: 'text', text: 'second try' }]]);
-        expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'first try' });
+        // agy may have read it. Not run again on a guess, and not handed to a person to send again either: the hub is
+        // told, and agy's own transcript says whether it was taken.
+        expect(first.prompts).toHaveLength(1);
+        expect(client.emitSteerIndeterminate).toHaveBeenCalledWith(['a']);
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalledWith(['a']);
+        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['b']);
+        expect(sessionEvents(client)).not.toContainEqual({ type: 'abort-restore', text: 'first try' });
+        expect(sessionEvents(client)).toContainEqual({
+            type: 'message',
+            message: expect.stringContaining('not being sent again on a guess')
+        });
+        expect(sessionEvents(client).filter((event) => (event as { type: string }).type === 'error')).toEqual([]);
     });
 
     it('restarts and resumes agy before a turn when the process died while idle', async () => {
@@ -671,7 +715,7 @@ describe('AgyAcpRemoteLauncher Stop', () => {
         expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'build it' });
     });
 
-    it('still restores a prompt cancelled before output when acknowledged on send without an echo', async () => {
+    it('still restores a prompt cancelled before output when agy never echoed it', async () => {
         const { session, queue, client } = makeSession();
         const backend = new FakeAgyBackend();
         let cancelled!: () => void;
@@ -684,7 +728,8 @@ describe('AgyAcpRemoteLauncher Stop', () => {
         queue.push('build it', REVIEW, 'a');
         const { run } = launch(session, [backend]);
         await vi.waitFor(() => expect(backend.prompts).toHaveLength(1));
-        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['a']);
+        // agy has the request and has shown nothing of it: the hub is not told "consumed" yet.
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalled();
 
         await client.rpcHandlerManager.handlers.get(RPC_METHODS.Abort)!();
         await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({ type: 'ready' }));
@@ -693,20 +738,13 @@ describe('AgyAcpRemoteLauncher Stop', () => {
 
         expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'build it' });
         expect(client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
+        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['a']);
     });
 
-    it('skips onSent acknowledgement when Stop already aborted the turn before dispatch', async () => {
+    it('does not send a prompt when Stop arrives while it is still waiting to go', async () => {
         const { session, queue, client } = makeSession();
         const backend = new FakeAgyBackend();
         backend.preSendDelayMs = 150;
-        let consumedAtOnSent: number | null = null;
-        let cancelled!: () => void;
-        backend.onCancel = () => { if (backend.promptInFlight) cancelled?.(); };
-        backend.promptScripts.push(async (onUpdate) => {
-            consumedAtOnSent = client.emitMessagesConsumed.mock.calls.length;
-            await new Promise<void>((resolve) => { cancelled = resolve; });
-            onUpdate({ type: 'turn_complete', stopReason: 'cancelled' });
-        });
         queue.push('build it', REVIEW, 'a');
         const { run } = launch(session, [backend]);
         await vi.waitFor(() => expect(backend.setModeCalls).toEqual(['default']));
@@ -717,7 +755,11 @@ describe('AgyAcpRemoteLauncher Stop', () => {
         queue.close();
         await run;
 
-        expect(consumedAtOnSent).toBe(0);
+        // agy was never asked — not written down as about to be, not sent, not sent and then cancelled.
+        expect(backend.prompts).toHaveLength(0);
+        expect(client.notePromptWritten).not.toHaveBeenCalled();
+        expect(backend.cancelCalls).toHaveLength(1);
+        // A Stop is the person's own answer for a prompt that did not run: it goes back to the composer.
         expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'build it' });
         expect(client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
         expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['a']);
@@ -765,28 +807,6 @@ describe('AgyAcpRemoteLauncher Stop', () => {
         expect(backend.prompts).toEqual([]);
         expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'build it' });
         expect(sessionEvents(client)).toContainEqual({ type: 'message', message: 'Turn aborted' });
-    });
-
-    it('cancels again once a prompt that was still waiting to send reaches agy', async () => {
-        const { session, queue, client } = makeSession();
-        const backend = new FakeAgyBackend();
-        backend.preSendDelayMs = 150;
-        let release!: () => void;
-        backend.promptScripts.push(async () => {
-            await new Promise<void>((resolve) => { release = resolve; });
-        });
-        backend.onCancel = () => { if (backend.promptInFlight) release(); };
-        queue.push('long task', REVIEW, 'a');
-        const { run } = launch(session, [backend]);
-        await vi.waitFor(() => expect(backend.setModeCalls).toEqual(['default']));
-
-        await client.rpcHandlerManager.handlers.get(RPC_METHODS.Abort)!();
-        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({ type: 'ready' }));
-        queue.close();
-        await run;
-
-        expect(backend.prompts).toHaveLength(1);
-        expect(backend.cancelCalls).toHaveLength(2);
     });
 
     it('restarts agy when it ignores the cancel', async () => {
@@ -1114,13 +1134,73 @@ describe('AgyAcpRemoteLauncher delivery and recovery', () => {
         await run;
     });
 
+    it('does not send a prompt that cannot be written down first, and sends it once that can be', async () => {
+        const { session, queue, client } = makeSession();
+        const backend = new FakeAgyBackend();
+        const notePromptWritten = client.notePromptWritten as unknown as ReturnType<typeof vi.fn>;
+        notePromptWritten.mockReturnValue(false);
+        queue.push('run the tests', REVIEW, 'first');
+        const { run } = launch(session, [backend]);
+        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({
+            type: 'message',
+            message: expect.stringContaining('could not be written down before sending')
+        }));
+
+        // A send nothing was written down about is a send no later process could account for: it does not go out.
+        expect(backend.prompts).toEqual([]);
+        expect(backend.setModeCalls).toEqual(['default']);
+        expect(queue.verifyLocalId('first')).toBe('held');
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalled();
+
+        notePromptWritten.mockReturnValue(true);
+        await vi.waitFor(() => expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['first']), { timeout: 4_000 });
+        queue.close();
+        await run;
+
+        expect(backend.prompts).toHaveLength(1);
+        expect(client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a prompt queued when the line fails on the way to applying its settings, and sends it on the agy started next', async () => {
+        const { session, queue, client } = makeSession();
+        const first = new FakeAgyBackend();
+        first.modeSwitchError = indeterminate();
+        const second = new FakeAgyBackend();
+        queue.push('run the tests', REVIEW, 'first');
+        const { run, created } = launch(session, [first, second]);
+        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({
+            type: 'message',
+            message: expect.stringContaining('(Failed to switch Antigravity mode: ACP transport closed)')
+        }));
+
+        // No verdict on the setting and no prompt sent: neither a failed turn nor agy's to account for.
+        expect(first.prompts).toEqual([]);
+        expect(queue.size()).toBe(1);
+        expect(queue.verifyLocalId('first')).toBe('held');
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(client.emitSteerIndeterminate).not.toHaveBeenCalled();
+
+        const retry = { timeout: 4_000 };
+        await vi.waitFor(() => expect(second.prompts).toHaveLength(1), retry);
+        await vi.waitFor(() => expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['first']));
+        queue.close();
+        await run;
+
+        // The line agy failed on is not trusted again: the next turn brought a new agy up first.
+        expect(first.disconnected).toBe(true);
+        expect(created).toHaveLength(2);
+        expect(second.setModeCalls).toEqual(['default']);
+        expect(second.prompts).toEqual([[{ type: 'text', text: 'run the tests' }]]);
+        expect(sessionEvents(client)).not.toContainEqual({ type: 'abort-restore', text: 'run the tests' });
+    });
+
     it('writes a steer down before it is sent, and keeps it queued when that cannot be written', async () => {
         // The record written before the send is what tells the process that comes after a crash "this never left for the
         // agent" from "it may have" — so one that cannot be made is never sent without.
         const backend = new FakeAgyBackend();
         const { queue, client, run, release } = await heldTurn(backend);
         // With the text that goes out, as the agent's own transcript holds it (not the content-block wrapper).
-        expect(client.notePromptWritten).toHaveBeenCalledWith(['first'], 'run the tests');
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['first'], 'run the tests', undefined, undefined, undefined);
         queue.push('also lint', REVIEW, 'steer-1');
         (client.notePromptWritten as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
         expect(await steerRpc(client)({ localId: 'steer-1' })).toEqual({
@@ -1132,13 +1212,23 @@ describe('AgyAcpRemoteLauncher delivery and recovery', () => {
         expect(client.emitMessagesConsumed).not.toHaveBeenCalledWith(['steer-1'], { steered: true });
         expect(queue.size()).toBe(1);
 
-        // It goes out with the next turn, written down first like any turn, exactly once.
+        // While the record cannot be made, the next turn does not take it either: a prompt nothing was written down
+        // about does not go out, however it arrived.
         release();
+        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({
+            type: 'message',
+            message: expect.stringContaining('could not be written down before sending')
+        }));
+        expect(backend.prompts).toHaveLength(1);
+        expect(queue.verifyLocalId('steer-1')).toBe('held');
+
+        // It goes out with the turn after that, written down first like any turn, exactly once.
+        (client.notePromptWritten as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
         await vi.waitFor(() => expect(backend.prompts).toEqual([
             [{ type: 'text', text: 'run the tests' }],
             [{ type: 'text', text: 'also lint' }]
-        ]));
-        expect(client.notePromptWritten).toHaveBeenCalledWith(['steer-1'], expect.stringContaining('also lint'));
+        ]), { timeout: 4_000 });
+        expect(client.notePromptWritten).toHaveBeenCalledWith(['steer-1'], 'also lint', undefined, undefined, undefined);
         queue.close();
         await run;
     });
@@ -1420,21 +1510,34 @@ describe('AgyAcpRemoteLauncher delivery and recovery', () => {
 
         first.alive = false;
         queue.push('two', REVIEW, 'b');
-        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({ type: 'abort-restore', text: 'two' }));
-        expect(broken.disconnected).toBe(true);
+        // The relaunch failed: nothing reached agy, so there is no failed turn and nothing for a person to send
+        // again. The prompt is this process's still, and waits for the agy that starts next.
+        await vi.waitFor(() => expect(broken.disconnected).toBe(true));
+        await vi.waitFor(() => expect(sessionEvents(client)).toContainEqual({
+            type: 'message',
+            message: 'Antigravity could not be reached, so the message was not sent. It stays queued and is sent again '
+                + 'automatically. (Failed to restart Antigravity: session/new failed)'
+        }));
+        expect(queue.verifyLocalId('b')).toBe('held');
+        expect(client.emitMessagesConsumed).not.toHaveBeenCalledWith(['b']);
+
+        const retry = { timeout: 4_000 };
+        await vi.waitFor(() => expect(third.prompts).toHaveLength(1), retry);
+        expect(third.prompts).toEqual([[{ type: 'text', text: 'two' }]]);
+        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['b']);
         queue.push('three', REVIEW, 'c');
-        await vi.waitFor(() => expect(third.prompts).toHaveLength(1));
+        await vi.waitFor(() => expect(third.prompts).toHaveLength(2), retry);
         queue.close();
         await run;
 
         expect(created).toHaveLength(3);
         expect(broken.prompts).toEqual([]);
         expect(third.resumeCalls).toEqual(['agy-conv-new']);
-        expect(third.setModeCalls).toEqual(['default']);
-        expect(sessionEvents(client)).toContainEqual({
-            type: 'error',
-            message: 'Failed to restart Antigravity: session/new failed'
-        });
+        expect(third.setModeCalls).toEqual(['default', 'default']);
+        expect(third.prompts).toEqual([[{ type: 'text', text: 'two' }], [{ type: 'text', text: 'three' }]]);
+        expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['c']);
+        expect(sessionEvents(client)).not.toContainEqual({ type: 'abort-restore', text: 'two' });
+        expect(sessionEvents(client).filter((event) => (event as { type: string }).type === 'error')).toEqual([]);
     });
 
     it('approves once in always-proceed even when agy offers a standing grant', async () => {

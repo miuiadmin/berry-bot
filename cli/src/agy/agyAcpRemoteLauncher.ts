@@ -56,6 +56,8 @@ import { AGY_SAFE_BERRY_MCP_TOOLS, getAgySystemPromptAppend } from './utils/syst
 import { applyAgySessionTitleFallback } from './agySessionTitle';
 import { readAgyConversationTitle } from './agyNativeTitle';
 import { recordText } from '@/api/agentRecordFile';
+import { PromptDelivery, PromptSendSettler, promptNotSentNotice } from '@/api/promptDelivery';
+import type { CollectedQueueBatch } from '@/utils/MessageQueue2';
 import {
     QUESTION_TOOL_NAME,
     agyQuestionContent,
@@ -72,13 +74,16 @@ const STEER_CANCEL_GRACE_MS = 3_000;
 const CANCEL_HARD_STOP_MS = 10_000;
 // Bound on how long a kill waits for the running turn to settle.
 const KILL_SETTLE_MS = 5_000;
-const PROMPT_SEND_POLL_MS = 50;
 const ECHO_BUFFER_LIMIT = 64 * 1024;
 const REACTIVE_POLL_MS = 350;
 const REACTIVE_SETTLE_MS = 250;
 const REACTIVE_TOOL_PARK_MS = 1_500;
 const REACTIVE_SLOW_TOOL_PARK_MS = 10_000;
 const REACTIVE_MAX_IDLE_MS = 10 * 60_000;
+// With a transcript watcher attached, a read of the transcript is the fallback and need not be often.
+const WATCHER_FALLBACK_POLL_MS = 30_000;
+// Reads after a watcher is installed, for a write the new watcher cannot report (`armFreshWatcherChecks`).
+const FRESH_WATCHER_CHECKS = 4;
 
 /** `always-proceed` stays in agy's default mode; Berry Bot answers its requests. */
 export function agyAcpModeForPermission(mode: PermissionMode | undefined): string {
@@ -328,6 +333,14 @@ type AgyTurn = {
  */
 export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     private readonly session: AgySession;
+    // How a prompt that did not end in agy having it is settled (`PromptDelivery`): what is said of it is said here.
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'Antigravity',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message });
+            this.messageBuffer.addMessage(message, 'status');
+        }
+    });
     private readonly createBackend: () => AcpSdkBackend;
     private readonly buildMcpBridge: typeof buildBerryMcpBridge;
     private readonly steerCancelGraceMs: number;
@@ -496,6 +509,10 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         });
 
         while (!this.shouldExit) {
+            // A prompt that never reached agy waits here before it goes again (`PromptSendSettler`) — with no turn
+            // open over the wait. A Stop ends it; a launcher that is exiting has nothing to wait for.
+            await this.promptSends.awaitRetry(this.shouldExit ? undefined : this.abortController.signal);
+            if (this.shouldExit) break;
             // Stop replaces the controller, so check the signal this wait used.
             const signal = this.abortController.signal;
             const nextWork = await this.waitForNextBatchOrWakeup(signal);
@@ -513,7 +530,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             const localIds = batch.items
                 .map((item) => item.localId)
                 .filter((localId): localId is string => Boolean(localId));
-            const turnRun = this.runTurn(batch.message, batch.mode, batch.hash, localIds);
+            const turnRun = this.runTurn(batch.message, batch.mode, batch.hash, localIds, { batch });
             this.turnSettled = turnRun.then(() => {}, () => {});
             await turnRun;
         }
@@ -607,7 +624,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
     > {
         const queue = this.session.queue;
         if (queue.size() > 0 || queue.isClosed() || outerSignal.aborted) {
-            return { kind: 'batch', batch: await queue.waitForMessagesAndGetAsString(outerSignal) };
+            return { kind: 'batch', batch: await this.takeBatch(outerSignal) };
         }
 
         const waitController = new AbortController();
@@ -627,6 +644,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         let timer: ReturnType<typeof setInterval> | undefined;
         let pollMs: number | undefined;
         let activityRecheck: ReturnType<typeof setTimeout> | undefined;
+        let freshWatcherChecks: ReturnType<typeof setInterval> | undefined;
         const stopPoll = () => {
             clearInterval(timer);
             timer = undefined;
@@ -638,14 +656,32 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             timer = setInterval(() => checkWakeup(true), intervalMs);
             timer.unref?.();
         };
+        /**
+         * Reads of the transcript in the moments after a watcher is installed. A watcher does not report a write made
+         * in its first milliseconds (measured on macOS on 2026-12-24 with `fs.watch`: an append in the tick the watcher
+         * was installed is missed about one time in eight, one 1 ms later about one in forty, none from 2 ms on), and
+         * the transcript was read around the installation. Such a write used to wait for the watcher's own fallback
+         * poll — half a minute — for agy's wakeup to be seen at all.
+         */
+        const armFreshWatcherChecks = () => {
+            clearInterval(freshWatcherChecks);
+            let left = FRESH_WATCHER_CHECKS;
+            freshWatcherChecks = setInterval(() => {
+                checkWakeup();
+                left -= 1;
+                if (left <= 0 || waitController.signal.aborted) clearInterval(freshWatcherChecks);
+            }, Math.max(10, Math.min(this.reactivePollMs, 50)));
+            freshWatcherChecks.unref?.();
+        };
 
-        const tryAttachWatcher = (verifyIdentity: boolean) => {
-            if ((watchRef.current && !verifyIdentity) || !this.acpSessionId) return;
+        /** Attaches the watcher; `true` when it was installed by this call. */
+        const tryAttachWatcher = (verifyIdentity: boolean): boolean => {
+            if ((watchRef.current && !verifyIdentity) || !this.acpSessionId) return false;
             const paths = agyTranscriptPaths(this.brainDir, this.acpSessionId);
-            if (!paths) return;
+            if (!paths) return false;
             try {
                 const identity = statSync(paths.logsDir, { bigint: true });
-                if (watchRef.current && directoryIdentity?.dev === identity.dev && directoryIdentity.ino === identity.ino) return;
+                if (watchRef.current && directoryIdentity?.dev === identity.dev && directoryIdentity.ino === identity.ino) return false;
                 closeWatcher();
                 const fsWatcher = watch(paths.logsDir, (event) => {
                     if (watchRef.current !== fsWatcher) return;
@@ -669,15 +705,18 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 fsWatcher.unref?.();
                 watchRef.current = fsWatcher;
                 directoryIdentity = identity;
+                return true;
             } catch {
                 closeWatcher();
+                return false;
             }
         };
 
         const checkWakeup = (verifyIdentity = false) => {
             if (wakeupTriggered || waitController.signal.aborted || this.shouldExit || queue.size() > 0) return;
-            tryAttachWatcher(verifyIdentity);
-            armPoll(watchRef.current ? 30_000 : this.reactivePollMs);
+            const installed = tryAttachWatcher(verifyIdentity);
+            armPoll(watchRef.current ? WATCHER_FALLBACK_POLL_MS : this.reactivePollMs);
+            if (installed) armFreshWatcherChecks();
             if (this.hasPendingReactiveWakeup()) {
                 wakeupTriggered = true;
                 waitController.abort();
@@ -686,7 +725,7 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
 
         try {
             checkWakeup();
-            const batch = await queue.waitForMessagesAndGetAsString(waitController.signal);
+            const batch = await this.takeBatch(waitController.signal);
             if (batch) return { kind: 'batch', batch };
             if (wakeupTriggered && !outerSignal.aborted && !this.shouldExit) {
                 return { kind: 'wakeup' };
@@ -694,10 +733,21 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             return { kind: 'batch', batch: null };
         } finally {
             stopPoll();
+            clearInterval(freshWatcherChecks);
             clearTimeout(activityRecheck);
             closeWatcher();
             outerSignal.removeEventListener('abort', onOuterAbort);
         }
+    }
+
+    /**
+     * Take the next batch. Deferred (`MessageQueue2.waitForDeferredBatch`): until the turn settles it, its prompts
+     * stay marked as held by this process, so a cancel and the hub's `verify-delivery` are answered "in flight",
+     * never "not here" — which is also what keeps the hub's heartbeat from sending their text again all turn long.
+     * Taken plainly, they were in no queue at all from here to the hub's "consumed".
+     */
+    private takeBatch(signal: AbortSignal): Promise<CollectedQueueBatch<AgyMode> | null> {
+        return this.session.queue.waitForDeferredBatch(signal);
     }
 
     private waitWakeupTick(acpSessionId: string, delayMs: number, signal: AbortSignal): Promise<void> {
@@ -1148,16 +1198,18 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         }
     }
 
-    /** Apply the batch's mode and model; false when the turn must not run. */
-    private async applyTurnConfig(backend: AcpSdkBackend, acpSessionId: string, mode: AgyMode): Promise<boolean> {
-        // Sent every turn: agy can change its mode on its own (current_mode_update),
-        // which Berry Bot does not track.
+    /**
+     * Apply the batch's mode and model; sent every turn, since agy can change its mode on its own
+     * (`current_mode_update`), which Berry Bot does not track. Returns why the turn must not run, or `null`.
+     */
+    private async applyTurnConfig(backend: AcpSdkBackend, acpSessionId: string, mode: AgyMode): Promise<{ reason: string; indeterminate: boolean } | null> {
         const acpMode = agyAcpModeForPermission(mode.permissionMode);
         try {
             await backend.setMode(acpSessionId, acpMode);
         } catch (error) {
-            this.reportTurnError(`Failed to switch Antigravity mode: ${errorMessage(error)}`);
-            return false;
+            const indeterminate = isAcpIndeterminateError(error);
+            if (indeterminate) this.backendLost = true;
+            return { reason: `Failed to switch Antigravity mode: ${errorMessage(error)}`, indeterminate };
         }
 
         const modelId = resolveAgyAcpModelId(mode.model, mode.effort, this.defaultModelId);
@@ -1167,11 +1219,28 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 this.currentModelId = modelId;
                 this.messageBuffer.addMessage(`[MODEL:${modelId}]`, 'system');
             } catch (error) {
-                this.reportTurnError(`Failed to switch Antigravity model to ${modelId}: ${errorMessage(error)}`);
-                return false;
+                const indeterminate = isAcpIndeterminateError(error);
+                if (indeterminate) this.backendLost = true;
+                return { reason: `Failed to switch Antigravity model to ${modelId}: ${errorMessage(error)}`, indeterminate };
             }
         }
-        return true;
+        return null;
+    }
+
+    /**
+     * A prompt that never left for agy — it could not be started, or the line failed on the way to its settings. Not a
+     * failed turn, and nothing for the hub to account for: the batch goes back to the head of the queue, to go again
+     * after a wait (`PromptSendSettler`), or to the hub when this launcher is exiting.
+     */
+    private async giveBackUnsent(batch: CollectedQueueBatch<AgyMode> | undefined, reason: string): Promise<void> {
+        if (!batch) return;
+        await this.promptSends.settleNotSent(
+            new PromptDelivery({ client: this.session.client, queue: this.session.queue, batch }),
+            this.shouldExit ? undefined : this.abortController.signal,
+            // The wait is taken by the main loop (`awaitRetry`), with no turn open over it.
+            { wait: false },
+            promptNotSentNotice('Antigravity', reason)
+        );
     }
 
     private async runTurn(
@@ -1179,11 +1248,17 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         mode: AgyMode,
         modeHash: string,
         localIds: string[],
-        opts: { internalWakeup?: boolean; replayAfterStepIndex?: number } = {}
+        // `batch`: the prompts this turn is for, taken deferred — the turn settles them (`turn.acknowledge`,
+        // `PromptDelivery`). Absent for an internal wakeup, which is Berry Bot's own prompt and no one's row.
+        opts: { internalWakeup?: boolean; replayAfterStepIndex?: number; batch?: CollectedQueueBatch<AgyMode> } = {}
     ): Promise<void> {
         const internalWakeup = opts.internalWakeup === true;
+        const batch = opts.batch;
         const swarmBoardCommand = !internalWakeup ? parseAgySwarmBoardCommand(message) : null;
         const session = this.session;
+        // A wait before a prompt goes again ends at a Stop or an exit, like every other wait of the turn; a launcher
+        // that is exiting gives the prompt to the hub instead.
+        const settleSignal = (): AbortSignal | undefined => (this.shouldExit ? undefined : this.abortController.signal);
         if (!internalWakeup) {
             if (!swarmBoardCommand) {
                 applyAgySessionTitleFallback(session.client, message);
@@ -1202,6 +1277,8 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
         let acknowledged = false;
         let answerMain!: () => void;
         const mainAnswered = new Promise<void>((resolve) => { answerMain = resolve; });
+        // This send's account of the prompt (`PromptDelivery`), made once there is a prompt to write down.
+        let delivery: PromptDelivery | undefined;
         const restoreIfUserTurn = () => {
             if (!internalWakeup) this.restorePrompt(turn, message);
         };
@@ -1226,14 +1303,15 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             transcriptNumTurns: undefined,
             usage: null,
             sawActivity: false,
-            // AgySession does not acknowledge on dequeue so startup failures
-            // leave messages queued. A prompt counts as delivered once
-            // `session/prompt` is dispatched (agy 1.5.11 suppresses
-            // `user_message_chunk` for the client's own prompts), or when it
-            // goes back to the composer.
+            // AgySession does not acknowledge on dequeue. A prompt counts as taken — the batch is committed and the
+            // hub told "consumed" — when agy shows it has it (`AcpSdkBackend` `timing.onTaken`: agy 1.5.11 suppresses
+            // `user_message_chunk` for the client's own prompts, so what shows first is usually agy starting to work,
+            // or its answer for the turn), or when it goes back to the composer.
             acknowledge: () => {
                 if (acknowledged || localIds.length === 0) return;
                 acknowledged = true;
+                if (delivery) delivery.noteTaken();
+                else if (batch) session.queue.commitBatch(batch);
                 session.client.emitMessagesConsumed(localIds);
             },
             steers: [],
@@ -1280,8 +1358,9 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                     await this.relaunchBackend();
                     relaunched = true;
                 } catch (error) {
-                    this.reportTurnError(`Failed to restart Antigravity: ${errorMessage(error)}`);
-                    restoreIfUserTurn();
+                    // Nothing reached agy, so there is no turn to have failed: the prompt goes back to the queue and
+                    // goes again once agy can be started (PromptSendSettler), not back to the person to send.
+                    await this.giveBackUnsent(batch, `Failed to restart Antigravity: ${errorMessage(error)}`);
                     return;
                 }
             }
@@ -1291,7 +1370,19 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 restoreIfUserTurn();
                 return;
             }
-            if (!await this.applyTurnConfig(backend, acpSessionId, mode) || turn.aborted) {
+            const configFailure = await this.applyTurnConfig(backend, acpSessionId, mode);
+            if (configFailure) {
+                if (configFailure.indeterminate && !turn.aborted) {
+                    // No verdict on the setting: the connection failed on the way. The prompt was not sent.
+                    await this.giveBackUnsent(batch, configFailure.reason);
+                    return;
+                }
+                // agy refused the setting itself. The prompt cannot go as it is, so it goes back to the person.
+                this.reportTurnError(configFailure.reason);
+                restoreIfUserTurn();
+                return;
+            }
+            if (turn.aborted) {
                 restoreIfUserTurn();
                 return;
             }
@@ -1353,48 +1444,80 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 this.messageBuffer.addMessage(message, 'user');
             }
             session.client.updateAgentState((state) => ({ ...state, steeringActive: true }));
-            try {
-                await backend.prompt(acpSessionId, prompt, (update) => this.handleTurnUpdate(turn, update), {
-                    ...(live ? { beforeHandlerSwap: beginWindow } : {}),
-                    shouldSend: () => {
-                        // Written down before the fact (`DispatchJournal`), at the last moment before the bytes go out.
-                        // It cannot: the turn goes out anyway. Putting it back here is the abort path, which hands the
-                        // text to a person to send again — a prompt made to wait on a full disk is not "never lost".
-                        // One that could not be made leaves nothing false behind (ApiSessionClient.notePromptWritten),
-                        // so the answer about it later is "unknown", never a false "never sent".
-                        session.client.notePromptWritten(localIds, recordText(prompt) ?? undefined);
-                        return true;
-                    },
-                    timing: {
-                        onSent: () => {
-                            turn.sentAt = Date.now();
-                            // agy 1.5.11 suppresses `user_message_chunk` for
-                            // the client's own `session/prompt`, so waiting for
-                            // an echo or first output leaves the message stuck
-                            // in `Queued` while the model is thinking.
-                            if (!turn.aborted) turn.acknowledge();
-                        },
-                        onAnswered: () => {
-                            turn.answeredAt = Date.now();
-                            turn.answerMain();
-                        }
-                    }
+            if (batch) {
+                // Written down before any byte goes out (`shouldSend`); taken when agy shows it has the prompt.
+                delivery = new PromptDelivery({
+                    client: session.client,
+                    queue: session.queue,
+                    batch,
+                    record: { text: recordText(prompt) ?? undefined }
                 });
-                // agy answers a cancel with a normal `cancelled` result; with no
-                // output yet, the prompt goes back to the composer.
-                if (turn.stopReason === 'cancelled' && !turn.sawActivity && turn.steersTaken === 0) {
-                    restoreIfUserTurn();
+            }
+            const sendOptions: Parameters<AcpSdkBackend['prompt']>[3] = {
+                ...(live ? { beforeHandlerSwap: beginWindow } : {}),
+                shouldSend: () => !turn.aborted && (delivery?.shouldSend() ?? true),
+                timing: {
+                    // agy taking the request into its stdin is not agy having the prompt: `turn.acknowledge`
+                    // (the hub's "consumed") waits for `onTaken`.
+                    onSent: () => {
+                        turn.sentAt = Date.now();
+                        delivery?.noteSent();
+                    },
+                    // An internal wakeup is Berry Bot's own prompt and has no batch: the stall notice is for a person's turn.
+                    onStall: (silentMs) => { if (!internalWakeup) this.promptSends.onStall(silentMs); },
+                    onTaken: () => turn.acknowledge(),
+                    onAnswered: () => {
+                        turn.answeredAt = Date.now();
+                        turn.answerMain();
+                    }
+                }
+            };
+            try {
+                const sent = await backend.prompt(acpSessionId, prompt, (update) => this.handleTurnUpdate(turn, update), sendOptions);
+                if (!sent) {
+                    if (delivery?.recordFailed) {
+                        // Nothing was written down, so nothing was sent (`PROMPT_NOT_RECORDED_NOTICE` says why).
+                        await this.promptSends.settleNotSent(delivery, settleSignal(), { wait: false });
+                    } else {
+                        // Stopped on the way: agy was never asked.
+                        restoreIfUserTurn();
+                    }
                 } else {
-                    turn.acknowledge();
+                    // A test double may never call `onTaken`; the real backend does, before it resolves.
+                    delivery?.noteTaken();
+                    this.promptSends.noteDelivered();
+                    // agy answers a cancel with a normal `cancelled` result; with no
+                    // output yet, the prompt goes back to the composer.
+                    if (turn.stopReason === 'cancelled' && !turn.sawActivity && turn.steersTaken === 0) {
+                        restoreIfUserTurn();
+                    } else {
+                        turn.acknowledge();
+                    }
                 }
             } catch (error) {
                 logger.warn('[agy-acp] prompt failed', error);
                 if (isAcpIndeterminateError(error)) this.backendLost = true;
-                if (!turn.aborted) {
-                    this.reportTurnError(`Antigravity prompt failed: ${errorMessage(error)}`);
+                if (delivery && !turn.aborted) {
+                    // What became of the prompt is decided by what agy showed of it (`PromptSendOutcome`): one it
+                    // provably never read is back in the queue for the next turn — which starts agy again when its
+                    // transport is gone — and one it may have read is held for the hub to verify, never sent twice.
+                    const settlement = await this.promptSends.settleRejected(delivery, error, settleSignal(), { wait: false });
+                    if (settlement === 'turn-failed') {
+                        this.reportTurnError(`Antigravity prompt failed: ${errorMessage(error)}`);
+                        if (!turn.sawActivity && turn.steersTaken === 0) restoreIfUserTurn();
+                        else turn.acknowledge();
+                    }
+                    // `given-back` and `held`: the settler has said what there is to say.
+                } else {
+                    // A Stop (a kill comes as one too) is the person's own verdict on this prompt: nothing of it is
+                    // left for anyone to verify. With no output it goes back to the composer, else it counts as run.
+                    delivery?.noteTaken();
+                    if (!turn.aborted) {
+                        this.reportTurnError(`Antigravity prompt failed: ${errorMessage(error)}`);
+                    }
+                    if (!turn.sawActivity && turn.steersTaken === 0) restoreIfUserTurn();
+                    else turn.acknowledge();
                 }
-                if (!turn.sawActivity && turn.steersTaken === 0) restoreIfUserTurn();
-                else turn.acknowledge();
             }
             // A steer makes agy answer the request it interrupts right away
             // (end_turn) while the turn goes on under the steer, so the turn
@@ -2299,9 +2422,8 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
                 // ACP cancel also ends open tool calls (the hard stop, unlike steer);
                 // their final updates still flow to this turn's handler.
                 await backend.cancelPrompt(acpSessionId);
-                // prompt() waits for the previous turn's output to settle before it
-                // sends; a cancel in that window reaches agy before the prompt.
-                if (!backend.isPromptRequestInFlight()) this.cancelOnceSent(backend, acpSessionId, turn);
+                // A prompt still waiting to go (prompt() waits for the previous turn's output first) is not sent
+                // at all: `shouldSend` refuses it once the turn is aborted, and it goes back to the composer.
                 if (turn.steers.length > 0) this.dropUnansweredSteers(backend, turn);
                 this.restartIfCancelIgnored(backend, turn);
             } else if (wakeupAbort) {
@@ -2309,20 +2431,6 @@ export class AgyAcpRemoteLauncher extends RemoteLauncherBase {
             }
         }
         await this.permissionHandler?.cancelAll('User aborted');
-    }
-
-    private cancelOnceSent(backend: AcpSdkBackend, acpSessionId: string, turn: AgyTurn): void {
-        const timer = setInterval(() => {
-            if (this.turn !== turn || this.backend !== backend) {
-                clearInterval(timer);
-                return;
-            }
-            if (backend.isPromptRequestInFlight()) {
-                clearInterval(timer);
-                void backend.cancelPrompt(acpSessionId);
-            }
-        }, PROMPT_SEND_POLL_MS);
-        timer.unref?.();
     }
 
     private restartIfCancelIgnored(backend: AcpSdkBackend, turn: AgyTurn): void {

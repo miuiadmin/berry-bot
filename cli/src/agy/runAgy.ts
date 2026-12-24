@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { logger } from '@/ui/logger';
 import { agyLoop } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { guardPromptIds } from '@/api/promptDelivery';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import type { AgentState } from '@/api/types';
@@ -121,7 +122,9 @@ export async function runAgy(opts: {
             logger.debug(`[agy] cancelByLocalId(${localId}): ${removed ? 'removed' : 'not found'}`);
             return removed;
         });
-        session.onRetryQueuedMessage((localId) => messageQueue.releaseIndeterminateReservation(localId));
+        // A steer, or a prompt whose send ended without agy showing whether it has it (`PromptDelivery.markIndeterminate`):
+        // only a person's explicit retry runs it again from here.
+        guardPromptIds(session, messageQueue, (localId) => messageQueue.releaseIndeterminateReservation(localId));
 
         registerSessionConfigRpc<PermissionMode>({
             rpcHandlerManager: session.rpcHandlerManager,

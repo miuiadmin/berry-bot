@@ -1,6 +1,7 @@
 import { logger } from '@/ui/logger';
 import { kimiLoop } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { guardPromptIds } from '@/api/promptDelivery';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import type { AgentState } from '@/api/types';
@@ -129,6 +130,9 @@ export async function runKimi(opts: {
         logger.debug(`[kimi] cancelByLocalId(${localId}): ${removed ? 'removed' : 'not found (best-effort)'}`);
         return removed;
     });
+    // A prompt whose send ended without Kimi showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    guardPromptIds(session, messageQueue);
 
     const resolvePermissionMode = (value: unknown): PermissionMode => {
         const parsed = PermissionModeSchema.safeParse(value);

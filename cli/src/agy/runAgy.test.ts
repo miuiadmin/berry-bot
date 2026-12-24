@@ -66,6 +66,7 @@ describe('runAgy model and effort config', () => {
                 onUserMessage: mocks.onUserMessage,
                 onCancelQueuedMessage: vi.fn(),
                 onRetryQueuedMessage: vi.fn(),
+                onBeforeReuseLocalId: vi.fn(),
                 rpcHandlerManager: { registerHandler: mocks.registerHandler },
             },
         }

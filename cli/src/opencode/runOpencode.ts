@@ -567,8 +567,13 @@ export async function runOpencode(opts: {
         // it is held behind a queued clear); a second admission would duplicate
         // or reorder it. The first copy stays.
         return !messageQueue.hasLocalId(localId)
-            && !heldDuringClear.some((held) => held.localId === localId);
+            && !heldDuringClear.some((held) => held.localId === localId)
+            // Nor one whose earlier send may still be running, or that is kept as "outcome unknown".
+            && messageQueue.canReuseLocalId(localId);
     });
+    // A prompt whose send ended without OpenCode showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    session.onRetryQueuedMessage((localId) => messageQueue.releaseIndeterminateBatchLocalId(localId));
 
     registerSessionConfigRpc<PermissionMode>({
         rpcHandlerManager: session.rpcHandlerManager,

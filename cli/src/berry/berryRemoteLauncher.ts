@@ -10,8 +10,8 @@ import {
 } from '@/modules/common/remote/RemoteLauncherBase'
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
-import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport'
 import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
+import { PromptDelivery, PromptDeliveryRecord, PromptSendSettler } from '@/api/promptDelivery'
 import { createBerryBackend, resolveBerryDataDir } from './utils/berryBackend'
 import { seedBerryBotMcpBridge } from './utils/berryMcpSeed'
 import { buildBerryPromptContent } from './utils/berryPromptContent'
@@ -21,6 +21,14 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
     private backend: ReturnType<typeof createBerryBackend> | null = null
     private permissionHandler: AcpPermissionHandler | null = null
     private abortController = new AbortController()
+    /** Settles a send that did not end in Berry having the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'Berry',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message })
+            this.messageBuffer.addMessage(message, 'status')
+        },
+    })
     /** The session's model, seeded from the spawn-time lever
      * (BERRY_AGENT_MODEL). Berry has no runtime model surface, so this never
      * changes after launch — it exists so the host can be told what the
@@ -186,15 +194,18 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
             // signal stays aborted forever, so the iteration continues and
             // re-waits on the fresh controller.
             const signal = this.abortController.signal
-            const batch = await this.session.queue.waitForMessagesAndGetAsString(signal)
+            // Not acknowledged as it leaves the queue. The batch is committed when Berry shows it has the prompt
+            // (`PromptDelivery`); until then a failure is about delivery — the batch is given back or held as "outcome
+            // unknown", never a prompt the hub was told was consumed and that never ran.
+            const batch = await this.session.queue.waitForDeferredBatch(signal)
             if (!batch) {
                 if (signal.aborted && !this.shouldExit) continue
                 break
             }
 
             // Display-only: read-only turns are still SENT — the Berry Bot
-            // permission bridge classifies and denies write requests; there
-            // is no agent-side sandbox switch that could fail and skip the
+            // permission bridge classifies and denies write requests; there is
+            // no agent-side sandbox switch that could fail and skip the
             // turn.
             this.applyDisplayMode(batch.mode.permissionMode)
 
@@ -227,25 +238,44 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
                 logger.warn('[berry-acp] prompt preparation failed', { message })
                 prompt = [{ type: 'text', text: batch.message }]
             }
+            const promptText = prompt.find((block) => block.type === 'text')?.text ?? batch.message
+            const record: PromptDeliveryRecord = {
+                text: batch.message,
+                ...(promptText !== batch.message ? { asSent: [promptText] } : {}),
+            }
             try {
-                await backend.prompt(acpSessionId, prompt, (message) => this.handleAgentMessage(message))
-            } catch (error) {
-                const respawned = this.shouldRespawnAfterPromptFailure(error)
-                    ? await this.respawnBackend()
-                    : null
-                if (respawned) {
-                    backend = respawned.backend
-                    acpSessionId = respawned.acpSessionId
-                    // Exactly one retry on the fresh backend — a repeated
-                    // failure is reported like any other and the loop stays
-                    // alive for the next turn (no respawn cycles).
+                let delivery = new PromptDelivery({ client: this.session.client, queue: this.session.queue, batch, record, onStall: this.promptSends.onStall })
+                for (;;) {
                     try {
-                        await backend.prompt(acpSessionId, prompt, (msg) => this.handleAgentMessage(msg))
-                    } catch (retryError) {
-                        this.reportPromptFailure(retryError)
+                        const sent = await backend.prompt(acpSessionId, prompt, (message) => this.handleAgentMessage(message), delivery.promptOptions)
+                        if (sent === false) {
+                            await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : signal)
+                        } else {
+                            delivery.noteTaken()
+                            this.promptSends.noteDelivered()
+                        }
+                        break
+                    } catch (error) {
+                        // The agent's transport is gone, or it answered with an error. `PromptSendSettler` tells which,
+                        // and what became of the prompt — sent again only when nothing reached the agent, and then
+                        // at most once more. The backend and the session id follow a respawn.
+                        const settlement = await this.promptSends.settleRejectedAfterRespawn(delivery, error, {
+                            signal: this.shouldExit ? undefined : signal,
+                            respawn: async () => {
+                                const respawned = await this.respawnBackend()
+                                if (!respawned) return false
+                                backend = respawned.backend
+                                acpSessionId = respawned.acpSessionId
+                                return true
+                            },
+                        })
+                        if (settlement === 'again') {
+                            delivery = new PromptDelivery({ client: this.session.client, queue: this.session.queue, batch, record, onStall: this.promptSends.onStall })
+                            continue
+                        }
+                        if (settlement === 'turn-failed') this.reportPromptFailure(error)
+                        break
                     }
-                } else {
-                    this.reportPromptFailure(error)
                 }
             } finally {
                 this.session.onThinkingChange(false)
@@ -319,20 +349,6 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
     }
 
     /**
-     * Whether a failed prompt should trigger a backend respawn: only the
-     * transport's typed indeterminate marker (child exited, transport
-     * closed, failed stdin write — the request never reached a JSON-RPC
-     * outcome) qualifies. A LIVE backend's ordinary JSON-RPC error must not
-     * respawn, even when its text mentions "process exited" — an agent-side
-     * error message saying so still leaves a healthy transport that would
-     * serve the next turn. Never respawn while tearing down.
-     */
-    private shouldRespawnAfterPromptFailure(error: unknown): boolean {
-        if (this.shouldExit) return false
-        return isAcpIndeterminateError(error)
-    }
-
-    /**
      * Rebuild the ACP backend after its subprocess died mid-session. The
      * transport never comes back on its own — every later prompt on the dead
      * backend fails — so prompt-level recovery means: dispose the dead
@@ -342,6 +358,10 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
      * model). Returns the new backend + session id, or null when the
      * respawn itself failed — the caller then reports the original prompt
      * error and the loop stays alive for the next turn.
+     *
+     * What became of the prompt that failed is not decided here: a prompt the
+     * old agent may have read is not sent again on the fresh one
+     * (`PromptSendSettler.settleRejectedAfterRespawn`).
      */
     private async respawnBackend(): Promise<{
         backend: ReturnType<typeof createBerryBackend>

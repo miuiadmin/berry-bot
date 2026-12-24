@@ -68,6 +68,8 @@ const harness = vi.hoisted(() => ({
     /** Last prompt onMessage — soft-steer late failures reuse the shared handler. */
     activeOnMessage: null as ((message: AgentMessage) => void) | null,
     promptReject: null as Error | null,
+    /** While set, the fake agent takes a request off stdin but never shows it has the prompt. */
+    takenSignHeld: false,
     deferPrompt: null as Promise<void> | null,
     releasePrompt: null as (() => void) | null,
     deferBeforeSend: null as Promise<void> | null,
@@ -258,27 +260,32 @@ vi.mock('./utils/cursorAcpBackend', () => ({
                 }
                 return undefined;
             }),
+            // Shaped like the real one for delivery: the record is the launcher's to make (`shouldSend`), the agent's
+            // stdin takes the request (`onSent`), and it shows it has the prompt (`onTaken`) at its first update or
+            // when it answers.
             prompt: vi.fn(async (
                 _sessionId: string,
                 content: unknown[],
                 onMessage?: (message: AgentMessage) => void,
-                options?: { shouldSend?: () => boolean }
+                options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } }
             ) => {
                 harness.promptCalls++;
                 harness.activeOnMessage = onMessage ?? null;
                 if (harness.deferBeforeSend) {
                     await harness.deferBeforeSend;
-                    if (options?.shouldSend && !options.shouldSend()) {
-                        return false;
-                    }
+                }
+                if (options?.shouldSend && !options.shouldSend()) {
+                    return false;
                 }
                 harness.promptSends++;
                 harness.prompts.push(content);
                 harness.lastPromptOnUpdate = onMessage ?? null;
+                options?.timing?.onSent?.();
                 // Real AcpSdkBackend bumps generation after the pre-swap drain and
                 // new handler install; mock skips drain and bumps before emitting.
                 harness.promptGeneration += 1;
                 const messages = harness.promptMessageBatches.shift() ?? harness.promptMessages.splice(0, 1);
+                if (messages.length > 0 && !harness.takenSignHeld) options?.timing?.onTaken?.();
                 for (const message of messages) onMessage?.(message);
                 if (harness.emitTextOnPrompt && onMessage) {
                     onMessage({ type: 'text', text: harness.emitTextOnPrompt });
@@ -294,6 +301,7 @@ vi.mock('./utils/cursorAcpBackend', () => ({
                 if (harness.promptReject) {
                     throw harness.promptReject;
                 }
+                if (!harness.takenSignHeld) options?.timing?.onTaken?.();
                 return true;
             }),
             cancelPrompt: vi.fn(async () => {
@@ -473,6 +481,7 @@ function makeClient() {
         restoreSteerDelivery: vi.fn(async (): Promise<'confirmed' | 'denied' | 'unknown'> => 'confirmed'),
         // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
         notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
+        notePromptHeld: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         keepAlive: vi.fn(),
         emitSessionReady: vi.fn()
@@ -599,6 +608,7 @@ describe('cursorAcpRemoteLauncher', () => {
     });
     beforeEach(() => {
         harness.initializeError = null;
+        harness.takenSignHeld = false;
         harness.initializeAttempts = 0;
         harness.loadSessionError = null;
         harness.newSessionError = null;
@@ -1191,6 +1201,64 @@ describe('cursorAcpRemoteLauncher', () => {
         }
     });
 
+    it('does not tell the hub "consumed" until Cursor shows it has the prompt', async () => {
+        harness.takenSignHeld = true;
+        let releasePrompt!: () => void;
+        harness.deferPrompt = new Promise((resolve) => { releasePrompt = resolve; });
+        const session = makeSession(null, { keepQueueOpen: true });
+        const mode = { permissionMode: 'default' } as EnhancedMode;
+        session.queue.push('first', mode, 'first');
+        session.queue.onBatchConsumed = (ids) => session.client.emitMessagesConsumed(ids);
+
+        const runPromise = cursorAcpRemoteLauncher(session);
+        try {
+            await vi.waitFor(() => expect(harness.promptSends).toBe(1));
+            expect(session.client.notePromptWritten).toHaveBeenCalledWith(['first'], 'first', undefined, undefined, undefined);
+            expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+            expect(session.queue.cancelByLocalId('first')).toBe('in-flight');
+
+            releasePrompt();
+            // Answered: Cursor has the prompt, and only now is the hub told.
+            await vi.waitFor(() => expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['first']));
+        } finally {
+            harness.takenSignHeld = false;
+            releasePrompt();
+            session.queue.close();
+            await runPromise;
+        }
+    });
+
+    it('keeps a prompt as "outcome unknown" instead of retrying it when the line failed after a write, before any sign of it', async () => {
+        // Cursor's own retries resend the prompt. For one Cursor may already have read, that is how it ran twice.
+        harness.takenSignHeld = true;
+        const indeterminate = new Error('ACP process exited (code=1, signal=null)');
+        Object.defineProperty(indeterminate, ACP_INDETERMINATE_SYMBOL, { value: true });
+        harness.promptReject = indeterminate;
+        const session = makeSession(null, { keepQueueOpen: true });
+        const mode = { permissionMode: 'default' } as EnhancedMode;
+        session.queue.push('first', mode, 'first');
+        session.queue.onBatchConsumed = (ids) => session.client.emitMessagesConsumed(ids);
+
+        const runPromise = cursorAcpRemoteLauncher(session);
+        try {
+            await vi.waitFor(() => expect(session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['first']));
+            await new Promise<void>(resolve => setImmediate(resolve));
+            expect(harness.promptCalls).toBe(1);
+            expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+            expect(session.client.notePromptHeld).not.toHaveBeenCalled();
+            expect(session.queue.verifyLocalId('first')).toBe('unknown');
+            expect(session.client.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('not being sent again on a guess')
+            });
+        } finally {
+            harness.takenSignHeld = false;
+            harness.promptReject = null;
+            session.queue.close();
+            await runPromise;
+        }
+    });
+
     it('writes a steer down before it is sent, and keeps it queued when that cannot be written', async () => {
         // The record written before the send is what tells the process that comes after a crash "this never left for the
         // agent" from "it may have" — so one that cannot be made is never sent without.
@@ -1207,7 +1275,7 @@ describe('cursorAcpRemoteLauncher', () => {
         try {
             await vi.waitFor(() => expect(harness.promptCalls).toBe(1));
             // The turn itself was written down before it went out.
-            expect(notePromptWritten).toHaveBeenCalledWith(['first'], 'first');
+            expect(notePromptWritten).toHaveBeenCalledWith(['first'], 'first', undefined, undefined, undefined);
             const handlers = (session.client as unknown as {
                 rpcHandlerManager: { handlers: Map<string, (payload?: unknown) => Promise<unknown>> };
             }).rpcHandlerManager.handlers;
@@ -4332,6 +4400,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4394,6 +4466,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4453,6 +4529,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4540,6 +4620,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4598,6 +4682,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4687,6 +4775,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4749,6 +4841,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -4801,6 +4897,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
             emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -5086,6 +5186,10 @@ describe('cursorAcpRemoteLauncher', () => {
             keepAlive: vi.fn(),
         emitSessionReady: vi.fn(),
             emitMessagesConsumed: vi.fn()
+            ,
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         } as unknown as ApiSessionClient;
 
         const session = new CursorSession({
@@ -7757,8 +7861,9 @@ describe('cursorAcpRemoteLauncher', () => {
             harness.releaseSetConfigOption = null;
 
             await vi.waitFor(() => expect(client.emitMessagesConsumed).toHaveBeenCalledWith(['in-window']));
-            // Committed on an idle queue: entry is cleared, and a later cancel succeeds.
-            expect(session.queue.cancelByLocalId('in-window')).toBe(false);
+            // Committed on an idle queue: entry is cleared. Under the dispatch fence a prompt the agent took is
+            // answered "consumed" to a later cancel, not "in flight".
+            expect(session.queue.cancelByLocalId('in-window')).toBe('consumed');
             session.queue.push('retry', { permissionMode: 'default' } as EnhancedMode, 'in-window');
             expect(session.queue.takeByLocalId('in-window')).not.toBeNull();
             expect(session.queue.cancelByLocalId('in-window')).toBe(true);

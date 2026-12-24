@@ -1,13 +1,19 @@
 import * as shutdown from '@/modules/common/remote/settleAcpLauncherShutdown'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createKimiBackend } from './utils/kimiBackend'
 import { expectAcpKill } from '@/test/expectAcpKill'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import { ACP_NOT_DISPATCHED_SYMBOL, markAcpIndeterminate } from '@/agent/backends/acp/AcpStdioTransport'
 import type { KimiMode } from './types'
 import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 
 const harness = vi.hoisted(() => ({
     prompts: [] as unknown[][],
+    /** An error the fake agent throws at its next prompt, after taking the request off stdin. */
+    failNextPrompt: null as Error | null,
+    takenSignHeld: false,
+    /** Lets the fake agent show the sign it was holding. */
+    releaseSign: null as null | (() => void),
     configCalls: [] as unknown[][],
     backends: [] as Array<Record<string, ReturnType<typeof vi.fn>>>,
     deferSetModel: null as null | Promise<void>,
@@ -30,8 +36,25 @@ vi.mock('./utils/kimiBackend', () => ({
                 harness.configCalls.push(args)
                 harness.thinking = args[2] as string
             }),
-            prompt: vi.fn(async (_sessionId: string, content: unknown[]) => {
+            // Shaped like the real one: the record is the launcher's to make (`shouldSend`), the agent's stdin
+            // takes the request (`onSent`), and it shows it has the prompt (`onTaken`) — unless a test holds that sign.
+            prompt: vi.fn(async (
+                _sessionId: string,
+                content: unknown[],
+                _onUpdate: unknown,
+                options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } },
+            ): Promise<boolean> => {
+                if (options?.shouldSend && !options.shouldSend()) return false
                 harness.prompts.push(content)
+                options?.timing?.onSent?.()
+                if (harness.failNextPrompt) {
+                    const error = harness.failNextPrompt
+                    harness.failNextPrompt = null
+                    throw error
+                }
+                if (harness.takenSignHeld) await new Promise<void>(resolve => { harness.releaseSign = resolve })
+                options?.timing?.onTaken?.()
+                return true
             }),
             cancelPrompt: vi.fn(async () => {}),
             respondToPermission: vi.fn(async () => {}),
@@ -86,7 +109,10 @@ function createSession(modes: KimiMode[] = [
             sendAgentMessage: vi.fn(),
             getMetadata: vi.fn(() => null),
             updateMetadata: vi.fn(),
-            sendSessionEvent: vi.fn()
+            sendSessionEvent: vi.fn(),
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         },
         queue,
         sessionId: null as string | null,
@@ -235,7 +261,10 @@ describe('kimiRemoteLauncher skill lookup instruction', () => {
                 sendAgentMessage: vi.fn(),
                 getMetadata: vi.fn(() => null),
                 updateMetadata: vi.fn(),
-                sendSessionEvent: vi.fn()
+                sendSessionEvent: vi.fn(),
+                notePromptWritten: vi.fn(() => true),
+                notePromptHeld: vi.fn(),
+                emitSteerIndeterminate: vi.fn()
             },
             queue,
             sessionId: null as string | null,
@@ -298,7 +327,10 @@ describe('kimiRemoteLauncher skill lookup instruction', () => {
                 sendAgentMessage: vi.fn(),
                 getMetadata: vi.fn(() => null),
                 updateMetadata: vi.fn(),
-                sendSessionEvent: vi.fn()
+                sendSessionEvent: vi.fn(),
+                notePromptWritten: vi.fn(() => true),
+                notePromptHeld: vi.fn(),
+                emitSteerIndeterminate: vi.fn()
             },
             queue,
             sessionId: null as string | null,
@@ -366,7 +398,10 @@ describe('kimiRemoteLauncher skill lookup instruction', () => {
                 sendAgentMessage: vi.fn(),
                 getMetadata: vi.fn(() => null),
                 updateMetadata: vi.fn(),
-                sendSessionEvent: vi.fn()
+                sendSessionEvent: vi.fn(),
+                notePromptWritten: vi.fn(() => true),
+                notePromptHeld: vi.fn(),
+                emitSteerIndeterminate: vi.fn()
             },
             queue,
             sessionId: null as string | null,
@@ -446,5 +481,101 @@ describe('kimiRemoteLauncher skill lookup instruction', () => {
             ['kimi-session-1', 'thinking', 'high'],
             ['kimi-session-1', 'thinking', 'high']
         ])
+    })
+})
+
+describe('kimiRemoteLauncher prompt delivery', () => {
+    function notDispatched(message: string): Error {
+        return Object.assign(markAcpIndeterminate(new Error(message)), { [ACP_NOT_DISPATCHED_SYMBOL]: true })
+    }
+
+    /** A launcher parked on its queue; the prompt arrives once it is. */
+    async function started() {
+        const session = createSession(undefined, true)
+        const consumed = vi.fn()
+        session.queue.onBatchConsumed = consumed
+        const waiting = vi.spyOn(session.queue, 'waitForMessagesAndGetAsString')
+        const running = kimiRemoteLauncher(session as never, { model: 'kimi-k2' })
+        await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+        session.queue.push('A', { permissionMode: 'default', model: 'kimi-k2' }, 'id-a')
+        return {
+            session, consumed,
+            finish: async () => { session.queue.close(); await running }
+        }
+    }
+
+    beforeEach(() => { harness.prompts = [] })
+
+    afterEach(() => {
+        harness.failNextPrompt = null
+        harness.takenSignHeld = false
+        harness.releaseSign?.()
+        harness.releaseSign = null
+    })
+
+    it('writes the prompt down before it goes out and tells the hub "consumed" only once Kimi shows it has the prompt', async () => {
+        harness.takenSignHeld = true
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(harness.prompts).toHaveLength(1))
+            expect(session.client.notePromptWritten).toHaveBeenCalledExactlyOnceWith(['id-a'], 'A', undefined, undefined, undefined)
+            await new Promise<void>(resolve => setTimeout(resolve, 100))
+            expect(consumed).not.toHaveBeenCalled()
+
+            harness.releaseSign?.()
+            await vi.waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']))
+        } finally {
+            await finish()
+        }
+    })
+
+    it('gives the prompt back when the request never reached Kimi, and sends it again by itself', async () => {
+        harness.failNextPrompt = notDispatched('ACP transport is closed')
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message', message: expect.stringContaining('Kimi could not be reached, so the message was not sent')
+            }), { timeout: 3000 })
+            expect(consumed).not.toHaveBeenCalled()
+            expect(session.client.notePromptHeld).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.queue.pendingLocalIds()).toEqual(['id-a'])
+
+            await vi.waitFor(() => expect(harness.prompts).toHaveLength(2), { timeout: 4000 })
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.sendSessionEvent).not.toHaveBeenCalledWith({ type: 'message', message: expect.stringContaining('prompt failed') })
+        } finally {
+            await finish()
+        }
+    })
+
+    it('keeps the prompt as "outcome unknown" and tells the hub when the line failed after a write, before any sign of it', async () => {
+        harness.takenSignHeld = true
+        harness.failNextPrompt = markAcpIndeterminate(new Error('transport closed'))
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['id-a']))
+            expect(consumed).not.toHaveBeenCalled()
+            expect(session.client.notePromptHeld).not.toHaveBeenCalled()
+            expect(session.queue.pendingLocalIds()).toEqual([])
+            expect(session.queue.verifyLocalId('id-a')).toBe('unknown')
+            await new Promise<void>(resolve => setTimeout(resolve, 1500))
+            expect(harness.prompts).toHaveLength(1)
+        } finally {
+            await finish()
+        }
+    })
+
+    it("reports Kimi's own error for a request it answered as a failed turn, and counts the prompt taken", async () => {
+        harness.failNextPrompt = Object.assign(new Error('rate limited'), { code: -32000 })
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message', message: 'Kimi prompt failed: rate limited'
+            }))
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+        } finally {
+            await finish()
+        }
     })
 })

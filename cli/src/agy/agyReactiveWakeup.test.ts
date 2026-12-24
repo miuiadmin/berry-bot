@@ -193,6 +193,9 @@ function makeHarness(permissionMode: AgyMode['permissionMode'] = 'always-proceed
         sendAgentMessage: vi.fn(),
         sendClaudeSessionMessage: vi.fn(),
         emitMessagesConsumed: vi.fn(),
+        // The indeterminate-prompt guards the launcher's entry point registers (guardPromptIds).
+        onRetryQueuedMessage: vi.fn(),
+        onBeforeReuseLocalId: vi.fn(),
         // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
         notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
         emitSteerIndeterminate: vi.fn(),
@@ -823,16 +826,53 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
             if (mode === 'rename' || mode === 'silent replacement') {
                 expect(watchers[0].close).toHaveBeenCalledOnce();
                 expect(watchers).toHaveLength(2);
+            } else {
+                // Past the reads that follow a watcher's installation (four, one poll interval apart at most 50 ms): from
+                // here a watcher that reports nothing is answered by the fallback poll alone, half a minute later.
+                await vi.advanceTimersByTimeAsync(250);
             }
             writeTranscript(tempBrainDir, id, [{ step_index: 1, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE' }]);
             if (mode === 'rename' || mode === 'silent replacement') {
                 const listener = mocked.mock.calls.at(-1)![1] as (event: string) => void;
                 listener('change');
             } else {
-                await vi.advanceTimersByTimeAsync(29_999);
+                await vi.advanceTimersByTimeAsync(29_999 - 250);
                 expect(settled).toBe(false);
                 await vi.advanceTimersByTimeAsync(1);
             }
+            await expect(waiting).resolves.toEqual({ kind: 'wakeup' });
+            expect(vi.getTimerCount()).toBe(existingTimers);
+        } finally {
+            controller.abort();
+            mocked.mockImplementation(original);
+            vi.useRealTimers();
+        }
+    });
+
+    it('sees a wakeup written in the moment its watcher is installed, which that watcher cannot report', async () => {
+        vi.useFakeTimers();
+        const { session } = makeHarness();
+        const launcher = new AgyAcpRemoteLauncher(session, { brainDir: tempBrainDir, reactivePollMs: 350 });
+        const id = 'agy-watcher-fresh';
+        launcher['acpSessionId'] = id;
+        launcher['backend'] = new WakeupTestBackend() as unknown as AcpSdkBackend;
+        const controller = new AbortController();
+        const existingTimers = vi.getTimerCount();
+        const mocked = vi.mocked(watch);
+        const original = mocked.getMockImplementation()!;
+        const silent = Object.assign(new EventEmitter(), { close: vi.fn(), unref: vi.fn() });
+        mocked.mockImplementation(() => silent as unknown as FSWatcher);
+        try {
+            writeTranscript(tempBrainDir, id, []);
+            const waiting = launcher['waitForNextBatchOrWakeup'](controller.signal);
+            let settled = false;
+            void waiting.then(() => { settled = true; });
+            // Written right after the watcher was installed and the transcript read: the window a new watcher cannot
+            // report (measured on 2026-12-24 with `fs.watch`: about one append in eight made in that very tick). The
+            // launcher reads it itself, instead of leaving it to the fallback poll half a minute later.
+            writeTranscript(tempBrainDir, id, [{ step_index: 1, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE' }]);
+            await vi.advanceTimersByTimeAsync(50);
+            expect(settled).toBe(true);
             await expect(waiting).resolves.toEqual({ kind: 'wakeup' });
             expect(vi.getTimerCount()).toBe(existingTimers);
         } finally {
@@ -5399,8 +5439,13 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
                 {
                     name: 'pre-prompt quiet wait',
                     run: async (acp, id) => {
+                        // One Stop, in the quiet wait before `next` goes out. It is never sent, so agy is still on the
+                        // model `next` switched to, and the turn after it switches agy back — and asks for a model
+                        // again. That is not a second Stop.
+                        let stopped = false;
                         const h = startLive(acp, () => { turnRows(acp); }, {}, null, (m) => {
-                            if (m !== 'session/set_model') return;
+                            if (m !== 'session/set_model' || stopped) return;
+                            stopped = true;
                             h.notify({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '' } });
                             setTimeout(() => { void abort(h); }, 6);
                         });
@@ -5470,7 +5515,7 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
                 h.notify(bgCall(id, 'sleep 9'));
                 await sleep(40);
                 h.queue.push('again', { permissionMode: 'always-proceed' }, 'm9');
-                await vi.waitFor(() => expect(promptCount(h)).toBe(before + 1), { timeout: 3000 });
+                await vi.waitFor(() => expect(promptCount(h), phase.name).toBe(before + 1), { timeout: 3000 });
                 await h.ready();
                 const sent = h.client.sendAgentMessage.mock.calls.map(([m]) => m as { type?: string; callId?: string });
                 expect.soft(sent.filter((m) => m.callId?.startsWith(`${id}#`) && m.type === 'tool-call-result'), phase.name).toHaveLength(0);

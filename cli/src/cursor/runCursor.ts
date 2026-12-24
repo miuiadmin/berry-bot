@@ -1,6 +1,7 @@
 import { logger } from '@/ui/logger';
 import { loop, type EnhancedMode, type PermissionMode } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { guardPromptIds } from '@/api/promptDelivery';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import type { AgentState } from '@/api/types';
@@ -121,7 +122,9 @@ export async function runCursor(opts: {
         logger.debug(`[cursor] cancelByLocalId(${localId}): ${removed ? 'removed' : 'not found (best-effort)'}`);
         return removed;
     });
-    session.onRetryQueuedMessage((localId) => messageQueue.releaseIndeterminateReservation(localId));
+    // A steer, or a prompt whose send ended without Cursor showing whether it has it (`PromptDelivery.markIndeterminate`):
+    // only a person's explicit retry runs it again from here.
+    guardPromptIds(session, messageQueue, (localId) => messageQueue.releaseIndeterminateReservation(localId));
 
     session.rpcHandlerManager.registerHandler(RPC_METHODS.SetSessionConfig, async (payload: unknown) => {
         if (!payload || typeof payload !== 'object') {

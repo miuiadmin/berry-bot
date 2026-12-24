@@ -1,8 +1,10 @@
 import { ApiClient, ApiSessionClient } from '@/lib'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
 import { AgentSessionBase } from '@/agent/sessionBase'
+import { installAgentRecordSource } from '@/api/deliveryEvidence'
 import type { PermissionMode } from '@berry/protocol/types'
 import type { BerryMode } from './types'
+import { berryAgentRecordSource } from './agentRecord'
 
 /** Remote-only Berry Bot session wrapper for the Berry Agent ACP server. */
 export class BerrySession extends AgentSessionBase<BerryMode> {
@@ -45,6 +47,8 @@ export class BerrySession extends AgentSessionBase<BerryMode> {
             })
         })
         this.startedBy = opts.startedBy
+        // Berry's own database answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, berryAgentRecordSource(this))
     }
 
     setModel = (model: string | null): void => {

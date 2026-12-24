@@ -13,6 +13,9 @@ import { logger } from '@/ui/logger'
  *
  * - `dsh` since 2026-12-24: one send point, fenced by a reservation, and a prompt whose record cannot be written is
  *   handed back to the hub unsent.
+ * - `copilot`, `kimi`, `grok`, `berry`, `zcode`, `hermes` since 2026-12-24: each has one send point, the turn, and it
+ *   writes first or does not send (`PromptDelivery.shouldSend`). None takes a steer. Grok's `/auto` and
+ *   `/always-approve off` are how its mode is set — the launcher's own commands, with no row of anyone's to account for.
  * - `cursor`, `agy`, `opencode`, `pi` since 2026-12-24: every send point writes first. A steer whose record cannot be
  *   written is not started and stays queued; a turn the hub has already counted as delivered goes out anyway, with its
  *   records removed rather than left saying "received, never written down" (`ApiSessionClient.notePromptWritten`).
@@ -26,7 +29,10 @@ import { logger } from '@/ui/logger'
  *   the prompt — a moment after the app-server answers that it started the turn, and before it asks the model. A turn
  *   that could not be started on an app-server that is gone is settled from the same rollout.
  */
-export const WRITE_AHEAD_FLAVORS: ReadonlySet<string> = new Set(['dsh', 'cursor', 'agy', 'opencode', 'pi', 'claude', 'codex'])
+export const WRITE_AHEAD_FLAVORS: ReadonlySet<string> = new Set([
+    'dsh', 'cursor', 'agy', 'opencode', 'pi', 'claude', 'codex',
+    'copilot', 'kimi', 'grok', 'berry', 'zcode', 'hermes',
+])
 
 /**
  * How long a record is worth reading back. It exists for the process that comes after a crash, which comes soon; one

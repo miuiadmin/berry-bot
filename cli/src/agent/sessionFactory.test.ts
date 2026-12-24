@@ -173,6 +173,29 @@ describe('bootstrapExistingSession', () => {
         )
     })
 
+    it.each([
+        ['copilot', { dispatchJournal: true }],
+        ['kimi', { dispatchJournal: true }],
+        ['grok', { dispatchJournal: true }],
+        ['zcode', { dispatchJournal: true }],
+        ['hermes', { dispatchJournal: true }],
+        // Berry also reads its own record of the prompts it took (`AGENT_RECORD_FLAVORS`), and says so with it.
+        ['berry', { dispatchJournal: true, agentRecord: true }],
+    ] as const)('says before the socket connects what %s keeps of its prompts', async (flavor, flags) => {
+        // These launchers journal since 2026-12-24 (`WRITE_AHEAD_FLAVORS`): the heartbeat the connection opens with is
+        // what the hub settles the rows of the previous process by, so it cannot learn it later.
+        const session = createSession()
+        const sessionClient = { updateMetadata: vi.fn(), flushMetadata: vi.fn(async () => false) }
+        getSessionMock.mockResolvedValue(session)
+        getOrCreateMachineMock.mockResolvedValue({ id: 'machine-1' })
+        sessionSyncClientMock.mockReturnValue(sessionClient)
+        readSettingsMock.mockResolvedValue({ machineId: 'machine-1' })
+
+        await bootstrapExistingSession({ sessionId: session.id, flavor, workingDirectory: '/tmp/project' })
+
+        expect(sessionSyncClientMock).toHaveBeenCalledWith(session, flags)
+    })
+
     it('exports the requested existing session id for Cursor runner resume (#1404)', async () => {
         // Runner passes --existing-session-id (buildCliArgs); child bootstrap must
         // publish that same hub row into BERRY_SESSION_ID for shell `berry-bot job run`.

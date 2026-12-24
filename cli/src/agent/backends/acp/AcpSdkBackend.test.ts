@@ -4,7 +4,7 @@ import type { AgentMessage, PermissionRequest } from '@/agent/types';
 import { logger } from '@/ui/logger';
 import { AcpSdkBackend } from './AcpSdkBackend';
 import { AcpMessageHandler } from './AcpMessageHandler';
-import { ACP_INDETERMINATE_SYMBOL, AcpStdioTransport, buildAcpStdioSpawnOptions } from './AcpStdioTransport';
+import { ACP_INDETERMINATE_SYMBOL, AcpStdioTransport, buildAcpStdioSpawnOptions, markAcpIndeterminate } from './AcpStdioTransport';
 import { ACP_SESSION_UPDATE_TYPES } from './constants';
 
 function sleep(ms: number): Promise<void> {
@@ -1086,6 +1086,137 @@ describe('AcpSdkBackend', () => {
         ).rejects.toThrow('stdin write failed');
         expect(onSent).not.toHaveBeenCalled();
         expect(onAnswered).toHaveBeenCalledTimes(1);
+    });
+
+    /** A `prompt()` whose request this test settles by hand, with the backend's private update entry point. */
+    function handSettledPrompt(timing: { onSent?: () => void; onAnswered?: () => void; onTaken?: () => void }) {
+        const backend = new AcpSdkBackend({ command: 'agent' });
+        let resolveDispatched!: () => void;
+        let rejectDispatched!: (reason: unknown) => void;
+        let resolveCompleted!: (value: unknown) => void;
+        let rejectCompleted!: (reason: unknown) => void;
+        const dispatched = new Promise<void>((resolve, reject) => { resolveDispatched = resolve; rejectDispatched = reject; });
+        const completed = new Promise<unknown>((resolve, reject) => { resolveCompleted = resolve; rejectCompleted = reject; });
+        const backendInternal = backend as unknown as {
+            transport: {
+                sendRequestWithDispatch: () => { dispatched: Promise<void>; completed: Promise<unknown> };
+                close: () => Promise<void>;
+            } | null;
+            waitForSessionUpdateQuiet: (quietMs: number, timeoutMs: number) => Promise<void>;
+            handleSessionUpdate: (params: unknown) => void;
+        };
+        backendInternal.waitForSessionUpdateQuiet = async () => {};
+        backendInternal.transport = {
+            sendRequestWithDispatch: () => ({ dispatched, completed }),
+            close: async () => {}
+        };
+        const prompt = backend.prompt('session-1', [{ type: 'text', text: 'hello' }], () => {}, { timing });
+        return {
+            prompt,
+            dispatch: () => resolveDispatched(),
+            failDispatch: (reason: unknown) => rejectDispatched(reason),
+            answer: (value: unknown = { stopReason: 'end_turn' }) => resolveCompleted(value),
+            fail: (reason: unknown) => rejectCompleted(reason),
+            update: (update: unknown) => backendInternal.handleSessionUpdate({ sessionId: 'session-1', update })
+        };
+    }
+
+    it('fires timing.onTaken at the first update that shows the agent working on the prompt — once, before the answer', async () => {
+        const events: string[] = [];
+        const settled = handSettledPrompt({
+            onSent: () => events.push('sent'),
+            onTaken: () => events.push('taken'),
+            onAnswered: () => events.push('answered')
+        });
+        settled.dispatch();
+        await vi.waitFor(() => expect(events).toEqual(['sent']));
+
+        // The session's bookkeeping says nothing about the prompt, whichever way it goes.
+        settled.update({ sessionUpdate: 'usage_update', usage: { inputTokens: 12 } });
+        settled.update({ sessionUpdate: 'current_mode_update', currentModeId: 'code' });
+        settled.update({ sessionUpdate: 'available_commands_update', availableCommands: [] });
+        settled.update({ sessionUpdate: 'state_update', state: 'running' });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(events).toEqual(['sent']);
+
+        settled.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me look.' } });
+        expect(events).toEqual(['sent', 'taken']);
+
+        settled.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hello.' } });
+        settled.update({ sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'read', kind: 'read' });
+        settled.answer();
+        await settled.prompt;
+        expect(events).toEqual(['sent', 'taken', 'answered']);
+    });
+
+    it('counts the agent echoing the prompt as taking it', async () => {
+        const onTaken = vi.fn();
+        const settled = handSettledPrompt({ onTaken });
+        settled.dispatch();
+        settled.update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'hello' } });
+        settled.answer();
+        await settled.prompt;
+        expect(onTaken).toHaveBeenCalledTimes(1);
+    });
+
+    it('fires timing.onTaken when the agent answers without one update about the prompt', async () => {
+        const events: string[] = [];
+        const settled = handSettledPrompt({
+            onSent: () => events.push('sent'),
+            onTaken: () => events.push('taken'),
+            onAnswered: () => events.push('answered')
+        });
+        settled.dispatch();
+        settled.answer();
+        await settled.prompt;
+        expect(events).toEqual(['sent', 'taken', 'answered']);
+    });
+
+    it('does not fire timing.onTaken for a request that fails with no sign of the prompt', async () => {
+        const onTaken = vi.fn();
+        const settled = handSettledPrompt({ onTaken });
+        settled.dispatch();
+        settled.update({ sessionUpdate: 'usage_update', usage: { inputTokens: 12 } });
+        settled.fail(markAcpIndeterminate(new Error('transport closed')));
+        await expect(settled.prompt).rejects.toThrow('transport closed');
+        expect(onTaken).not.toHaveBeenCalled();
+    });
+
+    it('reads an update no prompt is waiting for as no one being taken', async () => {
+        const onTaken = vi.fn();
+        const settled = handSettledPrompt({ onTaken });
+        // A later turn's output arriving while no request is in flight (the prompt has not been sent yet).
+        settled.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'earlier' } });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(onTaken).not.toHaveBeenCalled();
+
+        settled.failDispatch(new Error('agent refused'));
+        await expect(settled.prompt).rejects.toThrow('agent refused');
+        expect(onTaken).not.toHaveBeenCalled();
+    });
+
+    it('keeps the turn going when onTaken itself throws', async () => {
+        const messages: AgentMessage[] = [];
+        const backend = new AcpSdkBackend({ command: 'agent' });
+        const backendInternal = backend as unknown as {
+            transport: { sendRequest: () => Promise<unknown>; close: () => Promise<void> } | null;
+            waitForSessionUpdateQuiet: (quietMs: number, timeoutMs: number) => Promise<void>;
+            handleSessionUpdate: (params: unknown) => void;
+        };
+        backendInternal.waitForSessionUpdateQuiet = async () => {};
+        backendInternal.transport = {
+            sendRequest: async () => ({ stopReason: 'end_turn' }),
+            close: async () => {}
+        };
+        let tell!: () => void;
+        const signalled = new Promise<void>((resolve) => { tell = resolve; });
+        const prompt = backend.prompt('session-1', [{ type: 'text', text: 'hello' }], (message) => messages.push(message), {
+            timing: { onTaken: () => { tell(); throw new Error('commit exploded'); } }
+        });
+        await signalled;
+        backendInternal.handleSessionUpdate({ sessionId: 'session-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hi.' } } });
+        await expect(prompt).resolves.toBe(true);
+        expect(messages.some((message) => message.type === 'turn_complete')).toBe(true);
     });
 
     it('seals a Cursor done footer before quiet drain so harness text stays separate (#2268)', async () => {

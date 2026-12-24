@@ -612,3 +612,164 @@ DSH 的日志是"一次追加一帧"的 zstd：先只走帧头定位（不读内
 - 插入提示只有经用户扩展的 `input` 处理器改写文本时才会以别的文本送达，这一种靠"未匹配计数"兜底。
 - Pi 与 OpenCode 都只在 1.8.0 / 1.19.6 上核实过；旧版 Pi 没有 `clear_queue`，插入提示会留在 Pi 那里直到下一条提示。
 - OpenCode 的"已消费"仍在发送时确认（丢失窗口是几毫秒），这一步的细案另行再出。
+
+## 16. 落地记录（确定性投递 · 第六轮：十种 Agent 一条规则、Berry 的记录、中枢不再误报，2026-12-24）
+
+第五轮留下的账里有三条：OpenCode 的"已消费"还在发送时确认；其余启动器各写各的；线上有一条提示一直显示"服务端已收到，Agent 尚未确认接收"。这一轮把十三个启动器逐个对过代码，收成一条规则，并查清了线上那一条。架构结论与教训见 `DELIVERY_ARCHITECTURE_RETROSPECTIVE.md` 的"彻底（十）"。
+
+### 线上那一条提示：查明
+
+一条提示在 DSH 会话里排队很久，界面显示"服务端已收到，Agent 尚未确认接收"，中枢每分钟记一次 `prompt_not_taken`。
+
+- 提示没丢：它一直在中枢与启动器各自的队列里，等前面的回合结束。
+- Agent 活着，回合没关——它停在一个工具调用上。
+- 中枢的规则是"活跃会话上一条提示排队 60 秒还没被取走就报 `prompt_not_taken`"，它只看排队了多久，不看 Agent 是不是正忙。于是Agent 越忙，报得越勤。
+
+修的是中枢这一侧，不改协议（`hub/src/sync/sessionTaskRunner.ts`）：会话的回合开着时（`live.thinking`，或 `activeTurnStartedAt` 还在）不报，并把这一分钟的起点挪到会话空闲的那一刻；之前记下的 `prompt_not_taken` 错误与等待原因一并清掉。Agent 进程崩了仍然是另一条路：进程一退，连接断开，中枢照旧把会话重新打开。
+
+### 另一条：回合开着，Agent 二十多分钟没输出（2026-12-24 23:27–23:53）
+
+主人在安卓上看到一个 DSH 会话停在"开始推理"上，问"到底是断了还是没断"。只读查中枢的数据库与日志（只取时间、条数与状态，不看内容）：
+
+| 要确认的事 | 事实 |
+|---|---|
+| 提示送到了吗 | 送到了。23:26:00 那条在中枢记为 `invoked`（已被 Agent 取走） |
+| Agent 干活了吗 | 干了。23:26–23:27:23 共 12 条：推理、正文、一次工具调用、又开始推理 |
+| 之后 | 到 23:53 没有任何新输出（26 分钟）；这个会话当天回合内最长的三次沉默是 12、10、12 分钟，都自己恢复了 |
+| 连接 | 没断。会话进程每 20 秒刷新一次心跳（`session_epochs.unjournaled_since`），中枢日志 23:26 以来没有断开、重连、错误 |
+| 那台机器 | 另一台 Mac（本机没有 `code/ee-pl…`）。同机另一个会话 23:34 仍在正常出结果 |
+| 进程版本 | 12 月 22 日 16:26 启动，早于最近三次发版，`journaled = 0`：跑的是旧代码 |
+
+结论：投递没断，连接没断；是 Agent 那一步停住了。那台机器没有命令行入口，"模型还在算"和"模型那条请求卡死"从外面分不清，但 26 分钟已是当天最长沉默的两倍，判断为卡住。
+
+它暴露的缺口不是投递，是**可见性**：系统知道的都说"没事"（提示已取走、进程在答心跳、回合开着、没有错误），唯独没说"什么都没在发生"。界面只有一个转圈的停止按钮。这一轮补了 Agent 一侧（见下），中枢一侧留给下一轮。
+
+### 审计：改之前每种 Agent 在哪里说"已消费"
+
+| 启动器 | 改之前 | 发失败时 | 留痕 |
+|---|---|---|---|
+| Claude、Codex、Pi | 各自的账本（第 3–5 轮） | 各自处理 | 有 |
+| Copilot、Kimi、Grok | 出队后、提示还没构造（"派发提交点"） | 日志一行 | 有 |
+| Berry、ZCode、Hermes | 出队那一刻（普通出队） | 日志一行 | 没有 |
+| OpenCode、Cursor | 出队后、发送前；插入提示在发送时 | 日志一行 | 有 |
+| DSH | 留痕写成功后、发送前 | 重启 Agent；是否重发只看传输层标记，而批次已提交 | 有 |
+| agy | 请求写进 stdin 时 | 日志一行 | 有 |
+
+### 一条规则与一个原语
+
+原语在 `cli/src/api/promptDelivery.ts`，十个 ACP 系启动器共用（Copilot、Kimi、Grok、Berry、ZCode、Hermes、OpenCode、Cursor、agy、DSH）：
+
+1. **先写下，再发出。** `shouldSend` 是字节出去之前的最后一道闸：留痕写不下来的提示不发（`PROMPT_NOT_RECORDED_NOTICE` 说原因），留在队列里等能写的时候。
+2. **Agent 表示它拿到了，才算收下。** `AcpSdkBackend.prompt` 多了一个 `timing.onTaken`：第一条表示 Agent 在处理这条提示的更新（回显用户文本、开始思考或回答、调用工具、给出计划），或 `session/prompt` 应答，先到者为准。那一刻才 `commitBatch`、向中枢报"已消费"。会话簿记类更新不算（`promptTakingUpdate.ts`）。
+3. **没发成只有三种**（`PromptSendOutcome`，由 `PromptSendSettler` 落实）：
+
+| 结果 | 判据 | 处理 |
+|---|---|---|
+| `not-sent` | 没派发 / 留痕失败 / 发出前被 Stop / 传输层已关闭 | 交回**启动器自己的队列**（提示原样、localId 不变），1 秒起退避再发（翻倍，封顶 60 秒，Stop 可打断）；启动器要退出或队列已关时交回中枢。每分钟最多说一次 |
+| `unknown` | 字节已写向 Agent，线路在 Agent 没有任何表示前断了 | `markIndeterminate` + `messages-indeterminate`；**不重发**，由中枢核实、Agent 自己的记录裁决 |
+| `failed` | Agent 对请求回了错，且没有拿到提示的迹象 | 算已收下，作为这一回合自己的失败上报 |
+| `taken` | `onTaken` 已触发 | 提交；之后的成败照常上报 |
+
+"拿到"之前，这一批一直在"本进程持有"的名单上：出队改用延迟出队（`waitForDeferredBatch`），留痕写下的那一刻再标成"已派发"。于是中枢心跳触发的重放会跳过它（不再每 10 秒把正文重发一遍），核实答"在手里"而不是"没到"。结果未知的提示也进这份名单（`heldLocalIds`）：中枢还没听到结果时若重放了它，会被客户端的重复过滤挡下。
+
+### 每种 Agent 现在的规则
+
+| Agent | 留痕 | "已消费"的时刻 | 发失败 | 崩溃后能否由自己的记录裁决 |
+|---|---|---|---|---|
+| Claude | 有 | Claude 收下输入时（`onInputSubmitted`） | 自己的账本 | 能（会话 jsonl） |
+| Codex | 有 | `turn/start` 应答 | 自己的账本 | 能（`thread/read` 的 clientId） |
+| Pi | 有 | Pi 把它写进会话文件时 | 自己的账本；中止时还在内存里的用 `clear_queue` 问回来 | 能（会话文件） |
+| DSH | 有 | Agent 表示拿到 | 统一规则；预约两步不变；一批最多重启一次 | 能（会话日志） |
+| agy | 有 | Agent 表示拿到 | 统一规则 | 能（transcript） |
+| OpenCode | 有 | 一批提示：Agent 表示拿到（0.2.72 的"发送时"已改）；插入提示：发送时（未动） | 统一规则 | 能（`opencode.db`；这一轮才列进 `AGENT_RECORD_FLAVORS`） |
+| Berry | 有（这一轮新加） | Agent 表示拿到 | 统一规则 | 能（`sessions.db`，这一轮新加） |
+| Cursor | 有 | 一批提示：Agent 表示拿到；插入提示：发送时（未动） | 统一规则 | **不能**：`unknown` 10 分钟后 `lost` |
+| Copilot、Kimi、Grok、Hermes、ZCode | 有（后三种这一轮新加） | Agent 表示拿到 | 统一规则 | **不能**：`unknown` 10 分钟后 `lost` |
+
+Stop 是人自己的裁决，不是失败：发出前被 Stop 的提示不发。agy 的回到输入框（`abort-restore`，同时报已消费）；DSH 的交回中枢、这一轮不再切会话。
+
+### Berry 的记录（实测）
+
+对着真实 Berry 0.1.1-alpha.29（`berry acp`，隔离的数据目录，里面没有配模型）量到：
+
+- 数据库是数据目录下的 `sessions.db`（`BERRY_AGENT_DATA_DIR`，或 Berry Bot 给每个会话的目录），WAL 模式；
+- 提示在 Berry **收下的那一刻**就写进 `events` 表（`type = 'user/message'`，文本在 `data.content`，与发出的一致，`source = "channel:sdk"`），早于 `turn/start`、早于问模型——回合因为没配模型立刻失败，行照样在；
+- `events.session_id` 就是 ACP 的会话 id；进程被强杀后行还在；
+- `sessions` 表的行随第一条消息写入。数据库里没有这个会话的行，记录就不替它说话；
+- **Berry 正常退出后会删掉 `-wal` / `-shm`**，此后只读连接在第一条查询上失败（`SQLITE_CANTOPEN`）。读取器先试只读，首个查询失败就改读写打开（只执行 SELECT）。这正是新进程启动时最常见到的状态。
+
+规则与其它记录一致：找得到 ⇒ 已执行；整份读过后找不到、过了宽限 ⇒ 没到。
+
+### 回合内静默：把"什么都没在发生"说出来
+
+`AcpSdkBackend.prompt` 多了一个 `timing.onStall`，由 `TurnStallWatch`（`cli/src/agent/backends/acp/turnStall.ts`）计量：
+
+- 从请求发给 Agent 那一刻起算；Agent 发来的**任何** `session/update`（推理片段、正文片段、工具调用，乃至用量上报）都把计时归零；
+- 连续 **3 分钟**没有任何更新，第一次说明；之后每 **5 分钟**再一次，每次带当时的沉默时长；
+- 请求一应答就停；没发出去的提示不计。
+
+说明只是一行状态消息（`turnStalledNotice`），不改协议，网页与安卓照常显示：
+
+> DSH has sent nothing for 8 minutes and the turn is still open. It may be waiting on the model or running a long tool call. If this goes on for far longer than usual, stop the turn and send the message again.
+
+它不裁决、不重发、不停止回合——一个长的沉默可能是模型在算一个大上下文，也可能是一个跑了几分钟的工具，停不停由人决定。十个 ACP 系启动器都通过 `PromptSendSettler.onStall` 接上了；agy 的内部唤醒提示（Berry Bot 自己发的）不说。与其它说明一样按分钟限速。
+
+它要会话进程跑到新代码才生效。旧进程（如上面那个 12 月 22 日启动的）由中枢来说——下一轮。
+
+### agy 的文件监听：装上之后头一两毫秒是盲区
+
+agy 的后台唤醒靠监听会话记录文件所在目录发现。每次重新装上监听（每次回合结束、每次唤醒结束之后），头一两毫秒里写入的内容监听报不出来。实测（macOS，2026-12-24，`fs.watch` 对一个目录，装监听后向目录内文件追加）：
+
+| 追加发生在装监听之后 | 40 次里漏掉的次数 |
+|---|---|
+| 同一个 tick | 5 |
+| 1 毫秒后 | 1 |
+| 0 / 2 / 5 / 20 毫秒后 | 0 |
+
+而监听装上之后的兜底轮询是 30 秒一次，所以漏一次的代价是唤醒晚 30 秒。这也是 `agyReactiveWakeup.test.ts` 两条用例间歇失败的根因（改动前后都能复现，只是概率小）：用例在看到 `ready` 的同一个 tick 里追加，正好落在盲区。
+
+修法在 `waitForNextBatchOrWakeup`：每次装上监听，启动器自己在之后补读 4 次（间隔取轮询间隔，封顶 50 毫秒）。回归用例用假定时器、让监听一件也不报，在装监听的同一个 tick 写入——修复前必红。
+
+### 这一轮改了什么
+
+- `cli/src/api/promptDelivery.ts`（新）、`promptDelivery.test.ts`（新）：`PromptDelivery`、`PromptSendSettler`、`guardPromptIds`、三种通知文案。
+- `cli/src/agent/backends/acp/AcpSdkBackend.ts`、`promptTakingUpdate.ts`（新）：`timing.onTaken`。
+- `cli/src/utils/MessageQueue2.ts`：`settleBatchIndeterminate`；`heldLocalIds` 含结果未知的提示。
+- 十个启动器及其入口：`copilot`、`kimi`、`grok`、`berry`、`zcode`、`hermes`、`opencode`、`cursor`、`agy`、`dsh` 的 `*RemoteLauncher.ts` 与 `run*.ts`。
+- `cli/src/api/dispatchJournal.ts`：`WRITE_AHEAD_FLAVORS` 加上后接入的六种。
+- `cli/src/api/agentRecordSqlite.ts`（新）、`cli/src/berry/agentRecord.ts`（新）、`cli/src/berry/agentRecord.test.ts`（新）、`cli/src/berry/session.ts`；`cli/src/opencode/agentRecord.ts` 改用共享的打开与读取函数。
+- `cli/src/api/deliveryEvidence.ts`：`AGENT_RECORD_FLAVORS` 加上 `opencode`、`berry`。
+- `hub/src/sync/sessionTaskRunner.ts`、`syncEngine.ts`：`turnOpen`。
+- `cli/src/agent/backends/acp/turnStall.ts`（新）、`turnStall.test.ts`（新）、`AcpSdkBackend.ts`：`timing.onStall`；`promptDelivery.ts` 的 `turnStalledNotice`、`PromptSendSettler.onStall`、`PromptDelivery` 的 `onStall`；十个启动器的接线；DSH 与 Berry 的启动器用例各一条。
+- `cli/src/agy/agyAcpRemoteLauncher.ts`：装监听后的补读（`WATCHER_FALLBACK_POLL_MS`、`FRESH_WATCHER_CHECKS`）；`agyReactiveWakeup.test.ts` 的回归用例，"静默监听"两条用例改为在补读窗口之后写入。
+
+### 验证
+
+全部闸门按 `build.yml` 与 `architecture.yml` 的顺序在本地各跑一遍（2026-12-24 23:56 – 12-25 00:05）：
+
+| 闸门 | 结果 |
+|---|---|
+| cli 全量单测 | 533 个文件、8581 条通过，0 失败 |
+| hub | 4261 条：4258 通过、3 跳过、0 失败 |
+| web | 593 个文件、7681 条通过（另有 1 条标明"预期失败"） |
+| shared / relay | 849 条通过 / 通过 |
+| 类型检查（cli、web、hub、relay） | 通过 |
+| pitfalls 门禁与自测、跨端契约、架构图与架构检查 | 通过，10 条规则 0 命中 |
+| 时间线与目录契约、fixtures 一致性 | 通过 |
+| 弱网演练（100 轮丢回执）、连续性演练、审批竞争演练 | 通过 |
+| 部署脚本自测（check-cutover、swap-hub、acceptance-restart） | 通过 |
+| 真实 Claude（`delivery.mjs`） | 6 条提示，中枢 6 行全部 `invoked` |
+| 真实 Pi（`pi-steer.mjs`） | 9 条消息，中枢 9 行全部 `invoked` |
+| agy 唤醒用例（监听盲区修复后） | 整个文件连跑 12 次，全过 |
+
+web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分钟里跑会失败（"5 分钟后"已是第二天，标签页显示星期而不是时刻）。这是用例自己的时钟问题，与这一轮改动无关，已改成两种情况都断言，重跑全过。
+
+没在本机验证的：Android 单测与instrumentation（本机没有 JDK / SDK，只在 CI 里跑）、iOS。真机弱网与线上观测也做不了。
+
+### 已知边界
+
+- 没有自己记录的六种（Cursor、Copilot、Kimi、Grok、Hermes、ZCode）：`unknown` 等中枢 10 分钟后判 `lost`，由人决定重发或取消。
+- 中枢还没有"Agent 忙，提示在等"的协议位：这一轮只做到不误报，界面仍是通用的等待文案。加协议位要 Web 与 Android 同步，另行安排。
+- OpenCode 的"运行前先查记录"这一轮才启用，没在真实 OpenCode 上演练。
+- Berry 只在 0.1.1-alpha.29 上核实过表结构；表对不上、数据库里没有这个会话的行、读取失败，一律答"读不到"，不下结论。
+- 退避重发期间界面每分钟最多看到一行说明；Agent 一直起不来时提示不会丢，也不会无限刷屏。

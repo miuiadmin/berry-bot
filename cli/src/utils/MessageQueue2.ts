@@ -474,6 +474,21 @@ export class MessageQueue2<T> {
         }
     }
 
+    /**
+     * A send whose outcome is unknown ended on this batch: out of the queue for good, run again by no one, its
+     * localIds kept as indeterminate. Unlike {@link releaseBatch} it reports nothing as dropped — the hub still holds
+     * the rows as waiting until it hears of the outcome, and a replay of one in the meantime has to meet the client's
+     * duplicate filter, read "unknown" off this queue, and be refused and answered rather than taken as the delivery.
+     */
+    settleBatchIndeterminate(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
+        for (const { localId } of batch.items) {
+            if (!localId) continue
+            this.inFlightLocalIds.delete(localId)
+            this.dispatchedUnacknowledgedLocalIds.delete(localId)
+            this.indeterminateBatchLocalIds.add(localId)
+        }
+    }
+
     markBatchDispatched(batch: Pick<CollectedQueueBatch<T>, 'items'>): void {
         for (const item of batch.items) {
             if (item.localId) this.dispatchedUnacknowledgedLocalIds.add(item.localId)
@@ -826,18 +841,21 @@ export class MessageQueue2<T> {
 
     /**
      * The prompts this process holds that the hub may still show as waiting — queued here, taken and not yet
-     * acknowledged, or inside a steer — so that the hub's heartbeat replay need not send them again. `null` when there
-     * are more than `limit`: a list that cannot be complete says nothing, and the hub sends everything as before.
+     * acknowledged, inside a steer, or one whose send ended unknown — so that the hub's heartbeat replay need not send
+     * them again. The last kind is not going to run from here; it is listed because a replay of it must not be taken
+     * for the delivery while the hub has not yet heard the outcome. `null` when there are more than `limit`: a list
+     * that cannot be complete says nothing, and the hub sends everything as before.
      */
     heldLocalIds(limit: number): string[] | null {
-        const ids = new Set<string>();
+        const ids = new Set<string>()
         for (const item of this.queue) {
-            if (item.localId) ids.add(item.localId);
+            if (item.localId) ids.add(item.localId)
         }
-        for (const id of this.inFlightLocalIds) ids.add(id);
-        for (const id of this.dispatchedUnacknowledgedLocalIds) ids.add(id);
-        for (const id of this.reservations.keys()) ids.add(id);
-        return ids.size > limit ? null : [...ids];
+        for (const id of this.inFlightLocalIds) ids.add(id)
+        for (const id of this.dispatchedUnacknowledgedLocalIds) ids.add(id)
+        for (const id of this.indeterminateBatchLocalIds) ids.add(id)
+        for (const id of this.reservations.keys()) ids.add(id)
+        return ids.size > limit ? null : [...ids]
     }
 
     /** True if any pending (not yet dequeued) message matches the predicate. */

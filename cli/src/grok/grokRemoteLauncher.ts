@@ -24,6 +24,7 @@ import { getGrokTitleInstruction } from './utils/systemPrompt'
 import { GrokConversationHistory } from './conversationHistory'
 import { isObject } from '@berry/protocol'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
+import { PromptDelivery, PromptSendSettler } from '@/api/promptDelivery'
 
 const PLAN_MODE_INSTRUCTION =
     'Work in plan-only mode. Analyze and propose a plan, but do not execute commands or modify files.'
@@ -46,6 +47,14 @@ export class GrokRemoteLauncher extends RemoteLauncherBase {
     private abortController = new AbortController()
     private displayPermissionMode: PermissionMode | null = null
     private readonly lastDisplayedToolCall = new Map<string, string>()
+    /** Settles a send that did not end in Grok having the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'Grok',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message })
+            this.messageBuffer.addMessage(message, 'status')
+        },
+    })
     private currentBackendModel: string | null = null
     private defaultBackendModel: string | null = null
     private currentBackendEffort: string | null = null
@@ -279,6 +288,8 @@ export class GrokRemoteLauncher extends RemoteLauncherBase {
                 break
             }
             let batchSettled = false
+            /** The send owns the batch from where the bail-outs end; the outer `finally` only lets go of what they left. */
+            let withTheSend = false
             const requeue = () => {
                 if (!session.queue.isClosed()) {
                     session.queue.unshiftBatch(batch)
@@ -423,56 +434,75 @@ export class GrokRemoteLauncher extends RemoteLauncherBase {
                 }
                 session.onThinkingChange(true)
 
-                // Dispatch commit point: every pre-dispatch bail-out above
-                // requeued the never-ACKed batch, so the hub ack only fires once
-                // the turn is really going out.
-                batchSettled = true
-                session.queue.commitBatch(batch)
+                // Nothing is committed here. The batch is committed when the agent shows it has the prompt
+                // (`PromptDelivery`); until then a failure is about delivery, and the batch is the send's to give
+                // back or to hold as "outcome unknown" — never a prompt the hub was told was consumed and that
+                // never ran.
+                withTheSend = true
 
             this.messageBuffer.addMessage(batch.message, 'user')
-            if (!this.instructionsSent && !isSlashCommand) {
-                // Consumed only at the dispatch commit point: a pre-dispatch
-                // bail-out requeues the batch and the retry re-injects.
-                this.instructionsSent = true
+            const delivery = new PromptDelivery({ client: session.client, queue: session.queue, batch, record: { text }, onStall: this.promptSends.onStall })
+            /** The agent has the prompt as sent — instructions included, so they are not injected twice. */
+            const tookIt = () => {
+                if (delivery.noteTaken()) {
+                    if (!this.instructionsSent && !isSlashCommand) this.instructionsSent = true
+                }
+                batchSettled = true
             }
 
             try {
-                await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
+                const sent = await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                     this.handleAgentMessage(message)
+                }, {
+                    shouldSend: delivery.shouldSend,
+                    timing: { onSent: delivery.noteSent, onTaken: tookIt },
                 })
-                if (localId && nextPromptIndex != null) {
-                    this.conversationHistory.rememberPromptIndex(localId, nextPromptIndex)
-                    session.client.updateMetadata((metadata) => ({
-                        ...metadata,
-                        path: metadata?.path ?? session.path,
-                        host: metadata?.host ?? 'unknown',
-                        conversationHistoryPoints: {
-                            ...metadata?.conversationHistoryPoints,
-                            [localId]: true as const
-                        },
-                        conversationHistoryIndexes: {
-                            ...metadata?.conversationHistoryIndexes,
-                            [localId]: nextPromptIndex
-                        }
-                    }))
+                if (sent === false) {
+                    batchSettled = true
+                    await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : waitSignal)
+                } else {
+                    tookIt()
+                    this.promptSends.noteDelivered()
+                    if (localId && nextPromptIndex != null) {
+                        this.conversationHistory.rememberPromptIndex(localId, nextPromptIndex)
+                        session.client.updateMetadata((metadata) => ({
+                            ...metadata,
+                            path: metadata?.path ?? session.path,
+                            host: metadata?.host ?? 'unknown',
+                            conversationHistoryPoints: {
+                                ...metadata?.conversationHistoryPoints,
+                                [localId]: true as const
+                            },
+                            conversationHistoryIndexes: {
+                                ...metadata?.conversationHistoryIndexes,
+                                [localId]: nextPromptIndex
+                            }
+                        }))
+                    }
                 }
             } catch (error) {
-                if (this.shouldExit) break
-                const message = formatGrokError(error)
-                logger.warn('[grok-remote] prompt failed', error)
-                session.sendSessionEvent({ type: 'message', message: `Grok prompt failed: ${message}` })
-                this.messageBuffer.addMessage(`Grok prompt failed: ${message}`, 'status')
+                batchSettled = true
+                const settlement = await this.promptSends.settleRejected(delivery, error, this.shouldExit ? undefined : waitSignal)
+                if (settlement === 'turn-failed') {
+                    tookIt()
+                    if (!this.shouldExit) {
+                        const message = formatGrokError(error)
+                        logger.warn('[grok-remote] prompt failed', error)
+                        session.sendSessionEvent({ type: 'message', message: `Grok prompt failed: ${message}` })
+                        this.messageBuffer.addMessage(`Grok prompt failed: ${message}`, 'status')
+                    }
+                }
             }
             } finally {
                 this.conversationHistory.setBusy(false)
                 session.onThinkingChange(false)
                 await this.permissionHandler?.cancelAll('Prompt finished')
-                if (session.queue.size() === 0 && !this.shouldExit) {
+                if (batchSettled && session.queue.size() === 0 && !this.shouldExit) {
                     session.sendSessionEvent({ type: 'ready' })
                 }
             }
             } finally {
-                if (!batchSettled) {
+                if (!batchSettled && !withTheSend) {
                     session.queue.releaseBatch(batch)
                 }
             }

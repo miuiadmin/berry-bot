@@ -21,7 +21,9 @@ const harness = vi.hoisted(() => {
         emitMessagesConsumed: vi.fn(),
         updateMetadata: vi.fn(),
         onUserMessage: vi.fn(),
-        onCancelQueuedMessage: vi.fn()
+        onCancelQueuedMessage: vi.fn(),
+        onRetryQueuedMessage: vi.fn(),
+        onBeforeReuseLocalId: vi.fn()
     }
     const lifecycleOptions: { stopKeepAlive?: () => void; onBeforeClose?: () => void | Promise<void> } = {}
     const lifecycle = {

@@ -16,7 +16,7 @@ import { AcpSdkBackend } from '@/agent/backends/acp/AcpSdkBackend';
 import { RPC_METHODS } from '@berry/protocol/rpcMethods';
 import { getOpencodeNativeToolInstruction } from './utils/systemPrompt';
 import type { PromptContent } from '@/agent/types';
-import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
+import { ACP_INDETERMINATE_SYMBOL, ACP_NOT_DISPATCHED_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
 import { OPENCODE_PROVIDER_TEXT_MAX_LENGTH } from './utils/opencodeErrorText';
 import { hashObject } from '@/utils/deterministicJson';
 
@@ -96,6 +96,12 @@ const harness = vi.hoisted(() => ({
     steerStateResult: true as boolean,
     // `false` and no record can be written down before a prompt is sent (a full disk); `undefined` and every one can.
     promptWritten: undefined as boolean | undefined,
+    /** While set, the fake agent takes a request off stdin but answers without showing it has the prompt. */
+    takenSignHeld: false,
+    /** The waiting prompt's `timing.onTaken`, while its sign is held. */
+    takenSign: null as null | (() => void),
+    /** One-shot: the fake transport is already closed when the next request is made — nothing is written. */
+    promptRejectsDispatch: null as Error | null,
     // When set, the hub's whole answer regardless of `steerStateResult`: `unknown` is "no answer at all".
     steerStateOutcome: null as 'confirmed' | 'denied' | 'unknown' | null,
     promptGeneration: 1,
@@ -179,13 +185,23 @@ vi.mock('./utils/opencodeBackend', () => ({
                 harness.thoughtLevelOption = { ...harness.thoughtLevelOption, currentValue: value };
             }
         }),
+        // Shaped like the real one for delivery: the record is the launcher's to make (`shouldSend`), the agent's stdin
+        // takes the request (`onSent`), and it shows it has the prompt (`onTaken`) — here when it answers, unless the
+        // test holds that sign.
         prompt: vi.fn(async (_sessionId: string, content: PromptContent[], onMessage?: (message: unknown) => void,
-            options?: { shouldSend?: () => boolean }) => {
+            options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } }) => {
             if (options?.shouldSend?.() === false) return false;
             harness.promptOnMessage = onMessage ?? null;
             harness.promptContents.push(content);
             harness.events.push('prompt:start');
             harness.promptCount++;
+            if (harness.promptRejectsDispatch) {
+                const error = harness.promptRejectsDispatch;
+                harness.promptRejectsDispatch = null;
+                throw error;
+            }
+            options?.timing?.onSent?.();
+            if (harness.takenSignHeld) harness.takenSign = options?.timing?.onTaken ?? null;
             if (harness.hangPrompt) {
                 await new Promise<void>((resolve) => {
                     harness.resolvePrompt = resolve;
@@ -196,6 +212,7 @@ vi.mock('./utils/opencodeBackend', () => ({
                 await new Promise<void>((resolve) => setImmediate(resolve));
             }
             harness.events.push('prompt:end');
+            if (!harness.takenSignHeld) options?.timing?.onTaken?.();
             return true;
         }),
         isPromptRequestInFlight: vi.fn(() =>
@@ -625,6 +642,8 @@ function createSessionStub(
     const steerIndeterminateCalls: string[][] = [];
     /** Every "this prompt is about to be sent" the launcher wrote down before sending it (`notePromptWritten`). */
     const promptWrittenCalls: Array<{ localIds: readonly string[]; text?: string; asSent?: readonly string[]; mayRewrite?: true }> = [];
+    /** Every "this prompt was taken back before the agent had it" (`notePromptHeld`). */
+    const promptHeldCalls: string[][] = [];
     const agentState: Record<string, unknown> = {};
     const steeringActiveCalls: boolean[] = [];
     const steerStateImpl = vi.fn(async (localIds: string[], state: 'queued' | 'dispatching') => {
@@ -678,6 +697,10 @@ function createSessionStub(
         emitSteerIndeterminate(localIds: string[]) {
             steerIndeterminateCalls.push(localIds);
         },
+        // The dispatch journal's word that a prompt taken back never left the process (ApiSessionClient.notePromptHeld).
+        notePromptHeld(localIds: readonly string[]) {
+            promptHeldCalls.push([...localIds]);
+        },
         updateAgentState(handler: (state: Record<string, unknown>) => Record<string, unknown>) {
             Object.assign(agentState, handler(agentState));
             steeringActiveCalls.push(Boolean(agentState.steeringActive));
@@ -730,7 +753,7 @@ function createSessionStub(
         }
     };
 
-    return { killHandlers, session, sessionEvents, sentAgentMessages, deliveryEvents, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls, steeringActiveCalls, steerIndeterminateCalls, steerStateImpl, promptWrittenCalls };
+    return { killHandlers, session, sessionEvents, sentAgentMessages, deliveryEvents, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls, steeringActiveCalls, steerIndeterminateCalls, steerStateImpl, promptWrittenCalls, promptHeldCalls };
 
 }
 
@@ -819,6 +842,9 @@ afterEach(async () => {
     harness.promptWritten = undefined;
     harness.steerStateResult = true;
     harness.steerStateOutcome = null;
+    harness.takenSignHeld = false;
+    harness.takenSign = null;
+    harness.promptRejectsDispatch = null;
     harness.promptGeneration = 1;
     harness.abortSoftSteersCalls = 0;
     harness.promptRequestInFlight = null;
@@ -5501,7 +5527,7 @@ describe('selectAbortStatusMessage', () => {
         }
     })
 
-    it('defers messages-consumed across pre-prompt Stop during history read and commits exactly once at dispatch', async () => {
+    it('defers messages-consumed across pre-prompt Stop during history read and commits exactly once, when the agent answers', async () => {
         roundSummaryHarness.snapshotImpl = async () => ({ messageIds: [] })
         harness.promptCount = 0
         harness.promptContents = []
@@ -5539,7 +5565,8 @@ describe('selectAbortStatusMessage', () => {
             await launchPromise
 
             expect(emitMessagesConsumedCalls).toEqual([{ localIds: ['local-hist-1'], options: undefined }])
-            expect(session.queue.cancelByLocalId('local-hist-1')).toBe(false)
+            // Under the dispatch fence a prompt the agent took is answered "consumed" to a cancel, not "never saw it".
+            expect(session.queue.cancelByLocalId('local-hist-1')).toBe('consumed')
             const text = (harness.promptContents[0] as Array<{ type: string; text?: string }>)[0]?.text
             expect(text).toContain('deferred prompt')
         } finally {
@@ -5922,7 +5949,8 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
                 [{ type: 'text', text: 'queued before Stop' }],
                 [{ type: 'text', text: 'queued during Stop' }]
             ]);
-            expect(batches).toEqual([['before'], ['during']]);
+            // The first turn's prompt is committed as it is answered (not, any more, as it is sent).
+            expect(batches).toEqual([['first'], ['before'], ['during']]);
         } finally {
             releaseAbort?.(); harness.cancelPromptImpl = null; await aborting;
             await stopTurn(stub, releasePrompt, runPromise);
@@ -6009,14 +6037,15 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             await new Promise<void>(resolve => setImmediate(resolve));
             // Mid-Stop the loop must not have shifted or ACKed the row: its
             // cancellation-idle fence parks the dequeue until the Stop settles.
-            expect(batches).toEqual([]);
+            // (The first turn's prompt was committed as it was answered, just now.)
+            expect(batches).toEqual([['first']]);
             releaseAbort();
             await aborting;
             await vi.waitFor(() => expect(countGate.release).toBeTypeOf('function'));
             countGate.release!(null);
             // After the Stop settles, the preserved input drains as its own turn.
             await vi.waitFor(() => expect(harness.promptCount).toBe(2));
-            expect(batches).toEqual([['follow-up']]);
+            expect(batches).toEqual([['first'], ['follow-up']]);
             expect(harness.promptContents.slice(1)).toEqual([
                 [{ type: 'text', text: 'follow-up' }]
             ]);
@@ -6243,7 +6272,8 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             // one reset clearing the unsent row, and a wake for the idle loop.
             expect(reset).toHaveBeenCalledExactlyOnceWith({ preserveDispatchingReservations: true });
             expect(stub.session.queue.pendingLocalIds()).toEqual([]);
-            expect(batches).toEqual([]);
+            // Only the answered first turn was committed; the row the reset cleared never was.
+            expect(batches).toEqual([['first']]);
             expect(await runPromise).toBe('switch');
         } finally {
             harness.cancelPromptImpl = null;
@@ -6439,14 +6469,15 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(harness.cancelPrompt).toHaveBeenCalledOnce();
             expect(reset).not.toHaveBeenCalled();
-            expect(batches).toEqual([]);
+            // Only the answered first turn was committed; neither queued row was.
+            expect(batches).toEqual([['first']]);
             expect(harness.promptCount).toBe(1);
             releaseAbort(); await Promise.all([first, second]);
             expect(await runPromise).toBe(reason);
             expect(stub.session.queue.pendingLocalIds()).toEqual([]);
             expect(reset).toHaveBeenCalledExactlyOnceWith({ preserveDispatchingReservations: true });
             expect(harness.cancelPrompt).toHaveBeenCalledOnce();
-            expect(batches).toEqual([]);
+            expect(batches).toEqual([['first']]);
             expect(harness.promptCount).toBe(1);
         } finally {
             releaseAbort(); harness.cancelPromptImpl = null; await Promise.all([first, second]);
@@ -9388,5 +9419,112 @@ describe('OpenCode v2 ACP on Windows', () => {
             await run;
         }
         expect(sentAgentMessages).not.toContainEqual({ type: 'compact-summary', summary: 'late summary' });
+    });
+});
+
+describe('opencodeRemoteLauncher prompt delivery', () => {
+    function notDispatched(message: string): Error {
+        return Object.assign(indeterminateError(message), { [ACP_NOT_DISPATCHED_SYMBOL]: true });
+    }
+
+    afterEach(() => {
+        harness.promptImpl = null;
+        harness.promptRejectsDispatch = null;
+        harness.promptWritten = undefined;
+        harness.takenSignHeld = false;
+        harness.takenSign = null;
+    });
+
+    it('does not tell the hub "consumed" until OpenCode shows it has the prompt', async () => {
+        harness.hangPrompt = true;
+        harness.takenSignHeld = true;
+        const { session, emitMessagesConsumedCalls } = createSessionStub([{ message: 'first', mode: createMode(), localId: 'id-a' }], { keepOpen: true });
+        // As AgentSessionBase wires it: the queue's commit is the hub's "consumed".
+        session.queue.onBatchConsumed = (localIds) => session.client.emitMessagesConsumed(localIds);
+        const launched = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(harness.events).toContain('prompt:start'));
+            expect(harness.takenSign).toBeTypeOf('function');
+            await new Promise<void>(resolve => setImmediate(resolve));
+            expect(emitMessagesConsumedCalls).toEqual([]);
+
+            harness.takenSign!();
+            await vi.waitFor(() => expect(emitMessagesConsumedCalls).toEqual([{ localIds: ['id-a'], options: undefined }]));
+        } finally {
+            harness.resolvePrompt?.();
+            session.queue.close();
+            await launched;
+        }
+    });
+
+    it('keeps a prompt as "outcome unknown" and tells the hub when the line failed after a write, before any sign of it', async () => {
+        harness.takenSignHeld = true;
+        harness.promptImpl = async () => { throw indeterminateError('ACP prompt timed out'); };
+        const { session, emitMessagesConsumedCalls, steerIndeterminateCalls, promptHeldCalls, agentMessages } = createSessionStub([
+            { message: 'first', mode: createMode(), localId: 'id-a' }
+        ], { keepOpen: true });
+        // As AgentSessionBase wires it: the queue's commit is the hub's "consumed".
+        session.queue.onBatchConsumed = (localIds) => session.client.emitMessagesConsumed(localIds);
+        const launched = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(steerIndeterminateCalls).toEqual([['id-a']]));
+            await new Promise<void>(resolve => setImmediate(resolve));
+            expect(emitMessagesConsumedCalls).toEqual([]);
+            expect(promptHeldCalls).toEqual([]);
+            expect(session.queue.verifyLocalId('id-a')).toBe('unknown');
+            expect(harness.promptCount).toBe(1);
+            // Not reported as the turn's own failure: OpenCode never answered.
+            expect(agentMessages).toEqual([]);
+        } finally {
+            session.queue.close();
+            await launched;
+        }
+    });
+
+    it('gives the prompt back and sends it again when the request never reached OpenCode', async () => {
+        harness.promptRejectsDispatch = notDispatched('ACP transport is closed');
+        const { session, emitMessagesConsumedCalls, promptHeldCalls, steerIndeterminateCalls } = createSessionStub([
+            { message: 'first', mode: createMode(), localId: 'id-a' }
+        ], { keepOpen: true });
+        // As AgentSessionBase wires it: the queue's commit is the hub's "consumed".
+        session.queue.onBatchConsumed = (localIds) => session.client.emitMessagesConsumed(localIds);
+        const launched = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(promptHeldCalls).toEqual([['id-a']]));
+            expect(emitMessagesConsumedCalls).toEqual([]);
+            expect(steerIndeterminateCalls).toEqual([]);
+            expect(session.queue.pendingLocalIds()).toEqual(['id-a']);
+
+            // Not spun at: the second attempt waits a second. Then consumed when OpenCode answers for it.
+            await new Promise<void>(resolve => setTimeout(resolve, 500));
+            expect(harness.promptCount).toBe(1);
+            await vi.waitFor(() => expect(harness.promptCount).toBe(2), { timeout: 4000 });
+            await vi.waitFor(() => expect(emitMessagesConsumedCalls).toEqual([{ localIds: ['id-a'], options: undefined }]));
+        } finally {
+            session.queue.close();
+            await launched;
+        }
+    });
+
+    it('does not send a prompt that could not be written down first, and sends it once that can be', async () => {
+        harness.promptWritten = false;
+        const { session, emitMessagesConsumedCalls, sessionEvents } = createSessionStub([
+            { message: 'first', mode: createMode(), localId: 'id-a' }
+        ], { keepOpen: true });
+        // As AgentSessionBase wires it: the queue's commit is the hub's "consumed".
+        session.queue.onBatchConsumed = (localIds) => session.client.emitMessagesConsumed(localIds);
+        const launched = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(sessionEvents.some(event => event.type === 'message' && String(event.message).includes('could not be written down before sending'))).toBe(true), { timeout: 3000 });
+            expect(harness.promptCount).toBe(0);
+            expect(emitMessagesConsumedCalls).toEqual([]);
+
+            harness.promptWritten = true;
+            await vi.waitFor(() => expect(emitMessagesConsumedCalls).toEqual([{ localIds: ['id-a'], options: undefined }]), { timeout: 4000 });
+            expect(harness.promptCount).toBe(1);
+        } finally {
+            session.queue.close();
+            await launched;
+        }
     });
 });

@@ -11,7 +11,7 @@ import {
 } from '@/modules/common/remote/RemoteLauncherBase'
 import { RemoteModeDisplay } from '@/ui/ink/RemoteModeDisplay'
 import { AcpPermissionHandler } from '@/modules/common/permission/AcpPermissionHandler'
-import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport'
+import { PromptDelivery, PromptDeliveryRecord, PromptSendSettler } from '@/api/promptDelivery'
 import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
 import { registerAcpSessionTitleSync } from '@/agent/acpSessionTitle'
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools'
@@ -92,6 +92,14 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
     private modelsReadiness: ZcodeModelsReadiness | null = null
     /** Guards against concurrent backend rebuilds (prompt retry vs abort). */
     private respawnInProgress = false
+    /** Settles a send that did not end in ZCode having the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'ZCode',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message })
+            this.messageBuffer.addMessage(message, 'status')
+        },
+    })
     /** Berry Bot MCP bridge HTTP server; mounted into every (re)established session. */
     private happyServer: { stop: () => void } | null = null
     /** ACP form of the berry-bot MCP bridge servers (name/command/args/env). */
@@ -266,11 +274,21 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
             // tearing down the whole session on a Stop that arrived while
             // the queue was idle.
             const signal = this.abortController.signal
-            const batch = await this.session.queue.waitForMessagesAndGetAsString(signal)
+            // Not acknowledged as it leaves the queue. The batch is committed when ZCode shows it has the prompt
+            // (`PromptDelivery`); until then a failure is about delivery — the batch is given back or held as "outcome
+            // unknown", never a prompt the hub was told was consumed and that never ran.
+            const batch = await this.session.queue.waitForDeferredBatch(signal)
             if (!batch) {
                 if (signal.aborted && !this.shouldExit) continue
                 break
             }
+            const deliveryFor = (record?: PromptDeliveryRecord) => new PromptDelivery({
+                client: this.session.client,
+                queue: this.session.queue,
+                batch,
+                record: record ?? { text: batch.message },
+                onStall: this.promptSends.onStall,
+            })
 
             // Snapshot before any await in this iteration (ported from dsh):
             // a user stop that lands while the batch runs — or while the
@@ -294,9 +312,9 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
                     this.messageBuffer.addMessage(`ZCode reconnect failed: ${message}`, 'status')
                 }
                 if (!reconnected) {
-                    if (this.session.queue.size() === 0 && !this.shouldExit) {
-                        this.session.sendSessionEvent({ type: 'ready' })
-                    }
+                    // Nothing was sent. The batch goes back and waits — not "ready", which would have the hub hand
+                    // it over at once, for as many reconnect attempts as the loop can make.
+                    await this.promptSends.settleNotSent(deliveryFor(), this.shouldExit ? undefined : signal)
                     continue
                 }
             }
@@ -372,47 +390,59 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
                 logger.warn('[zcode-acp] prompt preparation failed', { message })
                 prompt = [{ type: 'text', text: batch.message }]
             }
+            const promptText = prompt.find((block) => block.type === 'text')?.text ?? batch.message
+            const record: PromptDeliveryRecord = {
+                text: batch.message,
+                ...(promptText !== batch.message ? { asSent: [promptText] } : {}),
+            }
             let failureMessage: string | null = null
-            try {
-                await backend.prompt(acpSessionId, prompt, (message) => this.handleAgentMessage(message))
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error)
-                logger.warn('[zcode-acp] prompt failed', { message })
-                // isAcpIndeterminateError is the transport's own typed marker
-                // for failures whose request never reached a JSON-RPC outcome
-                // (child exited, transport closed, stdin write failed). For
-                // session/prompt — which carries an infinite timeout — that
-                // marker means exactly one thing: the zcode-acp-server
-                // subprocess died and the closed transport would fail every
-                // later request the same way. Regular JSON-RPC rejections do
-                // not carry it and keep the surface-and-continue behavior.
-                if (isAcpIndeterminateError(error) && !this.shouldExit) {
-                    // Rebuild the backend, re-establish the ACP session
-                    // (resume re-sends the MCP bridge servers), and retry
-                    // THIS batch exactly once (hermes pattern); a failure
-                    // here surfaces and falls through — the loop stays alive
-                    // and the next message attempts a fresh respawn.
-                    let revived = false
+            let reconnected = false
+            {
+                let delivery = deliveryFor(record)
+                for (;;) {
                     try {
-                        await this.respawnBackend()
-                        revived = true
-                    } catch (respawnError) {
-                        const reconnectMessage = respawnError instanceof Error ? respawnError.message : String(respawnError)
-                        logger.warn('[zcode-acp] reconnect failed', { message: reconnectMessage })
-                        failureMessage = `ZCode reconnect failed: ${reconnectMessage}`
-                    }
-                    if (revived) {
-                        if (generationAtDequeue !== this.abortGeneration) {
-                            // A user stop landed while the replacement backend
-                            // was being established (ported from dsh): the
-                            // user already saw 'Session aborted' and the queue
-                            // was reset, so the retried batch must not run.
-                            this.messageBuffer.addMessage('Aborted while reconnecting the ZCode session; dropping the queued message', 'status')
+                        // The current backend: a respawn below swaps it, and the retry goes to the fresh one.
+                        const sent = await this.backend!.prompt(this.acpSessionId!, prompt, (message) => this.handleAgentMessage(message), delivery.promptOptions)
+                        if (sent === false) {
+                            await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : signal)
                         } else {
-                            // The fresh bridge process lost the dead turn's
-                            // session state: re-apply the batch's mode and
-                            // model before the retry (establishBackend
-                            // already restored the session-stored values; the
+                            delivery.noteTaken()
+                            this.promptSends.noteDelivered()
+                        }
+                        break
+                    } catch (error) {
+                        const message = error instanceof Error ? error.message : String(error)
+                        logger.warn(reconnected ? '[zcode-acp] prompt failed after reconnect' : '[zcode-acp] prompt failed', { message })
+                        // The zcode-acp-server subprocess died — every later request on the closed transport fails the
+                        // same way — or the agent answered with an error. `PromptSendSettler` tells which, and what
+                        // became of the prompt: sent again only when nothing reached the agent, and then once. Rebuilding
+                        // the backend re-establishes the ACP session (resume re-sends the MCP bridge servers).
+                        const settlement = await this.promptSends.settleRejectedAfterRespawn(delivery, error, {
+                            signal: this.shouldExit ? undefined : signal,
+                            respawn: async () => {
+                                try {
+                                    await this.respawnBackend()
+                                    reconnected = true
+                                    return true
+                                } catch (respawnError) {
+                                    const reconnectMessage = respawnError instanceof Error ? respawnError.message : String(respawnError)
+                                    logger.warn('[zcode-acp] reconnect failed', { message: reconnectMessage })
+                                    failureMessage = `ZCode reconnect failed: ${reconnectMessage}`
+                                    return false
+                                }
+                            },
+                        })
+                        if (settlement === 'again') {
+                            if (generationAtDequeue !== this.abortGeneration) {
+                                // A user stop landed while the replacement backend was being established (ported from dsh):
+                                // the user already saw 'Session aborted' and the queue was reset, so the retried batch
+                                // must not run — nor wait in the queue for a later turn.
+                                this.messageBuffer.addMessage('Aborted while reconnecting the ZCode session; dropping the queued message', 'status')
+                                delivery.noteTaken()
+                                break
+                            }
+                            // The fresh bridge process lost the dead turn's session state: re-apply the batch's mode and
+                            // model before the retry (establishBackend already restored the session-stored values; the
                             // dedupes make these no-ops when they match).
                             if (batch.mode.permissionMode !== undefined) {
                                 await this.applyZcodeAcpMode(this.backend!, this.acpSessionId!, batch.mode.permissionMode)
@@ -421,23 +451,18 @@ export class ZcodeRemoteLauncher extends RemoteLauncherBase {
                             if (retryModel && retryModel !== this.currentBackendModel) {
                                 await this.applyModelSwitch(this.backend!, this.acpSessionId!, retryModel)
                             }
-                            // Re-assert the thinking state around the retry:
-                            // the failed prompt left it asserted, but making
-                            // the retry self-contained guarantees the hub
-                            // shows the turn as running even if anything reset
-                            // it during the reconnect window.
+                            // Re-assert the thinking state around the retry: the failed prompt left it asserted, but
+                            // making the retry self-contained guarantees the hub shows the turn as running even if
+                            // anything reset it during the reconnect window.
                             this.session.onThinkingChange(true)
-                            try {
-                                await this.backend!.prompt(this.acpSessionId!, prompt, (message) => this.handleAgentMessage(message))
-                            } catch (retryError) {
-                                const retryMessage = retryError instanceof Error ? retryError.message : String(retryError)
-                                logger.warn('[zcode-acp] prompt failed after reconnect', { message: retryMessage })
-                                failureMessage = `ZCode prompt failed after reconnect: ${retryMessage}`
-                            }
+                            delivery = deliveryFor(record)
+                            continue
                         }
+                        if (settlement === 'turn-failed') {
+                            failureMessage = `${reconnected ? 'ZCode prompt failed after reconnect' : 'ZCode prompt failed'}: ${message}`
+                        }
+                        break
                     }
-                } else {
-                    failureMessage = `ZCode prompt failed: ${message}`
                 }
             }
             if (failureMessage !== null) {

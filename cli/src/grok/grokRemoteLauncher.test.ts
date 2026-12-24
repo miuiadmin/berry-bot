@@ -1,9 +1,10 @@
 import * as shutdown from '@/modules/common/remote/settleAcpLauncherShutdown'
 import { buildBerryMcpBridge } from '@/codex/utils/buildBerryMcpBridge'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGrokBackend } from './utils/grokBackend'
 import { expectAcpKill } from '@/test/expectAcpKill'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import { ACP_NOT_DISPATCHED_SYMBOL, markAcpIndeterminate } from '@/agent/backends/acp/AcpStdioTransport'
 import type { GrokMode } from './types'
 import { RPC_METHODS } from '@berry/protocol/rpcMethods'
 
@@ -21,6 +22,11 @@ const harness = vi.hoisted(() => ({
     loadSessionCalls: [] as string[],
     loadSessionError: null as Error | null,
     newSessionCalls: 0,
+    /** An error the fake agent throws at its next prompt, after taking the request off stdin. */
+    failNextPrompt: null as Error | null,
+    takenSignHeld: false,
+    /** Lets the fake agent show the sign it was holding. */
+    releaseSign: null as null | (() => void),
 }))
 
 vi.mock('./utils/grokBackend', () => ({
@@ -45,8 +51,26 @@ vi.mock('./utils/grokBackend', () => ({
         setMode: vi.fn(async (sessionId: string, modeId: string) => {
             harness.setModes.push({ sessionId, modeId })
         }),
-        prompt: vi.fn(async (_sessionId: string, content: unknown[]) => {
+        // Shaped like the real one: the record is the launcher's to make (`shouldSend`), the agent's stdin takes the
+        // request (`onSent`), and it shows it has the prompt (`onTaken`) — unless a test holds that sign.
+        prompt: vi.fn(async (
+            _sessionId: string,
+            content: unknown[],
+            _onUpdate: unknown,
+            options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void } },
+        ): Promise<boolean> => {
+            if (options?.shouldSend && !options.shouldSend()) return false
             harness.prompts.push(content)
+            options?.timing?.onSent?.()
+            // The launcher's own setup commands (`/always-approve off`) carry no prompt of the user's: never failed, never held.
+            const setup = (content[0] as { text: string }).text.startsWith('/')
+            if (!setup && harness.failNextPrompt) {
+                const error = harness.failNextPrompt
+                harness.failNextPrompt = null
+                throw error
+            }
+            if (!setup && harness.takenSignHeld) await new Promise<void>(resolve => { harness.releaseSign = resolve })
+            options?.timing?.onTaken?.()
             if (harness.nativeTitle !== null && !harness.nativeTitleSent) {
                 harness.nativeTitleSent = true
                 harness.sessionInfoUpdateHandler?.({ title: harness.nativeTitle })
@@ -57,6 +81,7 @@ vi.mock('./utils/grokBackend', () => ({
                     raw: 'status=402 Payment Required model_id=grok-build spending-limit'
                 })
             }
+            return true
         }),
         cancelPrompt: vi.fn(async () => {}),
         respondToPermission: vi.fn(async () => {}),
@@ -121,7 +146,10 @@ function createSession(keepQueueOpen = false) {
             getMetadata: vi.fn(() => null),
             sendAgentMessage: vi.fn(),
             sendSessionEvent: vi.fn(),
-            sendClaudeSessionMessage: vi.fn()
+            sendClaudeSessionMessage: vi.fn(),
+            notePromptWritten: vi.fn(() => true),
+            notePromptHeld: vi.fn(),
+            emitSteerIndeterminate: vi.fn()
         },
         queue,
         sessionId: null as string | null,
@@ -378,7 +406,10 @@ describe('grokRemoteLauncher runtime config', () => {
                 getMetadata: vi.fn(() => null),
                 sendAgentMessage: vi.fn(),
                 sendSessionEvent: vi.fn(),
-                sendClaudeSessionMessage: vi.fn()
+                sendClaudeSessionMessage: vi.fn(),
+                notePromptWritten: vi.fn(() => true),
+                notePromptHeld: vi.fn(),
+                emitSteerIndeterminate: vi.fn()
             },
             queue,
             sessionId: null as string | null,
@@ -448,7 +479,10 @@ describe('grokRemoteLauncher runtime config', () => {
                 getMetadata: vi.fn(() => null),
                 sendAgentMessage: vi.fn(),
                 sendSessionEvent: vi.fn(),
-                sendClaudeSessionMessage: vi.fn()
+                sendClaudeSessionMessage: vi.fn(),
+                notePromptWritten: vi.fn(() => true),
+                notePromptHeld: vi.fn(),
+                emitSteerIndeterminate: vi.fn()
             },
             queue,
             sessionId: null as string | null,
@@ -524,5 +558,110 @@ describe('grokRemoteLauncher runtime config', () => {
         expect(session.sendSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
             message: expect.stringContaining('not enabled')
         }))
+    })
+})
+
+describe('grokRemoteLauncher prompt delivery', () => {
+    /** The prompts that are the user's — not the launcher's own setup commands. */
+    const userPrompts = (): Array<Array<{ text: string }>> => harness.prompts
+        .filter((content) => !(content[0] as { text: string }).text.startsWith('/')) as Array<Array<{ text: string }>>
+
+    function notDispatched(message: string): Error {
+        return Object.assign(markAcpIndeterminate(new Error(message)), { [ACP_NOT_DISPATCHED_SYMBOL]: true })
+    }
+
+    /** A launcher parked on its queue; the prompt arrives once it is. */
+    async function started() {
+        const { session } = createSession(true)
+        const consumed = vi.fn()
+        session.queue.onBatchConsumed = consumed
+        const waiting = vi.spyOn(session.queue, 'waitForMessagesAndGetAsString')
+        const running = grokRemoteLauncher(session as never, {})
+        await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+        session.queue.push('A', { permissionMode: 'default', model: 'grok-a', effort: 'low' }, 'id-a')
+        return {
+            session, consumed,
+            finish: async () => { session.queue.close(); await running }
+        }
+    }
+
+    beforeEach(() => { harness.prompts = [] })
+
+    afterEach(() => {
+        harness.failNextPrompt = null
+        harness.takenSignHeld = false
+        harness.releaseSign?.()
+        harness.releaseSign = null
+    })
+
+    it('writes down exactly what goes to Grok and tells the hub "consumed" only once Grok shows it has the prompt', async () => {
+        harness.takenSignHeld = true
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(userPrompts()).toHaveLength(1))
+            // The first prompt of a session carries Grok's title instruction: that is the text the agent keeps.
+            const sent = userPrompts()[0]![0]
+            expect(sent.text).not.toBe('A')
+            expect(session.client.notePromptWritten).toHaveBeenCalledExactlyOnceWith(['id-a'], sent.text, undefined, undefined, undefined)
+            await new Promise<void>(resolve => setTimeout(resolve, 100))
+            expect(consumed).not.toHaveBeenCalled()
+
+            harness.releaseSign?.()
+            await vi.waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a']))
+        } finally {
+            await finish()
+        }
+    })
+
+    it('gives the prompt back when the request never reached Grok, and sends it again by itself with the instruction still attached', async () => {
+        harness.failNextPrompt = notDispatched('ACP transport is closed')
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message', message: expect.stringContaining('Grok could not be reached, so the message was not sent')
+            }), { timeout: 3000 })
+            expect(consumed).not.toHaveBeenCalled()
+            expect(session.client.notePromptHeld).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.queue.pendingLocalIds()).toEqual(['id-a'])
+
+            // Sent again with the same text: the title instruction was never consumed by an agent that never got it.
+            await vi.waitFor(() => expect(userPrompts()).toHaveLength(2), { timeout: 4000 })
+            expect(userPrompts()[1]![0]!.text).toBe(userPrompts()[0]![0]!.text)
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.sendSessionEvent).not.toHaveBeenCalledWith({ type: 'message', message: expect.stringContaining('prompt failed') })
+        } finally {
+            await finish()
+        }
+    })
+
+    it('keeps the prompt as "outcome unknown" and tells the hub when the line failed after a write, before any sign of it', async () => {
+        harness.takenSignHeld = true
+        harness.failNextPrompt = markAcpIndeterminate(new Error('transport closed'))
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['id-a']))
+            expect(consumed).not.toHaveBeenCalled()
+            expect(session.client.notePromptHeld).not.toHaveBeenCalled()
+            expect(session.queue.pendingLocalIds()).toEqual([])
+            expect(session.queue.verifyLocalId('id-a')).toBe('unknown')
+            await new Promise<void>(resolve => setTimeout(resolve, 1500))
+            expect(userPrompts()).toHaveLength(1)
+        } finally {
+            await finish()
+        }
+    })
+
+    it("reports Grok's own error for a request it answered as a failed turn, and counts the prompt taken", async () => {
+        harness.failNextPrompt = Object.assign(new Error('rate limited'), { code: -32000 })
+        const { session, consumed, finish } = await started()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message', message: 'Grok prompt failed: rate limited'
+            }))
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['id-a'])
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+        } finally {
+            await finish()
+        }
     })
 })

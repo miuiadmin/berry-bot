@@ -31,9 +31,12 @@ function makeHarness(options: { active?: boolean; archived?: boolean; atomic?: b
     const logs: Array<{ event: string; detail: Record<string, unknown> }> = []
     const evidence = { idle: false }
     const beforeInsert: { fn?: () => void } = {}
+    /** Whether the session's agent has a turn open (`turnOpen`; a live hub reads its own session cache). */
+    const turn = { open: false }
     const runner = new SessionTaskRunner({
         log: (event, detail) => logs.push({ event, detail }),
         canAdvanceIndeterminate: () => evidence.idle,
+        turnOpen: () => turn.open,
         store,
         getSession: (id) => sessions.get(id) ?? null,
         wake: async (id) => {
@@ -82,6 +85,7 @@ function makeHarness(options: { active?: boolean; archived?: boolean; atomic?: b
         beforeInsert,
         logs,
         evidence,
+        turn,
         runner,
         task,
         runs,
@@ -653,7 +657,52 @@ describe('SessionTaskRunner', () => {
                 expect(h.task(created.id)?.nextRunAt).toBe(T0 + 50 * MINUTE)
             })
 
-            it('counts wakes from the start again once the prompt is forgotten', async () => {
+            it('does not report prompt_not_taken while the agent has a turn open — the prompt is waiting its turn', async () => {
+            // 2026-12-24: a DSH session a hundred minutes into one tool call had the prompt queued behind it shown
+            // as "not taken", with a deadline, on every task card that owned one.
+            const h: Harness = makeHarness()
+            h.create({
+                sessionId: h.sessionId, kind: 'queue', items: ['a', 'b'], intervalMs: 10 * MINUTE, maxRuns: null, nextRunAt: T0
+            })
+            await h.runner.tick()
+            h.turn.open = true
+            for (const minutes of [1, 30, 100]) {
+                h.setClock(T0 + minutes * MINUTE)
+                await h.runner.tick()
+                expect(h.task(h.runs()[0].taskId as string)).toMatchObject({ lastError: null, waitingReason: null })
+            }
+
+            // The turn ends and the prompt is still not taken: a minute after that, it is news.
+            h.turn.open = false
+            h.setClock(T0 + 100 * MINUTE + 59_000)
+            await h.runner.tick()
+            expect(h.task(h.runs()[0].taskId as string)).toMatchObject({ lastError: null, waitingReason: null })
+            h.setClock(T0 + 101 * MINUTE)
+            await h.runner.tick()
+            expect(h.task(h.runs()[0].taskId as string)).toMatchObject({ lastError: 'prompt_not_taken', waitingReason: 'prompt_not_taken' })
+        })
+
+        it('takes back prompt_not_taken when a turn opens on a session whose prompt it had reported', async () => {
+            const h: Harness = makeHarness()
+            h.create({
+                sessionId: h.sessionId, kind: 'queue', items: ['a', 'b'], intervalMs: 10 * MINUTE, maxRuns: null, nextRunAt: T0
+            })
+            await h.runner.tick()
+            // A minute with the socket alive, the session idle and the prompt still queued.
+            h.setClock(T0 + MINUTE)
+            await h.runner.tick()
+            h.setClock(T0 + 2 * MINUTE)
+            await h.runner.tick()
+            const taskId = h.runs()[0].taskId as string
+            expect(h.task(taskId)).toMatchObject({ lastError: 'prompt_not_taken', waitingReason: 'prompt_not_taken' })
+
+            // Then the agent is seen to be at work after all: the report is taken back.
+            h.turn.open = true
+            await h.runner.tick()
+            expect(h.task(taskId)).toMatchObject({ lastError: null, waitingReason: null })
+        })
+
+        it('counts wakes from the start again once the prompt is forgotten', async () => {
                 const h: Harness = makeHarness()
                 const taskId = await stuckPrompt(h)
                 const localId = h.sent[0].localId as string

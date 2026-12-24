@@ -5,6 +5,8 @@ import { AcpStdioTransport, isAcpIndeterminateError, isAcpTimeoutError, markAcpI
 import { AcpMessageHandler, isUsableRawInput, type AcpTextChunkMode } from './AcpMessageHandler';
 import { ACP_SESSION_UPDATE_TYPES, OPENCODE_CHILD_SESSION_UPDATES, OPENCODE_CHILD_UPDATE_METHOD } from './constants';
 import { thinkingHintFromSessionUpdate } from './shouldBumpThinkingFromSessionUpdate';
+import { isPromptTakingUpdate } from './promptTakingUpdate';
+import { TurnStallWatch } from './turnStall';
 import {
     AcpToolCallLifetimes,
     childToolCallScope,
@@ -267,6 +269,14 @@ export class AcpSdkBackend implements AgentBackend {
     private agentActivityListener: AgentActivityListener | null = null;
     /** Debounce timer for state_update running → thinking (#1502 chatter). */
     private runningThinkingTimer: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * The prompt in flight's `timing.onTaken`, while its request is unanswered. Set when its handler is installed and
+     * cleared when the request settles, so an update nobody is waiting for (a resumed session replaying its history, a
+     * later turn) is never read as "taken".
+     */
+    private promptTakenListener: (() => void) | null = null;
+    /** The prompt in flight's silence count (`timing.onStall`), moved by every update the agent sends while it is unanswered. */
+    private promptActivityMark: (() => void) | null = null;
     private lastForwardedUsageUpdate: AcpUsageUpdate | null = null;
     private sessionUpdateQueue: Promise<void> = Promise.resolve();
     /**
@@ -1049,7 +1059,16 @@ export class AcpSdkBackend implements AgentBackend {
             preserveChildUpdates?: boolean;
             // prompt() waits for earlier output before it sends and for late output
             // after the answer; callers timing the agent itself need both moments.
-            timing?: { onSent?: () => void; onAnswered?: () => void }
+            //
+            // `onTaken` fires once, when the agent has this prompt: at the first update that shows it working on the
+            // prompt (`isPromptTakingUpdate`), or when it answers `session/prompt` — whichever comes first. A request
+            // that fails with neither never fires it, and that is the distinction a launcher settles a failed send on:
+            // the agent showed no sign of the prompt, so the failure is about delivery and not about the turn.
+            //
+            // `onStall` receives how long the agent has sent nothing, while the request is unanswered: first after three
+            // minutes, then every five (`TurnStallWatch`). It says what an open turn does not — whether anything is
+            // still happening in it.
+            timing?: { onSent?: () => void; onAnswered?: () => void; onTaken?: () => void; onStall?: (silentMs: number) => void }
         }
     ): Promise<boolean> {
         if (!this.transport) {
@@ -1089,6 +1108,19 @@ export class AcpSdkBackend implements AgentBackend {
         let stopReason: string | null = null;
         let numTurns: number | undefined = undefined;
         let promptUsage: AcpPromptUsage | null = null;
+        let takenNoted = false;
+        const noteTaken = () => {
+            if (takenNoted) return;
+            takenNoted = true;
+            try {
+                options?.timing?.onTaken?.();
+            } catch (error) {
+                logger.debug('[AcpSdkBackend] onTaken failed:', error instanceof Error ? error.message : String(error));
+            }
+        };
+        this.promptTakenListener = noteTaken;
+        const stallWatch = new TurnStallWatch((silentMs) => options?.timing?.onStall?.(silentMs));
+        this.promptActivityMark = stallWatch.activity;
 
         try {
             // Prompt requests can legitimately run for extended periods during
@@ -1108,6 +1140,7 @@ export class AcpSdkBackend implements AgentBackend {
                     void request.completed.catch(() => {});
                     await request.dispatched;
                     options?.timing?.onSent?.();
+                    stallWatch.start();
                     response = await this.racePromptWithSilentWatchdog(request.completed, activeTransport);
                 } else {
                     const request = activeTransport.sendRequest('session/prompt', {
@@ -1115,9 +1148,15 @@ export class AcpSdkBackend implements AgentBackend {
                         prompt: content
                     }, { timeoutMs: ACP_LONG_TURN_TIMEOUT_MS });
                     options?.timing?.onSent?.();
+                    stallWatch.start();
                     response = await this.racePromptWithSilentWatchdog(request, activeTransport);
                 }
+                // The agent answered for the turn: it had the prompt, whatever the answer says about the work.
+                noteTaken();
             } finally {
+                stallWatch.stop();
+                if (this.promptActivityMark === stallWatch.activity) this.promptActivityMark = null;
+                if (this.promptTakenListener === noteTaken) this.promptTakenListener = null;
                 this.promptRequestInFlight = false;
                 options?.timing?.onAnswered?.();
             }
@@ -2027,11 +2066,22 @@ export class AcpSdkBackend implements AgentBackend {
             return;
         }
         this.lastSessionUpdateAt = Date.now();
+        // While a prompt is unanswered, anything the agent sends — a thought or text chunk, a tool call, its
+        // bookkeeping — is it saying it is at work (`timing.onStall`).
+        this.promptActivityMark?.();
         // Capture the handler at enqueue time. Looking up `this.messageHandler`
         // when the queued microtask runs can leak a suppressUpdatesDuring
         // update into the restored handler if earlier async image work kept
         // the queue busy past restore.
         const handler = this.messageHandler;
+        // Read on arrival, like the handler is captured: the prompt's launcher is told the agent has its prompt before
+        // the queue gets to rendering the update. Only for an update a prompt is waiting for — `handler` is null while a
+        // resumed session replays its history, which is the same kind of update about an earlier prompt.
+        if (handler && this.promptTakenListener && isPromptTakingUpdate(params.update)) {
+            const listener = this.promptTakenListener;
+            this.promptTakenListener = null;
+            listener();
+        }
         // Mapped on arrival, not in the queue, so tool updates and permission
         // requests see the lifetimes in the order the agent sent them. Updates
         // nobody shows (no handler: before the first prompt or while

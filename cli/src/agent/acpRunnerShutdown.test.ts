@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
         onUserMessage: vi.fn(),
         onCancelQueuedMessage: vi.fn(),
         onRetryQueuedMessage: vi.fn(),
+        onBeforeReuseLocalId: vi.fn(),
         updateMetadata: vi.fn(),
         sendSessionDeath: vi.fn(),
         flush: vi.fn(async () => true),

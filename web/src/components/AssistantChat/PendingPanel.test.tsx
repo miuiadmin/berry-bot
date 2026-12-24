@@ -293,8 +293,14 @@ describe('the pending panel tab', () => {
         // Two things: a scheduled send and a task. The task runs first.
         expect(within(tab()!).getByText('2')).toBeTruthy()
         expect(tab()).toHaveAttribute('aria-label', 'Pending: 2, next in 5m')
-        // The clock time of that moment, for whoever reads the tab without opening it.
-        expect(tab()!.textContent).toContain(new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(Date.now() + 5 * MINUTE)))
+        // That moment for whoever reads the tab without opening it: the clock time while it is today, the weekday
+        // once it is tomorrow — which it is in the last five minutes of a day (this case failed there, 2026-12-24
+        // at 23:58 local time).
+        const next = new Date(Date.now() + 5 * MINUTE)
+        const tomorrow = next.toDateString() !== new Date().toDateString()
+        expect(tab()!.textContent).toContain(tomorrow
+            ? new Intl.DateTimeFormat('en', { weekday: 'short' }).format(next)
+            : new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(next))
     })
 
     it('is there for a scheduled send alone, and for a task alone', async () => {

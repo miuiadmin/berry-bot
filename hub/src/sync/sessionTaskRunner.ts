@@ -69,6 +69,11 @@ export type SessionTaskRunnerDeps = {
      * the same localId, and the ask about the first would drop them both.
      */
     promptHeld?: (localId: string) => boolean
+    /**
+     * The session's agent has a turn open (it is at work, or waiting on a person's answer inside the turn). A prompt
+     * queued behind it is waiting its turn, which is not the prompt going untaken.
+     */
+    turnOpen?: (sessionId: string) => boolean
     /** Positive evidence of a quiescent turn after the old prompt. Never inferred from elapsed time. */
     observe?: (sessionId: string, localId: string | undefined, info: Omit<import('@berry/protocol/observation').ObservationEvent, 'id'|'at'|'trace'>) => void
     canAdvanceIndeterminate?: (sessionId: string, localId: string, nextLocalId?: string) => boolean
@@ -384,6 +389,17 @@ export class SessionTaskRunner {
             await this.wakeForPendingPrompt(task, localId, session.id, now)
         } else if (waiting?.localId !== localId) {
             this.waitingSince.set(task.id, { localId, at: now })
+        } else if (this.deps.turnOpen?.(session.id)) {
+            // A prompt behind an open turn is waiting its turn, which only the agent can finish: on 2026-12-24 a
+            // DSH session a hundred minutes into one tool call had the prompt queued behind it shown as "not
+            // taken". The minute is counted from when the session went idle instead, so a prompt nobody takes
+            // after the turn is still reported below.
+            this.waitingSince.set(task.id, { localId, at: now })
+            if (task.lastError === 'prompt_not_taken' && task.waitingReason === 'prompt_not_taken') {
+                const errCleared = this.deps.store.sessionTasks.setError(task.id, null, now)
+                const waitCleared = this.deps.store.sessionTasks.setWaiting(task.id, null, now)
+                if (errCleared || waitCleared) this.changed(task)
+            }
         } else if (now - waiting.at >= 60_000) {
             // An alive socket does not prove the adapter is draining its queue.
             // Surface the wait, but keep the original row eligible for a late ACK.

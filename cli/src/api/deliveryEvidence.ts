@@ -104,13 +104,17 @@ export const AGENT_ABSENT_GRACE_MS = 15_000;
 /**
  * The flavors whose session reads the agent's own record back (`AgentRecordSource`), from a file the agent keeps
  * whatever state its process is in. For these a prompt an earlier process wrote down as about to go out is looked up
- * before it is run again.
+ * before it is run again — and only these: a launcher that cannot read the record may not leave a prompt unrun.
  *
- * Not here: `cursor`, whose conversation lives in a store of its own that nothing in this codebase can read; and
- * `opencode`, whose record is only had from its server over HTTP, in a shape that has not been verified. For both such
- * a prompt is run again as it always was.
+ * `opencode` and `berry` read a SQLite database of the agent's (`api/agentRecordSqlite.ts`), each measured on the real
+ * agent (`opencode/agentRecord.ts`, `berry/agentRecord.ts`). OpenCode's reader was wired into its session on 2026-12-24
+ * and answered the hub's questions from then; its flavor was left out of here, so a prompt replayed to a new process
+ * was still run again without asking that record first — set right the same day.
+ *
+ * Not here: `cursor`, `copilot`, `kimi`, `grok`, `zcode` and `hermes`, whose conversation nothing in this codebase can
+ * read back (Cursor's lives in a store of its own). For these such a prompt is run again as it always was.
  */
-export const AGENT_RECORD_FLAVORS: ReadonlySet<string> = new Set(['claude', 'codex', 'pi', 'dsh', 'agy']);
+export const AGENT_RECORD_FLAVORS: ReadonlySet<string> = new Set(['claude', 'codex', 'pi', 'dsh', 'agy', 'opencode', 'berry']);
 
 /**
  * Decide, from what was written down before the send and what the agent wrote down about it, whether the agent took

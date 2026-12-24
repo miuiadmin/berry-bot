@@ -1,5 +1,6 @@
 import { hashObject } from '@/utils/deterministicJson'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import { guardPromptIds } from '@/api/promptDelivery'
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler'
 import { registerLocalHandoffHandler } from '@/agent/localHandoff'
 import { createRunnerLifecycle, setControlledByUser } from '@/agent/runnerLifecycle'
@@ -95,6 +96,9 @@ export async function runZcode(opts: {
         )
     })
     session.onCancelQueuedMessage((localId) => queue.cancelByLocalId(localId))
+    // A prompt whose send ended without ZCode showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    guardPromptIds(session, queue)
 
     // Thought/effort axis is deliberately SKIPPED: zcode models expose
     // per-model thought variants on a separate config option and the flavor

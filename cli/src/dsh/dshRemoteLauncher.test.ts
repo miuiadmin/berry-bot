@@ -110,6 +110,13 @@ const harness = vi.hoisted(() => ({
     rejectGate: null as null | Promise<void>,
     rejecting: false,
     afterPromptWrite: null as null | (() => Promise<void>),
+    // A DSH that was written to and showed nothing of the prompt before it failed.
+    takenSignHeld: false,
+    // Holds the answer (the first update) after the request was written — the time DSH is at work and has shown
+    // nothing yet.
+    afterSent: null as null | (() => Promise<void>),
+    // The backend's word that DSH has sent nothing for this long since the request was written (`timing.onStall`).
+    stallHook: null as null | ((silentMs: number) => void),
 }))
 
 // Only the backend factory is replaced. The module's other exports stay real
@@ -141,7 +148,7 @@ vi.mock('./utils/dshBackend', async (importOriginal) => {
                     if (harness.newSessionError) throw harness.newSessionError
                     return `dsh-session-${harness.newSessionCalls.length}`
                 }),
-                prompt: vi.fn(async (sessionId: string, content: unknown[], onUpdate: (message: unknown) => void, options?: { beforeHandlerSwap?: () => Promise<void>; shouldSend?: () => boolean; timing?: { onSent?: () => void } }) => {
+                prompt: vi.fn(async (sessionId: string, content: unknown[], onUpdate: (message: unknown) => void, options?: { beforeHandlerSwap?: () => Promise<void>; shouldSend?: () => boolean; timing?: { onSent?: () => void; onTaken?: () => void; onStall?: (silentMs: number) => void } }) => {
                     harness.promptSessionIds.push(sessionId)
                     harness.prompts.push(content)
                     if (harness.promptBlocker) {
@@ -154,20 +161,36 @@ vi.mock('./utils/dshBackend', async (importOriginal) => {
                     harness.promptsSent.push(content)
                     await harness.afterPromptWrite?.()
                     options?.timing?.onSent?.()
+                    harness.stallHook = (silentMs) => options?.timing?.onStall?.(silentMs)
+                    await harness.afterSent?.()
+                    // Like AcpSdkBackend: DSH has the prompt at its first sign of working on it, and in any case when
+                    // it answers. `takenSignHeld` is a DSH that was written to and showed nothing.
+                    let taken = false
+                    const noteTaken = () => {
+                        if (taken) return
+                        taken = true
+                        options?.timing?.onTaken?.()
+                    }
+                    const forward = (message: unknown) => {
+                        const type = (message as { type?: unknown } | null)?.type
+                        if (!harness.takenSignHeld && typeof type === 'string' && ['text', 'reasoning', 'tool_call', 'plan'].includes(type)) noteTaken()
+                        onUpdate(message)
+                    }
                     if (harness.promptErrorQueue.length > 0) {
                         const error = harness.promptErrorQueue.shift()
-                        for (const extra of harness.promptUpdatesBeforeError.splice(0)) onUpdate(extra)
+                        for (const extra of harness.promptUpdatesBeforeError.splice(0)) forward(extra)
                         if (harness.rejectGate) {
                             harness.rejecting = true
                             await harness.rejectGate
                         }
                         if (error) throw error
                     }
-                    for (const extra of harness.promptUpdates.splice(0)) onUpdate(extra)
-                    onUpdate({ type: 'text', text: 'answer' })
+                    for (const extra of harness.promptUpdates.splice(0)) forward(extra)
+                    forward({ type: 'text', text: 'answer' })
                     if (harness.promptStopReason !== null) {
-                        onUpdate({ type: 'turn_complete', stopReason: harness.promptStopReason })
+                        forward({ type: 'turn_complete', stopReason: harness.promptStopReason })
                     }
+                    noteTaken()
                     return true
                 }),
                 cancelPrompt: vi.fn(async () => {
@@ -353,7 +376,8 @@ function createSession(queue = createQueue(), sessionId: string | null = null) {
             restoreSteerDelivery: vi.fn(async (_ids: string[]): Promise<DeliveryAssertionOutcome> => 'confirmed'),
             emitSteerIndeterminate: vi.fn(),
             // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
-            notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true)
+            notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
+            notePromptHeld: vi.fn(),
         },
         queue,
         sessionId,
@@ -373,6 +397,9 @@ function createSession(queue = createQueue(), sessionId: string | null = null) {
     }
     return session
 }
+
+/** A retry wait that yields to the event loop but takes no time: a launcher that keeps trying is watched without a hot loop starving the timers. */
+const briefWait = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 1)) }
 
 function createSessionWithBatches(batches: Array<[string, DshMode]>, sessionId: string | null = null) {
     const queue = createQueue()
@@ -413,6 +440,9 @@ describe('DshRemoteLauncher', () => {
         harness.askUserOutcome = null
         harness.permissionCancelIssued = null
         harness.promptBlocker = null
+        harness.takenSignHeld = false
+        harness.afterSent = null
+        harness.stallHook = null
         harness.cancelBlocker = null
         harness.newSessionBlocker = null
         harness.disconnectBlocker = null
@@ -929,29 +959,36 @@ describe('DshRemoteLauncher', () => {
         expect(consumed.mock.calls).toEqual([[['b']]])
     })
 
-    it('hands an undeliverable batch back to the hub instead of asking the user to press Send now', async () => {
+    it('keeps an undeliverable batch for itself, to send it once DSH can run it, instead of asking the user to press Send now', async () => {
         harness.supportsResume = true
         const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-forget-'))
         profileDirs.push(profileDir)
         process.env.BERRY_DSH_PROFILE_DIR = profileDir
         const queue = createQueue()
         const session = createSession(queue, 'dsh-stored-1')
-        const launcher = new DshRemoteLauncher(session as never)
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
         const done = launcher.launch()
-        await vi.waitFor(() => expect(harness.backend?.initialize).toHaveBeenCalled())
-        await new Promise((resolve) => { setTimeout(resolve, 10) })
-        // 永久错误：不重试，告诉用户会自动重投，并把 id 从去重里放掉，
-        // 让 hub 的下一次心跳重放能把这一批再送过来。
-        harness.resumeError = new Error('Unsupported session log version')
-        writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: llm-pi-ai\n')
-        queue.push('cannot run here', {}, 'a')
-        await vi.waitFor(() => expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a']))
-        expect(session.sendSessionEvent).toHaveBeenCalledWith({
-            type: 'message',
-            message: expect.stringContaining('retried automatically')
-        })
-        queue.close()
-        await done
+        try {
+            await vi.waitFor(() => expect(harness.backend?.initialize).toHaveBeenCalled())
+            await new Promise((resolve) => { setTimeout(resolve, 10) })
+            // 永久错误（会话恢复不了）：不假装成功，也不让人去点按钮 —— 这条消息仍是本进程的，留在本机队列里，
+            // DSH 能跑了就自动发送（2026-12-20），只是按间隔重试，而不是交回 hub 让它立刻重放（2026-12-24）。
+            harness.resumeError = new Error('Unsupported session log version')
+            writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: llm-pi-ai\n')
+            queue.push('cannot run here', {}, 'a')
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('It stays queued and is sent again automatically')
+            }))
+            expect(harness.prompts).toEqual([])
+            expect(queue.verifyLocalId('a')).toBe('held')
+            expect(session.forgetIncomingMessages).not.toHaveBeenCalled()
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
     })
 
     it('requeues a refused reservation after the hub re-confirms queued, then sends it once', async () => {
@@ -1094,7 +1131,7 @@ describe('DshRemoteLauncher', () => {
     it('writes the prompt down before it goes out, and does not send what could not be written down', async () => {
         // The record written before the send is what tells the process that comes after a crash "this never left for
         // the agent" from "it may have". A prompt sent without it is one no later process could account for — so a
-        // record that cannot be made stops the send, and the prompt goes back to the hub as plainly not sent.
+        // record that cannot be made stops the send, and the prompt waits at the head of the launcher's own queue.
         const queue = createQueue()
         const consumed = vi.fn()
         queue.onBatchConsumed = consumed
@@ -1104,28 +1141,44 @@ describe('DshRemoteLauncher', () => {
         queue.onQueueResetWithDropped = (ids) => session.forgetIncomingMessages(ids)
         // How many prompts had gone out when each record was asked for: the record must come before its own send.
         const sentWhenNoted: number[] = []
+        let writable = false
         session.client.notePromptWritten = vi.fn((ids: readonly string[], _text?: string) => {
             sentWhenNoted.push(harness.promptsSent.length)
-            return !ids.includes('a')
+            return writable || !ids.includes('a')
         })
-        const launcher = new DshRemoteLauncher(session as never)
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
         const done = launcher.launch()
         try {
-            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'later' }]]))
-            // The digest is of what the agent is sent, never the text itself.
-            // With the text that goes out, as the session log holds it (not the content-block wrapper).
-            expect(session.client.notePromptWritten).toHaveBeenCalledWith(['b'], 'later')
-            expect(sentWhenNoted).toEqual([0, 0])
-            // Not sent, and not kept as "outcome unknown": there is nothing unknown about it.
-            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
-            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a'])
-            expect(queue.cancelByLocalId('a')).toBe(false)
-            expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a'])
-            expect(consumed).toHaveBeenCalledExactlyOnceWith(['b'])
-            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
                 type: 'message',
                 message: expect.stringContaining('could not be written down before sending')
-            })
+            }))
+            // Not sent — tried, and refused before the wire each time — and not kept as "outcome unknown": there is
+            // nothing unknown about it.
+            expect(harness.promptsSent).toEqual([])
+            expect(harness.prompts.length).toBeGreaterThan(0)
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a'])
+            expect(consumed).not.toHaveBeenCalled()
+            // The hub put its row back for this batch, and this batch keeps it: nothing goes past a prompt waiting
+            // here, and no one has to send it by hand.
+            expect(queue.verifyLocalId('a')).toBe('held')
+            expect(queue.verifyLocalId('b')).toBe('held')
+            expect(session.forgetIncomingMessages).not.toHaveBeenCalled()
+            const attemptsWhileUnwritable = sentWhenNoted.length
+            expect(attemptsWhileUnwritable).toBeGreaterThan(0)
+
+            writable = true
+            await vi.waitFor(() => expect(consumed.mock.calls.map(([ids]) => ids)).toEqual([['a'], ['b']]))
+            expect(harness.promptsSent).toEqual([
+                [{ type: 'text', text: 'cannot be written down' }],
+                [{ type: 'text', text: 'later' }]
+            ])
+            // With the text that goes out, as the session log holds it (not the content-block wrapper).
+            expect(session.client.notePromptWritten).toHaveBeenCalledWith(['a'], 'cannot be written down', undefined, undefined, undefined)
+            expect(session.client.notePromptWritten).toHaveBeenCalledWith(['b'], 'later', undefined, undefined, undefined)
+            expect(sentWhenNoted.slice(0, attemptsWhileUnwritable + 1)).toEqual(sentWhenNoted.slice(0, attemptsWhileUnwritable + 1).map(() => 0))
+            expect(sentWhenNoted.at(-1)).toBe(1)
         } finally {
             await launcher.kill()
             queue.close()
@@ -1134,34 +1187,79 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('tells the transcript once that a prompt is held up unwritten, and sends it as soon as a record can be made', async () => {
-        // While the cause lasts the hub brings the row again on every heartbeat and every attempt fails the same way;
-        // the person who has to clear a full disk is told once, not six times a minute. Nothing is asked of them.
+        // While the cause lasts the launcher tries again on its own schedule and every attempt fails the same way; the
+        // person who has to clear a full disk is told once a minute, not once per attempt. Nothing is asked of them.
         const queue = createQueue()
         const session = createSession(queue)
-        queue.onQueueResetWithDropped = (ids) => session.forgetIncomingMessages(ids)
         let writable = false
         session.client.notePromptWritten = vi.fn(() => writable)
-        const launcher = new DshRemoteLauncher(session as never)
+        const waits: number[] = []
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async (ms) => { waits.push(ms); await briefWait() }
+        })
         const done = launcher.launch()
         try {
             queue.push('held up', {}, 'a')
-            await vi.waitFor(() => expect(session.client.restoreSteerDelivery).toHaveBeenCalledWith(['a']))
-            await vi.waitFor(() => expect(session.forgetIncomingMessages).toHaveBeenCalledWith(['a']))
-            // The hub's next heartbeat brings the same row again.
-            queue.push('held up', {}, 'a')
-            await vi.waitFor(() => expect(session.client.notePromptWritten).toHaveBeenCalledTimes(2))
-            // The disk has room again: the third time the row comes it goes out — once.
-            writable = true
-            queue.push('held up', {}, 'a')
-            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'held up' }]]))
-            await new Promise((resolve) => { setTimeout(resolve, 20) })
-            expect(harness.promptsSent).toHaveLength(1)
+            await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(3))
+            // A second, then two, then four: not as fast as the disk can refuse.
+            expect(waits.slice(0, 3)).toEqual([1_000, 2_000, 4_000])
+            expect(harness.promptsSent).toEqual([])
             const notices = session.sendSessionEvent.mock.calls.filter(call => call[0]?.type === 'message'
                 && String(call[0].message).includes('could not be written down before sending'))
             expect(notices).toHaveLength(1)
             expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(session.forgetIncomingMessages).not.toHaveBeenCalled()
+
+            // The disk has room again: the next attempt sends it — once.
+            writable = true
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'held up' }]]))
+            await briefWait()
+            await briefWait()
+            expect(harness.promptsSent).toHaveLength(1)
             expect(queue.cancelByLocalId('a')).toBe('consumed')
         } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('says when DSH has taken a prompt and then sent nothing for minutes, instead of a turn that only spins', async () => {
+        // 2026-12-24: a turn fifteen minutes open with a "thinking" line for its last word. The prompt had been taken and
+        // the process was answering the hub's heartbeats; what the person lacked was the one thing the system knew and
+        // had not said — that nothing was happening. The backend measures the silence and says it here, minutes apart.
+        const queue = createQueue()
+        const session = createSession(queue)
+        const launcher = new DshRemoteLauncher(session as never, {
+            waitBeforeTurnRetry: async () => { await briefWait() }
+        })
+        const done = launcher.launch()
+        try {
+            let release!: () => void
+            harness.afterSent = () => new Promise<void>((resolve) => { release = resolve })
+            queue.push('keep going', {}, 'a')
+            await vi.waitFor(() => expect(harness.promptsSent).toEqual([[{ type: 'text', text: 'keep going' }]]))
+            const notices = () => session.sendSessionEvent.mock.calls.filter(call => call[0]?.type === 'message'
+                && String(call[0].message).includes('has sent nothing for'))
+
+            harness.stallHook!(3 * 60_000)
+            harness.stallHook!(3 * 60_000 + 15_000)
+            await briefWait()
+            // Said once: the pacing keeps two prompts of one launcher from saying it in the same minute.
+            expect(notices()).toHaveLength(1)
+            expect(String(notices()[0]![0].message)).toContain('DSH has sent nothing for 3 minutes and the turn is still open')
+
+            // The turn is still the person's to end: the notice settled nothing — the prompt was not held nor reported
+            // as failed, and it was not sent again.
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(harness.promptsSent).toHaveLength(1)
+
+            release()
+            harness.afterSent = null
+            await vi.waitFor(() => expect(queue.cancelByLocalId('a')).toBe('consumed'))
+            expect(harness.promptsSent).toHaveLength(1)
+        } finally {
+            harness.afterSent = null
             await launcher.kill()
             queue.close()
             await done
@@ -2240,6 +2338,66 @@ describe('DshRemoteLauncher', () => {
         expect(harness.promptsSent).toEqual([])
     })
 
+    it('does not tell the hub "consumed" until DSH shows it has the prompt', async () => {
+        let show!: () => void
+        harness.afterSent = () => new Promise<void>((resolve) => { show = resolve })
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('slow first token', {}, 'a')
+        const session = createSession(queue)
+        const launcher = new DshRemoteLauncher(session as never)
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.promptsSent).toHaveLength(1))
+            // The request is in DSH's stdin, and that is all that is known. DSH taking the request is not DSH having the
+            // prompt: the hub has not been told "consumed" ...
+            expect(consumed).not.toHaveBeenCalled()
+            // ... and the prompt is this process's to answer for — "in flight" to a cancel or a verification, never
+            // "never arrived" (which is the hub's leave to send it again).
+            expect(queue.verifyLocalId('a')).toBe('held')
+            expect(queue.cancelByLocalId('a')).toBe('in-flight')
+            expect(queue.canReuseLocalId('a')).toBe(false)
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+
+            show()
+            await vi.waitFor(() => expect(consumed).toHaveBeenCalledExactlyOnceWith(['a']))
+            expect(queue.verifyLocalId('a')).toBe('invoked')
+            expect(queue.cancelByLocalId('a')).toBe('consumed')
+        } finally {
+            harness.afterSent = null
+            show?.()
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('accounts for a prompt DSH refused outright as taken, and reports the refusal as the turn\'s own failure', async () => {
+        // DSH answered the request with an error and showed no sign of the prompt. It had the request: the prompt is
+        // accounted for like a taken one (never sent again by anyone), and the error is the turn's failure to report.
+        harness.promptErrorQueue = [Object.assign(new Error('prompt rejected: the session is read-only'), { code: -32602 })]
+        harness.takenSignHeld = true
+        const queue = createQueue()
+        const consumed = vi.fn()
+        queue.onBatchConsumed = consumed
+        queue.push('write the file', {}, 'a')
+        const session = createSession(queue)
+        const launcher = new DshRemoteLauncher(session as never, { turnRetries: 2, waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(sessionEventMessages(session)).toContain('DSH prompt failed: prompt rejected: the session is read-only'))
+            expect(harness.promptsSent).toHaveLength(1)
+            expect(consumed).toHaveBeenCalledExactlyOnceWith(['a'])
+            expect(session.client.emitSteerIndeterminate).not.toHaveBeenCalled()
+            expect(queue.verifyLocalId('a')).toBe('invoked')
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
     it('drops the stopped batch but dispatches separately queued followups', async () => {
         let release!: () => void
         harness.promptBlocker = new Promise<void>(resolve => { release = resolve })
@@ -2407,14 +2565,14 @@ describe('DshRemoteLauncher', () => {
 
     /** A launcher on an open queue and a stored session id, with its own
      * profile directory; waits until the main loop is parked waiting. */
-    async function launchWithProfile() {
+    async function launchWithProfile(opts: { waitBeforeTurnRetry?: (ms: number, signal: AbortSignal) => Promise<void> } = {}) {
         harness.supportsResume = true
         const profileDir = mkdtempSync(join(tmpdir(), 'berry-bot-dsh-profile-change-'))
         profileDirs.push(profileDir)
         process.env.BERRY_DSH_PROFILE_DIR = profileDir
         const queue = createQueue()
         const session = createSession(queue, 'dsh-stored-1')
-        const launcher = new DshRemoteLauncher(session as never)
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: opts.waitBeforeTurnRetry })
         const done = launcher.launch()
         await vi.waitFor(() => expect(harness.backend?.initialize).toHaveBeenCalled())
         await new Promise((resolve) => { setTimeout(resolve, 10) })
@@ -2632,24 +2790,37 @@ describe('DshRemoteLauncher', () => {
     })
 
     it('never starts an empty session when migration fails, even on the retry', async () => {
-        const { profileDir, queue, session, done } = await launchWithProfile()
+        const { profileDir, queue, session, launcher, done } = await launchWithProfile({ waitBeforeTurnRetry: async () => { await briefWait() } })
         harness.resumeError = new Error('Unsupported session log version')
         writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: llm-pi-ai\n')
         queue.push('must not run without previous context', {})
-        // 永久错误（日志版本不兼容）不重试，直接说清楚，并且告诉用户会自动重投而不是让人去点按钮。
-        await vi.waitFor(() => expect(sessionEventMessages(session).some(message => message.includes('retried automatically'))).toBe(true))
+        // 永久错误（日志版本不兼容）：不新开空会话、不让人去点按钮 —— 消息留在本机队列里按间隔重试（2026-12-24），
+        // DSH 能恢复这个会话了就自动发送。
+        await vi.waitFor(() => expect(sessionEventMessages(session).some(message => message.includes('It stays queued and is sent again automatically'))).toBe(true))
         expect(harness.newSessionCalls).toHaveLength(0)
         expect(harness.prompts).toEqual([])
         expect(harness.resumeCalls).toHaveLength(2) // initial attach and one recovery attempt
         expect(harness.resumeCalls).toEqual(harness.resumeCalls.map(() => expect.objectContaining({ sessionId: 'dsh-stored-1' })))
+        // A later message waits behind it, and the cooldown after the failed restore is respected: however many
+        // times the launcher tries again, no fresh child is started and the stored session is not resumed again.
+        const childrenBefore = harness.backends.length
+        const retries = vi.spyOn(launcher as unknown as { recoverBackendBeforeDispatch: () => Promise<string | null> }, 'recoverBackendBeforeDispatch')
         queue.push('do not start a fresh child during cooldown', {})
-        await vi.waitFor(() => expect(sessionEventMessages(session).some(message => message.includes('cooling down'))).toBe(true))
+        await vi.waitFor(() => expect(retries.mock.calls.length).toBeGreaterThanOrEqual(3))
+        expect(harness.backends).toHaveLength(childrenBefore)
         expect(harness.resumeCalls).toHaveLength(2)
+        expect(harness.newSessionCalls).toHaveLength(0)
+        expect(harness.prompts).toEqual([])
 
         harness.resumeError = null
         writeFileSync(join(profileDir, 'cordis.patch.yml'), 'id: restored-plugin\n')
         queue.push('run after repair', {})
-        await vi.waitFor(() => expect(harness.promptSessionIds).toEqual(['dsh-stored-1']))
+        // The repaired generation bypasses the cooldown: the held messages run, on the stored session, in order.
+        // (Whether they go as one turn or two is a matter of when the last one was queued.)
+        const sentText = () => harness.prompts.flat().map((block) => (block as { text: string }).text).join('\n')
+        await vi.waitFor(() => expect(sentText()).toBe('must not run without previous context\ndo not start a fresh child during cooldown\nrun after repair'))
+        expect(harness.promptSessionIds.length).toBeGreaterThan(0)
+        expect(harness.promptSessionIds.every((id) => id === 'dsh-stored-1')).toBe(true)
         expect(harness.newSessionCalls).toHaveLength(0)
         queue.close()
         await done
@@ -2732,38 +2903,48 @@ describe('DshRemoteLauncher', () => {
         ])
     })
 
-    it('surfaces the error and keeps the loop alive when the respawn also fails', async () => {
+    it('keeps the prompt and the loop alive when the respawn for it also fails', async () => {
         harness.supportsResume = true
         harness.promptErrorQueue = [deadTransportError()]
         // First initialize succeeds (initial establishment), the respawn's
-        // initialize fails (dsh binary gone); the next message's fresh
-        // respawn attempt succeeds again.
+        // initialize fails (dsh binary gone); the next attempt's fresh
+        // respawn succeeds again.
         harness.initializeErrorQueue = [null, new Error('Failed to spawn dsh: not found')]
         // Distinct modes so the queue keeps the two messages as separate
         // batches instead of merging them into one turn.
-        const session = createSessionWithBatches([
-            ['a', {}],
-            ['b', { model: PRO }]
-        ], 'dsh-stored-1')
-        const launcher = new DshRemoteLauncher(session as never)
-
-        await launcher.launch()
+        const session = createSession(createQueue(), 'dsh-stored-1')
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: async () => { await briefWait() } })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(harness.backend?.initialize).toHaveBeenCalled())
+            await new Promise((resolve) => { setTimeout(resolve, 10) })
+            session.queue.push('a', {})
+            session.queue.push('b', { model: PRO })
+            await vi.waitFor(() => expect(harness.prompts).toEqual([
+                [{ type: 'text', text: 'a' }],
+                [{ type: 'text', text: 'a' }],
+                [{ type: 'text', text: 'b' }]
+            ]))
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({ type: 'ready' }))
+        } finally {
+            await launcher.kill()
+            session.queue.close()
+            await done
+        }
 
         // Initial backend, the failed respawn's partial backend (dropped and
-        // disconnected), and the successful respawn for the later message.
+        // disconnected), and the successful respawn for the retry.
         expect(harness.backends).toHaveLength(3)
         expect(harness.backends[0].disconnect).toHaveBeenCalled()
         expect(harness.backends[1].disconnect).toHaveBeenCalled()
-        // 'a' ran once against the dead transport (no retry — the respawn
-        // failed); the error was surfaced and the loop continued into 'b',
-        // which respawned fresh and ran on the new backend.
-        expect(harness.prompts).toEqual([
-            [{ type: 'text', text: 'a' }],
-            [{ type: 'text', text: 'b' }]
-        ])
+        // 'a' was refused unread by the dead transport, and the DSH started for it failed too. It is neither handed to
+        // the hub nor left to a person: it waits in the launcher's own queue, and the attempt after the wait brings
+        // DSH up — so 'a' runs on the new backend, before 'b'.
+        expect(harness.backends[2].prompt).toHaveBeenCalledTimes(2)
         expect(session.sendSessionEvent).toHaveBeenCalledWith({
             type: 'message',
-            message: 'DSH reconnect failed: Failed to spawn dsh: not found'
+            message: 'DSH could not be reached, so the message was not sent. It stays queued and is sent again automatically. '
+                + '(reconnect failed: Failed to spawn dsh: not found)'
         })
         expect(harness.backends[2].resumeSession).toHaveBeenCalledWith({
             sessionId: 'dsh-stored-1',
@@ -3483,7 +3664,7 @@ describe('DshRemoteLauncher', () => {
             expect(harness.promptsSent).toHaveLength(2)
             expect(harness.backends).toHaveLength(2)
             expect(eventsOf(session)).toContain(RETRYING(1))
-            expect(eventsOf(session).some(message => message.includes('the message was not sent again'))).toBe(true)
+            expect(eventsOf(session).some(message => message.includes('not being sent again on a guess'))).toBe(true)
         })
 
         it('tells the hub once that the session is idle after re-sent turns', async () => {

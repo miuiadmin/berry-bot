@@ -44,6 +44,16 @@ import {
 } from './utils/dshTurnFailure'
 import type { DshSession } from './session'
 import { recordText } from '@/api/agentRecordFile';
+import {
+    PROMPT_NOT_RECORDED_NOTICE,
+    PromptDelivery,
+    PromptSendSettler,
+    promptNotSentNotice,
+    promptOutcomeUnknownNotice
+} from '@/api/promptDelivery';
+import type { CollectedQueueBatch } from '@/utils/MessageQueue2';
+import type { PromptHandBack } from '@/api/promptDelivery';
+import type { DshMode } from './types'
 
 /**
  * Readiness handshake for the ListDshModels catalog RPC (registered once per
@@ -97,7 +107,6 @@ const DSH_RESERVE_RETRY_DELAYS_MS = [1_000, 4_000, 15_000]
  * A prompt that could not be written down before sending is handed back and brought again on every heartbeat; while
  * the cause lasts (a full disk) each attempt fails the same way. The transcript is told this often, and no more.
  */
-const DSH_WRITE_AHEAD_NOTICE_MS = 5 * 60_000
 
 /** The hub did not confirm this turn's reservation; nothing was written to
  * the native session. Marked with a private symbol, not matched by text: a
@@ -201,9 +210,8 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
      * attempt that issued one did something in the world, so it is never sent
      * again — only the model's own request is, and that is dsh's retry. */
     private attemptIssuedToolCall = false
-    /** When the transcript was last told that a prompt could not be written down before sending; `null` while nothing
-     * is held up that way (see `DSH_WRITE_AHEAD_NOTICE_MS`). */
-    private writeAheadNoticeAt: number | null = null
+    /** How a prompt that did not end in DSH having it is accounted for (`PromptDelivery`), and what is said of it. */
+    private readonly promptSends: PromptSendSettler
 
     constructor(
         private readonly session: DshSession,
@@ -254,6 +262,15 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         this.turnRetries = opts.turnRetries ?? resolveDshTurnRetries(process.env.BERRY_DSH_TURN_RETRIES, DSH_DEFAULT_TURN_RETRIES)
         this.waitBeforeTurnRetry = opts.waitBeforeTurnRetry ?? delayUnlessAborted
         this.now = opts.now ?? Date.now
+        this.promptSends = new PromptSendSettler({
+            agent: 'DSH',
+            say: (message) => {
+                this.session.sendSessionEvent({ type: 'message', message })
+                this.messageBuffer.addMessage(message, 'status')
+            },
+            now: this.now,
+            wait: (ms, signal) => this.waitBeforeTurnRetry(ms, signal ?? new AbortController().signal)
+        })
     }
 
     /**
@@ -485,6 +502,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // (never aborted) and mistake an aborted wait for a closed queue,
             // exiting the loop. The captured signal stays aborted forever.
             const signal = this.abortController.signal
+            // A prompt that never reached DSH waits here before it goes again (`PromptSendSettler`), with no turn open
+            // over the wait. A stop ends it; a launcher that is exiting has nothing to wait for.
+            await this.promptSends.awaitRetry(this.shouldExit ? undefined : signal)
+            if (this.shouldExit) break
             // Defer hub ack until the dispatch commit point below: a batch
             // dropped by a concurrent teardown must not be stamped `invoked`.
             const batch = await this.session.queue.waitForDeferredBatch(signal)
@@ -494,6 +515,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             }
             let batchSettled = false
             let batchDeliverySettled = false
+            /** Set when the batch was settled without DSH having it in a way that leaves the turn's `finally` nothing to
+             * release: `'unknown'` — kept as indeterminate (`PromptDelivery.markIndeterminate`); `'launcher-queue'` — back
+             * in this launcher's own queue for after a wait (`giveBackUnsent`). */
+            let settledWithoutRelease: 'unknown' | 'launcher-queue' | null = null
             const localIds = batch.items.flatMap(({ localId }) => localId ? [localId] : [])
             try {
             if (this.shouldExit) {
@@ -555,8 +580,8 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     this.messageBuffer.addMessage(notice, 'status')
                     this.session.onThinkingChange(false)
                     if (!this.backend) {
-                        if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.', localIds)
-                        if (this.session.queue.size() === 0 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
+                        // The notice above said why; this says what becomes of the prompt, then once a minute while it lasts.
+                        if (canSwitch()) settledWithoutRelease = (await this.reportUndispatched(batch, signal, 'DSH could not recover the existing session.')) === 'queue' ? 'launcher-queue' : null
                         continue
                     }
                 }
@@ -578,12 +603,9 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // per message — a permanently down dsh binary surfaces one error
             // per message instead of wedging or exiting the loop.
             if (!this.backend || !this.acpSessionId) {
-                const reconnected = await this.recoverBackendBeforeDispatch(canSwitch)
-                if (!reconnected) {
-                    if (this.session.queue.size() === 0 && !this.shouldExit) {
-                        this.session.sendSessionEvent({ type: 'ready' })
-                    }
-                    if (canSwitch()) this.reportUndispatched('DSH could not recover the existing session.', localIds)
+                const reconnectFailure = await this.recoverBackendBeforeDispatch(canSwitch)
+                if (reconnectFailure !== null) {
+                    if (canSwitch()) settledWithoutRelease = (await this.reportUndispatched(batch, signal, `DSH could not recover the existing session. (${reconnectFailure})`)) === 'queue' ? 'launcher-queue' : null
                     continue
                 }
                 if (generationAtDequeue !== this.abortGeneration) {
@@ -621,12 +643,9 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     this.permissionHandler = null
                     await permissionHandler?.cancelAll('DSH session recovery failed').catch(error => logger.debug('[dsh-acp] cancelAll after recovery failed', error))
                     await backend.disconnect({ waitForTransport: true }).catch(error => logger.debug('[dsh-acp] disconnect after recovery failed', error))
-                    if (canSwitch()) this.reportUndispatched('DSH could not restore the existing session.', localIds)
+                    // The line above has said why; what happens to the prompt is said by the retry notice, once a minute.
+                    if (canSwitch()) settledWithoutRelease = (await this.reportUndispatched(batch, signal)) === 'queue' ? 'launcher-queue' : null
                     this.session.onThinkingChange(false)
-
-                    if (this.session.queue.size() === 0 && !this.shouldExit) {
-                        this.session.sendSessionEvent({ type: 'ready' })
-                    }
                     continue
                 }
                 const modelOption = backend.getConfigOptionByCategory(acpSessionId, 'model')
@@ -679,9 +698,8 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                     // in front of every message.
                     this.pendingCatalogFixedProxy = this.launchedCatalogFixedProxy
                 } else {
-                    if (canSwitch()) this.reportUndispatched('DSH could not activate the requested fixed route.', localIds)
+                    if (canSwitch()) settledWithoutRelease = (await this.reportUndispatched(batch, signal, 'DSH could not activate the requested fixed route.')) === 'queue' ? 'launcher-queue' : null
                     this.session.onThinkingChange(false)
-                    if (this.session.queue.size() === 0 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
                     continue
                 }
             }
@@ -736,7 +754,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         const applied = await this.applyModelSwitch(backend, acpSessionId, requestedModel)
                         if (!applied) {
                             this.opts.onModelRollback?.(this.currentBackendModel)
-                            this.reportUndispatched('DSH could not select the requested model after loading its routes.', localIds)
+                            settledWithoutRelease = (await this.reportUndispatched(batch, signal, 'DSH could not select the requested model after loading its routes.')) === 'queue' ? 'launcher-queue' : null
                             continue
                         }
                         batch.mode.model = applied
@@ -746,8 +764,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                         batch.mode.model = this.currentBackendModel ?? undefined
                         this.opts.onModelRollback?.(this.currentBackendModel)
                     } else {
-                        if (canSwitch()) this.reportUndispatched('DSH could not activate the requested model routes.', localIds)
-                        if (this.session.queue.size() <= 1 && !this.shouldExit) this.session.sendSessionEvent({ type: 'ready' })
+                        if (canSwitch()) settledWithoutRelease = (await this.reportUndispatched(batch, signal, 'DSH could not activate the requested model routes.')) === 'queue' ? 'launcher-queue' : null
                         continue
                     }
                 } else {
@@ -838,22 +855,87 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                 for (const localId of localIds.slice(0, 32)) this.session.client.observer?.record({ ...event,
                     count: localIds.length, queueDepth: this.session.queue.size() }, localId)
             }
-            let writeUnconfirmed = false
+            /** The latest send's account of the prompt (`PromptDelivery`); `null` until one was made. */
+            let attempt: PromptDelivery | null = null
             /** Positive hub ACK that it moved this batch's rows back to
              * 'queued' on this connection — the only evidence a retry may
              * run on (nothing was written to the native session). */
             let reserveRestoreEvidence = false
             /** What the hub answered about putting the rows back; `null` until it was asked. */
             let restoreOutcome: DeliveryAssertionOutcome | null = null
-            /** The record that the prompt is about to be written could not be made (see `shouldSend`): not sent. */
-            let writeAheadFailed = false
+            /**
+             * DSH has the prompt — it showed it working on the prompt, or it answered for the turn (`AcpSdkBackend`
+             * `timing.onTaken`) — and the batch is committed, which is where the hub's "consumed" goes out.
+             *
+             * Not when the request was written to DSH's stdin. That is Berry Bot having handed the prompt over, not DSH
+             * having it: until 2026-12-24 the batch was committed there, so a crash in the window left the hub sure of a
+             * prompt DSH may never have read.
+             */
+            const takeBatch = (delivery: PromptDelivery): void => {
+                if (batchSettled) return
+                delivery.noteTaken()
+                batchSettled = true
+                this.messageBuffer.addMessage(batch.message, 'user')
+                // A prompt reached DSH, so a record was written: a later failure to write one is news again.
+                this.promptSends.noteDelivered()
+            }
+            /**
+             * Nothing reached DSH, and this launcher is staying: the batch goes back to the head of its own queue, to go
+             * again after a wait (`PromptSendSettler`) — to the hub only when this launcher is exiting (`giveBackUnsent`).
+             */
+            const giveBackUnsent = async (notice?: string): Promise<void> => {
+                const handedTo = await this.giveBackUnsent(batch, signal, attempt, notice)
+                if (handedTo === 'queue') settledWithoutRelease = 'launcher-queue'
+            }
+            /**
+             * The send ended without DSH having the prompt. What that means is `PromptDelivery.outcomeOf`, and each has
+             * one answer; `reserved` says whether the hub's rows were reserved for this send (`beforeHandlerSwap`), which
+             * is what a prompt that never left has to be released from.
+             */
+            const settleNotTaken = async (delivery: PromptDelivery, error: unknown | undefined, reserved: boolean): Promise<void> => {
+                const outcome = error === undefined ? 'not-sent' : delivery.outcomeOf(error)
+                if (outcome === 'taken') return
+                if (outcome === 'failed') {
+                    // DSH answered the request with an error and showed no sign of the prompt. It had the request, so
+                    // the prompt is accounted for like a taken one; whether the turn goes again is the turn's own policy.
+                    takeBatch(delivery)
+                    return
+                }
+                if (outcome === 'unknown') {
+                    // It may have reached the agent: the one fact here worth keeping, and the hub has to hear it.
+                    delivery.markIndeterminate()
+                    settledWithoutRelease = 'unknown'
+                    return
+                }
+                if (!reserved) return
+                batchDeliverySettled = true
+                // Nothing reached the agent — stopped on the way, or the record that has to be written down
+                // first could not be — so there is no unknown outcome to keep. The rows are the hub's to hand
+                // over again. What the hub made of the restore is read in three, not two: it put them back
+                // (`confirmed`), it says they are not this batch's to take again (`denied`), or it never
+                // answered (`unknown`) — and the last of those is not a fact about the hub's rows.
+                // Treating it as one marked the batch "outcome unknown" and refused every later replay of
+                // it, while the hub — still holding the rows as plain `queued` — kept replaying: on
+                // 2026-12-22 a task prompt sat between the two for 3h27m after the line dropped.
+                const restored = await this.session.client.restoreSteerDelivery(localIds)
+                restoreOutcome = restored
+                reserveRestoreEvidence = restored === 'confirmed'
+                this.session.queue.finishBatchDispatch(batch, restored === 'denied')
+                if (restored === 'denied') this.session.client.emitSteerIndeterminate(localIds)
+            }
             const sendPrompt = async (target: NonNullable<typeof this.backend>, id: string) => {
                 let guarded = false
-                writeAheadFailed = false
-                writeUnconfirmed = false
+                // One account per send: the turn's own retry sends the batch again under a new one.
+                const delivery = new PromptDelivery({
+                    client: this.session.client,
+                    queue: this.session.queue,
+                    batch,
+                    record: { text: recordText(prompt) ?? undefined }
+                })
+                attempt = delivery
                 try {
                     observePrompt({kind:'prompt_started',outcome:'waiting'})
-                    return await target.prompt(id, prompt, message => this.handleAgentMessage(message), {
+                    const sent = await target.prompt(id, prompt, message => this.handleAgentMessage(message), {
                         beforeHandlerSwap: async () => {
                             if (stopped() || batchSettled || localIds.length === 0) return
                             this.session.queue.markBatchDispatched(batch)
@@ -870,58 +952,51 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                             // tells "this never left for the agent" from "it may have" by this record, and by nothing
                             // else. A record that cannot be made stops the send — a prompt sent without it is a prompt
                             // no later process could account for.
-                            if (!this.session.client.notePromptWritten(localIds, recordText(prompt) ?? undefined)) {
-                                writeAheadFailed = true
-                                return false
-                            }
-                            writeUnconfirmed = true
-                            return true
+                            return delivery.shouldSend()
                         },
-                        timing: { onSent: () => {
-                            writeUnconfirmed = false
-                            // Sent, so a record was written: a later failure to write one is news again.
-                            this.writeAheadNoticeAt = null
-                            observePrompt({kind:'prompt_sent',outcome:'committed'})
-                            if (batchSettled) return
-                            batchSettled = true
-                            this.session.queue.commitBatch(batch)
-                            this.messageBuffer.addMessage(batch.message, 'user')
-                        } },
+                        timing: {
+                            onSent: () => { delivery.noteSent() },
+                            // Where the batch is committed and the hub told "consumed" (`takeBatch`).
+                            onTaken: () => takeBatch(delivery),
+                            // DSH has taken the prompt and then sends nothing for minutes: said, not left to a spinner
+                            // (2026-12-24: a turn 15 minutes open with a "thinking" line for its last word).
+                            onStall: this.promptSends.onStall
+                        },
                     })
+                    if (sent === false) {
+                        if (!batchSettled) await settleNotTaken(delivery, undefined, guarded)
+                        return false
+                    }
+                    // A test double may never call the hook; the real backend does, before it resolves.
+                    takeBatch(delivery)
+                    observePrompt({kind:'prompt_sent',outcome:'committed'})
+                    return true
                 } catch (error) {
-                    if (isAcpNotDispatchedError(error)) writeUnconfirmed = false
                     // The native session can expire without a preceding cancel. Only
                     // trust an exact rejection for this binding, not provider prose.
-                    if (!writeUnconfirmed && batchSettled && !isAcpIndeterminateError(error)
+                    if (delivery.isSent && !isAcpIndeterminateError(error)
                         && target === this.backend && id === this.acpSessionId && error instanceof Error
                         && isPinnedSessionGone(error.message, id)) {
                         this.acpSessionEnded = true
                     }
+                    if (!batchSettled) await settleNotTaken(delivery, error, guarded)
                     throw error
-                } finally {
-                    if (guarded && !batchSettled) {
-                        batchDeliverySettled = true
-                        if (writeUnconfirmed) {
-                            // It may have reached the agent: the one fact here worth keeping, and the hub has to hear it.
-                            this.session.queue.finishBatchDispatch(batch, true)
-                            this.session.client.emitSteerIndeterminate(localIds)
-                        } else {
-                            // Nothing reached the agent — stopped on the way, or the record that has to be written down
-                            // first could not be — so there is no unknown outcome to keep. The rows are the hub's to hand
-                            // over again. What the hub made of the restore is read in three, not two: it put them back
-                            // (`confirmed`), it says they are not this batch's to take again (`denied`), or it never
-                            // answered (`unknown`) — and the last of those is not a fact about the hub's rows.
-                            // Treating it as one marked the batch "outcome unknown" and refused every later replay of
-                            // it, while the hub — still holding the rows as plain `queued` — kept replaying: on
-                            // 2026-12-22 a task prompt sat between the two for 3h27m after the line dropped.
-                            const restored = await this.session.client.restoreSteerDelivery(localIds)
-                            restoreOutcome = restored
-                            reserveRestoreEvidence = restored === 'confirmed'
-                            this.session.queue.finishBatchDispatch(batch, restored === 'denied')
-                            if (restored === 'denied') this.session.client.emitSteerIndeterminate(localIds)
-                        }
-                    }
                 }
+            }
+            /** A send that resolved `false`: `shouldSend` said no — stopped on the way, or no record could be written. */
+            const settleUnsentReturn = async (): Promise<void> => {
+                const delivery = attempt!
+                if (!delivery.recordFailed) {
+                    // Stopped between the decision to send and the send itself:
+                    // the user already saw 'Session aborted'.
+                    this.messageBuffer.addMessage('Stopped before the DSH turn was sent; dropping the queued message', 'status')
+                    return
+                }
+                // A fact, not a question: the prompt was not sent, and it is this launcher's still — back at the head of
+                // its own queue until a record can be written (`PROMPT_NOT_RECORDED_NOTICE` says so, once a minute: a
+                // full disk is cleared by a person, who does not need telling six times a minute).
+                observePrompt({kind:'prompt_failed', outcome:'not_sent', reason:'unavailable'})
+                await giveBackUnsent()
             }
             let failureMessage: string | null = null
             // The same turn may go out more than once. dsh retries the failures
@@ -933,6 +1008,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             // the failed attempt issued no tool call: nothing happened that a
             // second run would repeat (utils/dshTurnFailure).
             let turnRetriesUsed = 0
+            /** Fresh DSH processes brought up for THIS batch after its request
+             * was refused unread. One: an agent that dies at the very prompt it
+             * was started for is not started again for that failure — the prompt
+             * waits like any other, and the attempt after the wait brings DSH up. */
+            let reconnectsUsed = 0
             /** Refused-reservation retries spent on THIS batch. The retry
              * stays inside the batch: sibling messages never merge in and the
              * budget never resets. */
@@ -948,63 +1028,24 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                 try {
                     const sent = await sendPrompt(backend, acpSessionId)
                     if (sent === false) {
-                        if (writeAheadFailed) {
-                            // A fact, not a question: the prompt was not sent, the hub holds it queued, and it is handed
-                            // over again — the next heartbeat, then every ten seconds — until a record can be written.
-                            // Said once per stretch, not once per attempt: a full disk is cleared by a person, who is
-                            // told here, and does not need telling six times a minute.
-                            observePrompt({kind:'prompt_failed', outcome:'not_sent', reason:'unavailable'})
-                            const now = this.now()
-                            if (this.writeAheadNoticeAt === null || now - this.writeAheadNoticeAt >= DSH_WRITE_AHEAD_NOTICE_MS) {
-                                this.writeAheadNoticeAt = now
-                                const notice = 'The prompt could not be written down before sending (is the disk full or read-only?), so it was not sent. It stays queued and is sent as soon as that can be written.'
-                                this.session.sendSessionEvent({ type: 'message', message: notice })
-                                this.messageBuffer.addMessage(notice, 'status')
-                            }
-                        } else {
-                            // Stopped between the decision to send and the send itself:
-                            // the user already saw 'Session aborted'.
-                            this.messageBuffer.addMessage('Stopped before the DSH turn was sent; dropping the queued message', 'status')
-                        }
+                        await settleUnsentReturn()
                         break
                     }
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error)
-                    observePrompt({kind:'prompt_failed', outcome:writeUnconfirmed ? 'unknown' : batchSettled ? 'failed' : 'not_sent',
+                    const delivery = attempt!
+                    // What the failure means for the prompt (`PromptSendOutcome`), read off what DSH showed of it and
+                    // the transport's own markers — never off the error's text.
+                    const outcome = delivery.outcomeOf(error)
+                    observePrompt({kind:'prompt_failed', outcome: outcome === 'taken' ? 'failed' : outcome === 'not-sent' ? 'not_sent' : outcome,
                         reason: this.acpSessionEnded ? 'session_ended' : isAcpIndeterminateError(error) ? 'transport_lost' : 'provider',
                         durationMs: this.now() - attemptStartedAt, attempt: turnRetriesUsed})
                     logger.warn('[dsh-acp] prompt failed', {
-                        dispatch: writeUnconfirmed ? 'unknown' : batchSettled ? 'committed' : 'not_sent',
+                        dispatch: outcome === 'taken' || outcome === 'failed' ? 'committed' : outcome,
                         transportLost: isAcpIndeterminateError(error), sessionEnded: this.acpSessionEnded,
                         queued: this.session.queue.size(), retries: turnRetriesUsed
                     })
-                    if (isAcpIndeterminateError(error) && !stopped()) {
-                        // A dead transport does not prove the previous request
-                        // was never processed. Only replay if this request was
-                        // rejected before touching stdin AND this batch has not
-                        // already been dispatched in an earlier attempt.
-                        const safeToResend = isAcpNotDispatchedError(error) && !batchSettled
-                        if (!safeToResend) {
-                            failureMessage = `DSH disconnected before it confirmed the turn outcome; the message was not sent again. Check what ran before retrying. (${message})`
-                        }
-                        try {
-                            await this.respawnBackend()
-                            if (safeToResend && !stopped()) {
-                                try {
-                                    await sendPrompt(this.backend!, this.acpSessionId!)
-                                } catch (retryError) {
-                                    const retryMessage = retryError instanceof Error ? retryError.message : String(retryError)
-                                    failureMessage = isAcpIndeterminateError(retryError) && !isAcpNotDispatchedError(retryError)
-                                        ? `DSH disconnected before it confirmed the turn outcome; check what ran before retrying. (${retryMessage})`
-                                        : `DSH prompt failed after reconnect: ${retryMessage}`
-                                }
-                            }
-                        } catch (respawnError) {
-                            const detail = respawnError instanceof Error ? respawnError.message : String(respawnError)
-                            logger.warn('[dsh-acp] reconnect failed', { message: detail })
-                            failureMessage = failureMessage ? `${failureMessage} Reconnect failed: ${detail}` : `DSH reconnect failed: ${detail}`
-                        }
-                    } else if (isReserveRefused(error)) {
+                    if (isReserveRefused(error)) {
                         // The hub did not confirm the reservation, so nothing was
                         // written to the native session. This batch owns the row:
                         // dropping it un-ACKed would orphan it on the hub (still
@@ -1048,8 +1089,42 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                                 observePrompt({kind:'prompt_failed', outcome:'not_sent', reason:'unavailable', attempt: reserveRetriesUsed})
                             }
                         }
-                    } else if (writeUnconfirmed) {
-                        failureMessage = 'DSH did not confirm prompt delivery; check what ran before retrying.'
+                    } else if (outcome === 'unknown') {
+                        // Written toward DSH, and the line failed before DSH showed anything of the prompt
+                        // (`settleNotTaken` keeps it as "outcome unknown" and tells the hub). Never sent again on a
+                        // guess: DSH's own session record says whether it was taken.
+                        this.promptSends.say('unknown', `${promptOutcomeUnknownNotice('DSH')} (${message})`)
+                        if (isAcpIndeterminateError(error) && !stopped()) {
+                            // The transport is gone: DSH is replaced for whatever comes next, this prompt not included.
+                            await this.respawnBackend().catch((respawnError) => {
+                                logger.warn('[dsh-acp] reconnect failed', { message: respawnError instanceof Error ? respawnError.message : String(respawnError) })
+                            })
+                        }
+                    } else if (isAcpIndeterminateError(error) && !stopped()) {
+                        // A dead transport does not prove the previous request
+                        // was never processed. Only replay if this request was
+                        // rejected before touching stdin — which is what `not-sent` says — on a fresh DSH, once.
+                        observePrompt({kind:'native_reconnect', outcome:'waiting', reason:'transport_lost'})
+                        let reconnectFailure: string | null = null
+                        if (reconnectsUsed > 0) {
+                            // The DSH started for this very prompt died at it again: not a second one for this failure.
+                            reconnectFailure = message
+                        } else {
+                            reconnectsUsed += 1
+                            try {
+                                await this.respawnBackend()
+                            } catch (respawnError) {
+                                reconnectFailure = `reconnect failed: ${respawnError instanceof Error ? respawnError.message : String(respawnError)}`
+                                logger.warn('[dsh-acp] reconnect failed', { message: reconnectFailure })
+                            }
+                        }
+                        if (reconnectFailure === null && !stopped()) {
+                            backend = this.backend!
+                            acpSessionId = this.acpSessionId!
+                            continue
+                        }
+                        // No DSH to send to: the prompt waits in the launcher's queue and the next attempt brings one up.
+                        await giveBackUnsent(promptNotSentNotice('DSH', reconnectFailure ?? message))
                     } else if (this.cancelSinceEstablishment && isSessionGoneRejection(message)) {
                         // Implicit session-end detection. The official dsh server
                         // keeps the session alive across session/cancel, but
@@ -1108,11 +1183,13 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             }
             this.session.onThinkingChange(false)
             await this.permissionHandler?.cancelAll('Prompt finished')
+            // Not while a prompt is back in the queue waiting to go again: `ready` is the hub's leave to hand queued
+            // rows over at once.
             if (this.session.queue.size() === 0 && !this.shouldExit) {
                 this.session.sendSessionEvent({ type: 'ready' })
             }
             } finally {
-                if (!batchSettled) {
+                if (!batchSettled && settledWithoutRelease === null) {
                     // A forced retry may already be marked dispatching by the
                     // Hub, even if DSH preparation failed before prompting.
                     if (!batchDeliverySettled && localIds.length > 0) {
@@ -1124,30 +1201,47 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         }
     }
 
-    private reportUndispatched(reason: string, localIds: readonly string[] = []): void {
-        // 让 hub 的心跳重放能把这一批再送过来（同 message id 否则会被本进程的去重吞掉）。
-        if (localIds.length > 0) this.session.forgetIncomingMessages(localIds)
-        const message = `${reason} This message was not sent. It will be retried automatically when DSH is available.`
-        this.session.sendSessionEvent({ type: 'message', message })
-        this.messageBuffer.addMessage(message, 'status')
+    /**
+     * Nothing reached DSH, so there is no turn to have failed. While this launcher is staying, the batch goes back to the
+     * head of its own queue and goes again after a wait (`PromptSendSettler`); to the hub only when it is exiting.
+     *
+     * It used to go to the hub every time, with `ready` right behind it — and the hub hands queued rows over at once on
+     * `ready`. A DSH that could not start was started again as fast as it could fail, each time with a line here
+     * (2026-12-20's fix for "nobody has to press Send now" had that gap in it). Said now once a minute, where `notice`
+     * is given at all.
+     */
+    private async reportUndispatched(batch: CollectedQueueBatch<DshMode>, signal: AbortSignal, reason?: string): Promise<PromptHandBack | null> {
+        return await this.giveBackUnsent(batch, signal, null, reason === undefined ? undefined : promptNotSentNotice('DSH', reason))
+    }
+
+    /** Where a prompt given back went (`PromptDelivery.givenBackTo`); a batch handed back once is not handed back twice. */
+    private async giveBackUnsent(
+        batch: CollectedQueueBatch<DshMode>,
+        signal: AbortSignal,
+        delivery: PromptDelivery | null,
+        notice?: string
+    ): Promise<PromptHandBack | null> {
+        const target = delivery ?? new PromptDelivery({ client: this.session.client, queue: this.session.queue, batch })
+        if (target.givenBackTo !== null) return target.givenBackTo
+        // The wait is taken by the main loop (`awaitRetry`), with no turn open over it.
+        await this.promptSends.settleNotSent(target, this.shouldExit ? undefined : signal, { wait: false }, notice)
+        return target.givenBackTo
     }
 
     /**
-     * 发送前把后端恢复起来：一次尝试（和以前一样），失败时把这一批交回 hub 队列 ——
-     * 但 `reportUndispatched` 会把 localId 从本进程的去重里放掉，于是 hub 的下一次心跳重放
-     * 就能把同一条消息再送过来，DSH 恢复后自动发送，不需要人按「Send now」（2026-12-20）。
+     * 发送前把后端恢复起来：一次尝试（和以前一样）。失败时这一批留在本机队列、等一会儿再试（`reportUndispatched`），
+     * DSH 恢复后自动发送，不需要人按「Send now」（2026-12-20）。返回失败原因，由调用方随重试一并告知。
      */
-    private async recoverBackendBeforeDispatch(canSwitch: () => boolean): Promise<boolean> {
-        if (!canSwitch()) return false
+    private async recoverBackendBeforeDispatch(canSwitch: () => boolean): Promise<string | null> {
+        if (!canSwitch()) return 'stopped'
         try {
-            await this.respawnBackend()
-            return true
+            // Quiet: the retry notice says what is happening, once a minute — not a "connection lost" line per attempt.
+            await this.respawnBackend({ quiet: true })
+            return null
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error)
             logger.warn('[dsh-acp] reconnect failed', { message: detail })
-            this.session.sendSessionEvent({ type: 'message', message: `DSH reconnect failed: ${detail}` })
-            this.messageBuffer.addMessage(`DSH reconnect failed: ${detail}`, 'status')
-            return false
+            return `reconnect failed: ${detail}`
         }
     }
 

@@ -1,6 +1,7 @@
 import { logger } from '@/ui/logger'
 import { grokLoop } from './loop'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import { guardPromptIds } from '@/api/promptDelivery'
 import { hashObject } from '@/utils/deterministicJson'
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler'
 import type { AgentState } from '@/api/types'
@@ -97,6 +98,9 @@ export async function runGrok(opts: {
         )
     })
     session.onCancelQueuedMessage((localId) => queue.cancelByLocalId(localId))
+    // A prompt whose send ended without Grok showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    guardPromptIds(session, queue)
 
     registerSessionConfigRpc<PermissionMode>({
         rpcHandlerManager: session.rpcHandlerManager,

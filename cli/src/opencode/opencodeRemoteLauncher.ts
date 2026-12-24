@@ -63,6 +63,7 @@ import { configuration } from '@/configuration';
 import { join } from 'node:path';
 import { getProcessStartMarker } from '@/utils/process';
 import { fetchOpencodeUserMessages } from './utils/opencodeInputReceipt';
+import { PromptDelivery, PromptSendSettler } from '@/api/promptDelivery';
 
 type OpencodeRemoteLauncherOptions = {
     onSteerCancelHandlerChange?: (handler: OpencodeSteerCancelHandler | null) => void;
@@ -196,6 +197,14 @@ function isDefiniteAcpError(error: unknown): boolean {
 
 class OpencodeRemoteLauncher extends RemoteLauncherBase {
     private readonly session: OpencodeSession;
+    /** Settles a send that did not end in OpenCode having the prompt (`PromptSendSettler`). */
+    private readonly promptSends = new PromptSendSettler({
+        agent: 'OpenCode',
+        say: (message) => {
+            this.session.sendSessionEvent({ type: 'message', message });
+            this.messageBuffer.addMessage(message, 'status');
+        },
+    });
     private backend: ReturnType<typeof createOpencodeBackend> | null = null;
     /** Loopback base URL of the OpenCode ACP subprocess's internal HTTP API, set once the backend is spawned with an explicit --port/--hostname. */
     private baseUrl: string | null = null;
@@ -1216,6 +1225,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
 
         while (!this.shouldExit) {
             const waitSignal = this.abortController.signal;
+            // A prompt the last iteration gave back (it never reached OpenCode) waits here before it goes again — at
+            // the top of the loop, where nothing of a turn is held. (Not at the end of the body: a `continue` inside
+            // the turn skips everything after it, which is how this once span without waiting at all.)
+            await this.promptSends.awaitRetry(waitSignal);
             await this.runtimeGate.waitUntilOpen(waitSignal);
             if (waitSignal.aborted) continue;
             // A plain Stop preserves queued input: park the dequeue until any
@@ -1245,6 +1258,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
 
             let batchSettled = false;
+            /** Set once the batch's send is made: what became of the prompt is read off it if the turn then fails. */
+            let delivery: PromptDelivery | undefined;
             const requeue = () => {
                 if (this.requeueUndeliveredBatch(session, batch)) {
                     batchSettled = true;
@@ -1622,9 +1637,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                         }
                         continue;
                     }
-                    // Dispatch commit point: every pre-dispatch bail-out above
-                    // requeued or released the never-ACKed batch, so the hub
-                    // ACK and user echo only fire once the turn is really going out.
+                    // Every pre-dispatch bail-out above requeued or released the never-ACKed batch. Nothing is committed
+                    // from here on: the batch is committed when OpenCode shows it has the prompt (`PromptDelivery`).
                     messageBuffer.addMessage(batch.message, 'user');
                     if (nativeUserCount === null) {
                         logger.warn('[opencode-remote] Native history unavailable; skipping fork point');
@@ -1635,32 +1649,34 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     this.nativeHistoryUnverified = true;
                     this.nativeInputWriters.add(nativeInput);
                     promptDispatched = true;
-                    if (attachInstructions) this.instructionsSent = true;
-                    batchSettled = true;
-                    session.queue.commitBatch(batch);
+                    delivery = new PromptDelivery({
+                        client: session.client,
+                        queue: session.queue,
+                        batch,
+                        record: {
+                            text: batch.message,
+                            // The text as it goes out, when the launcher put an instruction before it: that is
+                            // the text OpenCode keeps on its own record, where a later process looks it up.
+                            ...(messageText === batch.message ? {} : { asSent: [messageText] }),
+                            // A command, which OpenCode may expand before it keeps it: not found is then not
+                            // "never arrived".
+                            ...(batch.message.startsWith('/') ? { mayRewrite: true } : {}),
+                        },
+                    });
+                    let sent: boolean;
                     try {
-                        await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
+                        sent = await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                             this.handleAgentMessage(message);
                         }, {
-                            shouldSend: () => {
-                                // Written down before the fact (`DispatchJournal`), at the last moment before the bytes go
-                                // out. The hub already counts this batch as delivered (committed just above), so it goes
-                                // out whether or not the record could be made; one that could not leaves nothing false
-                                // behind (ApiSessionClient.notePromptWritten), so the answer about it later is "unknown",
-                                // never a false "never sent".
-                                session.client.notePromptWritten(
-                                    batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id)),
-                                    batch.message,
-                                    undefined,
-                                    // The text as it goes out, when the launcher put an instruction before it: that is
-                                    // the text OpenCode keeps on its own record, where a later process looks it up.
-                                    messageText === batch.message ? undefined : [messageText],
-                                    // A command, which OpenCode may expand before it keeps it: not found is then not
-                                    // "never arrived".
-                                    batch.message.startsWith('/'),
-                                );
-                                return true;
-                            }
+                            ...delivery.promptOptions,
+                            timing: {
+                                onSent: delivery.noteSent,
+                                onStall: this.promptSends.onStall,
+                                // The one-time instruction went with the prompt OpenCode now has.
+                                onTaken: () => {
+                                    if (delivery!.noteTaken() && attachInstructions) this.instructionsSent = true;
+                                },
+                            },
                         });
                     } catch (error) {
                         if (isDefiniteAcpError(error)) {
@@ -1671,6 +1687,19 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                         promptDurationMs = performance.now() - promptStartedAt;
                         this.roundSummaryPhase = 'settle';
                     }
+                    if (sent === false) {
+                        // Not sent: the record that has to be written down first could not be. No turn began, so
+                        // nothing is owed for one — the batch is given back, and tried again after a wait.
+                        promptDispatched = false;
+                        this.completeNativeInput(nativeInput);
+                        this.nativeHistoryUnverified = false;
+                        batchSettled = true;
+                        await this.promptSends.settleNotSent(delivery, this.shouldExit ? undefined : waitSignal, { wait: false });
+                        continue;
+                    }
+                    delivery.noteTaken();
+                    if (attachInstructions) this.instructionsSent = true;
+                    this.promptSends.noteDelivered();
                     this.completeNativeInput(nativeInput);
                     // The foreground response does not fence concurrent inbox or
                     // soft-steer writes. Close admission before awaiting their
@@ -1706,16 +1735,27 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                         await this.conversationHistory.invalidateHistory().catch((writeError) => logger.warn('[opencode-remote] History divergence persistence deferred', writeError));
                     }
                     this.invalidateNativeReceiptCorrelation();
-                    const details = error as { code?: unknown; data?: { errorName?: unknown } } | null;
-                    const providerErrorName = details?.data?.errorName;
-                    logger.warn('[opencode-remote] prompt failed', {
-                        errorName: typeof providerErrorName === 'string'
-                            ? providerErrorName
-                            : error instanceof Error ? error.name : undefined,
-                        message: truncateOpencodeProviderText(error instanceof Error ? error.message : String(error)),
-                        code: details?.code
-                    });
-                    this.reportPromptFailure(error);
+                    let turnFailed = true;
+                    if (delivery !== undefined && !delivery.isTaken) {
+                        // The send did not end in OpenCode showing it has the prompt. What became of it is settled by
+                        // what was seen of it (`PromptSendSettler`): only an error OpenCode answered with is the turn's
+                        // own failure; a prompt that never reached it is given back, one that may have is held.
+                        const settlement = await this.promptSends.settleRejected(delivery, error, this.shouldExit ? undefined : waitSignal, { wait: false });
+                        turnFailed = settlement === 'turn-failed';
+                        if (!turnFailed) promptDispatched = false;
+                    }
+                    if (turnFailed) {
+                        const details = error as { code?: unknown; data?: { errorName?: unknown } } | null;
+                        const providerErrorName = details?.data?.errorName;
+                        logger.warn('[opencode-remote] prompt failed', {
+                            errorName: typeof providerErrorName === 'string'
+                                ? providerErrorName
+                                : error instanceof Error ? error.name : undefined,
+                            message: truncateOpencodeProviderText(error instanceof Error ? error.message : String(error)),
+                            code: details?.code
+                        });
+                        this.reportPromptFailure(error);
+                    }
                 } finally {
                     this.promptInFlight = false;
                     this.activePromptModeHash = null;
@@ -1760,7 +1800,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     }
                 }
             } finally {
-                if (!batchSettled) {
+                if (!batchSettled && delivery === undefined) {
                     session.queue.releaseBatch(batch);
                 }
                 this.conversationHistory.setBusy(false);

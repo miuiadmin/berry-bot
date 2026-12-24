@@ -1,5 +1,6 @@
 import { hashObject } from '@/utils/deterministicJson'
 import { MessageQueue2 } from '@/utils/MessageQueue2'
+import { guardPromptIds } from '@/api/promptDelivery'
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler'
 import { registerLocalHandoffHandler } from '@/agent/localHandoff'
 import { createRunnerLifecycle, setControlledByUser } from '@/agent/runnerLifecycle'
@@ -95,6 +96,9 @@ export async function runBerry(opts: {
         )
     })
     session.onCancelQueuedMessage((localId) => queue.cancelByLocalId(localId))
+    // A prompt whose send ended without Berry showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    guardPromptIds(session, queue)
 
     registerSessionConfigRpc({
         rpcHandlerManager: session.rpcHandlerManager,

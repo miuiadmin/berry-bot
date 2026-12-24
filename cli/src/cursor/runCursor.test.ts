@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
         onUserMessage: vi.fn(),
         onCancelQueuedMessage: vi.fn(),
         onRetryQueuedMessage: vi.fn(),
+        onBeforeReuseLocalId: vi.fn(),
         sendSessionEvent: vi.fn(),
         rpcHandlerManager: {
             registerHandler: vi.fn()

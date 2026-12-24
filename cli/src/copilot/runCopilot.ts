@@ -2,6 +2,7 @@ import { logger } from '@/ui/logger';
 import { randomUUID } from 'node:crypto';
 import { copilotLoop } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { guardPromptIds } from '@/api/promptDelivery';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import type { AgentState } from '@/api/types';
@@ -267,6 +268,9 @@ export async function runCopilot(opts: {
         logger.debug(`[copilot] cancelByLocalId(${localId}): ${removedFromQueue ? 'removed' : 'not found (best-effort)'}`);
         return removedFromQueue || cancelledBeforeEnqueue.has(localId);
     });
+    // A prompt whose send ended without Copilot showing whether it has it is kept as "outcome unknown"
+    // (`PromptDelivery.markIndeterminate`): only a person's explicit retry runs it again from here.
+    guardPromptIds(session, messageQueue);
 
     const resolvePermissionMode = (value: unknown): PermissionMode => {
         const parsed = PermissionModeSchema.safeParse(value);
