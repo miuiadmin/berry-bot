@@ -814,7 +814,9 @@ describe('DshRemoteLauncher', () => {
         let releaseResume!: () => void
         harness.resumeBlocker = new Promise((resolve) => { releaseResume = resolve })
         queue.push('second', {})
-        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1))
+        // The reconnect that 'second' triggers comes after the one-second pause before a prompt that was given back is
+        // tried again; the wait's own one-second limit raced that pause on a slow runner (CI, v0.2.75).
+        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1), { timeout: 5000 })
 
         // Abort inside the resume window, then let session/resume resolve.
         const secondKill = launcher.kill()
@@ -1526,7 +1528,9 @@ describe('DshRemoteLauncher', () => {
         let releaseNewSession!: () => void
         harness.resumeBlocker = new Promise((resolve) => { releaseNewSession = resolve })
         queue.push('second', {})
-        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1))
+        // The reconnect that 'second' triggers comes after the one-second pause before a prompt that was given back is
+        // tried again; the wait's own one-second limit raced that pause on a slow runner (CI, v0.2.75).
+        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1), { timeout: 5000 })
 
         // Abort inside the recreation window, then let session/resume resolve.
         const secondKill = launcher.kill()
@@ -2230,7 +2234,9 @@ describe('DshRemoteLauncher', () => {
         let releaseNewSession!: () => void
         harness.resumeBlocker = new Promise((resolve) => { releaseNewSession = resolve })
         queue.push('second', {})
-        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1))
+        // The reconnect that 'second' triggers comes after the one-second pause before a prompt that was given back is
+        // tried again; the wait's own one-second limit raced that pause on a slow runner (CI, v0.2.75).
+        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1), { timeout: 5000 })
 
         // Abort inside the reconnect window, then let the respawn finish.
         const killPromise = launcher.kill()
@@ -2266,7 +2272,9 @@ describe('DshRemoteLauncher', () => {
         let releaseNewSession!: () => void
         harness.resumeBlocker = new Promise((resolve) => { releaseNewSession = resolve })
         queue.push('second', {})
-        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1))
+        // The reconnect that 'second' triggers comes after the one-second pause before a prompt that was given back is
+        // tried again; the wait's own one-second limit raced that pause on a slow runner (CI, v0.2.75).
+        await vi.waitFor(() => expect(harness.resumeCalls).toHaveLength(1), { timeout: 5000 })
 
         await launcher.kill()
         releaseNewSession()
