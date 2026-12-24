@@ -1,7 +1,7 @@
 {
     "name": "berry-web",
     "private": true,
-    "version": "0.2.73",
+    "version": "0.2.74",
     "license": "AGPL-3.0-only",
     "type": "module",
     "scripts": {
