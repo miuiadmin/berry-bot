@@ -340,7 +340,7 @@ function createImportSuccessResponse(
         cwd: workspace,
         output: combineSyncOutputs(results),
         sessionIds: codexSessionIds,
-        hapiSessionIds: results.map((result) => parseImportedBerrySessionId(result.output)).filter((id): id is string => Boolean(id)),
+        berrySessionIds: results.map((result) => parseImportedBerrySessionId(result.output)).filter((id): id is string => Boolean(id)),
         syncedCount: results.length
     }
 }
@@ -460,7 +460,7 @@ export async function importSelectedCodexSessions(options: {
             }
         })
 
-        if (outcome.error || !outcome.hapiSessionId) {
+        if (outcome.error || !outcome.berrySessionId) {
             const message = outcome.error?.message ?? `Failed to determine target Berry Bot session for Codex thread: ${codexSessionId}`
             const failure: ScriptLaunchResponse = {
                 ...createImportErrorResponse([codexSessionId], message),
@@ -480,14 +480,14 @@ export async function importSelectedCodexSessions(options: {
         const created = outcome.action === 'created'
         const output = [
             `Codex thread: ${codexSessionId}`,
-            `Berry Bot session: ${outcome.hapiSessionId}`,
+            `Berry Bot session: ${outcome.berrySessionId}`,
             `Action: ${created ? 'created' : 'updated'}`,
             `Appended messages: ${outcome.appended ?? 0}`
         ].join('\n')
         appendScriptLog(
             getDirectImportRouteContext().workspace,
             'sync',
-            `SUCCESS: codexSessionId=${codexSessionId}; hapiSessionId=${outcome.hapiSessionId}; created=${created}; appended=${outcome.appended ?? 0}`
+            `SUCCESS: codexSessionId=${codexSessionId}; berrySessionId=${outcome.berrySessionId}; created=${created}; appended=${outcome.appended ?? 0}`
         )
         results.push({
             success: true,
@@ -497,7 +497,7 @@ export async function importSelectedCodexSessions(options: {
             cwd: getDirectImportRouteContext().workspace,
             output,
             sessionIds: [codexSessionId],
-            hapiSessionIds: [outcome.hapiSessionId],
+            berrySessionIds: [outcome.berrySessionId],
             syncedCount: 1
         })
     }
@@ -681,7 +681,7 @@ export function createCodexDesktopRoutes(options: {
             options.getSyncEngine
         ).map((group) => ({
             codexSessionId: group.codexSessionId,
-            hapiSessionIds: group.sessions.map((session) => session.sessionId)
+            berrySessionIds: group.sessions.map((session) => session.sessionId)
         }))
 
         return c.json({

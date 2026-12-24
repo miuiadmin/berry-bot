@@ -101,7 +101,7 @@ export class SharedCodexPermissions {
             if (result === IGNORE_SHARED_REQUEST) return;
             if (this.closed || this.retired.has(key)) return;
             // No pending entry means a native client already resolved the displayed request.
-            if (this.pending.has(key) || request.method === 'mcpServer/elicitation/request' && record(request.params).serverName === 'hapi') {
+            if (this.pending.has(key) || request.method === 'mcpServer/elicitation/request' && record(request.params).serverName === 'berry') {
                 // The adapter's decision envelope is Berry Bot-internal, not the
                 // native request_user_input response schema. An invalid first
                 // response would consume Codex's callback even if it cannot decode.

@@ -84,9 +84,9 @@ test.beforeEach(async ({ page }, testInfo) => {
     for (const response of stalledAuth) response.destroy()
     stalledAuth.clear(); authAttempts = 0; closeGlobalOnce = false; skewedRunner = false
     await page.addInitScript(({ server, passkey }) => {
-        localStorage.setItem('hapi_hub_url', server)
-        if (passkey) localStorage.setItem('hapi_passkey_session::' + server, 'fixture-passkey')
-        else localStorage.setItem('hapi_access_token::' + server, 'fixture-credential')
+        localStorage.setItem('berry_hub_url', server)
+        if (passkey) localStorage.setItem('berry_passkey_session::' + server, 'fixture-passkey')
+        else localStorage.setItem('berry_access_token::' + server, 'fixture-credential')
     }, { server: origin, passkey: testInfo.title.includes('passkey recovery') })
 })
 
@@ -121,14 +121,14 @@ for (const credential of ['pairing-link', 'pairing-link-memory', 'passkey']) tes
         expect(requests.every(r => r.origin === origin && (credential.startsWith('pairing-link')
             ? r.body.accessToken === 'fixture-pairing' : r.body.passkeySession === 'fixture-passkey'))).toBe(true)
         expect(otherCredentials).toHaveLength(0)
-        expect(await page.evaluate(server => localStorage.getItem('hapi_access_token::' + server), otherOrigin)).toBeNull()
+        expect(await page.evaluate(server => localStorage.getItem('berry_access_token::' + server), otherOrigin)).toBeNull()
         await page.getByRole('button', { name: 'Sign out and choose hub' }).click()
         await expect(page.locator('input[type=password]')).toBeVisible()
         expect(new URL(page.url()).searchParams.has('token')).toBe(false)
         expect(new URL(page.url()).searchParams.has('hub')).toBe(false)
         expect(new URL(page.url()).searchParams.has('tgWebAppVersion')).toBe(false)
-        expect(await page.evaluate(server => localStorage.getItem('hapi_access_token::' + server), origin)).toBeNull()
-        expect(await page.evaluate(server => localStorage.getItem('hapi_passkey_session::' + server), origin)).toBeNull()
+        expect(await page.evaluate(server => localStorage.getItem('berry_access_token::' + server), origin)).toBeNull()
+        expect(await page.evaluate(server => localStorage.getItem('berry_passkey_session::' + server), origin)).toBeNull()
         await page.getByRole('button', { name: /^Hub / }).click()
         await page.locator('input[type=url]').fill(otherOrigin)
         await page.locator('input[type=url]').press('Enter')
@@ -191,7 +191,7 @@ test('refresh warning leaves runner minimize and dismiss controls reachable on a
     await page.clock.install()
     await page.setViewportSize({ width: 390, height: 844 })
     skewedRunner = true
-    await page.addInitScript(() => sessionStorage.setItem('hapi.runnerSkew.minimized.v1', '1'))
+    await page.addInitScript(() => sessionStorage.setItem('berry.runnerSkew.minimized.v1', '1'))
     const back = page.locator('button').filter({ has: page.locator('polyline[points="15 18 9 12 15 6"]') }).first()
     await page.goto('/sessions/network-chat-A')
     await page.addStyleTag({ content: `

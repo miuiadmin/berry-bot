@@ -57,7 +57,7 @@ describe('session tasks through a session merge', () => {
             nextRunAt: 1
         })
         store.sessionTasks.recordRun({
-            sessionId: oldSession.id, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'hapi-task:m:1', outcome: 'sent', scheduledFor: 1
+            sessionId: oldSession.id, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'berry-task:m:1', outcome: 'sent', scheduledFor: 1
         }, 1)
         events.length = 0
 

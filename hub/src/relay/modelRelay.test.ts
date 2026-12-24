@@ -831,7 +831,7 @@ describe('the entry a session calls', () => {
         const rest = '/v1/messages?beta=true'
         const response = await call(h, request(token, 'claude', WORK, rest, { body, headers: { 'content-type': 'application/json', 'x-request-id': 'abc', 'content-length': String(body.length) } }), 'claude', WORK, rest)
         expect(response.status).toBe(200)
-        expect(response.headers.get('content-type')).toBe('application/vnd.hapi.model-relay')
+        expect(response.headers.get('content-type')).toBe('application/vnd.berry.model-relay')
         expect(response.headers.get('cache-control')).toBe('no-cache')
 
         // The holder is asked to make the call: with the token's hash, the place the caller kept its key in, the gateway, the path as it was sent, the headers minus the token places and the hop-by-hop ones, and the body's size.
@@ -2434,7 +2434,7 @@ describe('what the hub says of the relay when nobody asks', () => {
 })
 
 describe('end-to-end zstd zero-decompression passthrough and capability negotiation (R3-07)', () => {
-    it('tracks runner hello caps, advertises X-Hapi-Relay-Caps, passes compressed req & DATA_ZSTD downstream zero-decompress, and skips JSON.parse when X-Hapi-Relay-Model is present', async () => {
+    it('tracks runner hello caps, advertises X-Berry-Relay-Caps, passes compressed req & DATA_ZSTD downstream zero-decompress, and skips JSON.parse when X-Berry-Relay-Model is present', async () => {
         const h = make()
         const work = h.connect('m-work')
         h.relay.onMessage(asSocket(work), JSON.stringify({ t: 'hello', caps: ['req-zstd', 'down-zstd'] }))
@@ -2456,7 +2456,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
                 [MODEL_RELAY_ACCEPT_ENCODING_HEADER]: 'zstd',
             },
         }), 'claude', WORK, MESSAGES)
-        // Hub must NOT JSON.parse the request body when X-Hapi-Relay-Model is provided.
+        // Hub must NOT JSON.parse the request body when X-Berry-Relay-Model is provided.
         expect(parseSpy).not.toHaveBeenCalled()
         parseSpy.mockRestore()
 
@@ -2521,7 +2521,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
         const rawReqBytes = utf8.encode(rawReqJson)
         const compressedReq = Bun.zstdCompressSync(rawReqBytes, { level: 3 })
 
-        // SessionProxy had stale cache and sent zstd request, WITHOUT X-Hapi-Relay-Accept-Encoding.
+        // SessionProxy had stale cache and sent zstd request, WITHOUT X-Berry-Relay-Accept-Encoding.
         const response = await call(h, request(token, 'claude', WORK, MESSAGES, {
             body: compressedReq,
             headers: {
@@ -2532,7 +2532,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
             },
         }), 'claude', WORK, MESSAGES)
         expect(response.status).toBe(200)
-        // Old runner -> no X-Hapi-Relay-Caps header so SessionProxy clears its stale cache.
+        // Old runner -> no X-Berry-Relay-Caps header so SessionProxy clears its stale cache.
         expect(response.headers.get(MODEL_RELAY_CAPS_HEADER)).toBeNull()
 
         // Old runner receives uncompressed body with no bodyEncoding / acceptDownZstd fields.
@@ -2565,7 +2565,7 @@ describe('end-to-end zstd zero-decompression passthrough and capability negotiat
         const token = h.token('s1', 'm-home', [[WORK, 'claude']])
         const validCompressed = Bun.zstdCompressSync(utf8.encode('hello'.repeat(100)), { level: 1 })
 
-        // 1) X-Hapi-Relay-Raw-Bytes > 32 MiB -> 413.
+        // 1) X-Berry-Relay-Raw-Bytes > 32 MiB -> 413.
         const r1 = await call(h, request(token, 'claude', WORK, MESSAGES, {
             body: validCompressed,
             headers: {

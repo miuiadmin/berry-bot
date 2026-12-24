@@ -19,7 +19,7 @@ import org.junit.rules.TemporaryFolder
  * Provider + language persistence round-trips against a real temp-file
  * Preferences DataStore (pure JVM), defaulting to null (hub order /
  * auto-detect) and surviving a cold start — the web
- * `hapi-transcription-provider` / `hapi-voice-lang` localStorage contract.
+ * `berry-transcription-provider` / `berry-voice-lang` localStorage contract.
  */
 class DictationPrefsTest {
 

@@ -108,7 +108,7 @@ describe('codexLocal', () => {
             path: workspacePath,
             onSessionFound: vi.fn(),
             mcpServers: {
-                hapi: {
+                berry: {
                     command: berryCommandPath,
                     args: ['mcp', '--url', 'http://127.0.0.1:63995/'],
                     tools: {
@@ -144,8 +144,8 @@ describe('codexLocal', () => {
         expect(hookArg).toContain('{ hooks = [{ type = "command", command = "');
         expect(args.some((arg) => arg.startsWith('hooks.PreToolUse='))).toBe(true);
         expect(args.some((arg) => arg.startsWith('hooks.PostToolUse='))).toBe(true);
-        expect(args).toContain("mcp_servers.hapi.args=['mcp','--url','http://127.0.0.1:63995/']");
-        expect(args).toContain('mcp_servers.hapi.tools.change_title.approval_mode="approve"');
+        expect(args).toContain("mcp_servers.berry.args=['mcp','--url','http://127.0.0.1:63995/']");
+        expect(args).toContain('mcp_servers.berry.tools.change_title.approval_mode="approve"');
     });
 
     it('pins the session peer-tools snapshot into the child env and prompt (#2056)', async () => {
@@ -170,7 +170,7 @@ describe('codexLocal', () => {
         const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
         expect(instructionsArg).toBeDefined();
         expect(instructionsArg).toContain('are disabled on this machine');
-        expect(instructionsArg).not.toContain('hapi__ping_peer');
+        expect(instructionsArg).not.toContain('berry__ping_peer');
     });
 
     it('pins enabled sessions explicitly so a later global flip cannot rewrite their child (#2056)', async () => {
@@ -191,7 +191,7 @@ describe('codexLocal', () => {
         expect(spawnOptions.env.BERRY_DISABLE_PEER_TOOLS).toBe('0');
         const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
         // The rule for messaging a peer sits in the tool's own description; the steer names the tool that reads one.
-        expect(instructionsArg).toContain('hapi__inspect_peer');
+        expect(instructionsArg).toContain('berry__inspect_peer');
     });
 
     it('keeps a machine-level env override authoritative over the session snapshot (#2056)', async () => {
@@ -213,7 +213,7 @@ describe('codexLocal', () => {
             // No session overlay: the deploy-time env inherits unchanged.
             expect(spawnOptions.env.BERRY_DISABLE_PEER_TOOLS).toBe('1');
             const instructionsArg = spawnOptions.args.find((arg) => arg.startsWith('developer_instructions=')) as string;
-            expect(instructionsArg).not.toContain('hapi__ping_peer');
+            expect(instructionsArg).not.toContain('berry__ping_peer');
         } finally {
             if (original === undefined) delete process.env.BERRY_DISABLE_PEER_TOOLS;
             else process.env.BERRY_DISABLE_PEER_TOOLS = original;

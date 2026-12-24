@@ -12,7 +12,7 @@ import type { SessionsResponse, SessionSummary } from '@/types/api'
  * Conditional reads: the web pentest of the hub's `304`.
  *
  * `GET /api/sessions?jobStates=true` (and `/api/bootstrap`) answer `ETag` +
- * `X-Hapi-Server-Time`, and a `304` to a matching `If-None-Match` carries no
+ * `X-Berry-Server-Time`, and a `304` to a matching `If-None-Match` carries no
  * body at all. That is worth having: the session list is the one read the page
  * polls every 5–15 s, and the hub skips serializing the whole projection when
  * the validator still matches (`hub/src/web/routes/sessions.ts`,

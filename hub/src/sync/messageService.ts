@@ -1817,7 +1817,7 @@ export class MessageService {
             text: string
             localId?: string | null
             attachments?: AttachmentMetadata[]
-            sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
+            sentFrom?: 'telegram-bot' | 'webapp' | 'berry-system'
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
         },
@@ -1888,7 +1888,7 @@ export class MessageService {
             text: string
             localId?: string | null
             attachments?: AttachmentMetadata[]
-            sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
+            sentFrom?: 'telegram-bot' | 'webapp' | 'berry-system'
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
         },

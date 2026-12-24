@@ -18,7 +18,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The session list's "Smooth list animations" switch (web
- * `hapi-smooth-list-indicators`, `useLowRateAnimation.ts`): with it on the
+ * `berry-smooth-list-indicators`, `useLowRateAnimation.ts`): with it on the
  * indicator breathes; with it off the dot keeps one still colour, which is the
  * web's `writePulse` without its compositor transition — the strictest power
  * saving the display page offers.

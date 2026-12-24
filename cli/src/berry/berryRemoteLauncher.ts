@@ -132,7 +132,7 @@ export class BerryRemoteLauncher extends RemoteLauncherBase {
             }
         })
         this.happyServer = happyServer
-        seedBerryBotMcpBridge(this.dataDir, mcpServers.hapi)
+        seedBerryBotMcpBridge(this.dataDir, mcpServers.berry)
 
         // `let`: a mid-loop respawn replaces both the backend instance and the
         // ACP session id it talks to.

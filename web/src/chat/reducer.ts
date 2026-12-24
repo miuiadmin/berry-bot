@@ -179,7 +179,7 @@ export function reduceChatBlocks(
 
         // Skip permissions that are older than the oldest message in the current view.
         // These will be shown when the user loads older messages.
-        const nativeDsh = isObject(entry.input) && entry.input.hapiDshQuestionVersion === 1
+        const nativeDsh = isObject(entry.input) && entry.input.berryDshQuestionVersion === 1
         if (!nativeDsh && oldestMessageTime !== null && createdAt < oldestMessageTime
             && id !== options.pendingRequestTargetId
             && entry.permission.id !== options.pendingRequestTargetId) {

@@ -1605,7 +1605,7 @@ export class ApiClient {
     }
 
     /** `view: 'slim'` asks the hub for the compact list projection
-     *  (SessionSummarySlim): detail-only fields (model/effort/hapiMcpUrl/
+     *  (SessionSummarySlim): detail-only fields (model/effort/berryMcpUrl/
      *  model-error diagnostics) and empty-default fields are omitted from the
      *  wire. Rows are runtime-subsets of SessionSummary — every list consumer
      *  reads them through optional chaining / `?? default` (audited), so the
@@ -1636,7 +1636,7 @@ export class ApiClient {
         const search = params.toString()
         const query = search ? `?${search}` : ''
         // The clock comes with the answer, and `request` is where every answer is
-        // read (`X-Hapi-Server-Time` first, so a `304` still refreshes it).
+        // read (`X-Berry-Server-Time` first, so a `304` still refreshes it).
         return await this.request<SessionsResponse>(`/api/sessions${query}`, {
             signal: options?.signal,
             onNotModified: options?.onNotModified
@@ -4468,7 +4468,7 @@ export class ApiClient {
         // derive it until the standalone GET lands.
         //
         // The clock of this answer is sampled in `request` like every other one
-        // (`X-Hapi-Server-Time`, so a `304` still refreshes it); the body's
+        // (`X-Berry-Server-Time`, so a `304` still refreshes it); the body's
         // `serverTime` is still on the answer for callers that read it.
         //
         // Deliberately *not* conditional, unlike the list it seeds: this is the

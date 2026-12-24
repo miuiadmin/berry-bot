@@ -257,7 +257,7 @@ struct ChatInteractorScratchlistTests {
 struct ScratchlistComposerWorkflowTests {
     private var attachment: ScratchlistAttachment {
         ScratchlistAttachment(id: "photo-1", filename: "screen.png", mimeType: "image/png", size: 4,
-            path: "hapi-hub:scratchlist/default/sess-1/photo-1.png")
+            path: "berry-bot:scratchlist/default/sess-1/photo-1.png")
     }
     private func entry(_ text: String = "Next task", attachments: [ScratchlistAttachment] = []) -> ScratchlistEntry {
         ScratchlistEntry(entryId: "e1", text: text, createdAt: 1, updatedAt: 2, attachments: attachments)

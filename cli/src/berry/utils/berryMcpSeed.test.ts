@@ -42,7 +42,7 @@ describe('seedBerryBotMcpBridge', () => {
                 id: 'core:mcp',
                 config: {
                     servers: {
-                        hapi: {
+                        berry: {
                             command: '/usr/local/bin/berry-bot',
                             args: ['mcp', '--url', 'http://127.0.0.1:9/mcp', '--tools', 'ask_user_question'],
                             tool_timeout_sec: 600
@@ -83,7 +83,7 @@ describe('seedBerryBotMcpBridge', () => {
         const servers = (coreMcp.config as { servers: Record<string, unknown> }).servers
         // The pre-existing server survives untouched.
         expect(servers.fetch).toEqual({ command: '/usr/local/bin/fetch-mcp', args: [] })
-        expect(servers.hapi).toEqual({
+        expect(servers.berry).toEqual({
             command: '/usr/local/bin/berry-bot',
             args: BERRY_SERVER.args,
             tool_timeout_sec: 600
@@ -124,7 +124,7 @@ describe('seedBerryBotMcpBridge', () => {
         })
 
         const servers = ((readEnabled(dataDir).plugins as Array<{ config: { servers: Record<string, unknown> } }>)[0].config).servers
-        expect(servers.hapi).toEqual({
+        expect(servers.berry).toEqual({
             command: '/usr/local/bin/berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:10/mcp', '--tools', 'ask_user_question'],
             tool_timeout_sec: 600

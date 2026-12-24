@@ -239,7 +239,7 @@ describe('AcpPermissionHandler questions for the user', () => {
         expect(rightId).toMatch(/^askuser-native-/)
         expect(state().requests[leftId]).toMatchObject({
             toolCallId: 'native-tool-call-left',
-            arguments: { ...questionInput, hapiDshQuestionVersion: 1 }
+            arguments: { ...questionInput, berryDshQuestionVersion: 1 }
         })
 
         await handler.cancelAll('Stopping ACP approvals', { keepNativeQuestions: true })

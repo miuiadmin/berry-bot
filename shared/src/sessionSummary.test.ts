@@ -201,16 +201,16 @@ describe('toSessionSummary', () => {
         expect(summary.metadata?.lifecycleState).toBe('archived')
     })
 
-    it('includes hapiMcpUrl in summary metadata when session bridge is live', () => {
+    it('includes berryMcpUrl in summary metadata when session bridge is live', () => {
         const summary = toSessionSummary(makeSession({
             metadata: {
                 path: '/proj',
                 host: 'local',
-                hapiMcpUrl: 'http://127.0.0.1:42133/'
+                berryMcpUrl: 'http://127.0.0.1:42133/'
             }
         }))
 
-        expect(summary.metadata?.hapiMcpUrl).toBe('http://127.0.0.1:42133/')
+        expect(summary.metadata?.berryMcpUrl).toBe('http://127.0.0.1:42133/')
     })
 
     it('includes externalRefs in summary metadata', () => {

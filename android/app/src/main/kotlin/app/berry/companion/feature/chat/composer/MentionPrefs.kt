@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * The composer's `@`-mention fold (web `useMentionInactiveCollapsed`,
- * `hapi-mention-inactive-collapsed` in localStorage): whether the inactive
+ * `berry-mention-inactive-collapsed` in localStorage): whether the inactive
  * half of the session shortlist starts folded. Expanded is the default — the
  * web's absent key means "not collapsed" — and the key is only written for
  * the folded state, so a changed default still reaches anyone who never

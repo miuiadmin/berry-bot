@@ -33,13 +33,13 @@ interface SessionListOrderStore {
     suspend fun setActiveFirst(enabled: Boolean)
 
     /**
-     * Web `hapi-session-list-status` twin. Persistent stores emit All when
+     * Web `berry-session-list-status` twin. Persistent stores emit All when
      * reset; null is reserved for surfaces without a persisted value.
      */
     val status: Flow<SessionListStatus?>
         get() = flowOf(null)
 
-    /** Web `hapi-session-list-unread-only` twin; persistent stores emit false on reset. */
+    /** Web `berry-session-list-unread-only` twin; persistent stores emit false on reset. */
     val unreadOnly: Flow<Boolean?>
         get() = flowOf(null)
 

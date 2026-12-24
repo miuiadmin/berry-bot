@@ -314,7 +314,7 @@ class ScratchlistStoreTest {
                     .setHeader("Content-Type", "application/json")
                     .setBody(
                         """{"success":true,"attachment":{"id":"a1","filename":"pic.jpg",""" +
-                            """"mimeType":"image/jpeg","size":3,"path":"hapi-hub:scratchlist/a1"}}"""
+                            """"mimeType":"image/jpeg","size":3,"path":"berry-bot:scratchlist/a1"}}"""
                     )
                     .setBodyDelay(150, TimeUnit.MILLISECONDS),
             )

@@ -28,7 +28,7 @@ export function setSettingsLockStaleMsForTests(value: number | undefined): void 
 
 /** The directory that is the lock on a settings file while some process holds it. */
 export function settingsLockPathFor(settingsFile: string): string {
-    return `${settingsFile}.hapi.lock`
+    return `${settingsFile}.berry.lock`
 }
 
 /** The lock library never takes a threshold below this (it clamps `stale`), so a smaller one set for tests is not what it goes by. */
@@ -55,7 +55,7 @@ export async function withSettingsFileLock<T>(
     const lockfilePath = settingsLockPathFor(settingsFile)
 
     // proper-lockfile mkdirs the lockfile path NON-recursively, so a missing
-    // parent surfaces as `ENOENT: ... mkdir '<dir>/settings.json.hapi.lock'`,
+    // parent surfaces as `ENOENT: ... mkdir '<dir>/settings.json.berry.lock'`,
     // which names the lock rather than the real cause. That is reachable in
     // production on first run into a fresh BERRY_HOME, and in any test that
     // points at a temp home it has not created yet.

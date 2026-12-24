@@ -58,7 +58,7 @@ class ReducerDshNativeQuestionTest {
             isDshNativeQuestion(buildJsonObject { put("berryDshQuestionVersion", value ?: JsonNull) })
 
         assertTrue(marker(JsonPrimitive(1)))
-        assertTrue(isDshNativeQuestion(buildJsonObject { put("hapiDshQuestionVersion", 1) }))
+        assertTrue(isDshNativeQuestion(buildJsonObject { put("berryDshQuestionVersion", 1) }))
         assertFalse(marker(JsonPrimitive("1")), "a JSON string is not the marker")
         assertFalse(marker(JsonPrimitive(2)))
         assertFalse(marker(JsonPrimitive(1.5)))

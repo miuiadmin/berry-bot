@@ -9,7 +9,7 @@
     <string name="chat_share_turn_preview">Превью карточки</string>
     <!-- Web `data-berry-code-copy` on a code block's header. -->
     <string name="chat_share_turn_copy_code">Копировать код</string>
-    <!-- Web `data-hapi-code-wrap-toggle` (pressed = wrapped). -->
+    <!-- Web `data-berry-code-wrap-toggle` (pressed = wrapped). -->
     <string name="chat_share_turn_wrap_off">Без переноса</string>
     <string name="chat_share_turn_wrap_on">С переносом</string>
 </resources>

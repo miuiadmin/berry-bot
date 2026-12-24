@@ -16,7 +16,7 @@ import {
 } from '@/modules/pingPeer/pingPeer'
 
 /** Bump when the JSON output changes incompatibly. */
-export const ACTIVITY_REPORT_SCHEMA = 'hapi.activity.v1'
+export const ACTIVITY_REPORT_SCHEMA = 'berry.activity.v1'
 
 export type ActivityReport = {
     schema: typeof ACTIVITY_REPORT_SCHEMA

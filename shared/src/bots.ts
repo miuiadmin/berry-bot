@@ -374,7 +374,7 @@ export const SessionReceiptStateSchema = z.enum(['pending', 'delivering', 'deliv
 export type SessionReceiptState = z.infer<typeof SessionReceiptStateSchema>
 
 /** localId prefix of the message a receipt posts into the parent session. */
-export const SESSION_RECEIPT_MESSAGE_LOCAL_ID_PREFIX = 'hapi-receipt:'
+export const SESSION_RECEIPT_MESSAGE_LOCAL_ID_PREFIX = 'berry-receipt:'
 
 /** How long an undelivered receipt is kept before it stops trying. */
 export const SESSION_RECEIPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -461,7 +461,7 @@ export function formatSessionReceiptMessage(options: {
 // ── Messages the hub sends on the ledger's behalf ───────────────────
 
 /** localId prefix of an owner's comment relayed into the home chat. */
-export const BOT_ITEM_COMMENT_MESSAGE_LOCAL_ID_PREFIX = 'hapi-item-comment:'
+export const BOT_ITEM_COMMENT_MESSAGE_LOCAL_ID_PREFIX = 'berry-item-comment:'
 
 export function buildBotItemCommentMessageLocalId(eventId: number): string {
     return `${BOT_ITEM_COMMENT_MESSAGE_LOCAL_ID_PREFIX}${eventId}`
@@ -472,7 +472,7 @@ export function isBotItemCommentMessageLocalId(localId: string | null | undefine
 }
 
 /** localId prefix of the first-run message of a bot. */
-export const BOT_KICKOFF_MESSAGE_LOCAL_ID_PREFIX = 'hapi-bot-kickoff:'
+export const BOT_KICKOFF_MESSAGE_LOCAL_ID_PREFIX = 'berry-bot-kickoff:'
 
 export function buildBotKickoffMessageLocalId(botId: string): string {
     return `${BOT_KICKOFF_MESSAGE_LOCAL_ID_PREFIX}${botId}`
@@ -483,7 +483,7 @@ export function isBotKickoffMessageLocalId(localId: string | null | undefined): 
 }
 
 /** localId prefix of a notice that a worker is waiting on a request. */
-export const BOT_REQUEST_NOTICE_MESSAGE_LOCAL_ID_PREFIX = 'hapi-worker-request:'
+export const BOT_REQUEST_NOTICE_MESSAGE_LOCAL_ID_PREFIX = 'berry-worker-request:'
 
 export function buildBotRequestNoticeMessageLocalId(sessionId: string, requestId: string): string {
     return `${BOT_REQUEST_NOTICE_MESSAGE_LOCAL_ID_PREFIX}${sessionId}:${requestId}`

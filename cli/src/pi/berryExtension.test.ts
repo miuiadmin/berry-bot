@@ -8,9 +8,9 @@ import { PEER_CONTACT_SUMMARY } from '@berry/protocol/sessionCitation';
 import { materializePiExtension, PI_EXTENSION_SOURCE } from './berryExtension';
 
 describe('pi bundled extension source', () => {
-    it('registers a namespaced hapi_change_title tool and applies it via setTitle', () => {
+    it('registers a namespaced berry_change_title tool and applies it via setTitle', () => {
         expect(PI_EXTENSION_SOURCE).toContain("name: TITLE_TOOL_NAME");
-        expect(PI_EXTENSION_SOURCE).toContain("'hapi_change_title'");
+        expect(PI_EXTENSION_SOURCE).toContain("'berry_change_title'");
         expect(PI_EXTENSION_SOURCE).toContain('ctx.ui.setTitle');
     });
 
@@ -98,12 +98,12 @@ describe('pi peer MCP integration', () => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension();
 
-        expect(harness.registerMcpServer).toHaveBeenCalledWith('hapi', {
+        expect(harness.registerMcpServer).toHaveBeenCalledWith('berry', {
             url: 'http://127.0.0.1:12345/',
             exposure: 'direct',
             description: 'Berry Bot peer-session tools for this Berry Bot session',
         });
-        expect(harness.prompt()).toContain('read it with mcp__hapi__inspect_peer');
+        expect(harness.prompt()).toContain('read it with mcp__berry__inspect_peer');
         expect(harness.prompt()).toContain(PEER_CONTACT_SUMMARY);
         expect(harness.prompt().length).toBeLessThanOrEqual(800);
         expect(harness.prompt()).not.toContain('Peer session tools (inspect_peer / ping_peer / list_peers) are disabled');
@@ -116,7 +116,7 @@ describe('pi peer MCP integration', () => {
 
         expect(harness.registerMcpServer).not.toHaveBeenCalled();
         expect(harness.prompt()).toContain('Peer session tools (inspect_peer / ping_peer / list_peers) are disabled');
-        expect(harness.prompt()).not.toContain('mcp__hapi__inspect_peer');
+        expect(harness.prompt()).not.toContain('mcp__berry__inspect_peer');
     });
 
     it('registers peer tools directly via registerTool when registerMcpServer is absent', () => {
@@ -124,11 +124,11 @@ describe('pi peer MCP integration', () => {
         const harness = loadExtension({ registerMcpServer: false });
 
         expect(harness.registerMcpServer).toBeNull();
-        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__hapi__inspect_peer' }));
-        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__hapi__ping_peer' }));
-        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__hapi__list_peers' }));
-        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__hapi__spawn_peer' }));
-        expect(harness.prompt()).toContain('read it with mcp__hapi__inspect_peer');
+        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__berry__inspect_peer' }));
+        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__berry__ping_peer' }));
+        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__berry__list_peers' }));
+        expect(harness.registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__berry__spawn_peer' }));
+        expect(harness.prompt()).toContain('read it with mcp__berry__inspect_peer');
         expect(harness.prompt()).toContain(PEER_CONTACT_SUMMARY);
         expect(harness.prompt().length).toBeLessThanOrEqual(800);
         expect(harness.prompt()).not.toContain('Peer session tools (inspect_peer / ping_peer / list_peers) are disabled');
@@ -140,7 +140,7 @@ describe('pi peer MCP integration', () => {
         const harness = loadExtension({
             registerMcpServer: false,
             registerTool: (tool: any) => {
-                if (tool?.name?.startsWith('mcp__hapi__')) {
+                if (tool?.name?.startsWith('mcp__berry__')) {
                     throw new Error('peer tool registration failed');
                 }
             },
@@ -162,9 +162,9 @@ describe('pi peer MCP integration', () => {
     });
 
     it.each([
-        'mcp__hapi__inspect_peer',
-        'mcp__hapi__ping_peer',
-        'mcp__hapi__spawn_peer',
+        'mcp__berry__inspect_peer',
+        'mcp__berry__ping_peer',
+        'mcp__berry__spawn_peer',
     ])('requires confirmation for %s', async (toolName) => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension();
@@ -186,9 +186,9 @@ describe('pi peer MCP integration', () => {
         const toolCall = harness.handlers.get('tool_call')![0];
         const confirm = vi.fn(async () => true);
 
-        expect(await toolCall({ toolName: 'mcp__hapi__ping_peer', input: {} }, { ui: { confirm } })).toBeUndefined();
+        expect(await toolCall({ toolName: 'mcp__berry__ping_peer', input: {} }, { ui: { confirm } })).toBeUndefined();
         expect(confirm).toHaveBeenCalledTimes(1);
-        expect(await toolCall({ toolName: 'mcp__hapi__list_peers', input: {} }, { ui: { confirm } })).toBeUndefined();
+        expect(await toolCall({ toolName: 'mcp__berry__list_peers', input: {} }, { ui: { confirm } })).toBeUndefined();
         expect(confirm).toHaveBeenCalledTimes(1);
     });
 
@@ -198,7 +198,7 @@ describe('pi peer MCP integration', () => {
         const harness = loadExtension();
         const toolCall = harness.handlers.get('tool_call')![0];
 
-        expect(await toolCall({ toolName: 'mcp__hapi__inspect_peer', input: {} }, { ui: {} })).toMatchObject({
+        expect(await toolCall({ toolName: 'mcp__berry__inspect_peer', input: {} }, { ui: {} })).toMatchObject({
             block: true,
         });
     });
@@ -210,14 +210,14 @@ describe('pi peer MCP integration', () => {
         const toolCall = harness.handlers.get('tool_call')![0];
         const confirm = vi.fn(async () => true);
 
-        expect(await toolCall({ toolName: 'mcp__hapi__ping_peer', input: {} }, { ui: { confirm } })).toBeUndefined();
+        expect(await toolCall({ toolName: 'mcp__berry__ping_peer', input: {} }, { ui: { confirm } })).toBeUndefined();
         expect(confirm).not.toHaveBeenCalled();
     });
 
     it('executes direct peer tools by proxying to the MCP HTTP server', async () => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
-        const listTool = harness.registeredTools.get('mcp__hapi__list_peers');
+        const listTool = harness.registeredTools.get('mcp__berry__list_peers');
         expect(listTool).toBeDefined();
 
         const fetchMock = vi.fn()
@@ -245,7 +245,7 @@ describe('pi peer MCP integration', () => {
     it('propagates cancellation signal to fetch calls', async () => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
-        const spawnTool = harness.registeredTools.get('mcp__hapi__spawn_peer');
+        const spawnTool = harness.registeredTools.get('mcp__berry__spawn_peer');
         expect(spawnTool).toBeDefined();
 
         const controller = new AbortController();
@@ -267,7 +267,7 @@ describe('pi peer MCP integration', () => {
     it('throws on tool failure so older and newer Pi versions record errors', async () => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
-        const pingTool = harness.registeredTools.get('mcp__hapi__ping_peer');
+        const pingTool = harness.registeredTools.get('mcp__berry__ping_peer');
         expect(pingTool).toBeDefined();
 
         const fetchMock = vi.fn()
@@ -289,7 +289,7 @@ describe('pi peer MCP integration', () => {
     it('does not replay mutating calls on ambiguous transport failures', async () => {
         vi.stubEnv('BERRY_PI_MCP_URL', 'http://127.0.0.1:12345/');
         const harness = loadExtension({ registerMcpServer: false });
-        const pingTool = harness.registeredTools.get('mcp__hapi__ping_peer');
+        const pingTool = harness.registeredTools.get('mcp__berry__ping_peer');
 
         const fetchMock = vi.fn()
             .mockResolvedValueOnce({
@@ -313,7 +313,7 @@ describe('materializePiExtension', () => {
         expect(file).toBe(join(dir, 'berry-bot-extension.ts'));
         const content = await readFile(file, 'utf8');
         expect(content).toContain('berryPiExtension');
-        expect(content).toContain('hapi_change_title');
+        expect(content).toContain('berry_change_title');
     });
 
     it('creates missing directories and is idempotent', async () => {
@@ -373,7 +373,7 @@ describe('materializePiExtension', () => {
         expect(beforeAgentStart({ systemPrompt: 'base' }).systemPrompt).toContain('## Session title');
 
         const setTitle = vi.fn();
-        const tool = registered.find((definition) => definition.name === 'hapi_change_title');
+        const tool = registered.find((definition) => definition.name === 'berry_change_title');
         expect(tool).toBeDefined();
 
         // Current Pi call order: (toolCallId, params, signal, onUpdate, ctx).
@@ -429,17 +429,17 @@ function loadImageTool(fileSystem: unknown = fs) {
     }, fileSystem)({
         on: vi.fn(), registerTool,
     });
-    return registerTool.mock.calls.find(([tool]) => tool.name === 'hapi_display_image')![0] as {
+    return registerTool.mock.calls.find(([tool]) => tool.name === 'berry_display_image')![0] as {
         execute: (id: string, params: { path: string }) => Promise<ImageResult>;
     };
 }
 
-describe('hapi_display_image execution', () => {
+describe('berry_display_image execution', () => {
     it('keeps the delivery contract in the tool while retaining Pi model-image semantics', () => {
-        const tool = loadExtension().registerTool!.mock.calls.find(([tool]) => tool.name === 'hapi_display_image')![0]
+        const tool = loadExtension().registerTool!.mock.calls.find(([tool]) => tool.name === 'berry_display_image')![0]
         expect(tool.description).toContain('explicit delivery preferences')
         expect(tool.description).not.toContain('Web/PWA')
-        expect(tool.description).toContain('hapi_display_image')
+        expect(tool.description).toContain('berry_display_image')
         expect(tool.description).toContain('up to 25 MiB')
         expect(tool.description).toContain('also enters the model context')
         expect(tool.description).not.toContain('does not provide image input')

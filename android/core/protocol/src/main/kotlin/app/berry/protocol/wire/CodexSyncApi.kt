@@ -89,7 +89,7 @@ data class CodexDesktopScriptResponse(
     val sessionIds: List<String>? = null,
     /** Created Berry session ids, parallel to [sessionIds] when present. */
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionIds")
+    @JsonNames("berrySessionIds")
     val berrySessionIds: List<String>? = null,
 )
 
@@ -139,7 +139,7 @@ data class CodexDesktopStatusResponse(
 data class CodexDuplicateSessionGroup(
     val codexSessionId: String,
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionIds")
+    @JsonNames("berrySessionIds")
     val berrySessionIds: List<String> = emptyList(),
     val canonicalSessionId: String? = null,
     val removedSessionIds: List<String>? = null,

@@ -74,7 +74,7 @@ async function readRecords(directory: string, strict = false): Promise<CodexRunt
 export async function saveRuntime(record: CodexRuntimeRecord): Promise<void> {
     // Ownership follows the native store, even when two launches use different
     // BERRY_HOME / hub namespaces. These are files, not a global agent daemon.
-    for (const directory of [join(record.codexHome, 'hapi-runtime-owners'), runtimeDirectory()]) {
+    for (const directory of [join(record.codexHome, 'berry-runtime-owners'), runtimeDirectory()]) {
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const target = join(directory, `${record.id}.json`);
         const temporary = `${target}.${randomUUID()}.tmp`;
@@ -86,7 +86,7 @@ export async function saveRuntime(record: CodexRuntimeRecord): Promise<void> {
 /** The store-wide lock spans cold resume, not merely registry writes. */
 export async function withThreadOwnership<T>(home: string, threadId: string, ownId: string, work: () => Promise<T>,
     onPreflightRejected?: (error: unknown) => Promise<T>, intent: 'owned' | 'attached' = 'owned'): Promise<T> {
-    const directory = join(home, 'hapi-runtime-owners');
+    const directory = join(home, 'berry-runtime-owners');
     await mkdir(directory, { recursive: true, mode: 0o700 });
     return withSettingsFileLock(join(directory, 'ownership'), async () => {
         try {

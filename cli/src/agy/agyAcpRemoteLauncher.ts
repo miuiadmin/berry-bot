@@ -182,7 +182,7 @@ export function isAgyQuestionRequest(request: PermissionRequest): boolean {
 const AGY_SAFE_BERRY_MCP_TOOL_NAMES = new Set<string>(AGY_SAFE_BERRY_MCP_TOOLS);
 
 const AGY_SAFE_DIRECT_BERRY_MCP_NAMES = new Set(
-    [...AGY_SAFE_BERRY_MCP_TOOL_NAMES].map((tool) => `mcp__hapi__${tool}`)
+    [...AGY_SAFE_BERRY_MCP_TOOL_NAMES].map((tool) => `mcp__berry__${tool}`)
 );
 
 function toAcpMcpServers(config: Record<string, { command: string; args: string[] }>): McpServerStdio[] {
@@ -218,7 +218,7 @@ export function resolveAgyBerryMcpAutoApproval(
     if (rawInput && typeof rawInput.ServerName === 'string' && typeof rawInput.ToolName === 'string') {
         const server = rawInput.ServerName.trim().toLowerCase();
         const tool = rawInput.ToolName.trim().toLowerCase();
-        if (server === 'hapi' && AGY_SAFE_BERRY_MCP_TOOL_NAMES.has(tool)) {
+        if (server === 'berry' && AGY_SAFE_BERRY_MCP_TOOL_NAMES.has(tool)) {
             return 'approved';
         }
         return null;

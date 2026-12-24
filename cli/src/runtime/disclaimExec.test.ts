@@ -73,7 +73,6 @@ describe('runDisclaimExec', () => {
 
         expect(() => runDisclaimExec(EXE, argv, () => native, log)).toThrow('replaced')
         expect(native.unsetenv).toHaveBeenCalledWith(DISCLAIM_RESPONSIBILITY_ENV)
-        expect(native.unsetenv).toHaveBeenCalledWith('HAPI_DISCLAIM_RESPONSIBILITY')
         expect(native.exec).toHaveBeenCalledWith(EXE, argv, true)
         expect(log).not.toHaveBeenCalled()
     })

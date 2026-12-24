@@ -257,9 +257,9 @@ final class PushCoordinator: NSObject {
     // MARK: - Categories & actions
 
     enum ActionID {
-        static let allow = "hapi.action.allow"
-        static let deny = "hapi.action.deny"
-        static let reply = "hapi.action.reply"
+        static let allow = "berry.action.allow"
+        static let deny = "berry.action.deny"
+        static let reply = "berry.action.reply"
     }
 
     /// Category identifiers are the contract `type` strings — the same values
@@ -303,16 +303,16 @@ final class PushCoordinator: NSObject {
 
     /// Decrypted field map the Notification Service Extension stores into
     /// `userInfo` (see `BerryNotificationService/NotificationService.swift`).
-    static let decryptedUserInfoKey = "hapiDecrypted"
+    static let decryptedUserInfoKey = "berryDecrypted"
 
     /// Reads the push payload from a delivered notification: the extension's
     /// pre-decrypted field map when present, else a direct decrypt of the
-    /// `hapi.e` envelope (covers the rare NSE timeout/failure delivery).
+    /// `berry.e` envelope (covers the rare NSE timeout/failure delivery).
     private func payload(from userInfo: [AnyHashable: Any]) -> PushPayload? {
         if let fields = userInfo[Self.decryptedUserInfoKey] as? [String: String] {
             return PushPayload.parse(dictionary: fields)
         }
-        guard let berry = userInfo["hapi"] as? [String: Any],
+        guard let berry = userInfo["berry"] as? [String: Any],
               let envelope = berry["e"] as? String,
               let keyData = PushKeychain.readPushKey(),
               let plaintext = try? PushEnvelope.decrypt(envelopeBase64: envelope, key: keyData) else {
@@ -443,7 +443,7 @@ extension PushCoordinator: UNUserNotificationCenterDelegate {
         content.sound = nil
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(
-                identifier: "hapi.action.result.\(payload.sessionId)",
+                identifier: "berry.action.result.\(payload.sessionId)",
                 content: content,
                 trigger: nil
             )

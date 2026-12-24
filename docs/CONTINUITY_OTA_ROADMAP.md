@@ -25,7 +25,7 @@
 | ~~传输层（镜像喂包）~~ | 0.2.6/0.2.7 已用 `ota-distribute.yml` + delta + 有界多源竞速替换 | — | 已完成 |
 | ~~交接进度与安装去重~~ | 0.2.8 `handoffIntent` / `upgradePending` / `agentUpgradeGate` / 实时进度 | — | 已完成 |
 | legacy-agents | 老 Agent 无 `upgrade-runner`，`hub/src/sync/agentAutoUpgrade.ts:70-72` 静默 `unsupported`，Hub 与客户端都不产出人工命令；`web/src/routes/settings/machines.tsx:647-651` 反而把按钮藏掉 | M | 无 |
-| log-rotation | launchd 的 `StandardOutPath` 是无上限追加 fd；仓库 `install.sh:192-204` 只生成 guard plist（写 `guard.log`），`launchd-runner.out` 来自遗留 `com.hapi.runner.plist`，没有任何轮转 | M | 无 |
+| log-rotation | launchd 的 `StandardOutPath` 是无上限追加 fd；仓库 `install.sh:192-204` 只生成 guard plist（写 `guard.log`），`launchd-runner.out` 来自遗留 `com.berry.runner.plist`，没有任何轮转 | M | 无 |
 | resuming-metadata | `resuming` 只回给发起方；`resumeTails`/`reopenTails`（`hub/src/sync/syncEngine.ts:1014`）只在内存，刷新后 `useIsMutating`（`web/src/components/SessionChat.tsx:907`）读 false | M | 无 |
 | handoff-ownership | Hub 没有 runner 代际身份：`sessionCache.noteRunnerDeclaredSessions`（`:1339-1367`）只确认“活着”，缺声明退化成 45s/300s 超时（`:1302-1316`），patch 不含原因；`cli/src/runner/run.ts:586-603` 已验证死亡却只落本地墓碑 | M | resuming-metadata（同改 `shared/src/schemas.ts`） |
 | android-auto-upgrade-ui | Hub 已收发 `agentAutoUpgrade`（`hub/src/web/routes/hubSettings.ts:36,162`），Android 契约 `ApiResponses.kt` 的 `HubSettings`/`UpdateHubSettingsRequest` 没有该字段 | M | legacy-agents（共用 `RunnerSkew.kt`） |
@@ -56,7 +56,7 @@
 
 ### 3.2 log-rotation：让共享 fd 有上限（**已落地 2026-12-15**）
 
-落地内容：`cli/src/ui/stdioCap.ts` 的 `adoptInheritedStdio()`（inode 比对认出 supervisor sink → 末 64KiB 搬进会话日志 → `ftruncate`）与 `enforceSinkCap()`（运行期超过 8MB 同样收敛），在 `cli/src/runner/run.ts` 启动时与每次心跳各调一次；本机遗留 `com.hapi.runner.plist` 的 `StandardOutPath/StandardErrorPath` 已迁到 `~/.hapi/logs/launchd-bootstrap.out`（改动只在下次 spawn 生效，**没有重启进程**，备份 `*.bak-pre-stdio-cap-*`）；Linux 用 `deploy/systemd/berry-runner.service.d/40-log-cap.conf` 交给 journald。证明：`cli/src/ui/stdioCap.test.ts` 5 例。
+落地内容：`cli/src/ui/stdioCap.ts` 的 `adoptInheritedStdio()`（inode 比对认出 supervisor sink → 末 64KiB 搬进会话日志 → `ftruncate`）与 `enforceSinkCap()`（运行期超过 8MB 同样收敛），在 `cli/src/runner/run.ts` 启动时与每次心跳各调一次；本机遗留 `com.berry.runner.plist` 的 `StandardOutPath/StandardErrorPath` 已迁到 `~/.hapi/logs/launchd-bootstrap.out`（改动只在下次 spawn 生效，**没有重启进程**，备份 `*.bak-pre-stdio-cap-*`）；Linux 用 `deploy/systemd/berry-runner.service.d/40-log-cap.conf` 交给 journald。证明：`cli/src/ui/stdioCap.test.ts` 5 例。
 
 原设计说明保留如下（含未采纳的可选项）：
 

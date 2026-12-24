@@ -162,7 +162,7 @@ public enum SummaryPatching {
             worktree: metadata.worktree,
             agentSessionId: summaryAgentSessionId(metadata),
             lifecycleState: metadata.lifecycleState,
-            hapiMcpUrl: metadata.hapiMcpUrl
+            berryMcpUrl: metadata.berryMcpUrl
         )
     }
 
@@ -327,7 +327,7 @@ public enum SummaryPatching {
     }
 
     /// `sameSessionSummaryMetadata`: true when the two projections render the
-    /// same list row. Deliberately partial, like the reference — `hapiMcpUrl`
+    /// same list row. Deliberately partial, like the reference — `berryMcpUrl`
     /// is not compared (nothing on the list renders it; a real metadata
     /// change still surfaces through the `metadataVersion` check in
     /// ``isRenderIrrelevantPatch(current:next:)``).

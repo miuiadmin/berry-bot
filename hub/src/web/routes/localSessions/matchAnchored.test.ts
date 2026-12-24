@@ -161,7 +161,7 @@ describe('anchored match: R4/R5 without a cursor', () => {
         expect(result.status).toBe('transcript_diverged')
     })
 
-    it('reports already_in_hapi for a Berry Bot-created session with a delta (R5)', () => {
+    it('reports already_in_berry for a Berry Bot-created session with a delta (R5)', () => {
         const stored = [storedMessage('local-1', 'hello from berry')]
         const result = matchAnchored({
             storedMessages: stored,
@@ -169,7 +169,7 @@ describe('anchored match: R4/R5 without a cursor', () => {
             importPrefix: PREFIX,
             cursor: null
         })
-        expect(result.status).toBe('already_in_hapi')
+        expect(result.status).toBe('already_in_berry')
     })
 
     it('keeps a fully imported transcript unchanged', () => {

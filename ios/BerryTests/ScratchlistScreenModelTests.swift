@@ -15,7 +15,7 @@ final class ScratchlistTestStore: SessionScratchlistStoring {
     var uploadSucceeds = true
     var uploadCount = 0
     @ObservationIgnored var uploadGate: CheckedContinuation<Void, Never>?
-    let uploaded = ScratchlistAttachment(id: "new-photo", filename: "new.txt", mimeType: "text/plain", size: 4, path: "hapi-hub:scratchlist/test/new.txt")
+    let uploaded = ScratchlistAttachment(id: "new-photo", filename: "new.txt", mimeType: "text/plain", size: 4, path: "berry-bot:scratchlist/test/new.txt")
 
     init(entries: [ScratchlistEntry] = []) {
         session.loaded = true

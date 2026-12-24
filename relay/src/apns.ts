@@ -117,7 +117,7 @@ export function truncateCollapseId(collapseId: string): string {
 /**
  * The exact APNs JSON body the relay sends. The alert is a fixed, generic
  * placeholder ("Berry Bot" / "New activity"): the real content travels only inside
- * `hapi.e` as AES-256-GCM ciphertext, and the device's Notification Service
+ * `berry.e` as AES-256-GCM ciphertext, and the device's Notification Service
  * Extension (`mutable-content: 1`) decrypts and rewrites the alert locally.
  * Must match what the iOS NSE and the hub-side client (P1) expect.
  */
@@ -128,7 +128,7 @@ export function buildApnsPayload(envelope: string): string {
             alert: { title: 'Berry Bot', body: 'New activity' },
             sound: 'default'
         },
-        hapi: { v: 1, e: envelope }
+        berry: { v: 1, e: envelope }
     })
 }
 

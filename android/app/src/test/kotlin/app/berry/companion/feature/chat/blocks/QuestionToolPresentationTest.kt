@@ -171,7 +171,7 @@ class QuestionToolPresentationTest {
     private fun dshAnswersRecord(encoded: String, second: List<String> = listOf("One", "Two")) = buildJsonObject {
         put("0", JsonArray(listOf(JsonPrimitive("Production"))))
         put("1", JsonArray(second.map(::JsonPrimitive)))
-        put("__hapi_dsh_ask_user_v1", JsonArray(listOf(JsonPrimitive(encoded))))
+        put("__berry_dsh_ask_user_v1", JsonArray(listOf(JsonPrimitive(encoded))))
     }.toString()
 
     /** Web `AskUserQuestionView`: the versioned batch wins over the flat map — exact labels, custom apart, skips said. */
@@ -208,7 +208,7 @@ class QuestionToolPresentationTest {
     @Test fun nativeAnswersFallBackToTheFlatMapWithoutTheBatch() {
         for (answers in listOf(
             """{"0":["Production"],"1":["One","Two"]}""",
-            """{"0":["Production"],"1":["One","Two"],"__hapi_dsh_ask_user_v1":["not JSON"]}""",
+            """{"0":["Production"],"1":["One","Two"],"__berry_dsh_ask_user_v1":["not JSON"]}""",
         )) {
             val details = questionToolDetails(tool("ask_user_question", dshInput, answers))
             assertTrue(details.hasAnswers)

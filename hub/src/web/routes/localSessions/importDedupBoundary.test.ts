@@ -142,8 +142,8 @@ describe('explicit import vs agent-id dedup', () => {
         engine.handleSessionAlive({ sid: otherMachineSession, time: Date.now() })
         await settle()
 
-        expect(store.sessions.getSessionByNamespace(outcome.hapiSessionId!, 'default')).not.toBeNull()
-        expect(store.messages.getAllMessages(outcome.hapiSessionId!)).toHaveLength(2)
+        expect(store.sessions.getSessionByNamespace(outcome.berrySessionId!, 'default')).not.toBeNull()
+        expect(store.messages.getAllMessages(outcome.berrySessionId!)).toHaveLength(2)
         expect(store.messages.getAllMessages(otherMachineSession)).toHaveLength(2)
     })
 
@@ -165,12 +165,12 @@ describe('explicit import vs agent-id dedup', () => {
         })
         expect(outcome).toMatchObject({ action: 'created', appended: 2 })
         // Create-after-import resumes the imported session on machine A.
-        engine.handleSessionAlive({ sid: outcome.hapiSessionId!, time: Date.now() })
+        engine.handleSessionAlive({ sid: outcome.berrySessionId!, time: Date.now() })
         await settle()
 
         expect(store.sessions.getSessionByNamespace(otherMachineSession, 'default')).not.toBeNull()
         expect(store.messages.getAllMessages(otherMachineSession)).toHaveLength(2)
-        expect(store.messages.getAllMessages(outcome.hapiSessionId!)).toHaveLength(2)
+        expect(store.messages.getAllMessages(outcome.berrySessionId!)).toHaveLength(2)
     })
 
     it('creates a new session next to an archived one for the same Codex thread without touching it', async () => {
@@ -198,8 +198,8 @@ describe('explicit import vs agent-id dedup', () => {
         expect(outcome).toMatchObject({ action: 'created', appended: 2 })
         await settle()
 
-        expect(store.sessions.getSessionByNamespace(outcome.hapiSessionId!, 'default')).not.toBeNull()
-        expect(store.messages.getAllMessages(outcome.hapiSessionId!)).toHaveLength(2)
+        expect(store.sessions.getSessionByNamespace(outcome.berrySessionId!, 'default')).not.toBeNull()
+        expect(store.messages.getAllMessages(outcome.berrySessionId!)).toHaveLength(2)
         const kept = store.sessions.getSessionByNamespace(archived, 'default')
         expect(kept).not.toBeNull()
         expect((kept!.metadata as Record<string, unknown>).lifecycleState).toBe('archived')
@@ -227,8 +227,8 @@ describe('explicit import vs agent-id dedup', () => {
         engine.handleSessionAlive({ sid: otherMachineSession, time: Date.now() })
         await settle()
 
-        expect(store.sessions.getSessionByNamespace(outcome.hapiSessionId!, 'default')).not.toBeNull()
-        expect(store.messages.getAllMessages(outcome.hapiSessionId!)).toHaveLength(2)
+        expect(store.sessions.getSessionByNamespace(outcome.berrySessionId!, 'default')).not.toBeNull()
+        expect(store.messages.getAllMessages(outcome.berrySessionId!)).toHaveLength(2)
         expect(store.messages.getAllMessages(otherMachineSession)).toHaveLength(1)
     })
 })

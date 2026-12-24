@@ -919,7 +919,7 @@ describe('BerryRemoteLauncher', () => {
         vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
-                hapi: {
+                berry: {
                     command: '/usr/local/bin/berry-bot',
                     args: [
                         'mcp',
@@ -964,7 +964,7 @@ describe('BerryRemoteLauncher', () => {
         const bridge = {
             server: { url: 'http://127.0.0.1:9/mcp', stop: vi.fn() },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                berry: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never
         vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce(bridge)

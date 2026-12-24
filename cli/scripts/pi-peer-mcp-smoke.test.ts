@@ -7,10 +7,10 @@ import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { materializePiExtension } from '@/pi/berryExtension';
 
 const PEER_TOOLS = [
-    'mcp__hapi__list_peers',
-    'mcp__hapi__inspect_peer',
-    'mcp__hapi__ping_peer',
-    'mcp__hapi__spawn_peer',
+    'mcp__berry__list_peers',
+    'mcp__berry__inspect_peer',
+    'mcp__berry__ping_peer',
+    'mcp__berry__spawn_peer',
 ] as const;
 
 const PROBE_SOURCE = `// Temporary probe for the opt-in Berry Bot Pi RPC + MCP smoke test.
@@ -199,12 +199,12 @@ runSmoke('Pi RPC + Berry Bot MCP opt-in smoke', () => {
         for (const name of PEER_TOOLS) {
             expect(result.activeTools).toContain(name);
         }
-        expect(result.activeTools).not.toContain('mcp__hapi__change_title');
-        expect(result.activeTools).not.toContain('mcp__hapi__display_image');
-        expect(result.activeTools).not.toContain('mcp__hapi__display_video');
-        expect(result.activeTools).not.toContain('mcp__hapi__display_media');
+        expect(result.activeTools).not.toContain('mcp__berry__change_title');
+        expect(result.activeTools).not.toContain('mcp__berry__display_image');
+        expect(result.activeTools).not.toContain('mcp__berry__display_video');
+        expect(result.activeTools).not.toContain('mcp__berry__display_media');
         expect(result.mcpServers).toEqual(expect.arrayContaining([
-            expect.objectContaining({ name: 'hapi' }),
+            expect.objectContaining({ name: 'berry' }),
         ]));
     }, 35_000);
 });

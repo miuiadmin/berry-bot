@@ -310,7 +310,7 @@ describe('SessionReceiptService: what settles a receipt', () => {
         h.advance(RECEIPT_IDLE_AFTER_READ_MS - MINUTE + 1)
         h.fire()
         await settle()
-        expect(h.sent.map((entry) => entry.localId)).toEqual([h.sent[0].localId, `hapi-receipt:${other.id}`])
+        expect(h.sent.map((entry) => entry.localId)).toEqual([h.sent[0].localId, `berry-receipt:${other.id}`])
     })
 
     // A reply that is settled and only waiting for its parent to wake must not be held up by the worker's next job.

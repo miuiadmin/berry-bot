@@ -16,7 +16,7 @@ Berry Bot keeps its state in one directory, `~/.berry-bot` by default (override 
 `settings.json` in that directory. For existing installs, `BERRY_HOME` takes
 precedence over the legacy `HAPI_HOME`; if neither is set and `~/.berry-bot`
 does not exist, an existing `~/.hapi` directory is reused. Without `DB_PATH`,
-the hub reuses `hapi.db` when that directory has no `berry.db`.
+the hub reuses `berry.db` when that directory has no `berry.db`.
 
 ```
 ~/.berry-bot/

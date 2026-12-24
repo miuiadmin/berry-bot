@@ -286,7 +286,7 @@ describe('shared history projection', () => {
                 id: 'turn',
                 status: 'completed',
                 items: [{
-                    id: 'rename', type: 'mcpToolCall', server: 'hapi', tool: 'change_title',
+                    id: 'rename', type: 'mcpToolCall', server: 'berry', tool: 'change_title',
                     status: 'completed', arguments: { title: 'Source title' }, result: { Ok: { title: 'Source title' } }
                 }]
             }]

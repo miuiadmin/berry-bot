@@ -43,8 +43,6 @@ import {
     UpdateModelCatalogSourceRequestSchema,
     catalogKeyEnvName,
     catalogRouteName,
-    canonicalCatalogKeyEnv,
-    canonicalCatalogRoute,
     claudeCatalogValue,
     claudeModelString,
     dshModelValue,
@@ -70,22 +68,22 @@ describe('model catalog contract', () => {
     it('names the dsh route and the key variable of a source, and finds the source again', () => {
         expect(catalogRouteName(SOURCE_ID)).toBe('berry-1a2b3c4d')
         expect(CATALOG_DSH_ROUTE_PATTERN.test(catalogRouteName(SOURCE_ID))).toBe(true)
+        expect(CATALOG_DSH_ROUTE_PATTERN.test('hapi-1a2b3c4d')).toBe(false)
         expect(catalogKeyEnvName(SOURCE_ID)).toBe('BERRY_DSH_KEY_1a2b3c4d')
         expect(CATALOG_DSH_KEY_ENV_PATTERN.test(catalogKeyEnvName(SOURCE_ID))).toBe(true)
         expect(sourceIdOfCatalogRoute('berry-1a2b3c4d')).toBe(SOURCE_ID)
-        expect(sourceIdOfCatalogRoute('hapi-1a2b3c4d')).toBe(SOURCE_ID)
-        expect(canonicalCatalogRoute('hapi-1a2b3c4d')).toBe('berry-1a2b3c4d')
-        expect(canonicalCatalogKeyEnv('HAPI_DSH_KEY_1a2b3c4d')).toBe('BERRY_DSH_KEY_1a2b3c4d')
-        expect(CATALOG_DSH_KEY_ENV_PATTERN.test('HAPI_DSH_KEY_1a2b3c4d')).toBe(true)
+        expect(sourceIdOfCatalogRoute('berry-1a2b3c4d')).toBe(SOURCE_ID)
+        expect(CATALOG_DSH_KEY_ENV_PATTERN.test(catalogKeyEnvName(SOURCE_ID))).toBe(true)
+        expect(CATALOG_DSH_KEY_ENV_PATTERN.test('HAPI_DSH_KEY_1a2b3c4d')).toBe(false)
         expect(sourceIdOfCatalogRoute('deepseek-official')).toBeNull()
-        expect(sourceIdOfCatalogRoute('hapi-1A2B3C4D')).toBeNull()
+        expect(sourceIdOfCatalogRoute('berry-1A2B3C4D')).toBeNull()
         expect(sourceIdOfCatalogRoute('berry-1A2B3C4D')).toBeNull()
     })
 
     it('encodes and decodes the values the pickers hand back', () => {
-        const value = dshModelValue('hapi-1a2b3c4d', 'glm-5.4')
-        expect(value).toBe('["hapi-1a2b3c4d","glm-5.4"]')
-        expect(parseDshModelValue(value)).toEqual({ route: 'hapi-1a2b3c4d', modelId: 'glm-5.4' })
+        const value = dshModelValue('berry-1a2b3c4d', 'glm-5.4')
+        expect(value).toBe('["berry-1a2b3c4d","glm-5.4"]')
+        expect(parseDshModelValue(value)).toEqual({ route: 'berry-1a2b3c4d', modelId: 'glm-5.4' })
         expect(parseDshModelValue('glm-5.4')).toBeNull()
         expect(parseDshModelValue('["only-one"]')).toBeNull()
         expect(parseDshModelValue('["a","b","c"]')).toBeNull()
@@ -248,7 +246,7 @@ describe('model catalog contract', () => {
             dsh: {
                 own: { config: { maxTokens: 256000 }, models: [{ id: 'glm-5.3', name: 'GLM 5.3' }] },
                 routes: [{
-                    route: 'hapi-1a2b3c4d', displayName: 'home', sourceId: SOURCE_ID, baseUrl: URL_, apiKeyEnv: 'HAPI_DSH_KEY_1a2b3c4d',
+                    route: 'berry-1a2b3c4d', displayName: 'home', sourceId: SOURCE_ID, baseUrl: URL_, apiKeyEnv: 'BERRY_DSH_KEY_1a2b3c4d',
                     api: 'openai-responses', provider: { reasoning: 'high' },
                     models: [{ id: 'gpt-x' }], rawModels: { 'gpt-x': { id: 'gpt-x', name: 'GPT X', maxTokens: 128000 } },
                     keyHere: true,
@@ -279,7 +277,7 @@ describe('model catalog contract', () => {
         const session = {
             catalogRevision: 3,
             claude: { sourceId: SOURCE_ID, env: { ANTHROPIC_BASE_URL: 'https://hub.example.com/cli', ANTHROPIC_AUTH_TOKEN: 'a-session-token', ANTHROPIC_MODEL: 'glm-5.4[1m]' }, framed: true },
-            dsh: { routes: [{ route: 'hapi-1a2b3c4d', displayName: 'home', baseUrl: 'https://hub.example.com/cli', apiKeyEnv: 'HAPI_DSH_KEY_1a2b3c4d', apiKey: 'a-session-token', models: [{ id: 'glm-5.4', name: 'GLM 5.4' }], framed: true }] },
+            dsh: { routes: [{ route: 'berry-1a2b3c4d', displayName: 'home', baseUrl: 'https://hub.example.com/cli', apiKeyEnv: 'BERRY_DSH_KEY_1a2b3c4d', apiKey: 'a-session-token', models: [{ id: 'glm-5.4', name: 'GLM 5.4' }], framed: true }] },
         }
         expect(SessionLaunchPlanSchema.parse(session)).toEqual(session)
         // Without the mark: a gateway the machine holds the key of, started the way it always was.
@@ -330,11 +328,11 @@ describe('model catalog contract', () => {
     it('names the entry a session calls, the frames of its answer, and the limits of a call', () => {
         expect(MODEL_CALL_PREFIX).toBe('/cli/model-call/')
         expect(MODEL_RELAY_FRAME).toEqual({ HEAD: 1, DATA: 2, KEEP_ALIVE: 3, END: 4, ERROR: 5, DATA_ZSTD: 6 })
-        expect(MODEL_RELAY_BODY_ENCODING_HEADER).toBe('x-hapi-relay-body-encoding')
-        expect(MODEL_RELAY_RAW_BYTES_HEADER).toBe('x-hapi-relay-raw-bytes')
-        expect(MODEL_RELAY_MODEL_HEADER).toBe('x-hapi-relay-model')
-        expect(MODEL_RELAY_CAPS_HEADER).toBe('x-hapi-relay-caps')
-        expect(MODEL_RELAY_ACCEPT_ENCODING_HEADER).toBe('x-hapi-relay-accept-encoding')
+        expect(MODEL_RELAY_BODY_ENCODING_HEADER).toBe('x-berry-relay-body-encoding')
+        expect(MODEL_RELAY_RAW_BYTES_HEADER).toBe('x-berry-relay-raw-bytes')
+        expect(MODEL_RELAY_MODEL_HEADER).toBe('x-berry-relay-model')
+        expect(MODEL_RELAY_CAPS_HEADER).toBe('x-berry-relay-caps')
+        expect(MODEL_RELAY_ACCEPT_ENCODING_HEADER).toBe('x-berry-relay-accept-encoding')
         expect(MODEL_RELAY_REQ_ZSTD_MIN_BYTES).toBe(4 * 1024)
         expect(MODEL_RELAY_DOWN_COALESCE_MS).toBe(20)
         expect(MODEL_RELAY_DOWN_COALESCE_MAX_BYTES).toBe(4 * 1024)
@@ -428,7 +426,7 @@ describe('model catalog contract', () => {
         expect(REQUIRED_MACHINE_CAPABILITIES).not.toContain(MACHINE_CAPABILITIES.ModelCatalogBesideOwnRoutes)
         // A plan may name the machine's own routes to write back: the name of a route is the machine's own, never one the hub gives its routes.
         expect(ModelLaunchPlanSchema.safeParse({ catalogRevision: 1, dsh: { routes: [], ownRoutes: [{ route: 'gateway', config: { apiKeyEnv: 'A_KEY' }, models: [{ model: { id: 'm' }, raw: { id: 'm' } }] }] } }).success).toBe(true)
-        expect(ModelLaunchPlanSchema.safeParse({ catalogRevision: 1, dsh: { routes: [], ownRoutes: [{ route: 'hapi-aaaaaaaa', config: {}, models: [] }] } }).success).toBe(false)
+        expect(ModelLaunchPlanSchema.safeParse({ catalogRevision: 1, dsh: { routes: [], ownRoutes: [{ route: 'berry-aaaaaaaa', config: {}, models: [] }] } }).success).toBe(false)
         expect(ModelLaunchPlanSchema.safeParse({ catalogRevision: 1, dsh: { routes: [], ownRoutes: [{ route: 'gateway', config: {}, models: [{ model: { id: 'm' }, extra: true }] }] } }).success).toBe(false)
         // The read of shape 3 takes each route whole; a route reduced as in shape 2 is not one of it.
         expect(CollectModelSetupRequestSchema.safeParse({ shape: 3 }).success).toBe(true)

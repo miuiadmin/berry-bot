@@ -9,7 +9,7 @@ import type { SessionSummary } from '../src/types/api'
 import '../src/index.css'
 
 const requestedLocale = new URLSearchParams(location.search).get('lang')
-if (requestedLocale) localStorage.setItem('hapi-lang', requestedLocale)
+if (requestedLocale) localStorage.setItem('berry-lang', requestedLocale)
 
 const base = {
     active: true,

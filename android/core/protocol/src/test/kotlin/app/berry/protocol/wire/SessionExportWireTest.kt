@@ -55,7 +55,7 @@ class SessionExportWireTest {
               "createdAt": 1700000001000,
               "updatedAt": 1700000001000,
               "attachments": [
-                { "id": "a1", "filename": "n.txt", "mimeType": "text/plain", "size": 12, "path": "hapi-hub:scratchlist/a1" }
+                { "id": "a1", "filename": "n.txt", "mimeType": "text/plain", "size": 12, "path": "berry-bot:scratchlist/a1" }
               ]
             }
           ]

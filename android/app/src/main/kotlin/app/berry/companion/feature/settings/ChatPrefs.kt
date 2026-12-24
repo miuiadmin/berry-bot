@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
- * Composer Enter-key behavior (web `hapi-composer-enter-behavior`:
+ * Composer Enter-key behavior (web `berry-composer-enter-behavior`:
  * `'send' | 'newline'`). The web hook defaults to `'send'` because desktop
  * keyboards keep Shift+Enter for newlines; Android stores `'newline'` as the
  * absent-key default instead — a soft keyboard with an IME Send action offers
@@ -36,7 +36,7 @@ enum class ComposerEnterBehavior(val storageKey: String) {
 }
 
 /**
- * Chat surface colors (web `hapi-tool-group-bg` / `hapi-user-message-bg`):
+ * Chat surface colors (web `berry-tool-group-bg` / `berry-user-message-bg`):
  * the shared presets `'default' | 'soft-blue' | 'soft-green' | 'soft-yellow'`
  * (stored bare, the web's `preset:` prefix dropped) or a free custom hex as
  * `custom:#rrggbb` — normalized to lower case, as the web's
@@ -120,7 +120,7 @@ data class ChatSettings(
     val enterBehavior: ComposerEnterBehavior = ComposerEnterBehavior.NEWLINE,
     /**
      * Fold reasoning blocks to the subdued one-liner initially (web
-     * `hapi-reasoning-collapsed`, hook default `false`). Android stores
+     * `berry-reasoning-collapsed`, hook default `false`). Android stores
      * `true`: the web twin only auto-expands reasoning while it streams and
      * keeps resumed blocks folded (its per-card state starts closed), while
      * the Android block has no streaming state — collapsed is the shipped
@@ -129,19 +129,19 @@ data class ChatSettings(
     val reasoningCollapsed: Boolean = true,
     /**
      * Fold plan-proposal tool cards initially (web
-     * `hapi-codex-exploration-collapsed`, hook default `true` — it targets the
+     * `berry-codex-exploration-collapsed`, hook default `true` — it targets the
      * web's collapsible exploration *groups*). Plan-proposal cards are the
      * only inline-foldable tool content on Android (groups and ordinary calls
      * open the inspector), and they shipped expanded, so the stored default
      * keeps that.
      */
     val toolCardsCollapsed: Boolean = false,
-    /** Grouped tool-use card surface (web `hapi-tool-group-bg`, default `'default'`). */
+    /** Grouped tool-use card surface (web `berry-tool-group-bg`, default `'default'`). */
     val toolGroupBackground: ChatSurfaceColor = ChatSurfaceColor.DEFAULT,
-    /** User message bubble surface (web `hapi-user-message-bg`, default `'default'`). */
+    /** User message bubble surface (web `berry-user-message-bg`, default `'default'`). */
     val userMessageBackground: ChatSurfaceColor = ChatSurfaceColor.DEFAULT,
     /**
-     * Concise view (web `hapi-concise-chat-mode`, hook default `false`): the
+     * Concise view (web `berry-concise-chat-mode`, hook default `false`): the
      * thread keeps what the user said and the agent's final replies; tool
      * calls, reasoning and progress narration are hidden. A preference of this
      * device, as on the web — the header's toggle and the settings page's

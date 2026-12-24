@@ -159,7 +159,7 @@ class SessionExportMarkdownTest {
                     "createdAt": 1700000001000,
                     "updatedAt": 1700000001000,
                     "attachments": [
-                      { "id": "a1", "filename": "notes.txt", "mimeType": "text/plain", "size": 2048, "path": "hapi-hub:scratchlist/a1" }
+                      { "id": "a1", "filename": "notes.txt", "mimeType": "text/plain", "size": 2048, "path": "berry-bot:scratchlist/a1" }
                     ]
                   }
                 ]

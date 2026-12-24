@@ -59,7 +59,7 @@ public struct SessionSummaryMetadata: Codable, Equatable, Sendable {
     /// Native agent session id resolved per flavor by the hub.
     public var agentSessionId: String?
     public var lifecycleState: String?
-    public var hapiMcpUrl: String?
+    public var berryMcpUrl: String?
 
     public init(
         name: String? = nil,
@@ -71,7 +71,7 @@ public struct SessionSummaryMetadata: Codable, Equatable, Sendable {
         worktree: WorktreeMetadata? = nil,
         agentSessionId: String? = nil,
         lifecycleState: String? = nil,
-        hapiMcpUrl: String? = nil
+        berryMcpUrl: String? = nil
     ) {
         self.name = name
         self.promptTitle = promptTitle
@@ -82,7 +82,7 @@ public struct SessionSummaryMetadata: Codable, Equatable, Sendable {
         self.worktree = worktree
         self.agentSessionId = agentSessionId
         self.lifecycleState = lifecycleState
-        self.hapiMcpUrl = hapiMcpUrl
+        self.berryMcpUrl = berryMcpUrl
     }
 }
 

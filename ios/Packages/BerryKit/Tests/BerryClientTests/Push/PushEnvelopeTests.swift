@@ -2,7 +2,7 @@ import Foundation
 import BerryClient
 import Testing
 
-/// The normative `hapi-push-v1` test vector (shared with the hub producer;
+/// The normative `berry-push-v1` test vector (shared with the hub producer;
 /// also published as `shared/fixtures/push/envelope-v1.json`). Hardcoded so
 /// this suite stands alone: key = bytes 0x00…0x1f, nonce = bytes 0x00…0x0b.
 enum PushVector {
@@ -12,7 +12,7 @@ enum PushVector {
         #"{"body":"Ready for input","contractVersion":"1","sessionId":"s1","title":"HAPI","type":"ready"}"#
     static let envelopeBase64 =
         "AAECAwQFBgcICQoLPCC0dKGc4CGvE/Lq1ZBYC+ykp12eCyoIGkvH5nIHdMBgc9qqyrNh8RvKXdeqtgoUzCoF/im/"
-        + "zLR28wgjOpDEzNweshOnvUNDJnbiL7/GLMQa/rASE0FpSo+Y/6gB0sShxRvIOvgJGpKK+MjRlFlu"
+        + "zLR28wgjOpDEzNweshOnvUNDJnbiL7/GLMQa/rASE0FpSo+Y/6gB0sRMbo1oomDA2b2S7O98BGGH"
 
     /// The vector envelope with the byte at `index` XOR-flipped.
     static func tampered(at index: Int) -> String {
@@ -22,7 +22,7 @@ enum PushVector {
     }
 }
 
-@Suite("Push envelope (hapi-push-v1)")
+@Suite("Push envelope (berry-push-v1)")
 struct PushEnvelopeTests {
     // MARK: - Structural validation (runs everywhere)
 

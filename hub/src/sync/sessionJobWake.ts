@@ -26,7 +26,7 @@ export function isTerminalJobStatus(status: AttachedJobStatus): boolean {
  * Only a real CLI `messages-consumed` ACK confirms delivery; rows stay queued
  * and replayable across `session-end` so an unconsumed wake is never lost.
  */
-export const JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX = 'hapi-job-wake:'
+export const JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX = 'berry-job-wake:'
 
 export function buildJobWakeLocalId(jobKey: string, claimId: string): string {
     return `${JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX}${jobKey}:${claimId}`

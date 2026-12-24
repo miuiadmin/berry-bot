@@ -72,9 +72,9 @@ describe('relay end to end (mock APNs)', () => {
         const seen = mock.requests[0]!
         expect(seen.headers[':path']).toBe(`/3/device/${TOKEN}`) // lowercased
         expect(seen.headers['apns-collapse-id']).toBe('sess-1')
-        const body = JSON.parse(seen.body) as { hapi: { v: number; e: string } }
-        expect(body.hapi.v).toBe(1)
-        expect(body.hapi.e).toBe(ENVELOPE)
+        const body = JSON.parse(seen.body) as { berry: { v: number; e: string } }
+        expect(body.berry.v).toBe(1)
+        expect(body.berry.e).toBe(ENVELOPE)
     })
 
     test('an APNs Unregistered answer surfaces as 410 unregistered', async () => {

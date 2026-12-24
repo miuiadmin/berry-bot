@@ -584,7 +584,7 @@ describe('installCursorNotifyRuleOverlay', () => {
         const excludePath = join(cwd, '.git', 'info', 'exclude');
         mkdirSync(dirname(excludePath), { recursive: true });
         writeFileSync(excludePath, '', 'utf-8');
-        const excludeLock = `${excludePath}.hapi-notify.lock`;
+        const excludeLock = `${excludePath}.berry-notify.lock`;
         writeFileSync(
             excludeLock,
             JSON.stringify({ pid: 2_147_483_646, token: 'dead-exclude-owner' }),

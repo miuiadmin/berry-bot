@@ -592,7 +592,7 @@ export type ScriptLaunchResponse = {
     codexClientAvailable?: boolean
     syncedCount?: number
     sessionIds?: string[]
-    hapiSessionIds?: string[]
+    berrySessionIds?: string[]
 } | {
     success: false
     error: string
@@ -603,7 +603,7 @@ export type ScriptLaunchResponse = {
     codexClientAvailable?: boolean
     syncedCount?: number
     sessionIds?: string[]
-    hapiSessionIds?: string[]
+    berrySessionIds?: string[]
 }
 
 export function stableSerialize(value: unknown): string {
@@ -709,7 +709,7 @@ export function isImportCandidateReusable(candidate: ImportCandidate): boolean {
 
 export type CodexDuplicateSessionGroup = {
     codexSessionId: string
-    hapiSessionIds: string[]
+    berrySessionIds: string[]
     canonicalSessionId?: string
     removedSessionIds?: string[]
 }
@@ -904,7 +904,7 @@ async function mergeSingleDuplicateCodexSessionGroup(options: {
 
     return {
         codexSessionId: options.group.codexSessionId,
-        hapiSessionIds: sessionStates.map((candidate) => candidate.sessionId),
+        berrySessionIds: sessionStates.map((candidate) => candidate.sessionId),
         canonicalSessionId: canonical.sessionId,
         removedSessionIds
     }

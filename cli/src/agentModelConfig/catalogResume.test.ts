@@ -16,7 +16,7 @@ describe('a stored model value that names a model of the hub\'s catalog', () => 
         expect(catalogModelValue('claude', 'opus[1m]')).toBeNull()
         expect(catalogModelValue('claude', 'src_bbbbbbbb:')).toBeNull()
         expect(catalogModelValue('dsh', '["deepseek-official","m1"]')).toBeNull()
-        expect(catalogModelValue('dsh', '["hapi-BBBBBBBB","m1"]')).toBeNull()
+        expect(catalogModelValue('dsh', '["berry-BBBBBBBB","m1"]')).toBeNull()
         expect(catalogModelValue('dsh', 'not a pair')).toBeNull()
         expect(catalogModelValue('codex', 'src_bbbbbbbb:made-up-model')).toBeNull()
         expect(catalogModelValue('claude', null)).toBeNull()

@@ -361,8 +361,8 @@ struct NewSessionLogicTests {
 /// `chosenModelOutOfReach`). Every name here is made up.
 @Suite("New-session chosen model out of reach")
 struct NewSessionChosenModelTests {
-    private let away = #"["hapi-bbbbbbbb","b-second"]"#
-    private let gone = #"["hapi-cccccccc","made-up-gone"]"#
+    private let away = #"["berry-bbbbbbbb","b-second"]"#
+    private let gone = #"["berry-cccccccc","made-up-gone"]"#
 
     /// The machine's dsh list, with the remembered model's gateway away.
     private func list() -> AgentModelsResponse {

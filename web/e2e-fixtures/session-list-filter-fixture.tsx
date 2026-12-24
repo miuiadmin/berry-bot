@@ -9,7 +9,7 @@ import type { SessionSummary } from '../src/types/api'
 import '../src/index.css'
 
 const lang = new URLSearchParams(location.search).get('lang')
-if (lang) localStorage.setItem('hapi-lang', lang)
+if (lang) localStorage.setItem('berry-lang', lang)
 const sessions = [
     ['match', 'Berry Bot filter integration', 'mint', true, true, 9],
     ['read', 'Reviewed draft', 'mint', true, false, 9],

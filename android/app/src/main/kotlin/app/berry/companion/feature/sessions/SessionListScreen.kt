@@ -1737,7 +1737,7 @@ internal fun SessionRows(
      */
     textQueryActive: Boolean = false,
     /**
-     * Smooth list indicators (Display settings, web `hapi-smooth-list-indicators`):
+     * Smooth list indicators (Display settings, web `berry-smooth-list-indicators`):
      * on, the dots breathe and the spinner turns on the ticker; off, they keep
      * a still colour — the strictest power saving, as the web's setting says.
      */
@@ -2363,7 +2363,7 @@ private data class SessionRowDisplayPrefs(
 private val LocalSessionRowDisplayPrefs = androidx.compose.runtime.compositionLocalOf { SessionRowDisplayPrefs() }
 
 /**
- * Smooth list indicators (Display settings, web `hapi-smooth-list-indicators`,
+ * Smooth list indicators (Display settings, web `berry-smooth-list-indicators`,
  * on by default): what [breathingAlpha] and the pulse dots read. Default true
  * keeps every host that does not set it (specimens, previews) as it was.
  */

@@ -33,14 +33,14 @@ export const BOT_BERRY_CLI_ALLOWED_TOOLS: readonly string[] = [
 ]
 
 /**
- * The berry-bot MCP peer tools a bot calls without a prompt (`mcp__hapi__<name>`).
+ * The berry-bot MCP peer tools a bot calls without a prompt (`mcp__berry__<name>`).
  * `list_peers` is auto-approved for every session already; these three target
  * another session and prompt everyone else.
  */
 export const BOT_BERRY_PEER_TOOL_NAMES: readonly string[] = ['spawn_peer', 'ping_peer', 'inspect_peer']
 
 /**
- * `mcp__hapi__*` entries for the peer tools. With `registeredToolNames` (the
+ * `mcp__berry__*` entries for the peer tools. With `registeredToolNames` (the
  * session's actual MCP catalog) only tools that exist are named, so a
  * session with peer tools disabled advertises nothing stale.
  */
@@ -48,7 +48,7 @@ export function botPeerMcpAllowedTools(registeredToolNames?: readonly string[]):
     const registered = registeredToolNames ? new Set(registeredToolNames) : null
     return BOT_BERRY_PEER_TOOL_NAMES
         .filter((name) => !registered || registered.has(name))
-        .map((name) => `mcp__hapi__${name}`)
+        .map((name) => `mcp__berry__${name}`)
 }
 
 /**

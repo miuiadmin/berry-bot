@@ -78,7 +78,7 @@ fields have the same format. The relay calls FCM HTTP v1 for its configured
 project, using cached OAuth credentials and the following data-only message:
 
 ```json
-{"message":{"token":"<FCM token>","data":{"hapi_v":"1","hapi_e":"<envelope>"},"android":{"priority":"HIGH","restricted_package_name":"com.berry.bot"}}}
+{"message":{"token":"<FCM token>","data":{"berry_v":"1","berry_e":"<envelope>"},"android":{"priority":"HIGH","restricted_package_name":"com.berry.bot"}}}
 ```
 
 Priority `5` maps to `NORMAL`, `10` to `HIGH`. No `notification` or

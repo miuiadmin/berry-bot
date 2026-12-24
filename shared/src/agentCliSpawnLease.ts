@@ -32,7 +32,7 @@ function sleepMsSync(ms: number): void {
 }
 
 function spawnLockfilePath(lockTarget: string): string {
-    return `${lockTarget}.hapi.lock`
+    return `${lockTarget}.berry.lock`
 }
 
 function lockOptions(lockTarget: string): {

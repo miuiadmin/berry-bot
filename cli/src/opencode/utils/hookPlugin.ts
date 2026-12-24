@@ -92,7 +92,7 @@ function buildPluginSource(hookUrl: string, token: string): string {
         "            method: 'POST',",
         '            headers: {',
         "                'Content-Type': 'application/json',",
-        "                'x-hapi-hook-token': HOOK_TOKEN",
+        "                'x-berry-hook-token': HOOK_TOKEN",
         '            },',
         '            body',
         '        });',

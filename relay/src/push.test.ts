@@ -141,7 +141,7 @@ describe('POST /v1/push forwarding', () => {
                 alert: { title: 'Berry Bot', body: 'New activity' },
                 sound: 'default'
             },
-            hapi: { v: 1, e: ENVELOPE }
+            berry: { v: 1, e: ENVELOPE }
         })
     })
 

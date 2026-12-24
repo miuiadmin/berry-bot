@@ -31,10 +31,7 @@ set -euo pipefail
 # ---- the defaults a hub of ours is installed with -----------------------------
 SERVICE="berry-hub"
 BIN="/usr/local/bin/berry-bot"
-DATA_DIR="${BERRY_HOME:-${HAPI_HOME:-/root/.berry-bot}}"
-if [ -z "${BERRY_HOME:-}${HAPI_HOME:-}" ] && [ ! -e "$DATA_DIR" ] && [ -d /root/.hapi ]; then
-    DATA_DIR=/root/.hapi
-fi
+DATA_DIR="${BERRY_HOME:-/root/.berry-bot}"
 HEALTH_URL="http://127.0.0.1:3006/health"
 TAG=""
 ASSET=""
@@ -133,9 +130,6 @@ DROPIN_DIR="${SWAP_DROPIN_DIR:-/etc/systemd/system/${SERVICE}.service.d}"
 [ -n "$EXPECT_VERSION" ] || EXPECT_VERSION="$TAG"
 SETTINGS="$DATA_DIR/settings.json"
 DB="${DB_PATH:-$DATA_DIR/berry.db}"
-if [ -z "${DB_PATH:-}" ] && [ ! -e "$DB" ] && [ -f "$DATA_DIR/hapi.db" ]; then
-    DB="$DATA_DIR/hapi.db"
-fi
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 BACKUP_BIN="${BIN}.bak.pre-${TAG}-prev"
 DROPIN_BUILD_TAG="$DROPIN_DIR/20-build-tag.conf"

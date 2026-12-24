@@ -276,7 +276,7 @@ if (cachedReentry) {
     if (!cachedOldest || !cachedNewest) throw new Error('Expected cached fixture messages')
     const oldestPosition = positionOf(cachedOldest)
     const newestPosition = positionOf(cachedNewest)
-    sessionStorage.setItem(`hapi:message-window:v2:${SESSION_ID}`, JSON.stringify({
+    sessionStorage.setItem(`berry:message-window:v2:${SESSION_ID}`, JSON.stringify({
         messages: cachedMessages,
         hasMore: true,
         oldestPositionAt: oldestPosition.at,

@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /**
- * The URI schemes the user chose to always allow (web `hapi-allowed-schemes`
+ * The URI schemes the user chose to always allow (web `berry-allowed-schemes`
  * in localStorage, `markdown-text.tsx`'s `useAllowedSchemes`): a
  * [HrefDecision.ConfirmFirst] link of an allowed scheme opens without the
  * dialog. [allowed] is already sanitised — a deny-listed scheme is never in
@@ -68,6 +68,6 @@ class DataStoreAllowedLinkSchemes(private val dataStore: DataStore<Preferences>)
 
     companion object {
         /** Web `STORAGE_KEY`, as the preference's name. */
-        val KEY = stringSetPreferencesKey("hapi-allowed-schemes")
+        val KEY = stringSetPreferencesKey("berry-allowed-schemes")
     }
 }

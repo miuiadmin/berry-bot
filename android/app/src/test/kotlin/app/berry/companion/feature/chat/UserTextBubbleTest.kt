@@ -99,7 +99,7 @@ class UserTextBubbleTest {
     }
 
     @Test fun `a translation failure marks a task prompt without making it a failed send`() {
-        mount(prompt("Untranslated prompt", localId = "hapi-task:one:1", meta = JsonObject(mapOf("translationFailed" to JsonPrimitive(true)))))
+        mount(prompt("Untranslated prompt", localId = "berry-task:one:1", meta = JsonObject(mapOf("translationFailed" to JsonPrimitive(true)))))
 
         compose.onNodeWithTag("chat-user-from-task").assertExists()
         compose.onNodeWithText("Not translated").assertExists()

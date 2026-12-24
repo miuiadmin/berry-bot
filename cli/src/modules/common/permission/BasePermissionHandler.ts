@@ -37,7 +37,7 @@ export type AutoApprovalRuleSet = {
 const AUTO_APPROVE_TOOL_NAME_HINTS = [
     'change_title',
     'happy__change_title',
-    'hapi_change_title',  // OpenCode MCP tool pattern
+    'berry_change_title',  // OpenCode MCP tool pattern
     'geminireasoning',
     'codexreasoning',
     'think',
@@ -48,16 +48,16 @@ const AUTO_APPROVE_EXACT_TOOL_NAMES = new Set([
     // approval prompt (if the flavor raises one for the MCP call) so the
     // user only answers the question card itself, never a double prompt.
     'ask_user_question',
-    'mcp__hapi__ask_user_question',
+    'mcp__berry__ask_user_question',
     'skill_lookup',
-    'hapi_skill_lookup',
+    'berry_skill_lookup',
     'happy__skill_lookup',
-    'mcp__hapi__skill_lookup',
+    'mcp__berry__skill_lookup',
     // Discovery shortlist only (id/active/flavor/name) - same as ping-peer --list.
     'list_peers',
-    'hapi_list_peers',
+    'berry_list_peers',
     'happy__list_peers',
-    'mcp__hapi__list_peers',
+    'mcp__berry__list_peers',
     // ACP permission requests often surface MCP tool title, not the snake_case name.
     'list peer sessions'
 ]);
@@ -76,9 +76,9 @@ const BERRY_LINK_PR_TOOL_NAMES = new Set([
     'link_pr',
     'link pull request',
     'happy__link_pr',
-    'hapi_link_pr',
-    'hapi__link_pr',
-    'mcp__hapi__link_pr',
+    'berry_link_pr',
+    'berry__link_pr',
+    'mcp__berry__link_pr',
     'mcp__happy__link_pr'
 ]);
 
@@ -156,7 +156,7 @@ export function isUnclassifiablePermissionRequest(request: {
  * Exact allowlist match for a derived tool name, tolerating tagged bridge
  * forms. Hermes mounts editor MCP tools under a per-session tag — the model
  * (and therefore the tool_call title / derived name) sees
- * `mcp__editor_hapi_<8-hex-tag>__ask_user_question` — so an allowlist entry
+ * `mcp__editor_berry_<8-hex-tag>__ask_user_question` — so an allowlist entry
  * must also match as a `__`-delimited SEGMENT of the derived name. Only the
  * exact-name set is segment-matched; substring hint rules stay whole-name.
  */

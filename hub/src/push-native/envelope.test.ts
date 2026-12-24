@@ -20,7 +20,7 @@ import {
 const VECTOR_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
 const VECTOR_NONCE = Buffer.from(Array.from({ length: 12 }, (_, i) => i))
 const VECTOR_PLAINTEXT = '{"body":"Ready for input","contractVersion":"1","sessionId":"s1","title":"HAPI","type":"ready"}'
-const VECTOR_ENVELOPE = 'AAECAwQFBgcICQoLPCC0dKGc4CGvE/Lq1ZBYC+ykp12eCyoIGkvH5nIHdMBgc9qqyrNh8RvKXdeqtgoUzCoF/im/zLR28wgjOpDEzNweshOnvUNDJnbiL7/GLMQa/rASE0FpSo+Y/6gB0sShxRvIOvgJGpKK+MjRlFlu'
+const VECTOR_ENVELOPE = 'AAECAwQFBgcICQoLPCC0dKGc4CGvE/Lq1ZBYC+ykp12eCyoIGkvH5nIHdMBgc9qqyrNh8RvKXdeqtgoUzCoF/im/zLR28wgjOpDEzNweshOnvUNDJnbiL7/GLMQa/rASE0FpSo+Y/6gB0sRMbo1oomDA2b2S7O98BGGH'
 
 describe('push envelope v1', () => {
     it('reproduces the normative test vector exactly', () => {

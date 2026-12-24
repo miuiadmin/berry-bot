@@ -1027,7 +1027,7 @@ describe('formatScheduledTime', () => {
 describe('prompts inserted by a task', () => {
     it('labels a task prompt and offers only Skip, never Edit or Steer', () => {
         const api = { steerMessage: mocks.steerMessage } as unknown as ApiClient
-        renderQueuedMessage(null, null, 0, true, api, { localId: 'hapi-task:task-1:2' })
+        renderQueuedMessage(null, null, 0, true, api, { localId: 'berry-task:task-1:2' })
         expect(screen.getByText('queuedMessages.fromTask')).toBeTruthy()
         const menu = openThreadMenu()
         expect(menu.getByRole('button', { name: 'queuedMessages.skipTaskPrompt' })).toBeTruthy()
@@ -1040,7 +1040,7 @@ describe('prompts inserted by a task', () => {
 
     it('offers verification, not manual retry, for a stuck task prompt', () => {
         renderQueuedMessage(null, null, 0, true, {} as ApiClient, {
-            localId: 'hapi-task:task-1:2', deliveryState: 'indeterminate', createdAt: Date.now() - 12_600_000,
+            localId: 'berry-task:task-1:2', deliveryState: 'indeterminate', createdAt: Date.now() - 12_600_000,
         })
         expect(screen.getByRole('button', { name: 'queuedMessages.checkDelivery' })).toBeEnabled()
         const menu = openThreadMenu()
@@ -1267,7 +1267,7 @@ describe('send-now affordance', () => {
     })
 
     it('hides ↑ for a prompt a task sent — the task tracks that row and sends it itself', () => {
-        renderQueuedMessage(null, null, 0, false, null, { localId: 'hapi-task:task-1:2' })
+        renderQueuedMessage(null, null, 0, false, null, { localId: 'berry-task:task-1:2' })
         expect(screen.getByText('queuedMessages.fromTask')).toBeTruthy()
         const menu = openThreadMenu()
         expect(menu.queryByRole('button', { name: 'queuedMessages.deliverNow' })).toBeNull()

@@ -405,7 +405,6 @@ describe('sessionLaunch', () => {
         applyCatalogRouteKeysToEnv(plan!.dsh!.routes, childEnv)
         expect(childEnv).toEqual({
             BERRY_DSH_KEY_bbbbbbbb: TOKEN,
-            HAPI_DSH_KEY_bbbbbbbb: TOKEN,
         })
     })
 
@@ -522,7 +521,6 @@ describe('sessionLaunch', () => {
         const env: NodeJS.ProcessEnv = {}
         applyCatalogRouteKeysToEnv(routes, env)
         expect(env.BERRY_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
-        expect(env.HAPI_DSH_KEY_bbbbbbbb).toBe('sk-dsh-secret-never-on-disk')
 
         // Both overlays present: the machine's own first, the catalog's after it.
         const withBoth = withCatalogDshOverlayEnv(env, overlayPath, machineOverlayPath)
@@ -835,7 +833,6 @@ describe('catalog DSH overlay: the fixed route of a machine whose own routes ano
         // The name this build writes, plus the one an overlay of an earlier build still names.
         expect(env).toEqual({
             BERRY_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
-            HAPI_DSH_KEY_FIXED: 'berry-proxy-0123456789abcdef',
         })
         expect(CATALOG_FIXED_ROUTE_KEY_ENV).toBe('BERRY_DSH_KEY_FIXED')
     })

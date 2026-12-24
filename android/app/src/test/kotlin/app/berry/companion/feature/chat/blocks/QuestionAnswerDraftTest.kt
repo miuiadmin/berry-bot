@@ -227,7 +227,7 @@ class QuestionAnswerDraftTest {
             linkedMapOf(
                 "0" to listOf("Production"),
                 "1" to emptyList(),
-                "__hapi_dsh_ask_user_v1" to listOf("""{"0":{"selected":[],"custom":"Production"},"1":{"selected":[]}}"""),
+                "__berry_dsh_ask_user_v1" to listOf("""{"0":{"selected":[],"custom":"Production"},"1":{"selected":[]}}"""),
             ),
             action.answers,
         )
@@ -244,7 +244,7 @@ class QuestionAnswerDraftTest {
         assertEquals(listOf("One", "Two"), action.answers["1"])
         assertEquals(
             listOf("""{"0":{"selected":[" Blue "]},"1":{"selected":[" One ","Two"]}}"""),
-            action.answers["__hapi_dsh_ask_user_v1"] ?: error("the structured batch must ride the reserved key"),
+            action.answers["__berry_dsh_ask_user_v1"] ?: error("the structured batch must ride the reserved key"),
         )
     }
 
@@ -260,7 +260,7 @@ class QuestionAnswerDraftTest {
                 linkedMapOf(
                     "0" to listOf("Production"),
                     "1" to emptyList(),
-                    "__hapi_dsh_ask_user_v1" to listOf("""{"0":{"selected":["Production"]},"1":{"selected":[]}}"""),
+                    "__berry_dsh_ask_user_v1" to listOf("""{"0":{"selected":["Production"]},"1":{"selected":[]}}"""),
                 ),
             ),
             chosen.submission(form),
@@ -269,7 +269,7 @@ class QuestionAnswerDraftTest {
         val typed = skipped.toggleOther(0, form).withText("typed", 0, form).next(form).skipCurrent(form)
         assertEquals(
             listOf("""{"0":{"selected":[],"custom":"typed"},"1":{"selected":[]}}"""),
-            (typed.submission(form) as PermissionAction.FlatAnswers).answers["__hapi_dsh_ask_user_v1"],
+            (typed.submission(form) as PermissionAction.FlatAnswers).answers["__berry_dsh_ask_user_v1"],
         )
     }
 

@@ -176,7 +176,7 @@ function harness() {
     /** What the hub posted into a session on the bots' behalf. */
     const hubMessages = (sessionId: string) => store.messages
         .getMessages(sessionId)
-        .filter((message) => message.localId?.startsWith('hapi-'))
+        .filter((message) => message.localId?.startsWith('berry-'))
         .map((message) => ({ localId: message.localId as string, text: (message.content as { content: { text: string } }).content.text }))
 
     return {
@@ -220,7 +220,7 @@ describe('SyncEngine: bots and receipts wiring', () => {
         expect(h.engine.botService.homeChatBot(home)?.id).toBe(botId)
         const first = h.hubMessages(home)
         expect(first).toHaveLength(1)
-        expect(first[0].localId).toBe(`hapi-bot-kickoff:${botId}`)
+        expect(first[0].localId).toBe(`berry-bot-kickoff:${botId}`)
         expect(first[0].text).toContain('Ops')
         // The machine has just been asked to start the home chat: the hub does not ask again.
         expect(h.resumes).toEqual([])
@@ -244,7 +244,7 @@ describe('SyncEngine: bots and receipts wiring', () => {
         h.engine.handleSessionAlive({ sid: 'worker', time: Date.now(), thinking: false })
         await settle()
 
-        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
         expect(receipts).toHaveLength(1)
         expect(receipts[0].text).toContain('Fixed and verified.')
         expect(h.store.sessionReceipts.listUnsettled()).toEqual([])
@@ -265,8 +265,8 @@ describe('SyncEngine: bots and receipts wiring', () => {
         h.engine.handleRealtimeEvent({ type: 'session-updated', sessionId: 'worker', data: patch } as never)
         await settle()
 
-        const notices = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-worker-request:'))
-        expect(notices.map((message) => message.localId)).toEqual(['hapi-worker-request:worker:r1'])
+        const notices = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-worker-request:'))
+        expect(notices.map((message) => message.localId)).toEqual(['berry-worker-request:worker:r1'])
         expect(notices[0].text).toContain('git push --force')
         expect(h.engine.botService.needsYou('default', botId)).toEqual([
             { kind: 'request', sessionId: 'worker', requestId: 'r1', tool: 'Bash', createdAt: 5 }
@@ -284,7 +284,7 @@ describe('SyncEngine: bots and receipts wiring', () => {
         h.engine.handleSessionEnd({ sid: 'worker', time: Date.now(), reason: 'completed' })
         await settle()
 
-        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
         expect(receipts).toHaveLength(1)
         expect(receipts[0].text).toContain('Done before I go.')
     })
@@ -301,7 +301,7 @@ describe('SyncEngine: bots and receipts wiring', () => {
         await settle()
 
         expect(h.sessions.get(home)!.active).toBe(true)
-        const comments = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comments = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
         expect(comments).toHaveLength(1)
         expect(comments[0].text).toContain('Yes, go.')
         expect(h.events.filter((event) => event.type === 'bots-changed' || event.type === 'bot-items-changed').length).toBeGreaterThan(0)
@@ -419,7 +419,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         h.setResumable(false)
         h.engine.botService.comment('default', botId, '1', { text: 'Yes, go.' })
         await settle()
-        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
         // The answer is in the session whatever happens to the wake.
         expect(comments()).toHaveLength(1)
         expect(comments()[0].text).toContain('Yes, go.')
@@ -462,7 +462,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         await sleep(12)
         expect(h.resumes.length).toBeGreaterThan(1)
         expect(h.sessions.get(home)!.active).toBe(true)
-        const comments = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comments = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
         expect(comments).toHaveLength(1)
     })
 
@@ -478,7 +478,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         await settle()
         await sleep(260)
         // One message, however many tries.
-        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
         expect(comments()).toHaveLength(1)
         // Enough tries: no timer is pending, and what is waiting is kept for when the machine reports in.
         const waiting = pendingDeliveries(h).get(home)
@@ -511,7 +511,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
 
         // It comes up by itself (the owner opened it, its runner re-attached) and takes the message.
         h.sessions.get(home)!.active = true
-        const comment = h.hubMessages(home).find((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comment = h.hubMessages(home).find((message) => message.localId.startsWith('berry-item-comment:'))
         h.store.messages.markMessagesInvoked(home, [comment!.localId], Date.now())
         await sleep(60)
         expect(pendingDeliveries(h).size).toBe(0)
@@ -538,7 +538,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         await sleep(10)
         h.engine.botService.comment('default', botId, '2', { text: 'Write them.' })
         await settle()
-        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+        const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
         expect(comments()).toHaveLength(1)
 
         await sleep(200)
@@ -556,8 +556,8 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         h.engine.botService.ask('default', botId, '1', { question: 'Now?', fromSessionId: home })
         // The comment's own event gives its message an id, so the refusals are keyed by the kind of message:
         // the first store attempt and the first retry both fail.
-        h.failNextStore('hapi-item-comment:')
-        h.failNextStore('hapi-item')
+        h.failNextStore('berry-item-comment:')
+        h.failNextStore('berry-item')
         const warned: string[] = []
         const originalWarn = console.warn
         console.warn = (...args: unknown[]) => { warned.push(String(args[0])); originalWarn(...args) }
@@ -565,11 +565,11 @@ describe('SyncEngine: what the hub sends to a bot', () => {
             h.engine.botService.comment('default', botId, '1', { text: 'Yes, go.' })
             await settle()
             // Not stored yet, and not lost: it is owed.
-            const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-item-comment:'))
+            const comments = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-item-comment:'))
             expect(comments()).toEqual([])
             const owed = pendingDeliveries(h).get(home)?.unstored ?? []
             expect(owed).toHaveLength(1)
-            expect((owed[0] as { localId: string }).localId).toMatch(/^hapi-item-comment:\d+$/)
+            expect((owed[0] as { localId: string }).localId).toMatch(/^berry-item-comment:\d+$/)
             expect((owed[0] as { text: string }).text).toContain('Yes, go.')
 
             await sleep(40)
@@ -593,7 +593,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
         workerTakes(h.store, 'worker', 'task-1', ['Let me check the file first.'])
         // What a restart leaves in the hub's cache: "not thinking" about every session, whoever is still working.
         h.sessions.get('worker')!.thinking = false
-        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
 
         h.engine.sessionReceipts.retryPending()
         // The look a retry schedules runs on a timer of its own: let it run before judging it.
@@ -614,7 +614,7 @@ describe('SyncEngine: what the hub sends to a bot', () => {
     it('a worker that is merely not heard from is given time to come back; one that says it ended is believed', async () => {
         const h = harness()
         const { home } = await createBot(h)
-        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
 
         // The worker's own runtime reports that its session ended: that is final, and reported at once.
         h.addSession('worker')
@@ -667,7 +667,7 @@ describe('SyncEngine: sessions that move or disappear', () => {
         h.engine.handleSessionAlive({ sid: 'worker', time: Date.now(), thinking: true })
         h.engine.handleSessionAlive({ sid: 'worker', time: Date.now(), thinking: false })
         await settle()
-        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
         expect(receipts()).toEqual([])
         expect(h.store.sessionReceipts.listUnsettled()).toHaveLength(1)
 
@@ -687,7 +687,7 @@ describe('SyncEngine: sessions that move or disappear', () => {
         h.engine.handleSessionAlive({ sid: 'worker', time: Date.now(), thinking: true })
         h.engine.handleSessionAlive({ sid: 'worker', time: Date.now(), thinking: false })
         await settle()
-        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
         expect(receipts()).toEqual([])
 
         h.engine.botService.archive('default', botId)
@@ -715,7 +715,7 @@ describe('SyncEngine: sessions that move or disappear', () => {
         h.engine.handleSessionAlive({ sid: 'worker-2', time: Date.now(), thinking: true })
         h.engine.handleSessionAlive({ sid: 'worker-2', time: Date.now(), thinking: false })
         await settle()
-        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-receipt:'))
+        const receipts = h.hubMessages(home).filter((message) => message.localId.startsWith('berry-receipt:'))
         expect(receipts).toHaveLength(1)
         expect(receipts[0].text).toContain('Done under my new id.')
     })
@@ -756,13 +756,13 @@ describe('SyncEngine: sessions that move or disappear', () => {
             h.engine.handleRealtimeEvent({ type: 'session-updated', sessionId: 'worker', data: { agentState: { value: { requests }, version: 1 } } } as never)
         send({ r1: request })
         await settle()
-        const notices = () => h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-worker-request:')).map((message) => message.localId)
-        expect(notices()).toEqual(['hapi-worker-request:worker:r1'])
+        const notices = () => h.hubMessages(home).filter((message) => message.localId.startsWith('berry-worker-request:')).map((message) => message.localId)
+        expect(notices()).toEqual(['berry-worker-request:worker:r1'])
 
         // Same count, different request.
         send({ r2: request })
         await settle()
-        expect(notices()).toEqual(['hapi-worker-request:worker:r1', 'hapi-worker-request:worker:r2'])
+        expect(notices()).toEqual(['berry-worker-request:worker:r1', 'berry-worker-request:worker:r2'])
 
         // Answered: the owner's lists are told, the bot is not told twice.
         h.events.length = 0
@@ -786,7 +786,7 @@ describe('SyncEngine: sessions that move or disappear', () => {
         await h.engine.botService.update('default', botId, { paused: false })
         // Resuming a task by hand would run it now; this is where it was.
         expect(h.store.sessionTasks.get(home, task.id)).toMatchObject({ state: 'active', nextRunAt: at })
-        expect(h.hubMessages(home).filter((message) => message.localId.startsWith('hapi-task:'))).toEqual([])
+        expect(h.hubMessages(home).filter((message) => message.localId.startsWith('berry-task:'))).toEqual([])
     })
 
     it('a schedule that fell due while the bot was paused is handed back with its own time, so the runner keeps its grid', async () => {

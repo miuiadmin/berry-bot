@@ -42,7 +42,7 @@ export type WorkflowOutcome =
     | { kind: 'error'; message: string }
 
 /** Truncation markers injected when the runner clips oversized payloads. */
-const TRUNCATION_MARKER_RE = /\[(?:berry|hapi):\s*truncated\s+\d+\s+chars?\s*\]/gi
+const TRUNCATION_MARKER_RE = /\[berry:\s*truncated\s+\d+\s+chars?\s*\]/gi
 
 export function stripWorkflowTruncationMarkers(script: string): { script: string; truncated: boolean } {
     const markers = script.match(TRUNCATION_MARKER_RE)

@@ -120,7 +120,7 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
     async function ensureHttpClient(): Promise<Client> {
       if (httpClient) return httpClient;
       const client = new Client(
-        { name: 'hapi-stdio-bridge', version: '1.0.0' },
+        { name: 'berry-stdio-bridge', version: '1.0.0' },
         { capabilities: {} }
       );
 

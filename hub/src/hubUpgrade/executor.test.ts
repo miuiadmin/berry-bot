@@ -13,7 +13,7 @@ function setup(overrides?: { probeStatus?: number }) {
     const staging = join(dataDir, 'hub-upgrade', 'staging')
     mkdirSync(staging, { recursive: true })
     writeFileSync(join(staging, 'berry-bot'), 'new-binary-bytes', { mode: 0o755 })
-    const binaryPath = join(dir, 'hapi-bin')
+    const binaryPath = join(dir, 'berry-bin')
     writeFileSync(binaryPath, 'old-binary-bytes', { mode: 0o755 })
     const gateFile = join(dir, 'write-gate')
     const plan: HubUpgradePlan = {
@@ -25,7 +25,7 @@ function setup(overrides?: { probeStatus?: number }) {
         assetPath: join(staging, 'berry-bot'),
         sha256: '', // filled by the helper below
         binaryPath,
-        serviceName: 'hapi-hub',
+        serviceName: 'berry-hub',
         healthUrl: 'http://127.0.0.1:3006/health',
         gateFile,
         publicBaseUrl: 'https://berry.example',
@@ -75,23 +75,6 @@ describe('executeHubUpgrade', () => {
             expect(receipt.backups.settings).toBeTruthy()
             expect(receipt.backups.database).toBeTruthy()
             expect(existsSync(join(dataDir, 'hub-upgrade', 'staging', 'last-receipt.json'))).toBe(true)
-        } finally {
-            rmSync(dir, { recursive: true, force: true })
-        }
-    })
-
-    it('falls back to hapi.db for a plan written before databasePath existed', async () => {
-        const { dir, plan, dataDir } = setup()
-        try {
-            const { createHash } = await import('node:crypto')
-            rmSync(join(dataDir, 'berry.db'))
-            writeFileSync(join(dataDir, 'hapi.db'), 'legacy-database')
-            plan.sha256 = createHash('sha256').update(readFileSync(plan.assetPath)).digest('hex')
-            const { databasePath: _dropped, ...legacyPlan } = plan
-            const receipt = await executeHubUpgrade(legacyPlan as HubUpgradePlan, depsFor(plan, { probeStatus: 401 }))
-            expect(receipt.phase).toBe('done')
-            expect(receipt.backups.database).toContain('hapi.db.bak.pre-')
-            expect(existsSync(receipt.backups.database!)).toBe(true)
         } finally {
             rmSync(dir, { recursive: true, force: true })
         }

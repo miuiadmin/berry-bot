@@ -9,13 +9,13 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
  * clients decrypt locally before displaying notifications.
  *
  * Envelope layout: base64( nonce(12) || ciphertext || tag(16) )
- * Cipher: AES-256-GCM, AAD = ASCII "hapi-push-v1".
+ * Cipher: AES-256-GCM, AAD = ASCII "berry-push-v1".
  *
  * Golden vector: shared/fixtures/push/envelope-v1.json (native ports must
  * reproduce it byte-for-byte).
  */
 
-export const PUSH_ENVELOPE_AAD = 'hapi-push-v1'
+export const PUSH_ENVELOPE_AAD = 'berry-push-v1'
 export const PUSH_KEY_LENGTH = 32
 export const PUSH_NONCE_LENGTH = 12
 export const PUSH_TAG_LENGTH = 16

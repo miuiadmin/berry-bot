@@ -168,7 +168,7 @@ Hub does **not** auto-clear silent jobs (quiet legitimate long runners must not 
 
 ### MCP (update / clear / list only)
 
-Tool name: `session_job` (Claude: `mcp__hapi__session_job`; Codex: `functions.hapi__session_job`; OpenCode/ACP: `hapi_session_job`).
+Tool name: `session_job` (Claude: `mcp__berry__session_job`; Codex: `functions.berry__session_job`; OpenCode/ACP: `berry_session_job`).
 
 **`action=set` is refused** over MCP. Start the meter with Shell + `berry-bot job run` (above). Then you may:
 
@@ -226,7 +226,7 @@ When the hub accepts terminal status (and the opt-in was set on that run):
 1. Claims a one-shot wake for that `runId` (retries / duplicate terminal PATCH do not re-fire).
 2. **If a turn is already running (`active && thinking`), drops the wake** — the agent is present and can read `job list`; injecting a message would interrupt it. The claim is settled so a later idle flip does not re-fire.
 3. Otherwise resumes the owning session if inactive (same resume path as `ping-peer`).
-4. Posts a message naming job key, status, last detail, plus optional `--wake-prompt`. It is tagged `sentFrom: 'hapi-system'` and renders as a quiet status line, not as operator input.
+4. Posts a message naming job key, status, last detail, plus optional `--wake-prompt`. It is tagged `sentFrom: 'berry-system'` and renders as a quiet status line, not as operator input.
 
 This does **not** treat heartbeats as thinking. Default remains off: `--wake-on-terminal` is only for batches the operator asked to be woken for, never a default on every `job run`.
 
@@ -374,7 +374,7 @@ questions, and so must a client:
   This route answers **no validator** on purpose: a `304` would drop `primaryState`, and that word is
   the only erasure criterion `clear-stale` has, so the body is always there. It therefore carries
   `Cache-Control: no-store` (with no validator, nothing else stops a cache from storing a verdict
-  about an instant that has passed) and **no `X-Hapi-Server-Time` header** — the header exists to
+  about an instant that has passed) and **no `X-Berry-Server-Time` header** — the header exists to
   carry the clock a `304` has no body for, and this read cannot answer one. `serverTime` in the body
   is the only place the instant appears.
 

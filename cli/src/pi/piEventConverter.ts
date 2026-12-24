@@ -115,7 +115,7 @@ export function convertPiEvent(event: PiAgentEvent): AgentMessage[] {
                 status: isError ? 'failed' : 'completed',
             }];
 
-            // Inline image blocks (e.g. from the hapi_display_image extension or
+            // Inline image blocks (e.g. from the berry_display_image extension or
             // any tool that hands back ImageContent) land in the chat via the
             // same generated-image pipeline the ACP backend already uses.
             for (const block of split.images) {

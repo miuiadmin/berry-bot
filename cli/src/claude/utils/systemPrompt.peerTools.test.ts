@@ -34,16 +34,16 @@ describe('peer-tools citation steer across flavors', () => {
         try {
             const claudePrompt = claude.getSystemPrompt()
             expect(claudePrompt).toContain('are disabled on this machine')
-            expect(claudePrompt).not.toContain('read it with mcp__hapi__inspect_peer')
+            expect(claudePrompt).not.toContain('read it with mcp__berry__inspect_peer')
 
             expect(codex.TITLE_INSTRUCTION).toContain('are disabled on this machine')
-            expect(codex.TITLE_INSTRUCTION).not.toContain('read it with functions.hapi__inspect_peer')
+            expect(codex.TITLE_INSTRUCTION).not.toContain('read it with functions.berry__inspect_peer')
 
             expect(opencode.TITLE_INSTRUCTION).toContain('are disabled on this machine')
-            expect(opencode.TITLE_INSTRUCTION).not.toContain('read it with hapi_inspect_peer')
+            expect(opencode.TITLE_INSTRUCTION).not.toContain('read it with berry_inspect_peer')
 
             expect(opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION).toContain('are disabled on this machine')
-            expect(opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION).not.toContain('read it with hapi_inspect_peer')
+            expect(opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION).not.toContain('read it with berry_inspect_peer')
             for (const prompt of [claudePrompt, codex.TITLE_INSTRUCTION, opencode.TITLE_INSTRUCTION, opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION]) {
                 expect(prompt).not.toContain(PEER_CONTACT_SUMMARY)
             }
@@ -71,10 +71,10 @@ describe('peer-tools citation steer across flavors', () => {
     it('keeps the citation tool steer by default', async () => {
         const { claude, codex, opencode, restore } = await importFlavorPrompts(false)
         try {
-            expect(claude.getSystemPrompt()).toContain('read it with mcp__hapi__inspect_peer')
-            expect(codex.TITLE_INSTRUCTION).toContain('read it with functions.hapi__inspect_peer')
-            expect(opencode.TITLE_INSTRUCTION).toContain('read it with hapi_inspect_peer')
-            expect(opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION).toContain('read it with hapi_inspect_peer')
+            expect(claude.getSystemPrompt()).toContain('read it with mcp__berry__inspect_peer')
+            expect(codex.TITLE_INSTRUCTION).toContain('read it with functions.berry__inspect_peer')
+            expect(opencode.TITLE_INSTRUCTION).toContain('read it with berry_inspect_peer')
+            expect(opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION).toContain('read it with berry_inspect_peer')
             for (const prompt of [claude.getSystemPrompt(), codex.TITLE_INSTRUCTION, opencode.TITLE_INSTRUCTION, opencode.OPENCODE_NATIVE_TOOL_INSTRUCTION]) {
                 expect(prompt).toContain(PEER_CONTACT_SUMMARY)
                 expect(prompt).not.toContain('auto (default)')
@@ -89,13 +89,13 @@ describe('peer-tools citation steer across flavors', () => {
         try {
             peerTools.applyHubPeerToolsDisabled(true)
             expect(claude.getSystemPrompt()).toContain('are disabled on this machine')
-            expect(claude.getSystemPrompt()).not.toContain('read it with mcp__hapi__inspect_peer')
+            expect(claude.getSystemPrompt()).not.toContain('read it with mcp__berry__inspect_peer')
             expect(codex.getCodexSystemPrompt()).toContain('are disabled on this machine')
-            expect(codex.getCodexSystemPrompt()).not.toContain('read it with functions.hapi__inspect_peer')
+            expect(codex.getCodexSystemPrompt()).not.toContain('read it with functions.berry__inspect_peer')
             expect(opencode.getTitleInstruction()).toContain('are disabled on this machine')
-            expect(opencode.getTitleInstruction()).not.toContain('read it with hapi_inspect_peer')
+            expect(opencode.getTitleInstruction()).not.toContain('read it with berry_inspect_peer')
             expect(opencode.getOpencodeNativeToolInstruction()).toContain('are disabled on this machine')
-            expect(opencode.getOpencodeNativeToolInstruction()).not.toContain('read it with hapi_inspect_peer')
+            expect(opencode.getOpencodeNativeToolInstruction()).not.toContain('read it with berry_inspect_peer')
         } finally {
             peerTools.resetPeerToolsForTests()
             restore()
@@ -113,12 +113,12 @@ describe('peer-tools citation steer across flavors', () => {
             ])
             peerTools.applyHubPeerToolsDisabled(true)
             // hub says disabled but the operator explicitly re-enabled via env
-            expect(claude.getSystemPrompt()).toContain('read it with mcp__hapi__inspect_peer')
+            expect(claude.getSystemPrompt()).toContain('read it with mcp__berry__inspect_peer')
             expect(claude.getSystemPrompt()).not.toContain('are disabled on this machine')
 
             peerTools.applyHubPeerToolsDisabled(false)
             process.env.BERRY_DISABLE_PEER_TOOLS = '1'
-            expect(claude.getSystemPrompt()).not.toContain('read it with mcp__hapi__inspect_peer')
+            expect(claude.getSystemPrompt()).not.toContain('read it with mcp__berry__inspect_peer')
             expect(claude.getSystemPrompt()).toContain('are disabled on this machine')
 
             peerTools.resetPeerToolsForTests()

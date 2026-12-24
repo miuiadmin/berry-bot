@@ -16,9 +16,9 @@ import { buildTitleSteer } from "@/modules/common/titleInstruction";
  */
 function buildBaseSystemPrompt(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
-    ${buildTitleSteer('mcp__hapi__change_title', env)}
+    ${buildTitleSteer('mcp__berry__change_title', env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
-        inspectTool: 'mcp__hapi__inspect_peer',
+        inspectTool: 'mcp__berry__inspect_peer',
     })}
 `);
 }

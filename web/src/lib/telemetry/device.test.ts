@@ -91,7 +91,7 @@ describe('resolveLiveBaseUrl', () => {
 })
 
 describe('device identity', () => {
-    it('generates once and persists under hapi:telemetry:device:v1', () => {
+    it('generates once and persists under berry:telemetry:device:v1', () => {
         const first = getOrCreateDeviceId()
         expect(first).toBe(localStorage.getItem(DEVICE_STORAGE_KEY))
         expect(getOrCreateDeviceId()).toBe(first)

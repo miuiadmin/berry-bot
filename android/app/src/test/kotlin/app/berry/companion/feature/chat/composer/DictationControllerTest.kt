@@ -140,7 +140,7 @@ private class Harness(
     var preferredProvider: String? = null
     var language: String? = null
 
-    /** Settings-backed transcription mode (`hapi-transcription-mode` twin). */
+    /** Settings-backed transcription mode (`berry-transcription-mode` twin). */
     var preferredMode: String? = null
 
     val controller = DictationController(
@@ -717,7 +717,7 @@ class ResolveStandardProviderTest {
                 TranscriptionProviderInfo(id = "deepgram", label = "Deepgram", modes = listOf("realtime", "standard")),
             ),
         )
-        // The stored preference (web `hapi-transcription-mode` + provider id)
+        // The stored preference (web `berry-transcription-mode` + provider id)
         // asks for deepgram in realtime mode.
         harness.preferredProvider = "deepgram"
         harness.preferredMode = "realtime"

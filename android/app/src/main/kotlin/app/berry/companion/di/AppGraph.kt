@@ -182,15 +182,15 @@ class AppGraph(context: Context) {
 
     /**
      * Directory-browser show-hidden choice (web
-     * `hapi:workspaceBrowserShowHidden` localStorage twin), read at every
+     * `berry:workspaceBrowserShowHidden` localStorage twin), read at every
      * browser open and written on every toggle.
      */
     val directoryBrowserPrefs: DirectoryBrowserPrefs =
         DataStoreDirectoryBrowserPrefs(appContext.berryDataStore)
 
     /**
-     * Dictation provider + language choices (web `hapi-transcription-provider`
-     * / `hapi-voice-lang` localStorage twins), app-wide: a stale provider id
+     * Dictation provider + language choices (web `berry-transcription-provider`
+     * / `berry-voice-lang` localStorage twins), app-wide: a stale provider id
      * on another hub self-heals through the first-standard fallback.
      */
     val dictationPrefs: DictationPrefs = DataStoreDictationPrefs(appContext.berryDataStore)
@@ -206,7 +206,7 @@ class AppGraph(context: Context) {
     val pushNotificationPrefs: PushNotificationPrefs = DataStorePushNotificationPrefs(appContext.berryDataStore)
 
     /**
-     * Machine id → name cache (web `useMachineLabels`' `hapi-machine-labels`
+     * Machine id → name cache (web `useMachineLabels`' `berry-machine-labels`
      * localStorage twin): the app-wide store, so a machine that goes offline
      * keeps its name across hub switches, and a settings import refreshes
      * every reader. Also the key the settings backup transfers.
@@ -238,19 +238,19 @@ class AppGraph(context: Context) {
     /** Appearance choice (B-M4e); MainActivity reads it at setContent. */
     val themePrefs: ThemePrefs = ThemePrefs(appContext.berryDataStore)
 
-    /** Code-block word-wrap toggle (web useCodeWrap / localStorage 'hapi-code-wrap' twin); default off. */
+    /** Code-block word-wrap toggle (web useCodeWrap / localStorage 'berry-code-wrap' twin); default off. */
     val codeWrapPrefs: CodeWrapPrefs = CodeWrapPrefs(appContext.berryDataStore)
 
     /**
      * First-sighting acknowledgements (web `useFue`, localStorage
-     * `hapi.fue.v1.<feature>` twins) — the session list's sort & filter menu
+     * `berry.fue.v1.<feature>` twins) — the session list's sort & filter menu
      * and search scope endcap. App-wide like those keys, and carried by the
      * settings backup so a dismissed explainer stays dismissed.
      */
     val fuePrefs: FuePrefs = DataStoreFuePrefs(appContext.berryDataStore)
 
     /**
-     * Files-screen sort choice (web localStorage `hapi-directory-sort` twin),
+     * Files-screen sort choice (web localStorage `berry-directory-sort` twin),
      * app-wide: one sort preference across every session's files screen.
      */
     val directorySortPrefs: DirectorySortPrefs = DirectorySortPrefs(appContext.berryDataStore)
@@ -267,7 +267,7 @@ class AppGraph(context: Context) {
 
     /**
      * Markdown preview/source choice for the file viewer (web localStorage
-     * `hapi.filePreview.markdownMode.v1` twin), app-wide like the web.
+     * `berry.filePreview.markdownMode.v1` twin), app-wide like the web.
      */
     val markdownPreviewPrefs: MarkdownPreviewPrefs = MarkdownPreviewPrefs(appContext.berryDataStore)
 

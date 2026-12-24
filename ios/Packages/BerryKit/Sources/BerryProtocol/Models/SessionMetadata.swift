@@ -121,7 +121,7 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
     public var worktree: WorktreeMetadata?
     public var capabilities: SessionCapabilities?
     /// Loopback MCP URL when the session's CLI happy server is running.
-    public var hapiMcpUrl: String?
+    public var berryMcpUrl: String?
     public var slashCommands: [String]?
     public var tools: [String]?
     // Per-flavor agent session ids (`MetadataSchema`) — the resume handle for
@@ -179,7 +179,7 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
         supersededBySessionId: String? = nil,
         worktree: WorktreeMetadata? = nil,
         capabilities: SessionCapabilities? = nil,
-        hapiMcpUrl: String? = nil,
+        berryMcpUrl: String? = nil,
         slashCommands: [String]? = nil,
         tools: [String]? = nil,
         claudeSessionId: String? = nil,
@@ -216,7 +216,7 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
         self.supersededBySessionId = supersededBySessionId
         self.worktree = worktree
         self.capabilities = capabilities
-        self.hapiMcpUrl = hapiMcpUrl
+        self.berryMcpUrl = berryMcpUrl
         self.slashCommands = slashCommands
         self.tools = tools
         self.claudeSessionId = claudeSessionId

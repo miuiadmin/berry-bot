@@ -36,7 +36,7 @@ enum class PinInProgressMode(val storageKey: String) {
 }
 
 /**
- * Status detail for session rows (web `hapi-session-list-status-mode`:
+ * Status detail for session rows (web `berry-session-list-status-mode`:
  * `'standard' | 'detailed'`, default `'standard'`). Origin/main renders the
  * standard row only; the detailed variant joins when the upstream list-lens
  * PRs land, so this stays preference-only until then.
@@ -75,7 +75,7 @@ enum class StatusStackMode(val storageKey: String) {
 }
 
 /**
- * In-app font scale tiers (web `hapi-font-scale`: 0.8 | 0.9 | 1 | 1.1 | 1.2 |
+ * In-app font scale tiers (web `berry-font-scale`: 0.8 | 0.9 | 1 | 1.1 | 1.2 |
  * 1.3, default 1).
  *
  * Since P6c the factor is applied once for the whole app, as the composition's
@@ -115,7 +115,7 @@ object SessionPreviewLimit {
 }
 
 /**
- * Per-field visibility for session metadata (web `hapi-session-header-metadata`
+ * Per-field visibility for session metadata (web `berry-session-header-metadata`
  * JSON blob: eleven booleans, defaults below). Web gates the items of its
  * chat header with these, and so does Android: the header's second line is
  * the agent (← `agent`) and the one further item that comes first in the
@@ -143,7 +143,7 @@ data class SessionHeaderMetadata(
  * web hooks field-for-field.
  */
 data class DisplaySettings(
-    /** Sessions kept in the list preview (web `hapi-session-preview-limit`, default 8). */
+    /** Sessions kept in the list preview (web `berry-session-preview-limit`, default 8). */
     val sessionPreviewLimit: Int = DEFAULT_SESSION_PREVIEW_LIMIT,
     /**
      * Show a separate In progress section at the top (`off | jobs | all`, default `off`).
@@ -162,7 +162,7 @@ data class DisplaySettings(
     /** Presence indicator badge on session icon corner (web default `true`). */
     val showPresenceBadge: Boolean = true,
     /**
-     * Smooth list indicators (web `hapi-smooth-list-indicators`, default on):
+     * Smooth list indicators (web `berry-smooth-list-indicators`, default on):
      * the breathing dots and the spinner keep moving; off holds them at one
      * still colour, the strictest power saving the web page offers.
      */
@@ -171,13 +171,13 @@ data class DisplaySettings(
     val eagerLoading: Boolean = false,
     /** Prefetch all sessions in the list for instant opening everywhere. */
     val baselineMode: Boolean = false,
-    /** Row status detail (web `hapi-session-list-status-mode`, default standard). */
+    /** Row status detail (web `berry-session-list-status-mode`, default standard). */
     val sessionListStatusMode: SessionListStatusMode = SessionListStatusMode.STANDARD,
     /** Where the top status strips sit — their own band, or over the page (web `berry-status-stack-mode`). */
     val statusStackMode: StatusStackMode = StatusStackMode.INLINE,
     /** Session metadata visibility gates. */
     val headerMetadata: SessionHeaderMetadata = SessionHeaderMetadata(),
-    /** App-wide in-app text scale (web `hapi-font-scale`, default 1); rides the composition's font scale. */
+    /** App-wide in-app text scale (web `berry-font-scale`, default 1); rides the composition's font scale. */
     val fontScale: AppFontScale = AppFontScale.M,
     /** Show an app-icon badge for unread sessions (Web default: off). */
     val appBadgeEnabled: Boolean = false,
@@ -317,7 +317,7 @@ class DataStoreDisplayPrefs(private val dataStore: DataStore<Preferences>) : Dis
         val SESSION_PREVIEW_LIMIT_KEY: Preferences.Key<Int> = intPreferencesKey("session_preview_limit")
         /**
          * The removed Display "Active sessions only" switch's key (web
-         * `hapi-show-active-sessions-only`). Nothing writes it any more — the
+         * `berry-show-active-sessions-only`). Nothing writes it any more — the
          * filter lives in the session list's menu — but a pre-P6b install still
          * has it stored, and [app.berry.companion.feature.sessions.SessionListOrderPrefs]
          * folds it into the modern status on read (and drops it on the next
@@ -329,7 +329,7 @@ class DataStoreDisplayPrefs(private val dataStore: DataStore<Preferences>) : Dis
         val KEEP_UNREAD_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("keep_unread_sessions_visible")
         val COMPACT_ROWS_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_compact_rows")
         val SHOW_PRESENCE_BADGE_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_show_presence_badge")
-        /** Web `hapi-smooth-list-indicators`: stored only while it is off (the default is on). */
+        /** Web `berry-smooth-list-indicators`: stored only while it is off (the default is on). */
         val SMOOTH_LIST_INDICATORS_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_smooth_indicators")
         val EAGER_LOADING_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_eager_loading")
         val BASELINE_MODE_KEY: Preferences.Key<Boolean> = booleanPreferencesKey("session_list_baseline_mode")

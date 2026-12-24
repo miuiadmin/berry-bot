@@ -8,7 +8,7 @@ import { CHAT_SHORTCUTS_STORAGE_KEY } from './chatShortcuts'
  * plus legacy keys a setting still falls back to. Only these keys are
  * exported or imported.
  *
- * Adding a `hapi*` storage key? Put it here if it is a setting, otherwise in
+ * Adding a `berry*` storage key? Put it here if it is a setting, otherwise in
  * NOT_SETTINGS_KEYS in settingsTransfer.test.ts. That test fails on unclassified keys.
  */
 export const SETTINGS_STORAGE_KEYS: readonly string[] = [
@@ -77,7 +77,7 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
 
 const FORMAT = 'berry-web-settings'
 /** Files exported before the rename carry the old tag; they import the same way. */
-const LEGACY_FORMAT = 'hapi-web-settings'
+const LEGACY_FORMAT = 'berry-web-settings'
 
 export type SettingsFile = {
     format: typeof FORMAT

@@ -19,8 +19,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
- * The two persisted view filters (web `hapi-session-list-status` /
- * `hapi-session-list-unread-only`): a store that reports them seeds the
+ * The two persisted view filters (web `berry-session-list-status` /
+ * `berry-session-list-unread-only`): a store that reports them seeds the
  * ViewModel, local writes persist, and a fresh ViewModel restores them —
  * the web's cross-tab `useSyncExternalStore` twin, minus the tabs.
  */

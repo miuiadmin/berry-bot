@@ -112,12 +112,12 @@ describe('Berry Bot historical DSH proof projection', () => {
             user('same user', { attachments: [{ path: '/fiction' }] }),
             user('same user', {}, { translatedFrom: 'original' }),
             user('same user', {}, { deliveryMode: 'steer' }),
-            user('same user', {}, { sentFrom: 'hapi-system' })
+            user('same user', {}, { sentFrom: 'berry-system' })
         ]) {
             expect(() => projectDshForkProof([...messages.slice(0, 3), { ...messages[3]!, content: changed }, messages[4]!], 'local-3')).toThrow()
         }
         for (const changed of [answer('live', { live: true }), answer('head\n…[berry: truncated 2 chars]…\ntail'),
-            answer('head\n…[hapi: truncated 2 chars]…\ntail'),
+            answer('head\n…[berry: truncated 2 chars]…\ntail'),
             call('unfinished'), result('orphan'), agent({ type: 'generated-image' }), agent({ type: 'error' }),
             { role: 'agent', content: { type: 'event', data: { type: 'message', message: 'retrying' } } }]) {
             expect(() => projectDshForkProof([...messages.slice(0, 4), { ...messages[4]!, content: changed }], 'local-3')).toThrow()

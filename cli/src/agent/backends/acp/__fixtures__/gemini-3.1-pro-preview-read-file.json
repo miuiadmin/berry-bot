@@ -38,7 +38,7 @@
       "content": [],
       "locations": [
         {
-          "path": "/home/lupin/workspace/hapi-fix-gemini-display/README.md"
+          "path": "/home/lupin/workspace/berry-fix-gemini-display/README.md"
         }
       ],
       "kind": "read"
@@ -51,7 +51,7 @@
       "content": [],
       "locations": [
         {
-          "path": "/home/lupin/workspace/hapi-fix-gemini-display/README.md"
+          "path": "/home/lupin/workspace/berry-fix-gemini-display/README.md"
         }
       ],
       "kind": "read"
@@ -81,7 +81,7 @@
       "sessionUpdate": "agent_message_chunk",
       "content": {
         "type": "text",
-        "text": " a local-first alternative to Happy. See [Why Not Happy?](docs/guide/why-hapi.md"
+        "text": " a local-first alternative to Happy. See [Why Not Happy?](docs/guide/why-berry.md"
       }
     },
     {
@@ -221,7 +221,7 @@
       "sessionUpdate": "agent_message_chunk",
       "content": {
         "type": "text",
-        "text": ".md)\n- [Why HAPI](docs/guide/why-hapi.md)\n- [FAQ]("
+        "text": ".md)\n- [Why HAPI](docs/guide/why-berry.md)\n- [FAQ]("
       }
     },
     {

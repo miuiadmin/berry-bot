@@ -1,4 +1,3 @@
-import { normalizeLegacyFlags } from '../runtime/compatibility'
 import { basename } from 'node:path';
 
 function resolveRawArgv(): string[] {
@@ -55,5 +54,5 @@ export function normalizeCliArgs(rawArgv: string[]): string[] {
 }
 
 export function getCliArgs(): string[] {
-    return normalizeLegacyFlags(normalizeCliArgs(resolveRawArgv()));
+    return normalizeCliArgs(resolveRawArgv());
 }

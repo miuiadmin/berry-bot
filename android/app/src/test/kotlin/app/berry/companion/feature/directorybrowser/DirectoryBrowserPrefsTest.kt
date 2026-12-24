@@ -18,7 +18,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * Show-hidden persistence round-trips against a real temp-file Preferences
  * DataStore (pure JVM), defaulting to false and surviving a cold start —
- * the web `hapi:workspaceBrowserShowHidden` localStorage contract.
+ * the web `berry:workspaceBrowserShowHidden` localStorage contract.
  */
 class DirectoryBrowserPrefsTest {
 

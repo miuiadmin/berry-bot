@@ -160,7 +160,7 @@ For a new, non-essential feature whose affordance would otherwise be hard to
 discover, consider the existing FUE primitive rather than a permanent UI block.
 Optional, not a requirement for every feature or a reason to expand a bug fix.
 
-- `src/lib/use-fue.ts`: `useFue(featureId)` returns `{ status, engage, dismiss }`; acknowledgement is isolated per feature in `hapi.fue.v1.<featureId>` localStorage keys.
+- `src/lib/use-fue.ts`: `useFue(featureId)` returns `{ status, engage, dismiss }`; acknowledgement is isolated per feature in `berry.fue.v1.<featureId>` localStorage keys.
 - `src/components/Fue.tsx`: `FueDot` marks the affordance; `FueCallout` explains it while `status === 'engaging'`.
 - Dismissal requires an affirmative user action ("Got it"), never an auto-timeout.
 - The FUE dot and feature-specific badges/counters are mutually exclusive; onboarding wins until acknowledged.
@@ -264,7 +264,7 @@ auth / socket setup is required.
 bun run build:web
 ```
 
-The built assets land in `web/dist` and are served by hapi-hub. The single executable can embed these assets.
+The built assets land in `web/dist` and are served by berry-hub. The single executable can embed these assets.
 
 ## Standalone hosting
 

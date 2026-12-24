@@ -158,7 +158,7 @@ describe('convertCodexEvent', () => {
 
         expect(result?.messages?.[0]).toMatchObject({
             type: 'token_count',
-            usageSchema: 'hapi.usage.v1',
+            usageSchema: 'berry.usage.v1',
             inputTokenSemantics: 'includes-cache',
             info
         });

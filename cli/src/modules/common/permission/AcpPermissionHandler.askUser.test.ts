@@ -101,7 +101,7 @@ describe('AcpPermissionHandler.askUser', () => {
         ] }
         const answer = handler.askUserUntilCancelled(input, new AbortController().signal, 'native-call-1')
         const { id } = pendingEntryAfter(handler)!
-        const marker = '__hapi_dsh_ask_user_v1'
+        const marker = '__berry_dsh_ask_user_v1'
         await permissionRpcRespond(harness, {
             id,
             approved: true,
@@ -136,7 +136,7 @@ describe('AcpPermissionHandler.askUser', () => {
         await permissionRpcRespond(harness, {
             id,
             approved: true,
-            answers: { '0': ['Staging'], '__hapi_dsh_ask_user_v1': ['{"0":{"selected":[],"custom":"Staging"}}'] }
+            answers: { '0': ['Staging'], '__berry_dsh_ask_user_v1': ['{"0":{"selected":[],"custom":"Staging"}}'] }
         })
         await expect(answer).resolves.toEqual({ status: 'answered', answers: [{ id: 'target', selected: ['Staging'] }] })
     })

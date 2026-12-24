@@ -111,7 +111,7 @@ After you sign in with the access token once, open **Settings → Passkeys → A
 - Registration and sign-in open the isolated static page at `auth.hapi.run`. Passkeys created from the web and the official apps work in both, for the same Hub.
 - A separately hosted web app must have its exact origin in the Hub's `CORS_ORIGINS`; a wildcard is not enough for authentication callbacks.
 - Rotating `CLI_API_TOKEN` disables all passkeys. Sign in with the new token and add them again.
-- Credentials from the previous domain-specific/`hapi.run` RP design must be registered again.
+- Credentials from the previous domain-specific/`berry.run` RP design must be registered again.
 
 ## Caching Strategy
 

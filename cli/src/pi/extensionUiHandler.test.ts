@@ -46,10 +46,10 @@ describe('PiExtensionUiHandler', () => {
             type: 'extension_ui_request',
             id: 'title-1',
             method: 'setTitle',
-            title: '  Renamed via hapi_change_title  '
+            title: '  Renamed via berry_change_title  '
         });
 
-        expect(metadata.name).toBe('Renamed via hapi_change_title');
+        expect(metadata.name).toBe('Renamed via berry_change_title');
         expect(metadata.summary.text).toBe('native summary');
         expect(harness.session.updateMetadata).toHaveBeenCalledTimes(1);
     });

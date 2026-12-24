@@ -201,11 +201,11 @@ export class HermesRemoteLauncher extends RemoteLauncherBase {
             // exists.
             //
             // Agent-side approval of the MCP call needs no hermes-specific
-            // wiring, but the name it arrives under is NOT `mcp__hapi__*`:
+            // wiring, but the name it arrives under is NOT `mcp__berry__*`:
             // hermes scopes editor MCP servers per session
             // (gateway/session_local_mcp._server_names), so the model — and
             // the tool_call title, which is "<name>: <preview>" — uses the
-            // tagged bridge form `mcp__editor_hapi_<8-hex-tag>__<tool>`.
+            // tagged bridge form `mcp__editor_berry_<8-hex-tag>__<tool>`.
             // The shared layer matches the allowlist names as '__'-segments
             // of that derived name (BasePermissionHandler), and the title
             // derivation strips the ": <preview>" suffix

@@ -194,7 +194,7 @@ internal fun rememberUserTextPresentation(
 /**
  * The hub injects notices of its own into a conversation as user rows — a job
  * that woke the agent, a reminder it put there (`meta.sentFrom ===
- * "hapi-system"`, web `assistant-runtime.ts` `isSystemNoteMeta`). They are not
+ * "berry-system"`, web `assistant-runtime.ts` `isSystemNoteMeta`). They are not
  * the operator's words: the row is a centred line, and nothing on it can be
  * copied, forked, branched or shared.
  */
@@ -205,8 +205,8 @@ internal fun UserTextBlock.isSystemNote(): Boolean {
     return sentFrom == SYSTEM_NOTE_SENT_FROM
 }
 
-/** Web `sentFrom: 'hapi-system'`: the hub is the one that said this row. */
-internal const val SYSTEM_NOTE_SENT_FROM = "hapi-system"
+/** Web `sentFrom: 'berry-system'`: the hub is the one that said this row. */
+internal const val SYSTEM_NOTE_SENT_FROM = "berry-system"
 
 /**
  * Operator prompt: a right-aligned bubble with attachments, translation and

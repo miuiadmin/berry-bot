@@ -14,7 +14,7 @@ export const INLINE_MEDIA_SHELL_FALLBACK = trimIdent(`
  * berry-bot-instructions.md. Cursor uses native MCP overlay + tool descriptions instead
  * (no user-turn prepend — that path was prompt-taint).
  */
-export const BERRY_MCP_BRIDGE_PROMPT = buildTitleInstruction('hapi_change_title');
+export const BERRY_MCP_BRIDGE_PROMPT = buildTitleInstruction('berry_change_title');
 
 /**
  * Per-turn aware bridge prompt: with the toggle on, the stock title pointer
@@ -26,6 +26,6 @@ export function buildBerryMcpBridgePrompt(env: NodeJS.ProcessEnv = process.env):
         return BERRY_MCP_BRIDGE_PROMPT;
     }
     return trimIdent(`
-    ${buildPerTurnTitleParagraph('hapi_change_title')}
+    ${buildPerTurnTitleParagraph('berry_change_title')}
 `);
 }

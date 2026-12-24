@@ -119,7 +119,7 @@ export async function performArchivedFork(
 
 export async function forkArchivedCodex(request: ForkArchivedCodexRequest, allowsDirectory: () => Promise<boolean>): Promise<ForkArchivedCodexResponse> {
     const home = codexHome()
-    const journalDirectory = join(home, 'hapi-archived-forks')
+    const journalDirectory = join(home, 'berry-archived-forks')
     await mkdir(journalDirectory, { recursive: true, mode: 0o700 })
     const target = join(journalDirectory, `${request.operationId}.json`)
     const loadJournal = async (): Promise<ArchivedForkJournal> => {

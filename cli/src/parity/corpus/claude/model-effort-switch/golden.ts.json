@@ -178,7 +178,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -208,7 +208,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -244,7 +244,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -279,7 +279,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -315,7 +315,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -351,7 +351,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -388,7 +388,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -430,7 +430,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -708,7 +708,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -756,7 +756,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -806,7 +806,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -855,7 +855,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -905,7 +905,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -958,7 +958,7 @@
                 "local-1": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -1225,7 +1225,7 @@
                 "local-2": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -1280,7 +1280,7 @@
                 "local-2": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -1443,7 +1443,7 @@
                 "local-2": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -1500,7 +1500,7 @@
                 "local-2": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -1607,7 +1607,7 @@
         "stream-json",
         "--verbose",
         "--append-system-prompt",
-        "Set the chat title once with mcp__hapi__change_title when the task is clear; rename only if the goal changes substantially.\n/sessions/<id> (bare, linked, or in a copied reference) is another Berry Bot session, not a file: read it with mcp__hapi__inspect_peer. Message only peers tied to your current task: a session the user cited, your Parent, or peers you spawned or were handed off to.\n\nWhen making commit messages, you SHOULD also give credit to Berry Bot like so:\n\n<main commit message>\n\nvia [Berry Bot](https://github.com/miuiadmin/berry-bot)\n\nCo-Authored-By: Berry Bot <miuiadmin@users.noreply.github.com>\n\nSession jobs (`berry-bot job run`): default is NOT to use them; only for a process that must outlive your turn, never tests or builds. See `berry-bot job --help`.",
+        "Set the chat title once with mcp__berry__change_title when the task is clear; rename only if the goal changes substantially.\n/sessions/<id> (bare, linked, or in a copied reference) is another Berry Bot session, not a file: read it with mcp__berry__inspect_peer. Message only peers tied to your current task: a session the user cited, your Parent, or peers you spawned or were handed off to.\n\nWhen making commit messages, you SHOULD also give credit to Berry Bot like so:\n\n<main commit message>\n\nvia [Berry Bot](https://github.com/miuiadmin/berry-bot)\n\nCo-Authored-By: Berry Bot <miuiadmin@users.noreply.github.com>\n\nSession jobs (`berry-bot job run`): default is NOT to use them; only for a process that must outlive your turn, never tests or builds. See `berry-bot job --help`.",
         "--model",
         "sonnet",
         "--effort",
@@ -1617,9 +1617,9 @@
         "--settings",
         "<tmp>/berry-bot/tmp/hooks/session-hook-<pid>.json",
         "--allowedTools",
-        "mcp__hapi__change_title,mcp__hapi__link_pr,mcp__hapi__display_image,mcp__hapi__list_peers,mcp__hapi__session_job,mcp__hapi__session_waiting",
+        "mcp__berry__change_title,mcp__berry__link_pr,mcp__berry__display_image,mcp__berry__list_peers,mcp__berry__session_job,mcp__berry__session_waiting",
         "--add-dir",
-        "<tmp>/hapi-blobs",
+        "<tmp>/berry-blobs",
         "--permission-mode",
         "default",
         "--input-format",

@@ -1,6 +1,5 @@
 // Rename persisted names first: the stores below read their initial value at module load, so a key that still carries
 // the old prefix has to be moved before anything imports them.
-import { installLegacyStorageMigration } from '@/lib/legacyStorageMigration'
 import { completePasskeyCallback } from '@/lib/passkey'
 import { PASSKEY_CALLBACK_PATH } from '@berry/protocol/passkey'
 import React from 'react'
@@ -20,7 +19,6 @@ import { installVitePreloadErrorHandler } from './lib/lazyWithRetry'
 import { installTelemetry, TelemetryErrorBoundary } from './lib/telemetry'
 import { resolveLiveBaseUrl } from './lib/telemetry/device'
 
-installLegacyStorageMigration()
 
 // Telemetry SDK first (详细日志模式 P0): the authProxy fetch wrapper and the
 // global error handlers must be in place before any render or hub request.

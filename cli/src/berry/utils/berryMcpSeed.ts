@@ -5,7 +5,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 /** Berry plugin row that hosts MCP client servers (enabled.yaml). */
 const CORE_MCP_PLUGIN_ID = 'core:mcp'
 /** Server key the berry-bot bridge is seeded under inside config.servers. */
-const BERRY_MCP_SERVER_KEY = 'hapi'
+const BERRY_MCP_SERVER_KEY = 'berry'
 /**
  * Per-server tool timeout (seconds). Berry's default (60s) is shorter than
  * an interactive ask-user card can take to answer — the MCP
@@ -29,7 +29,7 @@ type EnabledYaml = Record<string, unknown> & {
     plugins?: unknown
 }
 
-/** The entry written under config.servers.hapi (fresh copy, own args). */
+/** The entry written under config.servers.berry (fresh copy, own args). */
 function berryServerEntry(server: BerryMcpSeedServer): Record<string, unknown> {
     return {
         command: server.command,

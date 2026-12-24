@@ -13,14 +13,14 @@ import { truncateOversizedMessageContent } from '../../../store/contentCodec'
  * R2 a stored cursor must still be on the transcript's anchor order
  * R3 anchor = max(last imported position, cursor position)
  * R4 gaps before the anchor are only allowed with a cursor
- * R5 no imports and no cursor but stored messages -> already_in_hapi
+ * R5 no imports and no cursor but stored messages -> already_in_berry
  * R6 active session with a delta -> session_active (enforced by the importer)
  */
 
 export type AnchoredMatchResult =
     | { status: 'ok'; delta: LocalTranscriptMessage[] }
     | { status: 'transcript_diverged'; message: string }
-    | { status: 'already_in_hapi'; message: string }
+    | { status: 'already_in_berry'; message: string }
 
 export function matchAnchored(options: {
     storedMessages: StoredMessage[]
@@ -113,7 +113,7 @@ export function matchAnchored(options: {
         // the imported prefix when the source still advances.
         if (imported.length === 0) {
             return {
-                status: 'already_in_hapi',
+                status: 'already_in_berry',
                 message: 'This Berry Bot session was not imported from the local history; importing would duplicate its messages'
             }
         }

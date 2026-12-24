@@ -287,7 +287,7 @@ describe('MessageService goal status filtering', () => {
                 filename: 'note.png',
                 mimeType: 'image/png',
                 size: 42,
-                path: 'hapi-hub:scratchlist/att-1'
+                path: 'berry-bot:scratchlist/att-1'
             }]
         })
         const newer = store.scratchlist.create(session.id, 'Follow up tomorrow', {
@@ -314,7 +314,7 @@ describe('MessageService goal status filtering', () => {
                     filename: 'note.png',
                     mimeType: 'image/png',
                     size: 42,
-                    path: 'hapi-hub:scratchlist/att-1'
+                    path: 'berry-bot:scratchlist/att-1'
                 }]
             },
             {
@@ -2266,12 +2266,12 @@ describe('MessageService queued-message preservation and replay', () => {
         const localIds = [
             'local-ordinary',
             'ping-peer-abc123',
-            'hapi-receipt:r1',
-            'hapi-item-comment:7',
-            'hapi-worker-request:w:r',
-            'hapi-bot-kickoff:b1',
-            'hapi-job-wake:batch:claim-abc',
-            'hapi-task:11111111-1111-1111-1111-111111111111:1'
+            'berry-receipt:r1',
+            'berry-item-comment:7',
+            'berry-worker-request:w:r',
+            'berry-bot-kickoff:b1',
+            'berry-job-wake:batch:claim-abc',
+            'berry-task:11111111-1111-1111-1111-111111111111:1'
         ]
         for (const localId of localIds) {
             store.messages.addMessage(
@@ -3284,7 +3284,7 @@ describe('a cancel whose message is still on its way', () => {
         expect(service.wasCancelledBeforeArrival(session.id, gone)).toBe(false)
 
         for (const wake of [queued, gone]) {
-            const sent = await service.sendMessage(session.id, { text: 'the job is done', localId: wake, sentFrom: 'hapi-system' })
+            const sent = await service.sendMessage(session.id, { text: 'the job is done', localId: wake, sentFrom: 'berry-system' })
             expect(sent.cancelledBeforeArrival).toBeUndefined()
         }
         expect(store.messages.getUninvokedLocalMessages(session.id)).toHaveLength(2)

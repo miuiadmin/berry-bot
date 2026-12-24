@@ -86,25 +86,25 @@ class BackgroundResumeSafetyTest {
     // --------------------------------------------------- 1. backup XML rules --
 
     @Test
-    fun `backup rules exclude hapi_credentials xml alongside hapi_push_identity xml`() {
+    fun `backup rules exclude berry_credentials xml alongside berry_push_identity xml`() {
         val resXml = repoRoot().resolve("android/app/src/main/res/xml")
         val backupRules = resXml.resolve("backup_rules.xml").readText()
         val extractionRules = resXml.resolve("data_extraction_rules.xml").readText()
 
         assertTrue(
-            backupRules.contains("""<exclude domain="sharedpref" path="hapi_credentials.xml" />"""),
-            "backup_rules.xml must exclude hapi_credentials.xml (its on-disk name predates the rename)",
+            backupRules.contains("""<exclude domain="sharedpref" path="berry_credentials.xml" />"""),
+            "backup_rules.xml must exclude berry_credentials.xml (its on-disk name predates the rename)",
         )
         assertTrue(
-            backupRules.contains("""<exclude domain="sharedpref" path="hapi_push_identity.xml" />"""),
-            "backup_rules.xml must keep excluding hapi_push_identity.xml",
+            backupRules.contains("""<exclude domain="sharedpref" path="berry_push_identity.xml" />"""),
+            "backup_rules.xml must keep excluding berry_push_identity.xml",
         )
         assertEquals(
             2,
-            Regex("""<exclude\s+domain="sharedpref"\s+path="hapi_credentials\.xml"\s*/>""")
+            Regex("""<exclude\s+domain="sharedpref"\s+path="berry_credentials\.xml"\s*/>""")
                 .findAll(extractionRules)
                 .count(),
-            "data_extraction_rules.xml must exclude hapi_credentials.xml from both cloud-backup and device-transfer",
+            "data_extraction_rules.xml must exclude berry_credentials.xml from both cloud-backup and device-transfer",
         )
     }
 

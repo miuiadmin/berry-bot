@@ -192,7 +192,7 @@ fun resolveProviderChoice(
  *
  * Web reference: `useDictation.ts` / `useRealtimeDictation.ts`. Android
  * dispatches Deepgram and ElevenLabs realtime takes; the language preference
- * (`hapi-voice-lang`) is passed to the standard upload or the provider adapter.
+ * (`berry-voice-lang`) is passed to the standard upload or the provider adapter.
  *
  * Plain constructor over seams — JVM tests drive it with fakes.
  */
@@ -204,7 +204,7 @@ class DictationController(
     private val preferredProviderId: () -> String? = { null },
     private val languageCode: () -> String? = { null },
     /**
-     * Stored transcription mode (`hapi-transcription-mode` twin; "standard" /
+     * Stored transcription mode (`berry-transcription-mode` twin; "standard" /
      * "realtime"). Null = the chosen provider's own first mode decides (web
      * `resolveMode` default), which is `standard` for every server-side
      * provider today.

@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 
 /**
  * P6q: the composer's `@`-mention fold — the inactive half of the session
- * shortlist (web `useMentionInactiveCollapsed`, `hapi-mention-inactive-collapsed`).
+ * shortlist (web `useMentionInactiveCollapsed`, `berry-mention-inactive-collapsed`).
  *
  * The fold is a real setting, so it persists across screens and launches, and
  * it rides the settings backup under the Web's own localStorage key: a backup
@@ -56,7 +56,7 @@ class P6qMentionFoldBackupTest {
         (Json.parseToJsonElement(raw) as JsonObject).getValue("settings").jsonObject
 
     private fun valueOf(raw: String): String? =
-        (settingsOf(raw)["hapi-mention-inactive-collapsed"] as? JsonPrimitive)?.content
+        (settingsOf(raw)["berry-mention-inactive-collapsed"] as? JsonPrimitive)?.content
 
     @Test
     fun `an unfolded list is the absent key and a folded one is true`() = runTest {
@@ -77,7 +77,7 @@ class P6qMentionFoldBackupTest {
 
     @Test
     fun `the fold round-trips through the backup under the web key`() = runTest {
-        assertEquals("hapi-mention-inactive-collapsed", WebSettingsKey.MENTION_INACTIVE_COLLAPSED.storageKey)
+        assertEquals("berry-mention-inactive-collapsed", WebSettingsKey.MENTION_INACTIVE_COLLAPSED.storageKey)
 
         var exported = ""
         withData(File(tmp.root, "source.preferences_pb")) { data ->

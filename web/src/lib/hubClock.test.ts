@@ -10,7 +10,7 @@ import { isAttachedJobStale } from './attachedJob'
  * (`exposeHeaders`) and what every client reads.
  */
 it('reads the header the hub sends, by name', () => {
-    expect(HUB_CLOCK_HEADER).toBe('X-Hapi-Server-Time')
+    expect(HUB_CLOCK_HEADER).toBe('X-Berry-Server-Time')
 })
 
 it('takes a whole number of epoch milliseconds and nothing else', () => {

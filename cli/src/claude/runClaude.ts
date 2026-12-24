@@ -1419,7 +1419,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
                 syncSessionModes();
             },
             mcpServers: {
-                'hapi': {
+                'berry': {
                     type: 'http' as const,
                     url: happyServer.url,
                 }

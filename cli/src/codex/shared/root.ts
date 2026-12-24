@@ -292,7 +292,7 @@ export class SharedCodexRoot {
             .map(([name, value]) => [`shell_environment_policy.set.${name}`, value]));
         return { ...params, cwd: params.cwd ?? this.bootstrap.workingDirectory,
             developerInstructions: params.developerInstructions ?? getCodexSystemPrompt(withPeerToolsPreference(this.peerToolsDisabled)), config: {
-            ...record(params.config), 'mcp_servers.hapi': this.bridge.mcpServers.hapi,
+            ...record(params.config), 'mcp_servers.berry': this.bridge.mcpServers.berry,
             'shell_environment_policy.set.BERRY_SESSION_ID': this.session.sessionId,
             ...peerShellEnv
         } };

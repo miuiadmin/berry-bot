@@ -235,7 +235,7 @@ function isSelfUpstream(baseUrl: string, proxyPort: number): boolean {
 const FIXED_ROUTE_PATH = '/fixed'
 
 /** On the one answer that is the proxy's own and not the gateway's (the gateway could not be reached), so that a caller can tell the two apart. */
-export const PROXY_OWN_FAILURE_HEADER = 'x-hapi-session-proxy'
+export const PROXY_OWN_FAILURE_HEADER = 'x-berry-session-proxy'
 export const PROXY_OWN_FAILURE = 'upstream-failed'
 
 function writeJsonError(res: ServerResponse, status: number, type: string, message: string, extraHeaders: Record<string, string> = {}): void {
@@ -297,7 +297,7 @@ function copyRequestHeaders(headers: IncomingHeaders): Record<string, string> {
     const out: Record<string, string> = {}
     for (const [rawKey, rawValue] of Object.entries(headers)) {
         const key = rawKey.toLowerCase()
-        if (HOP_BY_HOP_REQUEST_HEADERS.has(key) || key.startsWith('x-hapi-relay-')) continue
+        if (HOP_BY_HOP_REQUEST_HEADERS.has(key) || key.startsWith('x-berry-relay-')) continue
         if (rawValue === undefined) continue
         out[rawKey] = Array.isArray(rawValue) ? rawValue.join(', ') : rawValue
     }
@@ -935,7 +935,7 @@ export class SessionModelProxy {
             const responseHeaders: Record<string, string | string[]> = {}
             upstreamRes.headers.forEach((value, key) => {
                 const lower = key.toLowerCase()
-                if (STRIPPED_RESPONSE_HEADERS.has(lower) || lower.startsWith('x-hapi-relay-')) return
+                if (STRIPPED_RESPONSE_HEADERS.has(lower) || lower.startsWith('x-berry-relay-')) return
                 const existing = responseHeaders[key]
                 if (existing === undefined) {
                     responseHeaders[key] = value

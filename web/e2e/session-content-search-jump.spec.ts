@@ -39,8 +39,8 @@ test('content search opens the matching message instead of the session tail', as
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
     await page.goto(`${baseUrl}/sessions`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
 
@@ -168,8 +168,8 @@ test('content search navigates between multiple matching messages in one session
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(
@@ -237,8 +237,8 @@ test('content search keeps both arrows usable for a single matching message', as
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
     await page.goto(
         `${baseUrl}/sessions/${singleHit.sessionId}?messageId=${encodeURIComponent(singleHit.messageId)}&messageQuery=${encodeURIComponent(query)}`,
@@ -346,8 +346,8 @@ test('content search loads and opens a matching message outside the initial late
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
     await page.goto(`${baseUrl}/sessions`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
 
@@ -446,8 +446,8 @@ test('content search can jump to the same historical message repeatedly', async 
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
 
     let firstOpen = true
@@ -543,8 +543,8 @@ test('content search locates the reported ancient hit without fetching the overs
 
     await installBerryAuth(page, baseUrl, accessToken)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-appearance', 'dark')
-        localStorage.removeItem('hapi-color-theme')
+        localStorage.setItem('berry-appearance', 'dark')
+        localStorage.removeItem('berry-color-theme')
     })
     await page.goto(
         `${baseUrl}/sessions/${hit.session.id}?messageId=${encodeURIComponent(hit.match.messageId)}&messageQuery=${encodeURIComponent('你好')}`,

@@ -9,7 +9,7 @@ import java.net.URLDecoder
  * Parsed companion pairing deep link.
  *
  * The hub prints (and renders as a QR code) a link of the form
- * `berrybot://bind?hub=<url>&code=<accessToken>` (older hubs print `hapicompanion://…`, still accepted) -- see `hub/src/startHub.ts`.
+ * `berrybot://bind?hub=<url>&code=<accessToken>` (older hubs print `berrycompanion://…`, still accepted) -- see `hub/src/startHub.ts`.
  * The query is built with `URLSearchParams`, i.e. `application/x-www-form-urlencoded`:
  * `%xx` escapes plus `+` for space. `code` is the raw CLI access token, possibly
  * suffixed with `:namespace`, so it round-trips percent-encoded (`%3A`).
@@ -30,7 +30,7 @@ data class BindLink(
          * (`hub/src/startHub.ts`), and links already handed out stay valid, so it
          * is parsed exactly like [SCHEME] — the new one is only what we *print*.
          */
-        const val LEGACY_SCHEME: String = "hapicompanion"
+        const val LEGACY_SCHEME: String = "berrycompanion"
         const val HOST: String = "bind"
 
         /**

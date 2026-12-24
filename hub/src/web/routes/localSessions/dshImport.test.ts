@@ -118,7 +118,7 @@ function harness(transcripts: Array<LocalTranscript | LocalTranscriptSummary>) {
 type ImportResult = {
     sessionId: string
     dshSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -150,7 +150,7 @@ describe('DSH through the generic import route', () => {
         expect(first).toMatchObject({ dshSessionId: 'dsh-native-1', action: 'created' })
         expect(first!.error).toBeUndefined()
 
-        const session = store.sessions.getSessionByNamespace(first!.hapiSessionId!, 'default')!
+        const session = store.sessions.getSessionByNamespace(first!.berrySessionId!, 'default')!
         expect(session.metadata).toMatchObject({ flavor: 'dsh', machineId: 'm-1', dshSessionId: 'dsh-native-1' })
         // The row path is the log's header cwd, which is what dsh session/resume compares.
         expect((session.metadata as { path?: string }).path).toBe('/workspace/b')
@@ -174,7 +174,7 @@ describe('DSH through the generic import route', () => {
         // The native session grew in dsh itself: the new turn is appended.
         transcripts[0] = dshTranscript('dsh-native-1', 2)
         const [grown] = await importSessions(app, ['dsh-native-1'])
-        expect(grown).toMatchObject({ hapiSessionId: session.id, action: 'updated', appended: 2 })
+        expect(grown).toMatchObject({ berrySessionId: session.id, action: 'updated', appended: 2 })
         expect(store.messages.getAllMessages(session.id)).toHaveLength(7)
     })
 
@@ -184,7 +184,7 @@ describe('DSH through the generic import route', () => {
 
         // The New Session form omits the key when nothing was picked.
         const [implicit] = await importSessions(app, ['dsh-native-1'])
-        expect(store.sessions.getSessionByNamespace(implicit!.hapiSessionId!, 'default')!.modelReasoningEffort).toBeNull()
+        expect(store.sessions.getSessionByNamespace(implicit!.berrySessionId!, 'default')!.modelReasoningEffort).toBeNull()
         expect(appliedConfigs).toEqual([])
 
         const { app: explicitApp, store: explicitStore, appliedConfigs: explicitConfigs } = harness([dshTranscript()])
@@ -216,7 +216,7 @@ describe('DSH through the generic import route', () => {
             dshSessionId: 'dsh-huge',
             error: { code: 'transcript_too_large', message: 'DSH session is too large to import (83.4MB compressed log).' }
         })
-        expect(results[0]!.hapiSessionId).toBeUndefined()
+        expect(results[0]!.berrySessionId).toBeUndefined()
         expect(results[1]).toMatchObject({ dshSessionId: 'dsh-native-1', action: 'created' })
         expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(1)
     })
@@ -231,7 +231,7 @@ describe('DSH through the generic import route', () => {
 
         const results = await importSessions(app, ['dsh-huge', 'dsh-native-1'])
         expect(results[0]).toMatchObject({ dshSessionId: 'dsh-huge', error: { code: 'transcript_too_large' } })
-        expect(results[0]!.hapiSessionId).toBeUndefined()
+        expect(results[0]!.berrySessionId).toBeUndefined()
         expect(results[1]).toMatchObject({ dshSessionId: 'dsh-native-1', action: 'created' })
         expect(store.sessions.getSessionsByNamespace('default')).toHaveLength(1)
     })
@@ -274,7 +274,7 @@ describe('DSH through the generic import route', () => {
             turns: 1,
             model: 'glm-5.4'
         })
-        expect(item!.hapiSessionId).toMatch(/^[0-9a-f-]{36}$/)
+        expect(item!.berrySessionId).toMatch(/^[0-9a-f-]{36}$/)
         expect(item).not.toHaveProperty('launch')
         expect(item).not.toHaveProperty('extra')
     })

@@ -441,7 +441,7 @@ vi.mock('./codexAppServerClient', () => {
                         item: {
                             id: 'title-parent',
                             type: 'mcpToolCall',
-                            server: 'hapi',
+                            server: 'berry',
                             tool: 'change_title',
                             arguments: { title: 'Parent Title' }
                         },
@@ -455,7 +455,7 @@ vi.mock('./codexAppServerClient', () => {
                         item: {
                             id: 'title-parent',
                             type: 'mcpToolCall',
-                            server: 'hapi',
+                            server: 'berry',
                             tool: 'change_title',
                             result: {
                                 content: [
@@ -790,7 +790,7 @@ vi.mock('./codexAppServerClient', () => {
                     item: {
                         id: 'title-child',
                         type: 'mcpToolCall',
-                        server: 'hapi',
+                        server: 'berry',
                         tool: 'change_title',
                         arguments: { title: 'Child Title' }
                     },
@@ -804,7 +804,7 @@ vi.mock('./codexAppServerClient', () => {
                     item: {
                         id: 'title-child',
                         type: 'mcpToolCall',
-                        server: 'hapi',
+                        server: 'berry',
                         tool: 'change_title',
                         result: {
                             content: [
@@ -3295,7 +3295,7 @@ describe('codexRemoteLauncher', () => {
             type: 'token_count',
             flavor: 'codex',
             thread_id: 'thread-1',
-            usageSchema: 'hapi.usage.v1',
+            usageSchema: 'berry.usage.v1',
             inputTokenSemantics: 'includes-cache',
             scope_role: 'parent',
             scope: expect.objectContaining({
@@ -3529,7 +3529,7 @@ describe('codexRemoteLauncher', () => {
         expect(getMetadata().name).toBe('Parent Title');
         expect(codexMessages).toContainEqual(expect.objectContaining({
             type: 'tool-call',
-            name: 'mcp__hapi__change_title',
+            name: 'mcp__berry__change_title',
             callId: 'title-parent',
             input: { title: 'Parent Title' }
         }));

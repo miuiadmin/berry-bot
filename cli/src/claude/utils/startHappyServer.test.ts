@@ -893,15 +893,15 @@ describe('toClaudeAllowedBerryMcpTools', () => {
             'session_waiting',
             'skill_lookup'
         ])).toEqual([
-            'mcp__hapi__change_title',
-            'mcp__hapi__display_image',
-            'mcp__hapi__list_peers',
-            'mcp__hapi__session_job',
-            'mcp__hapi__session_waiting',
-            'mcp__hapi__skill_lookup'
+            'mcp__berry__change_title',
+            'mcp__berry__display_image',
+            'mcp__berry__list_peers',
+            'mcp__berry__session_job',
+            'mcp__berry__session_waiting',
+            'mcp__berry__skill_lookup'
         ])
-        expect(toClaudeAllowedBerryMcpTools(['display_video'])).not.toContain('mcp__hapi__display_video')
-        expect(toClaudeAllowedBerryMcpTools(['display_media'])).not.toContain('mcp__hapi__display_media')
+        expect(toClaudeAllowedBerryMcpTools(['display_video'])).not.toContain('mcp__berry__display_video')
+        expect(toClaudeAllowedBerryMcpTools(['display_media'])).not.toContain('mcp__berry__display_media')
     })
 })
 
@@ -1126,7 +1126,7 @@ describe('startHappyServer bot tools and replyVia', () => {
             enum: ['add', 'list', 'pause', 'resume', 'delete']
         })
         // Hub REST on the bot's own records: auto-approved like session_job.
-        expect(toClaudeAllowedBerryMcpTools(bot.server.toolNames)).toEqual(expect.arrayContaining(['mcp__hapi__bot_item', 'mcp__hapi__bot_task']))
+        expect(toClaudeAllowedBerryMcpTools(bot.server.toolNames)).toEqual(expect.arrayContaining(['mcp__berry__bot_item', 'mcp__berry__bot_task']))
         await bot.mcp.close()
         bot.server.stop()
     })

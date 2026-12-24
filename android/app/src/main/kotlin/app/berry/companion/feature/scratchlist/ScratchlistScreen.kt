@@ -744,7 +744,7 @@ private val previewEntry = ScratchlistEntry(
             filename = "sketch.png",
             mimeType = "image/png",
             size = 120_000,
-            path = "hapi-hub:scratchlist/a1",
+            path = "berry-bot:scratchlist/a1",
         ),
     ),
 )

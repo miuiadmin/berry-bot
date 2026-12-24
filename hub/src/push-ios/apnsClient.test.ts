@@ -87,7 +87,7 @@ describe('buildApnsRequestBody', () => {
                 alert: { title: 'Berry Bot', body: 'New activity' },
                 sound: 'default'
             },
-            hapi: { v: 1, e: 'ZW52' }
+            berry: { v: 1, e: 'ZW52' }
         })
     })
 })
@@ -175,7 +175,7 @@ describe('ApnsClient against a local node:http2 server', () => {
                 alert: { title: 'Berry Bot', body: 'New activity' },
                 sound: 'default'
             },
-            hapi: { v: 1, e: 'RU5DUllQVEVE' }
+            berry: { v: 1, e: 'RU5DUllQVEVE' }
         })
     })
 

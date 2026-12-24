@@ -11,8 +11,8 @@ import type { TelemetryDomain } from '@berry/protocol/telemetry'
 export const TELEMETRY_MAX_EVENTS_PER_BATCH = 64
 export const TELEMETRY_MAX_MESSAGE_HEAD = 200
 export const TELEMETRY_MAX_FINGERPRINT = 120
-export const TELEMETRY_SELF_HEADER = 'x-hapi-telemetry'
-export const TELEMETRY_TRACE_HEADER = 'x-hapi-trace-id'
+export const TELEMETRY_SELF_HEADER = 'x-berry-telemetry'
+export const TELEMETRY_TRACE_HEADER = 'x-berry-trace-id'
 
 const REDACTIONS: ReadonlyArray<readonly [RegExp, string]> = [
     [/Bearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, 'Bearer [redacted]'],

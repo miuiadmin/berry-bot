@@ -35,7 +35,7 @@ function normalizeInputTokens(
     // v1 generic usage messages make their input contract self-describing.
     // Unknown/missing metadata intentionally falls back to the historical
     // provider shape so already persisted transcripts remain readable.
-    const declaredSemantics = data.usageSchema === 'hapi.usage.v1'
+    const declaredSemantics = data.usageSchema === 'berry.usage.v1'
         && (data.inputTokenSemantics === 'includes-cache' || data.inputTokenSemantics === 'excludes-cache')
         ? data.inputTokenSemantics
         : null
@@ -102,7 +102,7 @@ function parseUsageEvent(session: StoredSession, message: StoredMessage): UsageE
     // ACP-compatible backends wrap per-request usage in `total`, so only Codex
     // should be diffed as a cumulative stream.
     if (data.type === 'token_count' || data.type === 'usage') {
-        if (data.hapiUsageScope === 'imported-history') return null
+        if (data.berryUsageScope === 'imported-history') return null
         const info = asRecord(data.info) ?? data
         const agent = sessionAgent(session)
         const explicitThreadId = typeof data.threadId === 'string'

@@ -81,7 +81,7 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.sessionReadState.changed',
     'berry:codex-imported-sessions-updated',
     // Not storage keys: a real host name, and the export file format tags (the legacy one still imports)
-    'hapi-web-settings',
+    'berry-web-settings',
     'berry-web-settings',
     'berry.supertoken.lol', // a hub entry's host, classified for telemetry (lib/telemetry/device.ts)
 ])
@@ -99,7 +99,6 @@ describe('SETTINGS_STORAGE_KEYS', () => {
         const roots = [resolve(__dirname, '..'), resolve(__dirname, '../../../shared/src')]
         const found = new Set<string>()
         for (const file of roots.flatMap(sourceFiles)) {
-            if (file.endsWith('legacyStorageMigration.ts')) continue
             const source = readFileSync(file, 'utf8')
             if (!/localStorage|STORAGE_KEY/.test(source)) continue
             for (const match of source.matchAll(/['"`](berry[-._:][\w.:-]*)/g)) found.add(match[1])

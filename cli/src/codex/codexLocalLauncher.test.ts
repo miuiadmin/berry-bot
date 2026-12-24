@@ -508,7 +508,7 @@ describe('codexLocalLauncher', () => {
             type: 'token_count',
             flavor: 'codex',
             model: 'gpt-5.4',
-            usageSchema: 'hapi.usage.v1',
+            usageSchema: 'berry.usage.v1',
             inputTokenSemantics: 'includes-cache'
         }));
     });
@@ -838,8 +838,8 @@ describe('codexLocalLauncher', () => {
         ).type === 'token_count') as Array<Record<string, unknown>>;
         expect(tokenMessages).toHaveLength(2);
         expect(tokenMessages[0]).toMatchObject({
-            hapiUsageScope: 'imported-history',
-            usageSchema: 'hapi.usage.v1',
+            berryUsageScope: 'imported-history',
+            usageSchema: 'berry.usage.v1',
             inputTokenSemantics: 'includes-cache'
         });
         expect(tokenMessages[0]).not.toHaveProperty('flavor');
@@ -848,8 +848,8 @@ describe('codexLocalLauncher', () => {
             flavor: 'codex',
             threadId: 'codex-thread-import',
             thread_id: 'codex-thread-import',
-            hapiUsageScope: 'managed',
-            usageSchema: 'hapi.usage.v1',
+            berryUsageScope: 'managed',
+            usageSchema: 'berry.usage.v1',
             inputTokenSemantics: 'includes-cache'
         });
     });

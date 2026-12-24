@@ -357,7 +357,7 @@ Profile 构建、45 项模拟器用例、980 项协议和 Lint 通过。应用�
 ### 第二十轮：RC2 独立试装与真实升级演练
 
 - 交付 预览 APK（`0.1.0-chat-perf-rc2`），versionCode 3316（RC1 3315），SHA-256 `06938f702d32e41bec4b1d62ac167f43d312d732f6e8c2d29a06876f128ac790`。签名证书与真实 RC1 和测试包一致，均验签通过。收据 `chat-perf-rc2/`，源码与既有 RC1 不覆盖。
-- API 35 模拟器同时安装正常 ID 的 Profile 对照和原始 RC1，再 `install -r` 到 RC2。候选的安装身份与首装时间保留；正常 ID 的包路径和版本未变，标准 `hapicompanion://bind` 仍由正常 ID 处理。新包 46 项设备测试通过，含三行像素、冷首窗、Markdown 真实触摸、工作区图片、历史和原型回归。源代码上一轮 JVM 全量 4,871/980 和 Lint 通过，RC2 只变候选构建参数。
+- API 35 模拟器同时安装正常 ID 的 Profile 对照和原始 RC1，再 `install -r` 到 RC2。候选的安装身份与首装时间保留；正常 ID 的包路径和版本未变，标准 `berrycompanion://bind` 仍由正常 ID 处理。新包 46 项设备测试通过，含三行像素、冷首窗、Markdown 真实触摸、工作区图片、历史和原型回归。源代码上一轮 JVM 全量 4,871/980 和 Lint 通过，RC2 只变候选构建参数。
 - 试装清单分别跑冷开/回访，人工确认待发与 ACK 三行实际像素、流式中历史锚点、链接与附件。物理设备未连接，本轮没有原始偶发问题的真机复现或正式签名/打包/分发。先保留 Compose 正式路径、按等价功能和真机完整旅程再审视混合方案，不依据某个合成帧数换宿主。自动轮次到达上限，不把真机剩余任务标成已完成。
 
 ### RC2 之后：工具组标题按成员复用
@@ -614,7 +614,7 @@ JVM 测试核对超长 Unicode UTF‑8 字节和第三次检查时取消并清�
 
 ### 发布工作流口径的完整演练（含新发现与修复）
 
-按 `android-release.yml` 相同任务组合在本地跑通：**4,898 项应用 JVM、674 项数据层、983 项协议测试、lintDebug、assembleRelease+bundleRelease**（演练密钥、R8 全开），随后在模拟器上以官方工作流使用的 debug 仪器包跑 **57 项设备回归全部通过**（三行发件像素、搜索、分页、媒体、原生对照、详情导出），`hapicompanion://bind` 仍解析到正式包。签名 APK/AAB（versionCode 1800000005）经 `verify-android-release.py` 校验通过，哈希入 `release-full-suite51/`。未用正式密钥、未上传、未推送。
+按 `android-release.yml` 相同任务组合在本地跑通：**4,898 项应用 JVM、674 项数据层、983 项协议测试、lintDebug、assembleRelease+bundleRelease**（演练密钥、R8 全开），随后在模拟器上以官方工作流使用的 debug 仪器包跑 **57 项设备回归全部通过**（三行发件像素、搜索、分页、媒体、原生对照、详情导出），`berrycompanion://bind` 仍解析到正式包。签名 APK/AAB（versionCode 1800000005）经 `verify-android-release.py` 校验通过，哈希入 `release-full-suite51/`。未用正式密钥、未上传、未推送。
 
 过程中发现并修复第三个发布阻断：**release 类型的连测会在设备上崩溃**。测试 APK 按原名引用 `androidx.tracing.Trace` 和 `kotlin.LazyKt`，而 R8 在主 APK 中改名/删除这些 facade 类，`AndroidJUnitRunner` 启动即 `NoClassDefFoundError`。保留 tracing 的条件规则无效（androidTest 输入集不参与主 APK 混淆判断），且 `kotlin.*` 面太广不适合逐一 keep。因此构建时显式拒绝 `-PberryTestBuildType=release`（提示用 debug 或 profile），与官方工作流用 debug 仪器包一致；profile 路径与默认构建不受影响。第一次尝试把守卫放在 `testBuildType` 赋值之后，条件从未成立，已改为配置期直接读属性并实测拒绝生效。
 

@@ -79,7 +79,7 @@ export interface BerryMcpBridgeOptions {
  * Lazy Codex sessions stay pending until first materialization. We materialize
  * here (before startHappyServer / agent spawn) so:
  * - the hub row exists for REST self-targeting via BERRY_SESSION_ID
- * - hapiMcpUrl from startHappyServer is persisted to the hub, not only local pending state
+ * - berryMcpUrl from startHappyServer is persisted to the hub, not only local pending state
  */
 export async function buildBerryMcpBridge(
     client: ApiSessionClient,
@@ -198,7 +198,7 @@ export async function buildBerryMcpBridge(
             stop: happyServer.stop
         },
         mcpServers: {
-            hapi: {
+            berry: {
                 command: bridgeCommand.command,
                 args: bridgeCommand.args,
                 tools

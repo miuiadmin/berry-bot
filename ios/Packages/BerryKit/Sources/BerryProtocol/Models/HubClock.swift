@@ -6,7 +6,7 @@ import Glibc
 #endif
 
 /// The hub's clock, sampled from a response that carried it — the
-/// `X-Hapi-Server-Time` header (``headerName``, on a `200` and a `304` alike) or,
+/// `X-Berry-Server-Time` header (``headerName``, on a `200` and a `304` alike) or,
 /// from a hub that predates the header, the envelope's `serverTime`
 /// (`GET /api/sessions?jobStates=true`, `GET /api/sessions/:id/jobs`).
 ///
@@ -59,7 +59,7 @@ public struct HubClock: Equatable, Sendable {
     /// client that sampled bodies alone would keep ageing the verdicts from the
     /// last full body it saw, so a `live` meter whose deadline has passed would
     /// keep reading `live` for as long as the hub kept answering `304`.
-    public static let headerName = "X-Hapi-Server-Time"
+    public static let headerName = "X-Berry-Server-Time"
 
     /// The hub epoch milliseconds in a ``headerName`` value, or `nil` when there
     /// is nothing to sample: absent, empty, not a whole number, or not a
@@ -209,7 +209,7 @@ public struct HubClock: Equatable, Sendable {
     /// answers `nil` — unknown — and the row falls back to what the session itself
     /// says (`active` / `thinking`) plus the meter chip it already has. The `nil` is
     /// not a hedge: it is the honest answer, and it ends with the first answer that
-    /// carries a clock (`X-Hapi-Server-Time`, or `serverTime` from a hub older than
+    /// carries a clock (`X-Berry-Server-Time`, or `serverTime` from a hub older than
     /// the header).
     ///
     /// Ages keep the wall-clock fallback (`now()`): a relative time that is off by the

@@ -20,7 +20,7 @@ private func attachment(_ id: String, size: Int, mimeType: String = "image/jpeg"
         filename: "\(id).bin",
         mimeType: mimeType,
         size: size,
-        path: "hapi-hub:scratchlist/\(id)"
+        path: "berry-bot:scratchlist/\(id)"
     )
 }
 

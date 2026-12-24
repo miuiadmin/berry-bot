@@ -91,7 +91,7 @@ describe('createPerfTimingMiddleware', () => {
         expect(recorded).toHaveLength(0)
 
         await app.request('/api/sessions', {
-            headers: { 'x-hapi-telemetry': '1' }
+            headers: { 'x-berry-telemetry': '1' }
         })
         expect(recorded).toHaveLength(0)
     })
@@ -99,9 +99,9 @@ describe('createPerfTimingMiddleware', () => {
     it('echoes the trace header on responses that carried it', async () => {
         const { app, recorded } = createApp()
         const response = await app.request('/api/sessions', {
-            headers: { 'x-hapi-trace-id': 'trace-abc-123' }
+            headers: { 'x-berry-trace-id': 'trace-abc-123' }
         })
-        expect(response.headers.get('x-hapi-trace-id')).toBe('trace-abc-123')
+        expect(response.headers.get('x-berry-trace-id')).toBe('trace-abc-123')
         expect(recorded).toHaveLength(1)
         expect(recorded[0]!.traceId).toBe('trace-abc-123')
     })
@@ -151,13 +151,13 @@ describe('createPerfTimingMiddleware', () => {
 
         const preflight = await app.request('/api/sessions', {
             method: 'OPTIONS',
-            headers: { origin: 'https://web.example', 'x-hapi-trace-id': 'trace-opt-1' }
+            headers: { origin: 'https://web.example', 'x-berry-trace-id': 'trace-opt-1' }
         })
         expect(preflight.status).toBe(200)
         // Preflight is not a business request: no perf row, but the harmless
         // pairing key is still echoed.
         expect(recorded).toHaveLength(0)
-        expect(preflight.headers.get('x-hapi-trace-id')).toBe('trace-opt-1')
+        expect(preflight.headers.get('x-berry-trace-id')).toBe('trace-opt-1')
 
         // The next real request still records normally.
         await app.request('/api/sessions')

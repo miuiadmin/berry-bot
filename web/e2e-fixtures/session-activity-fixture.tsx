@@ -10,7 +10,7 @@ import '../src/index.css'
 
 const params = new URLSearchParams(location.search)
 document.documentElement.dataset.theme = params.get('theme') ?? 'dark'
-localStorage.setItem('hapi-pin-in-progress-sessions', params.has('pinned') ? 'true' : 'false')
+localStorage.setItem('berry-pin-in-progress-sessions', params.has('pinned') ? 'true' : 'false')
 const makeSession = (id: string, name: string, patch: Partial<SessionSummary> = {}): SessionSummary => ({
     id, active: true, thinking: false, activeAt: Date.now(), updatedAt: Date.now(),
     contentRevision: 0, readState: { readRevision: 0, version: 0, manualUnread: false },

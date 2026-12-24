@@ -1092,7 +1092,7 @@ describe('HermesRemoteLauncher', () => {
         vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                berry: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         const session = createSession()
@@ -1108,7 +1108,7 @@ describe('HermesRemoteLauncher', () => {
         expect(harness.backend?.newSession).toHaveBeenCalledWith({
             cwd: '/tmp/hermes-test',
             mcpServers: [{
-                name: 'hapi',
+                name: 'berry',
                 command: '/usr/local/bin/berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
                 env: []
@@ -1123,7 +1123,7 @@ describe('HermesRemoteLauncher', () => {
         vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop: vi.fn() },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                berry: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         // Gateway daemon restart mid-conversation: the first prompt dies with
@@ -1135,7 +1135,7 @@ describe('HermesRemoteLauncher', () => {
         await launcher.launch()
 
         const expectedServers = [{
-            name: 'hapi',
+            name: 'berry',
             command: '/usr/local/bin/berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
             env: []

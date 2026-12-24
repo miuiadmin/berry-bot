@@ -1,7 +1,7 @@
 /**
  * Codex-specific system prompt for local mode.
  *
- * This prompt instructs Codex to call the hapi__change_title function
+ * This prompt instructs Codex to call the berry__change_title function
  * to set appropriate chat session titles.
  */
 
@@ -16,13 +16,13 @@ import { buildPerTurnTitleParagraph, buildTitleSteer, isAutoTitlePerTurnEnabled 
  * Title instruction for Codex to call the berry-bot MCP tool (per-turn mode off —
  * kept verbatim as the default so off-mode prompts stay byte-identical).
  * Note: Codex exposes MCP tools under the `functions.` namespace,
- * so the tool is called as `functions.hapi__change_title`.
+ * so the tool is called as `functions.berry__change_title`.
  */
 function buildCodexTitleInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
-    ${buildTitleSteer('functions.hapi__change_title (or its available alias)', env)}
+    ${buildTitleSteer('functions.berry__change_title (or its available alias)', env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
-        inspectTool: 'functions.hapi__inspect_peer',
+        inspectTool: 'functions.berry__inspect_peer',
     })}
 `);
 }
@@ -42,9 +42,9 @@ export const TITLE_INSTRUCTION = buildCodexTitleInstruction(process.env)
  */
 function buildPerTurnTitleInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
-    ${buildPerTurnTitleParagraph('functions.hapi__change_title (or its available alias)')}
+    ${buildPerTurnTitleParagraph('functions.berry__change_title (or its available alias)')}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
-        inspectTool: 'functions.hapi__inspect_peer',
+        inspectTool: 'functions.berry__inspect_peer',
     })}
 `);
 }

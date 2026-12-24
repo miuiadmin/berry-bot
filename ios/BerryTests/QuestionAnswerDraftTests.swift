@@ -136,7 +136,7 @@ final class QuestionAnswerDraftTests: XCTestCase {
     }
 
     func testDshSkipAdvancesAndFinalSkipApprovesTheWholeBatch() throws {
-        let form = try QuestionAnswerForm(tool: tool(#"{"hapiDshQuestionVersion":1,"questions":[{"id":"first","question":"One","options":[{"label":"Alpha"}]},{"id":"last","question":"Two","allowFreeText":false,"options":[{"label":"Bravo"}]}]}"#, name: "ask_user_question"))
+        let form = try QuestionAnswerForm(tool: tool(#"{"berryDshQuestionVersion":1,"questions":[{"id":"first","question":"One","options":[{"label":"Alpha"}]},{"id":"last","question":"Two","allowFreeText":false,"options":[{"label":"Bravo"}]}]}"#, name: "ask_user_question"))
         XCTAssertTrue(form.supportsQuestionSkip)
         var draft = QuestionAnswerDraft()
         XCTAssertNil(draft.skip(at: 0, in: form))
@@ -170,7 +170,7 @@ final class QuestionAnswerDraftTests: XCTestCase {
     }
 
     func testDshRoundTripKeepsExactOptionAndSameNamedCustomSeparate() throws {
-        var call = try tool(#"{"hapiDshQuestionVersion":1,"questions":[{"multiSelect":true,"options":[{"label":"  Alpha  "},{"label":"Alpha"}]},{"question":"Skip this","options":[{"label":"Bravo"}]}]}"#, name: "ask_user_question")
+        var call = try tool(#"{"berryDshQuestionVersion":1,"questions":[{"multiSelect":true,"options":[{"label":"  Alpha  "},{"label":"Alpha"}]},{"question":"Skip this","options":[{"label":"Bravo"}]}]}"#, name: "ask_user_question")
         let form = QuestionAnswerForm(tool: call)
         var draft = QuestionAnswerDraft()
         draft.select(0, at: 0, in: form)

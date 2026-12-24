@@ -6,7 +6,7 @@ import { join } from 'node:path'
  *
  * A launchd `StandardOutPath` (or a shell `>> file`) is opened once and appended to for the life of the process — and
  * for the life of every runner that supervisor restarts. Nothing in the logger's own rotation touches that
- * descriptor: it writes the session's log file, not the file launchd handed us, so `~/.hapi/logs/launchd-runner.out`
+ * descriptor: it writes the session's log file, not the file launchd handed us, so `~/.berry-bot/logs/launchd-bootstrap.out`
  * grew to 376 MB on a machine whose runner had been restarted hundreds of times.
  *
  * This is the missing half: at start, if stdout/stderr are a known supervisor sink, take a bounded tail of it into the

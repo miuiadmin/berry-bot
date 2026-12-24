@@ -2,7 +2,7 @@ import Foundation
 import BerryProtocol
 import Testing
 
-/// The hub clock on the wire, iOS side: the header `X-Hapi-Server-Time` the list
+/// The hub clock on the wire, iOS side: the header `X-Berry-Server-Time` the list
 /// read carries on a `200` **and** on a `304`, and the rule that keeps an older
 /// answer from moving the device's idea of the hub's clock backwards.
 ///
@@ -20,7 +20,7 @@ struct HubClockHeaderTests {
     /// so a rename cannot land on one side only. It is also what the hub's CORS
     /// `exposeHeaders` lets a browser read.
     @Test func theHeaderIsNamedAsTheHubSendsIt() {
-        #expect(HubClock.headerName == "X-Hapi-Server-Time")
+        #expect(HubClock.headerName == "X-Berry-Server-Time")
     }
 
     @Test func readsWholeEpochMillisecondsAndNothingElse() {

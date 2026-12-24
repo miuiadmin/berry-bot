@@ -4,7 +4,7 @@
 #
 # The session list read is conditional: the hub answers `304`s, and a `304` has
 # no body — so the clock the rows' job verdicts are aged on rides the
-# `X-Hapi-Server-Time` header, on the `200` **and** the `304` (hub v29.265+).
+# `X-Berry-Server-Time` header, on the `200` **and** the `304` (hub v29.265+).
 # Before this round the hub sent it and no client read it: every verdict the list
 # showed was aged from the `serverTime` of the last full body, which a polling
 # client on a quiet hub may not have seen for minutes.

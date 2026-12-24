@@ -1469,7 +1469,7 @@ describe('NewSession launch preferences', () => {
     })
 
     it('does not preselect bypassPermissions for Claude from a legacy YOLO value owned by another flavor', async () => {
-        // hapi:newSession:yolo is a flavor-agnostic global key. The legacyYoloAgent
+        // berry:newSession:yolo is a flavor-agnostic global key. The legacyYoloAgent
         // snapshot (captured once at mount, see index.tsx) is what stops a YOLO
         // toggle left on under cursor from silently preselecting bypassPermissions
         // the next time Claude is picked.
@@ -1657,7 +1657,7 @@ describe('NewSession launch preferences', () => {
             importPiSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: 'machine-1',
-                results: [{ piSessionId: 'pi-native-1', hapiSessionId: 'berry-imported-1', action: 'created', appended: 2 }]
+                results: [{ piSessionId: 'pi-native-1', berrySessionId: 'berry-imported-1', action: 'created', appended: 2 }]
             }),
             reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-1', resumed: true })
         } as unknown as ApiClient
@@ -1710,7 +1710,7 @@ describe('NewSession launch preferences', () => {
             importDshSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: 'machine-1',
-                results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
+                results: [{ dshSessionId: 'dsh-native-1', berrySessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
             }),
             reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-dsh', resumed: true })
         } as unknown as ApiClient
@@ -1751,7 +1751,7 @@ describe('NewSession launch preferences', () => {
                 .mockResolvedValue({
                     success: true,
                     machineId: 'machine-1',
-                    results: [{ dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
+                    results: [{ dshSessionId: 'dsh-native-1', berrySessionId: 'berry-imported-dsh', action: 'created', appended: 40 }]
                 }),
             reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-imported-dsh', resumed: true })
         } as unknown as ApiClient
@@ -1797,8 +1797,8 @@ describe('NewSession launch preferences', () => {
                 success: true,
                 machineId: 'machine-1',
                 results: [
-                    { dshSessionId: 'dsh-native-1', hapiSessionId: 'berry-1', action: 'created', appended: 3 },
-                    { dshSessionId: 'dsh-native-2', hapiSessionId: 'berry-2', action: 'created', appended: 4 }
+                    { dshSessionId: 'dsh-native-1', berrySessionId: 'berry-1', action: 'created', appended: 3 },
+                    { dshSessionId: 'dsh-native-2', berrySessionId: 'berry-2', action: 'created', appended: 4 }
                 ]
             })
         } as unknown as ApiClient
@@ -1853,7 +1853,7 @@ describe('NewSession launch preferences', () => {
                 return {
                     success: true,
                     machineId: 'machine-1',
-                    results: [{ claudeSessionId: 'claude-native-1', hapiSessionId: 'berry-claude-1', action: 'created', appended: 2 }]
+                    results: [{ claudeSessionId: 'claude-native-1', berrySessionId: 'berry-claude-1', action: 'created', appended: 2 }]
                 }
             }),
             reopenSession: vi.fn().mockImplementation(async () => {
@@ -1912,7 +1912,7 @@ describe('NewSession launch preferences', () => {
             importPiSessions: vi.fn().mockResolvedValue({
                 success: true,
                 machineId: machineB.id,
-                results: [{ piSessionId: 'pi-machine-b', hapiSessionId: 'berry-machine-b', action: 'created', appended: 1 }]
+                results: [{ piSessionId: 'pi-machine-b', berrySessionId: 'berry-machine-b', action: 'created', appended: 1 }]
             }),
             reopenSession: vi.fn().mockResolvedValue({ ok: true, sessionId: 'berry-machine-b', resumed: true })
         } as unknown as ApiClient
@@ -1983,8 +1983,8 @@ describe('NewSession launch preferences', () => {
                 success: false,
                 machineId: 'machine-1',
                 results: [
-                    { piSessionId: 'pi-native-1', hapiSessionId: 'berry-1', action: 'created', appended: 1 },
-                    { piSessionId: 'pi-native-2', hapiSessionId: 'berry-2', error: { code: 'session_active', message: 'active' } }
+                    { piSessionId: 'pi-native-1', berrySessionId: 'berry-1', action: 'created', appended: 1 },
+                    { piSessionId: 'pi-native-2', berrySessionId: 'berry-2', error: { code: 'session_active', message: 'active' } }
                 ]
             })
         } as unknown as ApiClient

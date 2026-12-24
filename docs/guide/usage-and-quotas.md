@@ -22,7 +22,7 @@ The hub records each agent **turn** — from the moment a session starts thinkin
 berry-bot usage                                    # last 24 hours
 berry-bot usage --since 7d
 berry-bot usage --since 2026-10-01 --until 2026-10-08
-berry-bot usage --json                             # machine-readable, schema hapi.activity.v1
+berry-bot usage --json                             # machine-readable, schema berry.activity.v1
 ```
 
 `--since` and `--until` accept relative durations (`30m`, `24h`, `7d`), an ISO date, or epoch milliseconds. A window can be at most 31 days.

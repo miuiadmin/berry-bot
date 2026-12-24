@@ -377,7 +377,7 @@ function elicitationServerName(params: unknown): string | undefined {
 }
 
 function isBerryBridgeElicitation(params: unknown): boolean {
-    return elicitationServerName(params) === 'hapi';
+    return elicitationServerName(params) === 'berry';
 }
 
 export function registerAppServerPermissionHandlers(args: {

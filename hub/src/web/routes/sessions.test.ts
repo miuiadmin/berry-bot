@@ -2585,7 +2585,7 @@ describe('sessions routes', () => {
                 completedRequests: {}
             },
             metadata: {
-                hapiMcpUrl: 'http://127.0.0.1:52999/mcp',
+                berryMcpUrl: 'http://127.0.0.1:52999/mcp',
                 lastModelError: {
                     eventId: 'evt-1',
                     kind: 'overloaded_error',
@@ -2650,7 +2650,7 @@ describe('sessions routes', () => {
         expect('modelReasoningEffort' in slimRow).toBe(false)
         expect('effort' in slimRow).toBe(false)
         expect('activeAt' in slimRow).toBe(false)
-        expect((slimRow.metadata as Record<string, unknown>).hapiMcpUrl).toBeUndefined()
+        expect((slimRow.metadata as Record<string, unknown>).berryMcpUrl).toBeUndefined()
         expect(((slimRow.metadata as Record<string, unknown>).lastModelError as Record<string, unknown>)?.rawSnippet).toBeUndefined()
 
         // Empty-default fields are omitted rather than materialized.
@@ -2682,7 +2682,7 @@ describe('sessions routes', () => {
         expect(fullRow.nextTaskRunAt).toBeNull()
         expect(fullRow.attachedJob).toBeNull()
         expect(fullRow.attachedJobUpdatedAt).toBe(111)
-        expect((fullRow.metadata as Record<string, unknown>).hapiMcpUrl).toBe('http://127.0.0.1:52999/mcp')
+        expect((fullRow.metadata as Record<string, unknown>).berryMcpUrl).toBe('http://127.0.0.1:52999/mcp')
     })
 
     it('keeps non-zero scheduled extras and default read state omission in slim rows', async () => {

@@ -21,7 +21,7 @@ export type InlineMediaSessionBridge = {
     id: string
     prefix: string
     flavor: string | null
-    hapiMcpUrl: string | null
+    berryMcpUrl: string | null
     listShowsMcpUrl: boolean
     path: string | null
     name: string | null
@@ -102,7 +102,7 @@ export async function collectInlineMediaSessionBridges(jwt: string): Promise<Inl
         const summary = asRecord(row)
         if (!summary || typeof summary.id !== 'string') continue
         const listMeta = asRecord(summary.metadata)
-        const listMcp = listMeta && typeof listMeta.hapiMcpUrl === 'string' ? listMeta.hapiMcpUrl : null
+        const listMcp = listMeta && typeof listMeta.berryMcpUrl === 'string' ? listMeta.berryMcpUrl : null
 
         const detailRes = await fetch(
             `${configuration.apiUrl}/api/sessions/${encodeURIComponent(summary.id)}`,
@@ -112,7 +112,7 @@ export async function collectInlineMediaSessionBridges(jwt: string): Promise<Inl
         const detailBody = (await detailRes.json()) as { session?: unknown }
         const detailRow = asRecord(detailBody.session) ?? asRecord(detailBody)
         const detailMeta = asRecord(detailRow?.metadata)
-        const detailMcp = detailMeta && typeof detailMeta.hapiMcpUrl === 'string' ? detailMeta.hapiMcpUrl : null
+        const detailMcp = detailMeta && typeof detailMeta.berryMcpUrl === 'string' ? detailMeta.berryMcpUrl : null
         const flavor = detailMeta && typeof detailMeta.flavor === 'string' ? detailMeta.flavor : null
         const path = detailMeta && typeof detailMeta.path === 'string' ? detailMeta.path : null
 
@@ -120,7 +120,7 @@ export async function collectInlineMediaSessionBridges(jwt: string): Promise<Inl
             id: summary.id,
             prefix: summary.id.slice(0, 8),
             flavor,
-            hapiMcpUrl: detailMcp,
+            berryMcpUrl: detailMcp,
             listShowsMcpUrl: listMcp !== null,
             path,
             name: sessionDisplayName(detailMeta),
@@ -190,8 +190,8 @@ export async function runDoctorInlineMedia(): Promise<number> {
         return 1
     }
 
-    const withBridge = bridges.filter((b) => b.hapiMcpUrl)
-    const listOmitsMcp = bridges.some((b) => b.hapiMcpUrl && !b.listShowsMcpUrl)
+    const withBridge = bridges.filter((b) => b.berryMcpUrl)
+    const listOmitsMcp = bridges.some((b) => b.berryMcpUrl && !b.listShowsMcpUrl)
     const shellFallbackAvailable = scriptExists && sdkOk
 
     console.log(chalk.bold('\nActive sessions'))
@@ -199,14 +199,14 @@ export async function runDoctorInlineMedia(): Promise<number> {
         console.log(chalk.yellow('  No active sessions on hub.'))
     } else {
         for (const b of bridges) {
-            const bridgeMark = b.hapiMcpUrl ? chalk.green('bridge') : chalk.yellow('no bridge')
+            const bridgeMark = b.berryMcpUrl ? chalk.green('bridge') : chalk.yellow('no bridge')
             const title = b.name ?? b.path ?? b.id
             console.log(
                 `  ${chalk.blue(b.prefix)} ${bridgeMark} ${chalk.gray(title)}`
                 + (b.flavor ? chalk.gray(` (${b.flavor})`) : '')
             )
-            if (b.hapiMcpUrl) {
-                console.log(chalk.gray(`    mcp: ${b.hapiMcpUrl}`))
+            if (b.berryMcpUrl) {
+                console.log(chalk.gray(`    mcp: ${b.berryMcpUrl}`))
                 if (shellFallbackAvailable) {
                     console.log(chalk.gray(`    ${formatInlineMediaCommand(scriptPath, b.prefix)}`))
                 }
@@ -216,15 +216,15 @@ export async function runDoctorInlineMedia(): Promise<number> {
 
     if (listOmitsMcp) {
         console.log(chalk.yellow(
-            '\n⚠ Some active sessions have hapiMcpUrl on detail GET but not on list — upgrade hub or use per-session GET.'
+            '\n⚠ Some active sessions have berryMcpUrl on detail GET but not on list — upgrade hub or use per-session GET.'
         ))
     }
 
     const cursorSessions = withBridge.filter((b) => b.flavor === 'cursor')
     if (cursorSessions.length > 0) {
         console.log(chalk.bold('\nCursor ACP'))
-        console.log(chalk.gray('  Cursor ignores session/new mcpServers. Remote sessions use ~/.cursor/mcp.json + `agent mcp enable hapi-<sessionId>`.'))
-        console.log(chalk.gray('  Tool names are bare: display_image, display_video, display_media, change_title (not hapi_display_image).'))
+        console.log(chalk.gray('  Cursor ignores session/new mcpServers. Remote sessions use ~/.cursor/mcp.json + `agent mcp enable berry-<sessionId>`.'))
+        console.log(chalk.gray('  Tool names are bare: display_image, display_video, display_media, change_title (not berry_display_image).'))
         for (const session of cursorSessions) {
             const serverId = cursorBerryMcpServerId(session.id)
             console.log(chalk.gray(`  Verify (${session.prefix}): agent mcp list-tools ${serverId}`))
@@ -255,7 +255,7 @@ export async function runDoctorInlineMedia(): Promise<number> {
     }
 
     if (withBridge.length === 0 && !envSessionId) {
-        console.log(chalk.yellow('\n⚠ No active session with hapiMcpUrl — start or resume a remote session first.\n'))
+        console.log(chalk.yellow('\n⚠ No active session with berryMcpUrl — start or resume a remote session first.\n'))
     } else {
         console.log(chalk.red('\n✗ Inline media checks failed — fix items marked ✗ above.\n'))
     }

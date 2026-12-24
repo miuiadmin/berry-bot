@@ -37,7 +37,7 @@ function session(overrides: Partial<LocalSessionListItem> = {}): LocalSessionLis
         modifiedAt: 1_700_000_000_000,
         messageCount: 3,
         model: 'gemini-3.8-flash',
-        hapiSessionId: 'berry-existing',
+        berrySessionId: 'berry-existing',
         ...overrides
     }
 }
@@ -49,7 +49,7 @@ describe('LocalSessionImportDialog', () => {
             <LocalSessionImportDialog
                 isOpen
                 onClose={() => {}}
-                sessions={[session(), session({ id: 'pi-2', title: 'Second session', cwd: '/tmp/other', hapiSessionId: undefined })]}
+                sessions={[session(), session({ id: 'pi-2', title: 'Second session', cwd: '/tmp/other', berrySessionId: undefined })]}
                 labels={labels}
                 onConfirm={onConfirm}
                 isPending={false}
@@ -127,8 +127,8 @@ describe('LocalSessionImportDialog', () => {
         // The dialog opens while the scan is still running.
         const { rerender } = render(<LocalSessionImportDialog {...props} sessions={[]} isLoading />)
         const scanned = [
-            session({ hapiSessionId: undefined }),
-            session({ id: 'pi-2', title: 'Other project session', cwd: '/tmp/other', hapiSessionId: undefined })
+            session({ berrySessionId: undefined }),
+            session({ id: 'pi-2', title: 'Other project session', cwd: '/tmp/other', berrySessionId: undefined })
         ]
         rerender(<LocalSessionImportDialog {...props} sessions={scanned} isLoading={false} />)
 
@@ -149,8 +149,8 @@ describe('LocalSessionImportDialog', () => {
             isLoading: false
         }
         const scanned = [
-            session({ hapiSessionId: undefined }),
-            session({ id: 'pi-2', title: 'Other project session', cwd: '/tmp/other', hapiSessionId: undefined })
+            session({ berrySessionId: undefined }),
+            session({ id: 'pi-2', title: 'Other project session', cwd: '/tmp/other', berrySessionId: undefined })
         ]
         const { rerender } = render(<LocalSessionImportDialog {...props} sessions={scanned} />)
         expect(screen.queryByText('Other project session')).toBeNull()
@@ -158,7 +158,7 @@ describe('LocalSessionImportDialog', () => {
         fireEvent.change(screen.getByDisplayValue('/tmp/project'), { target: { value: '__all__' } })
         expect(screen.getByText('Other project session')).toBeTruthy()
 
-        rerender(<LocalSessionImportDialog {...props} sessions={[...scanned, session({ id: 'pi-3', title: 'Newer session', hapiSessionId: undefined })]} />)
+        rerender(<LocalSessionImportDialog {...props} sessions={[...scanned, session({ id: 'pi-3', title: 'Newer session', berrySessionId: undefined })]} />)
         expect(screen.getByText('Other project session')).toBeTruthy()
         expect(screen.getByText('Newer session')).toBeTruthy()
     })

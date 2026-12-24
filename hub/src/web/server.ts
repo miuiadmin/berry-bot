@@ -496,7 +496,7 @@ export function createWebApp(options: {
         // last-event-id: browsers attach it to EventSource reconnects for
         // SSE replay; allow it in case a browser preflights the request.
         // if-none-match: conditional GETs against weak-ETag endpoints.
-        // x-hapi-telemetry / x-hapi-trace-id: telemetry SDK upload + trace
+        // x-berry-telemetry / x-berry-trace-id: telemetry SDK upload + trace
         // echo (cross-origin web apps need them in the preflight allowlist).
         allowHeaders: [
             'authorization',
@@ -507,7 +507,7 @@ export function createWebApp(options: {
             TELEMETRY_SELF_HEADER,
             TELEMETRY_TRACE_HEADER
         ],
-        // ETag: weak validators on the read-shaped GETs. x-hapi-server-time:
+        // ETag: weak validators on the read-shaped GETs. x-berry-server-time:
         // the hub clock of the answer, which is the only place a `304` can
         // carry it (no body) and the only clock a client may age
         // `attachedJobLiveUntil` against (see `HUB_CLOCK_HEADER`).
@@ -702,7 +702,7 @@ export function createWebApp(options: {
         publicBaseUrl: configuration.publicUrl,
         healthUrl: `http://127.0.0.1:${configuration.listenPort}/health`,
         binaryPath: process.execPath,
-        // berry-hub is the unit a current install runs; an unmigrated unit (hapi-hub) overrides through
+        // berry-hub is the unit a current install runs; an unmigrated unit (berry-hub) overrides through
         // BERRY_HUB_UPGRADE_SERVICE (readHubEnv also honours the legacy HAPI_ name).
         serviceName: readHubEnv('BERRY_HUB_UPGRADE_SERVICE') ?? 'berry-hub',
         gateFile: readHubEnv('BERRY_HUB_UPGRADE_GATE_FILE') || null,

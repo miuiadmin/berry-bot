@@ -49,7 +49,7 @@ fun isCursorAskQuestionToolName(toolName: String): Boolean = toolName == "Cursor
  * JSON is keyed by question index. The legacy flat map stays beside it, so an
  * older Hub (which only forwards string-array records) keeps working.
  */
-const val DSH_QUESTION_ANSWERS_KEY = "__hapi_dsh_ask_user_v1"
+const val DSH_QUESTION_ANSWERS_KEY = "__berry_dsh_ask_user_v1"
 
 /**
  * `parseAskUserQuestionInput` / `parseCursorAskQuestionInput` merged: the

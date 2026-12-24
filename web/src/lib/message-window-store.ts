@@ -343,7 +343,7 @@ const LEGACY_STORAGE_KEY_PREFIX = 'berry:message-window:v2:'
 const WINDOW_STORAGE_LRU_KEY = `${STORAGE_KEY_PREFIX}__lru__`
 /**
  * Legacy localStorage window budget (kept only for one-time startup pruning /
- * storage-pressure relief of unmigrated `hapi:message-window:v3:*` entries).
+ * storage-pressure relief of unmigrated `berry:message-window:v3:*` entries).
  * Active window persistence uses IndexedDB (`offlineCache.ts`) with a 5 MiB
  * per-window / 40 MiB total LRU budget.
  */
@@ -934,7 +934,7 @@ function schedulePersist(sessionId: string): void {
 }
 
 /**
- * One-time background migration of legacy `hapi:message-window:v3:*` entries
+ * One-time background migration of legacy `berry:message-window:v3:*` entries
  * from `localStorage` into IndexedDB (`berry-offline-cache`), removing the old
  * localStorage keys once migrated. Safe noop when IndexedDB is unavailable.
  */

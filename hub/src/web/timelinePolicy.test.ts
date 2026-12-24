@@ -4,9 +4,9 @@ import {
     timelinePatchEnabled, timelineRangeEnabled, timelineReadEnabled, timelineIndexEnabled, timelineRecoveryEnabled
 } from './timelinePolicy'
 
-// Isolate both spellings of every flag in Bun's shared process.
+// Isolate every flag in Bun's shared process.
 const FLAG_NAMES = ['TIMELINE_READ', 'TIMELINE_PATCH', 'TIMELINE_RANGE', 'CHANGE_CHECK', 'PREVIEW_BATCH', 'COMMAND_LEDGER', 'SESSION_COMMANDS', 'PREVIEW_PLANNER', 'AGENT_DIRECTORY', 'TIMELINE_INDEX', 'TIMELINE_RECOVERY']
-    .flatMap(key => [`BERRY_${key}`, `HAPI_${key}`])
+    .map(key => `BERRY_${key}`)
 
 let saved: Record<string, string | undefined> = {}
 
@@ -39,18 +39,6 @@ describe('timelineReadEnabled', () => {
         expect(timelineReadEnabled()).toBe(true)
     })
 
-    it('opens on the legacy HAPI_TIMELINE_READ spelling too (readHubEnv fallback)', () => {
-        process.env.HAPI_TIMELINE_READ = '1'
-        expect(timelineReadEnabled()).toBe(true)
-        process.env.HAPI_TIMELINE_READ = '0'
-        expect(timelineReadEnabled()).toBe(false)
-    })
-
-    it('BERRY_ wins when both spellings are set', () => {
-        process.env.BERRY_TIMELINE_READ = '0'
-        process.env.HAPI_TIMELINE_READ = '1'
-        expect(timelineReadEnabled()).toBe(false)
-    })
 })
 
 describe('timelinePatchEnabled', () => {
@@ -74,13 +62,6 @@ describe('timelinePatchEnabled', () => {
         expect(timelinePatchEnabled()).toBe(false)
     })
 
-    it('the legacy HAPI_TIMELINE_PATCH=0 spelling restricts too, and BERRY_ wins', () => {
-        process.env.BERRY_TIMELINE_READ = '1'
-        process.env.HAPI_TIMELINE_PATCH = '0'
-        expect(timelinePatchEnabled()).toBe(false)
-        process.env.BERRY_TIMELINE_PATCH = '1'
-        expect(timelinePatchEnabled()).toBe(true)
-    })
 })
 
 describe('timelineCapabilities', () => {

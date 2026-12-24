@@ -113,7 +113,7 @@ const isTest = (file: string) => /\.(test|spec)\.[a-z]+$/.test(file) || /\/test\
 
 /**
  * The files that MUST mention the pre-rename names: they read them to migrate or to keep a legacy install working.
- * The list only shrinks — a new file spelling com.hapi.* is a finding.
+ * The list only shrinks — a new file spelling com.berry.* is a finding.
  */
 export const LEGACY_HAPI_MIGRATION_FILES = [
     'cli/src/runtime/compatibility.ts',
@@ -268,7 +268,7 @@ export const RULES: Rule[] = [
     },
     {
         id: 'no-new-legacy-hapi-identifier',
-        why: 'the product is berry-bot: a new deploy path, LaunchAgent label, data dir or service name spelled with the pre-rename name would drag a second legacy name into every future install (the rename never finishes)',
+        why: 'the product is berry-bot: a new deploy path, LaunchAgent label, data dir or service name spelled with the pre-rename hapi name would drag a second legacy name into every future install (the rename never finishes)',
         dirs: ['cli/src', 'hub/src', 'shared/src', 'web/src', 'deploy/scripts'],
         extensions: ['.ts', '.tsx', '.sh'],
         // The literals the rename exists to remove: launchd labels, the hub unit, the database/home paths, the

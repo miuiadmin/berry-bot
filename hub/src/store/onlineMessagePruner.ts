@@ -101,7 +101,7 @@ function parseBooleanFlag(raw: string | undefined, fallback: boolean): boolean {
 /**
  * Resolves opt-in background pruning config from environment variables.
  *
- * Disabled by default so existing host maintenance timers (e.g. `hapi-db-trim.timer`)
+ * Disabled by default so existing host maintenance timers (e.g. `berry-db-trim.timer`)
  * are never contended with. Enabled only when `BERRY_ONLINE_PRUNE_ENABLED=1|true`
  * or when an explicit positive `BERRY_ONLINE_PRUNE_INTERVAL_MS` is configured
  * (unless explicitly disabled with `BERRY_ONLINE_PRUNE_ENABLED=0|false`).

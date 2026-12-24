@@ -7,7 +7,7 @@ const fixtureUrl = '/e2e-fixtures/terminal-wrap-fixture.html'
 
 test.describe('terminal wrap fidelity', () => {
     test('wrap-on keeps 1-, 2-, and 3-digit gutter numbers left of code text on mobile', async ({ page }, testInfo) => {
-        await page.addInitScript(() => window.localStorage.setItem('hapi-code-wrap', '1'))
+        await page.addInitScript(() => window.localStorage.setItem('berry-code-wrap', '1'))
         await page.goto(fixtureUrl)
 
         const terminalPreview = page.getByRole('button', { name: /node scripts\/render-report/i })
@@ -118,7 +118,7 @@ test.describe('terminal wrap fidelity', () => {
     })
 
     test('wrap-on keeps Markdown, md, and standalone gutters clear on mobile', async ({ page }, testInfo) => {
-        await page.addInitScript(() => window.localStorage.setItem('hapi-code-wrap', '1'))
+        await page.addInitScript(() => window.localStorage.setItem('berry-code-wrap', '1'))
         await page.goto(fixtureUrl)
 
         const fixtures = [

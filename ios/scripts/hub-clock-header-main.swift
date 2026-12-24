@@ -1,4 +1,4 @@
-// Runnable harness for the hub clock on the wire (`X-Hapi-Server-Time`).
+// Runnable harness for the hub clock on the wire (`X-Berry-Server-Time`).
 //
 // `swift test` cannot run in this repo: Command Line Tools ships no
 // `swift-testing` module, so the SPM test targets do not build here
@@ -175,7 +175,7 @@ enum HubClockHeaderHarness {
             }
             exit(1)
         }
-        print("PASS  hub-clock-header  the list read samples X-Hapi-Server-Time (200 and 304), drops an older one, never samples an absent one, and the measured time counts a night of sleep")
+        print("PASS  hub-clock-header  the list read samples X-Berry-Server-Time (200 and 304), drops an older one, never samples an absent one, and the measured time counts a night of sleep")
         exit(0)
     }
 

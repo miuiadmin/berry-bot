@@ -589,7 +589,7 @@ describe('Codex Desktop import routes', () => {
             })
 
             expect(result.success).toBe(true)
-            const importedSessionId = result.success ? result.hapiSessionIds?.[0] : undefined
+            const importedSessionId = result.success ? result.berrySessionIds?.[0] : undefined
             expect(importedSessionId).toBeDefined()
             if (!importedSessionId) {
                 throw new Error('Imported session id missing')
@@ -849,9 +849,9 @@ describe('Codex Desktop import routes', () => {
             expect(result.success).toBe(true)
             const sessions = store.sessions.getSessionsByNamespace('default')
             expect(sessions).toHaveLength(2)
-            expect(result.hapiSessionIds?.[0]).not.toBe(archived.id)
+            expect(result.berrySessionIds?.[0]).not.toBe(archived.id)
             expect(store.messages.getAllMessages(archived.id)).toHaveLength(1)
-            expect(store.messages.getAllMessages(result.hapiSessionIds![0]!)).toHaveLength(2)
+            expect(store.messages.getAllMessages(result.berrySessionIds![0]!)).toHaveLength(2)
         } finally {
             store.close()
         }
@@ -1027,10 +1027,10 @@ describe('Codex Desktop import routes', () => {
             })
 
             expect(response.status).toBe(200)
-            const body = await response.json() as { success: true; duplicates: Array<{ codexSessionId: string; hapiSessionIds: string[] }> }
+            const body = await response.json() as { success: true; duplicates: Array<{ codexSessionId: string; berrySessionIds: string[] }> }
             expect(body.success).toBe(true)
             expect(body.duplicates).toHaveLength(1)
-            expect(body.duplicates[0]?.hapiSessionIds.sort()).toEqual([storedSession.id, engineSession.id].sort())
+            expect(body.duplicates[0]?.berrySessionIds.sort()).toEqual([storedSession.id, engineSession.id].sort())
         } finally {
             store.close()
         }
@@ -1157,11 +1157,11 @@ describe('Codex Desktop import routes', () => {
         })
 
         expect(response.status).toBe(200)
-        const body = await response.json() as { success: true; duplicates: Array<{ codexSessionId: string; hapiSessionIds: string[] }> }
+        const body = await response.json() as { success: true; duplicates: Array<{ codexSessionId: string; berrySessionIds: string[] }> }
         expect(body.success).toBe(true)
         expect(body.duplicates).toHaveLength(1)
         expect(body.duplicates[0]?.codexSessionId).toBe('original-session-id')
-        expect(body.duplicates[0]?.hapiSessionIds.sort()).toEqual([dupSession.id, forkSession.id].sort())
+        expect(body.duplicates[0]?.berrySessionIds.sort()).toEqual([dupSession.id, forkSession.id].sort())
     })
 })
 

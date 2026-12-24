@@ -52,7 +52,7 @@
                 "content": {
                     "content": {
                         "data": {
-                            "hapiUsageScope": "imported-history",
+                            "berryUsageScope": "imported-history",
                             "info": {
                                 "last_token_usage": {
                                     "input_tokens": 100,
@@ -76,9 +76,9 @@
                 "content": {
                     "content": {
                         "data": {
+                            "berryUsageScope": "imported-history",
                             "durationMs": 39426,
                             "flavor": "codex",
-                            "hapiUsageScope": "imported-history",
                             "turn_id": "round",
                             "type": "turn_duration"
                         },

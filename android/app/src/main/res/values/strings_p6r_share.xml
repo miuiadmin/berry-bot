@@ -9,7 +9,7 @@
     <string name="chat_share_turn_preview">Shared turn card</string>
     <!-- Web `data-berry-code-copy` on a code block's header. -->
     <string name="chat_share_turn_copy_code">Copy code</string>
-    <!-- Web `data-hapi-code-wrap-toggle` (pressed = wrapped). -->
+    <!-- Web `data-berry-code-wrap-toggle` (pressed = wrapped). -->
     <string name="chat_share_turn_wrap_off">No wrap</string>
     <string name="chat_share_turn_wrap_on">Wrap</string>
 </resources>

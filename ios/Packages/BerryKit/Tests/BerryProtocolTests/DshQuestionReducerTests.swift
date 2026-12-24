@@ -4,7 +4,7 @@ import Testing
 struct DshQuestionReducerTests {
     private let raw: JSONValue = ["questions": [["question": "Raw prompt"]]]
     private let versioned: JSONValue = [
-        "hapiDshQuestionVersion": 1,
+        "berryDshQuestionVersion": 1,
         "questions": [["question": "Permission prompt", "allowFreeText": false]]
     ]
 
@@ -30,7 +30,7 @@ struct DshQuestionReducerTests {
         #expect(tool.input == versioned)
 
         let legacy = AgentState(requests: ["approval-id": .init(tool: "ask_user_question", arguments: [
-            "hapiDshQuestionVersion": "1", "questions": []
+            "berryDshQuestionVersion": "1", "questions": []
         ], toolCallId: "native-call")])
         #expect(reduceChatBlocks([call()], agentState: legacy).blocks.first?.asToolCall?.tool.input == raw)
     }
@@ -66,7 +66,7 @@ struct DshQuestionReducerTests {
     }
 
     @Test func completedCardKeepsVersionedArgumentsAndAnswers() throws {
-        let answers: JSONValue = ["0": [], "__hapi_dsh_ask_user_v1": [#"{"0":{"selected":[]}}"#]]
+        let answers: JSONValue = ["0": [], "__berry_dsh_ask_user_v1": [#"{"0":{"selected":[]}}"#]]
         let completed: AgentStateCompletedRequest = .init(tool: "ask_user_question", arguments: versioned,
             status: .approved, answers: answers, toolCallId: "native-call")
         let state = AgentState(completedRequests: ["approval-id": completed])

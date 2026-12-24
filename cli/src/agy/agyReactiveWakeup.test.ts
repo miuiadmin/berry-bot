@@ -31,7 +31,7 @@ import {
 const wakeupMcpBridgeHarness = vi.hoisted(() => ({
     stop: vi.fn(),
     mcpServers: {
-        hapi: {
+        berry: {
             command: 'berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:0/mcp']
         }
@@ -4182,7 +4182,7 @@ describe('AgyAcpRemoteLauncher reactive wakeup integration', () => {
         expect(backend.resumeConfigs[0]).toMatchObject({
             sessionId: backend.sessionIdToCreate,
             mcpServers: [{
-                name: 'hapi',
+                name: 'berry',
                 command: 'berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:0/mcp'],
                 env: []

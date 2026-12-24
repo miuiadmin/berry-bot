@@ -45,7 +45,7 @@ configuration; see [Notifications](#notifications).
 
    - **Scan QR:** use the in-app scanner with either QR code printed by the
      hub. Web **Settings → Companion pairing** also shows the companion QR.
-   - **Open a pairing link:** `berrybot://bind` (or legacy `hapicompanion://bind`) opens the app's pairing
+   - **Open a pairing link:** `berrybot://bind` (or legacy `berrycompanion://bind`) opens the app's pairing
      flow. Confirm the hub before pairing.
    - **Enter manually:** supply the hub URL and access token printed by the
      hub. On iOS, enter just the domain/IP and optional port; the separate

@@ -71,7 +71,7 @@ class LocalImportStrings(
         fun pass(code: String): String = errorsByCode[code] ?: detail.ifEmpty { failedBody }
         return when (code) {
             "transcript_diverged" -> errorDiverged ?: pass(code)
-            "already_in_hapi" -> errorAlreadyImported ?: pass(code)
+            "already_in_berry" -> errorAlreadyImported ?: pass(code)
             "session_active" -> errorActive ?: pass(code)
             "transcript_too_large" -> errorTooLarge?.format(detail) ?: pass(code)
             "transcript_unreadable" -> errorUnreadable?.format(detail) ?: pass(code)

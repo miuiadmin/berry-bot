@@ -131,7 +131,7 @@ public func parseAskUserQuestions(_ input: JSONValue?, cursorDialect: Bool) -> [
 /// Explicit provenance for DSH answers. Empty `selected` with no `custom`
 /// is a per-question skip; custom text can equal an advertised option label.
 public struct DshQuestionAnswer: Equatable, Encodable, Sendable {
-    private static let wireKey = "__hapi_dsh_ask_user_v1"
+    private static let wireKey = "__berry_dsh_ask_user_v1"
 
     public let selected: [String]
     public let custom: String?

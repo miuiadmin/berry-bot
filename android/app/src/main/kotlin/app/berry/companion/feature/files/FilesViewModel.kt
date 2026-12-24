@@ -180,7 +180,7 @@ class FilesViewModel(
     private val searchDebounceMs: Long = SEARCH_DEBOUNCE_MS,
     /** Sort used until [sortSource]'s first emission (web reads localStorage sync). */
     initialSort: DirectorySort = DirectorySort.DEFAULT,
-    /** Persisted sort (web localStorage `hapi-directory-sort`); applied until the user overrides it. */
+    /** Persisted sort (web localStorage `berry-directory-sort`); applied until the user overrides it. */
     private val sortSource: Flow<DirectorySort> = emptyFlow(),
     /** Persistence hook invoked on user-driven sort changes. */
     private val onSortChanged: suspend (DirectorySort) -> Unit = {},

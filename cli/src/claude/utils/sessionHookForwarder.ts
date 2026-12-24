@@ -71,7 +71,7 @@ function postHook(
                 headers: {
                     'Content-Type': 'application/json',
                     'Content-Length': body.length,
-                    'x-hapi-hook-token': token
+                    'x-berry-hook-token': token
                 }
             },
             (res) => {

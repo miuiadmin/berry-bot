@@ -300,7 +300,7 @@ describe('persisted Codex duration provenance', () => {
     })
     it('rejects imported history even when it carries a duration', () => {
         expect(normalizeAgentRecord('duration', null, 1, { type: 'codex', data: {
-            type: 'turn_duration', flavor: 'codex', turn_id: 'turn', durationMs: 123, hapiUsageScope: 'imported-history'
+            type: 'turn_duration', flavor: 'codex', turn_id: 'turn', durationMs: 123, berryUsageScope: 'imported-history'
         } })).toBeNull()
     })
 })

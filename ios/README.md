@@ -10,7 +10,7 @@ This README covers development builds.
 
 ## Upgrade compatibility
 
-Berry Bot uses `berrybot://bind` and still accepts `hapicompanion://bind`.
+Berry Bot uses `berrybot://bind` and still accepts `berrycompanion://bind`.
 Keep the shipping app and extension bundle IDs, signing team, Keychain services
 and access groups, passkey RP, hub defaults and message cache paths unchanged.
 Notification action IDs, encrypted push fields/AAD (including the original test
@@ -233,10 +233,10 @@ provider credentials as described below.
   equivalent) — the next trigger heals transient failures.
 - **E2E envelope.** The hub never sends plaintext through APNs. The wire
   notification is `{aps: {mutable-content: 1, alert: <generic>},
-  hapi: {v: 1, e: <envelope>}}` where `e` is
+  berry: {v: 1, e: <envelope>}}` where `e` is
   `base64(nonce[12] || AES-256-GCM ciphertext || tag[16])` over the FCM
   data-contract JSON, keyed by this install's `pushKey` with AAD
-  `hapi-push-v1`. Whether the hub delivers via direct APNs or a relay is
+  `berry-push-v1`. Whether the hub delivers via direct APNs or a relay is
   entirely hub-side — the app only ever registers and decrypts.
 - **Notification Service Extension.** The `BerryNotificationService` appex
   decrypts on device: reads the push key from the shared Keychain access
@@ -289,7 +289,7 @@ in the Linux container, the CryptoKit vector/tamper tests on Darwin CI.
 
 APNs availability on a simulator depends on the host/runtime and signing
 setup. Use `xcrun simctl push <simulator> <bundle-id> <payload.json>` for local
-notification injection, with `hapi.e` encrypted using that install's push key.
+notification injection, with `berry.e` encrypted using that install's push key.
 This checks local handling, not provider delivery. Verify registration,
 background/lock-screen delivery and actions on a signed physical device.
 

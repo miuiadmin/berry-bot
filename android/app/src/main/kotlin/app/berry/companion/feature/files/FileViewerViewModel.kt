@@ -120,7 +120,7 @@ class FileViewerViewModel(
     private val strings: FileViewerStrings = FileViewerStrings(),
     /**
      * Persisted preview/source choice (web localStorage
-     * `hapi.filePreview.markdownMode.v1`) — one value shared by markdown and
+     * `berry.filePreview.markdownMode.v1`) — one value shared by markdown and
      * HTML ([FilePreviewChoice]), applied until the user toggles either chip.
      * The viewer screen binds the DataStore-backed instance at composition;
      * null (JVM tests, previews) leaves the in-memory default (Preview).

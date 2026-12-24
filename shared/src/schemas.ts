@@ -209,7 +209,7 @@ export const MetadataSchema = z.object({
     name: z.string().optional(),
     titleLocked: z.boolean().optional(),
     os: z.string().optional(),
-    // Set when the title was chosen via the hapi change_title MCP tool. ACP
+    // Set when the title was chosen via the berry change_title MCP tool. ACP
     // native session-title sync must not overwrite it, including after
     // launcher recreation or session resume.
     acpManualTitle: z.boolean().optional(),
@@ -326,7 +326,7 @@ export const MetadataSchema = z.object({
     // lets the runner refuse to adopt a late webhook whose PID has since been
     // reused by another process.
     hostStartMarker: z.string().optional(),
-    hapiMcpUrl: z.string().url().optional(),
+    berryMcpUrl: z.string().url().optional(),
     startedBy: z.enum(['runner', 'terminal']).optional(),
     // 'running' | 'idle' | 'archived' (see shared/src/sessionLifecycle.ts).
     // 'idle' is written by the hub's keepalive-idle reconciler (tiann/hapi#1820)

@@ -80,13 +80,13 @@ describe('cursor local session routes', () => {
         expect(res.status).toBe(200)
         const body = await res.json() as {
             success: boolean
-            sessions: Array<{ id: string; hapiSessionId?: string }>
+            sessions: Array<{ id: string; berrySessionId?: string }>
             machineId: string
         }
         expect(body.success).toBe(true)
         expect(body.machineId).toBe('m1')
-        expect(body.sessions.find((s) => s.id === 'cur-1')?.hapiSessionId).toBeTruthy()
-        expect(body.sessions.find((s) => s.id === 'cur-2')?.hapiSessionId).toBeUndefined()
+        expect(body.sessions.find((s) => s.id === 'cur-1')?.berrySessionId).toBeTruthy()
+        expect(body.sessions.find((s) => s.id === 'cur-2')?.berrySessionId).toBeUndefined()
     })
 
     it('does not stamp already-imported from a different machine', async () => {
@@ -131,8 +131,8 @@ describe('cursor local session routes', () => {
         } as unknown as SyncEngine
 
         const res = await authApp(store, engine).request('/api/cursor/sessions?machineId=m1')
-        const body = await res.json() as { sessions: Array<{ id: string; hapiSessionId?: string }> }
-        expect(body.sessions[0]?.hapiSessionId).toBeUndefined()
+        const body = await res.json() as { sessions: Array<{ id: string; berrySessionId?: string }> }
+        expect(body.sessions[0]?.berrySessionId).toBeUndefined()
     })
 
     it('imports by preparing then creating an attach-only session', async () => {
@@ -186,12 +186,12 @@ describe('cursor local session routes', () => {
         expect(res.status).toBe(200)
         const body = await res.json() as {
             success: boolean
-            results: Array<{ cursorSessionId: string; hapiSessionId?: string; action?: string; appended?: number; error?: unknown }>
+            results: Array<{ cursorSessionId: string; berrySessionId?: string; action?: string; appended?: number; error?: unknown }>
         }
         expect(body.success).toBe(true)
         expect(body.results).toEqual([{
             cursorSessionId: 'cur-new',
-            hapiSessionId: 'berry-cur-new',
+            berrySessionId: 'berry-cur-new',
             action: 'created',
             appended: 0
         }])

@@ -14,9 +14,9 @@ import kotlinx.coroutines.test.runTest
  * and corruption degradation for both enums, the web-evidence defaults of
  * [ChatSettings] (including each documented Android divergence), and the
  * in-memory fake. Values hand-verified against the Study-Web hooks
- * (`hapi-composer-enter-behavior`, `hapi-reasoning-collapsed`,
- * `hapi-codex-exploration-collapsed`, `hapi-tool-group-bg`,
- * `hapi-user-message-bg`).
+ * (`berry-composer-enter-behavior`, `berry-reasoning-collapsed`,
+ * `berry-codex-exploration-collapsed`, `berry-tool-group-bg`,
+ * `berry-user-message-bg`).
  */
 class ChatPrefsTest {
 
@@ -94,7 +94,7 @@ class ChatPrefsTest {
         assertFalse(settings.toolCardsCollapsed)
         assertEquals(ChatSurfaceColor.DEFAULT, settings.toolGroupBackground)
         assertEquals(ChatSurfaceColor.DEFAULT, settings.userMessageBackground)
-        // Web `hapi-concise-chat-mode` hook default false: the full conversation.
+        // Web `berry-concise-chat-mode` hook default false: the full conversation.
         assertFalse(settings.conciseView)
     }
 

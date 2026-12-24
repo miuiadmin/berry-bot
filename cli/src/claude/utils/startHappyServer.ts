@@ -215,7 +215,7 @@ const CLAUDE_MANUAL_APPROVAL_BERRY_TOOLS = new Set([
 export function toClaudeAllowedBerryMcpTools(toolNames: string[]): string[] {
     return toolNames
         .filter((toolName) => !CLAUDE_MANUAL_APPROVAL_BERRY_TOOLS.has(toolName))
-        .map((toolName) => `mcp__hapi__${toolName}`);
+        .map((toolName) => `mcp__berry__${toolName}`);
 }
 
 /**
@@ -1275,7 +1275,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
     const mcpUrl = baseUrl.toString();
     client.updateMetadata((metadata) => ({
         ...metadata,
-        hapiMcpUrl: mcpUrl,
+        berryMcpUrl: mcpUrl,
     }));
 
     // Seed awareness asynchronously at startup without blocking startHappyServer,

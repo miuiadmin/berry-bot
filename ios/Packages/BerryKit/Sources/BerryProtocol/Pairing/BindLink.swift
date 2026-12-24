@@ -40,7 +40,7 @@ public struct BindLink: Equatable, Sendable {
     /// Scheme of the canonical companion deeplink.
     public static let scheme = "berrybot"
     /// Keep links and QR codes printed by older hubs usable after an upgrade.
-    public static let legacyScheme = "hapicompanion"
+    public static let legacyScheme = "berrycompanion"
     /// Host of the canonical companion deeplink.
     public static let host = "bind"
 

@@ -24,7 +24,7 @@ class ScratchlistAttachmentGuardTest {
             filename = "$id.bin",
             mimeType = mimeType,
             size = size,
-            path = "hapi-hub:scratchlist/$id",
+            path = "berry-bot:scratchlist/$id",
         )
 
     private fun evaluate(

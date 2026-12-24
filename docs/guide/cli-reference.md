@@ -158,7 +158,7 @@ Shows when agents were working across every machine on the hub.
 |------|-------------|
 | `--since <time>` | Window start: `30m`, `24h`, `7d`, an ISO date, or epoch milliseconds. Default: 24 hours ago. |
 | `--until <time>` | Window end. Windows are at most 31 days. |
-| `--json` | Machine-readable output (schema `hapi.activity.v1`). |
+| `--json` | Machine-readable output (schema `berry.activity.v1`). |
 
 Exit codes: `2` bad arguments, `3` not signed in or refused, `4` hub too old,
 `1` other errors.

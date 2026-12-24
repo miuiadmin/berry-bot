@@ -166,7 +166,7 @@ The hub uses the same [encrypted envelope](#encrypted-envelope) as iOS.
 {"platform":"android","token":"<opaque FCM token>","envelope":"<base64>","priority":10}
 ```
 
-FCM sends only string-valued `data: {"hapi_v":"1","hapi_e":"<envelope>"}`,
+FCM sends only string-valued `data: {"berry_v":"1","berry_e":"<envelope>"}`,
 with Android priority `HIGH` (`NORMAL` for relay priority `5`) and the
 configured `restricted_package_name`. No `notification` or `collapse_key`
 is sent. The existing FCM default TTL is retained. Android decrypts locally,
@@ -234,7 +234,7 @@ Encryption: **AES-256-GCM** with the device's `pushKey`:
 
 ```
 envelope = base64( nonce(12 random bytes) || ciphertext || tag(16 bytes) )
-AAD      = ASCII "hapi-push-v1"
+AAD      = ASCII "berry-push-v1"
 ```
 
 Golden test vector (key `0x00..0x1f`, nonce `0x00..0x0b`):
@@ -256,8 +256,8 @@ the iOS implementation must reproduce it byte-for-byte.
 
 The generic `"Berry Bot / New activity"` alert is the no-decrypt fallback. The
 app's **Notification Service Extension** (invoked via `mutable-content: 1`)
-decrypts `hapi.e` with the Keychain `pushKey` and replaces title/body with
-the real content; `hapi.v` is the envelope version (currently `1`).
+decrypts `berry.e` with the Keychain `pushKey` and replaces title/body with
+the real content; `berry.v` is the envelope version (currently `1`).
 
 Delivery headers: `apns-push-type: alert`, `apns-priority: 10`,
 `apns-expiration: 0`, `apns-collapse-id: "<type>-<sessionId>"` (or the

@@ -4,7 +4,7 @@ import Security
 import UserNotifications
 
 /// Notification Service Extension (P3): APNs delivers
-/// `{aps: {mutable-content: 1, alert: <generic>}, hapi: {v: 1, e: <envelope>}}`
+/// `{aps: {mutable-content: 1, alert: <generic>}, berry: {v: 1, e: <envelope>}}`
 /// — the real content travels end-to-end encrypted so APNs (and any relay)
 /// only ever sees an opaque blob. This extension opens the envelope with the
 /// per-install push key from the shared Keychain group, replaces the generic
@@ -51,10 +51,10 @@ final class NotificationService: UNNotificationServiceExtension {
 
     // MARK: - Envelope → field map
 
-    /// `userInfo.hapi.e` → decrypt → flat `[String: String]` of the FCM
+    /// `userInfo.berry.e` → decrypt → flat `[String: String]` of the FCM
     /// data-contract fields. Nil on any failure (fallback: generic alert).
     static func decryptedFields(from userInfo: [AnyHashable: Any]) -> [String: String]? {
-        guard let berry = userInfo["hapi"] as? [String: Any],
+        guard let berry = userInfo["berry"] as? [String: Any],
               let envelope = berry["e"] as? String,
               let key = readPushKey(),
               let plaintext = decrypt(envelopeBase64: envelope, key: key),
@@ -101,7 +101,7 @@ final class NotificationService: UNNotificationServiceExtension {
         // Decrypted plaintext for the app-side tap/action handlers — key name
         // is `PushCoordinator.decryptedUserInfoKey`.
         var userInfo = content.userInfo
-        userInfo["hapiDecrypted"] = fields
+        userInfo["berryDecrypted"] = fields
         content.userInfo = userInfo
     }
 
@@ -136,7 +136,7 @@ final class NotificationService: UNNotificationServiceExtension {
     // MARK: - AES-256-GCM envelope (copy of BerryClient `PushEnvelope`)
 
     /// Opens `base64(nonce[12] || ciphertext || tag[16])`, AAD ASCII
-    /// `hapi-push-v1` — byte-for-byte the construction verified by the
+    /// `berry-push-v1` — byte-for-byte the construction verified by the
     /// `PushEnvelopeTests` vector in BerryKit.
     static func decrypt(envelopeBase64: String, key: Data) -> Data? {
         let nonceLength = 12
@@ -159,7 +159,7 @@ final class NotificationService: UNNotificationServiceExtension {
         return try? AES.GCM.open(
             box,
             using: SymmetricKey(data: key),
-            authenticating: Data("hapi-push-v1".utf8)
+            authenticating: Data("berry-push-v1".utf8)
         )
     }
 

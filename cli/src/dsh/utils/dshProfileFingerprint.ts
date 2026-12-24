@@ -29,7 +29,7 @@ import { resolveDshAcpCommand } from './dshBackend'
  */
 export const DSH_PROFILE_TRACKED_FILES = [
     // cordis.yml is a generated empty root rewritten on every official boot.
-    'package.json', 'cordis.patch.yml', 'pnpm-lock.yaml', '.hapi-reload',
+    'package.json', 'cordis.patch.yml', 'pnpm-lock.yaml', '.berry-reload',
     // dsh reads this before any plugin loads to skip or enable bundles.
     'compatibility.json',
     // The desired graph and the installed graph may change at different times.

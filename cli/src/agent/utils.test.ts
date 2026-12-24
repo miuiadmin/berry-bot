@@ -32,8 +32,8 @@ describe('agent tool name helpers', () => {
         });
 
         it('strips down to mounted MCP tool identifiers', () => {
-            expect(deriveToolName({ title: 'mcp__editor_hapi_ab12cd34__write_file: draft.md' }))
-                .toBe('mcp__editor_hapi_ab12cd34__write_file');
+            expect(deriveToolName({ title: 'mcp__editor_berry_ab12cd34__write_file: draft.md' }))
+                .toBe('mcp__editor_berry_ab12cd34__write_file');
         });
 
         it('keeps the title verbatim when the pre-colon token is a sentence', () => {
@@ -113,8 +113,8 @@ describe('agent tool name helpers', () => {
             // Hermes tool_call titles are "<name>: <preview>", and editor MCP
             // tools surface the full tagged bridge name there.
             expect(deriveToolNameWithSource({
-                title: 'mcp__editor_hapi_1a2b3c4d__ask_user_question: Which color?'
-            })).toEqual({ name: 'mcp__editor_hapi_1a2b3c4d__ask_user_question', source: 'title' });
+                title: 'mcp__editor_berry_1a2b3c4d__ask_user_question: Which color?'
+            })).toEqual({ name: 'mcp__editor_berry_1a2b3c4d__ask_user_question', source: 'title' });
             expect(deriveToolNameWithSource({
                 title: 'ask_user_question: Which color?'
             })).toEqual({ name: 'ask_user_question', source: 'title' });

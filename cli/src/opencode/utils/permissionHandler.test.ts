@@ -158,7 +158,7 @@ describe('OpencodePermissionHandler plan mode', () => {
         harness.emitPermissionRequest(buildRequest({
             id: 'perm-title',
             toolCallId: 'perm-title',
-            title: 'hapi_change_title',
+            title: 'berry_change_title',
             rawInput: { title: 'Planning' }
         }));
         await flushAsyncWork();
@@ -166,14 +166,14 @@ describe('OpencodePermissionHandler plan mode', () => {
         expect(harness.respondCalls).toEqual([
             {
                 sessionId: 'session-1',
-                request: expect.objectContaining({ id: 'perm-title', title: 'hapi_change_title' }),
+                request: expect.objectContaining({ id: 'perm-title', title: 'berry_change_title' }),
                 response: { outcome: 'selected', optionId: 'allow-once' }
             }
         ]);
         expect(harness.getAgentState().requests).toEqual({});
         expect(harness.getAgentState().completedRequests).toMatchObject({
             'perm-title': {
-                tool: 'hapi_change_title',
+                tool: 'berry_change_title',
                 status: 'approved',
                 decision: 'approved'
             }

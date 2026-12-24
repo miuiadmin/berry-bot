@@ -18,7 +18,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * Sort pref round-trips against a real temp-file Preferences DataStore (pure
  * JVM), including the cold-start reload path and corrupt-value degradation —
- * the web `hapi-directory-sort` localStorage twin.
+ * the web `berry-directory-sort` localStorage twin.
  */
 class DirectorySortPrefsTest {
 

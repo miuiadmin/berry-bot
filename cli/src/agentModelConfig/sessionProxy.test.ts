@@ -39,7 +39,7 @@ const relayKeepAlive = (): Buffer => relayFrame(MODEL_RELAY_FRAME.KEEP_ALIVE, '{
 const relayEnd = (): Buffer => relayFrame(MODEL_RELAY_FRAME.END, '')
 const relayFailure = (message: string): Buffer => relayFrame(MODEL_RELAY_FRAME.ERROR, JSON.stringify({ message }))
 /** The hub's entry answers with this content type: the gateway's answer in frames. */
-const FRAMED = 'application/vnd.hapi.model-relay'
+const FRAMED = 'application/vnd.berry.model-relay'
 
 describe('SessionModelProxy', () => {
     const servers: Server[] = []
@@ -850,7 +850,7 @@ describe('the hub has more than one entry', () => {
 
         const res = await call(proxy, '{}')
         expect(res.status).toBe(502)
-        expect(res.headers.get('x-hapi-session-proxy')).toBe('upstream-failed')
+        expect(res.headers.get('x-berry-session-proxy')).toBe('upstream-failed')
         expect((await res.json() as { error: { message: string } }).error.message).toBe('Upstream model gateway request failed')
         expect(asked).toHaveLength(2)
         expect([...proxy.entriesSetAsideUntil().keys()].sort()).toEqual([deadA, deadB].sort())
@@ -998,7 +998,7 @@ describe('the hub has more than one entry', () => {
             const res = await call(proxy, '{}')
             expect(res.status).toBe(502)
             // The proxy's own answer, saying what happened and nothing of the key.
-            expect(res.headers.get('x-hapi-session-proxy')).toBe('upstream-failed')
+            expect(res.headers.get('x-berry-session-proxy')).toBe('upstream-failed')
             const text = await res.text()
             expect(text).not.toContain(TOKEN)
             expect((JSON.parse(text) as { error: { message: string } }).error.message).toBe('Upstream model gateway request failed')
@@ -1266,7 +1266,7 @@ describe('SessionModelProxy: zero-RTT zstd capability negotiation & request comp
         return `http://127.0.0.1:${addr.port}`
     }
 
-    it('sends plaintext on first request, caches X-Hapi-Relay-Caps, compresses >= 4 KiB requests with model header, decodes DATA_ZSTD, and respects TTL + downgrade', async () => {
+    it('sends plaintext on first request, caches X-Berry-Relay-Caps, compresses >= 4 KiB requests with model header, decodes DATA_ZSTD, and respects TTL + downgrade', async () => {
         let now = 1_000_000
         let advertiseCaps: string | null = 'req-zstd,down-zstd'
         const seen: Array<{ headers: IncomingMessage['headers']; body: Buffer }> = []
@@ -1349,7 +1349,7 @@ describe('SessionModelProxy: zero-RTT zstd capability negotiation & request comp
         expect(seen[3]!.headers[MODEL_RELAY_BODY_ENCODING_HEADER]).toBeUndefined()
         expect(Buffer.compare(seen[3]!.body, incompressible)).toBe(0)
 
-        // 5) Downgrade: Hub stops advertising X-Hapi-Relay-Caps -> cache cleared immediately on framed response.
+        // 5) Downgrade: Hub stops advertising X-Berry-Relay-Caps -> cache cleared immediately on framed response.
         advertiseCaps = null
         const r5 = await fetch(`${proxy.claudeBaseUrl}/v1/messages`, {
             method: 'POST',
@@ -1385,7 +1385,7 @@ describe('SessionModelProxy: zero-RTT zstd capability negotiation & request comp
         expect(seen[7]!.headers[MODEL_RELAY_ACCEPT_ENCODING_HEADER]).toBeUndefined()
     })
 
-    it('never compresses or sends x-hapi-relay-* headers to direct non-relay gateways and strips spoofed client headers', async () => {
+    it('never compresses or sends x-berry-relay-* headers to direct non-relay gateways and strips spoofed client headers', async () => {
         const seen: Array<{ headers: IncomingMessage['headers']; body: Buffer }> = []
         const directGw = await startRawUpstream((req, res, body) => {
             seen.push({ headers: req.headers, body })

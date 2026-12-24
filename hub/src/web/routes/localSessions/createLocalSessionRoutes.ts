@@ -59,7 +59,7 @@ function toListItem(options: {
         Object.assign(item, extra)
     }
     if (source.match.strategy === 'anchored' && imported) {
-        item.hapiSessionId = imported.id
+        item.berrySessionId = imported.id
     }
     if (source.importStateKey && imported) {
         const state = asRecord(asRecord(imported.metadata)?.[source.importStateKey])?.state

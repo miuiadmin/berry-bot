@@ -101,7 +101,7 @@ describe('relay to FCM integration', () => {
         }
         expect(requests).toEqual([10, 5].map(priority => ({
             url: 'https://fcm.googleapis.com/v1/projects/official-project/messages:send',
-            body: { message: { token, data: { hapi_v: '1', hapi_e: envelope }, android: {
+            body: { message: { token, data: { berry_v: '1', berry_e: envelope }, android: {
                 priority: priority === 10 ? 'HIGH' : 'NORMAL', restricted_package_name: 'com.berry.bot'
             } } }
         })))

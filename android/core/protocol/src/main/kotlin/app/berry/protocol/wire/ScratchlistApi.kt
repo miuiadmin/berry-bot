@@ -38,7 +38,7 @@ object ScratchlistErrorCodes {
 
 /**
  * Persisted attachment metadata (`ScratchlistAttachmentMetadataSchema`).
- * [path] is the hub-resident storage path (`hapi-hub:scratchlist/…`) — carried
+ * [path] is the hub-resident storage path (`berry-bot:scratchlist/…`) — carried
  * verbatim in entry writes, never interpreted client-side.
  */
 @Serializable

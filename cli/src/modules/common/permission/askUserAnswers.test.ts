@@ -91,7 +91,7 @@ describe('mapAskUserAnswers', () => {
 })
 
 describe('mapNativeAskUserAnswers', () => {
-    const marker = '__hapi_dsh_ask_user_v1'
+    const marker = '__berry_dsh_ask_user_v1'
     const padded = '  蓝  色\t'
     const option = '蓝  色'
     const input = {

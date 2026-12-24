@@ -28,7 +28,7 @@ export function userMessageDisplayText(item: Record<string, unknown>): string {
 }
 
 function requestedTitle(item: Record<string, unknown>): string | undefined {
-    if (item.type !== 'mcpToolCall' || item.server !== 'hapi' || item.tool !== 'change_title') return;
+    if (item.type !== 'mcpToolCall' || item.server !== 'berry' || item.tool !== 'change_title') return;
     return normalizeSessionDisplayTitle(string(record(item.arguments).title)) ?? undefined;
 }
 

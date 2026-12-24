@@ -80,7 +80,7 @@ describe('schema migration v40 to v41', () => {
         const ran = original.sessionTasks.create({
             sessionId, kind: 'repeat', items: ['pong'], intervalMs: 60_000, maxRuns: null, startAt: 1, nextRunAt: 1, now: 7_000
         })
-        original.sessionTasks.markSent(ran.id, { localId: 'hapi-task:v40:1', nextRunAt: 61_000, now: 8_000 })
+        original.sessionTasks.markSent(ran.id, { localId: 'berry-task:v40:1', nextRunAt: 61_000, now: 8_000 })
         original.sessionTasks.settlePending(ran.id, { consumedAt: 8_500, now: 8_500 })
         const paused = original.sessionTasks.create({
             sessionId, kind: 'queue', items: ['b'], intervalMs: 60_000, maxRuns: null, startAt: 1, nextRunAt: 1, now: 9_000
@@ -107,7 +107,7 @@ describe('schema migration v40 to v41', () => {
         expect(migrated.sessionTasks.getById(ran.id)).toMatchObject({ startAt: 7_000, createdAt: 7_000, runCount: 1 })
         expect(migrated.sessionTasks.getById(paused.id)).toMatchObject({ startAt: 9_000, createdAt: 9_000, state: 'paused' })
         migrated.sessionTasks.recordRun({
-            sessionId, taskId: planned.id, taskKind: 'repeat', runNumber: 1, localId: 'hapi-task:v41:1', outcome: 'sent', scheduledFor: 9_000
+            sessionId, taskId: planned.id, taskKind: 'repeat', runNumber: 1, localId: 'berry-task:v41:1', outcome: 'sent', scheduledFor: 9_000
         }, 9_000)
         expect(migrated.sessionTasks.listRuns(sessionId, 10)).toHaveLength(1)
         migrated.close()

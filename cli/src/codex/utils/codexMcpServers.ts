@@ -12,7 +12,7 @@ export interface CodexMcpServerConfig {
 
 export type CodexMcpServersConfig = Record<string, CodexMcpServerConfig>;
 
-export const BERRY_MCP_SERVER_NAME = 'hapi';
+export const BERRY_MCP_SERVER_NAME = 'berry';
 
 export function extractCodexMcpServers(config: unknown): CodexMcpServersConfig {
     if (!isRecord(config) || !isRecord(config.mcp_servers)) {

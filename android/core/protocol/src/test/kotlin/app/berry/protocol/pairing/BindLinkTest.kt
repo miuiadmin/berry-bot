@@ -8,7 +8,7 @@ class BindLinkTest {
 
     @Test
     fun `parses a plain valid link`() {
-        val link = BindLink.parse("hapicompanion://bind?hub=https://hub.example.com:8443&code=abc123")
+        val link = BindLink.parse("berrycompanion://bind?hub=https://hub.example.com:8443&code=abc123")
 
         assertEquals(BindLink(hubUrl = "https://hub.example.com:8443", accessToken = "abc123"), link)
     }

@@ -518,7 +518,7 @@ describe('reduceChatBlocks', () => {
     })
 
     it('keeps one native DSH question with authoritative input across pagination and completion', () => {
-        const input = { hapiDshQuestionVersion: 1, questions: [{ id: 'color', question: 'Pick?', multiSelect: true }] }
+        const input = { berryDshQuestionVersion: 1, questions: [{ id: 'color', question: 'Pick?', multiSelect: true }] }
         const request = { tool: 'ask_user_question', toolCallId: 'call-dsh', arguments: input, createdAt: 100 }
         const pending = { requests: { 'askuser-native-q': request }, completedRequests: {} } as unknown as AgentState
         const tool: NormalizedMessage = {

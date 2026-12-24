@@ -916,7 +916,7 @@ data class QueuedRowUi(
      */
     val deliveryPending: Boolean = false,
     /**
-     * A prompt a session task inserted (`localId` of `hapi-task:<taskId>:<n>`,
+     * A prompt a session task inserted (`localId` of `berry-task:<taskId>:<n>`,
      * web `isSessionTaskMessageLocalId`): the task tracks this row, so it
      * offers Skip (an ordinary cancel), never Edit, Steer, or "send now",
      * and it never joins a stop's batch resend.
@@ -3667,7 +3667,7 @@ class ChatViewModel internal constructor(
                 val sessionFlow = combine(
                     sessionStore.sessions,
                     // The folding action row follows the operator's fold hot (web's
-                    // `hapi-mention-inactive-collapsed` hook): folding it while the
+                    // `berry-mention-inactive-collapsed` hook): folding it while the
                     // dropdown is open takes effect on the next emission.
                     mentionPrefs?.inactiveCollapsed ?: flowOf(false),
                 ) { sessions, inactiveCollapsed ->

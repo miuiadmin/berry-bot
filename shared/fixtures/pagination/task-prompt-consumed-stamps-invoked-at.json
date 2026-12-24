@@ -1,5 +1,5 @@
 {
-    "description": "A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task's localId (`hapi-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user's own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.",
+    "description": "A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task's localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user's own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.",
     "expectedState": {
         "epoch": 0,
         "hasMore": false,
@@ -17,7 +17,7 @@
                 "createdAt": 2000,
                 "id": "srv-task-1",
                 "invokedAt": 3000,
-                "localId": "hapi-task:t1:1",
+                "localId": "berry-task:t1:1",
                 "optimistic": false,
                 "queued": false,
                 "seq": 2,
@@ -95,7 +95,7 @@
                     "createdAt": 2000,
                     "id": "srv-task-1",
                     "invokedAt": null,
-                    "localId": "hapi-task:t1:1",
+                    "localId": "berry-task:t1:1",
                     "seq": 2
                 }
             ],
@@ -104,7 +104,7 @@
         {
             "invokedAt": 3000,
             "localIds": [
-                "hapi-task:t1:1"
+                "berry-task:t1:1"
             ],
             "op": "messages-consumed"
         }

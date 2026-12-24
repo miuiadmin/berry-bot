@@ -16,12 +16,11 @@ describe('launchd KeepAlive after a detached Agent handoff', () => {
         writeFileSync(lock, String(pid))
     })
     afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true }) })
-    it('recognises both the current and the pre-rename runner label', () => {
-        expect(KEEPALIVE_LABELS).toContain('com.berry.bot.runner')
-        expect(KEEPALIVE_LABELS).toContain('com.hapi.runner')
+    it('recognises the runner label', () => {
+        expect(KEEPALIVE_LABELS).toEqual(['com.berry.bot.runner'])
     })
     it('only waits for the exact launchd child with KeepAlive, not a nested/inherited pid', () => {
-        const live = `gui/501/com.hapi.runner = {\n\tstate = running\n\tpid = 555\n\tproperties = keepalive | runatload\n}`
+        const live = `gui/501/com.berry.bot.runner = {\n\tstate = running\n\tpid = 555\n\tproperties = keepalive | runatload\n}`
         expect(isKeepAliveOwner(live, 555)).toBe(true)
         expect(isKeepAliveOwner(live, 556)).toBe(false)
         expect(isKeepAliveOwner(live.replace('keepalive', 'other'), 555)).toBe(false)

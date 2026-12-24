@@ -9,7 +9,7 @@
     <string name="chat_share_turn_preview">共有カードのプレビュー</string>
     <!-- Web `data-berry-code-copy` on a code block's header. -->
     <string name="chat_share_turn_copy_code">コードをコピー</string>
-    <!-- Web `data-hapi-code-wrap-toggle` (pressed = wrapped). -->
+    <!-- Web `data-berry-code-wrap-toggle` (pressed = wrapped). -->
     <string name="chat_share_turn_wrap_off">折り返さない</string>
     <string name="chat_share_turn_wrap_on">折り返す</string>
 </resources>

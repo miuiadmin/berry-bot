@@ -1295,7 +1295,7 @@ export function normalizeAgentRecord(
             const durationMs = nonNegativeNumber(data.durationMs)
             const scope = isObject(data.scope) ? data.scope : null
             const scopeRole = asString(data.scope_role ?? data.scopeRole ?? scope?.role)
-            if (data.flavor !== 'codex' || data.hapiUsageScope === 'imported-history'
+            if (data.flavor !== 'codex' || data.berryUsageScope === 'imported-history'
                 || scopeRole === 'child' || !turnId || durationMs === undefined) return null
             const generationMs = nonNegativeSafeInteger(data.generationMs)
             const generationOutputTokens = nonNegativeSafeInteger(data.generationOutputTokens)

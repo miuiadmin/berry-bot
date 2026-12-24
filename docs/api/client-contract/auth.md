@@ -29,7 +29,7 @@ The hub terminal (at startup) prints two QR codes; the web app's Settings → Co
 | Web direct-access | `https://app.hapi.run/?hub=<url>&token=<accessToken>` | `hub`, `token` |
 | Companion deeplink | `berrybot://bind?hub=<url>&code=<accessToken>` | `hub`, `code` |
 
-Berry Bot clients register `berrybot://` and also accept legacy `hapicompanion://` links. When targeting a legacy client that only understands the old scheme, replace `berrybot://` with `hapicompanion://` without changing the encoded query. Both parse `bind` links: `hub` is the hub base URL, `code` is the access token. Note the param-name mismatch: the web QR carries the same value under `token=`, the companion deeplink under `code=`. A robust scanner may accept both forms; the deeplink form is the canonical one for natives. Always provide a manual fallback (type hub URL + access token) for local hubs.
+Berry Bot clients register `berrybot://` and also accept legacy `berrycompanion://` links. When targeting a legacy client that only understands the old scheme, replace `berrybot://` with `berrycompanion://` without changing the encoded query. Both parse `bind` links: `hub` is the hub base URL, `code` is the access token. Note the param-name mismatch: the web QR carries the same value under `token=`, the companion deeplink under `code=`. A robust scanner may accept both forms; the deeplink form is the canonical one for natives. Always provide a manual fallback (type hub URL + access token) for local hubs.
 
 Both repository apps accept both QR forms in their in-app scanners. Android
 requires HTTPS for the hub and web-QR URL, and disables cleartext traffic in
@@ -170,7 +170,7 @@ Registration authorization is scoped to the JWT namespace and the current
 aborts it. Code exchange re-checks credential existence, namespace and token
 fingerprint; deletion/rotation cannot revive a pending authorization.
 
-The web stores `passkeySession` under `hapi_passkey_session::<baseUrl>` instead of
+The web stores `passkeySession` under `berry_passkey_session::<baseUrl>` instead of
 an access token. Refresh remains `POST /api/auth {passkeySession}`. Sessions last
 30 days while the credential is valid. Deletion revokes them immediately;
 rotating `CLI_API_TOKEN` revokes all passkeys and their refresh sessions.
@@ -193,7 +193,7 @@ The v2 user handle is self-describing, at most 64 bytes:
   (16 bytes)]`, exactly 50 bytes. These credentials work with a manually entered
   Hub, but cannot discover its address.
 - `accountTag` is the first 16 bytes of
-  `HMAC-SHA256(jwtSecret, "hapi-passkey-user:" + namespace)`. It is stable per
+  `HMAC-SHA256(jwtSecret, "berry-passkey-user:" + namespace)`. It is stable per
   namespace and never contains the access token.
 
 Registration clients validate the canonical origin encoded in the handle, or
@@ -323,7 +323,7 @@ namespace suffix. The hub remains authoritative for every owner-only request.
 ## Credential storage guidance
 
 - Store the **access token** in platform-secure storage: iOS Keychain, Android `EncryptedSharedPreferences` (behind an interface so the mechanism can be swapped). Never plain files, never logs.
-- Key credentials **per hub base URL** (normalized), since a client can pair with several hubs. Web reference: localStorage key `hapi_access_token::<baseUrl>` (`web/src/hooks/useAuth.ts`, `web/src/components/settings/CompanionPairing.tsx`).
+- Key credentials **per hub base URL** (normalized), since a client can pair with several hubs. Web reference: localStorage key `berry_access_token::<baseUrl>` (`web/src/hooks/useAuth.ts`, `web/src/components/settings/CompanionPairing.tsx`).
 - The JWT is a sensitive bearer credential, but need not be persisted: hold it in memory and re-exchange on cold start. If persisted (to save one round-trip at launch), store it alongside the access token with the same protection.
 - On unpair/sign-out: delete both credentials, and unregister native push (`DELETE /api/devices/register`) first while you still hold a valid JWT.
 

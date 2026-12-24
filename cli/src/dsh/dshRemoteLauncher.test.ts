@@ -3032,7 +3032,7 @@ describe('DshRemoteLauncher', () => {
         vi.mocked(buildBerryMcpBridge).mockResolvedValueOnce({
             server: { url: 'http://127.0.0.1:9/mcp', stop },
             mcpServers: {
-                hapi: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
+                berry: { command: '/usr/local/bin/berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'], tools: {} }
             }
         } as never)
         const session = createSessionWithMode()
@@ -3052,7 +3052,7 @@ describe('DshRemoteLauncher', () => {
         expect(harness.newSessionCalls[0]).toEqual({
             cwd: '/tmp/dsh-test',
             mcpServers: [{
-                name: 'hapi',
+                name: 'berry',
                 command: '/usr/local/bin/berry-bot',
                 args: ['mcp', '--url', 'http://127.0.0.1:9/mcp'],
                 env: []

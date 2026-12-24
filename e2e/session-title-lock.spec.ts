@@ -5,7 +5,7 @@ for (const width of [320, 390, 1280]) {
         test(`title lock draft, persistence and layout at ${width}px ${locale}`, async ({ page }, testInfo) => {
             await page.setViewportSize({ width, height: 900 })
             await page.addInitScript((language) => {
-                localStorage.setItem('hapi-lang', language)
+                localStorage.setItem('berry-lang', language)
                 document.documentElement.style.setProperty('--app-font-scale', '1.3')
             }, locale)
             await page.goto('/e2e-fixtures/session-title-lock-fixture.html')

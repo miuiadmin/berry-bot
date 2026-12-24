@@ -41,7 +41,7 @@ public enum ScratchlistErrorCode {
 }
 
 /// Persisted attachment metadata (`ScratchlistAttachmentMetadataSchema`).
-/// `path` is the hub-resident storage path (`hapi-hub:scratchlist/…`) —
+/// `path` is the hub-resident storage path (`berry-bot:scratchlist/…`) —
 /// carried verbatim in entry writes, never interpreted client-side.
 public struct ScratchlistAttachment: Codable, Equatable, Sendable, Identifiable {
     public var id: String

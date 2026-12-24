@@ -15,7 +15,7 @@ import { z } from 'zod'
  */
 
 /** localId prefix of the messages a task inserts (`berry-task:<taskId>:<n>`). */
-export const SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = 'hapi-task:'
+export const SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = 'berry-task:'
 
 export const SESSION_TASK_WAITING_REASONS = ['prompt_not_taken', 'cancel_unconfirmed', 'delivery_unresolved'] as const
 export type SessionTaskWaitingReason = typeof SESSION_TASK_WAITING_REASONS[number]

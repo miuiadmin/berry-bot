@@ -17,7 +17,7 @@ vi.mock('./utils/opencodeConfig', () => ({ ensureOpencodeConfig: () => ({ config
 vi.mock('./utils/config', () => ({ buildOpencodeEnv: () => ({}) }));
 vi.mock('./utils/systemPrompt', () => ({ getTitleInstruction: () => 'fixture' }));
 vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({ buildBerryMcpBridge: async () => ({
-    server: { url: 'http://fixture', stop: vi.fn() }, mcpServers: { hapi: {} }
+    server: { url: 'http://fixture', stop: vi.fn() }, mcpServers: { berry: {} }
 }) }));
 vi.mock('./utils/opencodeStorageScanner', () => ({ createOpencodeStorageScanner: async () => ({
     cleanup: async () => {}, onNewSession: vi.fn()

@@ -164,7 +164,7 @@ describe('session tasks in the chat', () => {
     it('shows an overdue task in the thread with verification instead of a permanent spinner', async () => {
         const api = { listSessionTasks: vi.fn(async () => ({ tasks: [] })), getQueuedState: vi.fn() }
         ingestIncomingMessages('ses-1', [{
-            ...waitingRow('hapi-task:task-1:2', 'check progress', 2),
+            ...waitingRow('berry-task:task-1:2', 'check progress', 2),
             createdAt: Date.now() - 210 * 60_000,
         }])
         render(shell(api))

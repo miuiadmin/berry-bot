@@ -563,7 +563,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
         // carry it. The row here has no `scheduledAt`, and a TypeScript-only test next to the fixture
         // replay pins that the explicit null leaves the same window.
         name: 'task-prompt-consumed-stamps-invoked-at',
-        description: 'A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task\'s localId (`hapi-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user\'s own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.',
+        description: 'A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task\'s localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user\'s own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.',
         ops: [
             {
                 op: 'sync-tail',
@@ -583,14 +583,14 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
                     userMessage({
                         id: 'srv-task-1',
                         seq: 2,
-                        localId: 'hapi-task:t1:1',
+                        localId: 'berry-task:t1:1',
                         createdAt: 2_000,
                         invokedAt: null,
                         text: 'check progress'
                     })
                 ]
             },
-            { op: 'messages-consumed', localIds: ['hapi-task:t1:1'], invokedAt: 3_000 }
+            { op: 'messages-consumed', localIds: ['berry-task:t1:1'], invokedAt: 3_000 }
         ]
     },
     {
@@ -603,7 +603,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
                     pageResponse([userMessage({
                         id: 'srv-task-1',
                         seq: 1,
-                        localId: 'hapi-task:t1:1',
+                        localId: 'berry-task:t1:1',
                         createdAt: 1_000,
                         invokedAt: null,
                         scheduledAt: 60_000,
@@ -617,7 +617,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
                     })
                 ]
             },
-            { op: 'queued-state', queuedLocalIds: ['hapi-task:t1:1'], invoked: [] },
+            { op: 'queued-state', queuedLocalIds: ['berry-task:t1:1'], invoked: [] },
             { op: 'message-cancelled', localId: 'srv-task-1' },
             { op: 'message-cancelled', localId: 'srv-task-1' }
         ]

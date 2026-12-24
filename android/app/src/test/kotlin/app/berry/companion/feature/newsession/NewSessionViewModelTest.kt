@@ -3425,7 +3425,7 @@ class NewSessionViewModelTest {
         val gateway = historyGateway(localSession("a")).apply {
             localImportResult = LocalImportResponse(
                 success = false,
-                results = listOf(LocalImportResult(sessionId = "a", berrySessionId = null, error = LocalImportError(code = "already_in_hapi", message = "dup"))),
+                results = listOf(LocalImportResult(sessionId = "a", berrySessionId = null, error = LocalImportError(code = "already_in_berry", message = "dup"))),
             )
         }
         val vm = buildViewModel(gateway, FakeMachineStore(listOf(machine("m1"))), FakePrefs())

@@ -17,7 +17,7 @@ struct SessionModelNoticeTests {
     private let backToTheMachineDefault = SessionMetadata(
         path: "/repo", host: "box", flavor: "dsh",
         modelFallback: SessionModelFallback(
-            from: #"["hapi-bbbbbbbb","b-second"]"#, fromSourceId: "src_bbbbbbbb",
+            from: #"["berry-bbbbbbbb","b-second"]"#, fromSourceId: "src_bbbbbbbb",
             to: "", toSourceId: "src_aaaaaaaa", at: 1_700_000_000_000, reasonCode: "machine-offline"
         )
     )
@@ -53,13 +53,13 @@ struct SessionModelNoticeTests {
     @Test func aModelIsNamedNotShownAsItsStoredValue() {
         // dsh stores a `[route, model]` pair; a Claude session sits on the
         // catalog's `src_…:model` until its process claims it.
-        #expect(AgentModelCatalog.parseDshModelValue(#"["hapi-bbbbbbbb","b-second"]"#)?.modelId == "b-second")
-        #expect(AgentModelCatalog.parseDshModelValue(#"["hapi-bbbbbbbb","b-second"]"#)?.route == "hapi-bbbbbbbb")
-        #expect(AgentModelCatalog.parseDshModelValue(#"["hapi-bbbbbbbb","b-second","extra"]"#) == nil)
-        #expect(AgentModelCatalog.parseDshModelValue(#"["hapi-bbbbbbbb",42]"#) == nil)
-        #expect(AgentModelCatalog.parseDshModelValue(#"["hapi-bbbbbbbb",""]"#) == nil)
+        #expect(AgentModelCatalog.parseDshModelValue(#"["berry-bbbbbbbb","b-second"]"#)?.modelId == "b-second")
+        #expect(AgentModelCatalog.parseDshModelValue(#"["berry-bbbbbbbb","b-second"]"#)?.route == "berry-bbbbbbbb")
+        #expect(AgentModelCatalog.parseDshModelValue(#"["berry-bbbbbbbb","b-second","extra"]"#) == nil)
+        #expect(AgentModelCatalog.parseDshModelValue(#"["berry-bbbbbbbb",42]"#) == nil)
+        #expect(AgentModelCatalog.parseDshModelValue(#"["berry-bbbbbbbb",""]"#) == nil)
         #expect(AgentModelCatalog.parseDshModelValue("opus") == nil)
-        #expect(SessionModelNotices.modelName(#"["hapi-bbbbbbbb","b-second"]"#) == "b-second")
+        #expect(SessionModelNotices.modelName(#"["berry-bbbbbbbb","b-second"]"#) == "b-second")
         #expect(SessionModelNotices.modelName("src_aaaaaaaa:a-big[1m]") == "a-big[1m]")
         #expect(SessionModelNotices.modelName("opus") == "opus")
         #expect(SessionModelNotices.modelName("") == "")

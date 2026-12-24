@@ -58,7 +58,7 @@ describe('Pi publish ordering (real converters)', () => {
     it('publishes inline images before a same-chunk extension notification', () => {
         const h = createHarness();
         h.emit({
-            type: 'tool_execution_end', toolCallId: 'image', toolName: 'hapi_display_image',
+            type: 'tool_execution_end', toolCallId: 'image', toolName: 'berry_display_image',
             result: { content: [{ type: 'image', data: ONE_PX_PNG, mimeType: 'image/png' }] },
             isError: false,
         });
@@ -92,7 +92,7 @@ describe('Pi publish ordering (real converters)', () => {
         h.emit({
             type: 'tool_execution_end',
             toolCallId: 'tc-2',
-            toolName: 'hapi_display_image',
+            toolName: 'berry_display_image',
             result: {
                 content: [
                     { type: 'text', text: 'screenshot' },
@@ -123,7 +123,7 @@ describe('Pi publish ordering (real converters)', () => {
         text('before');
         h.emit({ type: 'message_end' });
         h.emit({
-            type: 'tool_execution_end', toolCallId: 'image', toolName: 'hapi_display_image',
+            type: 'tool_execution_end', toolCallId: 'image', toolName: 'berry_display_image',
             result: { content: [{ type: 'image', data: ONE_PX_PNG, mimeType: 'image/png' }] },
             isError: false,
         });

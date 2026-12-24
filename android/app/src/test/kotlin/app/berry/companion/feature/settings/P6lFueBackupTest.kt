@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 /**
  * P6l: the composer's three first-sightings and the rename dialog's title
  * padlock in the settings backup. The flags ride under the Web's own
- * `hapi.fue.v1.*` keys, so an explainer one client has already shown is not
+ * `berry.fue.v1.*` keys, so an explainer one client has already shown is not
  * shown again on the other — and a badge still unseen stays unseen across the
  * round trip instead of arriving as though it had been dismissed.
  */
@@ -74,10 +74,10 @@ class P6lFueBackupTest {
         // Nothing is written for a badge the operator has not met.
         assertFalse(FueFeature.SCRATCHLIST_TOGGLE.storageKey in settings.keys)
         // The keys are the web's own, not a native spelling of them.
-        assertEquals("hapi.fue.v1.rich-composer-mentions", FueFeature.RICH_COMPOSER_MENTIONS.storageKey)
-        assertEquals("hapi.fue.v1.scratchlist-toggle", FueFeature.SCRATCHLIST_TOGGLE.storageKey)
-        assertEquals("hapi.fue.v1.composer-terminal-to-agent", FueFeature.COMPOSER_TERMINAL_TO_AGENT.storageKey)
-        assertEquals("hapi.fue.v1.session-title-lock", FueFeature.SESSION_TITLE_LOCK.storageKey)
+        assertEquals("berry.fue.v1.rich-composer-mentions", FueFeature.RICH_COMPOSER_MENTIONS.storageKey)
+        assertEquals("berry.fue.v1.scratchlist-toggle", FueFeature.SCRATCHLIST_TOGGLE.storageKey)
+        assertEquals("berry.fue.v1.composer-terminal-to-agent", FueFeature.COMPOSER_TERMINAL_TO_AGENT.storageKey)
+        assertEquals("berry.fue.v1.session-title-lock", FueFeature.SESSION_TITLE_LOCK.storageKey)
 
         withData(File(tmp.root, "target.preferences_pb")) { data ->
             SettingsBackupGateway(HUB, data) { TIMESTAMP }.importJson(exported)

@@ -95,7 +95,7 @@ describe.each([
             for (const id of ids) {
                 if (!emitPermission) throw new Error('Permission listener not registered')
                 emitPermission({
-                    id, sessionId: 'repro', toolCallId: id, title: autoApprove ? 'hapi_change_title' : 'Write', rawInput, rawOutput,
+                    id, sessionId: 'repro', toolCallId: id, title: autoApprove ? 'berry_change_title' : 'Write', rawInput, rawOutput,
                     options: [
                         { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
                         { optionId: 'reject-once', name: 'Reject once', kind: 'reject_once' }

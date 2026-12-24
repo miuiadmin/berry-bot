@@ -34,14 +34,14 @@ describe('withSettingsFileLock', () => {
 
         const saved = JSON.parse(readFileSync(settingsFile, 'utf8')) as { n: number }
         expect(saved.n).toBe(8)
-        expect(existsSync(`${settingsFile}.hapi.lock`)).toBe(false)
+        expect(existsSync(`${settingsFile}.berry.lock`)).toBe(false)
     })
 
     test('reclaims a stale lock left by a crashed holder', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'berry-settings-lock-stale-'))
         const settingsFile = join(dir, 'settings.json')
         writeFileSync(settingsFile, JSON.stringify({ ok: true }))
-        const lockDir = `${settingsFile}.hapi.lock`
+        const lockDir = `${settingsFile}.berry.lock`
         mkdirSync(lockDir)
         // proper-lockfile treats mtime older than `stale` as reclaimable.
         setSettingsLockStaleMsForTests(5_000)
@@ -80,7 +80,7 @@ describe('withSettingsFileLock', () => {
 
     test('creates the lock parent when the settings home does not exist yet', async () => {
         // proper-lockfile mkdirs the lockfile path non-recursively, so a missing
-        // parent used to surface as `ENOENT ... mkdir '<dir>/settings.json.hapi.lock'`
+        // parent used to surface as `ENOENT ... mkdir '<dir>/settings.json.berry.lock'`
         // — an error naming the lock instead of the absent home. Hit in production
         // on first run into a fresh BERRY_HOME, and in hub/src/web/routes/cli.test.ts
         // beforeAll against a temp home it had not created.

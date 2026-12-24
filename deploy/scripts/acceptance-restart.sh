@@ -13,7 +13,7 @@
 #                      agrees with `primaryState`, and an answer that did not ask carries neither key — so a hub
 #                      can be upgraded before the clients that read it, and their answer does not move
 #   conditional-request  the list answers a validator, and a conditional repeat comes back `304` with **no body**
-#                      and a *newer* `X-Hapi-Server-Time` in the header — a `304` has no body, so the clock cannot
+#                      and a *newer* `X-Berry-Server-Time` in the header — a `304` has no body, so the clock cannot
 #                      ride `serverTime`, and a frozen sample taken as current keeps a `live` row reading `live`
 #                      past its deadline. A `POST` is never answered `304`, and the bootstrap seed has a validator
 #   plan-dry-run       the batch plan is answerable, its counts add up, and it says what it would do
@@ -588,7 +588,7 @@ step_list_job_states() {
 #
 # The header's name is a literal on purpose: this script measures a *deployed* build, so it must not reach into the
 # source it is checking.
-readonly HUB_CLOCK_HEADER='X-Hapi-Server-Time'
+readonly HUB_CLOCK_HEADER='X-Berry-Server-Time'
 
 step_conditional_request() {
     local list='/api/sessions?jobStates=true'

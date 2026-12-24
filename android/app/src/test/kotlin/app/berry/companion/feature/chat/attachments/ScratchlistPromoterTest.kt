@@ -46,7 +46,7 @@ private fun attachment(id: String, filename: String = "$id.png", mimeType: Strin
         filename = filename,
         mimeType = mimeType,
         size = size,
-        path = "hapi-hub:scratchlist/$id",
+        path = "berry-bot:scratchlist/$id",
     )
 
 class ScratchlistPromoterTest {

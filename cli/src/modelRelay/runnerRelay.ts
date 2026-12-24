@@ -523,7 +523,7 @@ export function startRunnerRelay(deps: RunnerRelayDeps): RunnerRelay {
             const auth = upstreamAuth(frame.authStyle, key.value)
             const upstreamHeaders: Record<string, string> = {}
             for (const [headerName, headerValue] of Object.entries(frame.headers)) {
-                if (!headerName.toLowerCase().startsWith('x-hapi-relay-')) {
+                if (!headerName.toLowerCase().startsWith('x-berry-relay-')) {
                     upstreamHeaders[headerName] = headerValue
                 }
             }

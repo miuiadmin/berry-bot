@@ -1,12 +1,10 @@
 #!/usr/bin/env bun
 
-import { adoptLegacyEnvironment } from './runtime/compatibility'
 import { handleDisclaimExecEntry, takeDisclaimFallbackNote } from './runtime/disclaimExec'
 
 async function main(): Promise<void> {
     // Before the CLI module graph loads: the macOS responsibility re-exec must
     // happen before any module side effects.
-    adoptLegacyEnvironment(process.env)
     await handleDisclaimExecEntry()
     const fallbackNote = takeDisclaimFallbackNote()
     // Dependency-free, so `--help` and `--version` work even when BERRY_HOME cannot be created.

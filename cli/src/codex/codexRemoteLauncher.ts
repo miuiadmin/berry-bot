@@ -506,7 +506,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
         };
 
         const isBerryChangeTitleToolName = (toolName: string | null): boolean => {
-            return toolName === 'mcp__hapi__change_title';
+            return toolName === 'mcp__berry__change_title';
         };
 
         const sendTitleSummary = (title: string): void => {

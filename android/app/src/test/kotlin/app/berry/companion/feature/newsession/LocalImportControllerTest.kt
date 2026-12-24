@@ -519,6 +519,6 @@ class LocalImportControllerTest {
         assertEquals("Failed to import Cursor history.", LocalImportStrings.cursor().formatError(null, null))
         assertEquals("The DSH session log could not be read (EACCES).", LocalImportStrings.dsh().formatError("transcript_unreadable", "EACCES"))
         assertEquals("Stop the running Berry DSH session first, then import the new native history.", LocalImportStrings.dsh().formatError("session_active", null))
-        assertEquals("This OpenCode session is already imported into Berry Bot and has no new messages to add.", LocalImportStrings.opencode().formatError("already_in_hapi", null))
+        assertEquals("This OpenCode session is already imported into Berry Bot and has no new messages to add.", LocalImportStrings.opencode().formatError("already_in_berry", null))
     }
 }

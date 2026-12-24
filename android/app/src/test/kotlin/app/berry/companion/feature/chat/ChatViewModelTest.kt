@@ -224,7 +224,7 @@ internal class FakeSessionStore : SessionDetailStore {
 internal class FakeMachineStore : MachineListStore {
     val backing = MutableStateFlow<List<Machine>>(emptyList())
     override val machines: StateFlow<List<Machine>> = backing
-    /** The machine-name cache the store would keep (web `hapi-machine-labels`). */
+    /** The machine-name cache the store would keep (web `berry-machine-labels`). */
     val labelCache = MutableStateFlow<Map<String, String>>(emptyMap())
     override val machineLabels: StateFlow<Map<String, String>> = labelCache
     override suspend fun refresh() {}

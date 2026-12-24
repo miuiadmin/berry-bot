@@ -81,7 +81,7 @@ export function jobStateFields(job: AttachedJob | null, now: number): JobStateFi
  * `304`; this header is where the clock comes from. Exposed over CORS
  * (`hub/src/web/server.ts`, `exposeHeaders`).
  */
-export const HUB_CLOCK_HEADER = 'X-Hapi-Server-Time'
+export const HUB_CLOCK_HEADER = 'X-Berry-Server-Time'
 
 /**
  * `HUB_CLOCK_HEADER` for the instant `now` (hub epoch ms).

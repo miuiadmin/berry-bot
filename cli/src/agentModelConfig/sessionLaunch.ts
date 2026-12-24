@@ -207,8 +207,6 @@ export type CatalogDshFixed = NonNullable<SessionLaunchPlan['dsh']>['fixed']
 export type DshProviderAlias = { provider: string; modelId: string }
 /** The environment variable the pointed fixed route reads its key from: this session's proxy token, as for a route of the catalog. */
 export const CATALOG_FIXED_ROUTE_KEY_ENV = 'BERRY_DSH_KEY_FIXED'
-/** The name a plan written before the rename reads its proxy token from. */
-export const LEGACY_CATALOG_FIXED_ROUTE_KEY_ENV = 'HAPI_DSH_KEY_FIXED'
 /** Fields of the fixed route that pointing it elsewhere replaces; everything else the route said stays as the machine has it. */
 const FIXED_ROUTE_FIELDS_REPLACED: ReadonlySet<string> = new Set(['baseURL', 'apiKeyEnv', 'models', 'model'])
 
@@ -544,11 +542,7 @@ export function applyCatalogRouteKeysToEnv(
 ): void {
     for (const route of routes) {
         env[route.apiKeyEnv] = route.apiKey
-        const match = /^(?:BERRY|HAPI)_DSH_KEY_([a-z0-9]{8})$/.exec(route.apiKeyEnv)
-        if (match) {
-            env[`BERRY_DSH_KEY_${match[1]}`] = route.apiKey
-            env[`HAPI_DSH_KEY_${match[1]}`] = route.apiKey
-        }
+
     }
 }
 
@@ -556,5 +550,4 @@ export function applyCatalogRouteKeysToEnv(
 export function applyFixedRouteKeyToEnv(token: string, env: NodeJS.ProcessEnv = process.env): void {
     env[CATALOG_FIXED_ROUTE_KEY_ENV] = token
     // An overlay written by an older build still names the legacy variable.
-    env[LEGACY_CATALOG_FIXED_ROUTE_KEY_ENV] = token
 }

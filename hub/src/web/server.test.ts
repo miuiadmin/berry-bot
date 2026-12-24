@@ -401,7 +401,7 @@ describe('/health timeline staged rollout', () => {
     })
 
     const flags = ['TIMELINE_READ', 'TIMELINE_RANGE', 'CHANGE_CHECK', 'PREVIEW_BATCH', 'COMMAND_LEDGER', 'SESSION_COMMANDS', 'PREVIEW_PLANNER', 'AGENT_DIRECTORY']
-        .flatMap(key => [`BERRY_${key}`, `HAPI_${key}`])
+        .map(key => `BERRY_${key}`)
     let saved: Record<string, string | undefined> = {}
     beforeAll(() => {
         saved = {}
@@ -474,15 +474,6 @@ describe('/health timeline staged rollout', () => {
         }
     })
 
-    it('opens on the legacy HAPI_TIMELINE_READ spelling too', async () => {
-        process.env.HAPI_TIMELINE_READ = '1'
-        try {
-            const body = await (await build().request('/health')).json() as { capabilities: Record<string, unknown> }
-            expect(body.capabilities.timelineRead).toBe(1)
-        } finally {
-            delete process.env.HAPI_TIMELINE_READ
-        }
-    })
 })
 
 describe('write-gate probe exemptions for read-only POSTs', () => {

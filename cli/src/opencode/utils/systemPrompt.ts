@@ -22,7 +22,7 @@ function buildOpencodeTitleInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
     ${buildBerryMcpBridgePrompt(env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
-        inspectTool: 'hapi_inspect_peer',
+        inspectTool: 'berry_inspect_peer',
     })}
     ${SKILL_LOOKUP_INSTRUCTION}
 `);
@@ -41,7 +41,7 @@ function buildOpencodeNativeToolInstruction(env: NodeJS.ProcessEnv): string {
     return trimIdent(`
     ${buildBerryMcpBridgePrompt(env)}
     ${isPeerToolsDisabled(env) ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
-        inspectTool: 'hapi_inspect_peer',
+        inspectTool: 'berry_inspect_peer',
     })}
     ${SKILL_LOOKUP_INSTRUCTION}
 `);

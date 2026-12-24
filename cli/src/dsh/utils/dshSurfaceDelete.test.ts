@@ -242,7 +242,7 @@ describe('DSH surfaceOp replace & dshSessionLog folding', () => {
                 time: T0 + 2000,
                 surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 },
                 sourceEventSeqs: [0, 1],
-                data: { turn: 1, step: 1, message: { id: 'bad', role: 'developer', content: [], source: { kind: 'hapi-delete-messages' } } }
+                data: { turn: 1, step: 1, message: { id: 'bad', role: 'developer', content: [], source: { kind: 'berry-delete-messages' } } }
             }
         ])).toThrow(/node 0/)
 

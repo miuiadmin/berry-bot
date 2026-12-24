@@ -283,7 +283,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
             });
         }
 
-        const berryBridge = mcpServers.hapi;
+        const berryBridge = mcpServers.berry;
         if (berryBridge) {
             try {
                 this.cursorMcpOverlay = installCursorMcpOverlay(session.path, {
@@ -1571,7 +1571,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
 
     protected async cleanup(): Promise<void> {
         // Capture overlays before awaited teardown so a reject from
-        // cancelAll/disconnect cannot leave a dead hapi-* MCP entry or a
+        // cancelAll/disconnect cannot leave a dead berry-* MCP entry or a
         // leftover session-summary rule on disk.
         const overlay = this.cursorMcpOverlay;
         this.cursorMcpOverlay = null;

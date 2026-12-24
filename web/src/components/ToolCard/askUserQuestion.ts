@@ -30,13 +30,13 @@ export function isAskUserQuestionToolName(toolName: string): boolean {
         // DSH surfaces Berry Bot MCP bridge tools under mcp__<server>__<name>; the
         // transcript card renders the questions read-only while the pending
         // AskUserQuestion permission card carries the interactive footer.
-        || toolName === 'mcp__hapi__ask_user_question'
+        || toolName === 'mcp__berry__ask_user_question'
 }
 
-export const DSH_QUESTION_ANSWERS_KEY = '__hapi_dsh_ask_user_v1'
+export const DSH_QUESTION_ANSWERS_KEY = '__berry_dsh_ask_user_v1'
 
 export function isDshNativeQuestion(input: unknown): boolean {
-    return isObject(input) && input.hapiDshQuestionVersion === 1
+    return isObject(input) && input.berryDshQuestionVersion === 1
 }
 
 export function parseAskUserQuestionInput(input: unknown): { questions: AskUserQuestionQuestion[] } {

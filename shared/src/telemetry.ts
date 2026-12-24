@@ -41,9 +41,9 @@ export const TELEMETRY_MAX_FINGERPRINT = 120
 export const TELEMETRY_MAX_TEXT_FIELD = 1024
 
 /** SDK 上报自带此头;hub perfTimingMiddleware 与 web fetch 包装双向豁免(防自激环)。 */
-export const TELEMETRY_SELF_HEADER = 'x-hapi-telemetry'
+export const TELEMETRY_SELF_HEADER = 'x-berry-telemetry'
 /** web 生成、hub 回声;双平面配对键("网络慢 vs 服务慢"拆分器)。 */
-export const TELEMETRY_TRACE_HEADER = 'x-hapi-trace-id'
+export const TELEMETRY_TRACE_HEADER = 'x-berry-trace-id'
 
 /** 等级:0 关 / 1 元数据(默认)/ 2 详细+采样 / 3 全量调试(自动 24h 回落)。 */
 export type TelemetryLevel = 0 | 1 | 2 | 3

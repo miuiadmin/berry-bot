@@ -58,7 +58,7 @@ import { claudeLocal } from './claudeLocal'
 import { BOT_BERRY_CLI_ALLOWED_TOOLS, botPeerMcpAllowedTools, withBotCliAllowedTools } from '@/modules/bot/allowedTools'
 
 const REGISTERED = ['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer', 'session_job']
-const BASE = ['mcp__hapi__list_peers', 'mcp__hapi__session_job']
+const BASE = ['mcp__berry__list_peers', 'mcp__berry__session_job']
 
 function spawnArgs(): string[] {
     const call = harness.spawn.mock.calls[0]
@@ -88,7 +88,7 @@ describe('claudeLocal allowedTools for a bot home chat', () => {
         })
 
         const passed = allowedToolsArg(spawnArgs())
-        expect(passed).toEqual([...BASE, 'mcp__hapi__spawn_peer', 'mcp__hapi__ping_peer', 'mcp__hapi__inspect_peer', ...BOT_BERRY_CLI_ALLOWED_TOOLS])
+        expect(passed).toEqual([...BASE, 'mcp__berry__spawn_peer', 'mcp__berry__ping_peer', 'mcp__berry__inspect_peer', ...BOT_BERRY_CLI_ALLOWED_TOOLS])
         expect(passed).toContain('Bash(berry-bot --help)')
         expect(passed).toContain('Bash(berry-bot item:*)')
         expect(passed).toContain('Bash(berry-bot peer-answer:*)')

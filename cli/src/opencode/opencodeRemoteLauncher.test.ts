@@ -4063,7 +4063,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         expect(JSON.stringify(harness.promptContents[0])).toContain('$name');
         expect(JSON.stringify(harness.promptContents[0])).toContain('skill_lookup');
         // Title guidance moved to the change_title MCP tool description (#2416).
-        expect(JSON.stringify(harness.promptContents[0])).toContain('hapi_change_title');
+        expect(JSON.stringify(harness.promptContents[0])).toContain('berry_change_title');
         expect(JSON.stringify(harness.promptContents[1])).not.toContain('skill_lookup');
     });
 
@@ -4082,7 +4082,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             expect(JSON.stringify(prompt)).not.toContain('display_media');
         }
         // Media and title delivery both ride tool discovery on opencode (#2416).
-        expect(JSON.stringify(harness.promptContents[0])).toContain('hapi_change_title');
+        expect(JSON.stringify(harness.promptContents[0])).toContain('berry_change_title');
         expect(JSON.stringify(harness.promptContents[0])).toContain('skill_lookup');
     });
 

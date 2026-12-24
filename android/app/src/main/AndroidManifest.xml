@@ -80,7 +80,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <!-- `berrybot` is what this build prints and what the hub now
-                     hands out; `hapicompanion` is still answered so codes printed
+                     hands out; `berrycompanion` is still answered so codes printed
                      before the rename keep working. -->
                 <data
                     android:host="bind"

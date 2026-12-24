@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.first
 
 /**
  * Export-format persistence — the web twin keeps the last choice in
- * `localStorage['hapi.sessionExportFormat']` (invalid values fall back to
+ * `localStorage['berry.sessionExportFormat']` (invalid values fall back to
  * JSON); the Android divergence is the app-wide Preferences DataStore
  * (`berry_prefs`), same as every other small setting in this app.
  */

@@ -236,7 +236,7 @@ export async function codexLocalLauncher(session: CodexSession): Promise<'switch
                 const scopedMessage = message.type !== 'token_count'
                     ? message
                     : context.replayedHistory
-                        ? { ...message, model: transcriptModel, hapiUsageScope: 'imported-history' }
+                        ? { ...message, model: transcriptModel, berryUsageScope: 'imported-history' }
                         : primarySessionId
                             ? {
                                 ...message,
@@ -244,7 +244,7 @@ export async function codexLocalLauncher(session: CodexSession): Promise<'switch
                                 model: transcriptModel,
                                 threadId: primarySessionId,
                                 thread_id: primarySessionId,
-                                hapiUsageScope: 'managed'
+                                berryUsageScope: 'managed'
                             }
                             : { ...message, flavor: 'codex', model: transcriptModel };
                 session.sendAgentMessage(scopedMessage);

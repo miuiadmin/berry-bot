@@ -59,7 +59,7 @@ function commandHasBerrySessionIdFlag(cmd: string, sessionId: string): boolean {
     // Require an explicit Berry Bot id flag. Do not match bare `--resume <native-id>`
     // — that is the agent session, not the Berry Bot row id.
     return new RegExp(
-        `(?:^|\\s)(?:--existing-session-id|--berry-session-id|--hapi-session-id)(?:\\s+|=)${escaped}(?:\\s|$)`
+        `(?:^|\\s)(?:--existing-session-id|--berry-session-id|--berry-session-id)(?:\\s+|=)${escaped}(?:\\s|$)`
     ).test(cmd)
 }
 

@@ -113,13 +113,13 @@ struct ToolGroupClassificationTests {
         #expect(isAskUserQuestionToolName("AskUserQuestion"))
         #expect(isAskUserQuestionToolName("ask_user_question"))
         #expect(isAskUserQuestionToolName("CursorAskQuestion"))
-        #expect(isAskUserQuestionToolName("mcp__hapi__ask_user_question"))
-        #expect(!isAskUserQuestionToolName("mcp__hapi__ask_user_questio"))
+        #expect(isAskUserQuestionToolName("mcp__berry__ask_user_question"))
+        #expect(!isAskUserQuestionToolName("mcp__berry__ask_user_questio"))
         #expect(!isAskUserQuestionToolName("other__ask_user_question"))
         // Interactive question cards never fold into tool groups (web
         // toolGroups.test.ts `excludes interactive, subagent, and plan cards`).
         #expect(!isEligibleForToolGrouping(tool("AskUserQuestion")))
-        #expect(!isEligibleForToolGrouping(tool("mcp__hapi__ask_user_question")))
+        #expect(!isEligibleForToolGrouping(tool("mcp__berry__ask_user_question")))
     }
 
     @Test func ordinaryToolsRemainEligible() {

@@ -236,7 +236,7 @@ If an operation is interrupted, retry the same fork boundary so Berry Bot can re
 its persisted reservation. Reopen, archive and delete are blocked while that
 reservation is pending. An unconfirmed native fork without a returned thread id
 is never automatically repeated: inspect the Runner's operation journal under
-`$CODEX_HOME/hapi-archived-forks` before recovery. Missing history, an offline
+`$CODEX_HOME/berry-archived-forks` before recovery. Missing history, an offline
 machine, a loaded native source, or a Runner needing an upgrade produces an error.
 
 - Hub outage: existing native threads continue. Reconnect reconciles history,
@@ -259,7 +259,7 @@ machine, a loaded native source, or a Runner needing an upgrade produces an erro
   before cold-resuming with the new CLI.
 
 Private files: `$BERRY_HOME/codex-runtimes` (live endpoint/ownership records, queue
-ledgers), `$CODEX_HOME/hapi-runtime-owners` (store-wide ownership, including
+ledgers), `$CODEX_HOME/berry-runtime-owners` (store-wide ownership, including
 across different Berry Bot homes). Unix sockets live in a short private temporary
 directory. Windows uses bearer-authenticated loopback WebSockets. App-server
 endpoints/tokens never go into Berry Bot session metadata or SSE.

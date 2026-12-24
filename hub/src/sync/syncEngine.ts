@@ -648,7 +648,7 @@ type CancelFollowUp = {
     probing: boolean
 }
 
-/** The task and the run a task prompt's localId names (`hapi-task:<taskId>:<n>`). */
+/** The task and the run a task prompt's localId names (`berry-task:<taskId>:<n>`). */
 function taskPromptOf(localId: string): { taskId: string; runNumber: number } | null {
     if (!localId.startsWith(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX)) return null
     const rest = localId.slice(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX.length)
@@ -3229,7 +3229,7 @@ export class SyncEngine {
                     : null
             },
             wake: async (sessionId) => (await this.deliveryWakeGate.wake(sessionId)).type === 'active',
-            sendMessage: (sessionId, payload) => this.sendMessage(sessionId, { ...payload, sentFrom: 'hapi-system' }),
+            sendMessage: (sessionId, payload) => this.sendMessage(sessionId, { ...payload, sentFrom: 'berry-system' }),
             // Through the getter, not the cached field: after a restart the bot service does not exist until
             // something asks for it, and a receipt checked before that would pass a paused bot as unpaused.
             isHeld: (parentSessionId) => this.botService.homeChatBot(parentSessionId)?.state === 'paused',
@@ -3265,7 +3265,7 @@ export class SyncEngine {
             deliver: (sessionId, text, localId) => this.deliverBotMessage(sessionId, text, localId),
             queueMessage: async (sessionId, text, localId) => {
                 if (!this.hasLocalMessage(sessionId, localId)) {
-                    await this.sendMessage(sessionId, { text, localId, sentFrom: 'hapi-system' })
+                    await this.sendMessage(sessionId, { text, localId, sentFrom: 'berry-system' })
                 }
             },
             hasMessage: (sessionId, localId) => this.hasLocalMessage(sessionId, localId),
@@ -3379,7 +3379,7 @@ export class SyncEngine {
         if (!this.sessionCache.getSession(sessionId)) throw new Error('Session not found')
         if (!this.hasLocalMessage(sessionId, localId)) {
             try {
-                await this.sendMessage(sessionId, { text, localId, sentFrom: 'hapi-system' })
+                await this.sendMessage(sessionId, { text, localId, sentFrom: 'berry-system' })
             } catch (error) {
                 // A rewind, fork or resume holds the transcript for a moment, or the store failed just now.
                 // Either way the message is kept and tried again: it exists nowhere else.
@@ -3463,7 +3463,7 @@ export class SyncEngine {
             for (const message of [...entry.unstored]) {
                 try {
                     if (!this.hasLocalMessage(sessionId, message.localId)) {
-                        await this.sendMessage(sessionId, { text: message.text, localId: message.localId, sentFrom: 'hapi-system' })
+                        await this.sendMessage(sessionId, { text: message.text, localId: message.localId, sentFrom: 'berry-system' })
                     }
                 } catch (error) {
                     if (isTranscriptHeldError(error)) {
@@ -4597,7 +4597,7 @@ export class SyncEngine {
             // unconsumed wakes stay queued across session-end until real CLI ACK.
             await this.sendMessage(targetId, {
                 text,
-                sentFrom: 'hapi-system',
+                sentFrom: 'berry-system',
                 localId: buildJobWakeLocalId(ownerJobKey, claimId),
             })
             this.store.sessionJobs.markTerminalWakeDelivered(ownerSessionId, ownerJobKey, claimId)
@@ -5255,7 +5255,7 @@ export class SyncEngine {
                 path: string
                 previewUrl?: string
             }>
-            sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
+            sentFrom?: 'telegram-bot' | 'webapp' | 'berry-system'
             scheduledAt?: number | null
             deliveryMode?: MessageDeliveryMode
         },
@@ -5311,9 +5311,9 @@ export class SyncEngine {
         }
         this.sessionCache.markMessageQueued(actualSessionId, Date.now(), activeTurnStartedAt)
         this.sessionCache.recordSessionActivity(actualSessionId, Date.now())
-        if (payload.sentFrom !== 'hapi-system'
-            && !payload.localId?.startsWith('hapi-task:')
-            && !payload.localId?.startsWith('hapi-bot:')) {
+        if (payload.sentFrom !== 'berry-system'
+            && !payload.localId?.startsWith('berry-task:')
+            && !payload.localId?.startsWith('berry-bot:')) {
             this.retireStopFenceForHumanTaskAction(actualSessionId)
         }
     }

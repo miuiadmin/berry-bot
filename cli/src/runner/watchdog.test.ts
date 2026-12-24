@@ -137,32 +137,6 @@ describe('buildWatchdogScript', () => {
     expect(script).toContain('(pid reuse); not killing');
   });
 
-  it('narrows the legacy fallback to a unique pgrep candidate', async () => {
-    const { buildWatchdogScript } = await import('./watchdog');
-
-    const legacy = buildWatchdogScript({
-      heartbeatPath: '/hb',
-      logPath: '/log',
-      legacyHeartbeatVictimFallback: true
-    });
-
-    // The legacy branch is the fallback for heartbeats WITHOUT a pid line
-    // (pre per-instance-scoping writers) only, and it may act only when
-    // pgrep proves the single-instance premise: exactly one candidate.
-    // Several candidates (another BERRY_HOME's runner, a lock-less
-    // source-checkout launch) cannot be attributed to a pid-less
-    // heartbeat — log and skip, never guess.
-    expect(legacy).toContain('| grep -c .');
-    expect(legacy).toContain('[ "$candidate_count" -ne 1 ]');
-    expect(legacy).toContain('cannot tell which one owns the legacy heartbeat, not killing');
-    // The sole surviving candidate becomes the victim…
-    expect(legacy).toContain('| head -n 1');
-    // …while a heartbeat that does carry a pid claim still gets exact
-    // victim selection plus the generation check.
-    expect(legacy).toContain("pid=$(sed -n '3p' \"$HEARTBEAT\"");
-    expect(legacy).toContain('LC_ALL=C TZ=UTC ps -p "$pid" -o lstart=');
-  });
-
   it('matches both compiled and source-checkout launch shapes, nothing wider', async () => {
     const { WATCHDOG_RUNNER_PATTERN } = await import('./watchdog');
 
@@ -405,53 +379,6 @@ describe('ensureWatchdogInstalled', () => {
     expect(execFileMock.mock.calls[1][1]).toEqual(['bootstrap', `gui/${uid}`, plistPath]);
   });
 
-  it('retires the pre-rename com.hapi.watchdog LaunchAgent once the new label is loaded', async () => {
-    setPlatform('darwin');
-    delete process.env.BERRY_HOME;
-    const home = os.homedir();
-    const legacyPlist = join(home, 'Library', 'LaunchAgents', 'com.hapi.watchdog.plist');
-    readFileSyncMock.mockImplementation(((path: unknown) => {
-      if (String(path) === legacyPlist) return '<plist>legacy watchdog</plist>';
-      throw new Error('ENOENT');
-    }) as any);
-    const { ensureWatchdogInstalled } = await import('./watchdog');
-
-    const result = await ensureWatchdogInstalled();
-
-    expect(result).toBe('installed');
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    const newPlist = join(home, 'Library', 'LaunchAgents', 'com.berry.bot.watchdog.plist');
-    expect(execFileMock.mock.calls.map((call) => call[1])).toEqual([
-      ['bootout', `gui/${uid}`, newPlist],
-      ['bootstrap', `gui/${uid}`, newPlist],
-      ['bootout', `gui/${uid}`, legacyPlist],
-    ]);
-    expect(rmSyncMock).toHaveBeenCalledWith(legacyPlist, { force: true });
-  });
-
-  it('leaves another instance\'s suffixed legacy agent alone when installing a custom BERRY_HOME instance', async () => {
-    setPlatform('darwin');
-    process.env.BERRY_HOME = '/srv/berry-bot-instance-b';
-    const { ensureWatchdogInstalled, watchdogLabel } = await import('./watchdog');
-    const suffix = watchdogLabel().slice('com.berry.bot.watchdog'.length);
-    const home = os.homedir();
-    const ownLegacy = join(home, 'Library', 'LaunchAgents', `com.hapi.watchdog${suffix}.plist`);
-    const defaultLegacy = join(home, 'Library', 'LaunchAgents', 'com.hapi.watchdog.plist');
-    readFileSyncMock.mockImplementation(((path: unknown) => {
-      if (String(path) === ownLegacy) return '<plist>legacy instance</plist>';
-      if (String(path) === defaultLegacy) return '<plist>default legacy</plist>';
-      throw new Error('ENOENT');
-    }) as any);
-
-    await ensureWatchdogInstalled();
-
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    const bootouts = execFileMock.mock.calls.map((call) => call[1] as string[]).filter((args) => args[0] === 'bootout');
-    expect(bootouts.some((args) => args[2] === ownLegacy)).toBe(true);
-    expect(bootouts.some((args) => args[2] === defaultLegacy)).toBe(false);
-    expect(rmSyncMock).not.toHaveBeenCalledWith(defaultLegacy, { force: true });
-  });
-
   it('installs per-instance script, label and heartbeat when BERRY_HOME is set', async () => {
     setPlatform('darwin');
     const instanceHome = '/srv/berry-bot-instance-b';
@@ -464,85 +391,17 @@ describe('ensureWatchdogInstalled', () => {
     const scriptPath = join(instanceHome, 'watchdog.sh');
     const plistPath = join(os.homedir(), 'Library', 'LaunchAgents', `${watchdogLabel()}.plist`);
 
-    expect(writeFileSyncMock).toHaveBeenCalledTimes(3);
+    expect(writeFileSyncMock).toHaveBeenCalledTimes(2);
     const [scriptFile, scriptContent] = writeFileSyncMock.mock.calls[0] as unknown[];
     expect(scriptFile).toBe(scriptPath);
     expect(String(scriptContent)).toContain(`HEARTBEAT='${runnerHeartbeatPath()}'`);
-    // A home owned by a current runner keeps strict pid-exact victim
-    // selection — the legacy fallback must not leak into it.
     expect(String(scriptContent)).not.toContain('head -n 1');
     expect(chmodSyncMock).toHaveBeenCalledWith(scriptPath, 0o755);
 
-    // Upgrade transition: the pre-scoping default-home script (whose
-    // pgrep-oldest victim could kill this instance) is rewritten in the
-    // pid-exact form, keeping the historical oldest-pgrep victim as a
-    // fallback so a still-running old runner (heartbeat without a pid
-    // line) stays protected instead of silently disarmed.
-    const [defaultScriptFile, defaultScriptContent] = writeFileSyncMock.mock.calls[1] as unknown[];
-    expect(defaultScriptFile).toBe(join(resolveBerryHomeDir({}), 'watchdog.sh'));
-    expect(String(defaultScriptContent)).toContain(`HEARTBEAT='${join(resolveBerryHomeDir({}), 'runner-heartbeat')}'`);
-    expect(String(defaultScriptContent)).toContain("pid=$(sed -n '3p' \"$HEARTBEAT\"");
-    expect(String(defaultScriptContent)).toContain('| head -n 1');
-    // No default-home script is installed (ENOENT): the default 300s
-    // threshold applies — this instance's env does not leak into a home it
-    // does not own.
-    expect(String(defaultScriptContent)).toContain('STALE_SECONDS=300');
-
-    const [plistFile, plistContent] = writeFileSyncMock.mock.calls[2] as unknown[];
+    const [plistFile, plistContent] = writeFileSyncMock.mock.calls[1] as unknown[];
     expect(plistFile).toBe(plistPath);
     expect(String(plistContent)).toContain(`<string>${watchdogLabel()}</string>`);
     expect(String(plistContent)).toContain(scriptPath);
-    expect(chmodSyncMock).toHaveBeenCalledWith(join(resolveBerryHomeDir({}), 'watchdog.sh'), 0o755);
-  });
-
-  it('preserves the default home\'s installed stale threshold in the transition rewrite', async () => {
-    setPlatform('darwin');
-    process.env.BERRY_HOME = '/srv/berry-bot-instance-b';
-    // THIS instance slowed its own heartbeat cadence, widening its own
-    // stale window…
-    process.env.BERRY_RUNNER_HEARTBEAT_INTERVAL = '300000';
-    const defaultScriptPath = join(resolveBerryHomeDir({}), 'watchdog.sh');
-    readFileSyncMock.mockImplementation(((path: unknown) => {
-      // …while the default home's runner installed its own (different)
-      // widened threshold long ago.
-      if (String(path) === defaultScriptPath) {
-        return '#!/bin/bash\n# Generated by berry-bot (com.hapi.watchdog) — do not edit.\nset -u\n\nSTALE_SECONDS=900\nHEARTBEAT=/old\n';
-      }
-      throw new Error('ENOENT');
-    }) as any);
-    const { ensureWatchdogInstalled } = await import('./watchdog');
-
-    const result = await ensureWatchdogInstalled();
-
-    expect(result).toBe('installed');
-    const [ownScriptFile, ownScriptContent] = writeFileSyncMock.mock.calls[0] as unknown[];
-    expect(String(ownScriptFile)).toBe('/srv/berry-bot-instance-b/watchdog.sh');
-    expect(String(ownScriptContent)).toContain('STALE_SECONDS=600');
-    const [defaultScriptFile, defaultScriptContent] = writeFileSyncMock.mock.calls[1] as unknown[];
-    expect(String(defaultScriptFile)).toBe(defaultScriptPath);
-    // The default home keeps ITS threshold: importing this instance's
-    // 600s window could stretch the default home's protection, and
-    // importing an unconfigured 300s could kill-loop its slow-but-healthy
-    // runner.
-    expect(String(defaultScriptContent)).toContain('STALE_SECONDS=900');
-    expect(String(defaultScriptContent)).not.toContain('STALE_SECONDS=600');
-  });
-
-  it('falls back to the default threshold for the transition rewrite when no default script exists', async () => {
-    setPlatform('darwin');
-    process.env.BERRY_HOME = '/srv/berry-bot-instance-b';
-    process.env.BERRY_RUNNER_HEARTBEAT_INTERVAL = '300000';
-    const { ensureWatchdogInstalled } = await import('./watchdog');
-
-    await ensureWatchdogInstalled();
-
-    const [, ownScriptContent] = writeFileSyncMock.mock.calls[0] as unknown[];
-    expect(String(ownScriptContent)).toContain('STALE_SECONDS=600');
-    const [, defaultScriptContent] = writeFileSyncMock.mock.calls[1] as unknown[];
-    // No readable default-home script: the standard 300s window — never
-    // this instance's widened one.
-    expect(String(defaultScriptContent)).toContain('STALE_SECONDS=300');
-    expect(String(defaultScriptContent)).not.toContain('STALE_SECONDS=600');
   });
 
   it('skips rewriting files whose content is unchanged', async () => {

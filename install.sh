@@ -18,12 +18,9 @@ set -euo pipefail
 
 REPO="miuiadmin/berry-bot"
 BASE="https://github.com/${REPO}/releases/latest/download"
-WORKSPACE_ROOT="${BERRY_WORKSPACE_ROOT:-${HAPI_WORKSPACE_ROOT:-$HOME}}"
-BERRY_API_URL="${BERRY_API_URL:-${HAPI_API_URL:-}}"
-if [ -z "${BERRY_HOME:-}${HAPI_HOME:-}" ] && [ ! -e "$HOME/.berry-bot" ] && [ -d "$HOME/.hapi" ]; then
-  BERRY_HOME="$HOME/.hapi"
-fi
-export BERRY_HOME="${BERRY_HOME:-${HAPI_HOME:-$HOME/.berry-bot}}"
+WORKSPACE_ROOT="${BERRY_WORKSPACE_ROOT:-$HOME}"
+BERRY_API_URL="${BERRY_API_URL:-}"
+export BERRY_HOME="${BERRY_HOME:-$HOME/.berry-bot}"
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*" >&2; }

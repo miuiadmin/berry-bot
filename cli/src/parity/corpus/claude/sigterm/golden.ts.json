@@ -178,7 +178,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -208,7 +208,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -244,7 +244,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -279,7 +279,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -315,7 +315,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -351,7 +351,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -388,7 +388,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -430,7 +430,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -551,7 +551,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",
@@ -595,7 +595,7 @@
                 "terminal": true
               },
               "flavor": "claude",
-              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "berryMcpUrl": "http://127.0.0.1:<port:1>/",
               "happyHomeDir": "<tmp>/berry-bot",
               "happyLibDir": "<lib>",
               "happyToolsDir": "<tools>",

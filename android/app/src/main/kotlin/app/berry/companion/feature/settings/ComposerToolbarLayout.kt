@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 /**
  * Android composer toolbar layout customization (twin of web
  * `web/src/hooks/useComposerToolbarLayout.ts`, storage key
- * `hapi-composer-toolbar-layout`).
+ * `berry-composer-toolbar-layout`).
  */
 enum class ComposerToolbarItemId(val storageKey: String) {
     ATTACHMENT("attachment"),

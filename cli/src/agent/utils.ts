@@ -136,7 +136,7 @@ function normalizeToolName(value: unknown): string | null {
  * alphanumerics/underscore/dot/dash — no spaces). Hermes titles are
  * `"<name>: <preview>"` (verified against the hermes ACP source) and the
  * editor-MCP bridge surfaces the full tagged name there
- * (`mcp__editor_hapi_<tag>__ask_user_question: <question preview>`); the
+ * (`mcp__editor_berry_<tag>__ask_user_question: <question preview>`); the
  * bare name is what every downstream alias/known-tool table matches on.
  * Prose titles keep their full text; other flavors are byte-identical.
  */

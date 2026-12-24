@@ -69,7 +69,7 @@ type QuestionOption = { label: string; id?: string }
 type Question = { index: number; key: string; prompt: string; options: QuestionOption[]; multi: boolean }
 type AnswerShape = 'flat-index' | 'flat-id' | 'nested-id'
 
-const CLAUDE_QUESTION_TOOLS = new Set(['AskUserQuestion', 'ask_user_question', 'mcp__hapi__ask_user_question'])
+const CLAUDE_QUESTION_TOOLS = new Set(['AskUserQuestion', 'ask_user_question', 'mcp__berry__ask_user_question'])
 const CURSOR_QUESTION_TOOL = 'CursorAskQuestion'
 const REQUEST_USER_INPUT_TOOL = 'request_user_input'
 

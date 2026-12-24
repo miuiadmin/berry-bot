@@ -312,7 +312,7 @@ describe('installCursorMcpOverlay', () => {
         expect(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf-8')).toBe('{ not-json');
     });
 
-    it('prunes dead hapi-* overlays stamped with BERRY_MCP_OVERLAY_PID on install', () => {
+    it('prunes dead berry-* overlays stamped with BERRY_MCP_OVERLAY_PID on install', () => {
         // spawnSync waits for exit; the returned pid is then dead.
         const probe = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf-8' });
         const exitedPid = probe.pid;
@@ -322,17 +322,17 @@ describe('installCursorMcpOverlay', () => {
         const cwd = makeProjectDir(JSON.stringify({
             mcpServers: {
                 other: { command: 'echo', args: ['x'] },
-                'hapi-dead': {
+                'berry-dead': {
                     command: '/bin/berry-bot',
                     args: ['mcp', '--url', 'http://127.0.0.1:1111/'],
                     env: { [BERRY_MCP_OVERLAY_PID_ENV]: String(exitedPid) },
                 },
-                'hapi-live': {
+                'berry-live': {
                     command: '/bin/berry-bot',
                     args: ['mcp', '--url', 'http://127.0.0.1:2222/'],
                     env: { [BERRY_MCP_OVERLAY_PID_ENV]: String(process.pid) },
                 },
-                'hapi-user': {
+                'berry-user': {
                     command: 'user-owned',
                     args: [],
                 },
@@ -349,9 +349,9 @@ describe('installCursorMcpOverlay', () => {
         const merged = JSON.parse(readFileSync(mcpPath, 'utf-8')) as {
             mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>;
         };
-        expect(merged.mcpServers['hapi-dead']).toBeUndefined();
-        expect(merged.mcpServers['hapi-live']?.command).toBe('/bin/berry-bot');
-        expect(merged.mcpServers['hapi-user']?.command).toBe('user-owned');
+        expect(merged.mcpServers['berry-dead']).toBeUndefined();
+        expect(merged.mcpServers['berry-live']?.command).toBe('/bin/berry-bot');
+        expect(merged.mcpServers['berry-user']?.command).toBe('user-owned');
         expect(merged.mcpServers.other).toEqual({ command: 'echo', args: ['x'] });
         expect(merged.mcpServers[serverId]?.env?.[BERRY_MCP_OVERLAY_PID_ENV]).toBe(String(process.pid));
 
@@ -424,7 +424,7 @@ describe('installCursorMcpOverlay', () => {
         const cwd = makeProjectDir();
         const mcpPath = join(cwd, '.cursor', 'mcp.json');
         mkdirSync(join(cwd, '.cursor'), { recursive: true });
-        const lockPath = `${mcpPath}.hapi.lock`;
+        const lockPath = `${mcpPath}.berry.lock`;
 
         writeMcpJsonAtomic(mcpPath, {
             mcpServers: { a: { command: 'a', args: [] } },
@@ -452,7 +452,7 @@ describe('installCursorMcpOverlay', () => {
     it('withMcpJsonLock only unlinks its own token (does not delete a successor lock)', () => {
         const cwd = makeProjectDir();
         mkdirSync(join(cwd, '.cursor'), { recursive: true });
-        const lockPath = join(cwd, '.cursor', 'mcp.json.hapi.lock');
+        const lockPath = join(cwd, '.cursor', 'mcp.json.berry.lock');
 
         let releasedOwnerToken: string | undefined;
         withMcpJsonLock(lockPath, () => {
@@ -509,7 +509,7 @@ describe('installCursorMcpOverlay', () => {
     it('fails closed on a stale lock instead of pathname-stealing', () => {
         const cwd = makeProjectDir();
         mkdirSync(join(cwd, '.cursor'), { recursive: true });
-        const lockPath = join(cwd, '.cursor', 'mcp.json.hapi.lock');
+        const lockPath = join(cwd, '.cursor', 'mcp.json.berry.lock');
         writeFileSync(lockPath, JSON.stringify({ pid: 2_147_483_646, token: 'dead-owner' }), 'utf-8');
 
         expect(() => withMcpJsonLock(lockPath, () => {})).toThrow(/Stale Cursor MCP overlay lock/);

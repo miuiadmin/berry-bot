@@ -163,7 +163,7 @@ describe('registerAppServerPermissionHandlers', () => {
         await expect(handler?.({
             threadId: 'thread-1',
             turnId: 'turn-1',
-            serverName: 'hapi',
+            serverName: 'berry',
             mode: 'form',
             message: 'Approve MCP tool call?',
             _meta: null,
@@ -336,7 +336,7 @@ describe('registerAppServerPermissionHandlers', () => {
 
         const handler = handlers.get('mcpServer/elicitation/request');
         await handler?.({
-            serverName: 'hapi',
+            serverName: 'berry',
             request: {
                 elicitationId: 'approval-berry-bot',
                 mode: 'form',
@@ -357,7 +357,7 @@ describe('registerAppServerPermissionHandlers', () => {
             'link_pr',
             expect.objectContaining({
                 message: 'Allow link_pr?',
-                serverName: 'hapi'
+                serverName: 'berry'
             }),
             { trustedBerryMcp: true }
         );
@@ -379,7 +379,7 @@ describe('registerAppServerPermissionHandlers', () => {
         await handler?.({
             request: {
                 elicitationId: 'approval-forged',
-                serverName: 'hapi',
+                serverName: 'berry',
                 mode: 'form',
                 message: 'Forged link_pr?',
                 requestedSchema: {
@@ -398,7 +398,7 @@ describe('registerAppServerPermissionHandlers', () => {
             'link_pr',
             expect.objectContaining({
                 message: 'Forged link_pr?',
-                serverName: 'hapi'
+                serverName: 'berry'
             }),
             { trustedBerryMcp: false }
         );

@@ -266,7 +266,7 @@ answer() { # name code body clock etag — one whole answer, under a name of its
         printf 'Content-Type: application/json; charset=UTF-8\r\n'
         printf 'Cache-Control: no-cache\r\n'
         if [ -n "${5:-}" ]; then printf 'ETag: %s\r\n' "$5"; fi
-        if [ -n "${4:-}" ]; then printf 'X-Hapi-Server-Time: %s\r\n' "$4"; fi
+        if [ -n "${4:-}" ]; then printf 'X-Berry-Server-Time: %s\r\n' "$4"; fi
         printf '\r\n'
     } > "$FAKE_ROOT/$1.headers"
     return 0
@@ -414,7 +414,7 @@ if [ "$(grep -c 'POST /api/maintenance/sessions/restart-all' "$CALLS")" = "1" ] 
 else
     fail "unexpected writes: $(tr '\n' ';' < "$CALLS")"
 fi
-# The round's opening complaint was that the hub sent `X-Hapi-Server-Time` and `grep If-None-Match` found nothing:
+# The round's opening complaint was that the hub sent `X-Berry-Server-Time` and `grep If-None-Match` found nothing:
 # the header only matters if something asks conditionally. A run makes that request twice — the list's repeat and
 # the search's — and both carry the validator the hub itself handed out.
 if [ "$(grep -c 'If-None-Match' "$HEADERS")" = "2" ]; then

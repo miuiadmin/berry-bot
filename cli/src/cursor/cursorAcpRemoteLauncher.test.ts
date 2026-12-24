@@ -383,14 +383,14 @@ vi.mock('@/codex/utils/buildBerryMcpBridge', () => ({
         return {
             server: { stop: () => {} },
             mcpServers: {
-                hapi: { command: 'berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:1/'] },
+                berry: { command: 'berry-bot', args: ['mcp', '--url', 'http://127.0.0.1:1/'] },
             },
         };
     },
 }));
 
 vi.mock('./utils/cursorMcpOverlay', () => ({
-    cursorBerryMcpServerId: (sessionId: string) => `hapi-${sessionId}`,
+    cursorBerryMcpServerId: (sessionId: string) => `berry-${sessionId}`,
     installCursorMcpOverlay: () => {
         harness.overlayCleanup = vi.fn();
         return { cleanup: harness.overlayCleanup };

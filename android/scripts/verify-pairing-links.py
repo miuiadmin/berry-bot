@@ -56,13 +56,13 @@ if __name__ == '__main__':
         raise SystemExit('Start with a stopped app on an unpaired test emulator')
     link('berrybot', 1)
     cancel()
-    link('hapicompanion', 2)
+    link('berrycompanion', 2)
     cancel()
     link('berrybot', 3)
     screen([ORIGIN, 'Pair now'])
     error = 'That pairing link is invalid, incomplete, or does not use HTTPS.'
     shell('am', 'start', '-W', '-f', '0x20000000', '-a', 'android.intent.action.VIEW', '-d',
-          "'hapicompanion://bind?hub=https%3A%2F%2Freplacement.invalid'", PACKAGE)
+          "'berrycompanion://bind?hub=https%3A%2F%2Freplacement.invalid'", PACKAGE)
     screen([error, 'Enter manually'], [ORIGIN, 'Pair now', 'Cancel'])
     link('berrybot', 4)
     screen([ORIGIN, 'Pair now'], [error])

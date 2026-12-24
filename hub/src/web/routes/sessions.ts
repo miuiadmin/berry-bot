@@ -2738,7 +2738,7 @@ export function createSessionsRoutes(
         // word is also an erasure criterion.
         //
         // **No clock header on this answer** (2026-12-12 audit, B). The hub's
-        // `X-Hapi-Server-Time` exists for exactly one job: hand a `304` the clock
+        // `X-Berry-Server-Time` exists for exactly one job: hand a `304` the clock
         // its empty body cannot carry. This read answers **no validator**, on
         // purpose — a `304` would drop `primaryState`, the only erasure criterion
         // `clear-stale` has — so a `304` cannot happen here, and the header's

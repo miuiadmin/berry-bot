@@ -618,7 +618,7 @@ function containsActiveAssistantOutput(
 /** Berry Bot-injected notices (job wakes) must not render as operator input. */
 function isSystemNoteMeta(meta: unknown): boolean {
     if (!meta || typeof meta !== 'object') return false
-    return (meta as { sentFrom?: unknown }).sentFrom === 'hapi-system'
+    return (meta as { sentFrom?: unknown }).sentFrom === 'berry-system'
 }
 
 function toThreadMessageLike(

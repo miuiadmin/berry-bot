@@ -198,54 +198,6 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
         } finally { rmSync(marker, { force: true }); }
     });
 
-    it('kills the single pgrep candidate for a stale legacy supervised heartbeat (transition script)', async () => {
-        // The regression this locks: a pre-scoping default-home runner writes
-        // two-line heartbeats (timestamp + supervision claim, no pid line).
-        // The upgraded default-home script must still recover it — 300s
-        // stale + live process + supervised → kill, exactly like the
-        // pre-scoping script did. With exactly one pattern-matching process
-        // the legacy format can attribute the heartbeat precisely.
-        const pid = spawnFrozenRunner();
-        writeFileSync(pgrepFile, `${pid}\n`);
-        writeFileSync(psFile, `${LSTART_RECORDED}\n`);
-        writeHeartbeat(`1700000000000\nsupervised\n`, 400);
-        writeScript(buildWatchdogScript({
-            heartbeatPath,
-            logPath,
-            legacyHeartbeatVictimFallback: true
-        }));
-
-        runWatchdog();
-
-        await expectKilled(pid);
-    });
-
-    it('does not guess among multiple pgrep candidates for a legacy heartbeat', async () => {
-        // The regression this locks: the legacy fallback used to kill the
-        // first pgrep line unconditionally. On a machine that also runs a
-        // second pattern-matching process — a runner from another BERRY_HOME,
-        // a lock-less source-checkout launch, a duplicate from an old
-        // version without the per-home lock — that pick can land on the
-        // healthy instance and kill it, while a pid-less heartbeat carries
-        // no way to tell which candidate it belongs to. Several candidates
-        // mean log-and-skip, never guess.
-        const first = spawnFrozenRunner();
-        const second = spawnFrozenRunner();
-        writeFileSync(pgrepFile, `${first}\n${second}\n`);
-        writeFileSync(psFile, `${LSTART_RECORDED}\n`);
-        writeHeartbeat(`1700000000000\nsupervised\n`, 400);
-        writeScript(buildWatchdogScript({
-            heartbeatPath,
-            logPath,
-            legacyHeartbeatVictimFallback: true
-        }));
-
-        runWatchdog();
-
-        await expectSpared(first, /pgrep found 2 runner processes.*not killing/);
-        await expectSpared(second);
-    });
-
     it('recognizes compiled and source-checkout launches in the pgrep pattern', async () => {
         // A runner launched from a source checkout (`bun …/index.ts runner
         // start`) is invisible to a bare `berry-bot runner start` pattern, which
@@ -274,16 +226,12 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
         expect(hits).not.toContain(unrelated);
     });
 
-    it('never kills an unsupervised legacy runner', async () => {
+    it('never kills an unsupervised runner', async () => {
         const pid = spawnFrozenRunner();
         writeFileSync(pgrepFile, `${pid}\n`);
         writeFileSync(psFile, `${LSTART_RECORDED}\n`);
-        writeHeartbeat(`1700000000000\nunsupervised\n`, 400);
-        writeScript(buildWatchdogScript({
-            heartbeatPath,
-            logPath,
-            legacyHeartbeatVictimFallback: true
-        }));
+        writeHeartbeat(`1700000000000\nunsupervised\n${pid}\n${LSTART_RECORDED}\n`, 400);
+        writeScript(buildWatchdogScript({ heartbeatPath, logPath }));
 
         runWatchdog();
 
@@ -294,12 +242,8 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
         const pid = spawnFrozenRunner();
         writeFileSync(pgrepFile, `${pid}\n`);
         writeFileSync(psFile, `${LSTART_RECORDED}\n`);
-        writeHeartbeat(`1700000000000\nsupervised\n`, 100);
-        writeScript(buildWatchdogScript({
-            heartbeatPath,
-            logPath,
-            legacyHeartbeatVictimFallback: true
-        }));
+        writeHeartbeat(`1700000000000\nsupervised\n${pid}\n${LSTART_RECORDED}\n`, 100);
+        writeScript(buildWatchdogScript({ heartbeatPath, logPath }));
 
         runWatchdog();
 
@@ -307,16 +251,15 @@ describe.skipIf(process.platform === 'win32')('watchdog script kill decisions', 
         expect(watchdogLog()).toBe('');
     });
 
-    it('honors a preserved widened threshold in the transition script', async () => {
+    it('honors a widened stale threshold', async () => {
         const pid = spawnFrozenRunner();
         writeFileSync(pgrepFile, `${pid}\n`);
         writeFileSync(psFile, `${LSTART_RECORDED}\n`);
-        writeHeartbeat(`1700000000000\nsupervised\n`, 400);
+        writeHeartbeat(`1700000000000\nsupervised\n${pid}\n${LSTART_RECORDED}\n`, 400);
         writeScript(buildWatchdogScript({
             heartbeatPath,
             logPath,
-            staleSeconds: 900,
-            legacyHeartbeatVictimFallback: true
+            staleSeconds: 900
         }));
 
         runWatchdog();

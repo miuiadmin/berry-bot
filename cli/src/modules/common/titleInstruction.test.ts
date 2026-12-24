@@ -39,14 +39,14 @@ describe('titleInstruction', () => {
     })
 
     it('builds a per-turn paragraph naming the flavor tool id', () => {
-        const paragraph = buildPerTurnTitleParagraph('mcp__hapi__change_title')
-        expect(paragraph).toContain('"mcp__hapi__change_title"')
+        const paragraph = buildPerTurnTitleParagraph('mcp__berry__change_title')
+        expect(paragraph).toContain('"mcp__berry__change_title"')
         expect(paragraph).toContain('before finishing each user turn')
         expect(paragraph).toContain('Rewrite the title every turn')
         expect(paragraph).not.toContain('sparingly')
 
-        const codex = buildPerTurnTitleParagraph('functions.hapi__change_title')
-        expect(codex).toContain('"functions.hapi__change_title"')
+        const codex = buildPerTurnTitleParagraph('functions.berry__change_title')
+        expect(codex).toContain('"functions.berry__change_title"')
     })
 })
 
@@ -60,14 +60,14 @@ describe('claude system prompt title steer', () => {
         const { getSystemPrompt } = await import('@/claude/utils/systemPrompt')
         const stock = await import('./titleInstruction')
         const prompt = getSystemPrompt({})
-        expect(prompt).toContain(stock.buildTitleInstruction('mcp__hapi__change_title'))
+        expect(prompt).toContain(stock.buildTitleInstruction('mcp__berry__change_title'))
         expect(prompt).not.toContain('Per-turn title updates are enabled')
         // When to rename is said once, by the tool, not in every agent's prompt.
         expect(prompt).not.toContain('Use the title tool sparingly.')
-        expect(stock.buildTitleSteer('mcp__hapi__change_title', {})).toBe(stock.buildTitleInstruction('mcp__hapi__change_title'))
+        expect(stock.buildTitleSteer('mcp__berry__change_title', {})).toBe(stock.buildTitleInstruction('mcp__berry__change_title'))
         expect(stock.buildChangeTitleToolDescription({})).toBe(stock.CHANGE_TITLE_TOOL_DESCRIPTION)
         applyHubAutoTitlePerTurn(true)
-        expect(stock.buildTitleSteer('mcp__hapi__change_title', {})).toBe(buildPerTurnTitleParagraph('mcp__hapi__change_title'))
+        expect(stock.buildTitleSteer('mcp__berry__change_title', {})).toBe(buildPerTurnTitleParagraph('mcp__berry__change_title'))
         expect(stock.buildChangeTitleToolDescription({})).toBe(stock.CHANGE_TITLE_TOOL_DESCRIPTION_PER_TURN)
     })
 
@@ -76,11 +76,11 @@ describe('claude system prompt title steer', () => {
         const { getSystemPrompt } = await import('@/claude/utils/systemPrompt')
         const prompt = getSystemPrompt({})
         expect(prompt).toContain('Per-turn title updates are enabled for this hub')
-        expect(prompt).toContain('"mcp__hapi__change_title"')
+        expect(prompt).toContain('"mcp__berry__change_title"')
         expect(prompt).not.toContain('Use the title tool sparingly.')
         // Display guidance moved to the MCP tool descriptions (#2416); the
         // citation steer stays in the prompt either way.
-        expect(prompt).not.toContain('mcp__hapi__display_image')
-        expect(prompt).toContain('mcp__hapi__inspect_peer')
+        expect(prompt).not.toContain('mcp__berry__display_image')
+        expect(prompt).toContain('mcp__berry__inspect_peer')
     })
 })

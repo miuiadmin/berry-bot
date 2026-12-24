@@ -12,7 +12,7 @@ describe('Claude automatic compaction hook', () => {
         try {
             const response = await fetch(`http://127.0.0.1:${server.port}/hook/session-start`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-hapi-hook-token': server.token },
+                headers: { 'Content-Type': 'application/json', 'x-berry-hook-token': server.token },
                 body: JSON.stringify({ session_id: 'main-session', hook_event_name: 'PreCompact', trigger: 'auto' })
             })
             expect(response.status).toBe(200)

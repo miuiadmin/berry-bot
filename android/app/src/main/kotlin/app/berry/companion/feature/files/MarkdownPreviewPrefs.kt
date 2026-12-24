@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.map
 /**
  * The preview/source choice the file viewer binds at composition — one global
  * value shared by markdown **and** HTML files, because the web stores exactly
- * one toggle: `hapi.filePreview.markdownMode.v1` drives both
+ * one toggle: `berry.filePreview.markdownMode.v1` drives both
  * `markdownFile && !showMarkdownSource` and `htmlFile && !showMarkdownSource`
  * (`file.tsx`). [source] is the persisted axis (true = show the source), not a
  * per-format preview flag, so both viewers read the same key.
@@ -30,7 +30,7 @@ interface FilePreviewChoice {
 /**
  * Markdown + HTML preview/source choice over the app-wide `berry_prefs`
  * DataStore — the Android twin of web localStorage
- * `hapi.filePreview.markdownMode.v1` (`file-markdown-preview.ts`): one global
+ * `berry.filePreview.markdownMode.v1` (`file-markdown-preview.ts`): one global
  * choice (not per session/file), default Preview, and persisted as the
  * non-default Source choice only — picking Preview removes the key (web
  * "normalize by absence"), so an absent or unreadable key always reads as

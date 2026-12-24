@@ -425,13 +425,13 @@ function installGitExcludeLease(absCwd: string, rulePath: string, leaseId: strin
         return null;
     }
 
-    withExcludeLock(`${excludePath}.hapi-notify.lock`, () => {
+    withExcludeLock(`${excludePath}.berry-notify.lock`, () => {
         pruneDeadExcludeLeasesUnlocked(excludePath);
         appendExcludeLeaseUnlocked(excludePath, pattern, leaseId);
     });
 
     return () => {
-        withExcludeLock(`${excludePath}.hapi-notify.lock`, () => {
+        withExcludeLock(`${excludePath}.berry-notify.lock`, () => {
             pruneDeadExcludeLeasesUnlocked(excludePath);
             removeExcludeLeaseUnlocked(excludePath, pattern, leaseId);
         });

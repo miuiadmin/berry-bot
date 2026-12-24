@@ -3,7 +3,7 @@ import { ApiClient, type ApiRequestInit } from './client'
 import { HUB_CLOCK_HEADER } from '@/lib/hubClock'
 
 /**
- * The hub's clock on the wire: `X-Hapi-Server-Time`.
+ * The hub's clock on the wire: `X-Berry-Server-Time`.
  *
  * `GET /sessions`, `GET /bootstrap` and both content-search shapes are answers
  * to *conditional* requests, and a `304` has no body — so `serverTime`, the field
@@ -21,7 +21,7 @@ import { HUB_CLOCK_HEADER } from '@/lib/hubClock'
  * 3. an answer without a readable header is not a sample at all — never `0`,
  *    never the device's clock pretending to be the hub's.
  */
-describe('the hub clock in X-Hapi-Server-Time', () => {
+describe('the hub clock in X-Berry-Server-Time', () => {
     /** An instant far from the mocked wall clock, so the device clock cannot pass for the hub's. */
     const HUB_NOW = 1_700_000_000_000
 

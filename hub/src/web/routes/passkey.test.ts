@@ -72,7 +72,7 @@ async function registerNative(app: Hono<WebAppEnv>, authenticator: SoftAuthentic
     const options = await res.json() as Options
     expect(options.rp.id).toBe(PASSKEY_RP_ID)
     expect(passkeyUserHandleHub(Buffer.from(options.user.id, 'base64url'))).toBe(ORIGIN)
-    expect(options.user.name).toBe(`${namespace === 'default' ? 'hapi' : `hapi:${namespace}`}@${HOST}`)
+    expect(options.user.name).toBe(`${namespace === 'default' ? 'berry' : `berry:${namespace}`}@${HOST}`)
     const verify = await post(app, '/api/passkey/register/verify', { response: authenticator.create(options), name: 'Laptop' }, await bearer(namespace))
     expect([verify.status, await verify.clone().text()]).toEqual([200, expect.any(String)])
     return options
@@ -289,7 +289,7 @@ describe('unified passkeys', () => {
         const store = newStore()
         const { app } = createApp(store)
         const res = await post(app, '/api/passkey/register/options', { client: 'native' }, { ...await bearer(), host: '127.0.0.1:3006' })
-        expect((await res.json() as Options).user.name).toBe(`hapi@${HOST}`)
+        expect((await res.json() as Options).user.name).toBe(`berry@${HOST}`)
         const invalid = createApp(store, { hub: 'http://localhost:3006' }).app
         expect((await nativeOptions(invalid, 'register')).status).toBe(400)
     })

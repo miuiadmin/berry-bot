@@ -360,8 +360,8 @@ private struct ToolTranscriptHTTP: HTTPPerforming {
         tool("view_image", input: ["path": "/tmp/berry-tool-inspector-review-20260911-final/light-summary.png"])
         tool("view_image", input: ["path": "/tmp/berry-tool-inspector-review-20260911-final/dark-detail.png"])
         tool("Bash", input: ["command": "rm ios/Packages/BerryKit/Package.resolved && git diff --check && git status --short"])
-        tool("exec", input: ["code": "await tools.mcp__hapi__display_image({path: '/tmp/light-summary.png'})"])
-        tool("mcp__hapi__display_image", input: ["path": "/tmp/light-summary.png"])
+        tool("exec", input: ["code": "await tools.mcp__berry__display_image({path: '/tmp/light-summary.png'})"])
+        tool("mcp__berry__display_image", input: ["path": "/tmp/light-summary.png"])
         if let proposedPlan {
             append(["type": "tool-call", "name": "ExitPlanMode", "callId": "proposal", "input": ["plan": .string(proposedPlan)]])
             append(["type": "tool-call-result", "callId": "proposal", "output": .null])

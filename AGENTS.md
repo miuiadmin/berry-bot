@@ -93,7 +93,7 @@ CLI wraps agents → Hub (Socket.IO) → Web / Berry Bot Android / iOS clients (
 - Bun workspaces: `cli`, `shared`, `hub`, `web`, `website`, `docs`, `relay`. Run workspace scripts from the repo root; package-scoped commands may use `bun run --cwd <package> ...` or run inside that package directory. Android (`android/`) and iOS (`ios/`) use Gradle / Xcode toolchains respectively.
 - TypeScript strict; keep code typed. Prefer 4-space indentation. `@/*` resolves to a package's `src/*`.
 - Shared protocol package is `@berry/protocol`; runtime schemas live in `shared/src/schemas.ts` (Zod).
-- Android app identity: application name **`Berry Bot`**, `applicationId = "com.berry.bot"`, Kotlin package root `app.berry.*`, Gradle root project `berry-bot-android`. Do not re-introduce legacy `Berry-HAPI` / `com.berry.hapi` / `app.hapi.*` naming into Android.
+- Android app identity: application name **`Berry Bot`**, `applicationId = "com.berry.bot"`, Kotlin package root `app.berry.*`, Gradle root project `berry-bot-android`. Do not re-introduce legacy `Berry-HAPI` / `com.berry.hapi` / `app.berry.*` naming into Android.
 
 ---
 

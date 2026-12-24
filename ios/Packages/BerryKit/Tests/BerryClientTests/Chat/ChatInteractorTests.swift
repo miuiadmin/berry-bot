@@ -935,7 +935,7 @@ struct ChatInteractorTests {
     }
 
     @Test func dshQuestionPostsTheVersionedBatchInsideLegacyFlatAnswers() async throws {
-        let input: JSONValue = ["hapiDshQuestionVersion": 1, "questions": [
+        let input: JSONValue = ["berryDshQuestionVersion": 1, "questions": [
             ["question": "Pick", "options": [["label": "  Alpha  "], ["label": "Alpha"]], "multi_select": true],
             ["question": "Skip this", "allowFreeText": false]
         ]]
@@ -960,7 +960,7 @@ struct ChatInteractorTests {
         let answers = try #require(posted["answers"])
         #expect(answers["0"] == ["Alpha", "Alpha"])
         #expect(answers["1"] == [])
-        let encoded = try #require(answers["__hapi_dsh_ask_user_v1"])
+        let encoded = try #require(answers["__berry_dsh_ask_user_v1"])
         #expect(encoded.count == 1)
         let structured = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(encoded.first).utf8))
         #expect(structured == ["0": ["selected": ["  Alpha  "], "custom": "Alpha"], "1": ["selected": []]])

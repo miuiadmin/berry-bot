@@ -229,8 +229,8 @@ describe('generic local import', () => {
             transcript: codexTranscript('thread-shrink', [userContent('A'), duplicate, userContent('C'), userContent('D')]),
             machine: machine()
         })
-        expect(outcome).toMatchObject({ hapiSessionId: first.hapiSessionId, action: 'updated', appended: 1 })
-        const rows = store.messages.getAllMessages(first.hapiSessionId!)
+        expect(outcome).toMatchObject({ berrySessionId: first.berrySessionId, action: 'updated', appended: 1 })
+        const rows = store.messages.getAllMessages(first.berrySessionId!)
         expect(rows).toHaveLength(5)
         expect(rows.at(-1)!.content).toMatchObject({ role: 'user', content: { text: 'D' } })
         expect(new Set(rows.map((row) => row.localId)).size).toBe(5)
@@ -395,7 +395,7 @@ describe('generic local import', () => {
         expect(updated.model).toBe('user-choice')
     })
 
-    it('stamps already_in_hapi as failed instead of diverged', async () => {
+    it('stamps already_in_berry as failed instead of diverged', async () => {
         const { store, engine } = harness()
         stores.push(store)
         const created = store.sessions.getOrCreateSession('berry-native-pi', {
@@ -419,7 +419,7 @@ describe('generic local import', () => {
             cursor: 'e2'
         }
         const outcome = await importLocalTranscript({ store, engine, namespace: 'default', source: PI_LOCAL_SESSION_SOURCE, transcript, machine: machine() })
-        expect(outcome.error).toMatchObject({ code: 'already_in_hapi' })
+        expect(outcome.error).toMatchObject({ code: 'already_in_berry' })
         const metadata = store.sessions.getSessionByNamespace(created.id, 'default')!.metadata as Record<string, unknown>
         expect((metadata.piImportState as Record<string, unknown>).state).toBe('failed')
     })
@@ -439,7 +439,7 @@ describe('generic local import', () => {
         expect((renamed.metadata as Record<string, unknown>).name).toBe('My custom name')
     })
 
-    it('reports already_in_hapi for a Berry Bot-created session bound to the native id', async () => {
+    it('reports already_in_berry for a Berry Bot-created session bound to the native id', async () => {
         const { store, engine } = harness()
         stores.push(store)
         const created = store.sessions.getOrCreateSession('live-tag', { flavor: 'opencode', opencodeSessionId: 'ses-1', machineId: 'm-1' }, null, 'default')
@@ -449,8 +449,8 @@ describe('generic local import', () => {
             transcript: opencodeTranscript('ses-1', ['native history']), machine: machine()
         })
         expect(outcome).toMatchObject({
-            hapiSessionId: created.id,
-            error: { code: 'already_in_hapi' }
+            berrySessionId: created.id,
+            error: { code: 'already_in_berry' }
         })
     })
 
@@ -516,7 +516,7 @@ describe('generic local import', () => {
             ]),
             machine: machine()
         })
-        expect(again).toMatchObject({ hapiSessionId: session.id, action: 'unchanged', appended: 0 })
+        expect(again).toMatchObject({ berrySessionId: session.id, action: 'unchanged', appended: 0 })
 
         // Resumed transcript: new session id, copied uuids, one new turn.
         const resumed = await importLocalTranscript({
@@ -528,7 +528,7 @@ describe('generic local import', () => {
             ]),
             machine: machine()
         })
-        expect(resumed).toMatchObject({ hapiSessionId: session.id, action: 'updated', appended: 1 })
+        expect(resumed).toMatchObject({ berrySessionId: session.id, action: 'updated', appended: 1 })
         expect(store.sessions.getSessionsByNamespace('default')
             .filter((candidate) => (candidate.metadata as Record<string, unknown>).flavor === 'claude'))
             .toHaveLength(1)

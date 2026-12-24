@@ -8,4 +8,4 @@ export const DISPLAY_VIDEO_TOOL_DESCRIPTION = 'Display a local MP4 or WebM video
 export const DISPLAY_MEDIA_TOOL_DESCRIPTION = 'Send a local file to the user in the current Berry Bot chat. Use an absolute filesystem path (up to 25 MiB). Recognized images, video, and audio are shown inline; other files use a download card. ' + DELIVERY_SCOPE;
 
 /** Pi returns an image block to both the chat and model, unlike the MCP tools. */
-export const PI_DISPLAY_IMAGE_TOOL_DESCRIPTION = 'Use hapi_display_image to show a local PNG, JPEG, GIF, or WebP to the user in the Berry Bot chat. Use an absolute filesystem path (up to 25 MiB). The image also enters the model context; use a file-reading tool for analysis. ' + DELIVERY_SCOPE;
+export const PI_DISPLAY_IMAGE_TOOL_DESCRIPTION = 'Use berry_display_image to show a local PNG, JPEG, GIF, or WebP to the user in the Berry Bot chat. Use an absolute filesystem path (up to 25 MiB). The image also enters the model context; use a file-reading tool for analysis. ' + DELIVERY_SCOPE;

@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Session-list display preferences. Web persists these as localStorage
- * display settings (`hapi-pin-in-progress-sessions`, …) and always renders
+ * display settings (`berry-pin-in-progress-sessions`, …) and always renders
  * directory grouping; Android starts from the same defaults and keeps the
  * flat list available as a toggle.
  */

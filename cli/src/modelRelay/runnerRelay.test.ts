@@ -2180,7 +2180,7 @@ describe('startRunnerRelay', () => {
             })
         }
 
-        it('decompresses zstd request body, strips x-hapi-relay-* headers, and reuses open.model without JSON.parse', async () => {
+        it('decompresses zstd request body, strips x-berry-relay-* headers, and reuses open.model without JSON.parse', async () => {
             const seenHeaders: Array<IncomingMessage['headers']> = []
             const gw = await startGateway((req, res) => {
                 seenHeaders.push(req.headers)
@@ -2214,7 +2214,7 @@ describe('startRunnerRelay', () => {
                     [MODEL_RELAY_BODY_ENCODING_HEADER]: 'zstd',
                     [MODEL_RELAY_RAW_BYTES_HEADER]: String(rawBytes.byteLength),
                     [MODEL_RELAY_MODEL_HEADER]: 'qwen4-max',
-                    'x-hapi-relay-custom': 'must-be-stripped',
+                    'x-berry-relay-custom': 'must-be-stripped',
                 },
                 bodyBytes: compressed.byteLength,
                 bodyEncoding: 'zstd',
@@ -2239,7 +2239,7 @@ describe('startRunnerRelay', () => {
             expect(seenHeaders[0]![MODEL_RELAY_BODY_ENCODING_HEADER]).toBeUndefined()
             expect(seenHeaders[0]![MODEL_RELAY_RAW_BYTES_HEADER]).toBeUndefined()
             expect(seenHeaders[0]![MODEL_RELAY_MODEL_HEADER]).toBeUndefined()
-            expect(seenHeaders[0]!['x-hapi-relay-custom']).toBeUndefined()
+            expect(seenHeaders[0]!['x-berry-relay-custom']).toBeUndefined()
             const callAudit = await waitForAudit('call')
             expect(callAudit).toMatchObject({ model: 'qwen4-max', end: 'ok', bytesIn: rawBytes.byteLength })
         })

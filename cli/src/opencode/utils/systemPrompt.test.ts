@@ -45,13 +45,13 @@ describe('OpenCode ACP title and peer instructions', () => {
         // The local/headless path still carries the title steer in its prompt;
         // native ACP sessions discover change_title via MCP tool descriptions
         // (upstream #2416 moved per-tool guidance out of prompt layers).
-        expect(TITLE_INSTRUCTION).toContain('hapi_change_title')
+        expect(TITLE_INSTRUCTION).toContain('berry_change_title')
         for (const prompt of [TITLE_INSTRUCTION, OPENCODE_NATIVE_TOOL_INSTRUCTION]) {
             expect(prompt).toContain('skill_lookup')
             if (disabled) {
-                expect(prompt).not.toContain('hapi_inspect_peer')
+                expect(prompt).not.toContain('berry_inspect_peer')
             } else {
-                expect(prompt).toContain('hapi_inspect_peer')
+                expect(prompt).toContain('berry_inspect_peer')
             }
         }
     })
@@ -72,7 +72,7 @@ describe('OpenCode media tool discovery', () => {
             }
             // Title guidance stays in the local prompt; native ACP sessions
             // discover change_title through MCP tool descriptions (#2416).
-            expect(localPrompt).toContain('hapi_change_title')
+            expect(localPrompt).toContain('berry_change_title')
         } finally {
             await rm(dir, { recursive: true, force: true })
         }

@@ -434,7 +434,7 @@ describe('PUT /api/sessions/:id/scratchlist/:entryId', () => {
                     filename: 'a.png',
                     mimeType: 'image/png',
                     size: 3,
-                    path: 'hapi-hub:scratchlist/default/session-1/11111111-1111-4111-8111-111111111111-a.png',
+                    path: 'berry-bot:scratchlist/default/session-1/11111111-1111-4111-8111-111111111111-a.png',
                 }],
             }),
         })

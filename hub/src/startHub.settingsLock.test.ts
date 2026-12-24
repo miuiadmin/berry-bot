@@ -42,7 +42,7 @@ function homeOfAKilledHub(): { dir: string; lockPath: string } {
     dirs.push(dir)
     writeFileSync(getSettingsFile(dir), JSON.stringify({ listenHost: '127.0.0.1' }, null, 2))
     // The lock directory, with the mtime of "just now" — the killed hub was alive a moment ago.
-    const lockPath = `${getSettingsFile(dir)}.hapi.lock`
+    const lockPath = `${getSettingsFile(dir)}.berry.lock`
     mkdirSync(lockPath)
     writeFileSync(join(dir, '.settings.00000000-0000-4000-8000-000000000000.tmp'), '{"listenHost": "127.0.0.1", "list')
     return { dir, lockPath }
@@ -127,7 +127,7 @@ describe('the hub starting with a leftover lock on its settings file', () => {
         const dir = mkdtempSync(join(tmpdir(), 'berry-start-held-'))
         dirs.push(dir)
         writeFileSync(getSettingsFile(dir), JSON.stringify({ listenHost: '127.0.0.1' }, null, 2))
-        const lockPath = `${getSettingsFile(dir)}.hapi.lock`
+        const lockPath = `${getSettingsFile(dir)}.berry.lock`
         // Another process holds the lock for as long as the test does: it keeps the lock's mtime fresh, as a live holder does.
         let release: () => void = () => undefined
         const held = withSettingsFileLock(getSettingsFile(dir), () => new Promise<void>((resolve) => { release = resolve }))

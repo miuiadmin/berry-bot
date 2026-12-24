@@ -17,7 +17,7 @@ type NativeQuestionAnswer = Omit<AskUserAnswer, 'id'>
 // The old Hub only forwards records of string arrays (or {answers: string[]}).
 // Carry explicit selections and custom text in a reserved array while keeping
 // the ordinary index-keyed arrays readable by older clients.
-const NATIVE_ANSWERS_KEY = '__hapi_dsh_ask_user_v1'
+const NATIVE_ANSWERS_KEY = '__berry_dsh_ask_user_v1'
 
 function normalizeWebAnswers(answers: WebAnswers | undefined): Record<string, string[]> {
     const flat: Record<string, string[]> = {}

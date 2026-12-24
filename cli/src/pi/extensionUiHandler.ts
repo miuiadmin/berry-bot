@@ -157,7 +157,7 @@ export class PiExtensionUiHandler {
                 });
                 return;
             case 'setTitle':
-                // hapi_change_title → setTitle is an explicit agent rename,
+                // berry_change_title → setTitle is an explicit agent rename,
                 // same as MCP change_title / web renameSession (metadata.name).
                 // Native Pi titles still sync via createNativeSessionTitleMetadataSync
                 // in loop.ts (summary only; name continues to win).

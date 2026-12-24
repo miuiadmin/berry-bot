@@ -704,7 +704,7 @@ private class FakeScratchlist : SessionScratchlist {
                 filename = filename,
                 mimeType = "image/jpeg",
                 size = 4,
-                path = "hapi-hub:scratchlist/$filename",
+                path = "berry-bot:scratchlist/$filename",
             )
         )
     }
@@ -2520,7 +2520,7 @@ class ChatViewModelInteractionTest {
             PermissionAction.FlatAnswers(
                 linkedMapOf(
                     "0" to listOf("Alpha"),
-                    "__hapi_dsh_ask_user_v1" to listOf("""{"0":{"selected":[],"custom":"Alpha"}}"""),
+                    "__berry_dsh_ask_user_v1" to listOf("""{"0":{"selected":[],"custom":"Alpha"}}"""),
                 ),
             ),
         )
@@ -2529,7 +2529,7 @@ class ChatViewModelInteractionTest {
         assertEquals(
             listOf(
                 """{"answers":{"0":["Alpha"],""" +
-                    """"__hapi_dsh_ask_user_v1":["{\"0\":{\"selected\":[],\"custom\":\"Alpha\"}}"]}}""",
+                    """"__berry_dsh_ask_user_v1":["{\"0\":{\"selected\":[],\"custom\":\"Alpha\"}}"]}}""",
             ),
             approvedBodies(harness),
         )
@@ -5323,7 +5323,7 @@ class ChatViewModelInteractionTest {
         val entry = ScratchlistEntry(
             "e1", "with a blob", 1, 1,
             attachments = listOf(
-                ScratchlistAttachment("a1", "blob.png", "image/png", 4, "hapi-hub:scratchlist/a1")
+                ScratchlistAttachment("a1", "blob.png", "image/png", 4, "berry-bot:scratchlist/a1")
             ),
         )
 
@@ -5355,8 +5355,8 @@ class ChatViewModelInteractionTest {
         val entry = ScratchlistEntry(
             "e1", "half staged", 1, 1,
             attachments = listOf(
-                ScratchlistAttachment("good", "good.png", "image/png", 4, "hapi-hub:scratchlist/good"),
-                ScratchlistAttachment("bad", "bad.png", "image/png", 4, "hapi-hub:scratchlist/bad"),
+                ScratchlistAttachment("good", "good.png", "image/png", 4, "berry-bot:scratchlist/good"),
+                ScratchlistAttachment("bad", "bad.png", "image/png", 4, "berry-bot:scratchlist/bad"),
             ),
         )
 
@@ -5406,7 +5406,7 @@ class ChatViewModelInteractionTest {
             ScratchlistEntry(
                 "e1", "finish this thought", 1, 1,
                 attachments = listOf(
-                    ScratchlistAttachment("a1", "note.png", "image/png", 4, "hapi-hub:scratchlist/a1")
+                    ScratchlistAttachment("a1", "note.png", "image/png", 4, "berry-bot:scratchlist/a1")
                 ),
             )
         )
@@ -5446,8 +5446,8 @@ class ChatViewModelInteractionTest {
             ScratchlistEntry(
                 "e1", "half comes back", 1, 1,
                 attachments = listOf(
-                    ScratchlistAttachment("a1", "one.png", "image/png", 4, "hapi-hub:scratchlist/a1"),
-                    ScratchlistAttachment("a2", "two.png", "image/png", 4, "hapi-hub:scratchlist/a2"),
+                    ScratchlistAttachment("a1", "one.png", "image/png", 4, "berry-bot:scratchlist/a1"),
+                    ScratchlistAttachment("a2", "two.png", "image/png", 4, "berry-bot:scratchlist/a2"),
                 ),
             )
         )
@@ -5475,7 +5475,7 @@ class ChatViewModelInteractionTest {
         assertEquals(listOf(IX_SESSION to "park with a picture"), scratch.created)
         val migrated = scratch.createdAttachments.single().single()
         assertEquals("hub-att-0", migrated.id)
-        assertEquals("hapi-hub:scratchlist/shot.jpg", migrated.path)
+        assertEquals("berry-bot:scratchlist/shot.jpg", migrated.path)
         vm.attachments.items.first { it.isEmpty() }
         assertTrue(
             harness.api.deleteUploadCalls.value.contains("/uploads/ok"),
@@ -6507,7 +6507,7 @@ class ChatViewModelInteractionTest {
     fun `busy task skips stay visible until a matching pickup and checks never resend`() = runTest {
         val harness = InteractionHarness(this, detail(thinking = true))
         val heard = noticesOf(harness)
-        val key = "hapi-task:demo:1"
+        val key = "berry-task:demo:1"
         harness.viewModel.start()
         harness.window().ingestSseMessages(listOf(waitingRow("task", key, "job")))
         settle()
@@ -6547,7 +6547,7 @@ class ChatViewModelInteractionTest {
     fun `task pickup during DELETE or read back wins over a late busy or queued response`() = runTest {
         for (duringDelete in listOf(true, false)) {
             val harness = InteractionHarness(this, detail(thinking = true))
-            val key = "hapi-task:demo:2"
+            val key = "berry-task:demo:2"
             val heard = noticesOf(harness)
             harness.viewModel.start()
             harness.window().ingestSseMessages(listOf(waitingRow("task", key, "job")))

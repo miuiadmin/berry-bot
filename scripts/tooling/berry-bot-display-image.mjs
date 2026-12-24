@@ -2,7 +2,7 @@
 /**
  * Post a local file to a Berry Bot session via display_image / display_video / display_media MCP.
  *
- * Uses session.metadata.hapiMcpUrl (published at MCP server start) so we hit the MCP
+ * Uses session.metadata.berryMcpUrl (published at MCP server start) so we hit the MCP
  * endpoint, not the session hook server on another loopback port in the same process.
  *
  * Usage:
@@ -22,11 +22,11 @@ import { existsSync, closeSync, openSync, readSync, readFileSync, lstatSync } fr
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-const BERRY_HOST = process.env.BERRY_HOST ?? process.env.HAPI_HOST ?? 'http://localhost:3006'
+const BERRY_HOST = process.env.BERRY_HOST ?? 'http://localhost:3006'
 const currentHome = `${process.env.HOME}/.berry-bot`
 const legacyHome = `${process.env.HOME}/.hapi`
-const dataHome = process.env.BERRY_HOME ?? process.env.HAPI_HOME ?? (!existsSync(currentHome) && existsSync(legacyHome) ? legacyHome : currentHome)
-const SETTINGS = process.env.BERRY_SETTINGS ?? process.env.HAPI_SETTINGS ?? `${dataHome}/settings.json`
+const dataHome = process.env.BERRY_HOME ?? currentHome
+const SETTINGS = process.env.BERRY_SETTINGS ?? `${dataHome}/settings.json`
 
 const SELF_TOKENS = new Set(['self', '@self', '@me', 'current', '-'])
 
@@ -163,7 +163,7 @@ async function listSessions() {
 
 let session
 const wantsSelf = !sessionArg || SELF_TOKENS.has(sessionArg)
-const berrySessionId = (process.env.BERRY_SESSION_ID ?? process.env.HAPI_SESSION_ID)?.trim()
+const berrySessionId = process.env.BERRY_SESSION_ID?.trim()
 
 if (wantsSelf) {
     if (!berrySessionId) {
@@ -198,14 +198,14 @@ if (wantsSelf) {
             process.exit(4)
         }
         const listed = matches[0]
-        // List summaries may omit hapiMcpUrl; detail fetch always has it when present.
+        // List summaries may omit berryMcpUrl; detail fetch always has it when present.
         session = await fetchSessionDetail(listed.id) ?? listed
     }
 }
 
-const mcpUrl = session.metadata?.hapiMcpUrl
+const mcpUrl = session.metadata?.berryMcpUrl
 if (!mcpUrl) {
-    console.error('session has no hapiMcpUrl metadata (restart session CLI after MCP server start)')
+    console.error('session has no berryMcpUrl metadata (restart session CLI after MCP server start)')
     process.exit(5)
 }
 

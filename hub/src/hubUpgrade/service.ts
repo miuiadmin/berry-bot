@@ -42,8 +42,8 @@ const FORCED_DRAIN_POLL_MS = 2_000
 
 export interface HubUpgradeServiceOptions {
     dataDir: string
-    /** The database file the executor backs up; defaults to `berry.db` beside `dataDir`. */
-    databasePath?: string
+    /** The database file the executor backs up. */
+    databasePath: string
     publicBaseUrl: string
     healthUrl: string
     binaryPath: string
@@ -94,7 +94,7 @@ export class HubUpgradeService {
     constructor(options: HubUpgradeServiceOptions) {
         this.opts = {
             ...options,
-            databasePath: options.databasePath ?? join(options.dataDir, 'berry.db'),
+            databasePath: options.databasePath,
             log: options.log ?? ((message) => { console.log(`[hub-upgrade] ${message}`) }),
             fetch: options.fetch ?? fetch,
             launchExecutor: options.launchExecutor ?? defaultLaunchExecutor,

@@ -36,14 +36,14 @@ type CursorListItem = {
     file: string
     modifiedAt: number
     messageCount?: number
-    hapiSessionId?: string
+    berrySessionId?: string
     sourceFormat?: string | null
     sizeBytes?: number | null
 }
 
 type CursorImportResult = {
     cursorSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -138,7 +138,7 @@ export function createCursorLocalSessionRoutes(options: {
                 file: summary.file,
                 modifiedAt: summary.modifiedAt,
                 messageCount: summary.messageCount,
-                hapiSessionId: already.get(summary.id),
+                berrySessionId: already.get(summary.id),
                 sourceFormat: typeof extra.sourceFormat === 'string' ? extra.sourceFormat : null,
                 sizeBytes: typeof extra.sizeBytes === 'number' ? extra.sizeBytes : null
             }
@@ -209,7 +209,7 @@ export function createCursorLocalSessionRoutes(options: {
                     if (already) {
                         return {
                             cursorSessionId: sessionId,
-                            hapiSessionId: already,
+                            berrySessionId: already,
                             action: 'unchanged',
                             appended: 0
                         }
@@ -236,7 +236,7 @@ export function createCursorLocalSessionRoutes(options: {
                     if (alreadyAfter) {
                         return {
                             cursorSessionId: sessionId,
-                            hapiSessionId: alreadyAfter,
+                            berrySessionId: alreadyAfter,
                             action: 'unchanged',
                             appended: 0
                         }
@@ -253,7 +253,7 @@ export function createCursorLocalSessionRoutes(options: {
                         const created = engine.getOrCreateSession(randomUUID(), metadata, {}, namespace)
                         return {
                             cursorSessionId: sessionId,
-                            hapiSessionId: created.id,
+                            berrySessionId: created.id,
                             action: 'created',
                             appended: 0
                         }

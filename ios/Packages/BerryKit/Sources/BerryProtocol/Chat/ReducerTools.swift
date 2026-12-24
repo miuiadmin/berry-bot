@@ -306,7 +306,7 @@ func collectToolIdsFromMessages(_ messages: [NormalizedMessage]) -> Set<String> 
 
 /// Port of `isChangeTitleToolName`.
 func isChangeTitleToolName(_ name: String) -> Bool {
-    name == "mcp__hapi__change_title" || name == "hapi__change_title"
+    name == "mcp__berry__change_title" || name == "berry__change_title"
 }
 
 /// Port of `extractTitleFromChangeTitleInput`.

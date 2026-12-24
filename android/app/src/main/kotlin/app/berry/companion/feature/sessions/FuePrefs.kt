@@ -35,17 +35,17 @@ import kotlinx.coroutines.launch
  */
 enum class FueFeature(val storageKey: String) {
     /** The session list's sort & filter button — web `SessionListViewMenu.tsx`. */
-    SESSION_LIST_VIEW_MENU("hapi.fue.v1.session-list-view-menu"),
+    SESSION_LIST_VIEW_MENU("berry.fue.v1.session-list-view-menu"),
 
     /** The search field's scope endcap — web `SessionList.tsx:1028`. */
-    SESSION_LIST_SEARCH_SCOPE("hapi.fue.v1.session-list-search-scope"),
+    SESSION_LIST_SEARCH_SCOPE("berry.fue.v1.session-list-search-scope"),
 
     /**
      * The composer's `@`-mention support — web `HappyComposer.tsx:718`. The
      * explainer is the composer's own (the affordance is the field), so it is
      * engaged as soon as the composer is live, as on the web.
      */
-    RICH_COMPOSER_MENTIONS("hapi.fue.v1.rich-composer-mentions"),
+    RICH_COMPOSER_MENTIONS("berry.fue.v1.rich-composer-mentions"),
 
     /**
      * The composer's scratchlist mode switch — web `ComposerButtons.tsx:440`.
@@ -53,7 +53,7 @@ enum class FueFeature(val storageKey: String) {
      * together: the operator is being told what the feature is, *or* how many
      * drafts are stashed (web `FueDot`'s doc comment).
      */
-    SCRATCHLIST_TOGGLE("hapi.fue.v1.scratchlist-toggle"),
+    SCRATCHLIST_TOGGLE("berry.fue.v1.scratchlist-toggle"),
 
     /**
      * The composer's terminal entry — web `ComposerButtons.tsx:516`
@@ -61,13 +61,13 @@ enum class FueFeature(val storageKey: String) {
      * Selection to agent, so the explainer comes first and the tap that
      * dismisses it is the tap that navigates.
      */
-    COMPOSER_TERMINAL_TO_AGENT("hapi.fue.v1.composer-terminal-to-agent"),
+    COMPOSER_TERMINAL_TO_AGENT("berry.fue.v1.composer-terminal-to-agent"),
 
     /**
      * The rename dialog's title padlock — web `RenameSessionDialog.tsx:43`:
      * locking a title stops agent activity from renaming it.
      */
-    SESSION_TITLE_LOCK("hapi.fue.v1.session-title-lock");
+    SESSION_TITLE_LOCK("berry.fue.v1.session-title-lock");
 
     companion object {
         fun fromStorageKey(key: String): FueFeature? = entries.firstOrNull { it.storageKey == key }

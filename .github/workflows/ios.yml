@@ -28,7 +28,7 @@ jobs:
             # pair (Swift `AttachedJob` vs `shared/src/sessionJobs.ts`), the list's
             # `?jobStates=true` carry/age rules (real `SessionListModel`, scripted
             # transport), and the clock the list read samples from its headers
-            # (`X-Hapi-Server-Time`, the only clock a `304` carries). All are serial
+            # (`X-Berry-Server-Time`, the only clock a `304` carries). All are serial
             # steps in this one job — nothing here starts a hub, a simulator or a
             # service — so they run after the build they reuse and are bounded
             # individually; a hang names itself instead of holding the job to its

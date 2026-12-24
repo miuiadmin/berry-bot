@@ -25,7 +25,7 @@ export type DshDeveloperReplaceEvent = {
             id: string
             role: 'developer'
             content: []
-            source: { kind: 'hapi-delete-messages' }
+            source: { kind: 'berry-delete-messages' }
         }
     }
     surfaceOp: { op: 'replace'; startSeq: number; endSeq: number }
@@ -670,7 +670,7 @@ export function planDshSurfaceDelete(
                     id: randomUUID(),
                     role: 'developer',
                     content: [],
-                    source: { kind: 'hapi-delete-messages' }
+                    source: { kind: 'berry-delete-messages' }
                 }
             },
             surfaceOp: { op: 'replace', startSeq, endSeq },

@@ -71,7 +71,7 @@ describe('shared runtime ownership', () => {
     it('fails closed on corrupt records and unknown thread IDs after a creation timeout', async () => {
         const owner = await fixture(); owner.pendingCreations = ['unbound']; state.processes.set(1111, owner.marker); await saveRuntime(owner);
         await expect(withThreadOwnership(owner.codexHome, 'unknown-thread', 'new', async () => {})).rejects.toThrow('unconfirmed creation');
-        const directory = join(owner.codexHome, 'hapi-runtime-owners'); await mkdir(directory, { recursive: true });
+        const directory = join(owner.codexHome, 'berry-runtime-owners'); await mkdir(directory, { recursive: true });
         await writeFile(join(directory, 'broken.json'), '{');
         await expect(withThreadOwnership(owner.codexHome, 'thread', 'new', async () => {})).rejects.toThrow('Cannot verify');
     });

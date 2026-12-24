@@ -371,7 +371,7 @@ object HrefPolicy {
 
     // ------------------------------------------------- "always allow" set --
     // The web keeps the schemes the user chose to always allow in
-    // localStorage (`hapi-allowed-schemes`, `markdown-text.tsx`); the app
+    // localStorage (`berry-allowed-schemes`, `markdown-text.tsx`); the app
     // keeps them in a DataStore. These three are its rules, so that a stored
     // scheme can never widen what [classify] hands out.
 

@@ -44,7 +44,7 @@ function refuse(request: unknown, input: unknown, message: RegExp) {
 
 describe('question tool detection', () => {
     it('knows the question tools', () => {
-        for (const tool of ['AskUserQuestion', 'ask_user_question', 'mcp__hapi__ask_user_question', 'CursorAskQuestion', 'request_user_input']) {
+        for (const tool of ['AskUserQuestion', 'ask_user_question', 'mcp__berry__ask_user_question', 'CursorAskQuestion', 'request_user_input']) {
             expect(isQuestionTool(tool)).toBe(true)
         }
         expect(isQuestionTool('Bash')).toBe(false)

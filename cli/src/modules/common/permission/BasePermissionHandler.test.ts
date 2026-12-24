@@ -12,9 +12,9 @@ import {
 describe('resolveToolAutoApprovalDecision skill_lookup', () => {
     it.each([
         'skill_lookup',
-        'hapi_skill_lookup',
+        'berry_skill_lookup',
         'happy__skill_lookup',
-        'mcp__hapi__skill_lookup'
+        'mcp__berry__skill_lookup'
     ])('auto-approves the exact read-only Berry Bot tool name %s', (toolName) => {
         expect(resolveToolAutoApprovalDecision(
             'default',
@@ -48,8 +48,8 @@ describe('resolveToolAutoApprovalDecision skill_lookup', () => {
 describe('resolveToolAutoApprovalDecision ping_peer', () => {
     it.each([
         'ping_peer',
-        'mcp__hapi__ping_peer',
-        'hapi_ping_peer',
+        'mcp__berry__ping_peer',
+        'berry_ping_peer',
         'Ping Peer Session'
     ])('does not auto-approve %s in default mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBeNull()
@@ -57,8 +57,8 @@ describe('resolveToolAutoApprovalDecision ping_peer', () => {
 
     it.each([
         'ping_peer',
-        'mcp__hapi__ping_peer',
-        'hapi_ping_peer',
+        'mcp__berry__ping_peer',
+        'berry_ping_peer',
         'Ping Peer Session'
     ])('does not auto-approve %s in read-only mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('read-only', toolName, 'call-1')).toBeNull()
@@ -73,8 +73,8 @@ describe('resolveToolAutoApprovalDecision ping_peer', () => {
 describe('resolveToolAutoApprovalDecision spawn_peer', () => {
     it.each([
         'spawn_peer',
-        'mcp__hapi__spawn_peer',
-        'hapi_spawn_peer',
+        'mcp__berry__spawn_peer',
+        'berry_spawn_peer',
         'Spawn Peer Session'
     ])('does not auto-approve %s in default mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBeNull()
@@ -82,8 +82,8 @@ describe('resolveToolAutoApprovalDecision spawn_peer', () => {
 
     it.each([
         'spawn_peer',
-        'mcp__hapi__spawn_peer',
-        'hapi_spawn_peer',
+        'mcp__berry__spawn_peer',
+        'berry_spawn_peer',
         'Spawn Peer Session'
     ])('does not auto-approve %s in read-only mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('read-only', toolName, 'call-1')).toBeNull()
@@ -93,8 +93,8 @@ describe('resolveToolAutoApprovalDecision spawn_peer', () => {
 describe('resolveToolAutoApprovalDecision inspect_peer', () => {
     it.each([
         'inspect_peer',
-        'mcp__hapi__inspect_peer',
-        'hapi_inspect_peer',
+        'mcp__berry__inspect_peer',
+        'berry_inspect_peer',
         'Inspect Peer Session'
     ])('does not auto-approve %s in default mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBeNull()
@@ -102,8 +102,8 @@ describe('resolveToolAutoApprovalDecision inspect_peer', () => {
 
     it.each([
         'inspect_peer',
-        'mcp__hapi__inspect_peer',
-        'hapi_inspect_peer',
+        'mcp__berry__inspect_peer',
+        'berry_inspect_peer',
         'Inspect Peer Session'
     ])('does not auto-approve %s in read-only mode', (toolName) => {
         expect(resolveToolAutoApprovalDecision('read-only', toolName, 'call-1')).toBeNull()
@@ -113,9 +113,9 @@ describe('resolveToolAutoApprovalDecision inspect_peer', () => {
 describe('resolveToolAutoApprovalDecision list_peers', () => {
     it.each([
         'list_peers',
-        'hapi_list_peers',
+        'berry_list_peers',
         'happy__list_peers',
-        'mcp__hapi__list_peers',
+        'mcp__berry__list_peers',
         'List Peer Sessions'
     ])('auto-approves the exact discovery tool name %s', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBe('approved')
@@ -135,9 +135,9 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
         'link_pr',
         'link pull request',
         'happy__link_pr',
-        'hapi_link_pr',
-        'hapi__link_pr',
-        'mcp__hapi__link_pr',
+        'berry_link_pr',
+        'berry__link_pr',
+        'mcp__berry__link_pr',
         'mcp__happy__link_pr'
     ])('auto-approves verified Berry Bot link_pr tool %s only with trusted provenance', (toolName) => {
         expect(resolveToolAutoApprovalDecision('default', toolName, 'call-1')).toBeNull()
@@ -180,7 +180,7 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
         )).toBeNull()
         expect(resolveToolAutoApprovalDecision(
             'read-only',
-            'mcp__hapi__link_pr',
+            'mcp__berry__link_pr',
             'call-1',
             undefined,
             { trustedBerryMcp: true }
@@ -207,8 +207,8 @@ describe('resolveToolAutoApprovalDecision link_pr', () => {
 describe('resolveToolAutoApprovalDecision session_job', () => {
     it.each([
         'session_job',
-        'hapi_session_job',
-        'mcp__hapi__session_job',
+        'berry_session_job',
+        'mcp__berry__session_job',
         'Session-Attached Job'
     ])('does not name-only auto-approve spoofable job tool %s', (toolName) => {
         // Bridge / --allowedTools own the approve path; global title allowlist must not.

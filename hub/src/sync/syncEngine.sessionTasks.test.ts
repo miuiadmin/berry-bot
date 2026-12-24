@@ -269,7 +269,7 @@ describe('SyncEngine session tasks', () => {
             const h = harness()
             const now = Date.now()
             const task = createLater(h, { kind: 'queue', items: [{ text: 'a' }, { text: 'b' }], intervalMs: 30 * 60_000 })
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:x:1', nextRunAt: null, now })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:x:1', nextRunAt: null, now })
             h.store.sessionTasks.settlePending(task.id, { consumedAt: now - 5 * 60_000, nextRunAt: now + 25 * 60_000, now })
             h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, now)
 
@@ -281,7 +281,7 @@ describe('SyncEngine session tasks', () => {
             const h = harness()
             const task = createLater(h, { kind: 'queue', items: [{ text: 'a' }, { text: 'b' }], intervalMs: 30 * 60_000 })
             const takenAt = Date.now() - 3 * HOUR
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:x:1', nextRunAt: null, now: takenAt })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:x:1', nextRunAt: null, now: takenAt })
             h.store.sessionTasks.settlePending(task.id, { consumedAt: takenAt, nextRunAt: takenAt + 30 * 60_000, now: takenAt })
             h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, takenAt + 1000)
             const before = Date.now()
@@ -292,7 +292,7 @@ describe('SyncEngine session tasks', () => {
         it('resume leaves a queue task unscheduled while its prompt is still pending', async () => {
             const h = harness()
             const task = createLater(h, { kind: 'queue', items: [{ text: 'a' }, { text: 'b' }], intervalMs: 60_000 })
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:y:1', nextRunAt: null, now: Date.now() })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:y:1', nextRunAt: null, now: Date.now() })
             h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, Date.now())
 
             const resumed = taskOf(await h.engine.updateSessionTask(h.session.id, task.id, { paused: false }))
@@ -354,7 +354,7 @@ describe('SyncEngine session tasks', () => {
             expect(edited.nextRunAt).toBe(task.nextRunAt)
 
             // A task that has run, with nothing pending, moves its next run.
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:r:1', nextRunAt: before + 60_000, now: before })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:r:1', nextRunAt: before + 60_000, now: before })
             h.store.sessionTasks.settlePending(task.id, { consumedAt: before + 1, now: before + 1 })
             const reAnchored = taskOf(await h.engine.updateSessionTask(h.session.id, task.id, { intervalMs: 10 * 60_000 }))
             expect(reAnchored.nextRunAt).toBeGreaterThanOrEqual(before + 10 * 60_000)
@@ -365,7 +365,7 @@ describe('SyncEngine session tasks', () => {
             const h = harness()
             const now = Date.now()
             const task = createLater(h, { kind: 'repeat', text: 'ping', intervalMs: 60_000 })
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:ra:1', nextRunAt: now + 60_000, now })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:ra:1', nextRunAt: now + 60_000, now })
             h.store.sessionTasks.settlePending(task.id, { consumedAt: now, now })
             h.store.sessionTasks.update(task.id, { state: { paused: true, nextRunAt: null } }, now)
 
@@ -383,7 +383,7 @@ describe('SyncEngine session tasks', () => {
                 const task = createLater(h, request)
                 const queue = task.kind === 'queue'
                 // As the runner does it: a repeat task keeps its grid on the send, a queue task is scheduled at the acknowledgement.
-                h.store.sessionTasks.markSent(task.id, { localId: `hapi-task:${task.id}:1`, nextRunAt: queue ? null : now + 60_000, now })
+                h.store.sessionTasks.markSent(task.id, { localId: `berry-task:${task.id}:1`, nextRunAt: queue ? null : now + 60_000, now })
                 h.store.sessionTasks.settlePending(task.id, { consumedAt: now, nextRunAt: queue ? now + 60_000 : undefined, now })
                 return task
             }
@@ -409,7 +409,7 @@ describe('SyncEngine session tasks', () => {
             /** A task that has run once, with its prompt taken, and is now paused. */
             async function pausedAfterOneRun(request: CreateSessionTaskRequest) {
                 const task = createLater(h, request)
-                h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:interval:1', nextRunAt: null, now })
+                h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:interval:1', nextRunAt: null, now })
                 h.store.sessionTasks.settlePending(task.id, { consumedAt: now + 1, nextRunAt: now + 60_000, now: now + 1 })
                 expect(taskOf(await h.engine.updateSessionTask(h.session.id, task.id, { paused: true }))).toMatchObject({ state: 'paused', runCount: 1, pending: false })
                 return task
@@ -431,7 +431,7 @@ describe('SyncEngine session tasks', () => {
             const task = createLater(h, { kind: 'repeat', text: 'ping', intervalMs: 60_000, maxRuns: 5 })
             const now = Date.now()
             for (let run = 1; run <= 3; run += 1) {
-                h.store.sessionTasks.markSent(task.id, { localId: `hapi-task:end:${run}`, nextRunAt: now + 60_000, now })
+                h.store.sessionTasks.markSent(task.id, { localId: `berry-task:end:${run}`, nextRunAt: now + 60_000, now })
                 h.store.sessionTasks.settlePending(task.id, { consumedAt: now + run, now: now + run })
             }
             await h.engine.updateSessionTask(h.session.id, task.id, { paused: true })
@@ -482,7 +482,7 @@ describe('SyncEngine session tasks', () => {
             const paused = createLater(h, { kind: 'repeat', text: 'paused', intervalMs: 60_000, maxRuns: 5 })
             const now = Date.now()
             for (let run = 1; run <= 3; run += 1) {
-                h.store.sessionTasks.markSent(paused.id, { localId: `hapi-task:cap:${run}`, nextRunAt: now + 60_000, now })
+                h.store.sessionTasks.markSent(paused.id, { localId: `berry-task:cap:${run}`, nextRunAt: now + 60_000, now })
                 h.store.sessionTasks.settlePending(paused.id, { consumedAt: now + run, now: now + run })
             }
             await h.engine.updateSessionTask(h.session.id, paused.id, { paused: true })
@@ -501,7 +501,7 @@ describe('SyncEngine session tasks', () => {
         it('still refuses a resume into a full session when the task ends only once its pending prompt is taken', async () => {
             const h = harness()
             const paused = createLater(h, { kind: 'repeat', text: 'paused', intervalMs: 60_000, maxRuns: 5 })
-            const localId = 'hapi-task:cap:pending'
+            const localId = 'berry-task:cap:pending'
             h.store.sessionTasks.markSent(paused.id, { localId, nextRunAt: null, now: Date.now() })
             // The prompt is in the queue, where the scheduler finds it on the ticks the other creates kick.
             h.store.addMessageForCurrentSession(h.session.id, { role: 'user', content: { type: 'text', text: 'paused' }, meta: { sentFrom: 'webapp' } }, localId, null)
@@ -567,7 +567,7 @@ describe('SyncEngine session tasks', () => {
             const h = harness()
             const task = taskOf(h.engine.createSessionTask(h.session.id, { kind: 'repeat', text: 'ping', intervalMs: 60_000, maxRuns: 5 }))
             const now = Date.now()
-            h.store.sessionTasks.markSent(task.id, { localId: 'hapi-task:e:1', nextRunAt: now + 60_000, now })
+            h.store.sessionTasks.markSent(task.id, { localId: 'berry-task:e:1', nextRunAt: now + 60_000, now })
             h.store.sessionTasks.settlePending(task.id, { consumedAt: now + 1, now: now + 1 })
 
             const ended = taskOf(await h.engine.updateSessionTask(h.session.id, task.id, { maxRuns: 1 }))
@@ -1103,14 +1103,14 @@ describe('SyncEngine session tasks', () => {
         it('loads the list at engine start from the run rows that carry the marker', async () => {
             const h = harness()
             const task = taskOf(h.engine.createSessionTask(h.session.id, { kind: 'repeat', text: 'z', intervalMs: 60_000, startAt: Date.now() + HOUR }))
-            const localId = 'hapi-task:restart:1'
+            const localId = 'berry-task:restart:1'
             h.store.sessionTasks.recordRun({
                 sessionId: h.session.id, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId, outcome: 'cancelled',
                 scheduledFor: Date.now(), detail: SESSION_TASK_RUN_CANCEL_UNCONFIRMED
             }, Date.now())
             // A row that was settled since carries no marker: nothing is asked about it.
             h.store.sessionTasks.recordRun({
-                sessionId: h.session.id, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'hapi-task:restart:2', outcome: 'cancelled', scheduledFor: Date.now()
+                sessionId: h.session.id, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'berry-task:restart:2', outcome: 'cancelled', scheduledFor: Date.now()
             }, Date.now())
 
             // A new engine process on the same store.
@@ -1135,7 +1135,7 @@ describe('SyncEngine session tasks', () => {
             expect(cli.probes).toEqual([[h.session.id, localId, localId, 2000]])
             expect(asked).toEqual([])
             expect(h.store.sessionTasks.listRuns(h.session.id, 50).map((run) => [run.localId, run.detail])).toEqual([
-                ['hapi-task:restart:2', null],
+                ['berry-task:restart:2', null],
                 [localId, null]
             ])
             expect(events.filter((event) => event.type === 'session-tasks-changed')).toHaveLength(changes + 1)

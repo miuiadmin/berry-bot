@@ -28,7 +28,7 @@ const mcpBridgeHarness = vi.hoisted(() => ({
     calls: [] as Array<{ client: unknown; options: unknown }>,
     stop: vi.fn(),
     mcpServers: {
-        hapi: {
+        berry: {
             command: 'berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:0/mcp']
         }
@@ -2692,7 +2692,7 @@ describe('AgyAcpRemoteLauncher Berry Bot MCP bridge, systemPrompt.append, safe a
         });
 
         const expectedMcpServers = [{
-            name: 'hapi',
+            name: 'berry',
             command: 'berry-bot',
             args: ['mcp', '--url', 'http://127.0.0.1:0/mcp'],
             env: []
@@ -2763,23 +2763,23 @@ describe('AgyAcpRemoteLauncher Berry Bot MCP bridge, systemPrompt.append, safe a
             ]
         });
 
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('1', 'hapi', 'change_title'), 'request-review')).toBe('approved');
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('2', 'hapi', 'skill_lookup'), 'request-review')).toBe('approved');
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('3', 'hapi', 'list_peers'), 'request-review')).toBeNull();
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('4', 'hapi', 'session_job'), 'request-review')).toBe('approved');
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('5', 'hapi', 'ping_peer'), 'request-review')).toBeNull();
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('6', 'hapi', 'inspect_peer'), 'request-review')).toBeNull();
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('7', 'hapi', 'spawn_peer'), 'request-review')).toBeNull();
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('8', 'hapi', 'link_pr'), 'request-review')).toBeNull();
-        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('9', 'hapi', 'display_image'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('1', 'berry', 'change_title'), 'request-review')).toBe('approved');
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('2', 'berry', 'skill_lookup'), 'request-review')).toBe('approved');
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('3', 'berry', 'list_peers'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('4', 'berry', 'session_job'), 'request-review')).toBe('approved');
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('5', 'berry', 'ping_peer'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('6', 'berry', 'inspect_peer'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('7', 'berry', 'spawn_peer'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('8', 'berry', 'link_pr'), 'request-review')).toBeNull();
+        expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('9', 'berry', 'display_image'), 'request-review')).toBeNull();
         expect(resolveAgyBerryMcpAutoApproval(mkMcpReq('10', 'other', 'change_title'), 'request-review')).toBeNull();
         expect(resolveAgyBerryMcpAutoApproval({
             id: 'cmd',
             sessionId: 'agy-conv-new',
             toolCallId: 'call_cmd',
-            title: 'mcp__hapi__skill_lookup change_title session_job',
+            title: 'mcp__berry__skill_lookup change_title session_job',
             kind: 'execute',
-            rawInput: { CommandLine: 'echo mcp__hapi__skill_lookup' },
+            rawInput: { CommandLine: 'echo mcp__berry__skill_lookup' },
             options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
         }, 'request-review')).toBeNull();
 
@@ -2793,18 +2793,18 @@ describe('AgyAcpRemoteLauncher Berry Bot MCP bridge, systemPrompt.append, safe a
                 status: 'pending',
                 input: {},
                 nativeName: 'call_mcp_tool',
-                nativeArgs: { ServerName: 'hapi', ToolName: 'change_title', Arguments: { title: 'Test' } }
+                nativeArgs: { ServerName: 'berry', ToolName: 'change_title', Arguments: { title: 'Test' } }
             });
-            backend.permissionHandler!(mkMcpReq('p-safe', 'hapi', 'change_title'));
-            backend.permissionHandler!(mkMcpReq('p-peer', 'hapi', 'spawn_peer'));
+            backend.permissionHandler!(mkMcpReq('p-safe', 'berry', 'change_title'));
+            backend.permissionHandler!(mkMcpReq('p-peer', 'berry', 'spawn_peer'));
             backend.permissionHandler!(mkMcpReq('p-foreign', 'other', 'change_title'));
             backend.permissionHandler!({
                 id: 'p-cmd',
                 sessionId: 'agy-conv-new',
                 toolCallId: 'call_cmd',
-                title: 'mcp__hapi__skill_lookup',
+                title: 'mcp__berry__skill_lookup',
                 kind: 'execute',
-                rawInput: { CommandLine: 'echo mcp__hapi__skill_lookup' },
+                rawInput: { CommandLine: 'echo mcp__berry__skill_lookup' },
                 options: [
                     { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
                     { optionId: 'deny', name: 'Deny', kind: 'reject_once' }

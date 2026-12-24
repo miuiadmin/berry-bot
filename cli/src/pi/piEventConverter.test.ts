@@ -138,7 +138,7 @@ describe('convertPiEvent', () => {
         const result = convertPiEvent({
             type: 'tool_execution_end',
             toolCallId: 'tc-1',
-            toolName: 'hapi_display_image',
+            toolName: 'berry_display_image',
             result: {
                 content: [
                     { type: 'text', text: 'Here is the screenshot.' },
@@ -159,7 +159,7 @@ describe('convertPiEvent', () => {
         expect(result[1]).toMatchObject({
             type: 'generated_image',
             mimeType: 'image/png',
-            source: { ingress: 'tool_result', toolName: 'hapi_display_image', toolCallId: 'tc-1' },
+            source: { ingress: 'tool_result', toolName: 'berry_display_image', toolCallId: 'tc-1' },
         });
         expect(result[1]).toHaveProperty('imageId');
         expect(result[1]).toHaveProperty('fileName');
@@ -169,7 +169,7 @@ describe('convertPiEvent', () => {
         const result = convertPiEvent({
             type: 'tool_execution_end',
             toolCallId: 'tc-2',
-            toolName: 'hapi_display_image',
+            toolName: 'berry_display_image',
             result: {
                 content: [
                     { type: 'text', text: 'a' },

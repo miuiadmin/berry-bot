@@ -173,7 +173,7 @@ describe('the messages waiting for the agent', () => {
     it('shows verification for a long wait without replacing the fresh row’s queue position', async () => {
         const view = await mount({
             waiting: [
-                waiting('overdue', 'hapi-task:task-1:2', 3, { createdAt: Date.now() - 210 * MINUTE }),
+                waiting('overdue', 'berry-task:task-1:2', 3, { createdAt: Date.now() - 210 * MINUTE }),
                 waiting('recent', 'l-b', 4),
             ],
             agentBusy: true,
@@ -249,7 +249,7 @@ describe('the messages waiting for the agent', () => {
     })
 
     it('labels a prompt a task sent and offers only to skip it', async () => {
-        await mount({ waiting: [waiting('check progress', 'hapi-task:task-1:2', 3)], agentBusy: true, open: true })
+        await mount({ waiting: [waiting('check progress', 'berry-task:task-1:2', 3)], agentBusy: true, open: true })
         await screen.findByRole('dialog', { name: 'Pending' })
         const row = within(panelRows()[0]!)
         expect(row.getByText('From task')).toBeTruthy()

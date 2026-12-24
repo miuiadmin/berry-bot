@@ -243,7 +243,7 @@ describe('SyncEngine job terminal wake scheduling (#1489)', () => {
             await new Promise((r) => setTimeout(r, 20))
         }
         expect(resumeCalls).toBeGreaterThanOrEqual(2)
-        expect(sendCalls).toEqual(['hapi-job-wake:batch:run-offline'])
+        expect(sendCalls).toEqual(['berry-job-wake:batch:run-offline'])
         expect(store.sessionJobs.get(session.id, 'batch')?.wakeEmittedRunId).toBe('run-offline')
 
         store.close()
@@ -307,7 +307,7 @@ describe('SyncEngine job terminal wake scheduling (#1489)', () => {
         for (let i = 0; i < 80 && sendCalls.length === 0; i++) {
             await new Promise((r) => setTimeout(r, 20))
         }
-        expect(sendCalls).toEqual(['hapi-job-wake:batch:run-budget'])
+        expect(sendCalls).toEqual(['berry-job-wake:batch:run-budget'])
         store.close()
     })
 
@@ -375,7 +375,7 @@ describe('SyncEngine job terminal wake scheduling (#1489)', () => {
         for (let i = 0; i < 80 && sendCalls.length === 0; i++) {
             await new Promise((r) => setTimeout(r, 20))
         }
-        expect(sendCalls).toEqual([{ sessionId: target.id, localId: 'hapi-job-wake:batch:run-xfer' }])
+        expect(sendCalls).toEqual([{ sessionId: target.id, localId: 'berry-job-wake:batch:run-xfer' }])
         expect(store.sessionJobs.get(target.id, 'batch')?.wakeEmittedRunId).toBe('run-xfer')
         store.close()
     })

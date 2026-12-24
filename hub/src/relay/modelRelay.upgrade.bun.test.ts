@@ -530,7 +530,7 @@ describe('a handover on one machine: the new runner starts while the old one, of
             const bigPrompt = JSON.stringify({ model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'e2e-context-block '.repeat(500) }] })
             const expectedSse = sseChunks.join('')
 
-            // Call 1: cold cache -> plaintext request, learns X-Hapi-Relay-Caps: req-zstd,down-zstd.
+            // Call 1: cold cache -> plaintext request, learns X-Berry-Relay-Caps: req-zstd,down-zstd.
             const res1 = await fetch(`${proxy.claudeBaseUrl}/v1/messages`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${proxy.token}`, 'content-type': 'application/json' },

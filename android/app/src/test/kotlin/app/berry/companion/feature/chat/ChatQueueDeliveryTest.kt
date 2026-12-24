@@ -268,13 +268,13 @@ class ChatQueueDeliveryTest {
         runCurrent()
         h.window().ingestSseMessages(
             listOf(
-                queuedServerRow("srv-task", "hapi-task:t1:3"),
+                queuedServerRow("srv-task", "berry-task:t1:3"),
                 queuedServerRow("srv-user", "l-user"),
             ),
         )
 
         val rows = h.viewModel.queuedRows.first { it.size == 2 }.associateBy { it.localId }
-        val task = rows.getValue("hapi-task:t1:3")
+        val task = rows.getValue("berry-task:t1:3")
         assertTrue(task.fromTask)
         // The task tracks the row: nothing of the manual set is offered.
         assertFalse(task.canSteer, "the steerable session offers ⚡ to the user's row only")

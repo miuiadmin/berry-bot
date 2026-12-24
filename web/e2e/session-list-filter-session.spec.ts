@@ -10,8 +10,8 @@ test('filters real Hub sessions by scratchlist using authenticated batch API', a
     await page.setViewportSize({ width: 393, height: 844 })
     await installBerryAuth(page, base, token)
     await page.addInitScript(() => {
-        localStorage.setItem('hapi-lang', 'zh-CN')
-        localStorage.setItem('hapi-session-list-status', 'archived')
+        localStorage.setItem('berry-lang', 'zh-CN')
+        localStorage.setItem('berry-session-list-status', 'archived')
     })
     await page.goto(base + '/sessions', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('button', { name: /筛选验证：包含草稿/ })).toBeVisible()

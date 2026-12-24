@@ -208,7 +208,7 @@ async function launchLocal(
         logger.debug(`[opencode-local]: Started berry-bot MCP server at ${happyServer.url}`);
 
         // Generate opencode.json config with MCP server and instructions
-        const { configPath } = ensureOpencodeConfig(opencodeConfigDir, bridge.mcpServers.hapi, getTitleInstruction(withPeerToolsPreference(session.client.peerToolsDisabled ?? isPeerToolsDisabled())));
+        const { configPath } = ensureOpencodeConfig(opencodeConfigDir, bridge.mcpServers.berry, getTitleInstruction(withPeerToolsPreference(session.client.peerToolsDisabled ?? isPeerToolsDisabled())));
         opencodeConfigPath = configPath;
     } catch (error) {
         logger.debug('[opencode-local]: Failed to start berry-bot MCP server (change_title will be unavailable)', error);

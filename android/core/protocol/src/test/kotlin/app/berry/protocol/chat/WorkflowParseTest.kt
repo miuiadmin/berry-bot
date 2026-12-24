@@ -78,7 +78,7 @@ class WorkflowParseTest {
         val plan = parseWorkflowInput(
             buildJsonObject {
                 put("run_in_background", true)
-                put("script", "phase('A') [hapi: truncated 9999 chars]")
+                put("script", "phase('A') [berry: truncated 9999 chars]")
             },
         )!!
         assertTrue(plan.background)
@@ -154,9 +154,9 @@ class WorkflowParseTest {
 
     @Test
     fun `keeps a truncated return value readable and marker-free`() {
-        val outcome = parseWorkflowResult(JsonPrimitive("workflow \"x\" completed (2 agents)\nReturn value:\n```json\n{\"half\": \" [hapi: truncated 512 chars]"))
+        val outcome = parseWorkflowResult(JsonPrimitive("workflow \"x\" completed (2 agents)\nReturn value:\n```json\n{\"half\": \" [berry: truncated 512 chars]"))
         val completed = assertIs<WorkflowOutcome.Completed>(outcome)
-        assertFalse(completed.returnValue!!.contains("hapi: truncated"))
+        assertFalse(completed.returnValue!!.contains("berry: truncated"))
         assertTrue(completed.returnValue!!.contains("\"half\""))
     }
 

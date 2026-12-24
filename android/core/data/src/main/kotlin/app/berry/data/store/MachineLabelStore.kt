@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Machine id → display label cache — the native twin of the web's
- * `useMachineLabels` over its `hapi-machine-labels` localStorage key.
+ * `useMachineLabels` over its `berry-machine-labels` localStorage key.
  *
  * The live machine list always wins, but the hub only returns **online**
  * runners and [MachineStore] drops a machine the moment it goes inactive, so
@@ -61,7 +61,7 @@ class MachineLabelStore(
 
     companion object {
         /** Web's localStorage key, kept as the preference name so a backup round-trips. */
-        val LABELS_KEY: Preferences.Key<String> = stringPreferencesKey("hapi-machine-labels")
+        val LABELS_KEY: Preferences.Key<String> = stringPreferencesKey("berry-machine-labels")
 
         /** Upper bound for one imported map (the Web-only residual bound, for the same reason). */
         const val MAX_LABELS_BYTES: Int = 64 * 1024

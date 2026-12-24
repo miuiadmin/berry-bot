@@ -1534,7 +1534,7 @@ export function NewSession(props: {
 
     const formatPiImportError = useCallback((code?: string, message?: string): string => {
         if (code === 'transcript_diverged') return t('piImport.error.diverged')
-        if (code === 'already_in_hapi') return t('piImport.error.alreadyImported')
+        if (code === 'already_in_berry') return t('piImport.error.alreadyImported')
         if (code === 'session_active') return t('piImport.error.active')
         return message?.trim() || t('piImport.failed.body')
     }, [t])
@@ -1561,7 +1561,7 @@ export function NewSession(props: {
 
     const formatClaudeImportError = useCallback((code?: string, message?: string): string => {
         if (code === 'transcript_diverged') return t('claudeImport.error.diverged')
-        if (code === 'already_in_hapi') return t('claudeImport.error.alreadyImported')
+        if (code === 'already_in_berry') return t('claudeImport.error.alreadyImported')
         if (code === 'session_active') return t('claudeImport.error.active')
         return message?.trim() || t('claudeImport.failed.body')
     }, [t])
@@ -1576,7 +1576,7 @@ export function NewSession(props: {
 
     const formatOpencodeImportError = useCallback((code?: string, message?: string): string => {
         if (code === 'transcript_diverged') return t('opencodeSync.error.diverged')
-        if (code === 'already_in_hapi') return t('opencodeSync.error.alreadyImported')
+        if (code === 'already_in_berry') return t('opencodeSync.error.alreadyImported')
         if (code === 'session_active') return t('opencodeSync.error.active')
         return message?.trim() || t('opencodeSync.failed.body')
     }, [t])
@@ -1587,7 +1587,7 @@ export function NewSession(props: {
         // The runner reports these per session, with the size or decode reason.
         if (code === 'transcript_too_large') return t('dshSync.error.tooLarge', { detail })
         if (code === 'transcript_unreadable') return t('dshSync.error.unreadable', { detail })
-        if (code === 'already_in_hapi') return t('dshSync.error.alreadyImported')
+        if (code === 'already_in_berry') return t('dshSync.error.alreadyImported')
         if (code === 'session_active') return t('dshSync.error.active')
         return detail || t('dshSync.failed.body')
     }, [t])
@@ -1596,7 +1596,7 @@ export function NewSession(props: {
         const raw = (message ?? '').trim()
         if (!raw) return fallback
         if (/执行超时|timed\s*out|timeout/i.test(raw)) return t('codexSync.error.timeout')
-        if (/当前会话仍处于活跃状态，请等待会话结束后重试|Active (?:Berry Bot|Hapi) process already has this Codex thread/i.test(raw)) {
+        if (/当前会话仍处于活跃状态，请等待会话结束后重试|Active Berry Bot process already has this Codex thread/i.test(raw)) {
             return t('codexSync.error.active')
         }
         if (/未安装\/找不到codex客户端|unable to find codex launcher|找不到.*codex/i.test(raw)) {
@@ -1682,7 +1682,7 @@ export function NewSession(props: {
             await refetchSessions()
 
             closeDuplicateMergeDialog()
-            setPendingDuplicateBerrySessionIds(result.hapiSessionIds ?? [])
+            setPendingDuplicateBerrySessionIds(result.berrySessionIds ?? [])
             try {
                 const duplicateResult = await props.api.getCodexDuplicateSessions({ sessionIds })
                 if (!duplicateResult.success) {
@@ -1693,7 +1693,7 @@ export function NewSession(props: {
                 }
                 if (duplicateResult.duplicates.length > 0) {
                     setPendingDuplicateSessionIds(sessionIds)
-                    setPendingDuplicateBerrySessionIds(result.hapiSessionIds ?? [])
+                    setPendingDuplicateBerrySessionIds(result.berrySessionIds ?? [])
                     setDuplicateSessionGroups(duplicateResult.duplicates)
                     setIsDuplicateMergeConfirmOpen(true)
                 }
@@ -1795,7 +1795,7 @@ export function NewSession(props: {
                 cwd: trimmedDirectory || null,
                 machineId: piImport.machineId ?? machineId
             })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error).length
+            const importedCount = result.results.filter((item) => item.berrySessionId && !item.error).length
             const failed = result.results.filter((item) => item.error)
             if (importedCount > 0) {
                 addToast({
@@ -1855,7 +1855,7 @@ export function NewSession(props: {
                 cwd: trimmedDirectory || null,
                 machineId: opencodeImport.machineId ?? machineId
             })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
+            const importedCount = result.results.filter((item) => item.berrySessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
             const failed = result.results.filter((item) => item.error)
             if (importedCount > 0) {
                 addToast({
@@ -1915,7 +1915,7 @@ export function NewSession(props: {
                 cwd: trimmedDirectory || null,
                 machineId: dshImport.machineId ?? machineId
             })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
+            const importedCount = result.results.filter((item) => item.berrySessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
             const failed = result.results.filter((item) => item.error)
             if (importedCount > 0) {
                 addToast({
@@ -1975,7 +1975,7 @@ export function NewSession(props: {
                 cwd: trimmedDirectory || null,
                 machineId: claudeImport.machineId ?? machineId
             })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
+            const importedCount = result.results.filter((item) => item.berrySessionId && !item.error && (item.action === 'created' || (item.appended ?? 0) > 0)).length
             const failed = result.results.filter((item) => item.error)
             if (importedCount > 0) {
                 addToast({
@@ -2035,7 +2035,7 @@ export function NewSession(props: {
                 cwd: trimmedDirectory || null,
                 machineId: cursorImport.machineId ?? machineId
             })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && item.action === 'created').length
+            const importedCount = result.results.filter((item) => item.berrySessionId && !item.error && item.action === 'created').length
             const failed = result.results.filter((item) => item.error)
             if (importedCount > 0) {
                 addToast({
@@ -2431,7 +2431,7 @@ export function NewSession(props: {
                     yolo: nativePermissionMode === 'yolo'
                 })
                 if (result.success) {
-                    const importedSessionId = result.hapiSessionIds?.[0]
+                    const importedSessionId = result.berrySessionIds?.[0]
                     if (!importedSessionId) {
                         throw new Error('Imported session id missing')
                     }
@@ -2472,8 +2472,8 @@ export function NewSession(props: {
                     setError(formatPiImportError(imported.error.code, imported.error.message))
                     return
                 }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('piImport.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                if (!imported?.berrySessionId) throw new Error(result.error || t('piImport.failed.body'))
+                const reopened = await props.api.reopenSession(imported.berrySessionId)
                 haptic.notification('success')
                 savePreferredLaunchSettings(machineId, agent, preferredLaunchSettings)
                 clearNewSessionFormDraft()
@@ -2503,8 +2503,8 @@ export function NewSession(props: {
                     setError(formatDshImportError(imported.error.code, imported.error.message))
                     return
                 }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('dshSync.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                if (!imported?.berrySessionId) throw new Error(result.error || t('dshSync.failed.body'))
+                const reopened = await props.api.reopenSession(imported.berrySessionId)
                 haptic.notification('success')
                 savePreferredLaunchSettings(machineId, agent, preferredLaunchSettings)
                 clearNewSessionFormDraft()
@@ -2531,8 +2531,8 @@ export function NewSession(props: {
                     setError(formatOpencodeImportError(imported.error.code, imported.error.message))
                     return
                 }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('opencodeSync.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                if (!imported?.berrySessionId) throw new Error(result.error || t('opencodeSync.failed.body'))
+                const reopened = await props.api.reopenSession(imported.berrySessionId)
                 haptic.notification('success')
                 savePreferredLaunchSettings(machineId, agent, preferredLaunchSettings)
                 clearNewSessionFormDraft()
@@ -2561,8 +2561,8 @@ export function NewSession(props: {
                     setError(formatClaudeImportError(imported.error.code, imported.error.message))
                     return
                 }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('claudeImport.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                if (!imported?.berrySessionId) throw new Error(result.error || t('claudeImport.failed.body'))
+                const reopened = await props.api.reopenSession(imported.berrySessionId)
                 haptic.notification('success')
                 savePreferredLaunchSettings(machineId, agent, preferredLaunchSettings)
                 clearNewSessionFormDraft()
@@ -2586,8 +2586,8 @@ export function NewSession(props: {
                     setError(formatCursorImportError(imported.error.code, imported.error.message))
                     return
                 }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('cursorImport.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                if (!imported?.berrySessionId) throw new Error(result.error || t('cursorImport.failed.body'))
+                const reopened = await props.api.reopenSession(imported.berrySessionId)
                 haptic.notification('success')
                 savePreferredLaunchSettings(machineId, agent, preferredLaunchSettings)
                 clearNewSessionFormDraft()

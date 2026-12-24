@@ -47,7 +47,7 @@ describe('session task message ids', () => {
         const localId = buildSessionTaskMessageLocalId('abc', 3)
         expect(localId).toBe(`${SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX}abc:3`)
         expect(isSessionTaskMessageLocalId(localId)).toBe(true)
-        expect(isSessionTaskMessageLocalId('hapi-job-wake:abc:3')).toBe(false)
+        expect(isSessionTaskMessageLocalId('berry-job-wake:abc:3')).toBe(false)
         expect(isSessionTaskMessageLocalId(null)).toBe(false)
         expect(isSessionTaskMessageLocalId(undefined)).toBe(false)
     })
@@ -156,7 +156,7 @@ describe('SessionTaskSchema', () => {
     it('rejects an unknown state, error code or field', () => {
         expect(SessionTaskSchema.safeParse({ ...task, state: 'done' }).success).toBe(false)
         expect(SessionTaskSchema.safeParse({ ...task, lastError: 'offline' }).success).toBe(false)
-        expect(SessionTaskSchema.safeParse({ ...task, pendingLocalId: 'hapi-task:t1:1' }).success).toBe(false)
+        expect(SessionTaskSchema.safeParse({ ...task, pendingLocalId: 'berry-task:t1:1' }).success).toBe(false)
     })
 
     it('requires startAt and accepts every reason a run did not go out', () => {

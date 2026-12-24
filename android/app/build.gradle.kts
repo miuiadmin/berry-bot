@@ -108,14 +108,14 @@ android {
         applicationId = "com.berry.bot"
         manifestPlaceholders["berryAppLabel"] = "@string/app_name"
         manifestPlaceholders["berryPairingScheme"] = "berrybot"
-        manifestPlaceholders["legacyPairingScheme"] = "hapicompanion"
+        manifestPlaceholders["legacyPairingScheme"] = "berrycompanion"
         minSdk = 26
         targetSdk = 36
         // Berry releases carry an epoch-second code, independent of the
         // upstream commit count: the standalone repository only has Android
         // history, so a commit count would go backwards on the first import.
         versionCode = chosenVersionCode
-        versionName = providers.gradleProperty("berryVersionName").orElse("0.2.76").get()
+        versionName = providers.gradleProperty("berryVersionName").orElse("0.2.77").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

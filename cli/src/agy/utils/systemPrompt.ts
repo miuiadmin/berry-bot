@@ -40,7 +40,7 @@ export function getAgySystemPromptAppend(
 
     if (toolSet.has('change_title')) {
         lines.push(
-            'For a new chat, call the "change_title" tool (on the "hapi" MCP server) once after the user\'s initial request is clear to set a concise task title. Do not rename for routine progress or substeps.'
+            'For a new chat, call the "change_title" tool (on the "berry" MCP server) once after the user\'s initial request is clear to set a concise task title. Do not rename for routine progress or substeps.'
         );
     }
 

@@ -116,7 +116,7 @@ describe('DshProfileFingerprint', () => {
         writeFileSync(join(profile, 'node_modules', '.pnpm', 'lock.yaml'), 'new graph')
         const installed = await read()
         expect(installed).not.toBe(expected)
-        writeFileSync(join(profile, '.hapi-reload'), 'local build 2\n')
+        writeFileSync(join(profile, '.berry-reload'), 'local build 2\n')
         expect(await read()).not.toBe(installed)
     })
 

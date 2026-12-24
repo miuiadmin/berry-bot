@@ -19,7 +19,7 @@ import {
  */
 
 const tempDirs: string[] = []
-const flags = ['BERRY_COMMAND_LEDGER', 'HAPI_COMMAND_LEDGER']
+const flags = ['BERRY_COMMAND_LEDGER']
 let saved: (string | undefined)[]
 beforeEach(() => {
     saved = flags.map(k => process.env[k])

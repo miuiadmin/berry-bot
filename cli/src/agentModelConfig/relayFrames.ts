@@ -2,7 +2,7 @@ import { constants as zlibConstants, zstdCompressSync as nodeZstdCompressSync, z
 import { MODEL_RELAY_FRAME, MODEL_RELAY_MAX_BODY_BYTES, parseZstdFrameContentSize } from '@berry/protocol/modelCatalog'
 
 /** The content type the hub's entry answers with: the gateway's answer in frames, not its bytes as they are. */
-export const MODEL_RELAY_CONTENT_TYPE = 'application/vnd.hapi.model-relay'
+export const MODEL_RELAY_CONTENT_TYPE = 'application/vnd.berry.model-relay'
 
 /** Whether the current JS runtime supports synchronous zstd compression and bounded decompression. */
 export function hasZstdSupport(): boolean {

@@ -285,7 +285,7 @@ export type CodexDesktopScriptResponse = {
     syncedCount?: number
     // 中文注释：这里存放本次导入对应的 Codex thread ID 列表，方便日志和排查 direct import 结果。
     sessionIds?: string[]
-    hapiSessionIds?: string[]
+    berrySessionIds?: string[]
 }
 
 export type CodexLocalSessionSummary = {
@@ -324,7 +324,7 @@ export type PiLocalSessionSummary = {
     thinkingLevel?: string | null
     leafEntryId?: string | null
     messageCount: number
-    hapiSessionId?: string
+    berrySessionId?: string
     importState?: 'importing' | 'complete' | 'failed' | 'diverged'
 }
 
@@ -341,7 +341,7 @@ export type PiLocalSessionsResponse = {
 
 export type PiImportResult = {
     piSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -362,7 +362,7 @@ export type ClaudeLocalSessionSummary = {
     file: string
     modifiedAt: number
     messageCount?: number
-    hapiSessionId?: string
+    berrySessionId?: string
 }
 
 export type ClaudeLocalSessionsResponse = {
@@ -378,7 +378,7 @@ export type ClaudeLocalSessionsResponse = {
 
 export type ClaudeImportResult = {
     claudeSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -399,7 +399,7 @@ export type CursorLocalSessionSummary = {
     file: string
     modifiedAt: number
     messageCount?: number
-    hapiSessionId?: string
+    berrySessionId?: string
     sourceFormat?: string | null
     sizeBytes?: number | null
 }
@@ -417,7 +417,7 @@ export type CursorLocalSessionsResponse = {
 
 export type CursorImportResult = {
     cursorSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -437,7 +437,7 @@ export type OpencodeLocalSessionSummary = {
     cwd?: string | null
     file: string
     modifiedAt: number
-    hapiSessionId?: string
+    berrySessionId?: string
 }
 
 export type OpencodeLocalSessionsResponse = {
@@ -453,7 +453,7 @@ export type OpencodeLocalSessionsResponse = {
 
 export type OpencodeImportResult = {
     opencodeSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -479,7 +479,7 @@ export type DshLocalSessionSummary = {
     turns?: number | null
     /** Readable model id (parsed from the opaque picker value). */
     model?: string | null
-    hapiSessionId?: string
+    berrySessionId?: string
 }
 
 export type DshLocalSessionsResponse = {
@@ -495,7 +495,7 @@ export type DshLocalSessionsResponse = {
 
 export type DshImportResult = {
     dshSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -539,7 +539,7 @@ export type CodexDesktopStatusResponse = {
 
 export type CodexDuplicateSessionGroup = {
     codexSessionId: string
-    hapiSessionIds: string[]
+    berrySessionIds: string[]
     canonicalSessionId?: string
     removedSessionIds?: string[]
 }

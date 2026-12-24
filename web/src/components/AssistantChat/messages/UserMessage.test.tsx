@@ -257,7 +257,7 @@ describe('a prompt a task sent', () => {
     }
 
     it('is marked as coming from a task, since the hub stores it with the task\'s localId', () => {
-        const restore = promptWithLocalId('hapi-task:t1:1')
+        const restore = promptWithLocalId('berry-task:t1:1')
         try {
             mount()
             const bubble = document.querySelector('[data-berry-message-role="user"]')

@@ -183,7 +183,7 @@ const running = (...ids: string[]): FakeTask[] => ids.map((id, index) => ({ id, 
 /** A task paused, by the bot or by hand: no schedule until it is resumed. */
 const pausedTask = (id: string): FakeTask => ({ id, state: 'paused', nextRunAt: null, pendingLocalId: null, fingerprint: `as-paused-${id}` })
 /** A task whose waiting prompt the hub is still holding for the agent. */
-const waiting = (id: string): FakeTask => ({ id, state: 'active', nextRunAt: null, pendingLocalId: `hapi-task:${id}:1`, fingerprint: `as-paused-${id}` })
+const waiting = (id: string): FakeTask => ({ id, state: 'active', nextRunAt: null, pendingLocalId: `berry-task:${id}:1`, fingerprint: `as-paused-${id}` })
 
 describe('BotService.create', () => {
     it('prepares the home folder on the chosen machine, opens the home chat there under the bot\'s name and sends the first run', async () => {
@@ -799,7 +799,7 @@ describe('BotService ledger', () => {
         session(h, 'outsider', { agentState: { requests: { r1: request } } }, 'tenant')
         h.service.onRequestsChanged('outsider', [{ requestId: 'r1', request }])
         await settle()
-        expect(h.delivered.filter((entry) => entry.sessionId === home && entry.localId.startsWith('hapi-worker-request:'))).toEqual([])
+        expect(h.delivered.filter((entry) => entry.sessionId === home && entry.localId.startsWith('berry-worker-request:'))).toEqual([])
         expect(h.service.needsYou('default', id)).toEqual([])
         expect(h.service.workers('default', id)).toEqual([])
     })

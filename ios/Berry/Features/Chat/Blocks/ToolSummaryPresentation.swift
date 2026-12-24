@@ -46,11 +46,11 @@ func toolSummaryPresentation(_ tool: ChatToolCall, basePath: String?) -> ToolCar
         }
     case "view_image":
         return file(String(localized: "View image"), keys: ["path", "file_path", "image_path"], icon: "photo")
-    case "mcp__hapi__display_image", "hapi__display_image", "hapi_display_image":
+    case "mcp__berry__display_image", "berry__display_image", "berry_display_image":
         return file(String(localized: "Show image"), keys: ["path"], icon: "photo")
-    case "mcp__hapi__display_video", "hapi__display_video", "hapi_display_video":
+    case "mcp__berry__display_video", "berry__display_video", "berry_display_video":
         return file(String(localized: "Show video"), keys: ["path"], icon: "film")
-    case "mcp__hapi__display_media", "hapi__display_media", "hapi_display_media":
+    case "mcp__berry__display_media", "berry__display_media", "berry_display_media":
         return file(String(localized: "Share file"), keys: ["path"], icon: "doc")
     case "exec":
         return ToolCardPresentation(icon: "curlybraces", title: tool.description ?? String(localized: "Run script"), subtitle: nil)

@@ -22,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * P6r B — a notice the hub put in the conversation (`meta.sentFrom ===
- * "hapi-system"`, web `isSystemNoteMeta`) is not the operator's prompt: the
+ * "berry-system"`, web `isSystemNoteMeta`) is not the operator's prompt: the
  * row is a centred line (web `UserMessage.tsx`'s `system-note` branch), and
  * nothing on it can be copied, forked, branched or shared.
  */
@@ -47,7 +47,7 @@ class P6rSystemNoteTest {
 
     @Test
     fun `a hub notice is told by the row that says where it came from`() {
-        assertTrue(note(buildJsonObject { put("sentFrom", JsonPrimitive("hapi-system")) }).isSystemNote())
+        assertTrue(note(buildJsonObject { put("sentFrom", JsonPrimitive("berry-system")) }).isSystemNote())
         assertFalse(note(buildJsonObject { put("sentFrom", JsonPrimitive("cli")) }).isSystemNote())
         assertFalse(note(null).isSystemNote())
         // Not a string, not the marker: an operator's prompt as ever.
@@ -58,7 +58,7 @@ class P6rSystemNoteTest {
     fun `a notice draws as a centred line and not as a bubble`() {
         compose.setContent {
             BerryTheme(dynamicColor = false) {
-                UserTextBlockView(note(buildJsonObject { put("sentFrom", JsonPrimitive("hapi-system")) }))
+                UserTextBlockView(note(buildJsonObject { put("sentFrom", JsonPrimitive("berry-system")) }))
             }
         }
         compose.onNodeWithTag("chat-system-note").assertIsDisplayed()

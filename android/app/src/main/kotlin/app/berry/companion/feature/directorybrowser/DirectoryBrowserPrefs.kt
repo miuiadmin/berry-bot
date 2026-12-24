@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.first
 
 /**
  * Directory-browser show-hidden persistence — the web twin is the
- * `hapi:workspaceBrowserShowHidden` localStorage key ('1'/'0', read at mount,
+ * `berry:workspaceBrowserShowHidden` localStorage key ('1'/'0', read at mount,
  * written on every toggle; `WorkspaceBrowser.tsx`). App-wide rather than
  * hub-scoped, like the other `berry_prefs` settings (one user preference for
  * every browser surface).

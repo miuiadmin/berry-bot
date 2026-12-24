@@ -194,7 +194,7 @@ describe('SessionHeader', () => {
     it('manually syncs an inactive Pi session through its owning machine', async () => {
         const importPiSessions = vi.fn().mockResolvedValue({
             success: true,
-            results: [{ piSessionId: 'pi-native-1', hapiSessionId: 'session-1', action: 'updated', appended: 2 }]
+            results: [{ piSessionId: 'pi-native-1', berrySessionId: 'session-1', action: 'updated', appended: 2 }]
         })
         const api = {
             getMachines: vi.fn().mockResolvedValue({ machines: [] }),

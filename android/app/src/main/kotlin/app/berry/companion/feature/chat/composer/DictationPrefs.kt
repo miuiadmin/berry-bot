@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Dictation provider + language persistence — the web twins are the
- * `hapi-transcription-provider` and `hapi-voice-lang` localStorage keys
+ * `berry-transcription-provider` and `berry-voice-lang` localStorage keys
  * (`useVoiceInputPreferences.ts`, `useVoiceSettings.ts`): a stored provider id
  * resolved against the hub's configured list (falling back to the first
  * standard-capable one), and a BCP-47 language code where absence means

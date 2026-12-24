@@ -9,7 +9,7 @@ import {
     ingestIncomingMessages, setMessageViewMode, syncTailMessages, windowNeedsReconcile
 } from '../src/lib/message-window-store'
 
-const hub = resolve((process.env.BERRY_TEST_HUB_SRC ?? process.env.HAPI_TEST_HUB_SRC) ?? `${import.meta.dir}/../../hub/src`)
+const hub = resolve(process.env.BERRY_TEST_HUB_SRC ?? `${import.meta.dir}/../../hub/src`)
 const { Store } = await import(`${hub}/store/index.ts`)
 const { MessageService } = await import(`${hub}/sync/messageService.ts`)
 const db = new Store(':memory:')

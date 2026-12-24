@@ -1202,7 +1202,7 @@ export class ModelRelayService {
         const headers: Record<string, string> = {}
         req.headers.forEach((value, name) => {
             const lower = name.toLowerCase()
-            if (!HOP_BY_HOP.has(lower) && !TOKEN_PLACES.includes(lower) && !lower.startsWith('x-hapi-relay-')) headers[lower] = value
+            if (!HOP_BY_HOP.has(lower) && !TOKEN_PLACES.includes(lower) && !lower.startsWith('x-berry-relay-')) headers[lower] = value
         })
         this.streams.set(id, stream)
         const openFrame: Record<string, unknown> = {
@@ -1236,7 +1236,7 @@ export class ModelRelayService {
             if (stream.initialBodySendFailed) handed = false
         }
         const responseHeaders: Record<string, string> = {
-            'content-type': 'application/vnd.hapi.model-relay',
+            'content-type': 'application/vnd.berry.model-relay',
             'cache-control': 'no-cache',
             'x-accel-buffering': 'no',
             ...this.responseCapsHeaders(holder),
@@ -1317,7 +1317,7 @@ export class ModelRelayService {
         return this.formerKeys.get(key) ?? key
     }
 
-    /** Advertisable relay capabilities of `ws` for `X-Hapi-Relay-Caps` response headers. */
+    /** Advertisable relay capabilities of `ws` for `X-Berry-Relay-Caps` response headers. */
     private responseCapsHeaders(ws: RelaySocket | undefined): Record<string, string> {
         if (!ws) return {}
         const caps = this.socketState.get(ws)?.caps

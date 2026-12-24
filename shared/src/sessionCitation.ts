@@ -190,7 +190,7 @@ export function normalizeSessionIdPrefix(raw: string): string {
         const ids = extractSessionCitationIds(titledCopy[1])
         return ids.length === 1 ? ids[0]! : ''
     }
-    const untitledCopy = /^See (?:Berry Bot|HAPI) session (\S+) for context/.exec(trimmed)
+    const untitledCopy = /^See Berry Bot session (\S+) for context/.exec(trimmed)
     if (untitledCopy?.[1] && hasCanonicalCopyTail(untitledCopy, trimmed)) {
         const ids = extractSessionCitationIds(untitledCopy[1])
         return ids.length === 1 ? ids[0]! : ''
@@ -224,7 +224,7 @@ export const SESSION_CITATION_DISABLED_STEER =
  * list MCP tools by name only). Usage rules belong in the tool descriptions.
  */
 export function buildSessionCitationSteerInstruction(tools: {
-    /** Flavor-specific inspect tool name, e.g. `mcp__hapi__inspect_peer`. */
+    /** Flavor-specific inspect tool name, e.g. `mcp__berry__inspect_peer`. */
     inspectTool: string
 }): string {
     return `${SESSION_CITATION_STEER}: read it with ${tools.inspectTool}. ${PEER_CONTACT_SUMMARY}`

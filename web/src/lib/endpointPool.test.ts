@@ -24,7 +24,6 @@ describe('endpointPool', () => {
     beforeEach(() => {
         localStorage.clear()
         resetEndpointPoolsForTests()
-        delete (globalThis as { __HAPI_FALLBACK_ORIGINS__?: unknown }).__HAPI_FALLBACK_ORIGINS__
     })
 
     afterEach(() => {
@@ -53,9 +52,7 @@ describe('endpointPool', () => {
         expect(resolveActiveTransportOrigin('https://hub.example.com')).toBe('https://hub.example.com')
     })
 
-    it('prefers Berry origins but supports existing hub injection', () => {
-        vi.stubGlobal('__HAPI_FALLBACK_ORIGINS__', ['https://old.example'])
-        expect(readConfiguredFallbackOrigins()).toEqual(['https://old.example'])
+    it('reads global runtime-injected fallback origins', () => {
         vi.stubGlobal('__BERRY_FALLBACK_ORIGINS__', ['https://new.example'])
         expect(readConfiguredFallbackOrigins()).toEqual(['https://new.example'])
     })

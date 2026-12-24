@@ -89,7 +89,7 @@ private actor UploadRoutingPerformer: HTTPPerforming {
                 status = scripted.status
                 json = scripted.json
             } else if path.hasSuffix("/scratchlist/upload") {
-                json = #"{"success":true,"attachment":{"id":"saved","filename":"shot.jpg","mimeType":"image/jpeg","size":3,"path":"hapi-hub:scratchlist/test/saved"}}"#
+                json = #"{"success":true,"attachment":{"id":"saved","filename":"shot.jpg","mimeType":"image/jpeg","size":3,"path":"berry-bot:scratchlist/test/saved"}}"#
             } else {
                 struct UploadBody: Decodable { let filename: String }
                 let filename = request.httpBody

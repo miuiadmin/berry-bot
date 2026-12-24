@@ -13,7 +13,7 @@ import { asString, isObject } from '@berry/protocol'
  * none. Anything else is left as is.
  */
 function withRequestFreeTextFlags(input: unknown, requestInput: unknown): unknown {
-    if (isObject(requestInput) && requestInput.hapiDshQuestionVersion === 1) return requestInput
+    if (isObject(requestInput) && requestInput.berryDshQuestionVersion === 1) return requestInput
     if (!isObject(input) || !isObject(requestInput)) return input
     const requestQuestions = requestInput.questions
     if (!Array.isArray(input.questions) || !Array.isArray(requestQuestions)) return input

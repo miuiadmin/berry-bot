@@ -169,7 +169,7 @@ async function optionsFor(
     }
     const ns = namespace!
     const existing = deps.store.passkeys.listByNamespace(ns).filter((p) => p.rpId === PASSKEY_RP_ID)
-    const account = ns === 'default' ? 'hapi' : `hapi:${ns}`
+    const account = ns === 'default' ? 'berry' : `berry:${ns}`
     const options = await generateRegistrationOptions({
         rpName: 'Berry Bot', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
         userID: await passkeyUserHandle(deps.jwtSecret, ns, hub),

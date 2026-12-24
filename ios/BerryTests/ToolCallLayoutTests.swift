@@ -51,7 +51,7 @@ final class ToolCallLayoutTests: XCTestCase {
 
     func testFileAndImageSummariesKeepTheFilenameWithoutChangingInspectorInput() {
         for (name, key, action) in [("view_image", "path", "View image"), ("Read", "file_path", "Read file"),
-                                     ("Edit", "file_path", "Edit file"), ("mcp__hapi__display_image", "path", "Show image")] {
+                                     ("Edit", "file_path", "Edit file"), ("mcp__berry__display_image", "path", "Show image")] {
             var value = block(name: name, command: "")
             let path = "/tmp/review/a-very-long-parent-directory/light-summary.png"
             value.tool.input = .object([key: .string(path)])

@@ -56,10 +56,10 @@ describe('getAgySystemPromptAppend & server-side AGY Berry Bot MCP bridge bounda
         });
         cleanups.push(bridge.server.stop);
 
-        const toolsArgIdx = bridge.mcpServers.hapi.args.indexOf('--tools');
+        const toolsArgIdx = bridge.mcpServers.berry.args.indexOf('--tools');
         expect(toolsArgIdx).toBeGreaterThanOrEqual(0);
-        expect(bridge.mcpServers.hapi.args[toolsArgIdx + 1]).toBe('change_title,session_job,skill_lookup');
-        expect(Object.keys(bridge.mcpServers.hapi.tools ?? {}).sort()).toEqual([
+        expect(bridge.mcpServers.berry.args[toolsArgIdx + 1]).toBe('change_title,session_job,skill_lookup');
+        expect(Object.keys(bridge.mcpServers.berry.tools ?? {}).sort()).toEqual([
             'change_title',
             'session_job',
             'skill_lookup'

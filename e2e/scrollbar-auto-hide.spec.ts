@@ -115,7 +115,7 @@ for (const isMobile of [true, false]) {
         test.use({ isMobile, hasTouch: true })
 
         test('keeps two expanded projects stable while the fallback thumb catches up with a shorter viewport', async ({ page }) => {
-            await page.addInitScript(() => localStorage.setItem('hapi-session-preview-limit', '99'))
+            await page.addInitScript(() => localStorage.setItem('berry-session-preview-limit', '99'))
             await page.goto('/e2e-fixtures/session-list-scrollbar-fixture.html?two-projects')
             const viewport = page.locator('.session-list-scrollbar-left')
             await expect(viewport).toBeVisible()

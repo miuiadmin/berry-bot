@@ -18,10 +18,10 @@ struct ModelCatalogPickerTests {
     // MARK: Fixtures (made-up names)
 
     /// dsh model ids are JSON `[route, model]` tuples, sent back verbatim.
-    private static let aFirst = #"[\"hapi-aaaaaaaa\",\"a-first\"]"#
-    private static let aShared = #"[\"hapi-aaaaaaaa\",\"shared\"]"#
-    private static let bShared = #"[\"hapi-bbbbbbbb\",\"shared\"]"#
-    private static let bSecond = #"[\"hapi-bbbbbbbb\",\"b-second\"]"#
+    private static let aFirst = #"[\"berry-aaaaaaaa\",\"a-first\"]"#
+    private static let aShared = #"[\"berry-aaaaaaaa\",\"shared\"]"#
+    private static let bShared = #"[\"berry-bbbbbbbb\",\"shared\"]"#
+    private static let bSecond = #"[\"berry-bbbbbbbb\",\"b-second\"]"#
 
     /// What `GET /api/sessions/:id/dsh-models` answers once the hub's model
     /// catalog is active: the machine's own gateway first, then a gateway
@@ -66,11 +66,11 @@ struct ModelCatalogPickerTests {
         let catalog = try BerryJSON.decoder.decode(
             AgentModelsResponse.self,
             from: Data(#"""
-            {"success":true,"catalogRevision":7,"currentModelId":"[\"hapi-aaaaaaaa\",\"a-first\"]",
+            {"success":true,"catalogRevision":7,"currentModelId":"[\"berry-aaaaaaaa\",\"a-first\"]",
              "availableModels":[
-              {"modelId":"[\"hapi-aaaaaaaa\",\"a-first\"]","name":"A First",
+              {"modelId":"[\"berry-aaaaaaaa\",\"a-first\"]","name":"A First",
                "sourceId":"src_aaaaaaaa","sourceName":"Gateway A","available":true,"isCurrent":true},
-              {"modelId":"[\"hapi-bbbbbbbb\",\"b-second\"]","name":"B Second",
+              {"modelId":"[\"berry-bbbbbbbb\",\"b-second\"]","name":"B Second",
                "sourceId":"src_bbbbbbbb","sourceName":"Gateway B","available":false,"unavailableReason":"machine-offline"}
             ]}
             """#.utf8)
@@ -169,11 +169,11 @@ struct ModelCatalogPickerTests {
         // A session still on a model the list no longer offers keeps its row
         // (right after Default) — the list never blanks the current model.
         let options = AgentModelCatalog.sessionModelOptions(
-            flavor: .dsh, response: dshCatalog(), currentModel: #"[\"hapi-cccccccc\",\"c-old\"]"#
+            flavor: .dsh, response: dshCatalog(), currentModel: #"[\"berry-cccccccc\",\"c-old\"]"#
         )
         #expect(options.prefix(2) == [
             CatalogOption(value: nil, label: "Default"),
-            CatalogOption(value: #"[\"hapi-cccccccc\",\"c-old\"]"#, label: #"[\"hapi-cccccccc\",\"c-old\"]"#),
+            CatalogOption(value: #"[\"berry-cccccccc\",\"c-old\"]"#, label: #"[\"berry-cccccccc\",\"c-old\"]"#),
         ])
         #expect(options.count == 6)
     }
@@ -181,7 +181,7 @@ struct ModelCatalogPickerTests {
     @Test func aRememberedModelStaysVisibleWhenTheListCannotBeRead() {
         // A dsh pair as it is stored (the suite's other ids are opaque and
         // need not parse); this one is named, so it has to.
-        let bSecond = #"["hapi-bbbbbbbb","b-second"]"#
+        let bSecond = #"["berry-bbbbbbbb","b-second"]"#
         // The form remembers a model the user picked last time (a draft, the
         // launch default). While the machine's list is not read — still
         // loading, or not readable — Default stands in for the list, and
@@ -215,7 +215,7 @@ struct ModelCatalogPickerTests {
         // not added back (the form then puts the choice on Default).
         let catalog = dshCatalog()
         #expect(AgentModelCatalog.newSessionModelOptions(
-            flavor: .dsh, catalog: catalog, selectedModel: #"["hapi-cccccccc","c-old"]"#
+            flavor: .dsh, catalog: catalog, selectedModel: #"["berry-cccccccc","c-old"]"#
         ) == AgentModelCatalog.newSessionModelOptions(flavor: .dsh, response: catalog))
     }
 

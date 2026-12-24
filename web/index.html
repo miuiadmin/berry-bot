@@ -27,7 +27,7 @@
         <script>
             (function () {
                 try {
-                    var raw = localStorage.getItem('hapi-font-scale')
+                    var raw = localStorage.getItem('berry-font-scale')
                     var scale = Number(raw)
                     if (scale === 0.8 || scale === 0.9 || scale === 1 || scale === 1.1 || scale === 1.2) {
                         document.documentElement.style.setProperty('--app-font-scale', String(scale))
@@ -63,7 +63,7 @@
 
                 function getInitialScheme() {
                     try {
-                        var appearance = localStorage.getItem('hapi-appearance')
+                        var appearance = localStorage.getItem('berry-appearance')
                         if (appearance === 'dark' || appearance === 'light' || appearance === 'oled') return appearance
                     } catch (error) {
                         // Ignore storage errors.
@@ -77,7 +77,7 @@
                 var scheme = getInitialScheme()
                 var colorTheme = 'default'
                 try {
-                    var storedColorTheme = localStorage.getItem('hapi-color-theme')
+                    var storedColorTheme = localStorage.getItem('berry-color-theme')
                     if (storedColorTheme && themeBackgrounds[storedColorTheme]) colorTheme = storedColorTheme
                 } catch (error) {
                     // Ignore storage errors.

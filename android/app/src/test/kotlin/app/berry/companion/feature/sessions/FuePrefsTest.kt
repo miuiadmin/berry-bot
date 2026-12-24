@@ -34,23 +34,23 @@ class FuePrefsTest {
 
     @Test
     fun `the storage keys are the web's own localStorage keys`() {
-        assertEquals("hapi.fue.v1.session-list-view-menu", FueFeature.SESSION_LIST_VIEW_MENU.storageKey)
-        assertEquals("hapi.fue.v1.session-list-search-scope", FueFeature.SESSION_LIST_SEARCH_SCOPE.storageKey)
-        assertEquals(FueFeature.SESSION_LIST_VIEW_MENU, FueFeature.fromStorageKey("hapi.fue.v1.session-list-view-menu"))
-        assertEquals(null, FueFeature.fromStorageKey("hapi.fue.v1.something-else"))
+        assertEquals("berry.fue.v1.session-list-view-menu", FueFeature.SESSION_LIST_VIEW_MENU.storageKey)
+        assertEquals("berry.fue.v1.session-list-search-scope", FueFeature.SESSION_LIST_SEARCH_SCOPE.storageKey)
+        assertEquals(FueFeature.SESSION_LIST_VIEW_MENU, FueFeature.fromStorageKey("berry.fue.v1.session-list-view-menu"))
+        assertEquals(null, FueFeature.fromStorageKey("berry.fue.v1.something-else"))
     }
 
     @Test
     fun `the composer and rename features carry the web's keys`() {
         // P6l: the four features web `useFue` introduces in the composer and the
-        // rename dialog, under the same `hapi.fue.v1.*` keys.
-        assertEquals("hapi.fue.v1.rich-composer-mentions", FueFeature.RICH_COMPOSER_MENTIONS.storageKey)
-        assertEquals("hapi.fue.v1.scratchlist-toggle", FueFeature.SCRATCHLIST_TOGGLE.storageKey)
-        assertEquals("hapi.fue.v1.composer-terminal-to-agent", FueFeature.COMPOSER_TERMINAL_TO_AGENT.storageKey)
-        assertEquals("hapi.fue.v1.session-title-lock", FueFeature.SESSION_TITLE_LOCK.storageKey)
+        // rename dialog, under the same `berry.fue.v1.*` keys.
+        assertEquals("berry.fue.v1.rich-composer-mentions", FueFeature.RICH_COMPOSER_MENTIONS.storageKey)
+        assertEquals("berry.fue.v1.scratchlist-toggle", FueFeature.SCRATCHLIST_TOGGLE.storageKey)
+        assertEquals("berry.fue.v1.composer-terminal-to-agent", FueFeature.COMPOSER_TERMINAL_TO_AGENT.storageKey)
+        assertEquals("berry.fue.v1.session-title-lock", FueFeature.SESSION_TITLE_LOCK.storageKey)
         for (feature in FueFeature.entries) {
             assertEquals(feature, FueFeature.fromStorageKey(feature.storageKey))
-            assertTrue(feature.storageKey.startsWith("hapi.fue.v1."), "${feature.name} is not under the web prefix")
+            assertTrue(feature.storageKey.startsWith("berry.fue.v1."), "${feature.name} is not under the web prefix")
         }
         // Six features, six distinct keys.
         assertEquals(FueFeature.entries.size, FueFeature.entries.map { it.storageKey }.toSet().size)

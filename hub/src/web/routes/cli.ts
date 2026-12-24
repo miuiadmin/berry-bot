@@ -105,7 +105,7 @@ export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<Cl
     const app = new Hono<CliEnv>()
 
     app.use('*', async (c, next) => {
-        c.header('X-Hapi-Protocol-Version', String(PROTOCOL_VERSION))
+        c.header('X-Berry-Protocol-Version', String(PROTOCOL_VERSION))
         c.header(API_VERSION_HEADER, String(API_VERSION))
 
         const raw = c.req.header('authorization')

@@ -46,7 +46,7 @@ function hasTruncation(value: unknown): boolean {
     const pending = [value]
     while (pending.length > 0) {
         const item = pending.pop()
-        if (typeof item === 'string' && /…\[(?:berry|hapi): truncated \d+ chars\]…/.test(item)) return true
+        if (typeof item === 'string' && /…\[berry: truncated \d+ chars\]…/.test(item)) return true
         if (item && typeof item === 'object') {
             for (const child of Object.values(item)) pending.push(child)
         }
@@ -191,7 +191,7 @@ export function projectDshForkProof(
             const invalidUserShape = body.type !== 'text' || !onlyKeys(body, ['type', 'text', 'attachments'])
                 || (body.attachments !== undefined && (!Array.isArray(body.attachments) || body.attachments.length > 0))
                 || !onlyKeys(meta, ['sentFrom', 'deliveryMode', 'translationFailed'])
-                || typeof meta.sentFrom !== 'string' || !meta.sentFrom || meta.sentFrom === 'hapi-system'
+                || typeof meta.sentFrom !== 'string' || !meta.sentFrom || meta.sentFrom === 'berry-system'
                 || (meta.deliveryMode !== undefined && meta.deliveryMode !== 'queue')
                 || !row.localId
             if (invalidUserShape) {

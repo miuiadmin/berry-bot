@@ -115,7 +115,7 @@ Removal takes effect immediately on every device that signed in with it.
 ## Native apps
 
 Pair the iOS or Android app by scanning the hub's QR code, opening a
-`berrybot://bind?hub=<url>&code=<access-token>` link (legacy `hapicompanion://bind` links are also accepted), or typing the hub
+`berrybot://bind?hub=<url>&code=<access-token>` link (legacy `berrycompanion://bind` links are also accepted), or typing the hub
 URL and access token. Use an HTTPS hub URL; Android rejects HTTP. See
 [Native apps → Pair with your hub](./native-apps.md#pair-with-your-hub).
 

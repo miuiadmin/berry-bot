@@ -7,8 +7,8 @@ import {
 } from '@/components/ToolCard/workflowParse'
 
 describe('stripWorkflowTruncationMarkers', () => {
-    it.each(['berry', 'hapi'])('strips %s truncation markers anywhere in the payload', (brand) => {
-        const script = `phase('A')\nconst x = 1 [${brand}: truncated 4096 chars]`
+    it('strips berry truncation markers anywhere in the payload', () => {
+        const script = `phase('A')\nconst x = 1 [berry: truncated 4096 chars]`
         expect(stripWorkflowTruncationMarkers(script)).toEqual({
             script: "phase('A')\nconst x = 1 ",
             truncated: true
@@ -64,7 +64,7 @@ describe('parseWorkflowInput phases', () => {
     it('marks run_in_background and truncation markers', () => {
         const plan = parseWorkflowInput({
             run_in_background: true,
-            script: "phase('A') [hapi: truncated 9999 chars]"
+            script: "phase('A') [berry: truncated 9999 chars]"
         })
         expect(plan?.background).toBe(true)
         expect(plan?.truncated).toBe(true)
@@ -152,11 +152,11 @@ describe('parseWorkflowResult', () => {
     })
 
     it('keeps a truncated return value readable and marker-free', () => {
-        const result = 'workflow "x" completed (2 agents)\nReturn value:\n```json\n{"half": " [hapi: truncated 512 chars]'
+        const result = 'workflow "x" completed (2 agents)\nReturn value:\n```json\n{"half": " [berry: truncated 512 chars]'
         const outcome = parseWorkflowResult(result)
         expect(outcome?.kind).toBe('completed')
         if (outcome?.kind === 'completed') {
-            expect(outcome.returnValue).not.toMatch(/hapi: truncated/)
+            expect(outcome.returnValue).not.toMatch(/berry: truncated/)
             expect(outcome.returnValue).toContain('"half"')
         }
     })

@@ -114,7 +114,7 @@ describe('Claude import across a resume', () => {
         expect(first).toMatchObject({ action: 'created', appended: 2 })
 
         // The resume rotated the native id; the live machinery records it.
-        const session = store.sessions.getSessionByNamespace(first.hapiSessionId!, 'default')!
+        const session = store.sessions.getSessionByNamespace(first.berrySessionId!, 'default')!
         store.sessions.updateSessionMetadata(
             session.id,
             { ...(session.metadata as Record<string, unknown>), claudeSessionId: RESUMED_SESSION, claudeSessionIdHistory: [FIRST_SESSION] },
@@ -128,7 +128,7 @@ describe('Claude import across a resume', () => {
             transcript: resumed,
             machine: machine()
         })
-        expect(outcome).toMatchObject({ hapiSessionId: session.id, action: 'updated', appended: resumed.messages.length - 2 })
+        expect(outcome).toMatchObject({ berrySessionId: session.id, action: 'updated', appended: resumed.messages.length - 2 })
     })
 
     it('still rejects a copied entry whose message content changed', async () => {
@@ -139,7 +139,7 @@ describe('Claude import across a resume', () => {
             transcript: transcriptOf(FIRST_SESSION, readEntries('0-say-lol-session.jsonl')),
             machine: machine()
         })
-        const session = store.sessions.getSessionByNamespace(first.hapiSessionId!, 'default')!
+        const session = store.sessions.getSessionByNamespace(first.berrySessionId!, 'default')!
         store.sessions.updateSessionMetadata(
             session.id,
             { ...(session.metadata as Record<string, unknown>), claudeSessionId: RESUMED_SESSION, claudeSessionIdHistory: [FIRST_SESSION] },

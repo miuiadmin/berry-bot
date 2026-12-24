@@ -82,7 +82,7 @@ describe('buildBerryMcpBridge skill lookup config', () => {
             '--berry-session-id',
             'hub-session-1',
         ])
-        expect(bridge.mcpServers.hapi.tools).toEqual({
+        expect(bridge.mcpServers.berry.tools).toEqual({
             link_pr: { approval_mode: 'prompt' },
             display_image: { approval_mode: 'prompt' },
             display_video: { approval_mode: 'prompt' },
@@ -97,7 +97,7 @@ describe('buildBerryMcpBridge skill lookup config', () => {
 
     it('prompts for link_pr so read-only mode still consults the permission handler', async () => {
         const bridge = await buildBerryMcpBridge(createClient())
-        const tools = bridge.mcpServers.hapi.tools
+        const tools = bridge.mcpServers.berry.tools
 
         expect(tools).toMatchObject({
             link_pr: { approval_mode: 'prompt' },
@@ -117,7 +117,7 @@ describe('buildBerryMcpBridge skill lookup config', () => {
             '--berry-session-id',
             'hub-session-1',
         ])
-        expect(bridge.mcpServers.hapi.tools).toEqual({
+        expect(bridge.mcpServers.berry.tools).toEqual({
             link_pr: { approval_mode: 'prompt' },
             display_image: { approval_mode: 'prompt' },
             display_video: { approval_mode: 'prompt' },
@@ -163,7 +163,7 @@ describe('buildBerryMcpBridge skill lookup config', () => {
         })
         const toolsFlagIdx = harness.cliArgs.indexOf('--tools')
         expect(harness.cliArgs[toolsFlagIdx + 1]).toBe('change_title,session_job,skill_lookup')
-        expect(bridge.mcpServers.hapi.tools).toEqual({
+        expect(bridge.mcpServers.berry.tools).toEqual({
             change_title: { approval_mode: 'approve' },
             session_job: { approval_mode: 'approve' },
             skill_lookup: { approval_mode: 'approve' }
@@ -182,7 +182,7 @@ describe('buildBerryMcpBridge bot peer tools', () => {
 
     it('auto-approves the peer MCP tools for a bot home chat', async () => {
         const bridge = await buildBerryMcpBridge({ ...createClient(), botId: 'bot-1', getMetadata: () => ({ name: 'Ops' }) } as unknown as ApiSessionClient)
-        const tools = bridge.mcpServers.hapi.tools as Record<string, { approval_mode: string }>
+        const tools = bridge.mcpServers.berry.tools as Record<string, { approval_mode: string }>
         expect(tools).toMatchObject({
             list_peers: { approval_mode: 'approve' },
             ping_peer: { approval_mode: 'approve' },
@@ -194,7 +194,7 @@ describe('buildBerryMcpBridge bot peer tools', () => {
 
     it('keeps the peer tools prompting for an ordinary session', async () => {
         const bridge = await buildBerryMcpBridge(createClient())
-        const tools = bridge.mcpServers.hapi.tools as Record<string, { approval_mode: string }>
+        const tools = bridge.mcpServers.berry.tools as Record<string, { approval_mode: string }>
         expect(tools.list_peers).toEqual({ approval_mode: 'approve' })
         expect(tools).not.toHaveProperty('ping_peer')
         expect(tools).not.toHaveProperty('inspect_peer')

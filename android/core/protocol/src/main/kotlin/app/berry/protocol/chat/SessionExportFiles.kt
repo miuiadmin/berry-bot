@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** `SessionExportFormat` — JSON (lossless) or Markdown (readable). */
 enum class SessionExportFormat(
-    /** `hapi.sessionExportFormat` persistence value. */
+    /** `berry.sessionExportFormat` persistence value. */
     val storageValue: String,
     val extension: String,
     /** Intent/SAF mime (no `;charset` suffix — Android parses these itself). */

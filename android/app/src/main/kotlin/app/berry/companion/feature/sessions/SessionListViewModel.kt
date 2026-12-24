@@ -384,7 +384,7 @@ data class SessionListUiState(
     val searchMatchMode: SessionSearchMatchMode = SessionSearchMatchMode.DEFAULT,
     /** Message-content search state (web `contentSearch*` + the response). */
     val contentSearch: ContentSearchState = ContentSearchState.Idle,
-    /** Smooth list indicators (Display settings, web `hapi-smooth-list-indicators`; on by default). */
+    /** Smooth list indicators (Display settings, web `berry-smooth-list-indicators`; on by default). */
     val smoothIndicators: Boolean = true,
     /**
      * The web's `isFiltering` over the whole page (see [SessionListViewModel.isFiltering]):
@@ -637,7 +637,7 @@ class SessionListViewModel(
     private val compactRowsFlow: Flow<Boolean> = flowOf(false),
     /** Presence badge visibility on session icon. */
     private val showPresenceBadgeFlow: Flow<Boolean> = flowOf(true),
-    /** Smooth list indicators (Display settings, web `hapi-smooth-list-indicators`; on by default). */
+    /** Smooth list indicators (Display settings, web `berry-smooth-list-indicators`; on by default). */
     private val smoothIndicatorsFlow: Flow<Boolean> = flowOf(true),
     /** "Sessions Before Folding" of Display settings (web `sessionPreviewLimit`). */
     private val sessionPreviewLimit: Flow<Int> = flowOf(DisplaySettings.DEFAULT_SESSION_PREVIEW_LIMIT),
@@ -1165,8 +1165,8 @@ class SessionListViewModel(
         displayPrefs?.let { prefs ->
             scope.launch { prefs.grouped.collect { grouped.value = it } }
         }
-        // Persisted view filters (web `hapi-session-list-status` /
-        // `hapi-session-list-unread-only`): a store that reports them drives
+        // Persisted view filters (web `berry-session-list-status` /
+        // `berry-session-list-unread-only`): a store that reports them drives
         // the sheet conditions, local writes echo through the flow, and a
         // fresh ViewModel (process death) restores them. The transient
         // default (null emission) keeps the in-memory behavior of surfaces
@@ -1957,13 +1957,13 @@ class SessionListViewModel(
         dateRange.value = null
     }
 
-    /** Web "Show" filter — persisted when the store reports it (web `hapi-session-list-status`). */
+    /** Web "Show" filter — persisted when the store reports it (web `berry-session-list-status`). */
     fun setStatusFilter(status: SessionListStatus) {
         statusFilter.value = status
         scope.launch { runCatching { orderStore.setStatus(status) } }
     }
 
-    /** Web "Unread only" lens — persisted when the store reports it (web `hapi-session-list-unread-only`). */
+    /** Web "Unread only" lens — persisted when the store reports it (web `berry-session-list-unread-only`). */
     fun setUnreadOnly(enabled: Boolean) {
         unreadOnly.value = enabled
         scope.launch { runCatching { orderStore.setUnreadOnly(enabled) } }

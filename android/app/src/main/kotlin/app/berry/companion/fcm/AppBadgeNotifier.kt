@@ -77,7 +77,7 @@ internal class AppBadgeNotifier(context: Context) {
     }
 
     companion object {
-        internal const val TAG = "hapi-local-unread-badge"
+        internal const val TAG = "berry-local-unread-badge"
         internal const val NOTIFICATION_ID = 0x4842 // HB; distinct from the FCM slot and all its tags.
     }
 }

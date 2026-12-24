@@ -132,7 +132,7 @@ export async function run(name: string, binary?: string) {
         writeFileSync(join(out, 'catalog-ready'), '')
         await wait('catalog acknowledgement', () => reached(hub.rows,
             { event: 'update-metadata', contains: '"slashCommands"', result: 'success' }))
-        const endpoint = new URL((hub.session.metadata as unknown as { hapiMcpUrl: string }).hapiMcpUrl)
+        const endpoint = new URL((hub.session.metadata as unknown as { berryMcpUrl: string }).berryMcpUrl)
         assert.equal(endpoint.hostname, '127.0.0.1')
         const mcpPort = Number(endpoint.port)
         const probe = connect(mcpPort, '127.0.0.1')

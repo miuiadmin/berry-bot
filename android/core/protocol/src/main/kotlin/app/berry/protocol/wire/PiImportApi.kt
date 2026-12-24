@@ -27,7 +27,7 @@ data class PiLocalSessionSummary(
     val messageCount: Long? = null,
     /** Present once this local session was already imported into Berry. */
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionId")
+    @JsonNames("berrySessionId")
     val berrySessionId: String? = null,
     /**
      * `'importing' | 'complete' | 'failed' | 'diverged'` — raw enum-string;
@@ -85,7 +85,7 @@ data class PiImportError(
 data class PiImportResult(
     val piSessionId: String,
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionId")
+    @JsonNames("berrySessionId")
     val berrySessionId: String? = null,
     /** `'created' | 'updated' | 'unchanged'` — raw enum-string. */
     val action: String? = null,

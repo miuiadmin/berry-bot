@@ -208,7 +208,7 @@ test('hides markdown table scrollbars in the shared image export', async ({ page
 })
 
 test('localizes the share dialog actions in Chinese', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi-lang', 'zh-CN'))
+    await page.addInitScript(() => localStorage.setItem('berry-lang', 'zh-CN'))
     await page.goto('/e2e-fixtures/share-turn-fixture.html')
     await page.getByRole('button', { name: 'Open share preview' }).click()
 
@@ -231,7 +231,7 @@ test('aligns the generated watermark to the bottom right', async ({ page }) => {
 })
 
 test('matches configured session-header metadata in the share preview', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi-session-header-metadata', JSON.stringify({
+    await page.addInitScript(() => localStorage.setItem('berry-session-header-metadata', JSON.stringify({
         showLabels: false,
         agent: false,
         model: false,

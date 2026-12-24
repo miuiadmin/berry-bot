@@ -43,10 +43,10 @@ object TelemetryContract {
     const val MAX_TEXT_FIELD = 1024
 
     /** The SDK sends this header; hub middleware and web fetch wrapper both exempt it (self-excitation guard). */
-    const val SELF_HEADER = "x-hapi-telemetry"
+    const val SELF_HEADER = "x-berry-telemetry"
 
     /** Web-generated, hub-echoed pairing key of the two perf planes. */
-    const val TRACE_HEADER = "x-hapi-trace-id"
+    const val TRACE_HEADER = "x-berry-trace-id"
 
     // --- queue / flush constants (web `lib/telemetry/state.ts`) ---------------
 

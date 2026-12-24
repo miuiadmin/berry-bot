@@ -46,10 +46,11 @@ async function setupService(overrides?: Partial<HubUpgradeServiceOptions> & { ma
     const aborted: string[] = []
     const options: HubUpgradeServiceOptions = {
         dataDir: dir,
+        databasePath: join(dir, 'berry.db'),
         publicBaseUrl: 'https://berry.example',
         healthUrl: 'http://127.0.0.1:3006/health',
-        binaryPath: join(dir, 'hapi-bin'),
-        serviceName: 'hapi-hub',
+        binaryPath: join(dir, 'berry-bin'),
+        serviceName: 'berry-hub',
         gateFile: null,
         store,
         abortSession: async (sessionId) => {
@@ -101,7 +102,7 @@ describe('HubUpgradeService', () => {
             const plan = JSON.parse(readFileSync(launched[0]!.planPath, 'utf8'))
             expect(plan.targetVersion).toBe(TARGET_VERSION)
             expect(plan.mode).toBe('forced')
-            expect(plan.binaryPath).toBe(join(dir, 'hapi-bin'))
+            expect(plan.binaryPath).toBe(join(dir, 'berry-bin'))
             const staged = readFileSync(join(dir, 'hub-upgrade', 'staging', 'berry-bot'))
             expect(staged.toString()).toBe('new-core-binary')
         } finally {

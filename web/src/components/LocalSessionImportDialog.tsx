@@ -155,7 +155,7 @@ export function LocalSessionImportDialog(props: {
                                             <span className="min-w-0 flex-1">
                                                 <span className="flex items-center gap-2 text-sm font-medium text-[var(--app-fg)]">
                                                     <span className="truncate">{session.title}</span>
-                                                    {session.hapiSessionId ? <span className="rounded bg-[var(--app-subtle-bg)] px-1.5 py-0.5 text-[10px] text-[var(--app-hint)]">{labels.imported}</span> : null}
+                                                    {session.berrySessionId ? <span className="rounded bg-[var(--app-subtle-bg)] px-1.5 py-0.5 text-[10px] text-[var(--app-hint)]">{labels.imported}</span> : null}
                                                     {session.importState === 'diverged' || session.importState === 'failed' ? (
                                                         labels.needsAttention ? <span className="text-[10px] text-red-600">{labels.needsAttention}</span> : null
                                                     ) : null}

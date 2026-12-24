@@ -36,7 +36,7 @@ const INTERACTIVE_COMPLETED_REQUEST_TOOLS: ReadonlySet<string> = new Set([
     'AskUserQuestion',
     'ask_user_question',
     'CursorAskQuestion',
-    'mcp__hapi__ask_user_question',
+    'mcp__berry__ask_user_question',
     'request_user_input',
     'ExitPlanMode',
     'exit_plan_mode',

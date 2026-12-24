@@ -50,7 +50,7 @@ test('keeps the confirm button accessible as Fork', async ({ page }) => {
 })
 
 test('localizes the dialog in Chinese', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi-lang', 'zh-CN'))
+    await page.addInitScript(() => localStorage.setItem('berry-lang', 'zh-CN'))
     await openFixture(page)
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: '从这里开始一个新会话' })).toBeVisible()

@@ -19,7 +19,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * Code-wrap pref round-trips against a real temp-file Preferences DataStore
  * (pure JVM), including the cold-start reload path. Web parity: localStorage
- * `hapi-code-wrap` absent = wrap off (ThemePrefsTest pattern).
+ * `berry-code-wrap` absent = wrap off (ThemePrefsTest pattern).
  */
 class CodeWrapPrefsTest {
 

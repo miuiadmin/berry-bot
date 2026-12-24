@@ -427,7 +427,7 @@ hub's token deduplication; later token rotations reuse the ID/key. On start,
 pairing, token rotation and worker retries, registrations refresh
 automatically. Sign-out unregisters before wiping that hub's credentials.
 
-Relay messages carry only `hapi_v`/`hapi_e`. AES-256-GCM decryption uses the
+Relay messages carry only `berry_v`/`berry_e`. AES-256-GCM decryption uses the
 same golden vector as iOS; notification content is unavailable to the relay
 and Google. Failed decrypts are dropped. Direct private FCM retains its
 existing unwrapped data payload. Rendering, foreground-chat suppression,
@@ -1428,10 +1428,10 @@ web says it: a toast over the top of the page (web `lib/toast-context.tsx`,
     field (88 tall, 12dp corners, on the tool card's ground). It may always
     be skipped — the skip is the answer "no" — and goes back and on with
     "← Prev" and "Next →". A native DSH question (the pending request's
-    arguments stamped `hapiDshQuestionVersion: 1`) skips just its own step
+    arguments stamped `berryDshQuestionVersion: 1`) skips just its own step
     instead: Skip marks the step skipped, moves to the next (or submits on
     the last), and the batch carries the reversible structured encoding —
-    `__hapi_dsh_ask_user_v1`, a single-element JSON string array of
+    `__berry_dsh_ask_user_v1`, a single-element JSON string array of
     `{index: {selected, custom?}}` beside the legacy flat map, so an older
     Hub keeps working — while the reducer correlates the request by tool call
     id, keeps an old-window pending card answerable, and the settled card

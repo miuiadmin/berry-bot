@@ -197,12 +197,12 @@ data class SessionTaskDeleteResponse(
 /**
  * localId prefix of the messages a session task inserts
  * (`SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX`, `shared/src/sessionTasks.ts`):
- * `hapi-task:<taskId>:<runNumber>`. A row with such a localId is the task's
+ * `berry-task:<taskId>:<runNumber>`. A row with such a localId is the task's
  * to manage, not the user's: it offers Skip (an ordinary cancel), never
  * Edit, Steer, or a manual "send now" (web `queuedMessageActions.tsx`
  * `fromTask`).
  */
-const val SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = "hapi-task:"
+const val SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX = "berry-task:"
 
 /** Whether [localId] names a message a session task inserted (web `isSessionTaskMessageLocalId`). */
 fun isSessionTaskMessageLocalId(localId: String?): Boolean =

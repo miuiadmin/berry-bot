@@ -25,28 +25,28 @@ describe('bot allowed tools', () => {
     })
 
     it('names the peer MCP tools only when the session registered them', () => {
-        expect(botPeerMcpAllowedTools()).toEqual(['mcp__hapi__spawn_peer', 'mcp__hapi__ping_peer', 'mcp__hapi__inspect_peer'])
-        expect(botPeerMcpAllowedTools(['list_peers', 'ping_peer', 'session_job'])).toEqual(['mcp__hapi__ping_peer'])
+        expect(botPeerMcpAllowedTools()).toEqual(['mcp__berry__spawn_peer', 'mcp__berry__ping_peer', 'mcp__berry__inspect_peer'])
+        expect(botPeerMcpAllowedTools(['list_peers', 'ping_peer', 'session_job'])).toEqual(['mcp__berry__ping_peer'])
         expect(botPeerMcpAllowedTools([])).toEqual([])
     })
 
     it('appends the peer tools and the shell rules for a bot session and leaves an ordinary session unchanged', () => {
-        const base = ['mcp__hapi__list_peers', 'mcp__hapi__session_job']
+        const base = ['mcp__berry__list_peers', 'mcp__berry__session_job']
         const registered = ['list_peers', 'ping_peer', 'inspect_peer', 'spawn_peer', 'session_job']
         expect(withBotCliAllowedTools(base, true, { registeredToolNames: registered })).toEqual([
             ...base,
-            'mcp__hapi__spawn_peer',
-            'mcp__hapi__ping_peer',
-            'mcp__hapi__inspect_peer',
+            'mcp__berry__spawn_peer',
+            'mcp__berry__ping_peer',
+            'mcp__berry__inspect_peer',
             ...BOT_BERRY_CLI_ALLOWED_TOOLS
         ])
         expect(withBotCliAllowedTools(base, false, { registeredToolNames: registered })).toEqual(base)
     })
 
     it('advertises no stale peer tool when the session has peer tools off', () => {
-        const result = withBotCliAllowedTools(['mcp__hapi__session_job'], true, { registeredToolNames: ['session_job'] })
-        expect(result).toEqual(['mcp__hapi__session_job', ...BOT_BERRY_CLI_ALLOWED_TOOLS])
-        expect(result.filter((rule) => rule.startsWith('mcp__hapi__'))).toEqual(['mcp__hapi__session_job'])
+        const result = withBotCliAllowedTools(['mcp__berry__session_job'], true, { registeredToolNames: ['session_job'] })
+        expect(result).toEqual(['mcp__berry__session_job', ...BOT_BERRY_CLI_ALLOWED_TOOLS])
+        expect(result.filter((rule) => rule.startsWith('mcp__berry__'))).toEqual(['mcp__berry__session_job'])
     })
 
     it('returns a new array, de-duplicates and tolerates an empty base', () => {

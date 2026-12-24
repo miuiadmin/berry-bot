@@ -186,11 +186,11 @@ describe('mapAgyToolCall', () => {
 
     it('maps call_mcp_tool to the mcp card, parsing string arguments', () => {
         expect(mapAgyToolCall(call('call_mcp_tool', {
-            ServerName: 'hapi', ToolName: 'change_title', Arguments: { title: 'T' }
-        }))).toMatchObject({ name: 'mcp__hapi__change_title', input: { title: 'T' } });
+            ServerName: 'berry', ToolName: 'change_title', Arguments: { title: 'T' }
+        }))).toMatchObject({ name: 'mcp__berry__change_title', input: { title: 'T' } });
         expect(mapAgyToolCall(call('call_mcp_tool', {
-            ServerName: 'hapi', ToolName: 'change_title', Arguments: '{"title":"S"}'
-        }))).toMatchObject({ name: 'mcp__hapi__change_title', input: { title: 'S' } });
+            ServerName: 'berry', ToolName: 'change_title', Arguments: '{"title":"S"}'
+        }))).toMatchObject({ name: 'mcp__berry__change_title', input: { title: 'S' } });
     });
 
     it('leaves unknown agy tools, ask_question and calls without a native name alone', () => {

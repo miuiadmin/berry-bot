@@ -553,7 +553,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
             }
             const inputWithVersion = {
                 ...(isObject(input) && !Array.isArray(input) ? input : {}),
-                hapiDshQuestionVersion: 1
+                berryDshQuestionVersion: 1
             }
             const id = this.registerAskUser(inputWithVersion, outcome => {
                 this.nativeAskIds.delete(id)

@@ -5,4 +5,4 @@
  * not rebind (they would keep live state under the old id) omit it and get the
  * plain 404 for a merged-away id. CLI REST routes always follow redirects.
  */
-export const FOLLOW_SESSION_REDIRECTS_HEADER = 'x-hapi-follow-session-redirects'
+export const FOLLOW_SESSION_REDIRECTS_HEADER = 'x-berry-follow-session-redirects'

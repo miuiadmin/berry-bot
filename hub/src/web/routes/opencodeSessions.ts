@@ -11,12 +11,12 @@ import { importLocalTranscript, type LocalImportLaunchConfig } from './localSess
 import { OPENCODE_LOCAL_SESSION_SOURCE } from './localSessions/sources'
 
 export type OpencodeSessionListItem = OpencodeLocalSessionSummary & {
-    hapiSessionId?: string
+    berrySessionId?: string
 }
 
 export type OpencodeImportResult = {
     opencodeSessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -84,7 +84,7 @@ export async function importOpencodeSession(options: {
     })
     return {
         opencodeSessionId: outcome.sessionId,
-        ...(outcome.hapiSessionId !== undefined ? { hapiSessionId: outcome.hapiSessionId } : {}),
+        ...(outcome.berrySessionId !== undefined ? { berrySessionId: outcome.berrySessionId } : {}),
         ...(outcome.action !== undefined ? { action: outcome.action } : {}),
         ...(outcome.appended !== undefined ? { appended: outcome.appended } : {}),
         ...(outcome.error !== undefined ? { error: outcome.error } : {})
@@ -108,7 +108,7 @@ export function createOpencodeSessionRoutes(options: {
             const imported = importedByOpencodeId.get(summary.id)
             return {
                 ...summary,
-                ...(imported ? { hapiSessionId: imported.id } : {})
+                ...(imported ? { berrySessionId: imported.id } : {})
             }
         })
         return c.json({ success: true, sessions, machineId: machine.id })

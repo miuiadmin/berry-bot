@@ -159,14 +159,14 @@ describe('generic Pi import route', () => {
                 method: 'POST',
                 body: JSON.stringify({ sessionIds: ['native-1'] })
             })
-            return (await response.json() as { results: Array<{ hapiSessionId?: string; action?: string }> }).results[0]!
+            return (await response.json() as { results: Array<{ berrySessionId?: string; action?: string }> }).results[0]!
         }
         const first = await importOnce()
         expect(first.action).toBe('created')
 
         // The session continues in Berry Bot: the live Pi machinery stores the turn
         // under a Berry Bot local id and maps it to its native entry.
-        const session = store.sessions.getSessionByNamespace(first.hapiSessionId!, 'default')!
+        const session = store.sessions.getSessionByNamespace(first.berrySessionId!, 'default')!
         store.messages.addMessage(session.id, userContent('continued in Berry Bot'), 'berry-live-1')
         const metadata = session.metadata as Record<string, unknown>
         store.sessions.updateSessionMetadata(session.id, {
@@ -227,7 +227,7 @@ describe('generic Pi import route', () => {
         expect(store.messages.getAllMessages(stored.id)).toHaveLength(1)
     })
 
-    it('reports already_in_hapi for a Berry Bot-created session', async () => {
+    it('reports already_in_berry for a Berry Bot-created session', async () => {
         const { app, store } = harness()
         stores.push(store)
         const created = store.sessions.getOrCreateSession('berry-native', {
@@ -240,8 +240,8 @@ describe('generic Pi import route', () => {
             method: 'POST',
             body: JSON.stringify({ sessionIds: ['native-1'] })
         })
-        const body = await response.json() as { results: Array<{ error?: { code: string }; hapiSessionId?: string }> }
-        expect(body.results[0]).toMatchObject({ hapiSessionId: created.id, error: { code: 'already_in_hapi' } })
+        const body = await response.json() as { results: Array<{ error?: { code: string }; berrySessionId?: string }> }
+        expect(body.results[0]).toMatchObject({ berrySessionId: created.id, error: { code: 'already_in_berry' } })
         expect(store.messages.getAllMessages(created.id)).toHaveLength(1)
     })
 
@@ -330,7 +330,7 @@ describe('generic OpenCode import route', () => {
         for (const store of stores.splice(0)) store.close()
     })
 
-    it('reports already_in_hapi for a Berry Bot-created session', async () => {
+    it('reports already_in_berry for a Berry Bot-created session', async () => {
         const { app, store } = harness({
             transcripts: [opencodeTranscript('native-oc', ['native history'])],
             summaries: [{
@@ -353,8 +353,8 @@ describe('generic OpenCode import route', () => {
             method: 'POST',
             body: JSON.stringify({ sessionIds: ['native-oc'] })
         })
-        const body = await response.json() as { results: Array<{ error?: { code: string }; hapiSessionId?: string }> }
-        expect(body.results[0]).toMatchObject({ hapiSessionId: created.id, error: { code: 'already_in_hapi' } })
+        const body = await response.json() as { results: Array<{ error?: { code: string }; berrySessionId?: string }> }
+        expect(body.results[0]).toMatchObject({ berrySessionId: created.id, error: { code: 'already_in_berry' } })
         expect(store.messages.getAllMessages(created.id)).toHaveLength(1)
     })
 })

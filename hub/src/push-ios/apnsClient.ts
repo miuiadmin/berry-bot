@@ -62,7 +62,7 @@ export class ApnsJwtProvider {
  * device's Notification Service Extension cannot run (or decryption fails),
  * iOS still shows "Berry Bot / New activity" instead of leaking nothing at all.
  * `mutable-content: 1` is what invokes the extension so it can decrypt
- * `hapi.e` and replace title/body with the real content.
+ * `berry.e` and replace title/body with the real content.
  */
 export function buildApnsRequestBody(envelope: string): Record<string, unknown> {
     return {
@@ -71,7 +71,7 @@ export function buildApnsRequestBody(envelope: string): Record<string, unknown> 
             alert: { title: 'Berry Bot', body: 'New activity' },
             sound: 'default'
         },
-        hapi: { v: 1, e: envelope }
+        berry: { v: 1, e: envelope }
     }
 }
 

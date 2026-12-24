@@ -789,7 +789,7 @@ describe('SessionTaskRunner', () => {
             h.wake.hold = true
             const ticking = h.runner.tick()
             await Promise.resolve()
-            h.store.sessionTasks.markSent(created.id, { localId: 'hapi-task:elsewhere:1', nextRunAt: T0 + 10 * MINUTE, now: T0 })
+            h.store.sessionTasks.markSent(created.id, { localId: 'berry-task:elsewhere:1', nextRunAt: T0 + 10 * MINUTE, now: T0 })
             h.wake.release?.({ type: 'active' })
             await ticking
 

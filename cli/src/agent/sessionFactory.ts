@@ -436,7 +436,7 @@ export async function bootstrapLazySession(options: SessionBootstrapOptions): Pr
         onMaterialized: (materialized, snapshot) => {
             // Export only after the hub row exists. Exporting the provisional id at
             // bootstrap lets agents inherit BERRY_SESSION_ID before GET /api/sessions/:id
-            // can resolve (and before hapiMcpUrl is persisted) — #1119 / PR #1121 Major.
+            // can resolve (and before berryMcpUrl is persisted) — #1119 / PR #1121 Major.
             if (options.exportSessionEnv !== false) {
                 exportBerrySessionEnv(materialized.id)
                 exportBerryBotEnv((materialized as SessionBootstrapInfo).botId

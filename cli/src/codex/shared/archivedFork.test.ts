@@ -136,20 +136,20 @@ describe('archived fork workspace preflight', () => {
         vi.spyOn(ApiClient, 'create').mockResolvedValue({} as ApiClient)
         const connect = vi.spyOn(CodexAppServerClient.prototype, 'connect').mockRejectedValue(new Error('unexpected native startup'))
         const request = fixture().request
-        const target = join(home, 'hapi-archived-forks', `${request.operationId}.json`)
+        const target = join(home, 'berry-archived-forks', `${request.operationId}.json`)
         const journal: ArchivedForkJournal = { request, restoreRequired: kind === 'restore',
             forkIssued: kind === 'unconfirmed' || kind === 'known-child', done: false,
             ...(kind === 'known-child' ? { nativeSessionId: 'child' } : {}) }
         try {
             if (preflight === 'ownership') {
-                const owners = join(home, 'hapi-runtime-owners')
+                const owners = join(home, 'berry-runtime-owners')
                 await mkdir(owners, { recursive: true })
                 await writeFile(join(owners, 'live.json'), JSON.stringify({ id: 'other', pid: process.pid, marker: '',
                     endpoint: 'mock', command: 'codex', args: [], codexHome: codexHome(), hub: 'hub', authHash: 'hash',
                     sessions: { source: { threadId: request.sourceThreadId, namespace: 'ns', active: true } } }))
             }
             if (kind !== 'fresh') {
-                await mkdir(join(home, 'hapi-archived-forks'), { recursive: true })
+                await mkdir(join(home, 'berry-archived-forks'), { recursive: true })
                 await writeFile(target, JSON.stringify(journal))
             }
             expect(await forkArchivedCodex(request, async () => preflight !== 'policy')).toEqual({

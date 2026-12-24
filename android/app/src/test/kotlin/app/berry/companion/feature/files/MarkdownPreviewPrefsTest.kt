@@ -21,7 +21,7 @@ import org.junit.rules.TemporaryFolder
  * Markdown preview/source pref round-trips against a real temp-file
  * Preferences DataStore (pure JVM), including the cold-start reload path and
  * the web "normalize by absence" rule — web localStorage
- * `hapi.filePreview.markdownMode.v1` stores only the non-default Source
+ * `berry.filePreview.markdownMode.v1` stores only the non-default Source
  * choice, so an absent key always reads as Preview
  * (`file-markdown-preview.ts`).
  */

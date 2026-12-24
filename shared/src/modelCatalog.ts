@@ -28,8 +28,7 @@ export const MODEL_CATALOG_ID_PATTERN = /^m_[a-z0-9]{8}$/
 /** A route of the dsh `llm-pi-ai` plugin that stands for one catalog source. */
 export const CATALOG_DSH_ROUTE_PREFIX = 'berry-'
 /** The prefix builds before the rename wrote; still parsed, never emitted. */
-export const LEGACY_CATALOG_DSH_ROUTE_PREFIX = 'hapi-'
-export const CATALOG_DSH_ROUTE_PATTERN = /^(?:berry|hapi)-[a-z0-9]{8}$/
+export const CATALOG_DSH_ROUTE_PATTERN = /^berry-[a-z0-9]{8}$/
 
 /**
  * The address a dsh route to a gateway is written with, and the one the
@@ -46,9 +45,7 @@ export function dshRouteAddress(baseUrl: string, protocol: string | undefined): 
     return baseUrl.replace(/\/v1\/*$/i, '')
 }
 export const CATALOG_DSH_KEY_ENV_PREFIX = 'BERRY_DSH_KEY_'
-/** The variable names written before the rename; still accepted so an existing plan keeps working. */
-export const LEGACY_CATALOG_DSH_KEY_ENV_PREFIX = 'HAPI_DSH_KEY_'
-export const CATALOG_DSH_KEY_ENV_PATTERN = /^(?:BERRY|HAPI)_DSH_KEY_[a-z0-9]{8}$/
+export const CATALOG_DSH_KEY_ENV_PATTERN = /^BERRY_DSH_KEY_[a-z0-9]{8}$/
 
 export type ModelCatalogAgent = 'claude' | 'dsh'
 export const MODEL_CATALOG_AGENTS: readonly ModelCatalogAgent[] = ['claude', 'dsh']
@@ -1129,23 +1126,9 @@ export function catalogKeyEnvName(sourceId: string): string {
     return `${CATALOG_DSH_KEY_ENV_PREFIX}${sourceId.slice('src_'.length)}`
 }
 
-/** The name this build writes. A plan read from an older build may carry the legacy one. */
-export function canonicalCatalogRoute(route: string): string {
-    return route.startsWith(LEGACY_CATALOG_DSH_ROUTE_PREFIX)
-        ? `${CATALOG_DSH_ROUTE_PREFIX}${route.slice(LEGACY_CATALOG_DSH_ROUTE_PREFIX.length)}`
-        : route
-}
-
-/** The variable this build sets. Legacy names are accepted on read, mapped here on write. */
-export function canonicalCatalogKeyEnv(name: string): string {
-    return name.startsWith(LEGACY_CATALOG_DSH_KEY_ENV_PREFIX)
-        ? `${CATALOG_DSH_KEY_ENV_PREFIX}${name.slice(LEGACY_CATALOG_DSH_KEY_ENV_PREFIX.length)}`
-        : name
-}
-
 /** The environment variable dsh reads a catalog source's key from. */
 export function sourceIdOfCatalogRoute(route: string): string | null {
-    const match = /^(?:berry|hapi)-([a-z0-9]{8})$/.exec(route)
+    const match = /^berry-([a-z0-9]{8})$/.exec(route)
     return match ? `src_${match[1]}` : null
 }
 
@@ -1210,11 +1193,11 @@ export function claudeModelString(source: ModelCatalogSource, model: ModelCatalo
 // ---------------------------------------------------------------------------
 export const MODEL_RELAY_FRAME = { HEAD: 1, DATA: 2, KEEP_ALIVE: 3, END: 4, ERROR: 5, DATA_ZSTD: 6 } as const
 /** Private relay HTTP headers exchanged between SessionProxy and Hub (never forwarded to upstream gateways or local agents). */
-export const MODEL_RELAY_BODY_ENCODING_HEADER = 'x-hapi-relay-body-encoding'
-export const MODEL_RELAY_RAW_BYTES_HEADER = 'x-hapi-relay-raw-bytes'
-export const MODEL_RELAY_MODEL_HEADER = 'x-hapi-relay-model'
-export const MODEL_RELAY_CAPS_HEADER = 'x-hapi-relay-caps'
-export const MODEL_RELAY_ACCEPT_ENCODING_HEADER = 'x-hapi-relay-accept-encoding'
+export const MODEL_RELAY_BODY_ENCODING_HEADER = 'x-berry-relay-body-encoding'
+export const MODEL_RELAY_RAW_BYTES_HEADER = 'x-berry-relay-raw-bytes'
+export const MODEL_RELAY_MODEL_HEADER = 'x-berry-relay-model'
+export const MODEL_RELAY_CAPS_HEADER = 'x-berry-relay-caps'
+export const MODEL_RELAY_ACCEPT_ENCODING_HEADER = 'x-berry-relay-accept-encoding'
 /** Relay capability identifiers negotiated between Runner, Hub, and SessionProxy. */
 export const MODEL_RELAY_CAP_REQ_ZSTD = 'req-zstd'
 export const MODEL_RELAY_CAP_DOWN_ZSTD = 'down-zstd'

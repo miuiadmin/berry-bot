@@ -312,7 +312,7 @@ describe('Codex generic import', () => {
         })
 
         expect(result.success).toBe(true)
-        const importedSessionId = result.success ? result.hapiSessionIds?.[0] : undefined
+        const importedSessionId = result.success ? result.berrySessionIds?.[0] : undefined
         expect(importedSessionId).toBeDefined()
         expect(applied).toEqual([{
             sessionId: importedSessionId!,

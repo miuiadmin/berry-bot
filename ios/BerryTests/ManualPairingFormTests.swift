@@ -89,7 +89,7 @@ final class ManualPairingFormTests: XCTestCase {
 
     func testAHandTypedLinkIsOnlyImportedAtEndEditing() {
         var form = ManualPairingForm()
-        for input in ["hapicompanion:", "berrybot:", "berrybot://bind?hub=https://hub.test&code=t", companion] {
+        for input in ["berrycompanion:", "berrybot:", "berrybot://bind?hub=https://hub.test&code=t", companion] {
             form.edit(input, in: .address)
             XCTAssertEqual(form.address, input)
             XCTAssertEqual(form.accessToken, "")

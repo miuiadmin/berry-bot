@@ -14,7 +14,7 @@
  * most often. A client that sampled bodies only would keep ageing the hub's
  * job verdicts from the last full body it happened to see.
  */
-export const HUB_CLOCK_HEADER = 'X-Hapi-Server-Time'
+export const HUB_CLOCK_HEADER = 'X-Berry-Server-Time'
 
 /**
  * The hub's epoch milliseconds in a `HUB_CLOCK_HEADER` value, or `undefined`

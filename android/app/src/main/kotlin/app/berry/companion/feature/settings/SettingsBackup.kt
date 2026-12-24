@@ -37,7 +37,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 
-const val SETTINGS_BACKUP_FORMAT = "hapi-web-settings"
+const val SETTINGS_BACKUP_FORMAT = "berry-web-settings"
 const val SETTINGS_BACKUP_VERSION = 1
 internal const val MAX_SETTINGS_BACKUP_BYTES = 1024 * 1024
 
@@ -244,7 +244,7 @@ internal class SettingsBackupGateway(
     }
 
     private companion object {
-        /** The Web settings key of one first-sighting acknowledgement (`hapi.fue.v1.<feature>`). */
+        /** The Web settings key of one first-sighting acknowledgement (`berry.fue.v1.<feature>`). */
         fun fueKey(feature: FueFeature): WebSettingsKey = when (feature) {
             FueFeature.SESSION_LIST_VIEW_MENU -> FUE_SESSION_LIST_VIEW_MENU
             FueFeature.SESSION_LIST_SEARCH_SCOPE -> FUE_SESSION_LIST_SEARCH_SCOPE

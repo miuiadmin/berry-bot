@@ -1,37 +1,24 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readHubEnv } from './environment'
 import { resolveHubDatabase, resolveHubHome } from './paths'
 
-test('Berry settings override legacy values, including an explicit empty value', () => {
-    const env = { HAPI_HOME: '~/old', HAPI_BUILD_TAG: 'previous' }
-    expect(resolveHubHome(env, '/home')).toBe('/home/old')
-    expect(resolveHubHome({ ...env, BERRY_HOME: '~/new' }, '/home')).toBe('/home/new')
-    expect(readHubEnv('BERRY_BUILD_TAG', env)).toBe('previous')
-    expect(readHubEnv('BERRY_BUILD_TAG', { ...env, BERRY_BUILD_TAG: '' })).toBe('')
+test('hub settings come from BERRY_* environment values', () => {
+    const env = { BERRY_HOME: '~/new', BERRY_BUILD_TAG: '' }
+    expect(resolveHubHome(env, '/home')).toBe('/home/new')
+    expect(readHubEnv('BERRY_BUILD_TAG', env)).toBe('')
+    expect(readHubEnv('BERRY_BUILD_TAG', {})).toBeUndefined()
 })
 
-test('new installs use Berry paths; upgrades reuse existing data without moving it', () => {
+test('hub uses ~/.berry-bot and berry.db unless BERRY_HOME or DB_PATH says otherwise', () => {
     const home = mkdtempSync(join(tmpdir(), 'berry-paths-'))
     try {
-        const current = join(home, '.berry-bot')
-        const legacy = join(home, '.hapi')
-        expect(resolveHubHome({}, home)).toBe(current)
-        mkdirSync(legacy)
-        expect(resolveHubHome({}, home)).toBe(legacy)
-        mkdirSync(current)
-        expect(resolveHubHome({}, home)).toBe(current)
-
-        const db = join(current, 'berry.db')
-        const oldDb = join(current, 'hapi.db')
-        expect(resolveHubDatabase(current, '')).toBe(db)
-        writeFileSync(oldDb, '')
-        expect(resolveHubDatabase(current, '')).toBe(oldDb)
-        writeFileSync(db, '')
-        expect(resolveHubDatabase(current, '')).toBe(db)
-        expect(resolveHubDatabase(current, '/custom.db')).toBe('/custom.db')
+        expect(resolveHubHome({}, home)).toBe(join(home, '.berry-bot'))
+        const dir = join(home, '.berry-bot')
+        expect(resolveHubDatabase(dir, '')).toBe(join(dir, 'berry.db'))
+        expect(resolveHubDatabase(dir, '/custom.db')).toBe('/custom.db')
     } finally {
         rmSync(home, { recursive: true, force: true })
     }

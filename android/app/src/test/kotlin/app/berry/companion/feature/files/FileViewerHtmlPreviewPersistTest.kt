@@ -30,7 +30,7 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * The HTML source/preview choice is persisted through the same
- * `hapi.filePreview.markdownMode.v1` twin the markdown chip writes: web's
+ * `berry.filePreview.markdownMode.v1` twin the markdown chip writes: web's
  * `file.tsx` gates both `markdownFile` and `htmlFile` on one `markdownMode`, so
  * Android stores one global Source flag and both viewers restore it.
  */

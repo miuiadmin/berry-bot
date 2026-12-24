@@ -74,7 +74,7 @@ export type SessionSummaryMetadata = {
     externalRefs?: ExternalRef[]
     conversationHistory?: ConversationHistoryCapabilities
     /** Loopback MCP URL when session CLI happy server is running (#956). */
-    hapiMcpUrl?: string
+    berryMcpUrl?: string
     lastModelError?: {
         eventId: string
         kind: string
@@ -299,7 +299,7 @@ export function toSessionSummaryMetadata(metadata: Metadata | null | undefined):
         lifecycleState: metadata.lifecycleState,
         externalRefs: metadata.externalRefs,
         conversationHistory: metadata.capabilities?.conversationHistory,
-        hapiMcpUrl: metadata.hapiMcpUrl ?? undefined,
+        berryMcpUrl: metadata.berryMcpUrl ?? undefined,
         // Omit lastUserMessage — bridge recovery text stays in full session
         // metadata only; list/SSE summaries must not ship up to 32 KB of prompt.
         lastModelError: metadata.lastModelError
@@ -329,12 +329,12 @@ export type SessionSummaryModelErrorSlim = Omit<
 
 /**
  * Metadata projection for view=slim list rows. Same fields as
- * {@link SessionSummaryMetadata} minus `hapiMcpUrl` (no list surface reads
+ * {@link SessionSummaryMetadata} minus `berryMcpUrl` (no list surface reads
  * it) and with the detail-only model-error payload trimmed to its state
  * fields. Everything the session list, its hover tooltips, search and
  * mention chips read stays.
  */
-export type SessionSummaryMetadataSlim = Omit<SessionSummaryMetadata, 'hapiMcpUrl' | 'lastModelError'> & {
+export type SessionSummaryMetadataSlim = Omit<SessionSummaryMetadata, 'berryMcpUrl' | 'lastModelError'> & {
     lastModelError?: SessionSummaryModelErrorSlim
 }
 
@@ -343,7 +343,7 @@ export type SessionSummaryMetadataSlim = Omit<SessionSummaryMetadata, 'hapiMcpUr
  *
  * Runtime contract (audited against every web list consumer): fields that no
  * list surface reads are absent (`model`, `modelReasoningEffort`, `effort`,
- * `metadata.hapiMcpUrl`, `activeAt`, model-error diagnostics), and fields at
+ * `metadata.berryMcpUrl`, `activeAt`, model-error diagnostics), and fields at
  * their empty default are omitted instead of materialized
  * (`pendingRequests: []`, `todoProgress: null`, `attachedJob: null`,
  * `backgroundTaskCount: 0`, default `readState`, `thinking/active/pinned`
@@ -374,7 +374,7 @@ function toSlimSessionSummaryMetadata(
     if (!metadata) {
         return null
     }
-    const { hapiMcpUrl: _omitBerryMcpUrl, lastModelError, ...rest } = metadata
+    const { berryMcpUrl: _omitBerryMcpUrl, lastModelError, ...rest } = metadata
     if (!lastModelError) {
         return rest
     }

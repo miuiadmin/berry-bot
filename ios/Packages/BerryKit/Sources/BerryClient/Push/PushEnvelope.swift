@@ -18,13 +18,13 @@ public enum PushEnvelopeError: Error, Equatable, Sendable {
     case cryptoUnavailable
 }
 
-/// The end-to-end push envelope (`hapi-push-v1`): the hub encrypts the FCM
+/// The end-to-end push envelope (`berry-push-v1`): the hub encrypts the FCM
 /// data-contract JSON with the device's per-install `pushKey` so APNs (and
 /// any relay in between) only ever sees an opaque blob plus a generic alert.
 ///
 /// Wire format: `base64(nonce || ciphertext || tag)` where the cipher is
 /// AES-256-GCM, the nonce is 12 bytes, the tag 16 bytes, and the additional
-/// authenticated data is the ASCII string `hapi-push-v1`.
+/// authenticated data is the ASCII string `berry-push-v1`.
 ///
 /// The hub-side producer implements the same construction; the Notification
 /// Service Extension carries a small self-contained copy of ``decrypt`` (see
@@ -32,7 +32,7 @@ public enum PushEnvelopeError: Error, Equatable, Sendable {
 /// should not link BerryKit.
 public enum PushEnvelope {
     /// AAD binding the ciphertext to this envelope version.
-    public static let aad = "hapi-push-v1"
+    public static let aad = "berry-push-v1"
     /// AES-256 key size in bytes.
     public static let keyLength = 32
     /// GCM nonce prefix length in bytes.

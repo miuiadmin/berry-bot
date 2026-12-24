@@ -19,7 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 class PushEnvelopeTest {
     private val key = ByteArray(32) { it.toByte() }
 
-    private fun encrypt(text: String, aad: String = "hapi-push-v1"): String {
+    private fun encrypt(text: String, aad: String = "berry-push-v1"): String {
         val nonce = ByteArray(12) { it.toByte() }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
@@ -63,9 +63,6 @@ class PushEnvelopeTest {
                 "title" to "请求权限", "body" to "完成 😀", "severity" to "warning")
             val encrypted = mapOf("berry_v" to "1", "berry_e" to encrypt(Json.encodeToString(plain)))
             val payload = decoder.decode(encrypted)
-            val relay = mapOf("hapi_v" to "1", "hapi_e" to encrypted.getValue("berry_e"))
-            assertEquals(payload, decoder.decode(relay))
-            assertNull(decoder.decode(relay + encrypted))
             assertEquals(PushPayload.parse(plain), payload)
             assertEquals(type != "input-request", payload!!.supportsActions)
             assertEquals("$type-s1", payload.notificationTag)
@@ -78,7 +75,7 @@ class PushEnvelopeTest {
         val forged = mapOf("sessionId" to "spoof", "title" to "spoof")
         val decoder = PushMessageDecoder { key }
         for (marker in listOf(
-            mapOf("hapi_v" to "1"), mapOf("hapi_e" to "broken"),
+            mapOf("berry_v" to "1"), mapOf("berry_e" to "broken"),
             mapOf("berry_v" to "2"), mapOf("berry_e" to encrypt("{}")), mapOf("berry_v" to "1"),
             mapOf("berry_v" to "1", "berry_e" to "broken"),
             mapOf("berry_v" to "1", "berry_e" to encrypt("{\"sessionId\":123}")),

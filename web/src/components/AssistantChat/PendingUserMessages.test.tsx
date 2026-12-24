@@ -743,7 +743,7 @@ describe('PendingUserMessages', () => {
     })
 
     it('labels a prompt a task sent and offers only to skip it', () => {
-        ingestIncomingMessages(sid, [serverRow('the task\'s prompt', 'hapi-task:task-1:2')])
+        ingestIncomingMessages(sid, [serverRow('the task\'s prompt', 'berry-task:task-1:2')])
         mount()
         expect(screen.getByText('queuedMessages.fromTask')).toBeTruthy()
         const menu = menuOf("the task's prompt")

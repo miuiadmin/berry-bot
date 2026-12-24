@@ -8,7 +8,7 @@ import java.util.Locale
 /**
  * Browse-tree / search sort choice — the Android twin of web
  * `directory-sort.ts`. Web persists `{field, direction}` under the
- * localStorage key `hapi-directory-sort`; Android mirrors it with two keys in
+ * localStorage key `berry-directory-sort`; Android mirrors it with two keys in
  * the app-wide `berry_prefs` DataStore ([DirectorySortPrefs]).
  */
 enum class DirectorySortField(val storageKey: String) {

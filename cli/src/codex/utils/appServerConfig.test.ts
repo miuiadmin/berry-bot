@@ -10,7 +10,7 @@ import {
 import { getCodexSystemPrompt } from './systemPrompt';
 
 describe('appServerConfig', () => {
-    const mcpServers = { hapi: { command: 'node', args: ['mcp'] } };
+    const mcpServers = { berry: { command: 'node', args: ['mcp'] } };
     const withCollaborationInstructions = (developerInstructions: string): string => {
         return `${developerInstructions}\n\n${codexCollaborationSpawnAgentInstructions}`;
     };
@@ -52,7 +52,7 @@ describe('appServerConfig', () => {
         expect(params.baseInstructions).toBeUndefined();
         expect(params.developerInstructions).toBe(getCodexSystemPrompt());
         expect(params.config).toEqual({
-            'mcp_servers.hapi': {
+            'mcp_servers.berry': {
                 command: 'node',
                 args: ['mcp']
             },
@@ -76,7 +76,7 @@ describe('appServerConfig', () => {
             cwd: '/workspace/project',
             mode: { permissionMode: 'default', collaborationMode: 'default' },
             mcpServers: {
-                hapi: {
+                berry: {
                     command: 'node',
                     args: ['mcp'],
                     tools: {
@@ -89,7 +89,7 @@ describe('appServerConfig', () => {
         });
 
         expect(params.config).toEqual({
-            'mcp_servers.hapi': {
+            'mcp_servers.berry': {
                 command: 'node',
                 args: ['mcp'],
                 tools: {
@@ -116,7 +116,7 @@ describe('appServerConfig', () => {
                     url: 'https://example.test/mcp',
                     bearer_token_env_var: 'REMOTE_MCP_TOKEN'
                 },
-                hapi: {
+                berry: {
                     command: 'node',
                     args: ['mcp']
                 }
@@ -186,7 +186,7 @@ describe('appServerConfig', () => {
         expect(params.baseInstructions).toBeUndefined();
         expect(params.developerInstructions).toBe(`${getCodexSystemPrompt()}\n\nOnly respond in Chinese.`);
         expect(params.config).toEqual({
-            'mcp_servers.hapi': {
+            'mcp_servers.berry': {
                 command: 'node',
                 args: ['mcp']
             },
@@ -202,7 +202,7 @@ describe('appServerConfig', () => {
         });
 
         expect(params.config).toEqual({
-            'mcp_servers.hapi': {
+            'mcp_servers.berry': {
                 command: 'node',
                 args: ['mcp']
             },

@@ -50,7 +50,7 @@ sealed interface WorkflowOutcome {
 }
 
 /** Truncation markers injected when the runner clips oversized payloads. */
-private val TRUNCATION_MARKER_RE = Regex("""\[(?:berry|hapi):\s*truncated\s+\d+\s+chars?\s*\]""", RegexOption.IGNORE_CASE)
+private val TRUNCATION_MARKER_RE = Regex("""\[berry:\s*truncated\s+\d+\s+chars?\s*\]""", RegexOption.IGNORE_CASE)
 
 fun stripWorkflowTruncationMarkers(script: String): Pair<String, Boolean> {
     if (!TRUNCATION_MARKER_RE.containsMatchIn(script)) return script to false

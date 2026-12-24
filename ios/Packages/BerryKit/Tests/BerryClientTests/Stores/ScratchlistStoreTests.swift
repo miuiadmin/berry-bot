@@ -366,7 +366,7 @@ struct ScratchlistStoreTests {
         let store = try makeScratchlistStore(performer)
         await performer.enqueue(
             json: "{\"success\":true,\"attachment\":{\"id\":\"a1\",\"filename\":\"pic.jpg\","
-                + "\"mimeType\":\"image/jpeg\",\"size\":3,\"path\":\"hapi-hub:scratchlist/a1\"}}",
+                + "\"mimeType\":\"image/jpeg\",\"size\":3,\"path\":\"berry-bot:scratchlist/a1\"}}",
             delay: .milliseconds(150)
         )
 

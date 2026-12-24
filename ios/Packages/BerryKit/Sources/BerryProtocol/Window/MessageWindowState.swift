@@ -125,7 +125,7 @@ public struct MessageWindowState: Equatable, Sendable {
 }
 
 /// Snapshot shape persisted per session (web `PersistedMessageWindowState`,
-/// storage key `hapi:message-window:v2:`): messages + cursors + epoch only —
+/// storage key `berry:message-window:v2:`): messages + cursors + epoch only —
 /// transient flags and counters never survive a restart.
 ///
 /// Encoding writes every key (`null` for empty cursor halves), matching the

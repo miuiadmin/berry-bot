@@ -140,7 +140,7 @@ fun FileViewerScreen(
     }
 
     // Persisted preview/source choice (web localStorage
-    // `hapi.filePreview.markdownMode.v1`, one entry for markdown and HTML):
+    // `berry.filePreview.markdownMode.v1`, one entry for markdown and HTML):
     // bound here because the DataStore lives on the app graph, while the
     // ViewModel is built by the Navigation holder.
     val previewChoice = LocalAppGraph.current.markdownPreviewPrefs

@@ -83,8 +83,8 @@ function readLocalStorageFallbackRaw(): string | null {
 
 function readGlobalFallbackRaw(): unknown {
     try {
-        const g = globalThis as { __BERRY_FALLBACK_ORIGINS__?: unknown; __HAPI_FALLBACK_ORIGINS__?: unknown }
-        return g.__BERRY_FALLBACK_ORIGINS__ ?? g.__HAPI_FALLBACK_ORIGINS__
+        const g = globalThis as { __BERRY_FALLBACK_ORIGINS__?: unknown }
+        return g.__BERRY_FALLBACK_ORIGINS__
     } catch {
         return undefined
     }
@@ -92,7 +92,7 @@ function readGlobalFallbackRaw(): unknown {
 
 /**
  * Reads optional fallback API origins from `localStorage['berry_fallback_origins']`,
- * global runtime injection (`__BERRY_FALLBACK_ORIGINS__`, formerly `__HAPI_FALLBACK_ORIGINS__`), or `VITE_FALLBACK_ORIGINS`.
+ * global runtime injection (`__BERRY_FALLBACK_ORIGINS__`), or `VITE_FALLBACK_ORIGINS`.
  * Returns an empty array when unconfigured (zero-overhead pass-through).
  */
 export function readConfiguredFallbackOrigins(primaryOrigin?: string): string[] {

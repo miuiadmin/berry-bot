@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 
 /**
  * The first-sighting acknowledgements in the settings backup (P6i). The two
- * flags ride under the Web's own `hapi.fue.v1.*` keys, so what one client has
+ * flags ride under the Web's own `berry.fue.v1.*` keys, so what one client has
  * already explained to the operator is not explained again on the other — and
  * a badge that is still unseen stays unseen across the round trip instead of
  * arriving as though it had been dismissed.
@@ -100,6 +100,6 @@ class P6iFueBackupTest {
 
     private companion object {
         const val HUB = "https://hub.test"
-        const val FUE_PREFIX = "hapi.fue.v1."
+        const val FUE_PREFIX = "berry.fue.v1."
     }
 }

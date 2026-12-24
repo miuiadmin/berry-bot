@@ -30,7 +30,6 @@ describe('extractSessionCitationIds', () => {
     })
 
     it('extracts id from empty-title Copy-reference form', () => {
-        expect(extractSessionCitationIds(`See HAPI session /sessions/${UUID} for context`)).toEqual([UUID])
         expect(extractSessionCitationIds(`See Berry Bot session /sessions/${UUID} for context`)).toEqual([
             UUID,
         ])
@@ -108,12 +107,12 @@ describe('normalizeSessionIdPrefix', () => {
 })
 
 describe('buildSessionCitationSteerInstruction', () => {
-    const text = buildSessionCitationSteerInstruction({ inspectTool: 'mcp__hapi__inspect_peer' })
+    const text = buildSessionCitationSteerInstruction({ inspectTool: 'mcp__berry__inspect_peer' })
 
     it('explains citations, names the inspect tool, and limits who may be messaged', () => {
         expect(text).toContain('/sessions/<id>')
         expect(text).toContain('not a file')
-        expect(text).toContain('mcp__hapi__inspect_peer')
+        expect(text).toContain('mcp__berry__inspect_peer')
         expect(text).toContain(PEER_CONTACT_SUMMARY)
     })
 

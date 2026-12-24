@@ -262,7 +262,7 @@ describe('formatSessionReceiptMessage', () => {
 
     it('has a recognizable message localId', () => {
         expect(isSessionReceiptMessageLocalId(buildSessionReceiptMessageLocalId('r1'))).toBe(true)
-        expect(isSessionReceiptMessageLocalId('hapi-task:r1:1')).toBe(false)
+        expect(isSessionReceiptMessageLocalId('berry-task:r1:1')).toBe(false)
     })
 })
 

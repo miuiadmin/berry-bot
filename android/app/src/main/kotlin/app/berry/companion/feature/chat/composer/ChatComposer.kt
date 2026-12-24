@@ -706,7 +706,7 @@ internal fun ChatComposer(
                                     .then(if (expanded) Modifier.fillMaxHeight() else Modifier),
                             ) {
                                 // One field instance: Enter-key behavior (stack Chat
-                                // settings, web `hapi-composer-enter-behavior`): newline
+                                // settings, web `berry-composer-enter-behavior`): newline
                                 // keeps the stock multiline field (Enter inserts a line
                                 // break); send swaps the IME action so Enter submits
                                 // through the same gate as the primary button (an IME

@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Code-block word-wrap persistence over the app-wide `berry_prefs` DataStore —
- * the web `useCodeWrap` / localStorage `hapi-code-wrap` twin. One app-wide
+ * the web `useCodeWrap` / localStorage `berry-code-wrap` twin. One app-wide
  * toggle shared by every code block (chat markdown, tool text, file viewer);
  * default off (web: absent key = no wrap). Unreadable prefs degrade to the
  * default (ThemePrefs precedent).

@@ -42,7 +42,7 @@ export function electSessionWarmup(
         if (!visible()) return
         const current = generation
         try {
-            await locks.request(`hapi:session-warmup:${scope}`, { ifAvailable: true }, lock => {
+            await locks.request(`berry:session-warmup:${scope}`, { ifAvailable: true }, lock => {
                 if (!visible() || current !== generation) return
                 if (!lock) {
                     retry = setTimeout(compete,WARMUP_RETRY_MS)

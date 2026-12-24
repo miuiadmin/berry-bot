@@ -113,7 +113,6 @@ export async function findBerryAgent(apiKey: string): Promise<FindAgentResult> {
         const agents: ElevenLabsAgent[] = data.agents || []
 
         const berryAgent = agents.find(agent => agent.name === VOICE_AGENT_NAME)
-            ?? agents.find(agent => agent.name === 'Hapi Voice Assistant')
 
         if (berryAgent) {
             return { success: true, agentId: berryAgent.agent_id }

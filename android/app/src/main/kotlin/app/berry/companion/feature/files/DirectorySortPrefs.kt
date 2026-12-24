@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Browse/search sort persistence over the app-wide `berry_prefs` DataStore —
- * the Android twin of web localStorage key `hapi-directory-sort` (web
+ * the Android twin of web localStorage key `berry-directory-sort` (web
  * `files.tsx` writes on every change, reads with validation and falls back to
  * `DEFAULT_DIRECTORY_SORT` on corrupt values). App-wide, not per session,
  * matching the web.

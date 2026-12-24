@@ -45,7 +45,7 @@ data class LocalSessionItem(
     val messageCount: Long? = null,
     /** Set once this local session was already imported into Berry Bot. */
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionId")
+    @JsonNames("berrySessionId")
     val berrySessionId: String? = null,
     /** `'importing' | 'complete' | 'failed' | 'diverged'` — raw enum-string. */
     val importState: String? = null,
@@ -119,7 +119,7 @@ data class LocalImportResult(
     val dshSessionId: String? = null,
     val piSessionId: String? = null,
     @OptIn(ExperimentalSerializationApi::class)
-    @JsonNames("hapiSessionId")
+    @JsonNames("berrySessionId")
     val berrySessionId: String? = null,
     /** `'created' | 'updated' | 'unchanged'` — raw enum-string. */
     val action: String? = null,

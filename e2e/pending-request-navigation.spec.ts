@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 test('session and composer pending indicators locate distinct requests', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi-lang', 'en'))
+    await page.addInitScript(() => localStorage.setItem('berry-lang', 'en'))
     await page.goto('/e2e-fixtures/pending-request-navigation-fixture.html')
 
     const status = page.getByRole('button', { name: '2 pending requests' })
@@ -36,7 +36,7 @@ test('session and composer pending indicators locate distinct requests', async (
 })
 
 test('mobile composer pending menu remains usable without overflow', async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi-lang', 'en'))
+    await page.addInitScript(() => localStorage.setItem('berry-lang', 'en'))
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/e2e-fixtures/pending-request-navigation-fixture.html')
 

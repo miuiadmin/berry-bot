@@ -17,7 +17,7 @@ export type LocalSessionListItem = {
     file: string
     modifiedAt: number
     messageCount?: number
-    hapiSessionId?: string
+    berrySessionId?: string
     importState?: 'importing' | 'complete' | 'failed' | 'diverged'
     [flavorField: string]: unknown
 }
@@ -28,7 +28,7 @@ export type LocalSessionListResponse =
 
 export type LocalSessionImportResult = {
     sessionId?: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }

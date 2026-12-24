@@ -190,7 +190,7 @@ class RemoteDirectoryBrowserController(
     private val fallbackError: String,
     /**
      * Show-hidden seed, read at every [open] — the persisted preference
-     * (web reads `hapi:workspaceBrowserShowHidden` at mount). Default: off.
+     * (web reads `berry:workspaceBrowserShowHidden` at mount). Default: off.
      */
     private val includeHiddenProvider: () -> Boolean = { false },
     /** Show-hidden toggle notification (persist the new choice; web writes localStorage here). */

@@ -11,7 +11,7 @@ import { SyncEngine } from './syncEngine'
 function harness() {
     const store = new Store(':memory:')
     const row = store.sessions.getOrCreateSession('waiting', { path: '/tmp', flavor: 'dsh' }, null, 'default')
-    store.messages.addMessage(row.id, { role: 'user', content: { type: 'text', text: 'still waiting' } }, 'hapi-task:t:1')
+    store.messages.addMessage(row.id, { role: 'user', content: { type: 'text', text: 'still waiting' } }, 'berry-task:t:1')
     const session = {
         id: row.id,
         namespace: 'default',

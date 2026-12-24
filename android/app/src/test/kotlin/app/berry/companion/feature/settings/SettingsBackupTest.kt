@@ -137,7 +137,7 @@ class SettingsBackupTest {
             assertEquals(WebSettingsKey.entries.size, fixture.settings.size)
             assertEquals(fixture.settings.keys, WebSettingsKey.entries.map { it.storageKey }.toSet())
             assertEquals(AppLanguage.SIMPLIFIED_CHINESE, s.gateway().importJson(encode(fixture)).language)
-            // P6i/P6l: the Web's own `hapi.fue.v1.*` keys are first-sighting
+            // P6i/P6l: the Web's own `berry.fue.v1.*` keys are first-sighting
             // acknowledgements — the session list's two and the composer's four.
             assertEquals(
                 setOf(
@@ -188,31 +188,31 @@ class SettingsBackupTest {
             // A new gateway reads the opaque Web settings from DataStore. Native edits own their fields.
             s.voice.update { it.copy(identity = "Updated on Android") }
             val androidExport = decode(s.gateway().exportJson())
-            assertEquals("hapi-web-settings", androidExport.format)
+            assertEquals("berry-web-settings", androidExport.format)
             assertEquals(1, androidExport.version)
             assertEquals("2026-12-06T20:00:00Z", androidExport.exportedAt)
-            assertEquals("zh-CN", androidExport.settings["hapi-lang"])
-            assertEquals("archived", androidExport.settings["hapi-session-list-status"])
-            assertEquals("true", androidExport.settings["hapi-session-list-unread-only"])
-            assertEquals("compact", androidExport.settings["hapi-tool-card-display-mode"])
-            assertEquals("modern-voice", androidExport.settings["hapi-voice-elevenlabs"])
-            assertEquals("custom:#abcdef", androidExport.settings["hapi-user-message-bg"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.session-list-view-menu"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.session-list-search-scope"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.rich-composer-mentions"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.scratchlist-toggle"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.composer-terminal-to-agent"])
-            assertEquals("1", androidExport.settings["hapi.fue.v1.session-title-lock"])
-            val legacy = setOf("hapi-show-active-sessions-only", "hapi-tool-grouping-mode", "hapi-terminal-tool-display-mode", "hapi-voice-id")
+            assertEquals("zh-CN", androidExport.settings["berry-lang"])
+            assertEquals("archived", androidExport.settings["berry-session-list-status"])
+            assertEquals("true", androidExport.settings["berry-session-list-unread-only"])
+            assertEquals("compact", androidExport.settings["berry-tool-card-display-mode"])
+            assertEquals("modern-voice", androidExport.settings["berry-voice-elevenlabs"])
+            assertEquals("custom:#abcdef", androidExport.settings["berry-user-message-bg"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.session-list-view-menu"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.session-list-search-scope"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.rich-composer-mentions"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.scratchlist-toggle"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.composer-terminal-to-agent"])
+            assertEquals("1", androidExport.settings["berry.fue.v1.session-title-lock"])
+            val legacy = setOf("berry-show-active-sessions-only", "berry-tool-grouping-mode", "berry-terminal-tool-display-mode", "berry-voice-id")
             assertEquals(fixture.settings.keys - legacy, androidExport.settings.keys)
             for (key in WebSettingsKey.entries.filter { it.webOnly }) {
                 assertEquals(fixture.settings[key.storageKey], androidExport.settings[key.storageKey], key.storageKey)
             }
-            val personality = androidExport.settings.getValue("hapi-voice-personality").asSettingsObject()!!
+            val personality = androidExport.settings.getValue("berry-voice-personality").asSettingsObject()!!
             assertEquals("Updated on Android", personality.string("identity"))
             assertEquals(JsonPrimitive(0.62), (personality["elevenLabs"] as JsonObject)["stability"])
             assertEquals(JsonPrimitive(false), (personality["gemini"] as JsonObject)["affective_dialog"])
-            val toolbar = androidExport.settings.getValue("hapi-composer-toolbar-layout").asSettingsObject()!!
+            val toolbar = androidExport.settings.getValue("berry-composer-toolbar-layout").asSettingsObject()!!
             assertEquals(listOf("terminal", "voiceMic", "switch", "abort").map(::JsonPrimitive), (toolbar["hidden"] as JsonArray).toList())
         }
     }
@@ -226,7 +226,7 @@ class SettingsBackupTest {
             s.chat.update { it.copy(userMessageBackground = ChatSurfaceColor.DEFAULT) }
             val out = decode(s.gateway().exportJson()).settings
 
-            assertEquals("default", out["hapi-user-message-bg"])
+            assertEquals("default", out["berry-user-message-bg"])
         }
     }
 
@@ -239,22 +239,22 @@ class SettingsBackupTest {
                 prefs[MachineLabelStore.LABELS_KEY] = MachineLabelStore.encode(mapOf("m1" to "Laptop"))
             }
             // A name the machine carried while online is in the file…
-            assertEquals("""{"m1":"Laptop"}""", decode(s.gateway().exportJson()).settings["hapi-machine-labels"])
+            assertEquals("""{"m1":"Laptop"}""", decode(s.gateway().exportJson()).settings["berry-machine-labels"])
             assertEquals(mapOf("m1" to "Laptop"), labels.labels.first { it.isNotEmpty() })
 
             // …and an import replaces it, which is what refreshes an offline
             // machine's name on screen.
             s.gateway().importJson(
-                encode(SettingsBackupFile(settings = mapOf("hapi-machine-labels" to """{"m2":"Desk"}"""))),
+                encode(SettingsBackupFile(settings = mapOf("berry-machine-labels" to """{"m2":"Desk"}"""))),
             )
             assertEquals(mapOf("m2" to "Desk"), labels.labels.first { it["m2"] == "Desk" })
 
             // A value that is not a string map imports as no cache at all.
             s.gateway().importJson(
-                encode(SettingsBackupFile(settings = mapOf("hapi-machine-labels" to """{"m2":12}"""))),
+                encode(SettingsBackupFile(settings = mapOf("berry-machine-labels" to """{"m2":12}"""))),
             )
             assertNull(s.data.data.first()[MachineLabelStore.LABELS_KEY])
-            assertNull(decode(s.gateway().exportJson()).settings["hapi-machine-labels"])
+            assertNull(decode(s.gateway().exportJson()).settings["berry-machine-labels"])
         }
     }
 
@@ -276,22 +276,22 @@ class SettingsBackupTest {
     fun `legacy aliases resolve and output modern canonical keys`() = runTest {
         withStores { s ->
             val legacy = SettingsBackupFile(settings = mapOf(
-                "hapi-lang" to "zh-Hans",
-                "hapi-show-active-sessions-only" to "true",
-                "hapi-tool-grouping-mode" to "classified",
-                "hapi-terminal-tool-display-mode" to "detailed",
-                "hapi-voice-id" to "old-voice",
-                "hapi-voice-personality" to """{"customPrompt":" Legacy notes "}""",
+                "berry-lang" to "zh-Hans",
+                "berry-show-active-sessions-only" to "true",
+                "berry-tool-grouping-mode" to "classified",
+                "berry-terminal-tool-display-mode" to "detailed",
+                "berry-voice-id" to "old-voice",
+                "berry-voice-personality" to """{"customPrompt":" Legacy notes "}""",
             ))
             assertEquals(AppLanguage.SIMPLIFIED_CHINESE, s.gateway().importJson(encode(legacy)).language)
             val out = decode(s.gateway().exportJson()).settings
-            assertEquals("zh-CN", out["hapi-lang"])
-            assertEquals("active", out["hapi-session-list-status"])
-            assertEquals("detailed", out["hapi-tool-card-display-mode"])
-            assertEquals("old-voice", out["hapi-voice-elevenlabs"])
-            assertEquals("Legacy notes", out["hapi-voice-personality"]?.asSettingsObject()?.string("character"))
+            assertEquals("zh-CN", out["berry-lang"])
+            assertEquals("active", out["berry-session-list-status"])
+            assertEquals("detailed", out["berry-tool-card-display-mode"])
+            assertEquals("old-voice", out["berry-voice-elevenlabs"])
+            assertEquals("Legacy notes", out["berry-voice-personality"]?.asSettingsObject()?.string("character"))
 
-            s.gateway().importJson(encode(legacy.copy(settings = legacy.settings + ("hapi-session-list-status" to "all"))))
+            s.gateway().importJson(encode(legacy.copy(settings = legacy.settings + ("berry-session-list-status" to "all"))))
             assertEquals(SessionListStatus.All, s.order.status.first())
         }
     }
@@ -304,7 +304,7 @@ class SettingsBackupTest {
             s.voice.update { it.copy(geminiAffectiveDialog = false) }
             s.groups.setName("https://other.test", "m2::/repo", "Do not touch")
 
-            val cleared = s.gateway().importJson("""{"format":"hapi-web-settings","version":1,"settings":{}}""")
+            val cleared = s.gateway().importJson("""{"format":"berry-web-settings","version":1,"settings":{}}""")
             assertEquals(AppLanguage.SYSTEM, cleared.language)
             assertEquals(ThemeSettings(dynamicColor = true), s.theme.settings.first())
             assertTrue(s.theme.themeColors.first().isEmpty())
@@ -327,9 +327,9 @@ class SettingsBackupTest {
             assertEquals(ChatShortcuts.DEFAULT, s.shortcuts.shortcuts.first())
             val out = decode(s.gateway().exportJson()).settings
             assertTrue(WebSettingsKey.entries.filter { it.webOnly }.all { it.storageKey !in out })
-            assertNull(out["hapi-voice-personality"])
-            assertNull(out["hapi-composer-toolbar-layout"])
-            assertEquals("default", out["hapi-user-message-bg"])
+            assertNull(out["berry-voice-personality"])
+            assertNull(out["berry-composer-toolbar-layout"])
+            assertEquals("default", out["berry-user-message-bg"])
         }
     }
 
@@ -356,7 +356,7 @@ class SettingsBackupTest {
                 prefs[DataStoreVoicePrefs.LEGACY_SOUND_CHIMES_KEY] = false
                 prefs[DataStoreVoicePrefs.LEGACY_DIAGNOSTIC_LOG_KEY] = true
             }
-            s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("hapi-voice-mode" to "assistant"))))
+            s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("berry-voice-mode" to "assistant"))))
             assertTrue(s.data.data.first().asMap().keys.none { it.name in setOf("voice_sound_chimes", "voice_diagnostic_log") })
 
             val out = decode(s.gateway().exportJson()).settings
@@ -373,13 +373,13 @@ class SettingsBackupTest {
             val invalid = listOf(
                 "not-json", "null", "[]", "{}",
                 """{"format":"other","version":1,"settings":{}}""",
-                """{"format":"hapi-web-settings","version":"1","settings":{}}""",
-                """{"format":"hapi-web-settings","version":2,"settings":{}}""",
-                """{"format":"hapi-web-settings","version":01,"settings":{}}""",
-                """{"format":"hapi-web-settings","version":1,"settings":{"hapi-lang":unguarded}}""",
-                """{"format":"hapi-web-settings","version":1,"settings":[]}""",
-                """{"format":"hapi-web-settings","version":1,"settings":null}""",
-                """{"format":"hapi-web-settings","version":1,"settings":{}} trailing""",
+                """{"format":"berry-web-settings","version":"1","settings":{}}""",
+                """{"format":"berry-web-settings","version":2,"settings":{}}""",
+                """{"format":"berry-web-settings","version":01,"settings":{}}""",
+                """{"format":"berry-web-settings","version":1,"settings":{"berry-lang":unguarded}}""",
+                """{"format":"berry-web-settings","version":1,"settings":[]}""",
+                """{"format":"berry-web-settings","version":1,"settings":null}""",
+                """{"format":"berry-web-settings","version":1,"settings":{}} trailing""",
                 " ".repeat(MAX_SETTINGS_BACKUP_BYTES) + "{}",
             )
             for (raw in invalid) {
@@ -388,26 +388,26 @@ class SettingsBackupTest {
                 assertEquals(exportBefore, s.gateway().exportJson())
             }
             val settings = buildJsonObject {
-                put("hapi-lang", 12) // native reset, not string-coercion
-                put("hapi-machine-labels", "中".repeat(24_000)) // 72 KiB UTF-8
+                put("berry-lang", 12) // native reset, not string-coercion
+                put("berry-machine-labels", "中".repeat(24_000)) // 72 KiB UTF-8
                 // Native since P6h: the switch owns it, so a bare boolean in the blob is
                 // not a value it reads — the export writes the setting's own "true".
-                put("hapi-smooth-list-indicators", true)
-                put("hapi.composer.richMentions", "0")
+                put("berry-smooth-list-indicators", true)
+                put("berry.composer.richMentions", "0")
                 put("berry_hub_url", "https://external.test")
-                put("hapi-auth", "fixture-value")
-                put("hapi-voice-personality", """{"unexpected":"ignore","preset":"bogus","responseLength":"bogus"}""")
+                put("berry-auth", "fixture-value")
+                put("berry-voice-personality", """{"unexpected":"ignore","preset":"bogus","responseLength":"bogus"}""")
             }
             s.gateway().importJson(buildJsonObject {
-                put("format", "hapi-web-settings")
+                put("format", "berry-web-settings")
                 put("version", 1)
                 put("settings", settings)
             }.toString())
             val out = decode(s.gateway().exportJson()).settings
-            assertEquals("0", out["hapi.composer.richMentions"])
-            assertTrue(setOf("hapi-lang", "hapi-auth", "berry_hub_url", "hapi-machine-labels", "hapi-voice-personality").none(out::containsKey))
+            assertEquals("0", out["berry.composer.richMentions"])
+            assertTrue(setOf("berry-lang", "berry-auth", "berry_hub_url", "berry-machine-labels", "berry-voice-personality").none(out::containsKey))
             // The smooth-indicator switch is a real setting now: exported from it, default on.
-            assertEquals("true", out["hapi-smooth-list-indicators"])
+            assertEquals("true", out["berry-smooth-list-indicators"])
         }
     }
 
@@ -437,7 +437,7 @@ class SettingsBackupTest {
                 assertEquals(15, s.terminal.load())
                 assertEquals(GroupDisplaySettings(mapOf("m1::/repo" to "Legacy"), setOf("m1::/repo")), s.groups.settings(HUB).first())
                 assertEquals(mapOf("m2::/repo" to "Other"), s.groups.settings(OTHER_HUB).first().names)
-                assertEquals("15", decode(s.gateway().exportJson()).settings["hapi-terminal-font-size"])
+                assertEquals("15", decode(s.gateway().exportJson()).settings["berry-terminal-font-size"])
                 s.terminal.save(17)
                 s.groups.setName(OTHER_HUB, "m2::/repo", "New name")
                 s.gateway().importJson(encode(SettingsBackupFile()))
@@ -451,7 +451,7 @@ class SettingsBackupTest {
                 assertNull(s.terminal.load())
                 assertEquals(GroupDisplaySettings(), s.groups.settings(HUB).first())
                 assertEquals(mapOf("m2::/repo" to "New name"), s.groups.settings(OTHER_HUB).first().names)
-                assertNull(decode(s.gateway().exportJson()).settings["hapi-terminal-font-size"])
+                assertNull(decode(s.gateway().exportJson()).settings["berry-terminal-font-size"])
             }
         }
     }
@@ -524,10 +524,10 @@ class SettingsBackupTest {
             )
             val raw = variants.map { (lang, theme, font, group) ->
                 encode(SettingsBackupFile(settings = mapOf(
-                    "hapi-lang" to lang,
-                    "hapi-appearance" to theme,
-                    "hapi-terminal-font-size" to font,
-                    "hapi.groupSettings.v1" to """{"m::/repo":{"name":"$group"}}""",
+                    "berry-lang" to lang,
+                    "berry-appearance" to theme,
+                    "berry-terminal-font-size" to font,
+                    "berry.groupSettings.v1" to """{"m::/repo":{"name":"$group"}}""",
                 )))
             }
             gateway.importJson(raw[0])
@@ -542,15 +542,15 @@ class SettingsBackupTest {
                     launch.await()
                     repeat(48) {
                         val out = decode(gateway.exportJson()).settings
-                        val group = out["hapi.groupSettings.v1"]?.asSettingsObject()?.get("m::/repo") as? JsonObject
-                        val revision = listOf(out["hapi-lang"], out["hapi-appearance"], out["hapi-terminal-font-size"], group?.string("name"))
+                        val group = out["berry.groupSettings.v1"]?.asSettingsObject()?.get("m::/repo") as? JsonObject
+                        val revision = listOf(out["berry-lang"], out["berry-appearance"], out["berry-terminal-font-size"], group?.string("name"))
                         // A page that carries no revision at all is not a counter-example to
                         // "one complete revision per export": DataStore hands a collector the
                         // page from before it read the file while a write is being applied (its
                         // own epoch moving), and every variant here writes a language — so a
                         // page without one was never a revision, while a blended page still is
                         // caught below.
-                        if (out["hapi-lang"] == null) return@repeat
+                        if (out["berry-lang"] == null) return@repeat
                         assertTrue(variants.any { it == revision }, "Mixed snapshot: $revision")
                     }
                 }
@@ -577,8 +577,8 @@ class SettingsBackupTest {
     fun `pending language survives restart and stale or repeated acknowledgments do not clear a newer commit`() = runTest {
         lateinit var latest: PendingAppLanguage
         withStores { s ->
-            val first = s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("hapi-lang" to "ru"))))
-            latest = s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("hapi-lang" to "ja"))))
+            val first = s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("berry-lang" to "ru"))))
+            latest = s.gateway().importJson(encode(SettingsBackupFile(settings = mapOf("berry-lang" to "ja"))))
             assertTrue(latest.generation > first.generation)
             s.language.acknowledgeApplication(first)
             assertEquals(latest, s.language.pendingApplication.first())

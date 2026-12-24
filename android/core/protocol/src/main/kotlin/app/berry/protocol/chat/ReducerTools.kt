@@ -209,7 +209,7 @@ fun collectToolIdsFromMessages(messages: List<NormalizedMessage>): Set<String> {
 }
 
 fun isChangeTitleToolName(name: String): Boolean =
-    name == "mcp__berry__change_title" || name == "mcp__hapi__change_title" || name == "berry__change_title"
+    name == "mcp__berry__change_title" || name == "mcp__berry__change_title" || name == "berry__change_title"
 
 fun extractTitleFromChangeTitleInput(input: JsonElement?): String? {
     val title = asObject(input)?.let { asString(it["title"]) } ?: return null

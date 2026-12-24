@@ -2955,7 +2955,7 @@ private class FilesViewModelHolder(
     hubGraph: HubGraph,
     sessionId: String,
     strings: FilesStrings,
-    // What the web keeps in localStorage (`hapi-directory-sort`, `berry-files-tab`) and in sessionStorage
+    // What the web keeps in localStorage (`berry-directory-sort`, `berry-files-tab`) and in sessionStorage
     // (`berry-dir-expanded-<session>`): the page reads them on start and writes on every change.
     sortPrefs: DirectorySortPrefs,
     tabPrefs: FilesTabPrefs,

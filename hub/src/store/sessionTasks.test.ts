@@ -103,7 +103,7 @@ describe('session task store', () => {
             nextRunAt: 5
         })
         first.sessionTasks.recordRun({
-            sessionId, taskId: created.id, taskKind: 'queue', runNumber: 1, localId: 'hapi-task:q:1', outcome: 'sent', scheduledFor: 5
+            sessionId, taskId: created.id, taskKind: 'queue', runNumber: 1, localId: 'berry-task:q:1', outcome: 'sent', scheduledFor: 5
         }, 5)
         first.close()
 
@@ -112,7 +112,7 @@ describe('session task store', () => {
         expect(loaded?.items).toEqual(['first', '你好', '吃饭了吗？'])
         expect(loaded?.kind).toBe('queue')
         expect(loaded?.startAt).toBe(5)
-        expect(reopened.sessionTasks.listRuns(sessionId, 10).map((run) => run.localId)).toEqual(['hapi-task:q:1'])
+        expect(reopened.sessionTasks.listRuns(sessionId, 10).map((run) => run.localId)).toEqual(['berry-task:q:1'])
         reopened.close()
     })
 
@@ -126,13 +126,13 @@ describe('session task store', () => {
         pause(store, paused.id, 0)
         // Not due, but its prompt is out and the CLI has not acknowledged it.
         const pending = makeRepeatTask(store, session, { nextRunAt: 50_000 })
-        store.sessionTasks.markSent(pending.id, { localId: 'hapi-task:x:1', nextRunAt: 110_000, now: 0 })
+        store.sessionTasks.markSent(pending.id, { localId: 'berry-task:x:1', nextRunAt: 110_000, now: 0 })
         // Due again while its first prompt is still waiting: in both halves, listed once.
         const dueAndPending = makeRepeatTask(store, session, { nextRunAt: 3_000 })
-        store.sessionTasks.markSent(dueAndPending.id, { localId: 'hapi-task:y:1', nextRunAt: 3_000, now: 0 })
+        store.sessionTasks.markSent(dueAndPending.id, { localId: 'berry-task:y:1', nextRunAt: 3_000, now: 0 })
         // Paused with a prompt out: still tracked, after everything that has a next run.
         const pausedPending = makeRepeatTask(store, session, { nextRunAt: 1_000 })
-        store.sessionTasks.markSent(pausedPending.id, { localId: 'hapi-task:z:1', nextRunAt: 61_000, now: 0 })
+        store.sessionTasks.markSent(pausedPending.id, { localId: 'berry-task:z:1', nextRunAt: 61_000, now: 0 })
         pause(store, pausedPending.id, 1)
 
         const runnable = store.sessionTasks.findRunnable(10_000)
@@ -161,7 +161,7 @@ describe('session task store', () => {
         makeRepeatTask(store, a, { nextRunAt: 5_000 })
         makeRepeatTask(store, a, { nextRunAt: 3_000 })
         const waiting = makeRepeatTask(store, a, { nextRunAt: 1_000 })
-        store.sessionTasks.markSent(waiting.id, { localId: 'hapi-task:w:1', nextRunAt: null, now: 0 })
+        store.sessionTasks.markSent(waiting.id, { localId: 'berry-task:w:1', nextRunAt: null, now: 0 })
         const paused = makeRepeatTask(store, a, { nextRunAt: 500 })
         pause(store, paused.id, 0)
         makeRepeatTask(store, b, { nextRunAt: 9_000 })
@@ -189,7 +189,7 @@ describe('session task store', () => {
         makeRepeatTask(store, b, { nextRunAt: 95_000 })
         // Active, but its prompt is out: no next run of its own.
         const waiting = makeRepeatTask(store, c, { nextRunAt: 500 })
-        store.sessionTasks.markSent(waiting.id, { localId: 'hapi-task:p:1', nextRunAt: null, now: 0 })
+        store.sessionTasks.markSent(waiting.id, { localId: 'berry-task:p:1', nextRunAt: null, now: 0 })
 
         const summaryAt = (now: number) => store.sessionTasks.summarizeActiveBySessionIds([a, b, c], now)
         expect(summaryAt(500).get(a)).toEqual({ activeTaskCount: 2, nextTaskRunAt: 1_000 })
@@ -209,14 +209,14 @@ describe('session task store', () => {
         const session = makeSession(store, 's')
         const task = makeRepeatTask(store, session, { nextRunAt: 1_000 })
 
-        expect(store.sessionTasks.markSent(task.id, { localId: 'hapi-task:a:1', nextRunAt: 61_000, now: 1_000 })).toBe(true)
+        expect(store.sessionTasks.markSent(task.id, { localId: 'berry-task:a:1', nextRunAt: 61_000, now: 1_000 })).toBe(true)
         // A second send cannot be recorded while the first prompt is pending.
-        expect(store.sessionTasks.markSent(task.id, { localId: 'hapi-task:a:2', nextRunAt: 121_000, now: 1_001 })).toBe(false)
+        expect(store.sessionTasks.markSent(task.id, { localId: 'berry-task:a:2', nextRunAt: 121_000, now: 1_001 })).toBe(false)
 
         const sent = store.sessionTasks.getById(task.id)!
         expect(sent).toMatchObject({
             runCount: 1,
-            pendingLocalId: 'hapi-task:a:1',
+            pendingLocalId: 'berry-task:a:1',
             lastRunAt: 1_000,
             nextRunAt: 61_000,
             lastError: null
@@ -224,7 +224,7 @@ describe('session task store', () => {
 
         const other = makeRepeatTask(store, session, { nextRunAt: 1_000 })
         pause(store, other.id, 0)
-        expect(store.sessionTasks.markSent(other.id, { localId: 'hapi-task:b:1', nextRunAt: 61_000, now: 0 })).toBe(true)
+        expect(store.sessionTasks.markSent(other.id, { localId: 'berry-task:b:1', nextRunAt: 61_000, now: 0 })).toBe(true)
         expect(store.sessionTasks.getById(other.id)).toMatchObject({ state: 'paused', nextRunAt: null, runCount: 1 })
     })
 
@@ -232,7 +232,7 @@ describe('session task store', () => {
         const store = makeStore()
         const session = makeSession(store, 's')
         const queue = makeRepeatTask(store, session, { kind: 'queue', items: ['a', 'b'], maxRuns: null, nextRunAt: 1_000 })
-        store.sessionTasks.markSent(queue.id, { localId: 'hapi-task:q:1', nextRunAt: null, now: 1_000 })
+        store.sessionTasks.markSent(queue.id, { localId: 'berry-task:q:1', nextRunAt: null, now: 1_000 })
 
         expect(store.sessionTasks.settlePending(queue.id, { consumedAt: 4_000, nextRunAt: 64_000, now: 4_000 })).toBe(true)
         expect(store.sessionTasks.getById(queue.id)).toMatchObject({
@@ -245,7 +245,7 @@ describe('session task store', () => {
         expect(store.sessionTasks.getById(queue.id)?.nextRunAt).toBe(64_000)
 
         const repeat = makeRepeatTask(store, session, { nextRunAt: 1_000 })
-        store.sessionTasks.markSent(repeat.id, { localId: 'hapi-task:r:1', nextRunAt: 61_000, now: 1_000 })
+        store.sessionTasks.markSent(repeat.id, { localId: 'berry-task:r:1', nextRunAt: 61_000, now: 1_000 })
         store.sessionTasks.setError(repeat.id, 'machine_offline', 1_000)
         // Undefined nextRunAt keeps the grid the send already recorded.
         expect(store.sessionTasks.settlePending(repeat.id, { consumedAt: 4_000, now: 4_000 })).toBe(true)
@@ -257,15 +257,15 @@ describe('session task store', () => {
         const session = makeSession(store, 's')
         const queue = makeRepeatTask(store, session, { kind: 'queue', items: ['a', 'b', 'c'], maxRuns: null, nextRunAt: 1_000 })
         // Prompt 1 sent at 1_000 and taken; prompt 2 sent at 70_000 and waiting.
-        store.sessionTasks.markSent(queue.id, { localId: 'hapi-task:u:1', nextRunAt: null, now: 1_000 })
-        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 1, localId: 'hapi-task:u:1', outcome: 'sent', scheduledFor: 1_000 }, 1_000)
+        store.sessionTasks.markSent(queue.id, { localId: 'berry-task:u:1', nextRunAt: null, now: 1_000 })
+        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 1, localId: 'berry-task:u:1', outcome: 'sent', scheduledFor: 1_000 }, 1_000)
         store.sessionTasks.settlePending(queue.id, { consumedAt: 9_000, nextRunAt: 69_000, now: 9_000 })
-        store.sessionTasks.markSent(queue.id, { localId: 'hapi-task:u:2', nextRunAt: null, now: 70_000 })
-        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 2, localId: 'hapi-task:u:2', outcome: 'sent', scheduledFor: 69_000 }, 70_000)
-        store.sessionTasks.markRunCancelled(session, 'hapi-task:u:2')
+        store.sessionTasks.markSent(queue.id, { localId: 'berry-task:u:2', nextRunAt: null, now: 70_000 })
+        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 2, localId: 'berry-task:u:2', outcome: 'sent', scheduledFor: 69_000 }, 70_000)
+        store.sessionTasks.markRunCancelled(session, 'berry-task:u:2')
         store.sessionTasks.setError(queue.id, 'prompt_not_taken', 71_000)
 
-        expect(store.sessionTasks.unsentPending(queue.id, 'hapi-task:u:2', 72_000)).toBe(true)
+        expect(store.sessionTasks.unsentPending(queue.id, 'berry-task:u:2', 72_000)).toBe(true)
         // As before the second send: prompt 2 is the next one again, and the
         // last run is the send that still counts.
         expect(store.sessionTasks.getById(queue.id)).toMatchObject({
@@ -273,32 +273,32 @@ describe('session task store', () => {
         })
         expect(store.sessionTasks.getById(queue.id)?.lastConsumedAt).toBe(9_000)
         // Nothing pending any more: a second call is a no-op.
-        expect(store.sessionTasks.unsentPending(queue.id, 'hapi-task:u:2', 73_000)).toBe(false)
+        expect(store.sessionTasks.unsentPending(queue.id, 'berry-task:u:2', 73_000)).toBe(false)
         expect(store.sessionTasks.getById(queue.id)?.runCount).toBe(1)
 
         // The only prompt pulled back: no send is left.
         const single = makeRepeatTask(store, session, { kind: 'queue', items: ['only'], maxRuns: null, nextRunAt: 1_000 })
-        store.sessionTasks.markSent(single.id, { localId: 'hapi-task:u:only', nextRunAt: null, now: 1_000 })
-        expect(store.sessionTasks.unsentPending(single.id, 'hapi-task:u:only', 2_000)).toBe(true)
+        store.sessionTasks.markSent(single.id, { localId: 'berry-task:u:only', nextRunAt: null, now: 1_000 })
+        expect(store.sessionTasks.unsentPending(single.id, 'berry-task:u:only', 2_000)).toBe(true)
         expect(store.sessionTasks.getById(single.id)).toMatchObject({ pendingLocalId: null, runCount: 0, lastRunAt: null })
         // Another prompt's localId does not match.
-        expect(store.sessionTasks.unsentPending(single.id, 'hapi-task:u:other', 3_000)).toBe(false)
+        expect(store.sessionTasks.unsentPending(single.id, 'berry-task:u:other', 3_000)).toBe(false)
     })
 
     it('recountUnsent counts a pulled-back prompt again once the agent is found to have taken it', () => {
         const store = makeStore()
         const session = makeSession(store, 's')
         const queue = makeRepeatTask(store, session, { kind: 'queue', items: ['a', 'b', 'c'], maxRuns: null, nextRunAt: 1_000 })
-        store.sessionTasks.markSent(queue.id, { localId: 'hapi-task:w:1', nextRunAt: null, now: 1_000 })
-        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 1, localId: 'hapi-task:w:1', outcome: 'sent', scheduledFor: 1_000 }, 1_000)
-        store.sessionTasks.markRunCancelled(session, 'hapi-task:w:1')
+        store.sessionTasks.markSent(queue.id, { localId: 'berry-task:w:1', nextRunAt: null, now: 1_000 })
+        store.sessionTasks.recordRun({ sessionId: session, taskId: queue.id, taskKind: 'queue', runNumber: 1, localId: 'berry-task:w:1', outcome: 'sent', scheduledFor: 1_000 }, 1_000)
+        store.sessionTasks.markRunCancelled(session, 'berry-task:w:1')
         // No CLI confirmed that cancel (there was none in the room): the row keeps its marker.
-        store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:w:1')
-        expect(store.sessionTasks.unsentPending(queue.id, 'hapi-task:w:1', 2_000)).toBe(true)
+        store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:w:1')
+        expect(store.sessionTasks.unsentPending(queue.id, 'berry-task:w:1', 2_000)).toBe(true)
         expect(store.sessionTasks.getById(queue.id)).toMatchObject({ runCount: 0, lastRunAt: null })
 
         // The CLI reports the take: the row is sent again, and the prompt counts as before the pull-back.
-        store.sessionTasks.markRunTaken(session, 'hapi-task:w:1', 1_500)
+        store.sessionTasks.markRunTaken(session, 'berry-task:w:1', 1_500)
         expect(store.sessionTasks.listRuns(session, 10).map((run) => [run.outcome, run.takenAt, run.detail])).toEqual([['sent', 1_500, null]])
         expect(store.sessionTasks.recountUnsent(queue.id, 1, 3_000)).toBe(true)
         expect(store.sessionTasks.getById(queue.id)).toMatchObject({ runCount: 1, lastRunAt: 1_000, pendingLocalId: null, updatedAt: 3_000 })
@@ -315,7 +315,7 @@ describe('session task store', () => {
         const store = makeStore()
         const session = makeSession(store, 's')
         const pending = makeRepeatTask(store, session, { nextRunAt: 1_000 })
-        store.sessionTasks.markSent(pending.id, { localId: 'hapi-task:p:1', nextRunAt: 61_000, now: 1_000 })
+        store.sessionTasks.markSent(pending.id, { localId: 'berry-task:p:1', nextRunAt: 61_000, now: 1_000 })
         const idle = makeRepeatTask(store, session, { nextRunAt: 1_000 })
 
         expect(store.sessionTasks.skipDueSlot(pending.id, 121_000, 61_000)).toBe(true)
@@ -420,7 +420,7 @@ describe('session task store', () => {
         })
 
         const repeat = makeRepeatTask(store, session, { maxRuns: 5 })
-        store.sessionTasks.markSent(repeat.id, { localId: 'hapi-task:r:1', nextRunAt: 61_000, now: 1_000 })
+        store.sessionTasks.markSent(repeat.id, { localId: 'berry-task:r:1', nextRunAt: 61_000, now: 1_000 })
         expect(toSessionTask(store.sessionTasks.getById(repeat.id)!)).toMatchObject({
             kind: 'repeat',
             maxRuns: 5,
@@ -444,7 +444,7 @@ describe('session task store', () => {
             const task = makeRepeatTask(store, session)
             const first = store.sessionTasks.recordRun({
                 sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 1,
-                localId: 'hapi-task:r:1', outcome: 'sent', scheduledFor: 1_000, preview: 'check progress'
+                localId: 'berry-task:r:1', outcome: 'sent', scheduledFor: 1_000, preview: 'check progress'
             }, 1_000)
             const second = store.sessionTasks.recordRun({
                 sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: null,
@@ -455,7 +455,7 @@ describe('session task store', () => {
                 taskId: task.id,
                 taskKind: 'repeat',
                 runNumber: 1,
-                localId: 'hapi-task:r:1',
+                localId: 'berry-task:r:1',
                 outcome: 'sent',
                 scheduledFor: 1_000,
                 recordedAt: 1_000,
@@ -479,11 +479,11 @@ describe('session task store', () => {
                 preview: 'check progress'
             })
 
-            expect(store.sessionTasks.markRunTaken(session, 'hapi-task:r:1', 3_000)).toBe(true)
+            expect(store.sessionTasks.markRunTaken(session, 'berry-task:r:1', 3_000)).toBe(true)
             expect(store.sessionTasks.listRuns(session, 10).at(-1)?.takenAt).toBe(3_000)
             // Only a waiting sent prompt is stamped, and only once.
-            expect(store.sessionTasks.markRunTaken(session, 'hapi-task:r:1', 4_000)).toBe(false)
-            expect(store.sessionTasks.markRunTaken(session, 'hapi-task:none', 4_000)).toBe(false)
+            expect(store.sessionTasks.markRunTaken(session, 'berry-task:r:1', 4_000)).toBe(false)
+            expect(store.sessionTasks.markRunTaken(session, 'berry-task:none', 4_000)).toBe(false)
         })
 
         it('flips a waiting sent prompt to cancelled, and nothing else', () => {
@@ -491,21 +491,21 @@ describe('session task store', () => {
             const session = makeSession(store, 's')
             const task = makeRepeatTask(store, session)
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'hapi-task:c:1', outcome: 'sent', scheduledFor: 1_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'berry-task:c:1', outcome: 'sent', scheduledFor: 1_000
             }, 1_000)
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: null, localId: 'hapi-task:c:x', outcome: 'failed', scheduledFor: 61_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: null, localId: 'berry-task:c:x', outcome: 'failed', scheduledFor: 61_000
             }, 61_000)
-            store.sessionTasks.markRunTaken(session, 'hapi-task:c:1', 2_000)
+            store.sessionTasks.markRunTaken(session, 'berry-task:c:1', 2_000)
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'hapi-task:c:2', outcome: 'sent', scheduledFor: 61_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'berry-task:c:2', outcome: 'sent', scheduledFor: 61_000
             }, 61_000)
 
             // Taken already: not cancelled.
-            expect(store.sessionTasks.markRunCancelled(session, 'hapi-task:c:1')).toBe(false)
+            expect(store.sessionTasks.markRunCancelled(session, 'berry-task:c:1')).toBe(false)
             // Not a sent prompt.
-            expect(store.sessionTasks.markRunCancelled(session, 'hapi-task:c:x')).toBe(false)
-            expect(store.sessionTasks.markRunCancelled(session, 'hapi-task:c:2')).toBe(true)
+            expect(store.sessionTasks.markRunCancelled(session, 'berry-task:c:x')).toBe(false)
+            expect(store.sessionTasks.markRunCancelled(session, 'berry-task:c:2')).toBe(true)
             expect(store.sessionTasks.listRuns(session, 10).map((run) => [run.runNumber, run.outcome, run.takenAt])).toEqual([
                 [2, 'cancelled', null],
                 [null, 'failed', null],
@@ -520,55 +520,55 @@ describe('session task store', () => {
             const task = makeRepeatTask(store, session)
             // A cancel the CLI never answered: the row stays a waiting send.
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'hapi-task:m:1', outcome: 'sent', scheduledFor: 1_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 1, localId: 'berry-task:m:1', outcome: 'sent', scheduledFor: 1_000
             }, 1_000)
             // A cancel with no CLI in the room: the row is cancelled already.
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'hapi-task:m:2', outcome: 'sent', scheduledFor: 61_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 2, localId: 'berry-task:m:2', outcome: 'sent', scheduledFor: 61_000
             }, 61_000)
-            store.sessionTasks.markRunCancelled(session, 'hapi-task:m:2')
+            store.sessionTasks.markRunCancelled(session, 'berry-task:m:2')
             // A prompt taken long ago: nothing to follow up.
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 3, localId: 'hapi-task:m:3', outcome: 'sent', scheduledFor: 121_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 3, localId: 'berry-task:m:3', outcome: 'sent', scheduledFor: 121_000
             }, 121_000)
-            store.sessionTasks.markRunTaken(session, 'hapi-task:m:3', 122_000)
+            store.sessionTasks.markRunTaken(session, 'berry-task:m:3', 122_000)
 
-            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:m:1')).toBe(true)
-            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:m:2')).toBe(true)
+            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:m:1')).toBe(true)
+            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:m:2')).toBe(true)
             // Taken, failed or other reasons are not touched.
-            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:m:3')).toBe(false)
-            expect(store.sessionTasks.markRunCancelUnconfirmed(other, 'hapi-task:m:1')).toBe(false)
+            expect(store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:m:3')).toBe(false)
+            expect(store.sessionTasks.markRunCancelUnconfirmed(other, 'berry-task:m:1')).toBe(false)
 
             // One query lists exactly the two, wherever the hub starts from.
             const marked = store.sessionTasks.listRunsCancelUnconfirmed()
             expect(marked.map((run) => [run.localId, run.outcome, run.detail]).sort()).toEqual([
-                ['hapi-task:m:1', 'sent', SESSION_TASK_RUN_CANCEL_UNCONFIRMED],
-                ['hapi-task:m:2', 'cancelled', SESSION_TASK_RUN_CANCEL_UNCONFIRMED]
+                ['berry-task:m:1', 'sent', SESSION_TASK_RUN_CANCEL_UNCONFIRMED],
+                ['berry-task:m:2', 'cancelled', SESSION_TASK_RUN_CANCEL_UNCONFIRMED]
             ])
 
             // A CLI confirms it holds no copy: the marker goes, the outcome stays.
-            expect(store.sessionTasks.clearRunCancelUnconfirmed(session, 'hapi-task:m:2')).toBe(true)
-            expect(store.sessionTasks.clearRunCancelUnconfirmed(session, 'hapi-task:m:2')).toBe(false)
-            expect(store.sessionTasks.listRunsCancelUnconfirmed().map((run) => run.localId)).toEqual(['hapi-task:m:1'])
+            expect(store.sessionTasks.clearRunCancelUnconfirmed(session, 'berry-task:m:2')).toBe(true)
+            expect(store.sessionTasks.clearRunCancelUnconfirmed(session, 'berry-task:m:2')).toBe(false)
+            expect(store.sessionTasks.listRunsCancelUnconfirmed().map((run) => run.localId)).toEqual(['berry-task:m:1'])
 
             // The CLI reports the take instead: a marked row goes back to sent with its taken time.
-            expect(store.sessionTasks.markRunTaken(session, 'hapi-task:m:1', 200_000)).toBe(true)
-            expect(store.sessionTasks.listRuns(session, 10).find((run) => run.localId === 'hapi-task:m:1')).toMatchObject({
+            expect(store.sessionTasks.markRunTaken(session, 'berry-task:m:1', 200_000)).toBe(true)
+            expect(store.sessionTasks.listRuns(session, 10).find((run) => run.localId === 'berry-task:m:1')).toMatchObject({
                 outcome: 'sent', takenAt: 200_000, detail: null
             })
             expect(store.sessionTasks.listRunsCancelUnconfirmed()).toEqual([])
 
             // Marked again, then cancelled by the ordinary path: the marker goes with it.
             store.sessionTasks.recordRun({
-                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 4, localId: 'hapi-task:m:4', outcome: 'sent', scheduledFor: 181_000
+                sessionId: session, taskId: task.id, taskKind: 'repeat', runNumber: 4, localId: 'berry-task:m:4', outcome: 'sent', scheduledFor: 181_000
             }, 181_000)
-            store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:m:4')
-            expect(store.sessionTasks.markRunCancelled(session, 'hapi-task:m:4')).toBe(true)
+            store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:m:4')
+            expect(store.sessionTasks.markRunCancelled(session, 'berry-task:m:4')).toBe(true)
             expect(store.sessionTasks.listRunsCancelUnconfirmed()).toEqual([])
             // A marked cancelled row the CLI reports taken after all goes back to sent too.
-            store.sessionTasks.markRunCancelUnconfirmed(session, 'hapi-task:m:4')
-            expect(store.sessionTasks.markRunTaken(session, 'hapi-task:m:4', 201_000)).toBe(true)
-            expect(store.sessionTasks.listRuns(session, 10).find((run) => run.localId === 'hapi-task:m:4')).toMatchObject({
+            store.sessionTasks.markRunCancelUnconfirmed(session, 'berry-task:m:4')
+            expect(store.sessionTasks.markRunTaken(session, 'berry-task:m:4', 201_000)).toBe(true)
+            expect(store.sessionTasks.listRuns(session, 10).find((run) => run.localId === 'berry-task:m:4')).toMatchObject({
                 outcome: 'sent', takenAt: 201_000, detail: null
             })
         })

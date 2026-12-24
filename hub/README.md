@@ -77,7 +77,7 @@ provider. See the
 - `BERRY_LISTEN_PORT` - HTTP port (default: 3006).
 - `CORS_ORIGINS` - Comma-separated origins, or `*`.
 - `BERRY_HOME` - Data directory (default: `~/.berry-bot`; reuses `~/.hapi` if only that directory exists). Legacy `HAPI_*` configuration is read when its `BERRY_*` counterpart is unset.
-- `DB_PATH` - SQLite database path (default: `berry.db` in the data directory; reuses an existing `hapi.db` if `berry.db` is absent).
+- `DB_PATH` - SQLite database path (default: `berry.db` in the data directory; reuses an existing `berry.db` if `berry.db` is absent).
 - `TELEGRAM_NOTIFICATION` - Enable/disable Telegram notifications (default: true).
 - `BERRY_RELAY_API` - Relay API domain (default: relay.hapi.run).
 - `BERRY_RELAY_AUTH` - Explicit relay auth key. By default the hub obtains and persists an individually revocable key from the relay. A persisted key rejected with HTTP 403 is discarded and reissued once; an explicitly configured environment key must be updated manually.
@@ -108,8 +108,8 @@ berry-bot hub
 `berry-bot server` remains supported as an alias.
 
 The relay pairing QR and link use `berrybot://bind?hub=…&code=…`. Current clients
-also accept older `hapicompanion://bind` links. For an older client that only
-recognizes the legacy scheme, replace `berrybot:` with `hapicompanion:` in the
+also accept older `berrycompanion://bind` links. For an older client that only
+recognizes the legacy scheme, replace `berrybot:` with `berrycompanion:` in the
 printed link without changing the encoded query. Keep the link private: it
 contains the access token.
 

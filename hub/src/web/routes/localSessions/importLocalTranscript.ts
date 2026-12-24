@@ -29,7 +29,7 @@ export type LocalImportLaunchConfig = {
 
 export type LocalImportOutcome = {
     sessionId: string
-    hapiSessionId?: string
+    berrySessionId?: string
     action?: 'created' | 'updated' | 'unchanged'
     appended?: number
     error?: { code: string; message: string }
@@ -344,9 +344,9 @@ export function runLocalImportSync(options: {
                 if (match.status !== 'ok') {
                     return finishErrorState({
                         sessionId: transcript.id,
-                        ...(target ? { hapiSessionId: target.id } : {}),
+                        ...(target ? { berrySessionId: target.id } : {}),
                         error: { code: match.status, message: match.message }
-                    }, match.status === 'already_in_hapi' ? 'failed' : 'diverged')
+                    }, match.status === 'already_in_berry' ? 'failed' : 'diverged')
                 }
                 delta = match.delta
             }
@@ -355,7 +355,7 @@ export function runLocalImportSync(options: {
             if (target?.active && delta.length > 0) {
                 return finishErrorState({
                     sessionId: transcript.id,
-                    hapiSessionId: target.id,
+                    berrySessionId: target.id,
                     appended: 0,
                     error: {
                         code: 'session_active',
@@ -471,7 +471,7 @@ export function runLocalImportSync(options: {
             }
             const outcome: LocalImportOutcome = {
                 sessionId: transcript.id,
-                hapiSessionId: berrySessionId,
+                berrySessionId: berrySessionId,
                 action: committed.action,
                 appended: committed.appended.length
             }
@@ -502,7 +502,7 @@ export function runLocalImportSync(options: {
             }
             return {
                 sessionId: transcript.id,
-                ...(surviving ? { hapiSessionId: surviving.id } : {}),
+                ...(surviving ? { berrySessionId: surviving.id } : {}),
                 error: { code, message }
             }
         }
@@ -517,7 +517,7 @@ async function applyRequestLaunchConfig(options: {
     source: HubLocalSessionSource
     request?: LocalImportRequestContext
 }, outcome: LocalImportOutcome): Promise<LocalImportOutcome> {
-    if (outcome.error || outcome.hapiSessionId === undefined) return outcome
+    if (outcome.error || outcome.berrySessionId === undefined) return outcome
     const launch = options.request?.launch ?? {}
     const config: Parameters<SyncEngine['applySessionConfig']>[1] = {}
     if (Object.prototype.hasOwnProperty.call(launch, 'model')) config.model = launch.model
@@ -537,7 +537,7 @@ async function applyRequestLaunchConfig(options: {
     }
     if (Object.keys(config).length === 0) return outcome
     try {
-        await options.engine.applySessionConfig(outcome.hapiSessionId, config)
+        await options.engine.applySessionConfig(outcome.berrySessionId, config)
     } catch (error) {
         return {
             ...outcome,

@@ -312,7 +312,7 @@ class QuestionCardSpecimenTest {
                     linkedMapOf(
                         "0" to emptyList(),
                         "1" to listOf("Gamma"),
-                        "__hapi_dsh_ask_user_v1" to listOf("""{"0":{"selected":[]},"1":{"selected":[" Gamma "]}}"""),
+                        "__berry_dsh_ask_user_v1" to listOf("""{"0":{"selected":[]},"1":{"selected":[" Gamma "]}}"""),
                     ),
                 ),
             ),

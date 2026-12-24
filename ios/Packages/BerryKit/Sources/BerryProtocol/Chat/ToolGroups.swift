@@ -244,12 +244,12 @@ public func isAskUserQuestionToolName(_ toolName: String) -> Bool {
         // DSH surfaces Berry Bot MCP bridge tools under mcp__<server>__<name>; the
         // transcript card renders the questions read-only while the pending
         // AskUserQuestion permission card carries the interactive footer.
-        || toolName == "mcp__hapi__ask_user_question"
+        || toolName == "mcp__berry__ask_user_question"
 }
 
 /// Only native DSH question permissions advertise the versioned answer format.
 public func isDshNativeQuestion(_ input: JSONValue?) -> Bool {
-    input?.objectValue?["hapiDshQuestionVersion"] == .number(1)
+    input?.objectValue?["berryDshQuestionVersion"] == .number(1)
 }
 
 /// Port of `isRequestUserInputToolName` (web ToolCard/requestUserInput.ts).

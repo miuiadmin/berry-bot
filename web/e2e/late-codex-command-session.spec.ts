@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { berryEnv, installBerryAuth, getBerryBaseUrl } from './helpers/berry-live'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('hapi.fue.v1.rich-composer-mentions', '1'))
+    await page.addInitScript(() => localStorage.setItem('berry.fue.v1.rich-composer-mentions', '1'))
 })
 
 test('stored shutdown result remains identifiable in the archived session UI', async ({ page, request }) => {

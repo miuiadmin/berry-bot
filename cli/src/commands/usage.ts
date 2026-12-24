@@ -24,7 +24,7 @@ ${chalk.bold('Usage:')}
   berry-bot usage                      Last 24 hours
   berry-bot usage --since 7d
   berry-bot usage --since 2026-10-01 --until 2026-10-08
-  berry-bot usage --json               Machine-readable (schema hapi.activity.v1)
+  berry-bot usage --json               Machine-readable (schema berry.activity.v1)
 
 ${chalk.bold('Notes:')}
   A turn runs from the agent starting to think until it stops; waits for

@@ -4082,7 +4082,7 @@ describe('cross-restart window persistence (IndexedDB + legacy migration)', () =
         expect(await readOfflineWindow(getActiveOfflineCacheScope(), ids[15]!)).not.toBeNull()
     })
 
-    it('migrates legacy hapi:message-window:v3:* entries from localStorage into IndexedDB and cleans them up', async () => {
+    it('migrates legacy berry:message-window:v3:* entries from localStorage into IndexedDB and cleans them up', async () => {
         fakeIdb = installFakeIndexedDb()
         const id = sessionId('legacy-migrate')
         const legacyKey = `berry:message-window:v3:${id}`

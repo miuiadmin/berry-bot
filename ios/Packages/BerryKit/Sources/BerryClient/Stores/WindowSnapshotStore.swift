@@ -8,7 +8,7 @@ import BerryProtocol
 /// ``directory``, written atomically, pruned LRU to ``maxSessions`` files.
 ///
 /// Mirrors the web's `sessionStorage` persistence of
-/// `PersistedMessageWindowState` (key `hapi:message-window:v2:`) and the
+/// `PersistedMessageWindowState` (key `berry:message-window:v2:`) and the
 /// Android port's `WindowSnapshots`: messages + cursors + epoch for instant
 /// cold-start rendering; `MessageWindowLogic.hydrate` restores interrupted
 /// send states and flags stale snapshots for a latest reset.
@@ -32,12 +32,12 @@ public struct WindowSnapshotStore: Sendable {
         self.maxSessions = maxSessions
     }
 
-    /// Default location: `Caches/hapi-message-windows` (purgeable by the OS —
+    /// Default location: `Caches/berry-message-windows` (purgeable by the OS —
     /// snapshots are a warm-start optimization, never authoritative).
     public static func defaultStore() -> WindowSnapshotStore {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return WindowSnapshotStore(directory: caches.appendingPathComponent("hapi-message-windows"))
+        return WindowSnapshotStore(directory: caches.appendingPathComponent("berry-message-windows"))
     }
 
     public func save(sessionId: String, snapshot: PersistedMessageWindow) {

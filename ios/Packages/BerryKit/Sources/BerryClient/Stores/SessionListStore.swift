@@ -58,7 +58,7 @@ public protocol SessionListStoring: AnyObject {
     ) async throws
 
     /// The hub's clock, sampled from the last answer that carried it — the
-    /// `X-Hapi-Server-Time` header of a `?jobStates=true` list read (which a
+    /// `X-Berry-Server-Time` header of a `?jobStates=true` list read (which a
     /// `304` carries too), or `serverTime` in the body of a hub older than the
     /// header, or a `/jobs` read.
     ///
@@ -124,7 +124,7 @@ public final class SessionListStore: SessionListStoring {
     public private(set) var listRevision = 0
 
     /// The hub's clock, sampled from every answer that carries one: the
-    /// `X-Hapi-Server-Time` header of the list read (`200` **and** `304` — a
+    /// `X-Berry-Server-Time` header of the list read (`200` **and** `304` — a
     /// `304` has no body, so the header is all it has), or the envelope's
     /// `serverTime` from a hub that predates the header.
     /// Job predicates (`SessionSummary.jobState(nowMs:)`) are evaluated on it,

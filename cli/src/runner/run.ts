@@ -1,6 +1,5 @@
 import fs from 'fs/promises';
 import { isLaunchdKeepAliveProcess, waitForLaunchdOwnerExit } from './launchdStandby';
-import { migrateLegacyHomeIfSafe } from '@/runtime/compatibility';
 import { randomUUID } from 'node:crypto';
 import { bindRunnerInstallation, checkRunnerStartup, markRunnerStopped, runnerManuallyStopped, withServiceLock } from './installation';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -505,10 +504,6 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
   // non-null; the heartbeat path's failure branches either reassign to a
   // re-acquired handle or process.exit() before any subsequent release.
   let runnerLockHandle = initialLockHandle;
-  // We are the only runner for this home now: move a pre-rename `~/.hapi` to `~/.berry-bot` (leaving a relative link
-  // so open sessions' old paths keep resolving). Logged, never fatal.
-  const migratedHome = migrateLegacyHomeIfSafe();
-  if (migratedHome) logger.debug(`[RUNNER RUN] Moved legacy home into ${migratedHome}`);
   let ownsService = true;
   let activeRequests = 0;
   const canManage = () => ownsService && !cleanupStarted && !runnerManuallyStopped();

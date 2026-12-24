@@ -320,7 +320,7 @@ describe('ZcodeRemoteLauncher', () => {
     })
 
     it('creates a fresh ACP session with the MCP bridge mounted and forwards text prompts', async () => {
-        mcpBridgeMock.mcpServers = { hapi: { command: 'node', args: ['/bridge.js'] } }
+        mcpBridgeMock.mcpServers = { berry: { command: 'node', args: ['/bridge.js'] } }
         const session = createSession()
         const launcher = new ZcodeRemoteLauncher(session as never)
 
@@ -328,7 +328,7 @@ describe('ZcodeRemoteLauncher', () => {
 
         expect(harness.backend?.newSession).toHaveBeenCalledWith({
             cwd: '/tmp/zcode-test',
-            mcpServers: [{ name: 'hapi', command: 'node', args: ['/bridge.js'], env: [] }]
+            mcpServers: [{ name: 'berry', command: 'node', args: ['/bridge.js'], env: [] }]
         })
         expect(session.onSessionFound).toHaveBeenCalledWith('zcode-session-1')
         expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
@@ -412,7 +412,7 @@ describe('ZcodeRemoteLauncher', () => {
     })
 
     it('restores the persisted session through session/resume with the MCP servers re-sent', async () => {
-        mcpBridgeMock.mcpServers = { hapi: { command: 'node', args: ['/bridge.js'] } }
+        mcpBridgeMock.mcpServers = { berry: { command: 'node', args: ['/bridge.js'] } }
         const session = createSession(undefined, 'zcode-existing-1')
         const launcher = new ZcodeRemoteLauncher(session as never)
 
@@ -421,7 +421,7 @@ describe('ZcodeRemoteLauncher', () => {
         expect(harness.backend?.resumeSession).toHaveBeenCalledWith({
             sessionId: 'zcode-existing-1',
             cwd: '/tmp/zcode-test',
-            mcpServers: [{ name: 'hapi', command: 'node', args: ['/bridge.js'], env: [] }]
+            mcpServers: [{ name: 'berry', command: 'node', args: ['/bridge.js'], env: [] }]
         })
         expect(harness.backend?.newSession).not.toHaveBeenCalled()
         expect(session.onSessionFound).toHaveBeenCalledWith('zcode-existing-1')

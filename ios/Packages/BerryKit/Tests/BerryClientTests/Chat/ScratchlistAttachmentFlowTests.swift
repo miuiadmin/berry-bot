@@ -29,7 +29,7 @@ private actor ScratchlistFlowHTTP: HTTPPerforming {
             if parks == failParkNumber { status = 500; response = "{}" }
             else {
                 let attachment = ScratchlistAttachment(id: "park-\(parks)", filename: "photo.png", mimeType: "image/png", size: 4,
-                    path: "hapi-hub:scratchlist/default/sess-1/park-\(parks).png")
+                    path: "berry-bot:scratchlist/default/sess-1/park-\(parks).png")
                 response = try encodeJSON(ScratchlistUploadResponse(success: true, attachment: attachment))
             }
         } else if path.hasSuffix("/upload") {
@@ -59,7 +59,7 @@ private actor ScratchlistFlowHTTP: HTTPPerforming {
 @MainActor
 struct ScratchlistAttachmentFlowTests {
     private func photo(_ id: String) -> ScratchlistAttachment {
-        ScratchlistAttachment(id: id, filename: "\(id).png", mimeType: "image/png", size: 4, path: "hapi-hub:scratchlist/default/sess-1/\(id).png")
+        ScratchlistAttachment(id: id, filename: "\(id).png", mimeType: "image/png", size: 4, path: "berry-bot:scratchlist/default/sess-1/\(id).png")
     }
     private func pick(_ id: String) -> PreparedAttachment {
         PreparedAttachment(id: id, filename: "photo.png", mimeType: "image/png", bytes: Data("test".utf8))
@@ -152,7 +152,7 @@ struct ScratchlistAttachmentFlowTests {
         #expect(requests.contains { $0.httpMethod == "DELETE" && $0.url!.path == "/api/sessions/resumed/scratchlist/entry" })
         let message = try #require(requests.first { $0.httpMethod == "POST" && $0.url!.path.hasSuffix("/messages") })
         let body = try #require(message.httpBody)
-        #expect(!String(decoding: body, as: UTF8.self).contains("hapi-hub:"))
+        #expect(!String(decoding: body, as: UTF8.self).contains("berry-hub:"))
     }
 
     @Test func expiryDuringStagingResumesTheEffectiveSessionRatherThanTheDeletedOriginal() async throws {
