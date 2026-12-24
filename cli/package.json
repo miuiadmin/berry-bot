@@ -1,6 +1,6 @@
 {
   "name": "@berry/cli",
-  "version": "0.2.72",
+  "version": "0.2.73",
   "description": "Berry Bot for agentic coding - access coding agent anywhere",
   "author": "Kirill Dubovitskiy & weishu",
   "license": "AGPL-3.0-only",
