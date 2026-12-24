@@ -6,7 +6,14 @@ export async function request(path, jwt, body, origin) {
         method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(jwt && { Authorization: `Bearer ${jwt}` }) },
         body: JSON.stringify(body), signal: AbortSignal.timeout(25000), redirect: 'error'
     })
-    const data = await response.json()
+    const text = await response.text()
+    let data
+    try {
+        data = JSON.parse(text)
+    } catch {
+        // A reply that is not JSON (a plain "404 Not Found" from a route that is not there) says what it was.
+        data = { error: `not JSON: ${text.slice(0, 120)}` }
+    }
     assert(response.ok, `${path}: ${response.status} ${data.code ?? data.error ?? 'error'}`)
     return data
 }

@@ -61,6 +61,14 @@ export class PiSession {
     // A runner/native resume must prove that Pi loaded this exact session with
     // a non-empty get_state sessionId. Missing or contradictory IDs fail closed.
     expectedNativeSessionId: string | null;
+    /**
+     * The session Pi itself says it is in, and the file it keeps it in (`get_state`; a history action commits its own).
+     * This — not the session Berry Bot asked for — names the record a prompt is looked up in by the process that comes
+     * after a crash (`AgentRecordSource`, `DispatchRecord.session`). Until 2026-12-24 only a history action ever set it,
+     * so in an ordinary session no Pi prompt was written down with its session, the record could never be read back, and
+     * every one of them was `unknown` to the process after a crash (found by the real-Pi exercise, `e2e/continuity/pi-steer.mjs`).
+     */
+    currentNativeSessionId: string | null = null;
     currentNativeSessionFile: string | null = null;
 
     // Streaming state. A generation identifies one concrete Pi turn, rather
@@ -140,12 +148,15 @@ export class PiSession {
         this.expectedNativeSessionId = opts.expectedNativeSessionId?.trim() || null;
         this.currentThinkingLevel = undefined;
         // Pi's own session file answers for a prompt this process — or the one before it — sent without a receipt.
+        const nativeSessionId = (): string | null => (
+            this.currentNativeSessionFile === null || this.currentNativeSessionId === null ? null : this.currentNativeSessionId
+        );
         installAgentRecordSource(this.client, piAgentRecordSource({
-            nativeSessionId: () => this.currentNativeSessionFile === null ? null : this.expectedNativeSessionId,
+            nativeSessionId,
             nativeSessionFile: () => this.currentNativeSessionFile,
         }));
         if (typeof this.client.setNativeSessionSource === 'function') {
-            this.client.setNativeSessionSource(() => this.currentNativeSessionFile === null ? null : this.expectedNativeSessionId);
+            this.client.setNativeSessionSource(nativeSessionId);
         }
     }
 
@@ -278,6 +289,15 @@ export class PiSession {
     }
 
     /**
+     * Pi has said which session it is in and where it keeps it (`get_state`, outside any history action). The session a
+     * prompt is written into is named from here on, for the process that comes after a crash.
+     */
+    nameNativeSession(sessionId: string, sessionFile: string): void {
+        this.currentNativeSessionId = sessionId;
+        this.currentNativeSessionFile = sessionFile;
+    }
+
+    /**
      * Commit an in-process native session transition (Pi rewind creates a new
      * branched session file). Future get_state validation must target the new
      * id before its metadata is exposed to the hub.
@@ -308,6 +328,7 @@ export class PiSession {
             this.streamingGeneration += 1;
         }
         this.expectedNativeSessionId = identity.sessionId;
+        this.currentNativeSessionId = identity.sessionId;
         this.currentNativeSessionFile = identity.sessionFile;
         this.applyNativeRuntimeState(runtime);
         this.updateMetadata((metadata) => {
@@ -485,7 +506,7 @@ export class PiSession {
         this.client.sendAgentMessage(message);
     }
 
-    emitMessagesConsumed(localIds: string[], options?: { clearQueuedThinkingGrace?: boolean }): void {
+    emitMessagesConsumed(localIds: string[], options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean }): void {
         this.client.emitMessagesConsumed(localIds, options);
     }
 

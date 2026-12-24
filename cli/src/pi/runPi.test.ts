@@ -24,6 +24,11 @@ const harness = vi.hoisted(() => ({
         emitMessagesConsumed: vi.fn(),
         // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
         notePromptWritten: vi.fn((_ids: readonly string[], _text?: string) => true),
+        notePromptForm: vi.fn(),
+        notePromptHeld: vi.fn(),
+        setDeliveryVerifier: vi.fn(),
+        setHeldLocalIdsSource: vi.fn(),
+        setNativeSessionSource: vi.fn(),
         sendSessionEvent: vi.fn(),
         sendAgentMessage: vi.fn(),
         updateAgentState: vi.fn(),
@@ -546,8 +551,34 @@ describe('Pi abort queue boundary', () => {
         onUserMessage({ role: 'user', content: { type: 'text', text: 'write me down' } }, 'noted-id');
         await vi.waitFor(() => expect(promptsSent()).toBe(1));
 
-        expect(harness.session.notePromptWritten).toHaveBeenCalledWith(['noted-id'], 'write me down');
+        expect(harness.session.notePromptWritten).toHaveBeenCalledWith(['noted-id'], 'write me down', undefined, undefined, false);
         expect(sentWhenNoted).toEqual([0]);
+        harness.onError?.(new Error('finish test'));
+        await running;
+    });
+
+    it('writes a command down as one Pi may keep under another text', async () => {
+        // Pi expands `/skill:…` and prompt templates before it writes them into its session. Found neither by its own text
+        // nor by the expanded one, such a prompt is never called "never arrived" on the strength of a whole record.
+        const running = runPi({ workingDirectory: '/work' });
+        await vi.waitFor(() => expect(harness.onEvent).not.toBeNull());
+        harness.onEvent!({ type: 'response', command: 'get_state', success: true, data: {} });
+        await completeHistoryInitialization();
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (message: unknown, localId: string) => void;
+
+        onUserMessage({ role: 'user', content: { type: 'text', text: '/skill:review this' } }, 'command-id');
+        // A command is looked up first (is it one of Pi's?): that is one question to Pi.
+        await vi.waitFor(() => expect(harness.sent.filter((item) => (item as { type?: string }).type === 'get_commands').length).toBeGreaterThan(0));
+        const lookup = harness.sent.filter((item) => (item as { type?: string }).type === 'get_commands').at(-1) as { id: string };
+        harness.onEvent!({ type: 'response', id: lookup.id, command: 'get_commands', success: true, data: { commands: [] } });
+        await vi.waitFor(() => expect(harness.session.notePromptWritten).toHaveBeenCalledWith(['command-id'], '/skill:review this', undefined, undefined, true));
+
+        // Pi keeps the expanded text: the launcher names that form for the record as soon as it sees it.
+        harness.onEvent!({ type: 'response', command: 'prompt', success: true });
+        harness.onEvent!({ type: 'turn_start' });
+        harness.onEvent!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: '<skill name="review">…</skill>' }] } });
+        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['command-id'], undefined);
+        expect(harness.session.notePromptForm).toHaveBeenCalledWith(['command-id'], '<skill name="review">…</skill>');
         harness.onError?.(new Error('finish test'));
         await running;
     });
@@ -1036,8 +1067,13 @@ describe('Pi native steering delivery mode', () => {
             type: 'prompt', message: 'keep this in the normal queue',
         }));
         const steer = harness.sent.find((item) => (item as { type?: string }).type === 'steer') as { id: string };
-        harness.onEvent!({ type: 'response', id: steer.id, command: 'steer', success: true });
-        await vi.waitFor(() => expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['native-steer-id'], undefined));
+        harness.onEvent!({ type: 'response', id: steer.id, command: 'steer', success: true, data: { disposition: 'queued' } });
+        // `queued` is Pi's memory only: not taken yet, and the hub is not told.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(harness.session.emitMessagesConsumed).not.toHaveBeenCalled();
+        // Pi writes it into its session at the next turn boundary: taken then.
+        harness.onEvent!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'steer the active turn' }] } });
+        await vi.waitFor(() => expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['native-steer-id'], { steered: true }));
 
         // The main turn ending releases only the explicit queue mode. The steer
         // response itself never changes Pi's main streaming/thinking state.
@@ -1258,9 +1294,12 @@ describe('Pi steer-queued-message RPC', () => {
         const steer = harness.sent.find((item) => (item as { type?: string }).type === 'steer') as
             { id: string; message: string } | undefined;
         expect(steer?.message).toBe('steer me');
-        harness.onEvent!({ type: 'response', id: steer!.id, command: 'steer', success: true });
+        harness.onEvent!({ type: 'response', id: steer!.id, command: 'steer', success: true, data: { disposition: 'queued' } });
         await vi.advanceTimersByTimeAsync(0);
-        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['steer-local'], undefined);
+        expect(harness.session.emitMessagesConsumed).not.toHaveBeenCalled();
+        harness.onEvent!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'steer me' }] } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['steer-local'], { steered: true });
 
         harness.onError?.(new Error('stop test transport'));
         await running;
@@ -1312,9 +1351,146 @@ describe('Pi steer-queued-message RPC', () => {
         const steer = harness.sent.find((item) => (item as { type?: string }).type === 'steer') as
             { id: string; message: string } | undefined;
         expect(steer?.message).toBe('attach me');
-        harness.onEvent!({ type: 'response', id: steer!.id, command: 'steer', success: true });
+        harness.onEvent!({ type: 'response', id: steer!.id, command: 'steer', success: true, data: { disposition: 'queued' } });
         await vi.advanceTimersByTimeAsync(0);
-        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['attach-local'], undefined);
+        expect(harness.session.emitMessagesConsumed).not.toHaveBeenCalled();
+        harness.onEvent!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'attach me' }] } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['attach-local'], { steered: true });
+
+        harness.onError?.(new Error('stop test transport'));
+        await running;
+    });
+
+    it('asks a steer back when the turn stops before Pi took it, and sends it as a prompt once Pi hands it over', async () => {
+        const { running } = await startReadySession(true);
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (
+            message: { role: 'user'; content: { type: 'text'; text: string } },
+            localId: string
+        ) => void;
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'and also this' } }, 'steer-local');
+        await vi.advanceTimersByTimeAsync(0);
+        const handler = harness.rpcHandlers.get(RPC_METHODS.SteerQueuedMessage)!;
+        expect(await handler({ localId: 'steer-local' })).toEqual({ steered: true });
+        await vi.advanceTimersByTimeAsync(0);
+        const steer = harness.sent.find((item) => (item as { type?: string }).type === 'steer') as { id: string };
+        harness.onEvent!({ type: 'response', id: steer.id, command: 'steer', success: true, data: { disposition: 'queued' } });
+        await vi.advanceTimersByTimeAsync(0);
+
+        // `queued` is Pi's memory only. The hub is not told, and asked "do you hold it?" the answer is that it is held.
+        expect(harness.session.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(harness.session.notePromptWritten).toHaveBeenCalledWith(['steer-local'], 'and also this');
+        const verifier = harness.session.setDeliveryVerifier.mock.calls.at(-1)![0] as (localIds: string[]) => Record<string, string>;
+        expect(verifier(['steer-local'])).toEqual({ 'steer-local': 'held' });
+
+        // The turn is stopped. Pi settles without having written the steer.
+        harness.onEvent!({ type: 'agent_start' });
+        harness.onEvent!({ type: 'agent_end', messages: [], willRetry: false });
+        harness.onEvent!({ type: 'agent_settled' });
+        await vi.waitFor(() => expect(harness.sent.filter((item) => (item as { type?: string }).type === 'get_entries').length).toBeGreaterThan(0));
+        const syncs = harness.sent.filter((item) => (item as { type?: string }).type === 'get_entries');
+        for (const sync of [...syncs]) {
+            harness.onEvent!({ type: 'response', id: (sync as { id: string }).id, command: 'get_entries', success: true, data: { entries: [], leafId: null } });
+        }
+        await vi.waitFor(() => expect(harness.sent.filter((item) => (item as { type?: string }).type === 'clear_queue')).toHaveLength(1));
+        // Nothing else is sent until Pi has said what it still holds.
+        expect(harness.sent).not.toContainEqual(expect.objectContaining({ type: 'prompt', message: 'and also this' }));
+        const clear = harness.sent.find((item) => (item as { type?: string }).type === 'clear_queue') as { id: string };
+        harness.onEvent!({ type: 'response', id: clear.id, command: 'clear_queue', success: true, data: { steering: ['and also this'], followUp: [] } });
+
+        // Back in this process's hands — the record says so — and sent as an ordinary prompt.
+        await vi.waitFor(() => expect(harness.sent).toContainEqual(expect.objectContaining({ type: 'prompt', message: 'and also this' })));
+        expect(harness.session.notePromptHeld).toHaveBeenCalledWith(['steer-local']);
+        expect(harness.sent.filter((item) => (item as { type?: string }).type === 'steer')).toHaveLength(1);
+        expect(harness.session.emitMessagesConsumed).not.toHaveBeenCalled();
+
+        harness.onError?.(new Error('stop test transport'));
+        await running;
+    });
+
+    it('never steers a command: Pi may keep it under another text, and it waits its turn as a prompt', async () => {
+        const { running } = await startReadySession(true);
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (
+            message: { role: 'user'; content: { type: 'text'; text: string }; meta?: { deliveryMode?: 'queue' | 'steer' } },
+            localId: string
+        ) => void;
+        onUserMessage({ role: 'user', content: { type: 'text', text: '/skill:brave-search the weather' } }, 'command-local');
+        onUserMessage({ role: 'user', content: { type: 'text', text: '/skill:brave-search later' }, meta: { deliveryMode: 'steer' } }, 'command-steer-mode');
+        // Asked for while the first is still having its command looked up: refused all the same.
+        const handler = harness.rpcHandlers.get(RPC_METHODS.SteerQueuedMessage)!;
+        expect(await handler({ localId: 'command-local' })).toEqual({ steered: false, error: 'Slash commands cannot be steered' });
+
+        await vi.advanceTimersByTimeAsync(0);
+        const lookups = harness.sent.filter((item) => (item as { type?: string }).type === 'get_commands');
+        for (const lookup of [...lookups]) {
+            harness.onEvent!({ type: 'response', id: (lookup as { id: string }).id, command: 'get_commands', success: true, data: { commands: [] } });
+        }
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await handler({ localId: 'command-local' })).toEqual({ steered: false, error: 'Slash commands cannot be steered' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.sent.filter((item) => (item as { type?: string }).type === 'steer')).toHaveLength(0);
+
+        // Both wait in the queue, in arrival order, and go out as prompts when the turn is over.
+        harness.onEvent!({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'pi-session', sessionFile: '/tmp/pi-session.jsonl', isStreaming: false } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.sent).toContainEqual(expect.objectContaining({ type: 'prompt', message: '/skill:brave-search the weather' }));
+        const verifier = harness.session.setDeliveryVerifier.mock.calls.at(-1)![0] as (localIds: string[]) => Record<string, string>;
+        expect(verifier(['command-steer-mode'])).toEqual({ 'command-steer-mode': 'held' });
+
+        harness.onError?.(new Error('stop test transport'));
+        await running;
+    });
+
+    it('names the Pi session a prompt is written into, from what Pi itself said about where it keeps it', async () => {
+        // Without it no Pi prompt was written down with its session: the process after a crash could not read Pi's
+        // session file, and every such prompt was `unknown` to it (2026-12-24).
+        const { running } = await startReadySession(false);
+        const nativeSession = harness.session.setNativeSessionSource.mock.calls.at(-1)![0] as () => string | null;
+        expect(nativeSession()).toBe('pi-session');
+
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (message: unknown, localId: string) => void;
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'name my session' } }, 'named-id');
+        await vi.waitFor(() => expect(harness.sent).toContainEqual(expect.objectContaining({ type: 'prompt', message: 'name my session' })));
+        // The client asks for the session as it writes the record down (ApiSessionClient.notePromptWritten).
+        expect(harness.session.setNativeSessionSource).toHaveBeenCalled();
+
+        harness.onError?.(new Error('stop test transport'));
+        await running;
+    });
+
+    it('answers the hub from what this process holds, and names it in the heartbeat', async () => {
+        const { running } = await startReadySession(false);
+        const onUserMessage = harness.session.onUserMessage.mock.calls.at(-1)![0] as (
+            message: { role: 'user'; content: { type: 'text'; text: string } },
+            localId: string
+        ) => void;
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'first' } }, 'in-flight');
+        onUserMessage({ role: 'user', content: { type: 'text', text: 'second' } }, 'waiting');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.sent).toContainEqual(expect.objectContaining({ type: 'prompt', message: 'first' }));
+        expect(harness.sent).not.toContainEqual(expect.objectContaining({ type: 'prompt', message: 'second' }));
+
+        const verifier = harness.session.setDeliveryVerifier.mock.calls.at(-1)![0] as (
+            localIds: string[],
+            createdAtByLocalId?: Record<string, number>,
+        ) => Record<string, string>;
+        // Sent and not yet taken, and still in the queue: both are this process's.
+        expect(verifier(['in-flight', 'waiting'])).toEqual({ 'in-flight': 'held', waiting: 'held' });
+        // A row made while this process was serving that it never received: the hub may send it again.
+        expect(verifier(['never-seen'], { 'never-seen': Date.now() })).toEqual({ 'never-seen': 'absent' });
+        // A row older than this process: this process cannot speak for it.
+        expect(verifier(['old-row'], { 'old-row': Date.now() - 3_600_000 })).toEqual({ 'old-row': 'unknown' });
+
+        const held = harness.session.setHeldLocalIdsSource.mock.calls.at(-1)![0] as () => string[] | null;
+        expect([...held()!].sort()).toEqual(['in-flight', 'waiting']);
+
+        // Taken: the first prompt is no longer held, and the next one goes out.
+        harness.onEvent!({ type: 'response', command: 'prompt', success: true });
+        harness.onEvent!({ type: 'turn_start' });
+        harness.onEvent!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'first' }] } });
+        expect(harness.session.emitMessagesConsumed).toHaveBeenCalledWith(['in-flight'], undefined);
+        // No longer held. (That it was taken is the client's own to answer, from what it consumed, before this is asked.)
+        expect(verifier(['in-flight'])).toEqual({ 'in-flight': 'unknown' });
 
         harness.onError?.(new Error('stop test transport'));
         await running;

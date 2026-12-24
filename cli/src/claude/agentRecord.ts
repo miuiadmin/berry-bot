@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { dispatchDigest } from '@/api/dispatchJournal'
-import { isRecordSessionId, readJsonlRecord, recordTime } from '@/api/agentRecordFile'
+import { isRecordSessionId, readJsonlRecord, readJsonlRecordAsync, recordTime } from '@/api/agentRecordFile'
+import type { JsonlRecordRead, Keep } from '@/api/agentRecordFile'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
 import { getProjectPath } from './utils/path'
 import { extractRawUserTextContent, isExternalUserMessage } from './utils/transcriptEntry'
@@ -69,14 +70,26 @@ function isCommandEcho(content: unknown): boolean {
     return text.startsWith('<command-name>') || text.startsWith('<command-message>')
 }
 
-/** The prompts on one transcript's end — from `since` on, when given; `null` when it cannot be read. */
-export function readClaudeAgentRecordFile(path: string, since?: number): AgentRecord | null {
-    const read = readJsonlRecord(path, {
-        since,
-        // Only what can be a prompt on this record: a person's text, or the echo of a command. The rest is read past.
-        keep: (line) => line.type === 'user',
-    })
-    if (!read) return null
+/**
+ * Whether a `user` line can carry a prompt at all: its content is a text, or has a text block — what both a person's
+ * text and the echo of a command are made of. The other `user` lines are tool results, which are most of a long
+ * transcript, and are read past: a long read then costs time and not memory.
+ */
+function holdsText(line: Record<string, unknown>): boolean {
+    if (line.type !== 'user') return false
+    const message = (line as { message?: { content?: unknown } }).message
+    const content = message !== null && typeof message === 'object' ? message.content : undefined
+    if (typeof content === 'string') return true
+    if (!Array.isArray(content)) return false
+    return content.some((block) => block !== null && typeof block === 'object' && !Array.isArray(block)
+        && (block as Record<string, unknown>).type === 'text' && typeof (block as Record<string, unknown>).text === 'string')
+}
+
+/** What is read of a transcript for the record: only what can be a prompt on it — a person's text, or the echo of a command. The rest is read past. */
+const claudeRead = (since?: number): { since: number | undefined; keep: Keep } => ({ since, keep: holdsText })
+
+/** The record the transcript's kept lines make. */
+function claudeRecordOf(read: JsonlRecordRead): AgentRecord {
     const entries: AgentRecordEntry[] = []
     for (const body of read.objects) {
         if (body.isMeta === true || body.isSidechain === true) continue
@@ -99,12 +112,27 @@ export function readClaudeAgentRecordFile(path: string, since?: number): AgentRe
     return { entries, complete: true, clockSlackMs: CLAUDE_AGENT_RECORD_CLOCK_SLACK_MS, coversSince: read.whole ? undefined : null }
 }
 
+/** The prompts on one transcript's end — from `since` on, when given; `null` when it cannot be read. */
+export function readClaudeAgentRecordFile(path: string, since?: number): AgentRecord | null {
+    const read = readJsonlRecord(path, claudeRead(since))
+    return read ? claudeRecordOf(read) : null
+}
+
+/**
+ * `readClaudeAgentRecordFile` without holding the process up for a long transcript: the same answer, with a long
+ * stretch read a piece at a time and the event loop let go between the pieces (`readJsonlRecordAsync`).
+ */
+export async function readClaudeAgentRecordFileAsync(path: string, since?: number): Promise<AgentRecord | null> {
+    const read = await readJsonlRecordAsync(path, claudeRead(since))
+    return read ? claudeRecordOf(read) : null
+}
+
 /** The record of the session a prompt was written into; without one, of the session the agent is in now. */
 export function claudeAgentRecordSource(session: { path: string; sessionId: string | null }): AgentRecordSource {
     return {
         read: async (nativeSession, since) => {
             const id = nativeSession ?? session.sessionId
-            return id ? readClaudeAgentRecord(session.path, id, since) : null
+            return id && isRecordSessionId(id) ? readClaudeAgentRecordFileAsync(join(getProjectPath(session.path), `${id}.jsonl`), since) : null
         },
     }
 }

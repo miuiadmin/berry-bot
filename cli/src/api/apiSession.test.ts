@@ -4692,6 +4692,118 @@ describe('ApiSessionClient and the agent\'s own record', () => {
         }
     })
 
+    it('never answers absent, from a whole record, a prompt the launcher said the agent may keep under another text', async () => {
+        // Pi writes `/skill:review src` as the skill's text. Missing by the text sent is not "never arrived": sent
+        // again, the skill would run twice.
+        const root = home()
+        const first = open(root)
+        first.setNativeSessionSource(() => 'native-1')
+        first.onUserMessage(() => { first.notePromptWritten(['x'], '/skill:review src', undefined, undefined, true) })
+        await deliver(first, message('/skill:review src', 'x', 1, OLD()))
+        first.close()
+        pastTheGrace()
+
+        const after = open(root)
+        try {
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            after.setAgentRecordSource({ read: agentRecord([{ digest: dispatchDigest('<skill name="review">…</skill>'), at: Date.now() }]) })
+            expect(await ask(after, ['x'], { x: OLD() })).toEqual([{ localId: 'x', state: 'unknown' }])
+        } finally {
+            after.close()
+        }
+    })
+
+    it('finds such a prompt again by the text the launcher saw the agent keep it under', async () => {
+        const root = home()
+        const kept = '<skill name="review">Look at the changes…</skill>'
+        const first = open(root)
+        first.setNativeSessionSource(() => 'native-1')
+        first.onUserMessage(() => {
+            first.notePromptWritten(['x'], '/skill:review src', undefined, undefined, true)
+            first.notePromptForm(['x'], kept)
+        })
+        await deliver(first, message('/skill:review src', 'x', 1, OLD()))
+        first.close()
+        pastTheGrace()
+
+        const after = open(root)
+        try {
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            after.setAgentRecordSource({ read: agentRecord([{ digest: dispatchDigest(kept), at: Date.now() }]) })
+            expect(await ask(after, ['x'], { x: OLD() })).toEqual([{ localId: 'x', state: 'invoked' }])
+        } finally {
+            after.close()
+        }
+    })
+
+    it('runs once, not twice, a prompt the launcher took back into its queue after the agent had only queued it', async () => {
+        // A steer went out and was written down; Pi kept it in memory; the turn was stopped and the launcher asked it
+        // back (`clear_queue` handed it over). The process died before it could send it again.
+        const root = home()
+        const text = 'and also this'
+        const first = open(root)
+        first.setNativeSessionSource(() => 'native-1')
+        first.onUserMessage(() => {
+            first.notePromptWritten(['x'], text)
+            first.notePromptHeld(['x'])
+        })
+        await deliver(first, message(text, 'x', 1, OLD()))
+        first.close()
+
+        const after = open(root)
+        try {
+            const delivered = vi.fn()
+            after.onUserMessage(delivered)
+            // The agent's record is not even asked: nothing says this prompt ever left a process for the agent.
+            const read = vi.fn(agentRecord([{ digest: dispatchDigest(text), at: Date.now() }]))
+            after.setAgentRecordSource({ read })
+            await deliver(after, message(text, 'x', 1, OLD()))
+            await vi.waitFor(() => expect(delivered).toHaveBeenCalledTimes(1))
+            expect(read).not.toHaveBeenCalled()
+        } finally {
+            after.close()
+        }
+    })
+
+    it('drops the hub\'s second delivery of a prompt it is still judging against the agent\'s record, and answers held about it', async () => {
+        // The hub sends a row twice, milliseconds apart (as it is stored, and as the session comes up). To the process
+        // after a crash the first delivery is neither run nor let go until the agent has had its grace. The second is a
+        // repeat. Taken for a refusal, it told the hub "unknown": the row was parked as unverified, its record forgotten,
+        // and a prompt that had never reached the agent was never run (2026-12-24, the real-Pi exercise).
+        // The grace is waited out with a timer, so the timers run with the clock here.
+        vi.useFakeTimers()
+        const root = home()
+        const text = 'deploy the release'
+        await crashedAfterWriting(root, 'x', text)
+
+        const after = open(root)
+        try {
+            const delivered = vi.fn()
+            after.onUserMessage(delivered)
+            // The agent's record does not hold the prompt — and it is too soon after the write to say it never began.
+            const read = vi.fn(agentRecord([]))
+            after.setAgentRecordSource({ read })
+            // A launcher's queue that was never given the prompt says so.
+            after.setDeliveryVerifier(() => ({ x: 'absent' }))
+            const socket = socketHarness.sockets.at(-1)!
+            await deliver(after, message(text, 'x', 1, OLD()))
+            await deliver(after, message(text, 'x', 1, OLD()))
+            // A repeat: nothing said to the hub, nothing run, nothing let go — and "held" when the hub asks.
+            expect(socket.emitted.some(entry => entry.event === 'messages-indeterminate')).toBe(false)
+            expect(delivered).not.toHaveBeenCalled()
+            expect(await ask(after, ['x'], { x: OLD() })).toEqual([{ localId: 'x', state: 'held' }])
+
+            // Once the agent has had its grace, the prompt is proven never to have begun, and it is run once.
+            // (The clock runs with the timers here: the retry asks once more just inside the grace, and again just after it.)
+            await vi.advanceTimersByTimeAsync(AGENT_ABSENT_GRACE_MS + 1_000)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(delivered).toHaveBeenCalledTimes(1)
+            expect(socket.ackEmits.filter(entry => entry.event === 'messages-consumed')).toHaveLength(0)
+        } finally {
+            after.close()
+        }
+    })
+
     it('waits for the agent to put a just-written prompt on its record before calling it never arrived', async () => {
         // The process died a second after writing the prompt down, and its successor is handed the row at once. The
         // agent — which may have outlived the process that wrote to it — may not have put the prompt on its record yet.

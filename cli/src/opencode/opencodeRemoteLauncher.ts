@@ -1650,7 +1650,14 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                                 // never a false "never sent".
                                 session.client.notePromptWritten(
                                     batch.items.map((item) => item.localId).filter((id): id is string => Boolean(id)),
-                                    batch.message
+                                    batch.message,
+                                    undefined,
+                                    // The text as it goes out, when the launcher put an instruction before it: that is
+                                    // the text OpenCode keeps on its own record, where a later process looks it up.
+                                    messageText === batch.message ? undefined : [messageText],
+                                    // A command, which OpenCode may expand before it keeps it: not found is then not
+                                    // "never arrived".
+                                    batch.message.startsWith('/'),
                                 );
                                 return true;
                             }
@@ -1985,7 +1992,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     // "this never left for the agent" from "it may have" by this record. One that cannot be made leaves
                     // nothing false behind (ApiSessionClient.notePromptWritten) and the row stays queued — it goes out
                     // with the next turn.
-                    if (!session.client.notePromptWritten([localId], taken.item.message)) {
+                    if (!session.client.notePromptWritten([localId], taken.item.message, undefined, undefined, taken.item.message.startsWith('/'))) {
                         this.completeNativeInput(nativeInput);
                         await restoreQueuedReservation();
                         releaseOperation();
@@ -2158,7 +2165,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // Written down before the fact (`DispatchJournal`): the process that comes after a crash tells "this never left
         // for the agent" from "it may have" by this record. One that cannot be made leaves nothing false behind
         // (ApiSessionClient.notePromptWritten), nothing is posted, and the row stays queued.
-        if (!session.client.notePromptWritten([localId], taken.item.message)) {
+        if (!session.client.notePromptWritten([localId], taken.item.message, undefined, undefined, taken.item.message.startsWith('/'))) {
             const restored = await restore();
             release();
             return {

@@ -268,6 +268,23 @@ describe('wireTransportEvents', () => {
         return (transport.send as ReturnType<typeof vi.fn>).mock.calls[index][0] as Record<string, unknown>;
     }
 
+    it('handles get_state response — names the session Pi is in and the file it keeps it in', () => {
+        const transport = createMockTransport();
+        wireTransportEvents(transport, session, []);
+
+        emitEvent({
+            type: 'response',
+            command: 'get_state',
+            success: true,
+            data: { model: { modelId: 'gpt-4o', provider: 'openai' }, sessionId: 'pi-session-9', sessionFile: '/tmp/sessions/2026-12-24T10-00-00_000_pi-session-9.jsonl' },
+        });
+
+        // What the process after a crash reads a prompt it never saw acknowledged from. Until 2026-12-24 only a history
+        // action ever set it, so in an ordinary session it was never set at all.
+        expect(session.currentNativeSessionId).toBe('pi-session-9');
+        expect(session.currentNativeSessionFile).toBe('/tmp/sessions/2026-12-24T10-00-00_000_pi-session-9.jsonl');
+    });
+
     it('handles get_state response — updates model, provider, thinkingLevel', () => {
         const transport = createMockTransport();
         const pendingLocalIds: string[] = [];
@@ -567,31 +584,118 @@ describe('wireTransportEvents', () => {
         expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
     });
 
-    it('handles turn_start — pops pending localId', () => {
+    /** What pi 1.8.0 writes on its stdout for the prompt of a turn: the user message, right after `turn_start`. */
+    const userMessage = (text: string) => ({
+        type: 'message_end',
+        message: { role: 'user', content: [{ type: 'text', text }], timestamp: 1798106405809 },
+    });
+
+    it('handles turn_start — counts nothing taken yet; the user message Pi writes next does', () => {
         const transport = createMockTransport();
         const pendingLocalIds = ['id-turn-1'];
         wireTransportEvents(transport, session, pendingLocalIds);
 
         emitEvent({ type: 'turn_start' });
 
+        // `turn_start` says Pi began the turn. The prompt is on Pi's record — written before the model is asked — a
+        // moment later; until then a process dying leaves the hub a row nobody can account for.
+        expect(pendingLocalIds).toEqual(['id-turn-1']);
+        expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+
+        emitEvent({ type: 'message_start', message: { role: 'user', content: [{ type: 'text', text: 'the prompt' }] } });
+        expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+        emitEvent(userMessage('the prompt'));
         expect(pendingLocalIds).toEqual([]);
+        expect(session.client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
         expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['id-turn-1'], undefined);
     });
 
-    it('regression: agent_start + turn_start in one turn drains exactly one localId', () => {
-        // Pi emits agent_start then turn_start back-to-back per prompt.
-        // Only turn_start should drain — agent_start must not.
+    it('regression: agent_start + turn_start + the prompt in one turn drains exactly one localId', () => {
+        // Pi emits agent_start then turn_start back-to-back per prompt, then writes the prompt into its session.
+        // Only that last one counts it taken — never agent_start, never turn_start.
         const transport = createMockTransport();
         const pendingLocalIds = ['prompt-1'];
         wireTransportEvents(transport, session, pendingLocalIds);
 
         emitEvent({ type: 'agent_start' });
         emitEvent({ type: 'turn_start' });
+        emitEvent({ type: 'message_start', message: { role: 'user', content: [{ type: 'text', text: 'p' }] } });
+        emitEvent({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'p' }] } });
 
         expect(pendingLocalIds).toEqual([]);
         // Exactly one drain call with a real id — never an undefined.
         expect(session.client.emitMessagesConsumed).toHaveBeenCalledTimes(1);
         expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['prompt-1'], undefined);
+    });
+
+    it('counts a command taken at the first user message of its turn, whatever text Pi kept it as', () => {
+        const transport = createMockTransport();
+        const pendingLocalIds = ['skill-1'];
+        const onPromptKeptAs = vi.fn();
+        wireTransportEvents(transport, session, pendingLocalIds, {
+            promptTextOf: (localId) => (localId === 'skill-1' ? '/skill:review src/please' : undefined),
+            onPromptKeptAs,
+        });
+
+        // Pi expands `/skill:…` into the skill's text; that is what it writes, and what the model is asked with.
+        emitEvent({ type: 'turn_start' });
+        emitEvent(userMessage('<skill name="review">Look at the changes…</skill>\n\nArguments: src/please'));
+
+        expect(pendingLocalIds).toEqual([]);
+        expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['skill-1'], undefined);
+        expect(onPromptKeptAs).toHaveBeenCalledWith('skill-1', '<skill name="review">Look at the changes…</skill>\n\nArguments: src/please');
+    });
+
+    it('counts a prompt Pi kept under another text once the turn it began has run to its end', () => {
+        const transport = createMockTransport();
+        const pendingLocalIds = ['rewritten-1'];
+        const onUserMessageWritten = vi.fn();
+        const onAgentSettled = vi.fn();
+        wireTransportEvents(transport, session, pendingLocalIds, {
+            promptTextOf: () => 'as sent',
+            onUserMessageWritten,
+            onAgentSettled,
+        });
+
+        emitEvent({ type: 'response', command: 'prompt', success: true, data: { disposition: 'started' } });
+        emitEvent({ type: 'turn_start' });
+        // An extension of the user's rewrote the prompt: not the text sent, and not a command either.
+        emitEvent(userMessage('AS SENT, SHOUTED'));
+        expect(pendingLocalIds).toEqual(['rewritten-1']);
+        expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(onUserMessageWritten).toHaveBeenCalledWith('AS SENT, SHOUTED');
+
+        emitEvent({ type: 'agent_end' });
+        emitEvent({ type: 'agent_settled' });
+        expect(pendingLocalIds).toEqual([]);
+        expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['rewritten-1'], undefined);
+        expect(onAgentSettled).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not count a prompt Pi answered `queued` when the turn ends: it is in Pi\'s memory, for the caller to ask back', () => {
+        const transport = createMockTransport();
+        const pendingLocalIds = ['queued-1'];
+        const onPromptQueuedInPi = vi.fn();
+        const onUserMessageWritten = vi.fn();
+        wireTransportEvents(transport, session, pendingLocalIds, { onPromptQueuedInPi, promptTextOf: () => "queued-1's text", onUserMessageWritten });
+
+        // A turn of Pi's own was running when the prompt arrived: pi 1.8.0 keeps it for after, and says so.
+        emitEvent({ type: 'response', command: 'prompt', success: true, data: { disposition: 'queued' } });
+        expect(onPromptQueuedInPi).toHaveBeenCalledWith(true);
+        emitEvent({ type: 'turn_start' });
+        emitEvent(userMessage('some other message'));
+        emitEvent({ type: 'agent_end' });
+        emitEvent({ type: 'agent_settled' });
+
+        expect(pendingLocalIds).toEqual(['queued-1']);
+        expect(session.client.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(onUserMessageWritten).toHaveBeenCalledWith('some other message');
+
+        // The turn Pi starts for it later writes it: taken then.
+        emitEvent({ type: 'turn_start' });
+        emitEvent(userMessage("queued-1's text"));
+        expect(pendingLocalIds).toEqual([]);
+        expect(session.client.emitMessagesConsumed).toHaveBeenCalledWith(['queued-1'], undefined);
     });
 
     it('observes each agent lifecycle start without settling the prompt', () => {
@@ -1378,7 +1482,7 @@ describe('Pi settlement compatibility fallbacks', () => {
         expect(stateSession.piIsStreaming).toBe(false);
     });
 
-    it('rejects a matching prompt after turn_start already consumed its local ID', async () => {
+    it('rejects a matching prompt after Pi already wrote it and its local ID was consumed', async () => {
         vi.useFakeTimers();
         const pendingLocalIds = ['local-a'];
         let listener: ((event: Record<string, unknown>) => void) | null = null;
@@ -1397,6 +1501,7 @@ describe('Pi settlement compatibility fallbacks', () => {
         controller.beginPromptLifecycle('prompt-a');
         listener!({ type: 'agent_start' });
         listener!({ type: 'turn_start' });
+        listener!({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'a' }] } });
         expect(pendingLocalIds).toEqual([]);
 
         listener!({ type: 'response', id: 'prompt-a', command: 'prompt', success: false, error: 'rejected' });

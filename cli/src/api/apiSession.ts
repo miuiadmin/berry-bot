@@ -1629,6 +1629,12 @@ export class ApiSessionClient extends EventEmitter {
 
         let accepted = this.incomingFilter.accept({ id: message.id, seq: message.seq, localId })
         if (!force && !accepted) {
+            // Still in this process's hands — on the way to the launcher's queue, or being judged against the agent's own
+            // record — the replay is a repeat, whatever the launcher's queue says of a prompt it was never given. Read as
+            // "seen, not held, never consumed" instead, it was taken for the delivery or told to the hub as `unknown`;
+            // the hub then parked the row as unverified and forgot its record, and a prompt that had never reached the
+            // agent was never run (2026-12-24, a steer a dead process had left in Pi's memory).
+            if (localId && this.inHand(localId)) return
             // This process saw the row once, but no longer holds it and never consumed it: the launcher released the
             // batch without an ACK (a DSH turn that failed before dispatch, a dropped queue item). The hub's replay
             // is the delivery then, not a duplicate — dropping it left the row `queued` for ever while the chat said
@@ -2838,12 +2844,21 @@ export class ApiSessionClient extends EventEmitter {
         })
         // Memory has said all it can. For a prompt it calls `unknown` because the record says "written", the agent's
         // own record has the last word.
+        /**
+         * A prompt this process holds — not yet given to the launcher, or taken from the hub and being judged against the
+         * agent's record — is `held`, never `unknown`. The launcher's queue never saw it, and its "never saw it" is not
+         * this process's. `unknown` about a waiting row the hub handed to this very connection is a refusal: the hub
+         * parks the row as unverified and forgets its record, and a prompt that had never reached the agent is never run
+         * (2026-12-24, a steer a dead process had left in Pi's memory). What the agent's record says comes first.
+         */
+        const heldIfInHand = <T extends { localId: string; state: string }>(verdict: T): T | { localId: string; state: 'held' } =>
+            verdict.state === 'unknown' && this.inHand(verdict.localId) ? { localId: verdict.localId, state: 'held' } : verdict
         const byRecord = verdicts
             .filter((verdict) => verdict.state === 'unknown')
             .map((verdict) => verdict.localId)
             .filter((localId) => this.dispatchJournal?.get(localId)?.hop === 'written')
         if (byRecord.length === 0) {
-            reply({ verdicts })
+            reply({ verdicts: verdicts.map(heldIfInHand) })
             return
         }
         const settled = await this.settleByAgentRecord(byRecord)
@@ -2854,7 +2869,7 @@ export class ApiSessionClient extends EventEmitter {
         reply({
             verdicts: verdicts.map((verdict) => {
                 const byTheAgent = settled.get(verdict.localId)
-                if (byTheAgent !== 'invoked' && byTheAgent !== 'absent') return verdict
+                if (byTheAgent !== 'invoked' && byTheAgent !== 'absent') return heldIfInHand(verdict)
                 return { localId: verdict.localId, state: byTheAgent, ...(byTheAgent === 'absent' ? { by: 'agent-record' as const } : {}) }
             }),
         })
@@ -3074,6 +3089,9 @@ export class ApiSessionClient extends EventEmitter {
     private inHand(localId: string): boolean {
         return this.pendingMessages.some((pending) => pending.localId === localId)
             || this.handoffHeldSource?.().includes(localId) === true
+            // Taken from the hub, and neither run nor let go while the agent's own record is asked whether it began.
+            || this.settlingByRecord.has(localId)
+            || this.agentRecordRetries.has(localId)
     }
 
     /**
@@ -3120,9 +3138,13 @@ export class ApiSessionClient extends EventEmitter {
      *   outcome worse than sending one without a record, and with no record the answer later is `unknown`, never a
      *   false `absent`.
      *
+     * `mayRewrite` says the agent may keep the prompt under another text than `text` (Pi writes a command as what it
+     * expanded it into). Such a prompt is never later called `absent` for not being found by its text; once the launcher
+     * has seen the text the agent kept, `notePromptForm` adds it.
+     *
      * `true` at once for a session without the journal: there is nothing to write down, and nothing to prove.
      */
-    notePromptWritten(localIds: readonly string[], text?: string, nativeId?: string, asSent?: readonly string[]): boolean {
+    notePromptWritten(localIds: readonly string[], text?: string, nativeId?: string, asSent?: readonly string[], mayRewrite?: boolean): boolean {
         const journal = this.dispatchJournal
         if (!journal) return true
         const digest = text === undefined ? undefined : dispatchDigest(text)
@@ -3131,12 +3153,30 @@ export class ApiSessionClient extends EventEmitter {
         // The agent's own session, when the launcher knows it by now: it names the record to look the prompt up in later.
         const session = this.nativeSessionSource?.() ?? undefined
         for (const localId of localIds) {
-            if (journal.written(localId, { digest, digests, nativeId, session })) continue
+            if (journal.written(localId, { digest, digests, nativeId, session, ...(mayRewrite === true ? { rewritten: true } : {}) })) continue
             journal.forget(localIds)
             for (const localId of localIds) this.onTheAgentRecord.delete(localId)
             return false
         }
         return true
+    }
+
+    /**
+     * The text the agent actually kept a prompt under, seen by the launcher as the agent wrote it into its session —
+     * for a prompt sent with `mayRewrite` (`DispatchJournal.noteForm`).
+     */
+    notePromptForm(localIds: readonly string[], text: string): void {
+        const digest = dispatchDigest(text)
+        for (const localId of localIds) this.dispatchJournal?.noteForm([localId], digest)
+    }
+
+    /**
+     * The launcher took these prompts back into its own queue before the agent took them (`DispatchJournal.received`):
+     * what it wrote down as "about to go out" is no longer so. A process that starts after a crash then reads "never
+     * left the process", and the prompt is run once — not looked for in the agent's record first.
+     */
+    notePromptHeld(localIds: readonly string[]): void {
+        for (const localId of localIds) this.dispatchJournal?.received(localId)
     }
 
     /**

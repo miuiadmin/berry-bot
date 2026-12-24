@@ -624,7 +624,7 @@ function createSessionStub(
     const thinkingChangeCalls: boolean[] = [];
     const steerIndeterminateCalls: string[][] = [];
     /** Every "this prompt is about to be sent" the launcher wrote down before sending it (`notePromptWritten`). */
-    const promptWrittenCalls: Array<{ localIds: readonly string[]; text?: string }> = [];
+    const promptWrittenCalls: Array<{ localIds: readonly string[]; text?: string; asSent?: readonly string[]; mayRewrite?: true }> = [];
     const agentState: Record<string, unknown> = {};
     const steeringActiveCalls: boolean[] = [];
     const steerStateImpl = vi.fn(async (localIds: string[], state: 'queued' | 'dispatching') => {
@@ -686,8 +686,8 @@ function createSessionStub(
         requestSteerDeliveryState: steerOutcome,
         restoreSteerDelivery: (localIds: string[]) => steerOutcome(localIds, 'queued'),
         // The dispatch journal's word that the prompt was written down before it is sent (ApiSessionClient.notePromptWritten).
-        notePromptWritten: (localIds: readonly string[], text?: string) => {
-            promptWrittenCalls.push({ localIds, text });
+        notePromptWritten: (localIds: readonly string[], text?: string, _nativeId?: string, asSent?: readonly string[], mayRewrite?: boolean) => {
+            promptWrittenCalls.push({ localIds, text, ...(asSent ? { asSent } : {}), ...(mayRewrite === true ? { mayRewrite: true } : {}) });
             return harness.promptWritten !== false;
         }
     };
@@ -7551,8 +7551,8 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
         // agent" from "it may have" — so one that cannot be made is never sent without.
         const { stub, releasePrompt, runPromise } = await startTurn();
 
-        // The turn itself was written down before it went out.
-        expect(stub.promptWrittenCalls).toEqual([{ localIds: ['first'], text: 'first' }]);
+        // The turn itself was written down before it went out — as the text that went out, the instruction before it included.
+        expect(stub.promptWrittenCalls).toEqual([{ localIds: ['first'], text: 'first', asSent: [expect.stringContaining('first')] }]);
         stub.session.queue.push('before', createMode(), 'before');
         stub.session.queue.push('mid-turn correction', createMode(), 'steer');
         stub.session.queue.push('after', createMode(), 'after');
@@ -7574,6 +7574,50 @@ describe('opencodeRemoteLauncher mid-turn steer', () => {
             .toEqual(['before', 'steer', 'after']);
 
         await stopTurn(stub, releasePrompt, runPromise);
+    });
+
+    it('writes the first prompt of a session down with the instruction OpenCode keeps before it, and the next one as it is', async () => {
+        // OpenCode keeps a prompt on its own record as the text that went out — and the first of a session goes out with
+        // an instruction before it. A later process looking the hub's text up in that record would not find it, and would
+        // settle a prompt that ran as never arrived: so the text as sent is written down with it.
+        harness.hangPrompt = true;
+        const stub = createSessionStub([{ message: 'deploy the release', mode: createMode(), localId: 'first' }], { keepOpen: true });
+        const runPromise = opencodeRemoteLauncher(stub.session as never);
+        try {
+            await vi.waitFor(() => expect(stub.promptWrittenCalls).toHaveLength(1));
+            const [first] = stub.promptWrittenCalls;
+            expect(first).toMatchObject({ localIds: ['first'], text: 'deploy the release' });
+            expect(first!.mayRewrite).toBeUndefined();
+            expect(first!.asSent).toHaveLength(1);
+            expect(first!.asSent![0]!.endsWith('deploy the release')).toBe(true);
+            expect(first!.asSent![0]).not.toBe('deploy the release');
+            // What was written down is what went out.
+            expect(harness.promptContents[0]).toEqual([{ type: 'text', text: first!.asSent![0] }]);
+            // The instruction is not sent twice: the next prompt goes out, and is written down, as it is.
+            stub.session.queue.push('and then this', createMode(), 'second');
+            harness.hangPrompt = false;
+            harness.resolvePrompt!();
+            await vi.waitFor(() => expect(stub.promptWrittenCalls).toHaveLength(2));
+            expect(stub.promptWrittenCalls[1]).toEqual({ localIds: ['second'], text: 'and then this' });
+            expect(harness.promptContents.at(-1)).toEqual([{ type: 'text', text: 'and then this' }]);
+        } finally {
+            harness.hangPrompt = false;
+            harness.resolvePrompt?.();
+            stub.session.queue.close();
+            await runPromise;
+        }
+    });
+
+    it('writes a command down as one OpenCode may keep under another text — as a prompt, and as a steer', async () => {
+        const { stub, releasePrompt, runPromise } = await startTurn({ firstMessage: '/review' });
+        try {
+            expect(stub.promptWrittenCalls[0]).toEqual({ localIds: ['first'], text: '/review', asSent: [expect.stringContaining('/review')], mayRewrite: true });
+            stub.session.queue.push('/fix the tests', createMode(), 'steer');
+            await steerHandlerOf(stub)({ localId: 'steer' });
+            expect(stub.promptWrittenCalls[1]).toEqual({ localIds: ['steer'], text: '/fix the tests', mayRewrite: true });
+        } finally {
+            await stopTurn(stub, releasePrompt, runPromise);
+        }
     });
 
     it('holds an ambiguous dispatch failure for explicit resolution instead of replaying it', async () => {

@@ -1,9 +1,16 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 
 /**
- * Reading the files an agent keeps its own session in, for `AgentRecordSource` (see `deliveryEvidence.ts`). Read-only,
- * synchronous and small on purpose: they run inside the answer to the hub's `verify-delivery`, and a file that cannot be
- * read is simply a record that says nothing.
+ * Reading the files an agent keeps its own session in, for `AgentRecordSource` (see `deliveryEvidence.ts`). Read-only
+ * and small on purpose: they run inside the answer to the hub's `verify-delivery`, in the session's own process, and a
+ * file that cannot be read is simply a record that says nothing.
+ *
+ * The end of a record — what is read in the steady case — is read synchronously: a few milliseconds at most. A whole
+ * long record, read only for a prompt missing from the end, is read a piece at a time with the event loop let go between
+ * the pieces (`readJsonlRecordAsync`): synchronously it was one block of about a second on the largest sessions
+ * measured, in a process that is also carrying a conversation.
  */
 
 /** How much of a session file's end is read at once. Prompts in question were written down within the last hour (`DISPATCH_RECORD_TTL_MS`). */
@@ -22,6 +29,10 @@ const TAIL_BYTES = 4 * 1024 * 1024
 export const MAX_RECORD_READ_BYTES = 512 * 1024 * 1024
 /** A record longer than the end is read in pieces of this size, one line at a time, so that a long one is never held whole. */
 const CHUNK_BYTES = 4 * 1024 * 1024
+/** The pieces a long record is read in when the event loop is let go between them: about three milliseconds' parsing each. */
+const PIECE_BYTES = 1024 * 1024
+/** Up to this long a record is read in one go, synchronously, even where it could be read in pieces. */
+const ONE_GO_BYTES = 4 * 1024 * 1024
 /** How many records read back are kept, the most recent ones. */
 const READ_BACK_CACHE_SIZE = 4
 
@@ -126,8 +137,90 @@ export function readJsonlRecord(path: string, options: { since?: number; keep?: 
     return readBack(path, start, size, keep)
 }
 
+/**
+ * `readJsonlRecord`, where the record may be long. The same answer; the difference is in how a long stretch is read:
+ * a piece at a time on the thread pool, with the event loop let go between the pieces, so that the session's process
+ * goes on carrying its conversation while its record is read. What is short — the end of any record, and any record
+ * no longer than that — is read exactly as `readJsonlRecord` reads it.
+ */
+export async function readJsonlRecordAsync(path: string, options: { since?: number; keep?: Keep; maxBytes?: number } = {}): Promise<JsonlRecordRead | null> {
+    const { since, keep = () => true, maxBytes = MAX_RECORD_READ_BYTES } = options
+    let size: number
+    try {
+        size = statSync(path).size
+    } catch {
+        return null
+    }
+    if (size <= ONE_GO_BYTES) {
+        // The whole record, short: the end of it is all of it.
+        return readFrom(path, 0, size, keep)
+    }
+    const tailStart = size - TAIL_BYTES
+    if (since === undefined) {
+        // The end alone: what is read in the steady case.
+        return readFrom(path, tailStart, size, keep)
+    }
+    const start = Math.max(0, size - maxBytes)
+    if (start === 0) return readPieces(path, 0, size, keep)
+    return readBackAsync(path, start, size, keep)
+}
+
 /** Records read back, by file and size: the same question is asked again on every sweep, and the file has not changed. */
 const readBacks = new Map<string, { size: number; objects: Record<string, unknown>[] }>()
+
+async function readBackAsync(path: string, start: number, size: number, keep: Keep): Promise<JsonlRecordRead | null> {
+    const kept = readBacks.get(path)
+    // A file that grew since holds what was read and more: read again.
+    if (kept && kept.size === size) return { objects: kept.objects, cut: true, whole: false }
+    const read = await readPieces(path, start, size, keep)
+    if (!read) return null
+    readBacks.delete(path)
+    readBacks.set(path, { size, objects: read.objects })
+    if (readBacks.size > READ_BACK_CACHE_SIZE) {
+        const oldest = readBacks.keys().next().value
+        if (oldest !== undefined) readBacks.delete(oldest)
+    }
+    return read
+}
+
+/**
+ * The objects of `[start, size)` of a long JSONL file that `keep` has a use for, `PIECE_BYTES` at a time, each piece read
+ * on the thread pool: between two pieces the event loop is free. The line the read begins in is dropped. `null` when the
+ * file cannot be read, or is no longer as long as it was when the read began — then what was read is not what was asked for.
+ */
+async function readPieces(path: string, start: number, size: number, keep: Keep): Promise<JsonlRecordRead | null> {
+    const objects: Record<string, unknown>[] = []
+    let handle: FileHandle | null = null
+    try {
+        handle = await open(path, 'r')
+        const pieces = new LinePieces(start > 0)
+        const piece = Buffer.allocUnsafe(PIECE_BYTES)
+        let offset = start
+        while (offset < size) {
+            const { bytesRead } = await handle.read(piece, 0, Math.min(PIECE_BYTES, size - offset), offset)
+            if (bytesRead <= 0) return null
+            offset += bytesRead
+            for (const line of pieces.feed(piece.subarray(0, bytesRead))) {
+                const object = parseLine(line)
+                if (object && keep(object)) objects.push(object)
+            }
+        }
+        const rest = pieces.rest()
+        if (rest !== null) {
+            const object = parseLine(rest)
+            if (object && keep(object)) objects.push(object)
+        }
+    } catch {
+        return null
+    } finally {
+        try {
+            await handle?.close()
+        } catch {
+            // Nothing turns on a handle that would not close.
+        }
+    }
+    return { objects, cut: start > 0, whole: start === 0 }
+}
 
 function readBack(path: string, start: number, size: number, keep: Keep): JsonlRecordRead | null {
     const kept = readBacks.get(path)
@@ -163,49 +256,77 @@ function readFrom(path: string, start: number, size: number, keep: Keep): JsonlR
         return { objects, cut: start > 0, whole: start === 0 }
     }
     let handle: number | null = null
+    let allRead = false
     try {
         handle = openSync(path, 'r')
-        for (const line of linesFrom(handle, start, size)) {
-            const object = parseLine(line)
+        const lines = linesFrom(handle, start, size)
+        let step = lines.next()
+        while (!step.done) {
+            const object = parseLine(step.value)
             if (object && keep(object)) objects.push(object)
+            step = lines.next()
         }
+        allRead = step.value
     } catch {
         return null
     } finally {
         if (handle !== null) closeSync(handle)
     }
-    return { objects, cut: start > 0, whole: start === 0 }
+    // A read that stopped short is not what was asked for: it says nothing, the same as a file that cannot be read.
+    return allRead ? { objects, cut: start > 0, whole: start === 0 } : null
 }
 
 /**
- * The whole lines of `[start, size)` read through an open handle, `CHUNK_BYTES` at a time. Lines are cut at their
+ * A stream of bytes cut into lines at their newline bytes, across the pieces it arrives in. Lines are cut at their
  * newline bytes only, which never fall inside a multi-byte character, so no piece boundary can split one. The line the
- * read begins in is not yielded: it was cut. A last line with no newline after it is yielded as it is — whole if the
+ * read begins in is left out: it was cut (`skipFirst`). A last line with no newline after it is `rest()`: whole if the
  * agent finished it, and dropped by the caller if it was torn.
  */
-function* linesFrom(handle: number, start: number, size: number): Generator<string> {
-    const chunk = Buffer.allocUnsafe(CHUNK_BYTES)
-    let carry: Buffer = Buffer.alloc(0)
-    let offset = start
-    let cut = start > 0
-    while (offset < size) {
-        const read = readSync(handle, chunk, 0, Math.min(CHUNK_BYTES, size - offset), offset)
-        if (read <= 0) break
-        offset += read
-        const data = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, read)]) : chunk.subarray(0, read)
+class LinePieces {
+    private carry: Buffer = Buffer.alloc(0)
+    private cut: boolean
+    constructor(skipFirst: boolean) {
+        this.cut = skipFirst
+    }
+    /** The whole lines that end within `data`, oldest first. */
+    feed(data: Buffer): string[] {
+        const all = this.carry.length > 0 ? Buffer.concat([this.carry, data]) : data
+        const lines: string[] = []
         let lineStart = 0
-        for (let newline = data.indexOf(0x0a); newline !== -1; newline = data.indexOf(0x0a, lineStart)) {
-            const line = data.toString('utf8', lineStart, newline)
+        for (let newline = all.indexOf(0x0a); newline !== -1; newline = all.indexOf(0x0a, lineStart)) {
+            const line = all.toString('utf8', lineStart, newline)
             lineStart = newline + 1
-            if (cut) {
-                cut = false
+            if (this.cut) {
+                this.cut = false
                 continue
             }
-            yield line
+            lines.push(line)
         }
-        carry = Buffer.from(data.subarray(lineStart))
+        this.carry = Buffer.from(all.subarray(lineStart))
+        return lines
     }
-    if (!cut && carry.length > 0) yield carry.toString('utf8')
+    rest(): string | null {
+        return !this.cut && this.carry.length > 0 ? this.carry.toString('utf8') : null
+    }
+}
+
+/**
+ * The whole lines of `[start, size)` read through an open handle, `CHUNK_BYTES` at a time, one line at a time. Ends
+ * with whether all of the stretch was read: a file no longer as long as it was when the read began was cut short.
+ */
+function* linesFrom(handle: number, start: number, size: number): Generator<string, boolean> {
+    const pieces = new LinePieces(start > 0)
+    const chunk = Buffer.allocUnsafe(CHUNK_BYTES)
+    let offset = start
+    while (offset < size) {
+        const read = readSync(handle, chunk, 0, Math.min(CHUNK_BYTES, size - offset), offset)
+        if (read <= 0) return false
+        offset += read
+        yield* pieces.feed(chunk.subarray(0, read))
+    }
+    const rest = pieces.rest()
+    if (rest !== null) yield rest
+    return true
 }
 
 /** Reads `[start, end)` of a file, whole; `null` when it cannot be read — or is no longer as long as it was. */

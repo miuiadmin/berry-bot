@@ -81,4 +81,9 @@ export class PiPromptQueue {
     get size(): number {
         return this.entries.length;
     }
+
+    /** The localIds of what sits in the queue, oldest first: what this process holds and has not sent. */
+    localIds(): string[] {
+        return this.entries.flatMap((entry) => entry.localId ? [entry.localId] : []);
+    }
 }

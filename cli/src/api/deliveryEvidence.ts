@@ -88,6 +88,8 @@ export type WrittenPrompt = {
     nativeId?: string;
     session?: string;
     at: number;
+    /** The agent may keep the prompt under another text (`DispatchRecord.rewritten`). */
+    rewritten?: boolean;
 };
 
 export type AgentRecordVerdict = 'invoked' | 'absent' | 'unknown';
@@ -133,5 +135,7 @@ export function judgeByAgentRecord(written: WrittenPrompt, record: AgentRecord |
     const complete = record.complete && record.entries.every((entry) => entry.at !== undefined)
     // Only part of the record was read, and it cannot vouch for the moment the prompt was written down.
     const covered = record.coversSince === undefined || (record.coversSince !== null && record.coversSince <= written.at)
+    // A prompt the agent may have written under another text is not on the record by its own, and nothing says it is not here.
+    if (written.rewritten === true) return 'unknown'
     return complete && covered && written.session !== undefined ? 'absent' : 'unknown'
 }

@@ -9,6 +9,7 @@ import { parsePiModels, parsePiCommands, parsePiContextUsage, PiAgentEndEventSch
 import type { PiContextUsage, PiResponseEvent, PiRpcCommand, PiThinkingLevel, PiTurnEndEvent } from './types';
 import type { PiSession } from './session';
 import type { PiConversationHistory } from './conversationHistory';
+import { recordText } from '@/api/agentRecordFile';
 
 // --- Response parsers: re-exported from schemas.ts ---
 export { parsePiModels, parsePiCommands, parsePiContextUsage } from './schemas';
@@ -119,6 +120,7 @@ function applyGetState(
         model?: { id?: string; modelId?: string; provider?: string };
         sessionId?: string;
         sessionName?: string;
+        sessionFile?: string;
         thinkingLevel?: string;
         steeringMode?: 'all' | 'one-at-a-time';
         isStreaming?: boolean;
@@ -155,6 +157,9 @@ function applyGetState(
         session.updateMetadata((meta) => ({ ...meta, piSessionId: data.sessionId }));
         logger.debug(`[pi] Session ID persisted to metadata: ${data.sessionId}`);
     }
+    // Where Pi keeps this session: what the process after a crash reads a prompt it never saw acknowledged from.
+    // Only said outside a history action (the caller sees to that): an action switches Pi through sessions of its own.
+    if (data.sessionId && data.sessionFile) session.nameNativeSession(data.sessionId, data.sessionFile);
 
     syncNativeTitle(data.sessionName);
 
@@ -446,6 +451,22 @@ type PiTransportEventOptions = {
     /** Return false to keep this prompt generation open for a late lifecycle. */
     onPromptLifecycleMissing?: (localId?: string) => void | boolean;
     conversationHistory?: PiConversationHistory;
+    /** The text a prompt in flight was sent with, when the caller knows it (`pendingLocalIds`). */
+    promptTextOf?: (localId: string) => string | undefined;
+    /**
+     * Pi answered a prompt `queued`, not `started` (pi 1.8.0 does so while a turn of its own is running): the prompt is in
+     * Pi's memory, not yet run, and is accounted for only when Pi writes it into the session.
+     */
+    onPromptQueuedInPi?: (queued: boolean) => void;
+    /** Pi wrote a prompt into its session under another text than it was sent with (a command it expanded). */
+    onPromptKeptAs?: (localId: string, text: string) => void;
+    /**
+     * Pi wrote a user message into its session that the prompt in flight did not account for: for the caller to match
+     * against the steers it sent (`PiSteerDispatcher.noteUserMessage`).
+     */
+    onUserMessageWritten?: (text: string) => void;
+    /** True while the caller is stopping the turn: a prompt still unaccounted for is then the caller's to settle (it does so as it would before 2026-12-24). */
+    abortInFlight?: () => boolean;
 };
 
 const PI_LEGACY_SETTLE_GRACE_MS = 500;
@@ -548,6 +569,7 @@ export function wireTransportEvents(
     // Retain that exact local ID so a later matching response failure can reject
     // the history registration even after pendingLocalIds has been drained.
     let activePromptLocalId: string | undefined;
+    let activePromptQueuedInPi = false;
 
     const clearLegacySettleFallback = (): void => {
         if (legacySettleTimer) clearTimeout(legacySettleTimer);
@@ -569,6 +591,7 @@ export function wireTransportEvents(
         activePromptResponseAccepted = false;
         activeAgentSettledSeen = false;
         activePromptLocalId = undefined;
+        activePromptQueuedInPi = false;
         deliveredSettlement = false;
         agentEndObserved = false;
         agentLifecycleSeen = false;
@@ -615,6 +638,7 @@ export function wireTransportEvents(
     };
     const deliverSettlement = (): void => {
         if (deliveredSettlement || (activePromptId !== null && !activePromptResponseAccepted)) return;
+        settledPromptByTurn();
         deliveredSettlement = true;
         clearCompactionRetryPending();
         clearLegacySettleFallback();
@@ -636,6 +660,47 @@ export function wireTransportEvents(
         } else {
             options.onAgentSettled?.();
         }
+    };
+    /**
+     * The prompt in flight was answered `started`, the turn it began has run to its end, and no user message of its own
+     * was seen: Pi kept it under another text than it was sent with (an extension of the user's rewrote it — Pi's own
+     * rewrites, of commands, are accounted for as they happen). Pi took it: the hub is told, as it was when a prompt
+     * was counted taken at `turn_start` (before 2026-12-24).
+     *
+     * A prompt answered `queued` is not this case's: it sits in Pi's memory until a later turn writes it, and it is the
+     * caller's to ask back (`PiSteerDispatcher.takeBack`).
+     */
+    const settledPromptByTurn = (): void => {
+        const localId = pendingLocalIds[0];
+        if (localId === undefined || !agentLifecycleSeen || activePromptQueuedInPi || promptLifecycleAborted) return;
+        if (options.abortInFlight?.() === true) return;
+        pendingLocalIds.shift();
+        session.emitMessagesConsumed([localId]);
+    };
+    /**
+     * Pi wrote a user message into its session: the entry is on disk, and the model is asked with it next. The prompt in
+     * flight is the first user message of the turn it began — written as sent, or, for a command, as what Pi expanded it
+     * into; it is taken now. Anything else is the caller's to match (`onUserMessageWritten`).
+     */
+    const userMessageWritten = (event: { message?: { role?: unknown; content?: unknown } }): void => {
+        if (event.message?.role !== 'user') return;
+        const text = recordText(event.message.content);
+        if (text === null) return;
+        const localId = pendingLocalIds[0];
+        if (localId !== undefined && !promptLifecycleAborted && !deliveredSettlement) {
+            const sent = options.promptTextOf?.(localId);
+            // The first user message of the turn this prompt began is the prompt's — written as sent; or, for a command
+            // (`/skill:…`, a prompt template), as what Pi expanded it into; or, where the caller did not say what was
+            // sent, by its place alone.
+            if (text === sent || sent === undefined || sent.startsWith('/')) {
+                pendingLocalIds.shift();
+                activePromptLocalId = localId;
+                if (sent !== undefined && text !== sent) options.onPromptKeptAs?.(localId, text);
+                session.emitMessagesConsumed([localId]);
+                return;
+            }
+        }
+        options.onUserMessageWritten?.(text);
     };
     const scheduleLegacySettleFallback = (): void => {
         if ((activePromptId !== null && !activePromptResponseAccepted) || !agentEndObserved || maintenanceActive.size > 0 || deliveredSettlement || legacySettleTimer) return;
@@ -746,6 +811,11 @@ export function wireTransportEvents(
                 }
                 if (isCurrentPrompt && parsed.data.success) {
                     activePromptResponseAccepted = true;
+                    const disposition = parsed.data.data && typeof parsed.data.data === 'object'
+                        ? (parsed.data.data as { disposition?: unknown }).disposition
+                        : undefined;
+                    activePromptQueuedInPi = disposition === 'queued';
+                    options.onPromptQueuedInPi?.(activePromptQueuedInPi);
                     if (activeAgentSettledSeen) {
                         deliverSettlement();
                     } else if (agentLifecycleSeen) {
@@ -841,6 +911,7 @@ export function wireTransportEvents(
         } else if (event.type === 'summarization_retry_finished') {
             maintenanceActive.delete('summary');
         }
+        if (event.type === 'message_end') userMessageWritten(event as { message?: { role?: unknown; content?: unknown } });
         lifecycleTimeline.emit(event, session);
         sendMessages(assistantMessageAccumulator.handleEvent(event));
 
@@ -856,11 +927,11 @@ export function wireTransportEvents(
             session.updateThinkingState(true);
         } else if (event.type === 'turn_start') {
             session.updateThinkingState(true);
-            if (pendingLocalIds.length > 0) {
-                const oldestLocalId = pendingLocalIds.shift()!;
-                activePromptLocalId = oldestLocalId;
-                session.emitMessagesConsumed([oldestLocalId]);
-            }
+            // Not counted taken here. `turn_start` only says Pi began the turn; the prompt is on Pi's record — and the
+            // hub is told — when Pi writes it into the session, a moment later (`userMessageWritten`). Until 2026-12-24
+            // the receipt went out here, from a moment at which a process dying left nothing anywhere to say what became
+            // of the prompt.
+            if (pendingLocalIds.length > 0) activePromptLocalId = pendingLocalIds[0];
             // Some Pi integrations omit entry_appended forwarding. Incremental
             // get_entries is the durable fallback and still pairs only FIFO.
             if (options.conversationHistory) {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { logger } from '@/ui/logger';
+import { HELD_LOCAL_IDS_LIMIT } from '@/api/keepAlive';
 import { convertAgentMessage } from '@/agent/messageConverter';
 import { bootstrapExistingSession, bootstrapSession } from '@/agent/sessionFactory';
 import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/peerTools';
@@ -420,6 +421,12 @@ export async function runPi(opts: {
 
     const promptQueue = new PiPromptQueue();
     const preparingLocalIds = new Set<string>();
+    // The text of each message being prepared: a steer asked for while it is still preparing is answered from it.
+    const preparingTexts = new Map<string, string>();
+    const stopPreparing = (localId: string): void => {
+        preparingLocalIds.delete(localId);
+        preparingTexts.delete(localId);
+    };
     // A prompt being prepared is taken and not yet queued: it counts as held when the hub asks, and is left out of the
     // hub's heartbeat replay (ApiSessionClient.setHandoffHeldSource).
     if (typeof apiSession.setHandoffHeldSource === 'function') apiSession.setHandoffHeldSource(() => [...preparingLocalIds]);
@@ -449,6 +456,12 @@ export async function runPi(opts: {
     // that has not started yet, or to interrupt one that has.
     let activeCompact: { rpcStarted: boolean; cancelled: boolean } | null = null;
     let activePromptLocalId: string | undefined;
+    // The prompt sent and not yet counted taken: its text is what Pi's own user message is matched against.
+    let activePromptEntry: PiPreparedPrompt | null = null;
+    // Pi answered that prompt `queued` (a turn of its own was running): it is in Pi's memory, not yet run.
+    let activePromptQueuedInPi = false;
+    // Set while steers Pi still held when it stopped are asked back: nothing else may be sent until that is settled.
+    let steerTakeBackInFlight = false;
     let historyPumpDeferred = false;
     let agentLifecycleStarted = false;
     let nextOutboundSequence = 0;
@@ -490,6 +503,43 @@ export async function runPi(opts: {
         activePromptLocalId = undefined;
         agentLifecycleStarted = false;
         pumpPromptQueue();
+    };
+
+    /**
+     * Pi has stopped. Steers it still holds in memory — and a prompt it answered `queued` — are asked back before
+     * anything else is sent (`PiSteerDispatcher.takeBack`): sent now, the next prompt would be run *before* them, and a
+     * process that ended first would lose them, the hub showing them as delivered. With nothing to ask back, the
+     * boundary is marked as it always was.
+     */
+    const settleSteersThenBoundary = (): void => {
+        const dispatcher = steerDispatcher;
+        const queuedPrompt = dispatcher && activePromptQueuedInPi && pendingLocalIds[0] === activePromptEntry?.localId
+            ? [activePromptEntry]
+            : [];
+        if (!dispatcher || (queuedPrompt.length === 0 && dispatcher.awaiting.length === 0)) {
+            markPromptBoundarySettled();
+            return;
+        }
+        steerTakeBackInFlight = true;
+        // First, and synchronously: an abort in flight waits on this boundary while it holds the runtime lock the
+        // take-back needs.
+        markPromptBoundarySettled();
+        const taken = new Set(queuedPrompt);
+        void dispatcher.takeBack(queuedPrompt)
+            .then((takenBack) => {
+                for (const entry of takenBack) {
+                    if (pendingLocalIds[0] === entry.localId) pendingLocalIds.shift();
+                }
+                if (takenBack.some((entry) => taken.has(entry))) {
+                    activePromptEntry = null;
+                    activePromptQueuedInPi = false;
+                }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+                steerTakeBackInFlight = false;
+                pumpPromptQueue();
+            });
     };
 
     const createAbortGuard = (deadlineAt: number): { guard: ActiveAbortGuard; promise: Promise<void> } => {
@@ -547,6 +597,8 @@ export async function runPi(opts: {
             // Earlier steers can fall back only after async preparation/runtime
             // lock wait. Do not let a later normal prompt overtake that result.
             || steerDispatcher?.hasPending
+            // A steer still in Pi's memory is asked back first; sent now, a prompt would be run *before* it.
+            || steerTakeBackInFlight
         ) return;
         // A head-of-line /compact stays interruptible while Pi is streaming:
         // Pi's compact() aborts the active generation itself, so a long or
@@ -604,9 +656,11 @@ export async function runPi(opts: {
         }
         setPromptCommandInFlight(true);
         activePromptLocalId = dequeued.localId;
+        activePromptEntry = dequeued;
         agentLifecycleStarted = false;
         const promptId = randomUUID();
         transportEvents?.beginPromptLifecycle(promptId);
+        activePromptQueuedInPi = false;
         if (dequeued.localId) {
             conversationHistory.registerUserEntry(dequeued.localId);
             pendingLocalIds.push(dequeued.localId);
@@ -614,7 +668,9 @@ export async function runPi(opts: {
             // has left the queue, so it goes out whether or not the record could be made; one that could not leaves
             // nothing false behind (ApiSessionClient.notePromptWritten), so the answer about it later is "unknown",
             // never a false "never sent".
-            piSession.client.notePromptWritten([dequeued.localId], dequeued.message);
+            // A command may be kept by Pi under another text (`/skill:…`, a prompt template): such a one is never
+            // later called "never arrived" for not being found by the text it was sent with.
+            piSession.client.notePromptWritten([dequeued.localId], dequeued.message, undefined, undefined, dequeued.message.startsWith('/'));
         }
         transport.send({ id: promptId, type: 'prompt', message: dequeued.message, ...(dequeued.images.length > 0 ? { images: dequeued.images } : {}) });
     };
@@ -651,9 +707,16 @@ export async function runPi(opts: {
                     guard.reject(new Error(`Pi compensating abort failed: ${detail}`));
                 });
         },
-        onAgentSettled: markPromptBoundarySettled,
+        promptTextOf: (localId) => (activePromptEntry?.localId === localId ? activePromptEntry.message : undefined),
+        onPromptQueuedInPi: (queued) => { activePromptQueuedInPi = queued; },
+        onPromptKeptAs: (localId, text) => piSession.client.notePromptForm([localId], text),
+        onUserMessageWritten: (text) => { steerDispatcher?.noteUserMessage(text); },
+        abortInFlight: () => activeAbortGuard !== null,
+        onAgentSettled: settleSteersThenBoundary,
         onPromptRejected: (localId) => {
             const rejectedLocalId = localId ?? activePromptLocalId;
+            activePromptEntry = null;
+            activePromptQueuedInPi = false;
             if (rejectedLocalId) conversationHistory.rejectPendingEntry(rejectedLocalId);
             markPromptBoundarySettled();
         },
@@ -687,6 +750,44 @@ export async function runPi(opts: {
         onPendingStateChange: pumpPromptQueue,
     });
 
+    // What this process holds of the hub's waiting prompts, for the hub's question "do you hold this one?"
+    // (`verify-delivery`) and for the heartbeat's held list, which keeps the hub from sending a held prompt's whole
+    // text again on every beat. Until 2026-12-24 Pi answered nothing to that question: unlike every other flavor it
+    // has no `MessageQueue2` to answer from, so the hub did not ask — a prompt the hub had handed over and this
+    // process never received was never asked about, and never sent again by the hub on its own.
+    const heldLocalIds = (): string[] => [
+        ...preparingLocalIds,
+        ...promptQueue.localIds(),
+        ...pendingLocalIds,
+        ...(steerDispatcher?.heldLocalIds() ?? []),
+    ];
+    const startedAt = Date.now();
+    if (typeof apiSession.setDeliveryVerifier === 'function') {
+        apiSession.setDeliveryVerifier((localIds, createdAtByLocalId) => {
+            const held = new Set(heldLocalIds());
+            const verdicts: Record<string, 'held' | 'absent' | 'unknown'> = {};
+            for (const localId of localIds) {
+                if (held.has(localId)) {
+                    verdicts[localId] = 'held';
+                    continue;
+                }
+                // Not held, and this process has been serving since the row was made: it never reached the launcher
+                // (a delivery this process's own dedup swallowed). A row older than this process says nothing.
+                const createdAt = createdAtByLocalId?.[localId];
+                verdicts[localId] = createdAt !== undefined && Number.isFinite(createdAt) && createdAt >= startedAt - 1
+                    ? 'absent'
+                    : 'unknown';
+            }
+            return verdicts;
+        });
+    }
+    if (typeof apiSession.setHeldLocalIdsSource === 'function') {
+        apiSession.setHeldLocalIdsSource(() => {
+            const held = Array.from(new Set(heldLocalIds()));
+            return held.length > 0 && held.length <= HELD_LOCAL_IDS_LIMIT ? held : null;
+        });
+    }
+
     apiSession.rpcHandlerManager.registerHandler(RPC_METHODS.ForkConversation, async (payload: unknown) => {
         const messageLocalId = payload && typeof payload === 'object'
             && typeof (payload as { messageLocalId?: unknown }).messageLocalId === 'string'
@@ -714,6 +815,10 @@ export async function runPi(opts: {
             return { steered: false, error: 'localId is required' };
         }
         if (preparingLocalIds.has(localId)) {
+            // A command is never steered (see below), and the answer is the same before its preparation ends.
+            if (preparingTexts.get(localId)?.startsWith('/') === true) {
+                return { steered: false, error: 'Slash commands cannot be steered' };
+            }
             const generation = piSession.currentStreamingGeneration;
             if (!piSession.isReady || generation === null) {
                 return { steered: false, error: 'Session is not streaming' };
@@ -731,6 +836,13 @@ export async function runPi(opts: {
         // Slash commands are not steerable prompts: restoring them into the FIFO
         // lets the pump execute them in arrival order once the turn settles.
         if (isPiSpecialQueued(entry)) {
+            promptQueue.enqueue(entry);
+            return { steered: false, error: 'Slash commands cannot be steered' };
+        }
+        // Pi keeps a command (`/skill:…`, a prompt template) as what it expands it into, not as sent. A steer kept
+        // under another text cannot be told from one Pi never took, so a command is never steered: it waits in its
+        // place and is sent as a prompt when the turn settles.
+        if (entry.message.startsWith('/')) {
             promptQueue.enqueue(entry);
             return { steered: false, error: 'Slash commands cannot be steered' };
         }
@@ -1140,10 +1252,13 @@ export async function runPi(opts: {
         const targetStreamingGeneration = deliveryMode === 'steer'
             ? piSession.currentStreamingGeneration
             : null;
-        if (localId) preparingLocalIds.add(localId);
+        if (localId) {
+            preparingLocalIds.add(localId);
+            preparingTexts.set(localId, message.content.text);
+        }
         preparationChain = preparationChain.then(async () => {
             if (localId && cancelledWhilePreparing.delete(localId)) {
-                preparingLocalIds.delete(localId);
+                stopPreparing(localId);
                 return;
             }
 
@@ -1158,7 +1273,7 @@ export async function runPi(opts: {
             // Discovery can take an RPC round-trip; a cancel acknowledged during
             // that window must still win over the command.
             if (localId && cancelledWhilePreparing.delete(localId)) {
-                preparingLocalIds.delete(localId);
+                stopPreparing(localId);
                 return;
             }
             const isCustomCommand = Boolean(name && discovered.some((item) => item.name.toLowerCase() === name.toLowerCase()));
@@ -1173,7 +1288,7 @@ export async function runPi(opts: {
                 // or executing is handled by the queue itself (cancelByLocalId)
                 // and must not be acknowledged via preparingLocalIds.
                 if (localId) {
-                    preparingLocalIds.delete(localId);
+                    stopPreparing(localId);
                 }
                 promptQueue.enqueue({
                     kind: 'special',
@@ -1195,7 +1310,7 @@ export async function runPi(opts: {
                 },
             );
             if (localId) {
-                preparingLocalIds.delete(localId);
+                stopPreparing(localId);
                 if (cancelledWhilePreparing.delete(localId)) return;
             }
             for (const imageReadError of prepared.imageReadErrors) {
@@ -1214,9 +1329,11 @@ export async function runPi(opts: {
                 outboundSequence,
                 ...(localId ? { localId } : {}),
             };
-            if (deliveryMode === 'steer') {
+            // A command is not steered (see the steer handler): it keeps its place in the queue.
+            const steerable = !prepared.message.startsWith('/');
+            if (deliveryMode === 'steer' && steerable) {
                 steerDispatcher?.enqueue({ ...entry, targetStreamingGeneration });
-            } else if (localId && steerPendingWhilePreparing.has(localId)) {
+            } else if (localId && steerable && steerPendingWhilePreparing.has(localId)) {
                 // The user pressed Steer while this message was still preparing.
                 // Promote it into the turn observed at request time; if that
                 // turn already ended, the dispatcher degrades it to the FIFO.
@@ -1229,7 +1346,7 @@ export async function runPi(opts: {
             }
         }).catch((error: unknown) => {
             const wasCancelled = localId ? cancelledWhilePreparing.delete(localId) : false;
-            if (localId) preparingLocalIds.delete(localId);
+            if (localId) stopPreparing(localId);
             const detail = error instanceof Error ? error.message : String(error);
             piSession.sendSessionEvent({ type: 'message', message: `Failed to prepare Pi prompt: ${detail}` });
             if (localId && !wasCancelled) {

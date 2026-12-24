@@ -240,6 +240,33 @@ describe('DispatchJournal: what a later process may ask the agent about', () => 
         expect(second.writtenByEarlierProcess('inherited')).toBe(false)
     })
 
+    it('marks a prompt the agent may keep under another text, and takes the text the agent did keep it under', () => {
+        const root = home()
+        const process = new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1, () => 1_000)
+        process.received('command')
+        process.written('command', { digest: dispatchDigest('/skill:review src'), session: 'native-1', rewritten: true })
+        expect(process.get('command')).toEqual({
+            id: 'command', hop: 'written', digest: dispatchDigest('/skill:review src'), session: 'native-1', rewritten: true, at: 1_000,
+        })
+        // Pi wrote the skill's text: named for the record, next to the text sent — once, however often it is said.
+        const kept = dispatchDigest('<skill name="review">Look at the changes…</skill>')
+        process.noteForm(['command'], kept)
+        process.noteForm(['command'], kept)
+        expect(process.get('command')?.digests).toEqual([kept])
+        // What is not a digest is not written; a prompt that never went out is not touched.
+        process.noteForm(['command'], 'not a digest')
+        process.received('never-sent')
+        process.noteForm(['never-sent'], kept)
+        expect(process.get('never-sent')).toEqual({ id: 'never-sent', hop: 'received', at: 1_000 })
+        // And it is what a later process reads back.
+        expect(new DispatchJournal(root, 'https://hub.test', 'main', 's1', 1, () => 1_000).restore().get('command')).toMatchObject({
+            rewritten: true, digests: [kept],
+        })
+        // Unmarked when the launcher said nothing: the mark is not inferred.
+        process.written('plain', { digest: dispatchDigest('x') })
+        expect(process.get('plain')?.rewritten).toBeUndefined()
+    })
+
     it('gives an inherited "written" record way to "received" when the prompt is back in a queue, not sent', () => {
         // The agent's own record said the prompt never reached it, so the hub's delivery of it is the real one. What the
         // earlier process was about to do is no longer what is true: this process holds the prompt and has not sent it.

@@ -5,6 +5,8 @@ import type { OpencodeHookEvent, OpencodeMode, PermissionMode } from './types';
 import type { LocalLaunchExitReason } from '@/agent/localLaunchPolicy';
 import type { LocalHistoryPublisher } from './localHistory';
 import { OpenCodeRuntimeBlockedError, OpenCodeRuntimeGate } from './rewind';
+import { opencodeAgentRecordSource } from './agentRecord';
+import { installAgentRecordSource } from '@/api/deliveryEvidence';
 
 type LocalLaunchFailure = {
     message: string;
@@ -59,6 +61,8 @@ export class OpencodeSession extends AgentSessionBase<OpencodeMode> {
         });
 
         this.startedBy = opts.startedBy;
+        // OpenCode's own database answers for a prompt this process — or the one before it — sent without a receipt.
+        installAgentRecordSource(this.client, opencodeAgentRecordSource({ nativeSessionId: () => this.sessionId }));
         this.runtimeGate = opts.runtimeGate ?? new OpenCodeRuntimeGate();
         this.queue.beforeDequeue = () => {
             // A plain Stop preserves queued input: refuse to shift+ACK a batch

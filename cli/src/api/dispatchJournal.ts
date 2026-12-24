@@ -58,6 +58,12 @@ const recordSchema = z.object({
      * says that the right record has not been found.
      */
     session: z.string().min(1).max(400).optional(),
+    /**
+     * The agent may keep this prompt under another text than the one sent — Pi writes a command (`/skill:…`, a prompt
+     * template) as what it expanded it into. Then "not on the agent's record by its text" says nothing, and such a prompt
+     * is never called `absent` on that alone (`deliveryEvidence.ts`).
+     */
+    rewritten: z.literal(true).optional(),
     /** When the record was made — for `written`, the moment before its bytes went out. */
     at: z.number(),
 }).strict()
@@ -169,7 +175,7 @@ export class DispatchJournal {
      * The prompt's bytes are about to go to the agent. Returns false when the record could not be made durable — the
      * caller must then not send: a send nothing was written down about is a send no later process can account for.
      */
-    written(id: string, detail?: { digest?: string; digests?: readonly string[]; nativeId?: string; session?: string }): boolean {
+    written(id: string, detail?: { digest?: string; digests?: readonly string[]; nativeId?: string; session?: string; rewritten?: boolean }): boolean {
         const { digest, nativeId, session } = detail ?? {}
         // Only the forms other than the first, and only whole ones.
         const digests = [...new Set(detail?.digests ?? [])].filter((value) => /^[a-f0-9]{64}$/.test(value) && value !== digest).slice(0, 8)
@@ -178,6 +184,7 @@ export class DispatchJournal {
                 id, hop: 'written', at: this.now(), ...(digest ? { digest } : {}),
                 ...(digests.length > 0 ? { digests } : {}),
                 ...(nativeId ? { nativeId } : {}), ...(session ? { session } : {}),
+                ...(detail?.rewritten === true ? { rewritten: true as const } : {}),
             },
             true
         )
@@ -217,6 +224,21 @@ export class DispatchJournal {
             const record = this.records.get(localId)
             if (!record || record.hop !== 'written' || record.session !== undefined) continue
             this.put({ ...record, session }, false)
+        }
+    }
+
+    /**
+     * Give prompts already written down as about to go out a text the agent kept them under (`rewritten`): the launcher
+     * saw the agent write the prompt into its session, as something other than what it sent. A record that holds every
+     * form finds the prompt again whatever became of its text.
+     */
+    noteForm(localIds: readonly string[], digest: string): void {
+        if (!/^[a-f0-9]{64}$/.test(digest)) return
+        for (const localId of localIds) {
+            const record = this.records.get(localId)
+            if (!record || record.hop !== 'written' || record.digest === digest) continue
+            if (record.digests?.includes(digest)) continue
+            this.put({ ...record, digests: [...(record.digests ?? []), digest].slice(0, 8) }, false)
         }
     }
 

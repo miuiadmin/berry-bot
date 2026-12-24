@@ -2,7 +2,8 @@ import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dispatchDigest } from '@/api/dispatchJournal'
-import { isRecordSessionId, readJsonlRecord, recordTime } from '@/api/agentRecordFile'
+import { isRecordSessionId, readJsonlRecord, readJsonlRecordAsync, recordTime } from '@/api/agentRecordFile'
+import type { JsonlRecordRead, Keep } from '@/api/agentRecordFile'
 import type { AgentRecord, AgentRecordEntry, AgentRecordSource } from '@/api/deliveryEvidence'
 
 /**
@@ -81,16 +82,53 @@ export function readCodexAgentRecord(threadId: string, env: NodeJS.ProcessEnv = 
     return rollout ? readCodexAgentRecordFile(join(root, rollout), since) : null
 }
 
+/** `readCodexAgentRecord` without holding the process up for a long rollout (see `readCodexAgentRecordFileAsync`). */
+export async function readCodexAgentRecordAsync(threadId: string, env: NodeJS.ProcessEnv = process.env, since?: number): Promise<AgentRecord | null> {
+    if (!isRecordSessionId(threadId)) return null
+    const root = sessionsRoot(env)
+    let files: string[]
+    try {
+        files = readdirSync(root, { recursive: true }) as string[]
+    } catch {
+        return null
+    }
+    const rollout = files.find((file) => file.endsWith(`-${threadId}.jsonl`))
+    return rollout ? readCodexAgentRecordFileAsync(join(root, rollout), since) : null
+}
+
+/**
+ * What is read of a rollout for the record: the header row, the events that say a turn began or hold a prompt as it was
+ * taken, and the messages themselves. The other events — the agent's own words and what the commands printed, most of a
+ * long rollout — are read past, so that a long read costs time and not memory.
+ */
+const codexRead = (since?: number): { since: number | undefined; keep: Keep } => ({
+    since,
+    keep: (line) => {
+        if (line.type === 'session_meta') return true
+        const payload = asRecord(line.payload)
+        if (line.type === 'event_msg') return payload?.type === 'task_started' || payload?.type === 'user_message'
+            || (payload?.type === 'item_completed' && asRecord(payload.item)?.type === 'UserMessage')
+        return line.type === 'response_item' && payload?.type === 'message' && payload.role === 'user'
+    },
+})
+
 /** The prompts on one rollout — from `since` on, when given; `null` when it cannot be read or is not a rollout. */
 export function readCodexAgentRecordFile(path: string, since?: number): AgentRecord | null {
-    const read = readJsonlRecord(path, {
-        since,
-        // The header row, the events that say a turn began or a message was taken, and the messages themselves. The rest
-        // is read past.
-        keep: (line) => line.type === 'session_meta' || line.type === 'event_msg'
-            || (line.type === 'response_item' && asRecord(line.payload)?.role === 'user'),
-    })
-    if (!read) return null
+    const read = readJsonlRecord(path, codexRead(since))
+    return read ? codexRecordOf(read) : null
+}
+
+/**
+ * `readCodexAgentRecordFile` without holding the process up for a long rollout: the same answer, with a long stretch
+ * read a piece at a time and the event loop let go between the pieces (`readJsonlRecordAsync`).
+ */
+export async function readCodexAgentRecordFileAsync(path: string, since?: number): Promise<AgentRecord | null> {
+    const read = await readJsonlRecordAsync(path, codexRead(since))
+    return read ? codexRecordOf(read) : null
+}
+
+/** The record the rollout's kept lines make; `null` when they are not a rollout's. */
+function codexRecordOf(read: JsonlRecordRead): AgentRecord | null {
     const entries: AgentRecordEntry[] = []
     /** One recorded prompt: by each of its forms, once. */
     const hold = (texts: string[] | null, nativeId: string | undefined, at: number | undefined): void => {
@@ -137,7 +175,7 @@ export function codexAgentRecordSource(session: { sessionId: string | null }): A
     return {
         read: async (nativeSession, since) => {
             const id = nativeSession ?? session.sessionId
-            return id ? readCodexAgentRecord(id, process.env, since) : null
+            return id ? readCodexAgentRecordAsync(id, process.env, since) : null
         },
     }
 }

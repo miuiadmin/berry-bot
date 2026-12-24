@@ -45,6 +45,18 @@ describe('judgeByAgentRecord', () => {
         expect(judgeByAgentRecord({ ...written, session: undefined }, record([]))).toBe('unknown')
     })
 
+    it('never calls absent a prompt the agent may have kept under another text, unless one of its forms is found', () => {
+        // Pi writes `/skill:review src` as the skill's text. Missing by the text sent is then not "never arrived" —
+        // sending it again would run the skill twice — even from a record that cannot miss a prompt.
+        const command = { ...written, rewritten: true }
+        expect(judgeByAgentRecord(command, record([]), LATER)).toBe('unknown')
+        expect(judgeByAgentRecord(command, record([{ digest: digestOf('b'), at: WRITTEN_AT }]), LATER)).toBe('unknown')
+        // The launcher saw the agent write it, and named the text it kept: found by that.
+        const kept = { ...command, digests: [digestOf('b')] }
+        expect(judgeByAgentRecord(kept, record([{ digest: digestOf('b'), at: WRITTEN_AT }]), LATER)).toBe('invoked')
+        expect(judgeByAgentRecord(kept, record([]), LATER)).toBe('unknown')
+    })
+
     it('does not call absent a prompt written before where a record that was only partly read begins', () => {
         // Only the end of a long transcript was read, back to this instant; the prompt was written down before it.
         const cut = { ...record([]), coversSince: WRITTEN_AT + 1 }
