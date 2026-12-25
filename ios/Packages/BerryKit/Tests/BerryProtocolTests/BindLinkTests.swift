@@ -38,7 +38,7 @@ struct BindLinkTests {
         #expect(link?.accessToken == "a+b")
     }
 
-    @Test(arguments: ["BERRYBOT", "HAPICOMPANION"])
+    @Test(arguments: ["BERRYBOT", "BERRYCOMPANION"])
     func acceptsCurrentAndLegacySchemesCaseInsensitively(scheme: String) {
         let link = BindLink.parse("\(scheme)://BIND?hub=https%3A%2F%2Fh.example.com&code=x")
 

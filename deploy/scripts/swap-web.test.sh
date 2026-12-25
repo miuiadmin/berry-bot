@@ -19,7 +19,13 @@ readonly PUBLIC="https://berry.test"
 
 failures=0
 pass() { printf '  ok   %s\n' "$1"; }
-fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
+fail() {
+    printf '  FAIL %s\n' "$1"
+    # And what the script said, in full: a failure on CI otherwise shows one line of it, and the lines that name the
+    # files and the codes they came back with are what a diagnosis needs (2026-12-25, the stale-worker scenario).
+    [ -z "${FIX:-}" ] || [ ! -f "$FIX/out" ] || sed 's/^/       /' "$FIX/out"
+    failures=$((failures + 1))
+}
 check() { if [ "$1" = 0 ]; then pass "$2"; else fail "$2"; fi; }
 
 FIX=""
@@ -68,10 +74,18 @@ path="${url#"$public"}"; path="${path#/}"
 # FAKE_NGINX_STALE=N: for the first N requests after the reload a worker that still holds the configuration from
 # before it answers — nothing of the new build, which nginx reports as 500. FAKE_NGINX_FLAKY=<path>: the first request
 # for that path does not complete (000); the next one is answered normally.
-since="$FAKE_FIX/since_reload"; n=0
-[ -f "$since" ] && n="$(cat "$since" 2>/dev/null || echo 0)"
-[ -n "$n" ] || n=0
-echo $((n + 1)) > "$since" 2>/dev/null || true
+# The count is the file's own lines: a request appends one (an append that short is atomic) and counts what it sees.
+# This used to keep a number and rewrite the file. A request that read while another one rewrote it saw the file
+# empty, took that for zero and wrote 1 back — the count went from 7 to 1 under the three requests verify_all makes
+# at once, the script's own retries were then answered by "the old workers", and CI on ubuntu failed a scenario
+# that holds (2026-12-25). An append-only count cannot go backwards, whatever overlaps.
+since="$FAKE_FIX/since_reload"; n=0 lines=""
+if [ -f "$since" ]; then
+    printf 'request\n' >>"$since" 2>/dev/null || true
+    lines="$(wc -l <"$since" 2>/dev/null | tr -d ' \t')"
+    [ -n "$lines" ] || lines=1
+    n=$((lines - 1))
+fi
 if [ "${FAKE_NGINX_STALE:-0}" -gt "$n" ]; then
     case "$path" in assets/*) echo 500 ;; *) echo 200 ;; esac
     exit 0
