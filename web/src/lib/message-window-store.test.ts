@@ -1343,9 +1343,11 @@ it('fetches one older context page before first paint when the cold page is tool
             epoch: 1,
             limit: 200
         })
+        // Consuming a queued row no longer moves it: it stays at its send position (createdAt 1_000),
+        // before the agent row that arrived later.
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
-            'missed',
-            'queued'
+            'queued',
+            'missed'
         ])
     })
 
@@ -2752,7 +2754,7 @@ describe('optimistic and queued-message operations', () => {
         })
     })
 
-    it('marks queued rows consumed and reorders them by invoked position', () => {
+    it('marks queued rows consumed without moving them off their send position', () => {
         const id = sessionId('consumed')
         ingestIncomingMessages(id, [
             makeUserMessage({
@@ -2769,7 +2771,9 @@ describe('optimistic and queued-message operations', () => {
         const beforeConsumed = getMessageWindowState(id).tailRevision
         markMessagesConsumed(id, ['local-1'], 3_000)
 
-        expect(getMessageWindowState(id).messages.at(-1)).toMatchObject({
+        const messages = getMessageWindowState(id).messages
+        expect(messages.map((message) => message.id)).toEqual(['queued', 'agent'])
+        expect(messages[0]).toMatchObject({
             id: 'queued',
             status: 'sent',
             invokedAt: 3_000

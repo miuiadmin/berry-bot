@@ -27,9 +27,15 @@ function isOptimisticMessage(msg: DecryptedMessage): boolean {
     return Boolean(msg.localId && msg.id === msg.localId)
 }
 
+/** Timeline position: the real send time — a scheduled prompt sits at the moment it was set to fire
+ *  (scheduledAt when later than creation), everything else at createdAt. `invokedAt` is delivery state. */
+export function messagePositionAt(msg: Pick<DecryptedMessage, 'createdAt' | 'scheduledAt'>): number {
+    return msg.scheduledAt != null && msg.scheduledAt > msg.createdAt ? msg.scheduledAt : msg.createdAt
+}
+
 function compareMessages(a: DecryptedMessage, b: DecryptedMessage): number {
-    const aTime = a.invokedAt ?? a.createdAt
-    const bTime = b.invokedAt ?? b.createdAt
+    const aTime = messagePositionAt(a)
+    const bTime = messagePositionAt(b)
 
     if (aTime !== bTime) {
         return aTime - bTime
@@ -241,7 +247,7 @@ export function mergeMessages(existing: DecryptedMessage[], incoming: DecryptedM
 
     for (const optimistic of optimisticMessages) {
         if (optimistic.status === 'sent') {
-            // Compare by the position key (invokedAt ?? createdAt). A late ack can
+            // Compare by the send-time position (scheduledAt when later than createdAt, else createdAt). A late ack can
             // attach `invokedAt` long after `createdAt`, so the optimistic copy and
             // the server echo end up at the same byPosition slot — using
             // `createdAt` alone misses that match and renders both as duplicates.

@@ -446,10 +446,9 @@ export async function runOpencode(opts: {
                     }
                     if (slash.kind === 'handled') {
                         // Ack the user's slash-command message before sending the
-                        // agent reply. The web sorts the conversation by
-                        // `invokedAt ?? createdAt` (web/src/lib/messages.ts), so
-                        // stamping invokedAt first keeps the user prompt above
-                        // the reply instead of below it. Pass
+                        // agent reply. The timeline sorts by send time (web/src/lib/
+                        // messages.ts messagePositionAt), so the user prompt stays
+                        // above the reply; pass
                         // `clearQueuedThinkingGrace` so the hub drops its 15s
                         // grace — this synchronous path never calls
                         // `onThinkingChange(true)`, so the next `thinking=false`

@@ -11,15 +11,14 @@ import kotlin.math.abs
 object MessageMerge {
 
     /**
-     * Position comparator: ascending `at = invokedAt ?? createdAt`, ties by
-     * `seq`, full ties by ASCII id comparison. The web uses `localeCompare`
-     * for the final tie-break, but the fixtures keep every position pair
-     * distinct and the fixtures README pins ASCII comparison for native
-     * ports (`shared/fixtures/README.md`, pagination determinism notes).
+     * Position comparator: ascending send-time position (`scheduledAt` when later than `createdAt`,
+     * else `createdAt`), ties by `seq`, full ties by ASCII id comparison. The web uses `localeCompare`
+     * for the final tie-break, but the fixtures keep every position pair distinct and the fixtures README
+     * pins ASCII comparison for native ports (`shared/fixtures/README.md`, pagination determinism notes).
      */
     val comparator: Comparator<WindowMessage> = Comparator { a, b ->
-        val aTime = a.invokedAtOrNull ?: a.createdAt
-        val bTime = b.invokedAtOrNull ?: b.createdAt
+        val aTime = a.positionAt
+        val bTime = b.positionAt
         if (aTime != bTime) return@Comparator aTime.compareTo(bTime)
         val aSeq = a.seq
         val bSeq = b.seq
@@ -145,13 +144,13 @@ object MessageMerge {
 
         for (optimistic in optimisticMessages) {
             if (optimistic.status == MessageStatus.Sent) {
-                // Compare by the position key (invokedAt ?? createdAt): a late
-                // ack can attach invokedAt long after createdAt, and matching
-                // on createdAt alone would render duplicates.
-                val optimisticTime = optimistic.invokedAtOrNull ?: optimistic.createdAt
+                // Compare by the send-time position: a late ack attaches
+                // invokedAt long after createdAt, so matching by position keeps
+                // the optimistic bubble paired with its stored row.
+                val optimisticTime = optimistic.positionAt
                 val hasServerUserMessage = nonOptimisticMessages.any { message ->
                     message.wire.isUserMessage
-                        && abs((message.invokedAtOrNull ?: message.createdAt) - optimisticTime) < 10_000
+                        && abs(message.positionAt - optimisticTime) < 10_000
                 }
                 if (hasServerUserMessage) continue
             }

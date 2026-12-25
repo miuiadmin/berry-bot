@@ -337,7 +337,7 @@ export class TitleSuggestionService {
             }
             if (messages.length < TITLE_SUGGESTION_MESSAGE_LIMIT) return false
             const oldest = messages[0]!
-            before = { at: oldest.invokedAt ?? oldest.createdAt, seq: oldest.seq }
+            before = { at: oldest.scheduledAt != null && oldest.scheduledAt > oldest.createdAt ? oldest.scheduledAt : oldest.createdAt, seq: oldest.seq }
         }
     }
 
@@ -380,7 +380,7 @@ export class TitleSuggestionService {
                 return userSeen && answered && (observedFirstTurn || readySeen || !interleavedPrompts)
             }
             const oldest = messages[0]!
-            before = { at: oldest.invokedAt ?? oldest.createdAt, seq: oldest.seq }
+            before = { at: oldest.scheduledAt != null && oldest.scheduledAt > oldest.createdAt ? oldest.scheduledAt : oldest.createdAt, seq: oldest.seq }
         }
     }
 
@@ -407,7 +407,7 @@ export class TitleSuggestionService {
                 return conversation
             }
             const oldest = messages[0]!
-            before = { at: oldest.invokedAt ?? oldest.createdAt, seq: oldest.seq }
+            before = { at: oldest.scheduledAt != null && oldest.scheduledAt > oldest.createdAt ? oldest.scheduledAt : oldest.createdAt, seq: oldest.seq }
         }
         const conversation = buildTitleConversation(collected)
         return conversation.length > 0 ? conversation : null

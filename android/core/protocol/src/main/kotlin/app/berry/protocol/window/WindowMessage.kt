@@ -66,7 +66,7 @@ data class WindowMessage(
     val localId: String? get() = wire.localId
     val createdAt: Long get() = wire.createdAt
 
-    /** Position time `invokedAt ?? createdAt` (collapsed tri-state). */
+    /** Timeline position: send time (`scheduledAt` when later than `createdAt`, else `createdAt`). */
     val positionAt: Long get() = wire.positionAt
 
     val invokedAtOrNull: Long? get() = wire.invokedAtOrNull

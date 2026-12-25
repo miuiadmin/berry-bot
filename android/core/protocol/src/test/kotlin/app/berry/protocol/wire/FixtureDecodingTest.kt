@@ -84,7 +84,8 @@ class FixtureDecodingTest {
         assertEquals("local-7d2b9e4f-03c6-4a18-b7e5-3d0f8c4a6b21", message.localId)
         assertEquals(1_755_000_000_000L, message.createdAt)
         assertEquals(OptionalField.Present<Long?>(1_755_000_000_510L), message.invokedAt)
-        assertEquals(1_755_000_000_510L, message.positionAt)
+        // Position is send time (createdAt); invokedAt is delivery state and no longer moves the row.
+        assertEquals(1_755_000_000_000L, message.positionAt)
 
         val envelope = message.content.jsonObject
         assertEquals("user", envelope.getValue("role").stringOrNull)

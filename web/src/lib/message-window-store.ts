@@ -1245,7 +1245,10 @@ function deriveSeqBounds(messages: DecryptedMessage[]): { oldestSeq: number | nu
 
 function messagePosition(message: DecryptedMessage): MessagePosition | null {
     return typeof message.seq === 'number'
-        ? { at: message.invokedAt ?? message.createdAt, seq: message.seq }
+        ? {
+            at: message.scheduledAt != null && message.scheduledAt > message.createdAt ? message.scheduledAt : message.createdAt,
+            seq: message.seq
+        }
         : null
 }
 

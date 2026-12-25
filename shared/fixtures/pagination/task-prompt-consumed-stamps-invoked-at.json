@@ -1,5 +1,5 @@
 {
-    "description": "A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task's localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user's own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.",
+    "description": "A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task's localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user's own, and messages-consumed for that localId stamps invokedAt and keeps it at its send-time position.",
     "expectedState": {
         "epoch": 0,
         "hasMore": false,

@@ -30,7 +30,7 @@ enum class MessageViewMode(val wire: String) {
 }
 
 /**
- * Compound paging position `(at, seq)` where `at = invokedAt ?? createdAt` —
+ * Compound paging position `(at, seq)` where `at` is the send time (`scheduledAt` when later than `createdAt`, else `createdAt`) —
  * both halves always travel together (`pagination.md` "Position key").
  */
 data class MessagePosition(val at: Long, val seq: Long) : Comparable<MessagePosition> {

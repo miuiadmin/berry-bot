@@ -261,7 +261,7 @@ consume every scripted response.
 | `sse-messages` | `ingestIncomingMessages` | SSE `message-received` delivery (also advances the newest cursor when an epoch is cached — even past rows the pipeline hides). |
 | `append-optimistic` | `appendOptimisticMessage` | Local optimistic row (`id === localId`). Does **not** advance the newest cursor. |
 | `update-status` | `updateMessageStatus` | Client send-state transition by `localId`. |
-| `messages-consumed` | `markMessagesConsumed` | SSE event: stamp `invokedAt`, flip status to `sent` (skip `failed`), re-sort by position; never advances the newest cursor. |
+| `messages-consumed` | `markMessagesConsumed` | SSE event: stamp `invokedAt`, flip status to `sent` (skip `failed`), re-sort by send-time position (the row does not move); never advances the newest cursor. |
 | `message-cancelled` | `removeOptimisticMessage` | SSE event / optimistic DELETE removal; matches `localId` **or** `id`; idempotent. |
 | `cancel-invoked` | remove + append | DELETE answered `{"status":"invoked"}`: remove by `localId`, then ingest the returned `message` with client status `sent` (the harness adds the status). |
 | `set-view-mode` | `setMessageViewMode` | `tail` re-entry trims to the visible window and, after a history overflow, forces a latest reset. |
@@ -285,8 +285,8 @@ consume every scripted response.
 }
 ```
 
-`messages` order is normative (position order: `at = invokedAt ?? createdAt`,
-ties by `seq`). The cursors are the store's compound paging positions (web
+`messages` order is normative (position order: send time — `scheduledAt` when it is set later
+than `createdAt`, else `createdAt` — ties by `seq`; `invokedAt` is delivery state and never reorders). The cursors are the store's compound paging positions (web
 internals `oldestPosition*` / `newestPosition*`); everything else that is
 web-internal (render/version counters, notification throttling, persistence)
 is intentionally NOT part of the contract.

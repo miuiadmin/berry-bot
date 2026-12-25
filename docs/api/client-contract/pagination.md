@@ -15,10 +15,12 @@ Source of truth: `shared/src/apiTypes.ts` (`MessagesQuerySchema`, `MessagesRespo
 Messages are ordered by a **compound position**, not by `seq` alone:
 
 ```
-position = (at, seq)   where at = invokedAt ?? createdAt
+position = (at, seq)   where at = max(createdAt, scheduledAt when set later)
 ```
 
-Ascending by `at`, ties broken by `seq`. Rationale: a queued user message sits at its `createdAt` until the agent consumes it, at which point `invokedAt` is stamped and the row **moves forward** to its invocation position. `seq` (per-session insert counter) alone would freeze queued rows at enqueue order. Every cursor in this protocol is therefore a `(seq, at)` **pair** — both halves are always required together.
+Ascending by `at`, ties broken by `seq`. `at` is the message's **real send time**: for a user prompt the hub's receive time of the send (`createdAt`), for a scheduled prompt the moment it was set to fire (`scheduledAt`, when later than creation), for agent output the transcript timestamp capped at the hub's receive time. `invokedAt` (when the agent consumed a prompt) is delivery state and never participates in the order: a queued prompt stays at its send position and does **not** move when the agent picks it up. `seq` (per-session insert counter) breaks ties at the same millisecond. Every cursor in this protocol is therefore a `(seq, at)` **pair** — both halves are always required together.
+
+> **0.2.83:** the position key changed from `invokedAt ?? createdAt` to the send-time position above. On first start every session's `epoch` is bumped once so cached windows reset and re-read in the new order.
 
 ---
 
@@ -149,7 +151,7 @@ Lifecycle:
 1. Generate a client-side `localId` and append an **optimistic row**: `{id: localId, seq: null, localId, invokedAt: null, scheduledAt, createdAt: now, status:'sending', content: {role:'user', content:{type:'text', text, attachments?}, meta:{deliveryMode}}}`. A row is *optimistic* iff `id === localId`.
 2. On POST success: status → `queued` if the session is currently thinking, else `sent`. On failure: drop the row and restore the composer (or keep it as `failed` with a retry affordance when attachments are involved).
 3. **Echo**: the hub emits `message-received` carrying the stored row (server `id`, real `seq`, same `localId`). Merging a stored row whose `localId` matches an optimistic row **replaces** the optimistic one, preserving the client-side `status` and any already-known `invokedAt` the server row lacks. Fallback when no `localId` echo matches: drop an optimistic `sent` row when a server user message lands within **10 s** of the same position.
-4. **`messages-consumed {localIds, invokedAt}`** (SSE): stamp `invokedAt`, clear `deliveryState`/`deliveryPending`, and flip status to `sent` on matching rows (skip `failed` ones). This is what moves a message out of the queued bar and into the thread at its invocation position.
+4. **`messages-consumed {localIds, invokedAt}`** (SSE): stamp `invokedAt`, clear `deliveryState`/`deliveryPending`, and flip status to `sent` on matching rows (skip `failed` ones). This is what moves a message out of the queued bar and into the thread — at its send-time position (which never changes with invocation).
 5. **`messages-indeterminate {localIds}`** (SSE): a native dispatch or queue mutation has an unknown outcome. Keep `invokedAt: null`, mark `deliveryState:'indeterminate'`, and exclude the row from automatic replay. Retry/Cancel are explicit resolution actions and may remain unavailable until the native outcome can be reconciled.
    An optional `dispatching:true` identifies a live dispatch still awaiting confirmation. Preserve `deliveryState:'indeterminate'` and set `deliveryPending:true`; while the session is active and thinking, show confirmation pending without offering another Steer/Retry. This pending state can outlive Steer admission while the current request drains. Without the flag, clear `deliveryPending` and retain explicit unknown-outcome resolution. Neither state proves invocation.
 6. **`messages-requeued {localIds}`** (SSE): an explicit Retry restored normal queue delivery; clear `deliveryState` and `deliveryPending`.

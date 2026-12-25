@@ -284,21 +284,18 @@ describe('Store V8 byPosition pagination', () => {
         expect(result.map(m => m.id)).toEqual([msg1.id, msg2.id, msg3.id])
     })
 
-    it('getMessagesByPosition sorts by invokedAt DESC, seq DESC (latest first, reversed to ascending)', () => {
+    it('getMessagesByPosition sorts by send time (createdAt), not invocation time', () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession('test', { path: '/tmp' }, null, 'default')
-        // Insert 3 messages: msg1 has low seq but high invokedAt (queued message that was consumed late)
-        const msg1 = store.messages.addMessage(session.id, 'queued', 'loc-q')
-        const msg2 = store.messages.addMessage(session.id, 'normal-1')  // no localId → invokedAt = createdAt
-        const msg3 = store.messages.addMessage(session.id, 'normal-2')  // no localId → invokedAt = createdAt
+        const msg1 = store.messages.addMessage(session.id, 'queued', 'loc-q', null, 1_000)
+        const msg2 = store.messages.addMessage(session.id, 'normal-1', undefined, null, 2_000)
+        const msg3 = store.messages.addMessage(session.id, 'normal-2', undefined, null, 3_000)
 
-        // Simulate: msg1 (seq=1) is invoked much later than msg2 and msg3
+        // A queued prompt consumed much later stays at its send position.
         store.messages.markMessagesInvoked(session.id, ['loc-q'], msg3.createdAt + 10_000)
 
         const result = store.messages.getMessagesByPosition(session.id, 50)
-        // Expected order by position_at ASC: msg2, msg3, msg1 (msg1 has highest invokedAt)
-        expect(result[result.length - 1].id).toBe(msg1.id)
-        expect(result[0].id).toBe(msg2.id)
+        expect(result.map(m => m.id)).toEqual([msg1.id, msg2.id, msg3.id])
     })
 
     it('getMessagesByPosition composite cursor: second page has no gap or duplicate', () => {

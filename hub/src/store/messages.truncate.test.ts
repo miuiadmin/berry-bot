@@ -47,9 +47,9 @@ describe('truncateMessagesFromLocalId upToSeq', () => {
     })
 })
 
-describe('truncateOpenCodeRewind invocation position', () => {
+describe('truncateOpenCodeRewind send-time position', () => {
     for (const cutoffFirst of [true, false]) {
-        it(`removes the invocation suffix when ${cutoffFirst ? 'the boundary' : 'a later turn'} was inserted first`, () => {
+        it(`removes the suffix after the boundary's send-time position when ${cutoffFirst ? 'the boundary' : 'a later turn'} was inserted first`, () => {
             const store = new Store(':memory:')
             const session = store.sessions.getOrCreateSession('ordered-rewind', { path: '/tmp' }, null, 'default')
             const at = Date.now() - 10_000
@@ -74,7 +74,7 @@ describe('truncateOpenCodeRewind invocation position', () => {
         })
     }
 
-    it('uses created_at for null invocation times and seq to break equal-position ties', () => {
+    it('uses created_at for rows without a scheduled time and seq to break equal-position ties', () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession('rewind-ties', { path: '/tmp' }, null, 'default')
         const db = (store as unknown as { db: Database }).db

@@ -120,8 +120,12 @@ public final class WindowMessage: Sendable, Equatable {
     /// Collapsed invocation time (JS `invokedAt ?? …` operand).
     public var invokedAtNumber: Int? { invokedAt.numberValue }
 
-    /// Position time `invokedAt ?? createdAt` (`pagination.md` "Position key").
-    public var positionAt: Int { invokedAt.numberValue ?? createdAt }
+    /// Timeline position: the send time — `scheduledAt` when later than `createdAt`, else `createdAt`
+    /// (`pagination.md` "Position key"). `invokedAt` is delivery state, not order.
+    public var positionAt: Int {
+        if let scheduledAt, scheduledAt > createdAt { return scheduledAt }
+        return createdAt
+    }
 
     /// JS `message.invokedAt === null`.
     public var hasExplicitNullInvokedAt: Bool { invokedAt == .null }

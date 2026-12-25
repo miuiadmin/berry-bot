@@ -45,11 +45,11 @@ struct MessageWindowControllerTests {
                 epoch: epoch,
                 reset: reset,
                 nextBeforeSeq: oldest?.seq,
-                nextBeforeAt: oldest.map { $0.invokedAt ?? $0.createdAt },
+                nextBeforeAt: oldest.map { max($0.createdAt, $0.scheduledAt ?? $0.createdAt) },
                 nextAfterSeq: nil,
                 nextAfterAt: nil,
                 snapshotHeadSeq: newest?.seq,
-                snapshotHeadAt: newest.map { $0.invokedAt ?? $0.createdAt },
+                snapshotHeadAt: newest.map { max($0.createdAt, $0.scheduledAt ?? $0.createdAt) },
                 hasMore: hasMore
             )
         )

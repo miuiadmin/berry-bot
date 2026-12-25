@@ -694,7 +694,7 @@ public enum MessageWindowLogic {
     /// `invokedAt` and flip status to `sent` on matching rows — including
     /// server rows without a client status (web quirk, pinned) — skip
     /// `failed`, then re-sort: the row moves from its enqueue position to its
-    /// invocation position. Never advances the newest cursor.
+    /// send-time position. Never advances the newest cursor.
     public static func markConsumed(
         _ previous: MessageWindowState,
         localIds: [String],

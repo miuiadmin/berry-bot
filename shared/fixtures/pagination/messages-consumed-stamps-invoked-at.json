@@ -1,18 +1,9 @@
 {
-    "description": "messages-consumed stamps invokedAt and flips status to sent: the row leaves the queued bar and moves to its invocation position (after the agent row), while the newest cursor does NOT advance from this out-of-band update.",
+    "description": "messages-consumed stamps invokedAt and flips status to sent: the row leaves the queued bar at its send-time position (before the agent row), while the newest cursor does NOT advance from this out-of-band update.",
     "expectedState": {
         "epoch": 0,
         "hasMore": false,
         "messages": [
-            {
-                "createdAt": 2000,
-                "id": "a-2",
-                "invokedAt": 2000,
-                "localId": null,
-                "optimistic": false,
-                "queued": false,
-                "seq": 2
-            },
             {
                 "createdAt": 1000,
                 "id": "q-1",
@@ -22,6 +13,15 @@
                 "queued": false,
                 "seq": 1,
                 "status": "sent"
+            },
+            {
+                "createdAt": 2000,
+                "id": "a-2",
+                "invokedAt": 2000,
+                "localId": null,
+                "optimistic": false,
+                "queued": false,
+                "seq": 2
             }
         ],
         "newestCursor": {

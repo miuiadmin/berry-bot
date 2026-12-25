@@ -52,6 +52,21 @@ export type MessagePosition = {
 }
 
 /**
+ * Timeline position = the message's real send time, not the agent's consumption time:
+ * `CASE WHEN scheduled_at > created_at THEN scheduled_at ELSE created_at END` — a scheduled message sits at
+ * the moment it was set to fire, everything else at its creation time (hub receive time for a user prompt,
+ * the transcript timestamp capped at hub now for agent output). `invoked_at` is delivery state (when the
+ * agent consumed the message) and is never part of the order.
+ */
+export const MESSAGE_POSITION_SQL =
+    'CASE WHEN scheduled_at IS NOT NULL AND scheduled_at > created_at THEN scheduled_at ELSE created_at END'
+
+/** TS twin of MESSAGE_POSITION_SQL, for a row already loaded. */
+export function messagePositionAt(row: { createdAt: number; scheduledAt?: number | null }): number {
+    return row.scheduledAt != null && row.scheduledAt > row.createdAt ? row.scheduledAt : row.createdAt
+}
+
+/**
  * Where an uninvoked row stands. `indeterminate` is "nobody has asked the agent"; `unverified` is "asked, and it cannot
  * say" (an older build, a record out of its bounded map); `absent` is "it proved it never saw this" — a state a person
  * releases (never the hub: a resend is a person's decision, see `docs/DELIVERY_VERIFICATION_PLAN.md`).
@@ -211,6 +226,8 @@ export function addMessage(
     // Client-provided origin timestamp (e.g. a Claude transcript entry's own
     // `timestamp`), falling back to server-receive time when absent. Only
     // agent-message callers (sessionHandlers' `on('message')`) pass this today.
+    // Capped at hub-now so a runner clock running ahead cannot place rows in
+    // the future; earlier timestamps are kept as-is (transcript jsonl order).
     const stampedAt = Number.isFinite(createdAt)
         ? Math.min(createdAt!, now)
         : now
@@ -245,9 +262,8 @@ export function addMessage(
     // Messages without a localId have no ack path (markMessagesInvoked matches by localId).
     // Treat them as already-invoked at insert time so they land in the thread normally instead
     // of being stuck in the queued floating bar forever. Stamped with `stampedAt` (the
-    // client-provided createdAt when present) rather than server-now so getMessagesByPosition's
-    // COALESCE(invoked_at, created_at) sort reflects the transcript's own jsonl order instead of
-    // hub arrival order.
+    // client-provided createdAt when present) rather than server-now so the send-time order
+    // reflects the transcript's own jsonl order instead of hub arrival order.
     const invokedAt = localId ? null : stampedAt
 
     return db.transaction(() => {
@@ -285,7 +301,7 @@ export function addMessage(
             prepareCached(db, 'UPDATE messages SET content_revision = (SELECT content_revision FROM sessions WHERE id = ?) WHERE id = ?').run(sessionId, id)
         }
         recordUserMessage(db, sessionId, content, stampedAt)
-        const positionAt = invokedAt ?? stampedAt
+        const positionAt = messagePositionAt({ createdAt: stampedAt, scheduledAt: scheduledAt ?? null })
         if (previousHead && positionAt < previousHead.at) bumpMessageEpoch(db, sessionId)
         const row = prepareCached(db, 'SELECT * FROM messages WHERE id = ?').get(id) as DbMessageRow | undefined
         if (!row) throw new Error('Failed to create message')
@@ -1199,7 +1215,7 @@ export function deleteLiveReasoningSnapshots(
     return removed
 }
 
-/** Paginate messages by COALESCE(invoked_at, created_at) DESC, seq DESC.
+/** Paginate messages by send-time position (MESSAGE_POSITION_SQL) DESC, seq DESC.
  *  Results are returned in ascending display order. */
 export function getMessagesByPosition(
     db: Database,
@@ -1210,10 +1226,10 @@ export function getMessagesByPosition(
 ): StoredMessage[] {
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 200
     const beforeClause = before
-        ? 'AND (COALESCE(invoked_at, created_at) < @beforeAt OR (COALESCE(invoked_at, created_at) = @beforeAt AND seq < @beforeSeq))'
+        ? `AND (${MESSAGE_POSITION_SQL} < @beforeAt OR (${MESSAGE_POSITION_SQL} = @beforeAt AND seq < @beforeSeq))`
         : ''
     const rows = prepareCached(db, `
-        SELECT *, COALESCE(invoked_at, created_at) AS position_at
+        SELECT *, ${MESSAGE_POSITION_SQL} AS position_at
         FROM messages
         WHERE session_id = @sessionId
           ${beforeClause}
@@ -1243,17 +1259,17 @@ export function getMessagesAfterPosition(
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 200
     const untilClause = until
         ? `AND (
-            COALESCE(invoked_at, created_at) < @untilAt
-            OR (COALESCE(invoked_at, created_at) = @untilAt AND seq <= @untilSeq)
+            ${MESSAGE_POSITION_SQL} < @untilAt
+            OR (${MESSAGE_POSITION_SQL} = @untilAt AND seq <= @untilSeq)
         )`
         : ''
     const rows = prepareCached(db, `
-        SELECT *, COALESCE(invoked_at, created_at) AS position_at
+        SELECT *, ${MESSAGE_POSITION_SQL} AS position_at
         FROM messages
         WHERE session_id = @sessionId
           AND (
-            COALESCE(invoked_at, created_at) > @afterAt
-            OR (COALESCE(invoked_at, created_at) = @afterAt AND seq > @afterSeq)
+            ${MESSAGE_POSITION_SQL} > @afterAt
+            OR (${MESSAGE_POSITION_SQL} = @afterAt AND seq > @afterSeq)
           )
           ${untilClause}
         ORDER BY position_at ASC, seq ASC
@@ -1271,7 +1287,7 @@ export function getMessagesAfterPosition(
 
 export function getNewestMessagePosition(db: Database, sessionId: string): MessagePosition | null {
     const row = prepareCached(db, `
-        SELECT COALESCE(invoked_at, created_at) AS position_at, seq
+        SELECT ${MESSAGE_POSITION_SQL} AS position_at, seq
         FROM messages
         WHERE session_id = ?
         ORDER BY position_at DESC, seq DESC
@@ -1295,6 +1311,28 @@ export function bumpMessageEpoch(db: Database, sessionId: string): number {
         ON CONFLICT(session_id) DO UPDATE SET epoch = epoch + 1
     `).run(sessionId)
     return getMessageEpoch(db, sessionId)
+}
+
+/**
+ * One-time client reset for the send-time timeline order (0.2.83): the sort key moved from
+ * `invoked_at ?? created_at` to the send-time position, so every cached window is stale. Bump every
+ * session's epoch once; the durable marker in store_maintenance keeps it from repeating. Returns the
+ * number of sessions bumped, 0 when already done.
+ */
+export function bumpAllMessageEpochsForSendTimeOrder(db: Database): number {
+    const MARKER = 'send-time-message-order-v1'
+    return db.transaction(() => {
+        if (prepareCached(db, 'SELECT 1 FROM store_maintenance WHERE name = ?').get(MARKER)) return 0
+        const sessions = prepareCached(db, 'SELECT COUNT(*) AS count FROM sessions').get() as { count: number }
+        db.prepare(`
+            INSERT INTO message_epochs (session_id, epoch)
+            SELECT id, 1 FROM sessions WHERE 1
+            ON CONFLICT(session_id) DO UPDATE SET epoch = epoch + 1
+        `).run()
+        prepareCached(db, 'INSERT INTO store_maintenance (name, completed_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING')
+            .run(MARKER, Date.now())
+        return Number(sessions.count)
+    })()
 }
 
 /** Returns user messages that have a localId but no invoked_at.
@@ -1410,7 +1448,7 @@ export function listSessionsWithDeliverableQueuedMessages(db: Database): string[
  *  path — nothing ever flips their invoked_at — so without this scope they
  *  matched "queued prompt" selections forever: the attach-time replay would
  *  hand them to the agent as prompts, and stamping them would move their
- *  display position (COALESCE(invoked_at, created_at)) to "now" and resurface
+ *  position to "now" and resurface
  *  days-old events at the bottom of the thread as if they had just arrived.
  *  Session events are already stored and rendered; they are never deliverable
  *  prompts and must keep their original position. The check unwraps role-wrapped
@@ -2361,20 +2399,20 @@ export function mergeSessionMessages(
 export function truncateOpenCodeRewind(db: Database, sessionId: string, cutoffSeq: number, boundaryId: string): number {
     return db.transaction(() => {
         const target = prepareCached(db, `
-            SELECT seq, COALESCE(invoked_at, created_at) AS position_at
+            SELECT seq, ${MESSAGE_POSITION_SQL} AS position_at
             FROM messages WHERE session_id = ? AND id = ? AND seq = ?
         `).get(sessionId, boundaryId, cutoffSeq) as { seq: number; position_at: number } | undefined
         if (!target) throw new Error('Rewind boundary not found')
         const deletedRows = prepareCached(db, `
             SELECT id FROM messages WHERE session_id = ? AND (
-                COALESCE(invoked_at, created_at) > ?
-                OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
+                ${MESSAGE_POSITION_SQL} > ?
+                OR (${MESSAGE_POSITION_SQL} = ? AND seq >= ?)
             )
         `).all(sessionId, target.position_at, target.position_at, target.seq) as Array<{ id: string }>
         prepareCached(db, `
             DELETE FROM messages WHERE session_id = ? AND (
-                COALESCE(invoked_at, created_at) > ?
-                OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
+                ${MESSAGE_POSITION_SQL} > ?
+                OR (${MESSAGE_POSITION_SQL} = ? AND seq >= ?)
             )
         `).run(sessionId, target.position_at, target.position_at, target.seq)
         invalidateMessageContentSearchInjectedTurnCache(db, [sessionId])
@@ -2404,7 +2442,7 @@ export function truncateMessagesFromLocalId(
 ): { deleted: number; inserted: number; epoch: number } {
     return db.transaction(() => {
         const target = prepareCached(db, `
-            SELECT id, seq, COALESCE(invoked_at, created_at) AS position_at
+            SELECT id, seq, ${MESSAGE_POSITION_SQL} AS position_at
             FROM messages
             WHERE session_id = ? AND local_id = ?
             LIMIT 1
@@ -2419,8 +2457,8 @@ export function truncateMessagesFromLocalId(
             WHERE session_id = ?
               AND seq <= ?
               AND (
-                COALESCE(invoked_at, created_at) > ?
-                OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
+                ${MESSAGE_POSITION_SQL} > ?
+                OR (${MESSAGE_POSITION_SQL} = ? AND seq >= ?)
               )
         `).all(sessionId, upToSeq, target.position_at, target.position_at, target.seq) as Array<{ id: string }>
         prepareCached(db, `
@@ -2428,8 +2466,8 @@ export function truncateMessagesFromLocalId(
             WHERE session_id = ?
               AND seq <= ?
               AND (
-                COALESCE(invoked_at, created_at) > ?
-                OR (COALESCE(invoked_at, created_at) = ? AND seq >= ?)
+                ${MESSAGE_POSITION_SQL} > ?
+                OR (${MESSAGE_POSITION_SQL} = ? AND seq >= ?)
               )
         `).run(sessionId, upToSeq, target.position_at, target.position_at, target.seq)
         const deleted = directChanges(db)
@@ -2717,5 +2755,4 @@ export function addMessageSweepingLiveSnapshots(
     })()
 }
 
-/** Paginate messages by COALESCE(invoked_at, created_at) DESC, seq DESC.
- *  Results are returned in ascending display order. */
+

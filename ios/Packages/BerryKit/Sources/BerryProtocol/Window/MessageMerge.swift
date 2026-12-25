@@ -5,15 +5,14 @@ import Foundation
 /// the Android reference port (`window/MessageMerge.kt`) one-to-one.
 public enum MessageMerge {
 
-    /// Position comparator: ascending `at = invokedAt ?? createdAt`, ties by
-    /// `seq`, full ties by ASCII (UTF-16 code unit) id comparison. The web
-    /// uses `localeCompare` for the final tie-break, but the fixtures keep
-    /// every position pair distinct and the fixtures README pins ASCII
-    /// comparison for native ports (`shared/fixtures/README.md`, pagination
-    /// determinism notes).
+    /// Position comparator: ascending send-time position (`scheduledAt` when later than `createdAt`,
+    /// else `createdAt`), ties by `seq`, full ties by ASCII (UTF-16 code unit) id comparison. The web
+    /// uses `localeCompare` for the final tie-break, but the fixtures keep every position pair distinct
+    /// and the fixtures README pins ASCII comparison for native ports (`shared/fixtures/README.md`,
+    /// pagination determinism notes).
     public static func compare(_ a: WindowMessage, _ b: WindowMessage) -> Int {
-        let aTime = a.invokedAtNumber ?? a.createdAt
-        let bTime = b.invokedAtNumber ?? b.createdAt
+        let aTime = a.positionAt
+        let bTime = b.positionAt
         if aTime != bTime { return aTime < bTime ? -1 : 1 }
         if let aSeq = a.seq, let bSeq = b.seq, aSeq != bSeq {
             return aSeq < bSeq ? -1 : 1
@@ -138,13 +137,13 @@ public enum MessageMerge {
 
         for optimistic in optimisticMessages {
             if optimistic.status == .sent {
-                // Compare by the position key (invokedAt ?? createdAt): a
-                // late ack can attach invokedAt long after createdAt, and
-                // matching on createdAt alone would render duplicates.
-                let optimisticTime = optimistic.invokedAtNumber ?? optimistic.createdAt
+                // Compare by the send-time position: a late ack attaches
+                // invokedAt long after createdAt, so matching by position keeps
+                // the optimistic bubble paired with its stored row.
+                let optimisticTime = optimistic.positionAt
                 let hasServerUserMessage = nonOptimisticMessages.contains { message in
                     message.isUserMessage
-                        && abs((message.invokedAtNumber ?? message.createdAt) - optimisticTime) < 10_000
+                        && abs(message.positionAt - optimisticTime) < 10_000
                 }
                 if hasServerUserMessage { continue }
             }

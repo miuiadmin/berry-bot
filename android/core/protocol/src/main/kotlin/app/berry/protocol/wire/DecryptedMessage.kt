@@ -78,8 +78,9 @@ data class DecryptedMessage(
     /** `invokedAt` collapsed to a plain value (both absent and `null` → null). */
     val invokedAtOrNull: Long? get() = invokedAt.valueOrNull()
 
-    /** Display position: `invokedAt ?? createdAt` (see pagination.md "Position key"). */
-    val positionAt: Long get() = invokedAtOrNull ?: createdAt
+    /** Timeline position: the send time — `scheduledAt` when it is set later than `createdAt`, else
+     *  `createdAt` (see pagination.md "Position key"). `invokedAt` is delivery state, not order. */
+    val positionAt: Long get() = scheduledAt?.takeIf { it > createdAt } ?: createdAt
 }
 
 internal object DecryptedMessageSerializer : KSerializer<DecryptedMessage> {

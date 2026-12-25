@@ -269,7 +269,8 @@ class SessionDecodingTest {
             """
         )
         assertEquals(2, response.messages.size)
-        assertEquals(1_200L, response.messages[0].positionAt)
+        // Position is send time (createdAt), not invokedAt.
+        assertEquals(1_000L, response.messages[0].positionAt)
         // Queued row: explicit null invokedAt, position falls back to createdAt.
         assertEquals(OptionalField.Present<Long?>(null), response.messages[1].invokedAt)
         assertEquals(2_000L, response.messages[1].positionAt)

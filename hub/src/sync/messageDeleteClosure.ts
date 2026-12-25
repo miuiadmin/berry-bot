@@ -56,7 +56,7 @@ export function digestMessageText(text: string): string {
 }
 
 function positionAt(message: StoredMessage): number {
-    return message.invokedAt ?? message.createdAt
+    return message.scheduledAt != null && message.scheduledAt > message.createdAt ? message.scheduledAt : message.createdAt
 }
 
 function byDisplayPosition(a: StoredMessage, b: StoredMessage): number {

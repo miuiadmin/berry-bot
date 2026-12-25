@@ -37,7 +37,7 @@ public enum MessageViewMode: String, Sendable {
     case history
 }
 
-/// Compound paging position `(at, seq)` where `at = invokedAt ?? createdAt` —
+/// Compound paging position `(at, seq)` where `at` is the send-time position (scheduledAt > createdAt ? scheduledAt : createdAt) —
 /// both halves always travel together (`pagination.md` "Position key").
 public struct MessagePosition: Equatable, Comparable, Sendable {
     public let at: Int

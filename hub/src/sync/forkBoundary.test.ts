@@ -29,12 +29,13 @@ describe('selectForkTranscriptPrefix', () => {
         ])
     })
 
-    it('orders by invocation time before slicing, not insertion seq', () => {
-        const queuedThenAnswered = [
-            { localId: 'user-b', text: 'B', invokedAt: 30, createdAt: 10, seq: 1 },
-            { localId: null, text: 'A-reply', invokedAt: 20, createdAt: 20, seq: 2 }
+    it('orders by send time before slicing, not invocation time or insertion seq', () => {
+        const lateArrival = [
+            { localId: 'user-b', text: 'B', invokedAt: 10, createdAt: 30, seq: 1 },
+            { localId: null, text: 'A-reply', invokedAt: 99, createdAt: 20, seq: 2 }
         ]
-        expect(selectForkTranscriptPrefix(queuedThenAnswered, 'user-b').map((message) => message.text)).toEqual([
+        // Send-time order: A-reply (20) then B (30) — B's early invocation and low seq do not move it.
+        expect(selectForkTranscriptPrefix(lateArrival, 'user-b').map((message) => message.text)).toEqual([
             'A-reply'
         ])
     })
@@ -84,10 +85,10 @@ describe('resolveForkBoundary', () => {
             .toThrow('Fork boundary message not found')
     })
 
-    it('orders by invocation time before cutting, not insertion seq', () => {
+    it('orders by send time before cutting, not invocation time or insertion seq', () => {
         const lateArrival = [
-            { localId: 'user-b', text: 'B', invokedAt: 30, createdAt: 10, seq: 1 },
-            { localId: 'a-reply', text: 'A-reply', invokedAt: 20, createdAt: 20, seq: 2 }
+            { localId: 'user-b', text: 'B', invokedAt: 10, createdAt: 30, seq: 1 },
+            { localId: 'a-reply', text: 'A-reply', invokedAt: 99, createdAt: 20, seq: 2 }
         ]
         const resolved = resolveForkBoundary(lateArrival, { mode: 'message', messageLocalId: 'user-b' })
         expect(resolved.prefix.map((row) => row.localId)).toEqual(['a-reply'])

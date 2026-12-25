@@ -152,6 +152,12 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
 
     const store = new Store(config.dbPath)
+    // One-time (0.2.83): the message timeline now sorts by send time, not by the agent's consumption
+    // time; clients must drop cached windows and re-read in the new order (epoch bump per session).
+    {
+        const bumped = store.runSendTimeOrderEpochBump()
+        if (bumped > 0) console.log(`[Store] Send-time message order: bumped message epochs for ${bumped} sessions`)
+    }
     // Resolve policy before an Agent can interpret a cold default as revocation.
     await store.telemetry.refreshLevel(config.dataDir)
     // The hub's last line of defence against a lock error nothing catches (store/lockSafetyNet.ts): in from here, out when the hub stops.

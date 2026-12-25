@@ -3,8 +3,8 @@ import type { PaginationFixtureCase } from './types'
 
 /**
  * Hand-authored window-store scenarios. Positions use small millisecond
- * values (the protocol only compares them); `at = invokedAt ?? createdAt`
- * and every cursor is an (at, seq) pair. Cases avoid position ties so the
+ * values (the protocol only compares them); `at` is the send-time position (`scheduledAt` when
+ * later than `createdAt`, else `createdAt`) and every cursor is an (at, seq) pair. Cases avoid position ties so the
  * merge order never depends on the id tie-breaker (web uses localeCompare —
  * keep ids ASCII and positions distinct).
  */
@@ -334,7 +334,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
     },
     {
         name: 'messages-consumed-stamps-invoked-at',
-        description: 'messages-consumed stamps invokedAt and flips status to sent: the row leaves the queued bar and moves to its invocation position (after the agent row), while the newest cursor does NOT advance from this out-of-band update.',
+        description: 'messages-consumed stamps invokedAt and flips status to sent: the row leaves the queued bar at its send-time position (before the agent row), while the newest cursor does NOT advance from this out-of-band update.',
         ops: [
             {
                 op: 'sync-tail',
@@ -382,7 +382,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
     },
     {
         name: 'cancel-too-late-ingests-invoked-row',
-        description: 'DELETE answered status:invoked (the agent consumed the message before the cancel landed): the queued snapshot must NOT be resurrected — the returned authoritative row is ingested with its server invokedAt and client status sent, landing in the thread at its invocation position.',
+        description: 'DELETE answered status:invoked (the agent consumed the message before the cancel landed): the queued snapshot must NOT be resurrected — the returned authoritative row is ingested with its server invokedAt and client status sent, landing in the thread at its send-time position.',
         ops: [
             {
                 op: 'sync-tail',
@@ -563,7 +563,7 @@ export const paginationFixtureCases: PaginationFixtureCase[] = [
         // carry it. The row here has no `scheduledAt`, and a TypeScript-only test next to the fixture
         // replay pins that the explicit null leaves the same window.
         name: 'task-prompt-consumed-stamps-invoked-at',
-        description: 'A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task\'s localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user\'s own, and messages-consumed for that localId stamps invokedAt and moves it to its invocation position.',
+        description: 'A prompt a repeat or queue task inserts arrives by SSE as a hub row: a hub-assigned id and the task\'s localId (`berry-task:<task>:<n>`), with no scheduled time. The prefix changes nothing for the window: the row is queued like a user\'s own, and messages-consumed for that localId stamps invokedAt and keeps it at its send-time position.',
         ops: [
             {
                 op: 'sync-tail',

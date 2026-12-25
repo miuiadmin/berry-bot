@@ -368,8 +368,9 @@ export function resolveWorkAdCause(params: {
             && (params.assistantSeq == null || message.seq < params.assistantSeq)
         ))
         .sort((left, right) => {
-            const invokedDelta = (right.invokedAt ?? 0) - (left.invokedAt ?? 0)
-            if (invokedDelta !== 0) return invokedDelta
+            const positionDelta = (right.scheduledAt != null && right.scheduledAt > right.createdAt ? right.scheduledAt : right.createdAt)
+                - (left.scheduledAt != null && left.scheduledAt > left.createdAt ? left.scheduledAt : left.createdAt)
+            if (positionDelta !== 0) return positionDelta
             return left.seq - right.seq
         })[0]
     if (inbound) {

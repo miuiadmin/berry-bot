@@ -21,6 +21,7 @@ import type {
 import type { Server } from 'socket.io'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Store, CancelQueuedMessageOptions, CancelQueuedMessageResult } from '../store'
+import { messagePositionAt } from '../store/messages'
 import { EventPublisher } from './eventPublisher'
 import { countConversationRows } from './conversationRows'
 import { MESSAGES_PAGE_MAX } from '@berry/protocol/apiTypes'
@@ -77,7 +78,7 @@ export const PEER_MESSAGE_LOCAL_ID_PREFIX = 'ping-peer-'
 
 function messagePosition(message: StoredMessageForDelivery): MessagePosition {
     return {
-        at: message.invokedAt ?? message.createdAt,
+        at: messagePositionAt(message),
         seq: message.seq
     }
 }
@@ -593,8 +594,8 @@ export class MessageService {
         const storedMessages = this.store.messages.getAllMessages(sessionId)
             .filter(isExportVisibleStoredMessage)
             .sort((a, b) => {
-                const aAt = a.invokedAt ?? a.createdAt
-                const bAt = b.invokedAt ?? b.createdAt
+                const aAt = messagePositionAt(a)
+                const bAt = messagePositionAt(b)
                 return aAt !== bAt ? aAt - bAt : a.seq - b.seq
             })
 
@@ -753,7 +754,7 @@ export class MessageService {
         for (const row of queuedRows) byId.set(row.id, row)
 
         let stored = [...byId.values()].sort((a, b) => {
-            const at = (a.invokedAt ?? a.createdAt) - (b.invokedAt ?? b.createdAt)
+            const at = messagePositionAt(a) - messagePositionAt(b)
             return at !== 0 ? at : a.seq - b.seq
         })
 
@@ -765,7 +766,7 @@ export class MessageService {
         let oldest = pageRows[0] ?? null
         let oldestSeq: number | null = oldest?.seq ?? null
         let oldestPositionAt: number | null = oldest
-            ? oldest.invokedAt ?? oldest.createdAt
+            ? messagePositionAt(oldest)
             : null
 
         let hasMore = oldestSeq !== null && oldestPositionAt !== null
@@ -786,7 +787,7 @@ export class MessageService {
             for (const row of queuedRows) byId.set(row.id, row)
 
             stored = [...byId.values()].sort((a, b) => {
-                const at = (a.invokedAt ?? a.createdAt) - (b.invokedAt ?? b.createdAt)
+                const at = messagePositionAt(a) - messagePositionAt(b)
                 return at !== 0 ? at : a.seq - b.seq
             })
             messages = toVisibleDecryptedMessages(stored, withRowHash)
@@ -794,7 +795,7 @@ export class MessageService {
             oldest = pageRows[0] ?? null
             oldestSeq = oldest?.seq ?? null
             oldestPositionAt = oldest
-                ? oldest.invokedAt ?? oldest.createdAt
+                ? messagePositionAt(oldest)
                 : null
             hasMore = oldestSeq !== null && oldestPositionAt !== null
                 && this.store.messages.getMessagesByPosition(

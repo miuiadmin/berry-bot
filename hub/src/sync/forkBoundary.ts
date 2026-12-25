@@ -10,7 +10,7 @@
  * are not part of the native history being forked and would otherwise fire on
  * both the source and the child.
  *
- * Messages are ordered by invocation/display time (then seq) before slicing so
+ * Messages are ordered by send-time position (then seq) before slicing so
  * a late-seq agent reply that appeared before a queued user turn is retained.
  */
 
@@ -18,6 +18,8 @@ export interface BoundaryRow {
     localId: string | null
     invokedAt: number | null
     createdAt: number
+    /** Set when the row is a scheduled prompt: its timeline position is the scheduled moment. */
+    scheduledAt?: number | null
     seq: number
 }
 
@@ -31,7 +33,7 @@ export type ResolvedBoundary<T> = {
 }
 
 function positionAt(row: BoundaryRow): number {
-    return row.invokedAt ?? row.createdAt
+    return row.scheduledAt != null && row.scheduledAt > row.createdAt ? row.scheduledAt : row.createdAt
 }
 
 function byPosition<T extends BoundaryRow>(a: T, b: T): number {

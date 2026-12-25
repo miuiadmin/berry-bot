@@ -5,7 +5,7 @@ import { dirname } from 'node:path'
 import { readHubEnv } from '../config/environment'
 import { MachineStore } from './machineStore'
 import { MessageStore } from './messageStore'
-import { addMessage } from './messages'
+import { addMessage, bumpAllMessageEpochsForSendTimeOrder, MESSAGE_POSITION_SQL } from './messages'
 import { runTextSnapshotBackfill, type TextSnapshotBackfillStats } from './textSnapshotBackfill'
 import {
     OnlineMessagePruner,
@@ -280,6 +280,11 @@ export class Store {
      */
     runTextSnapshotBackfill(): Promise<TextSnapshotBackfillStats | null> {
         return runTextSnapshotBackfill(this.db)
+    }
+
+    /** One-time: bump every session's message epoch for the send-time timeline order (marker kept in store_maintenance). */
+    runSendTimeOrderEpochBump(): number {
+        return bumpAllMessageEpochsForSendTimeOrder(this.db)
     }
 
     /** Return the unresolved prompt timestamp only after a recorded idle boundary.
@@ -658,6 +663,7 @@ export class Store {
             this.ensureUsageScanParserVersion()
             this.ensureSessionJobSweepIndex()
             this.ensureDeliveryOwnership()
+            this.ensureSendTimePositionIndex()
             return
         }
 
@@ -666,6 +672,7 @@ export class Store {
             this.ensureUsageScanParserVersion()
             this.ensureSessionJobSweepIndex()
             this.ensureDeliveryOwnership()
+            this.ensureSendTimePositionIndex()
             this.setUserVersion(SCHEMA_VERSION)
             return
         }
@@ -798,6 +805,7 @@ export class Store {
         this.ensureUsageScanParserVersion()
         this.ensureSessionJobSweepIndex()
         this.ensureDeliveryOwnership()
+        this.ensureSendTimePositionIndex()
         this.setUserVersion(SCHEMA_VERSION)
         console.log(`[Store] Database schema migration complete (${versions}).`)
     }
@@ -870,6 +878,8 @@ export class Store {
             CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_local_id ON messages(session_id, local_id) WHERE local_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_messages_session_position
                 ON messages(session_id, COALESCE(invoked_at, created_at) DESC, seq DESC);
+            CREATE INDEX IF NOT EXISTS idx_messages_session_send_time_position
+                ON messages(session_id, (${MESSAGE_POSITION_SQL}) DESC, seq DESC);
             CREATE INDEX IF NOT EXISTS idx_messages_scheduled_pending
                 ON messages(scheduled_at)
                 WHERE scheduled_at IS NOT NULL AND invoked_at IS NULL;
@@ -1948,6 +1958,27 @@ export class Store {
         const columns = this.db.prepare('PRAGMA table_info(session_jobs)').all() as Array<{ name: string }>
         if (columns.length === 0) return
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_session_jobs_status_heartbeat ON session_jobs(status, heartbeat_at)')
+    }
+
+    /**
+     * Expression index for the send-time timeline position (0.2.83): the position key moved from
+     * `COALESCE(invoked_at, created_at)` to `MAX(created_at, scheduled_at)`-style send time, so the old
+     * expression index no longer serves the pagination ORDER BY. Added on the fast path like the
+     * other ensure* indexes — a rollback build keeps its own index and still opens this database.
+     */
+    private ensureSendTimePositionIndex(): void {
+        const columns = this.getMessagesColumnSet()
+        if (columns.size === 0) return
+        if (!columns.has('scheduled_at') || !columns.has('created_at')) return
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_session_send_time_position
+                ON messages(session_id, (${MESSAGE_POSITION_SQL}) DESC, seq DESC)
+        `)
+    }
+
+    private getMessagesColumnSet(): Set<string> {
+        const rows = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+        return new Set(rows.map((row) => row.name))
     }
 
     private getUserVersion(): number {
