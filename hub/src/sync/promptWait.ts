@@ -44,15 +44,18 @@ export type PromptWaitSessionFacts = Omit<PromptWaitFacts, 'queuedCount' | 'olde
  * The wait of a session's queue, from its facts; null when nothing waits.
  *
  * A process that is not there outranks everything else: a turn left open by a process that died is not work in progress,
- * and the prompt will not move until the process is back. Then the agent's own turn — held by the person's answer if a
- * request is pending, otherwise at work. What remains is a prompt the hub has handed to a process that is there and idle:
- * being delivered.
+ * and the prompt will not move until the process is back. An archived session is apart: no process is coming back to
+ * it, and nothing moves until a person reopens it (0.2.80 — on 2026-12-25 the three prompts waiting on the production
+ * hub were all in archived sessions). Then the agent's own turn — held by the person's answer if a request is pending,
+ * otherwise at work. What remains is a prompt the hub has handed to a process that is there and idle: being delivered.
  */
 export function readPromptWait(facts: PromptWaitFacts): QueuedPromptWait | null {
     if (facts.queuedCount === 0) return null
     const since = facts.oldestQueuedAt ?? 0
     if (!facts.active) {
-        return { reason: facts.lifecycleState === 'resuming' ? 'agent_starting' : 'agent_offline', since }
+        if (facts.lifecycleState === 'resuming') return { reason: 'agent_starting', since }
+        if (facts.lifecycleState === 'archived') return { reason: 'session_archived', since }
+        return { reason: 'agent_offline', since }
     }
     if (facts.agentTurnOpen) {
         const wait: QueuedPromptWait = { reason: facts.awaitingUser ? 'awaiting_user' : 'agent_turn', since }

@@ -202,6 +202,8 @@ internal fun promptWaitWords(wait: PromptWait, now: Long): DeliveryWords? {
         QueuedPromptWaitReasons.AWAITING_USER -> DeliveryWords(R.string.queued_wait_user)
         QueuedPromptWaitReasons.AGENT_STARTING -> DeliveryWords(R.string.queued_wait_starting)
         QueuedPromptWaitReasons.AGENT_OFFLINE -> DeliveryWords(R.string.queued_wait_offline)
+        // No process comes back to an archived session: it waits for a person to reopen it (0.2.80).
+        QueuedPromptWaitReasons.SESSION_ARCHIVED -> DeliveryWords(R.string.queued_wait_archived)
         QueuedPromptWaitReasons.DISPATCHING -> when {
             attempts >= DISPATCH_RETRIES_EXHAUSTED -> stuck()
             attempts > 0 -> DeliveryWords(R.string.queued_wait_dispatch_retry, listOf(attempts))
@@ -229,6 +231,7 @@ internal fun promptWaitNextChangeAt(wait: PromptWait, now: Long): Long? {
         QueuedPromptWaitReasons.AWAITING_USER,
         QueuedPromptWaitReasons.AGENT_STARTING,
         QueuedPromptWaitReasons.AGENT_OFFLINE,
+        QueuedPromptWaitReasons.SESSION_ARCHIVED,
         -> null
         QueuedPromptWaitReasons.DISPATCHING ->
             if (wait.since + DISPATCH_STUCK_MS > now) wait.since + DISPATCH_STUCK_MS else nextMinute(now)

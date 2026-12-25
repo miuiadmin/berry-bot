@@ -44,9 +44,10 @@ object QueuedPromptWaitReasons {
     const val AWAITING_USER = "awaiting_user"
     const val AGENT_STARTING = "agent_starting"
     const val AGENT_OFFLINE = "agent_offline"
+    const val SESSION_ARCHIVED = "session_archived"
     const val DISPATCHING = "dispatching"
 
-    val ALL: List<String> = listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "dispatching")
+    val ALL: List<String> = listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "session_archived", "dispatching")
 }
 
 /** The task limits of `shared/src/sessionTasks.ts` — the hub enforces these; the client must offer the same bounds. */

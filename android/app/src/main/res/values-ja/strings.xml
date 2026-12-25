@@ -1315,6 +1315,7 @@
     <string name="queued_wait_user">送信済み。上の質問や承認への対応を待っています。</string>
     <string name="queued_wait_starting">送信済み。エージェントの起動を待っています。</string>
     <string name="queued_wait_offline">送信済み。このマシンのエージェントがオンラインに戻るのを待っています。</string>
+    <string name="queued_wait_archived">送信済み。セッションはアーカイブ済みです。開き直すまで実行されません。</string>
     <string name="queued_wait_dispatch">送信済み。エージェントへ渡しています。</string>
     <string name="queued_wait_dispatch_retry">送信済み。エージェントがまだ受け取っていないため、サーバーが再試行しています（%1$d 回目）。再送しないでください。</string>
     <string name="queued_wait_stuck">送信済みですが、%1$d 分経ってもエージェントに渡っていません。再送しないでください。停止している場合はセッションメニューから再起動してください。</string>

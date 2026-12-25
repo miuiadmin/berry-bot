@@ -1213,6 +1213,7 @@ export default {
   'queuedMessages.waitUser': '送信済み。上の質問や承認への対応を待っています。',
   'queuedMessages.waitStarting': '送信済み。エージェントの起動を待っています。',
   'queuedMessages.waitOffline': '送信済み。このマシンのエージェントがオンラインに戻るのを待っています。',
+  'queuedMessages.waitArchived': '送信済み。セッションはアーカイブ済みです。開き直すまで実行されません。',
   'queuedMessages.waitDispatch': '送信済み。エージェントへ渡しています。',
   'queuedMessages.waitDispatchRetry': '送信済み。エージェントがまだ受け取っていないため、サーバーが再試行しています（{attempts} 回目）。再送しないでください。',
   'queuedMessages.waitStuck': '送信済みですが、{minutes} 分経ってもエージェントに渡っていません。再送しないでください。停止している場合はメニューからセッションを再起動してください。',

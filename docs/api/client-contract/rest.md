@@ -185,8 +185,9 @@ was working the whole time.
   that has none. `shared/src/queuedWait.ts` is the schema: `reason` is `agent_turn` (the agent's
   own turn is open; `turnStartedAt?` and `lastProgressAt` say how long it has run and when it last
   produced something), `awaiting_user` (a question or an approval is pending), `agent_starting`
-  (the session is being resumed), `agent_offline` (no process is attached) or `dispatching` (a
-  process is there and idle; `attempts?` counts the hub's re-deliveries); `since` is when the
+  (the session is being resumed), `agent_offline` (no process is attached), `session_archived` (the session is
+  archived: no process is coming back, and nothing moves until a person reopens it — 0.2.80)
+  or `dispatching` (a process is there and idle; `attempts?` counts the hub's re-deliveries); `since` is when the
   oldest prompt of the queue arrived. Every timestamp is on the hub's clock.
 - A change to it arrives as [`prompt-wait-changed`](./sse.md), which says the whole of it.
 - Nothing is inferred from age: the wait is described by what will end it. A client repeats the

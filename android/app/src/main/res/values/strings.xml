@@ -1331,6 +1331,7 @@
     <string name="queued_wait_user">Sent. Waiting for you to answer or approve the request above.</string>
     <string name="queued_wait_starting">Sent. Waiting for the agent to start.</string>
     <string name="queued_wait_offline">Sent. Waiting for the agent on this machine to come back.</string>
+    <string name="queued_wait_archived">Sent. The session is archived; it is taken when the session is reopened.</string>
     <string name="queued_wait_dispatch">Sent. Being handed to the agent.</string>
     <string name="queued_wait_dispatch_retry">Sent. The agent has not taken it yet, and the server is trying again (attempt %1$d). Do not resend.</string>
     <string name="queued_wait_stuck">Sent, but %1$d min on it has not reached the agent. Do not resend. If the session is stuck, restart it from the session menu.</string>

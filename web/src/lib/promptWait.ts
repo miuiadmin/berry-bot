@@ -26,7 +26,7 @@ export type PromptWaitNotice = { key: string; params?: Record<string, string | n
 
 const minutes = (ms: number) => Math.max(1, Math.floor(ms / 60_000))
 
-/** The row's sentence for a wait the hub described. Every reason has its own: a sixth fails to compile. */
+/** The row's sentence for a wait the hub described. Every reason has its own: one not named here fails to compile. */
 export function promptWaitNotice(wait: QueuedPromptWait, now: number): PromptWaitNotice {
     // `since` is 0 only if nothing says when the prompt arrived: then no time has been measured.
     const waited = wait.since > 0 ? now - wait.since : 0
@@ -45,6 +45,9 @@ export function promptWaitNotice(wait: QueuedPromptWait, now: number): PromptWai
             return { key: 'queuedMessages.waitStarting' }
         case 'agent_offline':
             return { key: 'queuedMessages.waitOffline' }
+        // No process is coming back to an archived session: it waits for a person to reopen it (0.2.80).
+        case 'session_archived':
+            return { key: 'queuedMessages.waitArchived' }
         case 'dispatching':
             if (wait.attempts !== undefined && wait.attempts >= DISPATCH_RETRIES_EXHAUSTED) return stuck()
             if (wait.attempts !== undefined && wait.attempts > 0) {
@@ -70,6 +73,7 @@ export function promptWaitNextChangeAt(wait: QueuedPromptWait, now: number): num
         case 'awaiting_user':
         case 'agent_starting':
         case 'agent_offline':
+        case 'session_archived':
             return null
         case 'dispatching':
             return wait.since + DISPATCH_STUCK_MS > now ? wait.since + DISPATCH_STUCK_MS : nextMinute(now)

@@ -53,7 +53,7 @@ class ContractCoverageTest {
     @Test
     fun `the prompt wait reasons are the protocol's, in its order`() {
         assertEquals(
-            listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "dispatching"),
+            listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "session_archived", "dispatching"),
             QueuedPromptWaitReasons.ALL,
         )
     }

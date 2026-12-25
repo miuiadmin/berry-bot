@@ -1319,6 +1319,7 @@
     <string name="queued_wait_user">Отправлено. Ждёт вашего ответа или подтверждения запроса выше.</string>
     <string name="queued_wait_starting">Отправлено. Ждёт запуска агента.</string>
     <string name="queued_wait_offline">Отправлено. Ждёт возвращения агента на этой машине.</string>
+    <string name="queued_wait_archived">Отправлено. Сессия в архиве; будет выполнена, когда сессия будет открыта заново.</string>
     <string name="queued_wait_dispatch">Отправлено. Передаётся агенту.</string>
     <string name="queued_wait_dispatch_retry">Отправлено. Агент ещё не принял сообщение, сервер пробует снова (попытка %1$d). Не отправляйте повторно.</string>
     <string name="queued_wait_stuck">Отправлено, но прошло %1$d мин, и сообщение не дошло до агента. Не отправляйте повторно. Если сессия зависла, перезапустите её из меню.</string>

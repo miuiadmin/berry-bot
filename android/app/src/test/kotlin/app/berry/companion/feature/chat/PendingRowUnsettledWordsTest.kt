@@ -187,6 +187,9 @@ class PendingRowUnsettledWordsTest {
         assertEquals(DeliveryWords(R.string.queued_wait_user), task.deliveryWordsAt(now, PromptWait(reason = "awaiting_user", since = 1_000L, lastProgressAt = null)))
         assertEquals(DeliveryWords(R.string.queued_wait_starting), task.deliveryWordsAt(now, PromptWait(reason = "agent_starting", since = 1_000L)))
         assertEquals(DeliveryWords(R.string.queued_wait_offline), task.deliveryWordsAt(now, PromptWait(reason = "agent_offline", since = 1_000L)))
+        // No process comes back to an archived session: it waits for a person to reopen it (2026-12-25: the only three
+        // prompts waiting on the production hub were all in archived sessions).
+        assertEquals(DeliveryWords(R.string.queued_wait_archived), task.deliveryWordsAt(now, PromptWait(reason = "session_archived", since = 1_000L)))
         assertEquals(DeliveryWords(R.string.queued_wait_dispatch), task.deliveryWordsAt(now, PromptWait(reason = "dispatching", since = 1_000L)))
         assertEquals(DeliveryWords(R.string.queued_wait_dispatch_retry, listOf(1)), task.deliveryWordsAt(now, PromptWait(reason = "dispatching", since = 1_000L, attempts = 1)))
         assertEquals(DeliveryWords(R.string.queued_wait_stuck, listOf(1)), task.deliveryWordsAt(61_000L, PromptWait(reason = "dispatching", since = 1_000L)))
@@ -196,6 +199,7 @@ class PendingRowUnsettledWordsTest {
         // The stuck sentence carries its own guidance, so nothing is left to ask of the person.
         assertEquals(false, DeliveryWords(R.string.queued_wait_stuck, listOf(2)).asks)
         assertEquals(false, DeliveryWords(R.string.queued_wait_turn).asks)
+        assertEquals(false, DeliveryWords(R.string.queued_wait_archived).asks)
         assertEquals(true, DeliveryWords(R.string.queued_awaiting_pickup).asks)
     }
 
@@ -212,6 +216,7 @@ class PendingRowUnsettledWordsTest {
         assertNull(promptWaitNextChangeAt(PromptWait(reason = "awaiting_user", since = 1_000L), now = 20_000L))
         assertNull(promptWaitNextChangeAt(PromptWait(reason = "agent_starting", since = 1_000L), now = 20_000L))
         assertNull(promptWaitNextChangeAt(PromptWait(reason = "agent_offline", since = 1_000L), now = 20_000L))
+        assertNull(promptWaitNextChangeAt(PromptWait(reason = "session_archived", since = 1_000L), now = 20_000L))
     }
 
     @Test

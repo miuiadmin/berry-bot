@@ -1283,6 +1283,7 @@ export default {
   'queuedMessages.waitUser': 'Sent. Waiting for you to answer or approve the request above.',
   'queuedMessages.waitStarting': 'Sent. Waiting for the agent to start.',
   'queuedMessages.waitOffline': 'Sent. Waiting for the agent on this machine to come back.',
+  'queuedMessages.waitArchived': 'Sent. The session is archived; it is taken when the session is reopened.',
   'queuedMessages.waitDispatch': 'Sent. Being handed to the agent.',
   'queuedMessages.waitDispatchRetry': 'Sent. The agent has not taken it yet, and the server is trying again (attempt {attempts}). Do not resend.',
   'queuedMessages.waitStuck': 'Sent, but {minutes} min on it has not reached the agent. Do not resend. If the session is stuck, choose Restart session in the session menu.',

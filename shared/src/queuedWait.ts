@@ -11,13 +11,18 @@ import { z } from 'zod'
  * knowledge, on the wire.
  *
  * It is stated, never inferred from age, and each reason names what ends the wait: the turn finishing, the person's
- * answer, the process coming back, or the hub's own redelivery.
+ * answer, the process coming back, the session being reopened, or the hub's own redelivery.
+ *
+ * `session_archived` is apart from `agent_offline` on purpose (0.2.80). A prompt left in an archived session has no
+ * agent to come back: nothing moves until a person reopens the session. On 2026-12-25, the three prompts waiting on
+ * the production hub were all in archived sessions, and 0.2.79 told their owners the agent was coming back.
  */
 export const QUEUED_PROMPT_WAIT_REASONS = [
     'agent_turn',
     'awaiting_user',
     'agent_starting',
     'agent_offline',
+    'session_archived',
     'dispatching'
 ] as const
 export type QueuedPromptWaitReason = (typeof QUEUED_PROMPT_WAIT_REASONS)[number]

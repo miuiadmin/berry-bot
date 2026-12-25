@@ -48,6 +48,12 @@ describe('readPromptWait', () => {
         expect(readPromptWait(facts({ active: false, lifecycleState: 'resuming' }))).toEqual({ reason: 'agent_starting', since: NOW - MINUTE })
     })
 
+    it('an archived session is not a process that comes back: nothing moves until a person reopens it (0.2.80)', () => {
+        expect(readPromptWait(facts({ active: false, lifecycleState: 'archived', agentTurnOpen: true }))).toEqual({
+            reason: 'session_archived', since: NOW - MINUTE
+        })
+    })
+
     it('an attached, idle process is being handed the prompt', () => {
         expect(readPromptWait(facts())).toEqual({ reason: 'dispatching', since: NOW - MINUTE })
     })

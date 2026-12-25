@@ -835,6 +835,7 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 | `awaiting_user` | 同上 | "Agent 在等你回答" |
 | `agent_starting` | — | "Agent 正在启动" |
 | `agent_offline` | — | "这台机器上的 Agent 不在线，上线后自动发送" |
+| `session_archived` | — | "会话已归档，重新打开后才会执行"（0.2.80 补） |
 | `dispatching` | `attempts` | "正在交给 Agent"；满 60 秒说"正在重试"；重试 3 次用尽说"卡在派发" |
 | 认不出 | — | 不说话，退回按年龄（旧中枢） |
 
@@ -967,6 +968,26 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 
 没在本机验证的：Android 的 instrumentation（`connectedDebugAndroidTest`，要模拟器，只在 CI 里跑）、iOS；真机弱网与线上观测。
 nginx 上真实的 `adopt` 第一次在真 nginx 上跑了——倒在一次重载的过渡上（见上），修后 279 个文件全部经公网核对。
+
+### 0.2.80：已归档会话里等待的提示（2026-12-25）
+
+改动：`QUEUED_PROMPT_WAIT_REASONS` 多一个 `session_archived`（在 `agent_offline` 之后、`dispatching` 之前）；中枢 `readPromptWait`
+在"进程不在"时先分辨 `resuming`（正在启动）、`archived`（等人重新打开），剩下的才是 `agent_offline`；Web 与 Android 各一句
+（四种语言）：已发送。会话已归档，重新打开后才会执行。`GeneratedContracts.kt` 重新生成，契约文档两处跟上；pitfalls 第 12 条规则
+的自测多一条"清单变了、少写一个原因会倒"；两端的覆盖测试把新原因写进清单。
+
+| 闸门 | 结果 |
+|---|---|
+| cli 全量 | 533 个文件通过、10 个跳过；8578 条通过、42 条跳过、0 失败 |
+| hub | 4321 条：4318 通过、3 跳过、0 失败（新增两条：已归档 → `session_archived`；引擎里归档的会话说等人重新打开，重新打开后回到 `agent_offline`） |
+| web | 593 个文件、7691 条通过（另有 1 条标明"预期失败"） |
+| shared / relay | 849 条通过 / 118 条通过 |
+| 类型检查、版本一致性（0.2.80）、pitfalls 与自测、契约、架构图与架构检查（基线 `a96d0b97` 与 `dfef3e7f`，无新增违规） | 通过 |
+| 部署脚本自测（七个）、审批竞争、连续性演练、弱网演练（100 轮）、fixtures | 通过 |
+| 真实 Claude（`delivery.mjs`）/ 真实 Pi（`pi-steer.mjs`） | 通过：每条提示在 Agent 的记录上恰好一次、结算恰好一次 |
+| 安卓（本机，CI 的完整 Gradle 清单） | `BUILD SUCCESSFUL in 3m 43s`：`:core:protocol:test` 1049 条、`:core:data:testDebugUnitTest` 813 条、`:app:testDebugUnitTest` 5203 条，0 失败；debug APK 与 lint 通过 |
+
+上线：（发布之后补。）
 
 ### 已知边界
 

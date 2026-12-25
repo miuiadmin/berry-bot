@@ -36,6 +36,9 @@ describe('promptWaitNotice', () => {
         expect(promptWaitNotice(wait({ reason: 'awaiting_user' }), NOW)).toEqual({ key: 'queuedMessages.waitUser' })
         expect(promptWaitNotice(wait({ reason: 'agent_starting', since: NOW - 10 * MINUTE }), NOW)).toEqual({ key: 'queuedMessages.waitStarting' })
         expect(promptWaitNotice(wait({ reason: 'agent_offline', since: NOW - 10 * MINUTE }), NOW)).toEqual({ key: 'queuedMessages.waitOffline' })
+        // No process comes back to an archived session: it waits for a person to reopen it (2026-12-25: the only three
+        // prompts waiting on the production hub were all in archived sessions, and 0.2.79 said the agent was coming).
+        expect(promptWaitNotice(wait({ reason: 'session_archived', since: NOW - 10 * MINUTE }), NOW)).toEqual({ key: 'queuedMessages.waitArchived' })
     })
 
     it('a prompt being handed over is through in a moment; a minute, or the hub out of tries, is stuck', () => {
@@ -69,6 +72,7 @@ describe('promptWaitNextChangeAt', () => {
         expect(promptWaitNextChangeAt(wait({ reason: 'awaiting_user' }), NOW)).toBeNull()
         expect(promptWaitNextChangeAt(wait({ reason: 'agent_starting' }), NOW)).toBeNull()
         expect(promptWaitNextChangeAt(wait({ reason: 'agent_offline' }), NOW)).toBeNull()
+        expect(promptWaitNextChangeAt(wait({ reason: 'session_archived' }), NOW)).toBeNull()
     })
 })
 

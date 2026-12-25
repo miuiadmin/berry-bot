@@ -1287,6 +1287,7 @@ export default {
   'queuedMessages.waitUser': '已发送，正在等你回答或确认上面的请求。',
   'queuedMessages.waitStarting': '已发送，正在等 Agent 启动。',
   'queuedMessages.waitOffline': '已发送，正在等这台机器上的 Agent 上线。',
+  'queuedMessages.waitArchived': '已发送。会话已归档，重新打开后才会执行。',
   'queuedMessages.waitDispatch': '已发送，正在交给 Agent。',
   'queuedMessages.waitDispatchRetry': '已发送，Agent 还没有接走，服务端正在重试（第 {attempts} 次）。请勿重发。',
   'queuedMessages.waitStuck': '已发送，但过了 {minutes} 分钟还没交给 Agent。请勿重发。若会话卡住，可在会话菜单选「重启会话」。',

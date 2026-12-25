@@ -104,6 +104,22 @@ describe('SyncEngine: what a waiting prompt is waiting for', () => {
         expect(engine.getPromptWait(sessionId)).toMatchObject({ reason: 'agent_offline' })
     })
 
+    it('a prompt in an archived session waits for a person to reopen it, not for a process to come back (0.2.80)', () => {
+        const { store, engine, sessionId, waits, sweep } = setup()
+        store.messages.addMessage(sessionId, { role: 'user', content: { type: 'text', text: 'continue' }, meta: { sentFrom: 'webapp' } }, 'local-1')
+        const session = engine.getSession(sessionId)!
+        const metadata = session.metadata
+        if (!metadata) throw new Error('the fixture session carries no metadata to archive')
+        session.metadata = { ...metadata, lifecycleState: 'archived' }
+        sweep()
+        expect(waits()).toEqual([expect.objectContaining({ reason: 'session_archived' })])
+        expect(engine.getPromptWait(sessionId)).toMatchObject({ reason: 'session_archived' })
+        // Reopened, with no process attached yet: an offline session again, which does come back by itself.
+        session.metadata = { ...metadata, lifecycleState: 'running' }
+        engine.handleRealtimeEvent({ type: 'messages-requeued', sessionId, localIds: [] })
+        expect(waits().at(-1)).toMatchObject({ reason: 'agent_offline' })
+    })
+
     it('a turn held by a question waits for the person, not for the agent', () => {
         const { engine, sessionId, waits, queuePrompt, alive } = setup()
         alive(true)

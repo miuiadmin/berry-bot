@@ -223,8 +223,17 @@ describe('no-else-on-prompt-wait-reason', () => {
         const kotlin = 'fun notice(promptWaitReason: String) = when (promptWaitReason) {\n'
             + '    QueuedPromptWaitReasons.AGENT_TURN -> 1\n    QueuedPromptWaitReasons.AWAITING_USER -> 2\n'
             + '    QueuedPromptWaitReasons.AGENT_STARTING -> 3\n    QueuedPromptWaitReasons.AGENT_OFFLINE -> 4\n'
-            + '    QueuedPromptWaitReasons.DISPATCHING -> 5\n    else -> 6\n}\n'
+            + '    QueuedPromptWaitReasons.SESSION_ARCHIVED -> 5\n'
+            + '    QueuedPromptWaitReasons.DISPATCHING -> 6\n    else -> 7\n}\n'
         expect(hits('no-else-on-prompt-wait-reason', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
+    })
+
+    it('catches the one reason left out when the protocol grows (0.2.80 added session_archived)', () => {
+        const kotlin = 'fun notice(promptWaitReason: String) = when (promptWaitReason) {\n'
+            + '    QueuedPromptWaitReasons.AGENT_TURN -> 1\n    QueuedPromptWaitReasons.AWAITING_USER -> 2\n'
+            + '    QueuedPromptWaitReasons.AGENT_STARTING -> 3\n    QueuedPromptWaitReasons.AGENT_OFFLINE -> 4\n'
+            + '    QueuedPromptWaitReasons.DISPATCHING -> 5\n    else -> 6\n}\n'
+        expect(hits('no-else-on-prompt-wait-reason', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(1)
     })
 })
 
