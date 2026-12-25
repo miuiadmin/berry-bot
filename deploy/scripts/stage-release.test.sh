@@ -15,7 +15,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly HERE
 readonly SCRIPT="$HERE/stage-release.sh"
 readonly REPO_SLUG="berry/berry-bot"
-readonly ARCHIVE="berry-bot-linux-x64-baseline-v0.2.79.tar.gz"
+readonly ARCHIVE="berry-bot-linux-x64-baseline-0.2.79.tar.gz"
 
 failures=0
 pass() { printf '  ok   %s\n' "$1"; }
@@ -106,7 +106,7 @@ STUB
     # The release: an archive holding an executable, and the checksums beside it.
     printf '#!/bin/sh\necho "berry-bot version: 0.2.79 (api v1)"\n' > "$FIX/release/src/berry-bot"; chmod +x "$FIX/release/src/berry-bot"
     tar -czf "$FIX/release/$ARCHIVE" -C "$FIX/release/src" berry-bot
-    printf '%064d  berry-bot-darwin-arm64-v0.2.79.tar.gz\n' 0 > "$FIX/release/checksums.sha256"
+    printf '%064d  berry-bot-darwin-arm64-0.2.79.tar.gz\n' 0 > "$FIX/release/checksums.sha256"
     printf '%s  %s\n' "$(sha_of "$FIX/release/$ARCHIVE")" "$ARCHIVE" >> "$FIX/release/checksums.sha256"
     # The repository: main carries version 0.2.79, tagged with an annotated tag.
     git init -q -b main "$FIX/repo"
@@ -146,6 +146,9 @@ yes '! ls "$FIX/remote/root/deploy/" | grep -q "^prune-hub.sh.bak-"' "a script t
 yes '[ -x "$FIX/remote/root/deploy/deploy-release.sh" ] && [ -x "$FIX/remote/root/deploy/swap-hub.sh" ]' "the shell scripts are executable there"
 yes '[ "$(wc -l < "$FIX/ssh.calls" | tr -d " ")" = 3 ]' "three calls to the host: make room, one stream, finish"
 yes 'grep -q "look first, then deploy" "$FIX/out" && grep -q "^  ssh -F $FIX/ssh-config hubtest bash /root/deploy/deploy-release.sh --version 0.2.79 --dry-run$" "$FIX/out"' "it says what to look at first, through the ssh config it was given"
+# The fixture is named as CI names the real one, and this line keeps the two together: on 2026-12-25 the script looked
+# for `…-v0.2.79.tar.gz` and the release had `…-0.2.79.tar.gz` — every scenario here held, and the first real run got 404.
+yes 'grep -qF "berry-bot-\$platform-\$VERSION.tar.gz" "$HERE/../../.github/workflows/build.yml"' "CI still names the archive as this script looks for it: berry-bot-<platform>-<version>.tar.gz"
 
 printf '\nnothing is sent anywhere before the hashes hold\n'
 setup; FAKE_CORRUPT=1 run; code=$?
@@ -181,6 +184,20 @@ G tag v0.2.80
 G checkout -q main; G merge -q --ff-only other
 bash "$SCRIPT" --version 0.2.80 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
 yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "carries version 0.2.81, not 0.2.80" "$FIX/out"' "a tag whose tree carries another version (exit $code)"
+
+printf '\nwithout --repo, the repository is read off origin\n'
+setup
+G remote add origin https://github.com/berry/berry-bot.git
+bash "$SCRIPT" --version 0.2.79 --host hubtest --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 0 ] && grep -qx "https://github.com/$REPO_SLUG/releases/download/v0.2.79/$ARCHIVE" "$FIX/downloads"' "an origin ending in .git names the repository without it (exit $code): $(tail -1 "$FIX/out" | cut -c1-110)"
+setup
+G remote add origin git@github.com:berry/berry-bot.git
+bash "$SCRIPT" --version 0.2.79 --host hubtest --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 0 ] && grep -qx "https://github.com/$REPO_SLUG/releases/download/v0.2.79/$ARCHIVE" "$FIX/downloads"' "and so does an ssh origin (exit $code)"
+setup
+G remote add origin https://git.example.com/berry/berry-bot.git
+bash "$SCRIPT" --version 0.2.79 --host hubtest --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "could not tell the GitHub repository from origin; pass --repo" "$FIX/out"' "another host is refused, and the way out is said (exit $code)"
 
 printf '\n--dry-run, and no ssh config\n'
 setup; run --dry-run; code=$?

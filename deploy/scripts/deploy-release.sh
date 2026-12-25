@@ -8,8 +8,8 @@
 # backups. This is the one order a release goes in, under one lock, with each step's check before the next:
 #
 #   1. pre-flight — the stage directory holds a release's binary and its PROVENANCE.txt (which commit CI built, the
-#      SHA-256 of what was downloaded), or --asset/--sha256/--source say it by hand; the disk has room; a release
-#      that is already live is left alone;
+#      SHA-256 of what was downloaded), or --asset/--sha256/--source say it by hand; the disk has room; a hub that
+#      already runs this release is not swapped again — the run continues where the last one stopped;
 #   2. the candidate boots twice in isolation, against nothing of this host's (verify-candidate.py);
 #   3. the page's directory is enabled for the service (BERRY_WEB_PUBLISH_DIR), then the hub swaps — swap-hub.sh,
 #      with its own lock, backups and rollback;
@@ -31,7 +31,7 @@
 #   A real run always goes on under nohup, its output in /root/deploy/deploy-release-<version>.log, and the command
 #   follows that log until the run ends: a dropped ssh connection stops nothing.
 #
-# Exit: 0 deployed (or already live, or dry run done) · 2 refused before anything changed · 3 a step failed — read
+# Exit: 0 deployed (or continued to its end, or already finished, or dry run done) · 2 refused before anything changed · 3 a step failed — read
 # the lines above and the receipt of the step that did (swap-hub.sh rolls itself back; swap-web.sh rolls its
 # include back).
 #
@@ -140,7 +140,12 @@ if [ "$DRY_RUN" -eq 0 ] && [ -z "${BERRY_DEPLOY_ATTACHED:-}" ]; then
     pid=$!
     say "running under nohup (pid $pid): a dropped connection stops nothing. Log: $LOG"
     tail -f --pid="$pid" "$LOG"
-    wait "$pid"
+    # The run's exit code is this process's. Without the exit the wrapper went on to run the whole flow a second
+    # time itself (2026-12-25: twice it fell into "already live" by luck — a failing child made `set -e` end the
+    # wrapper, and a successful one left it running).
+    code=0
+    wait "$pid" || code=$?
+    exit "$code"
 fi
 
 # ---------------------------------------------------------------- 1. pre-flight
@@ -176,35 +181,52 @@ free_mb="$(df -Pm "$(dirname "$DEPLOY_DIR")" | awk 'NR==2 {print $4}')"
 [ -n "$free_mb" ] && [ "$free_mb" -ge "$MIN_FREE_MB" ] || refuse "only ${free_mb:-?} MB free on $(dirname "$DEPLOY_DIR"); a release needs $MIN_FREE_MB"
 say "pre-flight: $(basename "$ASSET") is $VERSION, built by $SOURCE${COMMIT:+ at ${COMMIT:0:12}}, $free_mb MB free"
 
-# Already live? The same version and commit is left alone (2026-12-25: a second session swapped what was installed).
+# Already live? The same version and commit is not swapped again (2026-12-25: a second session swapped what was
+# installed). But "live" is only the hub: a run can stop after the swap — at nginx, at the write gate, at acceptance —
+# and the first real run did (2026-12-25, at nginx). A second run then answered "already live" and left the page
+# broken. So when the hub is this release and its record does not say the run finished, this run continues after the
+# swap. --force swaps again.
+SWAP=1
 live_version="$(health_field version)"
 live_commit="$(health_field build.commit)"
-if [ "$FORCE" -eq 0 ] && [ "$live_version" = "$TAG" ] && { [ -z "$COMMIT" ] || [ "$live_commit" = "$COMMIT" ]; }; then
-    say "$TAG${COMMIT:+ ($COMMIT)} is already live; nothing to do (--force to deploy it again)"
-    exit 0
+if [ "$FORCE" -eq 0 ] && [ "$live_version" = "$TAG" ] \
+    && { [ -z "$COMMIT" ] || [ "$live_commit" = "$COMMIT" ] || { [ -n "$TAG_OBJECT" ] && [ "$live_commit" = "$TAG_OBJECT" ]; }; }; then
+    SWAP=0
+    if [ -f "$DEPLOY_DIR/CURRENT" ] && grep -qx "version=$VERSION" "$DEPLOY_DIR/CURRENT" && grep -qx "commit=$COMMIT" "$DEPLOY_DIR/CURRENT" \
+        && { grep -qx "acceptance=passed" "$DEPLOY_DIR/CURRENT" || grep -qx "acceptance=skipped" "$DEPLOY_DIR/CURRENT"; }; then
+        say "$TAG${COMMIT:+ ($COMMIT)} is live and its record says the run finished; nothing to do (--force to deploy it again)"
+        exit 0
+    fi
+    say "$TAG${COMMIT:+ ($COMMIT)} is already live, put there by a run that stopped before the end: continuing after the swap (--force to swap it again)"
+else
+    say "live now: ${live_version}"
 fi
-say "live now: ${live_version}"
 [ -z "$COMMIT" ] || say "the release will be held to: version $TAG, build.commit $COMMIT, build.source $SOURCE, webBuild.published"
 
-plan=(
-    "write $DROPIN_DIR/60-web-publish.conf (BERRY_WEB_PUBLISH_DIR=$PUBLISH_DIR)"
-    "verify-candidate.py: boot $VERSION twice in isolation"
-    "swap-hub.sh --tag $TAG --asset $ASSET --sha256 $SHA256"
+plan=("write $DROPIN_DIR/60-web-publish.conf (BERRY_WEB_PUBLISH_DIR=$PUBLISH_DIR)")
+if [ "$SWAP" -eq 1 ]; then
+    plan+=("verify-candidate.py: boot $VERSION twice in isolation" "swap-hub.sh --tag $TAG --asset $ASSET --sha256 $SHA256")
+else
+    plan+=("the hub is already $TAG: not booted again, not swapped again")
+fi
+plan+=(
     "/health: version, build.commit, build.source, webBuild.published"
     "swap-web.sh --adopt-core --public-url $PUBLIC_URL — every file of the page through nginx"
     "acceptance-restart.sh --url $PUBLIC_URL --expect-version $TAG"
     "prune-hub.sh$( [ "$PRUNE" -eq 1 ] && printf ' --apply' || true )"
     "write $DEPLOY_DIR/CURRENT"
 )
-[ "$ACCEPTANCE" -eq 1 ] || plan[5]="acceptance skipped (--skip-acceptance)"
+[ "$ACCEPTANCE" -eq 1 ] || plan[$([ "$SWAP" -eq 1 ] && echo 5 || echo 4)]="acceptance skipped (--skip-acceptance)"
 
 # ---------------------------------------------------------------- dry run: everything that touches nothing
 if [ "$DRY_RUN" -eq 1 ]; then
     say "dry run — nothing will be changed. The plan:"
     printf '  %s\n' "${plan[@]}"
-    python3 "$SCRIPTS/verify-candidate.py" "$ASSET" "$VERSION" "$SHA256" || failed "the candidate did not boot cleanly"
-    bash "$SCRIPTS/swap-hub.sh" --dry-run --tag "$TAG" --asset "$ASSET" --sha256 "$SHA256" --bin "$BIN" --data-dir "$DATA_DIR" \
-        --health-url "$HEALTH_URL" --stage-dir "$STAGE_DIR" || failed "swap-hub.sh --dry-run did not get through its checks"
+    if [ "$SWAP" -eq 1 ]; then
+        python3 "$SCRIPTS/verify-candidate.py" "$ASSET" "$VERSION" "$SHA256" || failed "the candidate did not boot cleanly"
+        bash "$SCRIPTS/swap-hub.sh" --dry-run --tag "$TAG" --asset "$ASSET" --sha256 "$SHA256" --bin "$BIN" --data-dir "$DATA_DIR" \
+            --health-url "$HEALTH_URL" --stage-dir "$STAGE_DIR" || failed "swap-hub.sh --dry-run did not get through its checks"
+    fi
     bash "$SCRIPTS/prune-hub.sh" || true
     exit 0
 fi
@@ -225,8 +247,10 @@ fi
 trap 'rm -rf "$LOCK_DIR"' EXIT
 
 # ---------------------------------------------------------------- 2. the candidate, in isolation
-say "booting the candidate twice in isolation"
-python3 "$SCRIPTS/verify-candidate.py" "$ASSET" "$VERSION" "$SHA256" || failed "the candidate did not boot cleanly; nothing was changed"
+if [ "$SWAP" -eq 1 ]; then
+    say "booting the candidate twice in isolation"
+    python3 "$SCRIPTS/verify-candidate.py" "$ASSET" "$VERSION" "$SHA256" || failed "the candidate did not boot cleanly; nothing was changed"
+fi
 
 # ---------------------------------------------------------------- 3. the page's directory, then the swap
 install -d -m 755 "$PUBLISH_DIR"
@@ -240,6 +264,7 @@ if [ ! -f "$dropin" ] || [ "$(cat "$dropin")" != "$want" ]; then
     say "wrote $dropin (the running Core reads it when the service restarts; swap-hub.sh reloads systemd itself)"
 fi
 
+if [ "$SWAP" -eq 1 ]; then
 swap_args=(--tag "$TAG" --expect-app-version "$VERSION" --asset "$ASSET" --sha256 "$SHA256" --bin "$BIN"
     --data-dir "$DATA_DIR" --health-url "$HEALTH_URL" --stage-dir "$STAGE_DIR")
 [ "$REQUIRE_IDLE" -eq 1 ] && swap_args+=(--require-idle)
@@ -247,6 +272,7 @@ say "swapping the hub: swap-hub.sh ${swap_args[*]}"
 code=0
 bash "$SCRIPTS/swap-hub.sh" "${swap_args[@]}" || code=$?
 [ "$code" -eq 0 ] || failed "swap-hub.sh exited $code: $TAG is not installed (6 = it rolled back to the previous build and verified it; 8 = recovery is not verified — read $STAGE_DIR/RECEIPT.txt before touching anything)"
+fi
 
 # ---------------------------------------------------------------- 4. /health — read before nginx is touched
 live_version="$(health_field version)"
@@ -270,7 +296,7 @@ say "/health: $TAG, built by $live_source at $(health_field build.commit), page 
 say "nginx follows the page: swap-web.sh --adopt-core"
 code=0
 bash "$SCRIPTS/swap-web.sh" --adopt-core --publish-dir "$PUBLISH_DIR" --hub-url "$HUB_URL" --public-url "$PUBLIC_URL" || code=$?
-[ "$code" -eq 0 ] || failed "swap-web.sh exited $code: nginx does not serve the page whole, and its include is back to what it was. The hub is $TAG; the page a browser loads is not — run swap-web.sh --check --public-url $PUBLIC_URL, or roll back with the line in $STAGE_DIR/RECEIPT.txt"
+[ "$code" -eq 0 ] || failed "swap-web.sh exited $code: nginx does not serve the page whole. The hub is $TAG, and its include is left on the page the Core published — the previous one served none of its files, so there is nothing to roll back to. swap-web.sh names the files nginx did not answer: fix what stops it, then run this again; the run continues after the swap (--check asks without changing anything)"
 
 write_current() {
     cat >"$DEPLOY_DIR/CURRENT" <<EOF

@@ -96,7 +96,8 @@ files_of() {
     (cd "$1" && find . -type f | sed 's#^\./##' | LC_ALL=C sort)
 }
 
-# Ask nginx for every file of the build, 8 at a time; the ones that did not come back 200 are left in $WORK/unserved.
+# Ask nginx for every file of the build, 8 at a time. Whatever did not come back 200 is asked again, one at a time —
+# a connection that did not complete is not a missing file — and what still does not is left in $WORK/unserved.
 verify_all() {
     : >"$WORK/unserved"
     files_of "$1" >"$WORK/files"
@@ -104,15 +105,41 @@ verify_all() {
     total="$(wc -l <"$WORK/files" | tr -d ' ')"
     [ "$total" -gt 0 ] || die "$1 holds no files"
     export PUBLIC_URL WORK
-    xargs -P 8 -I{} bash -c 'code="$(curl -sS -m 20 -o /dev/null -w "%{http_code}" "$PUBLIC_URL/{}" 2>/dev/null || true)"; [ "$code" = 200 ] || printf "%s %s\n" "$code" "{}" >>"$WORK/unserved"' <"$WORK/files"
-    local failed
+    xargs -P 8 -I{} bash -c 'code="$(curl -sS -m 20 -o /dev/null -w "%{http_code}" "$PUBLIC_URL/{}" 2>/dev/null || true)"; [ -n "$code" ] || code=000; [ "$code" = 200 ] || printf "%s %s\n" "$code" "{}" >>"$WORK/unserved"' <"$WORK/files"
+    local failed code path
     failed="$(wc -l <"$WORK/unserved" | tr -d ' ')"
     if [ "$failed" -gt 0 ]; then
-        say "nginx does not serve $failed of $total files of the build; the first few:"
+        mv -f "$WORK/unserved" "$WORK/unserved.first"
+        while IFS=' ' read -r _ path; do
+            sleep 1
+            code="$(served_code "$path")"
+            [ "$code" = 200 ] || printf '%s %s\n' "${code:-000}" "$path" >>"$WORK/unserved"
+        done <"$WORK/unserved.first"
+        failed="$(wc -l <"$WORK/unserved" | tr -d ' ')"
+    fi
+    if [ "$failed" -gt 0 ]; then
+        say "nginx does not serve $failed of $total files of the build, asked twice; the first few:"
         head -5 "$WORK/unserved" | sed 's/^/[swap-web]   /'
         return 1
     fi
     say "nginx serves all $total files of the build (200)"
+}
+
+# A reload is not over when systemctl returns: for a moment workers that still hold the previous configuration take
+# new connections, and from them a chunk only the new include knows comes back 500 — the old chain's last fallback
+# cycling (2026-12-25, the first real adopt: 6 of 279 files, the first requests after the reload, and the rollback
+# left a new Core behind an old include). The entry chunk is asked for until a worker with the new configuration
+# answers, or until this long has passed — then the whole build is asked for anyway, and that decides.
+settle_after_reload() {
+    local waited=0 limit
+    limit=$(( 2 * ${SWAP_WEB_SETTLE_SECONDS:-20} ))
+    while [ "$waited" -lt "$limit" ]; do
+        [ "$(served_code "$CORE_CHUNK")" = 200 ] && return 0
+        sleep 0.5
+        waited=$((waited + 1))
+    done
+    say "the entry chunk did not come back in ${SWAP_WEB_SETTLE_SECONDS:-20} s; asking for the whole build anyway"
+    return 0
 }
 
 first_root() {
@@ -234,9 +261,18 @@ if ! nginx -t; then
     die "nginx rejected the new include; restored ${BACKUP:-the previous file}"
 fi
 systemctl reload nginx
+settle_after_reload
 
 # nginx is the authority on what the world gets; the whole build has to come back through it.
 if ! verify_all "$TARGET"; then
+    # A dist that is not the Core's own (a hub older than 0.2.79): back to what was served before, which is a whole
+    # page of a build the Core's HTML also names. The Core's own page: the include stays where it is. The Core
+    # already answers with an index.html naming these files and the previous include serves none of them, so a
+    # rollback would not restore a whole page — it would make certain the one broken state. On 2026-12-25 that is
+    # what happened: rolled back by a reload still in progress, a new Core behind an old include for four minutes.
+    if [ "$ADOPT_CORE" -eq 1 ]; then
+        die "the page the Core published is not served whole through $PUBLIC_URL — the include is left on it, since the Core's own HTML names these files. The files nginx did not answer are listed above: fix what stops it, then run this again (--check asks without changing anything)"
+    fi
     [ -f "$BACKUP" ] && cp -a "$BACKUP" "$INC" && nginx -t >/dev/null 2>&1 && systemctl reload nginx
     die "the build is not served whole through $PUBLIC_URL — include rolled back"
 fi

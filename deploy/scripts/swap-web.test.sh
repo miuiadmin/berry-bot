@@ -38,6 +38,9 @@ STUB
     cat > "$FIX/bin/systemctl" <<'STUB'
 #!/bin/sh
 echo "systemctl $*" >> "${FAKE_FIX:?}/calls"
+# What the stale-worker scenario counts from: requests to the public URL since the reload.
+[ "$1 $2" = "reload nginx" ] && : > "${FAKE_FIX:?}/since_reload"
+exit 0
 STUB
     cat > "$FIX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -62,6 +65,22 @@ fi
 if [[ "$url" == "$core"/* ]]; then echo 200; exit 0; fi
 [[ "$url" == "$public"/* ]] || { echo 000; exit 0; }
 path="${url#"$public"}"; path="${path#/}"
+# FAKE_NGINX_STALE=N: for the first N requests after the reload a worker that still holds the configuration from
+# before it answers — nothing of the new build, which nginx reports as 500. FAKE_NGINX_FLAKY=<path>: the first request
+# for that path does not complete (000); the next one is answered normally.
+since="$FAKE_FIX/since_reload"; n=0
+[ -f "$since" ] && n="$(cat "$since" 2>/dev/null || echo 0)"
+[ -n "$n" ] || n=0
+echo $((n + 1)) > "$since" 2>/dev/null || true
+if [ "${FAKE_NGINX_STALE:-0}" -gt "$n" ]; then
+    case "$path" in assets/*) echo 500 ;; *) echo 200 ;; esac
+    exit 0
+fi
+if [ "${FAKE_NGINX_FLAKY:-}" = "$path" ] && [ ! -e "$FAKE_FIX/flaked" ]; then
+    : > "$FAKE_FIX/flaked"
+    echo 000
+    exit 0
+fi
 python3 - "$FAKE_INC" "$path" "${FAKE_NGINX_FAULT:-}" "${FAKE_HIDE:-}" <<'PY'
 import os, re, sys
 inc, path, fault, hide = sys.argv[1:5]
@@ -158,7 +177,7 @@ adopt; code=$?
 check $code "--adopt-core again succeeds (exit $code)"
 cmp -s "$FIX/inc" "$FIX/inc.after" && [ "$(reloads)" = 2 ] && pass "the include is not rewritten, and nginx is reloaded for the check's sake" || fail "the include was rewritten"
 
-printf '\na missing file through nginx rolls the include back\n'
+printf '\na file nginx does not answer fails the swap — and the Core%s own page is left where it is\n' "'"
 setup
 web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
 web_build "$FIX/www/berry-web-077-x" OLD
@@ -168,7 +187,46 @@ core_html NEW
 # The file is in the build, but nginx does not answer it (a permission, a mount, a typo in a map).
 FAKE_HIDE="assets/other-1.js" adopt; code=$?
 [ "$code" != 0 ] && pass "one file not served fails the swap (exit $code)" || fail "a missing file was accepted"
-cmp -s "$FIX/inc" "$FIX/inc.before" && pass "the include is back to what it was" || fail "the include was left changed"
+# Rolled back on the first real adopt (2026-12-25): the Core's HTML already named the new chunks and the old
+# include served none of them, so the rollback made the page certain to be broken.
+[ "$(first_root)" = "$FIX/pub/current" ] && pass "the include stays on the page the Core published: its HTML names these files" || fail "the include was changed back to $(first_root)"
+grep -q 'include is left on it' "$FIX/out" && pass "it says the include is left, and why" || fail "it does not say what became of the include"
+
+printf '\na dist of another build than the Core%s own is rolled back when nginx does not serve it\n' "'"
+setup
+web_build "$FIX/dist-079" NEW
+web_build "$FIX/www/berry-web-077-x" OLD
+chain_inc "$FIX/www/berry-web-077-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+FAKE_HIDE="assets/other-1.js" bash "$SCRIPT" --tag 079-zzz --dist "$FIX/dist-079" --root "$FIX/www" --inc "$FIX/inc" --receipt-dir "$FIX/receipts" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; code=$?
+[ "$code" != 0 ] && pass "not served whole: the swap fails (exit $code)" || fail "accepted while nginx did not serve it"
+cmp -s "$FIX/inc" "$FIX/inc.before" && pass "the include is back to what it was — a whole page of the build the Core also serves" || fail "the include was left changed"
+
+printf '\nfor a moment after the reload, workers with the previous configuration still answer (the first real adopt, 2026-12-25)\n'
+setup
+web_build "$FIX/pub/079-aaaaaaa" NEW; ln -s 079-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-078-x" OLD
+chain_inc "$FIX/www/berry-web-078-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+# The first six requests after the reload fall on workers that hold the old chain: 6 of 279 files came back 500 on the
+# host, the include was rolled back, and a new Core was left behind an old include.
+FAKE_NGINX_STALE=6 adopt; code=$?
+check $code "the swap holds although the first requests after the reload answered 500 (exit $code): $(tail -1 "$FIX/out")"
+[ "$(first_root)" = "$FIX/pub/current" ] && [ "$(reloads)" = 1 ] && pass "the include keeps the new root, nginx reloaded once" || fail "the include is back to $(first_root), $(reloads) reloads"
+grep -q 'nginx serves all 3 files of the build' "$FIX/out" && pass "and the whole build was asked for once the new configuration answered" || fail "the build was not verified"
+
+printf '\na request that did not complete is asked again, not taken for a missing file\n'
+setup
+web_build "$FIX/pub/079-aaaaaaa" NEW; ln -s 079-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-078-x" OLD
+chain_inc "$FIX/www/berry-web-078-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+FAKE_NGINX_FLAKY="assets/other-1.js" adopt; code=$?
+check $code "one request that came back with nothing does not fail the swap (exit $code): $(tail -1 "$FIX/out")"
+[ "$(first_root)" = "$FIX/pub/current" ] && pass "the include keeps the new root" || fail "the include was changed back"
 
 printf '\nthe night of 2026-12-25: the Core answers 200 for its own chunk while nginx answers 500\n'
 setup
@@ -179,7 +237,7 @@ cp "$FIX/inc" "$FIX/inc.before"
 core_html NEW
 FAKE_NGINX_FAULT=assets adopt; code=$?
 [ "$code" != 0 ] && pass "the swap fails although the Core serves its chunk (exit $code)" || fail "the swap passed while nginx answered 500"
-cmp -s "$FIX/inc" "$FIX/inc.before" && pass "the include is back to what it was" || fail "the include was left changed"
+[ "$(first_root)" = "$FIX/pub/current" ] && pass "the include is left on the Core's page, not rolled back behind a Core that names other files" || fail "the include was changed back"
 grep -q 'nginx does not serve' "$FIX/out" && pass "it says how many files nginx did not serve" || fail "it does not say what nginx did"
 
 printf '\na published page of another build than the Core is refused before anything changes\n'

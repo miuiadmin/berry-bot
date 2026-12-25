@@ -149,11 +149,21 @@ yes 'grep -qx "version=0.2.79" "$FIX/deploy/CURRENT" && grep -qx "commit=$COMMIT
 yes '[ ! -e "$FIX/deploy/.deploy-release.lock.d" ]' "the lock is released"
 yes 'grep -q "is live: hub ci $COMMIT" "$FIX/out"' "the last line says what is live"
 
-printf '\na release that is already live is left alone\n'
+printf '\na run that stopped after the swap is continued, and a finished one is left alone\n'
+# "Already live" used to end the run with nothing done. The first real run (2026-12-25) stopped at nginx, after the
+# swap; a second one would have answered "already live" and left a new Core behind the old include.
 setup; cp "$FIX/health.new" "$FIX/health"
 run; code=$?
-yes '[ "$code" = 0 ] && changed_nothing' "same version, same commit: exit $code, nothing swapped"
-yes 'grep -q "already live" "$FIX/out"' "it says so"
+yes '[ "$code" = 0 ] && [ "$(calls)" = "swap-web acceptance prune-hub " ]' "same version, same commit and no record: the hub is not swapped again, and the rest is done (exit $code; got: $(calls))"
+yes 'grep -q "continuing after the swap" "$FIX/out" && grep -qx "acceptance=passed" "$FIX/deploy/CURRENT"' "it says so, and the record is written"
+before=$(wc -l < "$FIX/calls"); run; code=$?
+yes '[ "$code" = 0 ] && [ "$(wc -l < "$FIX/calls")" = "$before" ] && grep -q "nothing to do" "$FIX/out"' "run again with the record saying it finished: exit $code, nothing done"
+setup; cp "$FIX/health.new" "$FIX/health"; run --skip-acceptance; code=$?
+yes '[ "$code" = 0 ] && [ "$(calls)" = "swap-web prune-hub " ] && grep -qx "acceptance=skipped" "$FIX/deploy/CURRENT"' "with --skip-acceptance the record says so (exit $code; got: $(calls))"
+before=$(wc -l < "$FIX/calls"); run; code=$?
+yes '[ "$code" = 0 ] && [ "$(wc -l < "$FIX/calls")" = "$before" ]' "and that record counts as finished"
+setup; cp "$FIX/health.new" "$FIX/health"; run --force; code=$?
+yes '[ "$code" = 0 ] && called verify-candidate && called swap-hub' "--force swaps it again (exit $code; got: $(calls))"
 setup; health_new "$OTHER" ci true; cp "$FIX/health.new" "$FIX/health"; health_new "$COMMIT" ci true
 run; code=$?
 yes '[ "$code" = 0 ] && called "swap-hub"' "same version, another commit live: deployed again (exit $code): $(tail2)"
@@ -219,6 +229,9 @@ printf '\nwhat a run is asked to do\n'
 setup; run_detached; code=$?
 yes '[ "$code" = 0 ] && grep -q "running under nohup (pid " "$FIX/out" && [ -f "$FIX/deploy/deploy-release-0.2.79.log" ] && grep -q "^\[deploy-release\] swapping the hub" "$FIX/deploy/deploy-release-0.2.79.log"' "a real run goes on under nohup, its output in a log (exit $code)"
 yes '[ "$(grep -c "^\[deploy-release\] v0.2.79 is live" "$FIX/deploy/deploy-release-0.2.79.log")" = 1 ]' "the log holds the whole run, once"
+# The wrapper used to fall through after `wait` and run the flow a second time itself; it landed in "nothing to do"
+# by luck (2026-12-25). Its own output is one line and the log — nothing of a run.
+yes '! grep -q "nothing to do\|pre-flight" "$FIX/out"' "and the one who started it did not go through the flow again itself"
 setup; run_detached --dry-run; code=$?
 yes '[ "$code" = 0 ] && ! grep -q "running under nohup" "$FIX/out" && [ ! -e "$FIX/deploy/deploy-release-0.2.79.log" ]' "a dry run stays attached (exit $code)"
 setup; run --prune; code=$?

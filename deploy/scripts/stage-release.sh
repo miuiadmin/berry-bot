@@ -79,7 +79,9 @@ fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 2 "--version X.Y.Z is required"
 TAG="v$VERSION"
 STAGE_DIR="${STAGE_DIR:-/root/berry-stage-$TAG}"
-ARCHIVE="berry-bot-$PLATFORM-$TAG.tar.gz"
+# Named as build.yml names it: `berry-bot-$platform-$VERSION.tar.gz`, the version without its `v` (the tag has it, the
+# archive does not). The self-test checks the workflow still says so.
+ARCHIVE="berry-bot-$PLATFORM-$VERSION.tar.gz"
 # The scripts a release on the host is made of: deploy-release.sh checks for them beside itself.
 DEPLOY_SCRIPTS=(deploy-release.sh swap-hub.sh swap-web.sh prune-hub.sh verify-candidate.py acceptance-restart.sh check-cutover.py)
 
@@ -94,7 +96,10 @@ tag_version="$(git show "$COMMIT:cli/package.json" | python3 -c 'import json,sys
 [ "$tag_version" = "$VERSION" ] || die 2 "$TAG's tree carries version $tag_version, not $VERSION"
 [ -z "$REPO" ] || [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 2 "--repo is owner/name"
 if [ -z "$REPO" ]; then
-    REPO="$(git remote get-url origin | sed -E 's#.*github.com[:/]([^/]+/[^/]+)(\.git)?$#\1#')"
+    # `https://github.com/<owner>/<name>.git` or `git@github.com:<owner>/<name>.git`. The `.git` goes first: left to a
+    # greedy `[^/]+`, it stayed on the name, and the first real run (2026-12-25) asked
+    # github.com/<owner>/<name>.git/releases/… and got 404.
+    REPO="$(git remote get-url origin | sed -E 's#/+$##; s#\.git$##; s#^.*github\.com[:/]##')"
     [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 2 "could not tell the GitHub repository from origin; pass --repo owner/name"
 fi
 RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
@@ -170,7 +175,9 @@ INCOMING="$STAGE/.incoming-$STAMP"
 SSH_PREFIX="ssh${SSH_CONFIG:+ -F $SSH_CONFIG} $HOST"
 say "uploading to $HOST:$STAGE"
 hub_ssh mkdir -p -m 700 "$STAGE" "$INCOMING" || die 4 "could not reach $HOST"
-COPYFILE_DISABLE=1 tar -C "$WORK/upload" -cf - . | hub_ssh "tar -C '$INCOMING' -xf -" || die 4 "the upload did not finish"
+# No AppleDouble files (COPYFILE_DISABLE) and no extended attributes: a Mac's tar stores `com.apple.provenance` as pax
+# headers, which GNU tar on the host reports one warning at a time (eleven on the first real run, 2026-12-25).
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$WORK/upload" -cf - . | hub_ssh "tar -C '$INCOMING' -xf -" || die 4 "the upload did not finish"
 
 # ---------------------------------------------------------------- 6. on the host
 # BERRY_STAGE_ROOT_PREFIX puts a path in front of every absolute one, for the self-test, which runs this part on
