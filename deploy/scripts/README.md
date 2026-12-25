@@ -15,7 +15,7 @@
 | `deploy-release.sh` | **主机**：一个顺序完成整次发布——预检（来历、哈希、`--version`、剩余空间、是否已在线）→ 候选在隔离环境启动两次 → 给服务写 `60-web-publish.conf` → `swap-hub.sh` → `/health` 核对构建身份与「网页已发布」→ `swap-web.sh --adopt-core` → 公网入口可写 → 验收 → 列出主机积压（`--prune` 才删）→ `/root/deploy/CURRENT`。单飞锁；正式运行一律在 `nohup` 下（输出进 `/root/deploy/deploy-release-<版本>.log`，命令跟着日志走到结束，退出码是那次运行的），SSH 断线打断不了它 |
 | `swap-hub.sh` | 换装本体：固定顺序 + 每步校验 + 收据 + 失败自动回滚 + 单飞锁 |
 | `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，临时目录内模拟进程和故障 |
-| `swap-web.sh` | 让 nginx 提供运行中的中枢内嵌的那份网页（`--adopt-core`，一次性；此后每次换中枢，网页自己跟着走）；经 `--public-url` 逐个文件问 nginx，重载后先等新配置生效，没回来的再问一次；问了两次仍有不是 200 的就判失败——给不发布网页的旧中枢换 dist 时回滚 include，采用中枢自己的页面时 include 留在原处（旧 include 一个新文件都没有）。链上最多 6 个 root |
+| `swap-web.sh` | 让 nginx 提供运行中的中枢内嵌的那份网页（`--adopt-core`，一次性；此后每次换中枢，网页自己跟着走）；经 `--public-url` 逐个文件问 nginx，重载后先等新配置生效（入口脚本，以及链里新加的上一版页面的文件），没回来的再问一次；问了两次仍有不是 200 的就判失败；中枢还留在盘上的前几版页面排在链的最前面——给不发布网页的旧中枢换 dist 时回滚 include，采用中枢自己的页面时 include 留在原处（旧 include 一个新文件都没有）。链上最多 6 个 root |
 | `verify-candidate.py` | 候选二进制在隔离的 `HOME` / `BERRY_HOME` / 数据库里启动两次：版本、摘要、`/health`、首页 200、匿名访问受保护路径 401 |
 | `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份（含改名前的 `hapi.db.bak.*`）、每个中枢版本启动时解包的运行时工具、不再被 nginx 引用的网页目录。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰。OTA 镜像的暂存（`/var/www/berry-ota/.incoming-*`）主机上没有任何东西在用，但 CI 的增量以什么为基准没核对过——`--ota-staging` 才把它列进来 |
 | `check-cutover.py` | 只读的空闲快照（`swap-hub.sh --require-idle` 用）。`lost` 行不算到期待投递：那是中枢自己的裁决，不会再发，设备也确认不了 |
@@ -45,7 +45,7 @@ ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.79'
 | 2 | `verify-candidate.py`：候选在隔离环境启动两次 | 退出 2 / 3，什么都没动 |
 | 3 | 写 `60-web-publish.conf`（`BERRY_WEB_PUBLISH_DIR=/var/www/berry-web-published`），然后 `swap-hub.sh --tag v<版本> --expect-app-version <版本>` | `swap-hub.sh` 自己回滚并核验旧版本（退出 6）；之后不再往下走 |
 | 4 | `/health`：`version`、`build.commit`（等于来历里的提交号，或注解标签的对象号）、`build.source`（`local` 要 `--allow-local-build`）、`webBuild.published` | 退出 3，**nginx 还没被碰** |
-| 5 | `swap-web.sh --adopt-core --public-url …`：nginx 的第一个 `/assets/` root 指向 `<发布目录>/current`；重载之后先等新配置真的生效（入口脚本经公网回到 200 为止），再逐个文件经公网要一遍，没回来的逐个再问一次 | 退出 3；include **留在新 root 上**——中枢发的首页引用的就是这些文件，旧 include 一个都没有，回滚只会保证页面是坏的 |
+| 5 | `swap-web.sh --adopt-core --public-url …`：nginx 的第一个 `/assets/` root 指向 `<发布目录>/current`；重载之后先等新配置真的生效（入口脚本经公网回到 200，链里新加的上一版页面的文件也回来为止），再逐个文件经公网要一遍，没回来的逐个再问一次 | 退出 3；include **留在新 root 上**——中枢发的首页引用的就是这些文件，旧 include 一个都没有，回滚只会保证页面是坏的 |
 | 6 | 公网入口对一个未登录的 `POST` 不答 503（答 503 就是升级留下的写闸）；`acceptance-restart.sh --url <公网> --expect-version v<版本>`，token 走 stdin，取服务单元环境里的 `CLI_API_TOKEN`，没有再取 `settings.json` | 退出 3；`CURRENT` 如实写 `acceptance=failed` |
 | 7 | `prune-hub.sh` 只列（`--prune` 才删）；`/root/deploy/CURRENT` 写下版本、提交号、来源、哈希、暂存与发布目录、验收结果 | — |
 
@@ -160,7 +160,9 @@ was updated"; 2026-12-25, twice more, the second time for about four and a half 
 每次启动把内嵌的网页原样写到 `<目录>/<构建号>/`，核对每个文件的大小，再把 `current` 软链原子地转过去（`hub/src/web/publishEmbeddedWeb.ts`；
 最新的 3 个构建目录留着，`current` 指向的那个另外保留、永不清理）。`swap-web.sh --adopt-core` 做一次：nginx include 里 `/assets/` 的第一个
 `root` 改成 `<目录>/current`，原先排第一的那个降为兜底（还开着旧标签页的浏览器要的旧块仍能拿到）。此后每次换中枢，
-`current` 自己转过去，网页不可能落后于中枢。
+`current` 自己转过去，网页不可能落后于中枢。中枢还留在盘上的前几版页面也在链里，排在最前面——停在上一版页面上的标签页
+接着能拿到它的块，不必整页重载（2026-12-25，0.2.80 顶掉 0.2.79 时上一版还在盘上却答 404）；中枢删掉的页面随之出链。
+每次运行都把链整理成同一个样子，内容没变就不写、不备份。校验时对这些页面各要一个「只有它才有」的文件，结果写进收据。
 
 ```bash
 sudo deploy/scripts/swap-web.sh --adopt-core --public-url https://berry.ucyy.cn
@@ -170,7 +172,9 @@ sudo deploy/scripts/swap-web.sh --check --public-url https://berry.ucyy.cn
 - **`--public-url` 是必填的。** 校验问的是 nginx：构建里的每一个文件都经公网地址要一遍，有一个不是 200，include 就回滚。
   2026-12-25 的旧检查问的是中枢自己（`127.0.0.1:3006`，它发的是内嵌的网页），于是 nginx 答着 500 而检查通过。
   没有一个能看见 nginx 的地址，脚本宁可拒绝，也不盲着通过。
-- include 里最多留 6 个 root（第一个加 5 个兜底），多出来的从链尾去掉，最后保留的那个以 `=404` 收尾。过去每换一次加一个，
+- 重载之后先等新配置真的生效，再去校验：入口脚本经公网回到 200 不算数——include 的第一个 root 本来就是 `current` 时，带旧配置的
+  worker 也答得出它。链里新加的东西（上一版页面的兜底）回来才算（2026-12-25 在真 nginx 上看见）。
+- include 里最多留 6 个 root（第一个加 5 个兜底：先是中枢留下的页面，再是原先排第一的那个），多出来的从链尾去掉，最后保留的那个以 `=404` 收尾。过去每换一次加一个，
   2026-12-25 数到 57 个，越过 nginx 内部重定向的上限后整条链都答 500（`rewrite or internal redirection cycle`）。
 - `--tag T --dist D` 留给不发布网页的旧中枢：装到 `/var/www/berry-web-<T>`，同样要求它的入口块与中枢 HTML 点名的一致。
 - 收据在 `/root/swap-web-<label>-RECEIPT.txt`。
