@@ -586,33 +586,92 @@ describe('DshRemoteLauncher', () => {
         expect(session.client.flushMetadata).toHaveBeenCalled()
     })
 
-    it('surfaces a failed restore instead of silently starting a fresh conversation', async () => {
+    it('does not start a fresh conversation when the stored one cannot be restored: says why, and keeps the process up', async () => {
         harness.supportsResume = true
         harness.resumeError = new Error('session not found on disk')
         const queue = createQueue()
         queue.push('hello', {})
         queue.close()
         const session = createSession(queue, 'dsh-stale-1')
-        const launcher = new DshRemoteLauncher(session as never)
-
-        await expect(launcher.launch()).rejects.toThrow('session not found on disk')
-
-        expect(harness.resumeCalls).toHaveLength(1)
-        expect(harness.newSessionCalls).toHaveLength(0)
-        // The pinned id is kept: recovery retries the same conversation.
-        expect(session.sessionId).toBe('dsh-stale-1')
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('DSH session could not be opened: session not found on disk')
+            }))
+            expect(harness.newSessionCalls).toHaveLength(0)
+            // The pinned id is kept: recovery retries the same conversation.
+            expect(session.sessionId).toBe('dsh-stale-1')
+            expect(harness.prompts).toEqual([])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
     })
 
-    it('surfaces a restore need when the server advertises neither resume nor load', async () => {
+    it('does not end the process when the session cannot be opened at all: says why, and opens it before the next message', async () => {
+        // 2026-12-25: a session saved on a provider name from before a rename was refused on open ("does not
+        // support reasoning effort"). The failure left the first establishment as an unhandled rejection, and the
+        // process went down as "Session crashed" with nothing said to the hub — its queued prompts then waited
+        // for a session nothing would open.
+        harness.supportsResume = true
+        harness.resumeError = new Error('provider "hapi-c12b178c" model "gpt-6.3-astra" does not support reasoning effort "max"')
+        const queue = createQueue()
+        const session = createSession(queue, 'dsh-stored-1')
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('DSH session could not be opened: provider "hapi-c12b178c" model "gpt-6.3-astra" does not support reasoning effort "max"')
+            }))
+            // No fresh conversation in its place, the pinned id kept, and the half-opened backend let go of.
+            expect(harness.newSessionCalls).toHaveLength(0)
+            expect(session.sessionId).toBe('dsh-stored-1')
+            expect(harness.backends[0]?.disconnect).toHaveBeenCalled()
+
+            // The cause goes away (the session can be opened now): the next message goes out, from this same process.
+            harness.resumeError = null
+            queue.push('hello', {}, 'a')
+            await vi.waitFor(() => expect(harness.promptsSent).toHaveLength(1))
+            expect(harness.promptsSent[0]).toEqual([{ type: 'text', text: 'hello' }])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('does not end the process when this DSH cannot restore a session at all: says why, and keeps the message', async () => {
         harness.supportsResume = false
-        const session = createSessionWithBatches([['first', {}]], 'dsh-existing-1')
-        const launcher = new DshRemoteLauncher(session as never)
+        const queue = createQueue()
+        const session = createSession(queue, 'dsh-existing-1')
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('DSH session could not be opened: This DSH cannot restore the session id of this conversation')
+            }))
+            expect(harness.resumeCalls).toEqual([])
+            expect(harness.loadCalls).toEqual([])
+            expect(harness.newSessionCalls).toHaveLength(0)
 
-        await expect(launcher.launch()).rejects.toThrow('This DSH cannot restore the session id of this conversation')
-
-        expect(harness.resumeCalls).toEqual([])
-        expect(harness.loadCalls).toEqual([])
-        expect(harness.newSessionCalls).toHaveLength(0)
+            // Nothing reaches DSH, and the message is this process's to send when it can.
+            queue.push('first', {}, 'a')
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('It stays queued and is sent again automatically')
+            }))
+            expect(harness.prompts).toEqual([])
+            expect(queue.verifyLocalId('a')).toBe('held')
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
     })
 
     it('pins dshSessionId metadata for a fresh session before the main loop', async () => {
@@ -2506,12 +2565,59 @@ describe('DshRemoteLauncher', () => {
         }
     })
 
-    it('does not dispatch a prompt when the first session ID was not saved', async () => {
-        const session = createSessionWithBatches([['must not go out', {}]])
+    it('does not dispatch a prompt while the first session ID is not saved, and sends it once a later establishment wrote it down', async () => {
+        harness.supportsResume = true
+        const queue = createQueue()
+        const session = createSession(queue)
+        // The first write is not confirmed; the one before the retry is.
         session.client.flushMetadata.mockResolvedValueOnce(false)
-        const launcher = new DshRemoteLauncher(session as never)
-        await expect(launcher.launch()).rejects.toThrow('DSH session ID was not saved')
-        expect(harness.promptsSent).toEqual([])
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('DSH session could not be opened: DSH session ID was not saved')
+            }))
+            queue.push('must not go out yet', {}, 'a')
+            await vi.waitFor(() => expect(harness.promptsSent).toHaveLength(1))
+            // Nothing went out before a write was confirmed.
+            expect(session.client.flushMetadata.mock.calls.length).toBeGreaterThanOrEqual(2)
+            expect(harness.promptsSent[0]).toEqual([{ type: 'text', text: 'must not go out yet' }])
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
+    })
+
+    it('does not dispatch a prompt while the session ID stays unsaved, however often it is retried', async () => {
+        harness.supportsResume = true
+        const queue = createQueue()
+        const session = createSession(queue)
+        session.client.flushMetadata.mockResolvedValue(false)
+        const launcher = new DshRemoteLauncher(session as never, { waitBeforeTurnRetry: briefWait })
+        const done = launcher.launch()
+        try {
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('DSH session could not be opened: DSH session ID was not saved')
+            }))
+            queue.push('must not go out', {}, 'a')
+            await vi.waitFor(() => expect(session.client.flushMetadata.mock.calls.length).toBeGreaterThanOrEqual(3))
+            expect(harness.prompts).toEqual([])
+            expect(harness.promptsSent).toEqual([])
+            await vi.waitFor(() => expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: expect.stringContaining('It stays queued and is sent again automatically')
+            }))
+            // The retry notice says the same reason, not a generic reconnect failure.
+            expect(session.sendSessionEvent.mock.calls.some(([event]) => (event as { message?: string }).message
+                ?.includes('DSH session ID was not saved') && (event as { message?: string }).message?.includes('It stays queued'))).toBe(true)
+        } finally {
+            await launcher.kill()
+            queue.close()
+            await done
+        }
     })
 
     it('respawns the ACP backend and retries the same batch when the child process dies', async () => {

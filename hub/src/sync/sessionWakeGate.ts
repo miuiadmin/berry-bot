@@ -29,6 +29,13 @@ export type WakeableSession = {
     archived: boolean
     /** The owner stopped this session (manual stop fence): a wake never resumes it, only a hand does. */
     stopped?: boolean
+    /**
+     * Archived because its process crashed: nobody chose to put this session away. Not resumed here either —
+     * what crashed once may crash again, with nobody watching — but it is not an archive its owner made, so a
+     * prompt waiting on it is not waited on forever (`SessionTaskRunner`), as one on a session its owner
+     * archived is.
+     */
+    crashed?: boolean
 }
 
 export type SessionWakeResumeResult =
@@ -147,7 +154,9 @@ export class SessionWakeGate {
             return { type: 'active' }
         }
         if (session.archived) {
-            return this.fail(sessionId, 'session_archived', 'Session is archived')
+            return this.fail(sessionId, 'session_archived', session.crashed === true
+                ? 'The session process crashed; the session is archived until it is reopened'
+                : 'Session is archived')
         }
         // Before the queue, not only before the resume: a session its owner stopped is not one a
         // wake spends a spawn on, and the answer is re-read every attempt, so a hand that opens

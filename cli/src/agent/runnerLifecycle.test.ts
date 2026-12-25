@@ -87,6 +87,52 @@ describe('createRunnerLifecycle', () => {
             await lc.cleanup();
             expect(session.sendSessionDeath).toHaveBeenCalledWith('error');
         });
+
+        // A crashed session is archived, which nothing reopens by itself, and the hub takes back the prompts queued
+        // for it: the reason belongs in the session, where a person looks (2026-12-25: it was a debug line in a log
+        // file on the machine, and the session had simply gone quiet).
+        const crashSession = () => {
+            const session = { ...createMockApiSession(), sendSessionEvent: vi.fn() } as unknown as
+                Parameters<typeof createRunnerLifecycle>[0]['session'] & { sendSessionEvent: ReturnType<typeof vi.fn> };
+            return { session, lc: createRunnerLifecycle({ session, logTag: 'dsh' }) };
+        };
+
+        it('says the error in the session, as one status line', () => {
+            const { session, lc } = crashSession();
+            lc.markCrash(new Error('provider "hapi-c12b178c" model "gpt-6.3-astra" does not support reasoning effort "max"\n    at load (worker.cjs:6525)'));
+            expect(session.sendSessionEvent).toHaveBeenCalledTimes(1);
+            expect(session.sendSessionEvent).toHaveBeenCalledWith({
+                type: 'message',
+                message: '[dsh] The session process ended on an unhandled error. It does not answer again until it is reopened. '
+                    + '(provider "hapi-c12b178c" model "gpt-6.3-astra" does not support reasoning effort "max")',
+            });
+        });
+
+        it('keeps the first line, as long as a status line can be; the whole error stays in the process log', () => {
+            const { session, lc } = crashSession();
+            lc.markCrash(new Error(`${'x'.repeat(400)}\nsecond line`));
+            const message = (session.sendSessionEvent.mock.calls[0]![0] as { message: string }).message;
+            expect(message).toContain(`${'x'.repeat(300)}…`);
+            expect(message).not.toContain('second line');
+        });
+
+        it('says a reason that is not an Error, and an empty one', () => {
+            const { session, lc } = crashSession();
+            lc.markCrash('plain rejection');
+            lc.markCrash(new Error(''));
+            lc.markCrash(new TypeError(''));
+            const messages = session.sendSessionEvent.mock.calls.map(([event]) => (event as { message: string }).message);
+            expect(messages[0]).toMatch(/\(plain rejection\)$/);
+            expect(messages[1]).toMatch(/\(unknown error\)$/);
+            expect(messages[2]).toMatch(/\(TypeError\)$/);
+        });
+
+        it('does not let a session that is already gone fail the exit path', () => {
+            const session = { ...createMockApiSession(), sendSessionEvent: vi.fn(() => { throw new Error('socket closed'); }) } as unknown as
+                Parameters<typeof createRunnerLifecycle>[0]['session'];
+            const lc = createRunnerLifecycle({ session, logTag: 'test' });
+            expect(() => lc.markCrash(new Error('boom'))).not.toThrow();
+        });
     });
 
     // --- setSessionEndReason + cleanup propagates correct reason ---

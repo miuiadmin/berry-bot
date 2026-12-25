@@ -199,6 +199,21 @@ describe('SessionWakeGate', () => {
         expect(h.gate.lastFailure('s')).toBeUndefined()
     })
 
+    it('refuses a session whose process crashed as an archived one, and says that it crashed', async () => {
+        const h: Harness = makeHarness()
+        h.addSession('s', false, true)
+        h.sessions.get('s')!.crashed = true
+        h.resumeResult.value = { type: 'success', sessionId: 's' }
+
+        // Not resumed either: what crashed once may crash again, with nobody watching. The prompt waiting on it is
+        // given an end by the task runner instead (`sessionTaskCrashed.test.ts`).
+        await expect(h.gate.wake('s')).resolves.toEqual({
+            type: 'refused',
+            failure: { code: 'session_archived', message: 'The session process crashed; the session is archived until it is reopened' }
+        })
+        expect(h.resumeCalls).toEqual([])
+    })
+
     it('refuses a session its owner stopped before the resume, and takes no for an answer until a hand opens it', async () => {
         const h: Harness = makeHarness()
         h.addSession('s', false)

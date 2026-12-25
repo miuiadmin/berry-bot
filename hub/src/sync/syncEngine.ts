@@ -3139,11 +3139,16 @@ export class SyncEngine {
         const stopVersion = stopping ? undefined : this.recovery?.stopFenceVersion(session.namespace, session.id)
         // A transient recovery-store read failure (-1) must not mark a session (online or offline) as stopped.
         const stopFenced = stopVersion !== undefined && stopVersion !== -1
+        const lifecycle = session.metadata?.lifecycleState
         return {
             id: session.id,
             namespace: session.namespace,
             active: session.active,
-            archived: session.metadata?.lifecycleState === 'archived',
+            archived: lifecycle === 'archived',
+            // Archived by the runner because its process died on an error, which nobody asked for — unlike an
+            // archive its owner made, or the end of a session its owner stopped.
+            crashed: lifecycle === 'archived' && session.metadata?.archivedBy === 'cli'
+                && session.metadata.archiveReason === 'Session crashed',
             stopped: stopping || stopFenced
         }
     }
@@ -3219,6 +3224,9 @@ export class SyncEngine {
             // was under way). The ask is as patient as any task's cancel, and when no CLI confirms it, the
             // hub keeps asking: nobody else tracks that prompt any more.
             cancelMessage: (sessionId, localId, task) => this.takeBackUntrackedPrompt(task, sessionId, localId),
+            // A prompt waiting on a session whose process crashed, once its grace is over: taken back as a pause
+            // takes one, and the task is paused with the reason.
+            abandonPrompt: (task) => this.abandonPromptOfCrashedSession(task),
             promptHeld: (localId) => this.promptHeld(localId),
             // The clock settled these: the clients hear a verdict instead of inferring that nothing happened.
             onDeliveryLost: (sessionId, localIds) => {
@@ -4147,6 +4155,47 @@ export class SyncEngine {
         const runNumber = taskPromptOf(localId)?.runNumber
         this.registerCancelFollowUp(task, promptSessionId, localId, runNumber)
         if (outcome.type === 'cancelled') this.emitSessionTasksChanged(task.sessionId)
+    }
+
+    /**
+     * The prompt a task left waiting on a session whose process crashed, once its grace is over
+     * (`SessionTaskRunner.closeCrashedPrompt`): taken back as a pause takes one back — the row cancelled, the run
+     * `cancelled`, the prompt not counted — and the task paused with the reason. Nothing reopens a crashed session
+     * but a hand, and a hand that comes hours later should not find a prompt from before the crash still waiting to
+     * go out: the task is as it was before that send, and says why it stopped (2026-12-25).
+     *
+     * A prompt the agent took first stays counted, as for a pause: the runner settles it and the task goes on.
+     */
+    private async abandonPromptOfCrashedSession(task: StoredSessionTask): Promise<void> {
+        const store = this.store.sessionTasks
+        const localId = task.pendingLocalId as string
+        const promptSessionId = this.store.resolveMessageTarget(task.sessionId) ?? task.sessionId
+        const outcome = await this.cancelWaitingPrompt(promptSessionId, localId)
+        const current = store.getById(task.id)
+        if (!current) {
+            if (outcome.type === 'invoked') store.markRunTaken(task.sessionId, localId, outcome.invokedAt)
+            return
+        }
+        if (outcome.type === 'invoked') {
+            store.markRunTaken(current.sessionId, localId, outcome.invokedAt)
+            return
+        }
+        if (outcome.type !== 'cancelled') return
+        store.markRunCancelled(current.sessionId, localId)
+        if (store.unsentPending(current.id, localId, Date.now())) {
+            this.sessionTaskRunner.forgetPrompt(localId)
+            // No CLI confirmed the cancel: a wrapper that is alive may still hold the prompt, and is asked to drop it when it shows up.
+            if (!outcome.confirmed) this.registerCancelFollowUp(current, promptSessionId, localId)
+        }
+        const after = store.getById(current.id)
+        if (!after || after.pendingLocalId !== null) return
+        const now = Date.now()
+        if (after.state === 'active') store.update(after.id, { state: { paused: true, nextRunAt: null } }, now)
+        store.setError(after.id, 'session_archived', now)
+        console.warn('[session-task] paused: the session process crashed and its prompt was taken back', {
+            sessionId: after.sessionId, taskId: after.id, runNumber: current.runCount
+        })
+        this.emitSessionTasksChanged(after.sessionId)
     }
 
     /**

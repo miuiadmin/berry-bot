@@ -310,14 +310,16 @@ function refuseSecrets(where: 'provider' | 'models' | 'fixedRoute' | 'ownRoute',
  * A row that defines no output cap gets the fallback one, so the request is
  * never sent with dsh's adapter-wide default.
  */
-function dshProviderOfRoute(route: CatalogDshRoute): Record<string, unknown> {
+function dshProviderOfRoute(route: CatalogDshRoute, onlyModelId?: string): Record<string, unknown> {
     refuseSecrets('provider', route.provider ?? {})
-    const models = route.models.map((entry) => {
-        const defined = route.rawModels?.[entry.id]
-        if (!isPlainRecord(defined) || defined.id !== entry.id) return dshPiAiEntryOf(entry)
-        refuseSecrets('models', defined)
-        return withOutputCap(defined)
-    })
+    const models = route.models
+        .filter((entry) => onlyModelId === undefined || entry.id === onlyModelId)
+        .map((entry) => {
+            const defined = route.rawModels?.[entry.id]
+            if (!isPlainRecord(defined) || defined.id !== entry.id) return dshPiAiEntryOf(entry)
+            refuseSecrets('models', defined)
+            return withOutputCap(defined)
+        })
     return {
         ...route.provider,
         displayName: route.displayName,
@@ -383,14 +385,22 @@ export function buildCatalogDshOverlayYaml(
     // session to the model the hub has for it as soon as it is open; this is for opening it.
     for (const alias of alsoKnownAs ?? []) {
         if (alias.provider.length === 0 || Object.hasOwn(providers, alias.provider)) continue
-        const like = routes.find((route) => route.models.some((entry) => entry.id === alias.modelId)) ?? routes[0]
+        const like = routes.find((route) => route.models.some((entry) => entry.id === alias.modelId))
         if (like) {
-            const entry = like.models.find((candidate) => candidate.id === alias.modelId)
+            // That route under the other name, for that one model — the same definition, field for field. dsh
+            // checks the route when it opens the session: a provider's own settings (`reasoning` among them)
+            // and the model's raw definition say which efforts the model has. Written from the list's entry
+            // alone, the effort a session was saved with was refused as one the model does not support, and
+            // no process could open that session again (2026-12-25: sessions saved on the gateway's name
+            // from before a rename).
+            providers[alias.provider] = dshProviderOfRoute(like, alias.modelId)
+        } else if (routes[0]) {
+            const first = routes[0]
             providers[alias.provider] = {
-                api: like.api ?? 'anthropic-messages',
-                baseURL: like.baseUrl,
-                apiKeyEnv: like.apiKeyEnv,
-                models: [entry ? dshPiAiEntryOf(entry) : withOutputCap({ id: alias.modelId })],
+                api: first.api ?? 'anthropic-messages',
+                baseURL: first.baseUrl,
+                apiKeyEnv: first.apiKeyEnv,
+                models: [withOutputCap({ id: alias.modelId })],
             }
         } else if (fixed?.baseURL) {
             // The pointed fixed route is the machine's own route: it speaks whatever protocol that route speaks (every

@@ -661,6 +661,66 @@ describe('catalog DSH overlay: every model row carries an output cap', () => {
     })
 })
 
+describe('catalog DSH overlay: a provider the session was last run on, under a name the table does not have', () => {
+    const TOKEN = 'sk-route-key-never-on-disk'
+    /** A gateway's route as the hub sends it: its own default effort, and one model it defines (the efforts dsh offers). */
+    const route = {
+        route: 'berry-c12b178c',
+        displayName: 'Gateway',
+        baseUrl: 'https://gateway.example.com',
+        apiKeyEnv: 'BERRY_DSH_KEY_c12b178c',
+        apiKey: TOKEN,
+        provider: { reasoning: 'high' },
+        models: [{ id: 'gpt-6.3-astra' }, { id: 'other' }],
+        rawModels: {
+            'gpt-6.3-astra': { id: 'gpt-6.3-astra', name: 'Astra', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }] } },
+        },
+    }
+    const providersOf = (yaml: string) => (parseYaml(yaml) as Array<{ id: string; config: { providers?: Record<string, Record<string, unknown>> } }>)
+        .find((entry) => entry.id === 'llm-pi-ai')?.config.providers!
+
+    it('is the route that has the model, under that name and for that one model: its own settings and the model\'s definition as given', () => {
+        const providers = providersOf(buildCatalogDshOverlayYaml([route], undefined, undefined, undefined,
+            [{ provider: 'hapi-c12b178c', modelId: 'gpt-6.3-astra' }]))
+        // Written from the list's entry alone, this row had no `reasoning`: a session saved on that name with an
+        // effort was refused on open ("does not support reasoning effort"), and no process could open it again
+        // (2026-12-25).
+        expect(providers['hapi-c12b178c']).toEqual({
+            reasoning: 'high',
+            displayName: 'Gateway',
+            api: 'anthropic-messages',
+            baseURL: 'https://gateway.example.com',
+            apiKeyEnv: 'BERRY_DSH_KEY_c12b178c',
+            models: [{ id: 'gpt-6.3-astra', name: 'Astra', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }] }, maxTokens: 131072 }],
+        })
+        // The route itself is as it was, both models on it.
+        expect((providers['berry-c12b178c']?.models as Array<{ id: string }>).map((row) => row.id)).toEqual(['gpt-6.3-astra', 'other'])
+    })
+
+    it('is not written over a name the table already has', () => {
+        const providers = providersOf(buildCatalogDshOverlayYaml([route], undefined, undefined, undefined,
+            [{ provider: 'berry-c12b178c', modelId: 'gpt-6.3-astra' }]))
+        expect((providers['berry-c12b178c']?.models as Array<{ id: string }>).map((row) => row.id)).toEqual(['gpt-6.3-astra', 'other'])
+    })
+
+    it('is defined on the first route\'s address for a model no route has, as before', () => {
+        const providers = providersOf(buildCatalogDshOverlayYaml([route], undefined, undefined, undefined,
+            [{ provider: 'hapi-c12b178c', modelId: 'gone-model' }]))
+        expect(providers['hapi-c12b178c']).toEqual({
+            api: 'anthropic-messages',
+            baseURL: 'https://gateway.example.com',
+            apiKeyEnv: 'BERRY_DSH_KEY_c12b178c',
+            models: [{ id: 'gone-model', maxTokens: 131072 }],
+        })
+    })
+
+    it('refuses a credential the way the route itself does', () => {
+        const withSecret = { ...route, provider: { ...route.provider, apiKey: 'sk-in-provider' } }
+        expect(() => buildCatalogDshOverlayYaml([withSecret], undefined, undefined, undefined,
+            [{ provider: 'hapi-c12b178c', modelId: 'gpt-6.3-astra' }])).toThrow(/credential/)
+    })
+})
+
 describe('catalog DSH overlay: the fixed route of a machine whose own routes another tool wrote', () => {
     const TOKEN = 'sess-token-0123456789abcdef'
     const PROXY = 'http://127.0.0.1:43123/fixed'

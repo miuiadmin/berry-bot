@@ -6,6 +6,7 @@ import {
 } from '@berry/protocol'
 import type { Store } from '../store'
 import {
+    graceDeadlineAt,
     SESSION_TASK_RUN_RETENTION_MS,
     sessionTaskRunPreview,
     type StoredSessionTask
@@ -62,6 +63,11 @@ export type SessionTaskRunnerDeps = {
      * CLI confirms that it dropped its copy.
      */
     cancelMessage: (sessionId: string, localId: string, task: StoredSessionTask) => Promise<void>
+    /**
+     * Take back the waiting prompt of a task whose session process crashed, and pause the task with the reason
+     * (see `closeCrashedPrompt`). The engine does it the way the owner pausing the task does, follow-ups included.
+     */
+    abandonPrompt?: (task: StoredSessionTask) => Promise<void>
     /**
      * Whether an earlier copy of the prompt a run would send is still
      * unaccounted for (cancelled while no CLI could confirm it): that run
@@ -139,6 +145,12 @@ export const SESSION_TASK_ADVANCE_GRACE_MIN_MS = 30 * 60_000
  * task is released — the hold and its end are one number, so the wait cannot outlive the question.
  */
 export const SESSION_TASK_CANCEL_HOLD_MAX_MS = 5 * 60_000
+
+/**
+ * How long to wait before asking again that the prompt of a crashed session be taken back, when the ask did not
+ * settle it: as long as the hub gives a CLI to answer about a cancelled prompt (`SESSION_TASK_CANCEL_FOLLOW_UP_MAX_MS`).
+ */
+export const SESSION_TASK_CRASHED_PROMPT_REASK_MS = 5 * 60_000
 export function advanceGraceFor(intervalMs: number): number {
     return Math.max(SESSION_TASK_ADVANCE_GRACE_MIN_MS, intervalMs * 2)
 }
@@ -158,6 +170,8 @@ export class SessionTaskRunner {
     private readonly retryAt = new Map<string, Wait>()
     /** Wake attempts so far, per pending prompt localId. */
     private readonly pendingWakeAttempts = new Map<string, number>()
+    /** Per task: the prompt of a crashed session whose take-back was last asked then (see `closeCrashedPrompt`). */
+    private readonly abandoning = new Map<string, { localId: string; at: number }>()
     /** Continuous observation only: an explicit Retry starts its own grace. */
     private readonly waitingSince = new Map<string, { localId: string; at: number }>()
     /**
@@ -240,6 +254,12 @@ export class SessionTaskRunner {
             for (const taskId of tasks.keys()) {
                 if (!this.deps.store.sessionTasks.getById(taskId)) tasks.delete(taskId)
             }
+        }
+        // A take-back is remembered for the one prompt it was about: once that prompt is gone (taken back, taken
+        // after all, or its task with it) nothing is left to remember.
+        for (const [taskId, attempt] of this.abandoning) {
+            const task = this.deps.store.sessionTasks.getById(taskId)
+            if (!task || task.pendingLocalId !== attempt.localId) this.abandoning.delete(taskId)
         }
         for (const localId of this.pendingWakeAttempts.keys()) {
             if (!localId.startsWith(SESSION_TASK_MESSAGE_LOCAL_ID_PREFIX)) continue
@@ -381,8 +401,16 @@ export class SessionTaskRunner {
             this.changed(task, this.deps.store.sessionTasks.setWaiting(task.id, null, now))
         }
         const wakeable = lookup.status === 'queued' || lookup.status === 'indeterminate'
-        if (!wakeable || !session || task.state !== 'active'
-            || this.fenced(task, session)) return
+        if (!wakeable || !session || task.state !== 'active') return
+        // A session its owner archived or stopped keeps its prompt for the hand that opens it again. One whose
+        // process crashed is not a choice anybody made: its still-`queued` prompt gets an end, not a wait without
+        // one — and that is written here, before the fence below, whose record of the refusal would clear it again
+        // on every tick.
+        if (session.crashed === true && lookup.status === 'queued') {
+            await this.closeCrashedPrompt(task, localId, now)
+            return
+        }
+        if (this.fenced(task, session)) return
         const waiting = this.waitingSince.get(task.id)
         if (!session.active) {
             this.waitingSince.delete(task.id)
@@ -451,7 +479,8 @@ export class SessionTaskRunner {
         // Nothing on this side can lift a stop or an archive. Saying "retrying" every interval, for hours, is the notice
         // the loop task used to carry (2026-12-16): after a few refusals it is paused with the reason instead. A task
         // whose prompt is already queued (`pendingLocalId`) is not that case — it is waiting for that prompt, its grid
-        // keeps moving and its history records the skipped slots, which is the established behaviour.
+        // keeps moving and its history records the skipped slots, which is the established behaviour; the one
+        // exception is a session that crashed, whose prompt is given an end (`settle`, `closeCrashedPrompt`).
         if (task.pendingLocalId !== null) return true
         const refusals = (this.handOnlyRefusals.get(task.id) ?? 0) + 1
         this.handOnlyRefusals.set(task.id, refusals)
@@ -466,6 +495,32 @@ export class SessionTaskRunner {
             this.changed(task)
         }
         return true
+    }
+
+    /**
+     * A prompt still `queued` on a session whose process crashed. Nothing takes it — the session is archived, and
+     * nothing reopens an archived session but a hand — so as a waiting prompt it had no end: on 2026-12-25 three loop
+     * tasks waited like that for up to six hours, each skipping a slot every ten minutes, with no deadline in sight.
+     *
+     * It gets the grace every unaccounted prompt gets. A hand that reopens the session within it finds the prompt
+     * still there and the loop goes on as if nothing had happened. Past it the prompt is taken back the way the owner
+     * pausing the task takes one back, and the task is paused with the reason — a state a person can see and resume,
+     * where the next run of a queue sends that same prompt again.
+     */
+    private async closeCrashedPrompt(task: StoredSessionTask, localId: string, now: number): Promise<void> {
+        // What the wait is and when it runs out, as for any other prompt the agent has not taken.
+        this.pendingError(task, 'session_archived', now)
+        const since = this.deps.store.sessionTasks.pendingSince(task.id)
+        if (since === null || now < graceDeadlineAt(since, task.intervalMs)) return
+        const asked = this.abandoning.get(task.id)
+        // Asked once per prompt; asked again only as often as the hub asks a CLI about a cancelled prompt.
+        if (asked?.localId === localId && now - asked.at < SESSION_TASK_CRASHED_PROMPT_REASK_MS) return
+        this.abandoning.set(task.id, { localId, at: now })
+        try {
+            await this.deps.abandonPrompt?.(task)
+        } catch (error) {
+            this.log('could not take back the prompt of a crashed session', error, task)
+        }
     }
 
     /**

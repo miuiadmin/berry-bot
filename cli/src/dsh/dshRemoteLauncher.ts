@@ -122,6 +122,20 @@ function isReserveRefused(error: unknown): boolean {
     return typeof error === 'object' && error !== null && DSH_RESERVE_REFUSED_SYMBOL in error
 }
 
+/** Said where a session is opened before its id could be written down for good. */
+const DSH_BINDING_UNSAVED = 'DSH session ID was not saved to Berry Bot; refusing to send messages without a durable session binding'
+
+/** Marks that error, so the launcher tells it from any other its first establishment fails with (`dropUnopenedBackend`). */
+const DSH_BINDING_UNSAVED_SYMBOL = Symbol('dsh-binding-unsaved')
+
+function bindingUnsavedError(): Error {
+    return Object.defineProperty(new Error(DSH_BINDING_UNSAVED), DSH_BINDING_UNSAVED_SYMBOL, { value: true })
+}
+
+function isBindingUnsaved(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && DSH_BINDING_UNSAVED_SYMBOL in error
+}
+
 export class DshRemoteLauncher extends RemoteLauncherBase {
     private backend: ReturnType<typeof createDshBackend> | null = null
     private permissionHandler: AcpPermissionHandler | null = null
@@ -161,6 +175,9 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
      * own rebuild inside the main loop, so nothing races it today; the flag
      * only tells `kill()` whether a rebuild is on the wire. */
     private respawnInProgress = false
+    /** True while no establishment of this launcher has seen the session's id written down for good: a respawn
+     * must not go on without it (`establishBackend`, `dropUnopenedBackend`). */
+    private bindingUnconfirmed = false
     /** Serializes active-session message deletion with turns and respawns. */
     private deleteInFlight = false
     /** Berry Bot MCP bridge HTTP server; mounted into every (re)established session. */
@@ -484,7 +501,17 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         // right before a message when the profile changed in the meantime.
         this.reloadGate = new DshReloadGate({ resolveEnv: () => this.resolveBackendEnv(false) })
 
-        await this.establishBackend({ respawn: false })
+        // The first establishment is not a reason to end the process. A DSH that could not open the session
+        // used to throw from here into an unhandled rejection: the process went down as "Session crashed"
+        // with nothing said to the hub, the session was archived as a crashed one — which nothing wakes — and
+        // every prompt queued for it waited for a session nobody would open (2026-12-25). The failure is said
+        // in the session instead, and the main loop's own recovery opens the session before the next batch
+        // (`recoverBackendBeforeDispatch`), as after any lost backend.
+        try {
+            await this.establishBackend({ respawn: false })
+        } catch (error) {
+            await this.dropUnopenedBackend(error)
+        }
 
         this.setupAbortHandlers(this.session.client.rpcHandlerManager, {
             onAbort: () => this.handleAbort(),
@@ -1414,8 +1441,13 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
             this.session.onSessionFound(acpSessionId)
             const flushed = await this.session.client.flushMetadata()
             if (!flushed) {
-                if (!opts.respawn) throw new Error('DSH session ID was not saved to Berry Bot; refusing to send messages without a durable session binding')
+                // A respawn goes on without the ACK only when an earlier establishment of this launcher already wrote the
+                // id down. One whose own first write was never confirmed may not (`bindingUnconfirmed`): the session
+                // would run with nothing to resume it by.
+                if (!opts.respawn || this.bindingUnconfirmed) throw bindingUnsavedError()
                 logger.warn(`[dsh-acp] dshSessionId metadata write did not ACK within the flush window (acpSessionId=${acpSessionId})`)
+            } else {
+                this.bindingUnconfirmed = false
             }
         } catch (error) {
             if (generation && !opts.prepared) this.reloadGate?.noteCandidateFailure(generation)
@@ -1720,6 +1752,32 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                 this.retiringPermissionHandler = null
             }
         }
+    }
+
+    /**
+     * What a first establishment that failed leaves behind: nothing. The half-initialized backend is
+     * disconnected the way a failed respawn disconnects its own, so the next message rebuilds from none
+     * (`this.backend` is null, which is what the main loop checks before a batch). The failure is said in
+     * the session here, once; the retries that follow say themselves (`reportUndispatched`).
+     */
+    private async dropUnopenedBackend(error: unknown): Promise<void> {
+        const detail = error instanceof Error ? error.message : String(error)
+        // The one failure a later respawn must not shrug off: nothing has written this session's id down yet, so
+        // every establishment until one does refuses to send, as the first one did.
+        if (isBindingUnsaved(error)) this.bindingUnconfirmed = true
+        const partial = this.backend
+        this.backend = null
+        this.acpSessionId = null
+        try {
+            if (partial) await partial.disconnect({ waitForTransport: true })
+        } catch (disconnectError) {
+            logger.debug('[dsh-acp] disconnect of partial backend failed', disconnectError)
+        }
+        if (this.shouldExit) return
+        logger.warn('[dsh-acp] the DSH session could not be opened', { message: detail })
+        const message = `DSH session could not be opened: ${detail}. It is opened again when the next message arrives.`
+        this.session.sendSessionEvent({ type: 'message', message })
+        this.messageBuffer.addMessage(message, 'status')
     }
 
     /**

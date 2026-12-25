@@ -23,6 +23,16 @@ export type RunnerLifecycle = {
     registerProcessHandlers: () => void
 }
 
+/** The first line of an error, as long as a status line can be. The whole of it stays in this process's log. */
+function crashDetail(error: unknown): string {
+    // An Error that says nothing is named by its class, when that says more than "Error".
+    const said = error instanceof Error
+        ? error.message || (error.name !== 'Error' ? error.name : '')
+        : String(error)
+    const firstLine = said.split('\n', 1)[0]?.trim() || 'unknown error'
+    return firstLine.length > 300 ? `${firstLine.slice(0, 300)}…` : firstLine
+}
+
 export function createRunnerLifecycle(options: RunnerLifecycleOptions): RunnerLifecycle {
     let exitCode = 0
     // tiann/hapi#914: default reason is 'Hub restart' (parent-driven SIGTERM
@@ -175,6 +185,15 @@ export function createRunnerLifecycle(options: RunnerLifecycleOptions): RunnerLi
 
     const markCrash = (error: unknown) => {
         logger.debug(`${logPrefix} Unhandled error:`, error)
+        // Said in the session, not only in this process's log. The session is archived as a crashed one, which
+        // nothing reopens by itself, and the hub takes back the prompts queued for it; what a person saw was a
+        // session that had gone quiet, with the reason in a file on the machine (2026-12-25).
+        try {
+            options.session.sendSessionEvent({
+                type: 'message',
+                message: `${logPrefix} The session process ended on an unhandled error. It does not answer again until it is reopened. (${crashDetail(error)})`,
+            })
+        } catch { /* A session already gone is not a reason to fail the exit path. */ }
         exitCode = 1
         archiveReason = 'Session crashed'
         sessionEndReason = 'error'

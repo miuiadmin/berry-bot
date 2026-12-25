@@ -12,7 +12,7 @@ import type { StoredMessage } from '../store/types'
 import type { CliCancelAckResult } from './messageService'
 import { SESSION_TASK_CANCEL_FOLLOW_UP_MS, SyncEngine } from './syncEngine'
 
-type FakeSession = { id: string; namespace: string; active: boolean; metadata?: { lifecycleState?: string } }
+type FakeSession = { id: string; namespace: string; active: boolean; metadata?: { lifecycleState?: string; archivedBy?: string; archiveReason?: string } }
 
 /**
  * Minimal construction, the same pattern as sessionJobWake.engine.test.ts:
@@ -1163,6 +1163,54 @@ describe('SyncEngine session tasks', () => {
             // The runner settles the task on the row that is gone, as before.
             expect(h.engine.listSessionTasks(h.session.id)[0]).toMatchObject({ pending: false, runCount: 1 })
             expect(runsOf(h, localId)).toEqual([['cancelled', false, null]])
+        })
+    })
+
+    describe('a session whose process crashed', () => {
+        /** The runner's process died on an error: the session is archived as a crashed one, and nothing is running. */
+        const crashSession = (h: Harness) => {
+            const session = h.sessions.get(h.session.id)!
+            h.sessions.set(session.id, {
+                ...session,
+                active: false,
+                metadata: { lifecycleState: 'archived', archivedBy: 'cli', archiveReason: 'Session crashed' }
+            })
+        }
+
+        it('takes the waiting prompt back and pauses the task with the reason once its grace is over; reopened and resumed, the queue sends that prompt again', async () => {
+            // 2026-12-25: such a prompt waited for six hours — `queued`, on a session nothing would wake, with the
+            // task skipping a slot every interval and no deadline in sight.
+            const h = harness('crashed')
+            const task = taskOf(h.engine.createSessionTask(h.session.id, { kind: 'queue', items: [{ text: 'a' }, { text: 'b' }], intervalMs: 60_000 }))
+            await settle()
+            expect(h.sent).toHaveLength(1)
+            const localId = h.sent[0]!.localId as string
+            crashSession(h)
+            let clock = Date.now()
+            const runner = (h.engine as unknown as { sessionTaskRunner: { deps: { now?: () => number } } }).sessionTaskRunner
+            runner.deps.now = () => clock
+
+            // Within the grace the prompt is the session's still: a hand that reopens it now finds the prompt waiting.
+            tick(h.engine)
+            await settle()
+            expect(h.cancelled).toEqual([])
+            expect(h.engine.listSessionTasks(h.session.id)[0]).toMatchObject({ state: 'active', pending: true, lastError: 'session_archived' })
+
+            // Past it: the prompt is taken back the way a pause takes one, and the task is paused with the reason.
+            clock += 31 * 60_000
+            tick(h.engine)
+            await settle()
+            expect(h.cancelled).toEqual([{ sessionId: h.session.id, localId }])
+            expect(h.store.messages.lookupQueuedMessage(h.session.id, localId).status).toBe('absent')
+            expect(h.engine.listSessionTasks(h.session.id)[0]).toMatchObject({ state: 'paused', nextRunAt: null, pending: false, runCount: 0, lastError: 'session_archived' })
+            expect(h.store.sessionTasks.listRuns(h.session.id, 50).map((run) => [run.runNumber, run.outcome])).toEqual([[1, 'cancelled']])
+
+            // Reopened and resumed by a hand: nothing was lost — the queue sends that same prompt again.
+            const crashed = h.sessions.get(h.session.id)!
+            h.sessions.set(h.session.id, { ...crashed, active: true, metadata: { lifecycleState: 'running' } })
+            taskOf(await h.engine.updateSessionTask(h.session.id, task.id, { paused: false }))
+            await settle()
+            expect(h.sent.map((prompt) => [prompt.text, prompt.localId])).toEqual([['a', localId], ['a', localId]])
         })
     })
 
