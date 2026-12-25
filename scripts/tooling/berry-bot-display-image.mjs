@@ -18,13 +18,12 @@
  * Prefer the MCP tools when available; this script is the shell fallback.
  */
 
-import { existsSync, closeSync, openSync, readSync, readFileSync, lstatSync } from 'node:fs'
+import { closeSync, openSync, readSync, readFileSync, lstatSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const BERRY_HOST = process.env.BERRY_HOST ?? 'http://localhost:3006'
 const currentHome = `${process.env.HOME}/.berry-bot`
-const legacyHome = `${process.env.HOME}/.hapi`
 const dataHome = process.env.BERRY_HOME ?? currentHome
 const SETTINGS = process.env.BERRY_SETTINGS ?? `${dataHome}/settings.json`
 

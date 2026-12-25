@@ -318,7 +318,7 @@ function createImportErrorResponse(
 
 function parseImportedBerrySessionId(output?: string): string | null {
     if (!output) return null
-    const match = /^(?:Berry Bot|Hapi) session:\s*(.+)$/m.exec(output)
+    const match = /^Berry Bot session:\s*(.+)$/m.exec(output)
     return match?.[1]?.trim() || null
 }
 
