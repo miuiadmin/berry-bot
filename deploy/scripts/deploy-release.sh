@@ -28,6 +28,8 @@
 #        [--public-url https://berry.ucyy.cn]
 #   --dry-run does everything that touches nothing (pre-flight, the isolated boot, swap-hub.sh's own dry run, the
 #   prune listing) and prints the plan.
+#   A real run always goes on under nohup, its output in /root/deploy/deploy-release-<version>.log, and the command
+#   follows that log until the run ends: a dropped ssh connection stops nothing.
 #
 # Exit: 0 deployed (or already live, or dry run done) · 2 refused before anything changed · 3 a step failed — read
 # the lines above and the receipt of the step that did (swap-hub.sh rolls itself back; swap-web.sh rolls its
@@ -61,7 +63,7 @@ PUBLISH_DIR="${BERRY_WEB_PUBLISH_DIR:-/var/www/berry-web-published}"
 HEALTH_URL="${BERRY_DEPLOY_HEALTH_URL:-http://127.0.0.1:3006/health}"
 TOKEN_JSON="${BERRY_DEPLOY_TOKEN_JSON:-$DATA_DIR/settings.json}"
 
-usage() { sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
+usage() { sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
 ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -127,12 +129,12 @@ STAGE_DIR="${STAGE_DIR:-/root/berry-stage-v$VERSION}"
 TAG="v$VERSION"
 HUB_URL="$(dirname "$HEALTH_URL")"
 
-# Over ssh a dropped connection is a HUP and a closed terminal. In the middle of a swap that used to mean a
-# rollback the swap did not choose and a log nobody could read, so swap-hub.sh was run under nohup by hand
-# (2026-12-25). On a terminal — and never for a dry run — this script starts itself again under nohup, its output
-# in $DEPLOY_DIR/deploy-release-<version>.log, and follows that log until the run ends: the run outlives the
-# connection.
-if { [ -t 1 ] || [ -n "${BERRY_DEPLOY_FORCE_DETACH:-}" ]; } && [ "$DRY_RUN" -eq 0 ] && [ -z "${BERRY_DEPLOY_ATTACHED:-}" ]; then
+# Over ssh a dropped connection is a HUP. In the middle of a swap that meant a rollback the swap did not choose
+# (swap-hub.sh treats HUP as "stop and roll back") and a log nobody could read, so it used to be run under nohup
+# by hand (2026-12-25). A real run — from a terminal or from `ssh host bash …`, which has no terminal to see —
+# starts itself again under nohup, its output in $DEPLOY_DIR/deploy-release-<version>.log, and follows that log
+# until the run ends: the run outlives the connection, and the exit code is the run's.
+if [ "$DRY_RUN" -eq 0 ] && [ -z "${BERRY_DEPLOY_ATTACHED:-}" ]; then
     LOG="$DEPLOY_DIR/deploy-release-$VERSION.log"
     mkdir -p "$DEPLOY_DIR"
     BERRY_DEPLOY_ATTACHED=1 nohup bash "$0" "${ARGS[@]}" >"$LOG" 2>&1 </dev/null &

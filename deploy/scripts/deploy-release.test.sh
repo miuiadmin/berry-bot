@@ -114,7 +114,10 @@ health_new() {
         "$1" "$2" "$3" > "$FIX/health.new"
 }
 
-run() { bash "$SCRIPT" --version 0.2.78 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
+# Attached, as the nohup'd run is: every scenario looks at the run's own output.
+run() { BERRY_DEPLOY_ATTACHED=1 bash "$SCRIPT" --version 0.2.78 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
+# From outside: what a person (or stage-release.sh's last two lines) types.
+run_detached() { env -u BERRY_DEPLOY_ATTACHED bash "$SCRIPT" --version 0.2.78 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
 calls() { cut -d' ' -f1 "$FIX/calls" | tr '\n' ' '; }
 called() { grep -q "^$1 " "$FIX/calls"; }
 line_of() { grep -n "^$1 " "$FIX/calls" | head -1 | cut -d: -f1; }
@@ -208,10 +211,10 @@ setup; FAKE_WRITE_CODE=403 run; code=$?
 yes '[ "$code" = 0 ] && grep -q "answers an unauthenticated write with 403" "$FIX/out"' "another answer is reported, not failed on (exit $code)"
 
 printf '\nwhat a run is asked to do\n'
-setup; BERRY_DEPLOY_FORCE_DETACH=1 run; code=$?
-yes '[ "$code" = 0 ] && grep -q "running under nohup (pid " "$FIX/out" && [ -f "$FIX/deploy/deploy-release-0.2.78.log" ] && grep -q "^\[deploy-release\] swapping the hub" "$FIX/deploy/deploy-release-0.2.78.log"' "on a terminal the run goes on under nohup, its output in a log (exit $code)"
+setup; run_detached; code=$?
+yes '[ "$code" = 0 ] && grep -q "running under nohup (pid " "$FIX/out" && [ -f "$FIX/deploy/deploy-release-0.2.78.log" ] && grep -q "^\[deploy-release\] swapping the hub" "$FIX/deploy/deploy-release-0.2.78.log"' "a real run goes on under nohup, its output in a log (exit $code)"
 yes '[ "$(grep -c "^\[deploy-release\] v0.2.78 is live" "$FIX/deploy/deploy-release-0.2.78.log")" = 1 ]' "the log holds the whole run, once"
-setup; BERRY_DEPLOY_FORCE_DETACH=1 run --dry-run; code=$?
+setup; run_detached --dry-run; code=$?
 yes '[ "$code" = 0 ] && ! grep -q "running under nohup" "$FIX/out" && [ ! -e "$FIX/deploy/deploy-release-0.2.78.log" ]' "a dry run stays attached (exit $code)"
 setup; run --prune; code=$?
 yes '[ "$code" = 0 ] && grep -q "^prune-hub --apply$" "$FIX/calls"' "--prune removes past the keep count (exit $code)"
@@ -243,6 +246,12 @@ yes '[ "$code" = 2 ] && changed_nothing && grep -q "another deploy-release is ru
 setup; mkdir -p "$FIX/deploy/.deploy-release.lock.d"; touch -t 202612240000 "$FIX/deploy/.deploy-release.lock.d"
 run; code=$?
 yes '[ "$code" = 0 ] && grep -q "lock left behind" "$FIX/out"' "a lock left behind hours ago is dropped (exit $code): $(tail2)"
+
+printf '\nfrom outside: the exit code is that of the run\n'
+setup; FAKE_ACCEPT_RC=1 run_detached; code=$?
+yes '[ "$code" = 3 ] && grep -q "^\[deploy-release\] acceptance exited 1" "$FIX/deploy/deploy-release-0.2.78.log"' "a run that fails under nohup fails for the one who asked (exit $code)"
+setup; FAKE_VERIFY_RC=1 run_detached; code=$?
+yes '[ "$code" = 3 ] && [ ! -e "$FIX/deploy/CURRENT" ] && grep -q "did not boot cleanly" "$FIX/deploy/deploy-release-0.2.78.log"' "and one refused before anything changed changes nothing (exit $code)"
 
 rm -rf "$FIX"
 printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'deploy-release.test.sh: every scenario held' || echo "deploy-release.test.sh: $failures FAILED" )"

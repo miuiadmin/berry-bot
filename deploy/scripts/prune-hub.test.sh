@@ -6,6 +6,7 @@
 # include still answers from a few, the published page, and the live release's CURRENT. Everything is two days old,
 # because the script refuses to remove anything modified in the last hour.
 # Run: bash deploy/scripts/prune-hub.test.sh        (exit 0 = every scenario held)
+# shellcheck disable=SC2016,SC2034
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +24,12 @@ trap 'rm -rf "$FIX"' EXIT
 export PRUNE_ROOT="$FIX"
 mkdir -p "$FIX/root/deploy" "$FIX/usr/local/bin" "$FIX/root/.berry-bot" "$FIX/etc/systemd/system/berry-hub.service.d" \
     "$FIX/etc/nginx" "$FIX/var/www/berry-ota" "$FIX/var/www/berry-web-published"
+# The tools each hub version unpacks at boot: seven versions, oldest first.
+for i in 0 1 2 3 4 5 6; do
+    mkdir -p "$FIX/root/.berry-bot/runtime/0.2.7$i/bin"; echo x > "$FIX/root/.berry-bot/runtime/0.2.7$i/bin/rg"
+    $OLD "$FIX/root/.berry-bot/runtime/0.2.7$i/bin/rg" "$FIX/root/.berry-bot/runtime/0.2.7$i/bin"
+    touch -t "2025122300$(printf '%02d' "$i")" "$FIX/root/.berry-bot/runtime/0.2.7$i"
+done
 
 # Stage directories berry-stage-0 … berry-stage-9, oldest first; the live release came from the newest.
 for i in 0 1 2 3 4 5 6 7 8 9; do
@@ -31,11 +38,12 @@ for i in 0 1 2 3 4 5 6 7 8 9; do
     touch -t "20251223$(printf '%02d' "$i")" "$FIX/root/berry-stage-$i"
 done
 printf 'version=0.2.78\nstage_dir=%s\n' "$FIX/root/berry-stage-9" > "$FIX/root/deploy/CURRENT"
-# Staged binaries and backups.
+# Staged binaries and backups (the database's older backups are a day older, under the name it had before 2026-12-25).
 for i in 0 1 2 3 4 5 6; do
     echo x > "$FIX/root/deploy/berry-bot-0.2.7$i.new"; $OLD "$FIX/root/deploy/berry-bot-0.2.7$i.new"; touch -t "20251223$(printf '%02d' "$i")" "$FIX/root/deploy/berry-bot-0.2.7$i.new"
     echo x > "$FIX/usr/local/bin/berry-bot.bak.0$i"; touch -t "20251223000$i" "$FIX/usr/local/bin/berry-bot.bak.0$i"
     echo x > "$FIX/root/.berry-bot/berry.db.bak.0$i"; touch -t "20251223000$i" "$FIX/root/.berry-bot/berry.db.bak.0$i"
+    echo x > "$FIX/root/.berry-bot/hapi.db.bak.1$i"; touch -t "20251222001$i" "$FIX/root/.berry-bot/hapi.db.bak.1$i"
     echo x > "$FIX/etc/systemd/system/berry-hub.service.d/20-build-tag.conf.bak.pre-0$i"; touch -t "20251223000$i" "$FIX/etc/systemd/system/berry-hub.service.d/20-build-tag.conf.bak.pre-0$i"
 done
 echo running > "$FIX/usr/local/bin/berry-bot"
@@ -80,12 +88,14 @@ yes '[ -d "$FIX/root/berry-stage-4" ] && [ -d "$FIX/root/berry-stage-9" ]' "the 
 yes '[ ! -e "$FIX/root/deploy/berry-bot-0.2.70.new" ] && [ ! -e "$FIX/root/deploy/berry-bot-0.2.71.new" ] && [ -f "$FIX/root/deploy/berry-bot-0.2.72.new" ]' "staged binaries past the newest five are gone"
 yes '[ ! -e "$FIX/usr/local/bin/berry-bot.bak.00" ] && [ -f "$FIX/usr/local/bin/berry-bot" ]' "binary backups past five are gone; the running binary stays"
 yes '[ ! -e "$FIX/root/.berry-bot/berry.db.bak.00" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.05" ]' "database backups past five are gone"
+yes '[ ! -e "$FIX/root/.berry-bot/hapi.db.bak.10" ] && [ ! -e "$FIX/root/.berry-bot/hapi.db.bak.16" ]' "database backups under the name the database had before its renaming count toward the same keep"
+yes '[ ! -e "$FIX/root/.berry-bot/runtime/0.2.70" ] && [ ! -e "$FIX/root/.berry-bot/runtime/0.2.71" ] && [ -d "$FIX/root/.berry-bot/runtime/0.2.76" ]' "the tools of hub versions past the newest five are gone; the newest stay"
 yes '[ ! -e "$FIX/etc/systemd/system/berry-hub.service.d/20-build-tag.conf.bak.pre-00" ]' "drop-in backups past five are gone"
 yes '[ -d "$FIX/var/www/berry-web-024" ] && [ -d "$FIX/var/www/berry-web-028" ]' "the five newest web builds stay"
 yes '[ -d "$FIX/var/www/berry-web-010" ] && [ -d "$FIX/var/www/berry-web-014" ]' "a web build nginx still answers from stays, however old"
 yes '[ ! -e "$FIX/var/www/berry-web-020" ] && [ ! -e "$FIX/var/www/berry-web-023" ]' "web builds past the newest five that nginx does not serve are gone"
 yes '[ -L "$FIX/var/www/berry-web-published/current" ] && [ -d "$FIX/var/www/berry-web-published/078-ccccccc" ] && [ -d "$FIX/var/www/berry-web-published/075-ddddddd" ]' "the published page and its directory stay whole"
-yes '[ -d "$FIX/var/www/berry-ota/.incoming-fresh" ] && [ ! -e "$FIX/var/www/berry-ota/.incoming-old" ]' "the old unfinished download is gone; the fresh one is left alone"
+yes '[ -d "$FIX/var/www/berry-ota/.incoming-fresh" ] && [ -d "$FIX/var/www/berry-ota/.incoming-old" ]' "the OTA mirror's staging is left alone unless it is asked for by name"
 yes 'grep -q "nothing to remove" <(bash "$SCRIPT" --keep 5 --apply 2>&1)' "running it again finds nothing to do"
 
 printf '\n--keep 2 takes the published builds too, never the one current names (which takes no slot from the rest)\n'
@@ -95,12 +105,26 @@ yes '[ "$code" = 0 ]' "exit 0 (got $code)"
 yes '[ -d "$FIX/var/www/berry-web-published/077-bbbbbbb" ] && [ -d "$FIX/var/www/berry-web-published/076-aaaaaaa" ] && [ -d "$FIX/var/www/berry-web-published/078-ccccccc" ] && [ ! -d "$FIX/var/www/berry-web-published/075-ddddddd" ]' "the two newest builds besides the live one stay; the one before them goes"
 yes '[ -d "$FIX/var/www/berry-web-027" ] && [ -d "$FIX/var/www/berry-web-028" ] && [ ! -d "$FIX/var/www/berry-web-024" ] && [ -d "$FIX/var/www/berry-web-010" ]' "the two newest web builds and every one nginx serves stay"
 
+printf '\n--ota-staging puts the old staging of the OTA mirror on the list\n'
+run --keep 5 --apply --ota-staging; code=$?
+yes '[ "$code" = 0 ] && [ ! -e "$FIX/var/www/berry-ota/.incoming-old" ] && [ -d "$FIX/var/www/berry-ota/.incoming-fresh" ]' "the old unfinished download is gone; the fresh one is left alone (exit $code): $(tail -1 "$FIX/out")"
+
 printf '\nsomething modified in the last hour is left alone, whatever its age among its kind\n'
 mkdir -p "$FIX/root/berry-stage-fresh"; echo x > "$FIX/root/berry-stage-fresh/berry-bot"
 touch -t 2025122300 "$FIX/root/berry-stage-fresh"
 touch "$FIX/root/berry-stage-fresh/berry-bot"
 run --keep 1 --apply; code=$?
 yes '[ "$code" = 0 ] && [ -d "$FIX/root/berry-stage-fresh" ]' "a directory something wrote to in the last hour stays"
+
+printf '\nthe tools of the release that is live stay, however old and however few are kept\n'
+mkdir -p "$FIX/root/.berry-bot/runtime/0.2.60/bin"; echo x > "$FIX/root/.berry-bot/runtime/0.2.60/bin/rg"
+$OLD "$FIX/root/.berry-bot/runtime/0.2.60/bin/rg" "$FIX/root/.berry-bot/runtime/0.2.60/bin"; touch -t 202512220000 "$FIX/root/.berry-bot/runtime/0.2.60"
+# Its neighbour, a day newer and of a version nobody runs.
+mkdir -p "$FIX/root/.berry-bot/runtime/0.2.61/bin"; echo x > "$FIX/root/.berry-bot/runtime/0.2.61/bin/rg"
+$OLD "$FIX/root/.berry-bot/runtime/0.2.61/bin/rg" "$FIX/root/.berry-bot/runtime/0.2.61/bin"; touch -t 202512230000 "$FIX/root/.berry-bot/runtime/0.2.61"
+printf 'version=0.2.60\nstage_dir=%s\n' "$FIX/root/berry-stage-9" > "$FIX/root/deploy/CURRENT"
+run --keep 1 --apply; code=$?
+yes '[ "$code" = 0 ] && [ -d "$FIX/root/.berry-bot/runtime/0.2.60" ] && [ -d "$FIX/root/.berry-bot/runtime/0.2.76" ] && [ ! -d "$FIX/root/.berry-bot/runtime/0.2.61" ]' "the live release's tools stay, a neighbour nobody runs goes, and the protected one takes no slot from the rest (exit $code): $(tail -1 "$FIX/out")"
 
 printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'prune-hub.test.sh: every scenario held' || echo "prune-hub.test.sh: $failures FAILED" )"
 [ "$failures" -eq 0 ]

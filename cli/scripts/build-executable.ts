@@ -237,44 +237,48 @@ async function buildTarget(projectRoot: string, target: string, outdir: string, 
     const buildCommit = (process.env.BERRY_BUILD_COMMIT ?? gitCommit()).trim();
     const buildSource = process.env.BERRY_BUILD_SOURCE ?? (process.env.GITHUB_ACTIONS === 'true' ? 'ci' : 'local');
     const buildTime = new Date().toISOString();
-    const defines = [
-        `--define:__BERRY_BUILD_COMMIT__=${JSON.stringify(buildCommit || '')}`,
-        `--define:__BERRY_BUILD_SOURCE__=${JSON.stringify(buildSource)}`,
-        `--define:__BERRY_BUILD_TIME__=${JSON.stringify(buildTime)}`
-    ];
+    const define = {
+        __BERRY_BUILD_COMMIT__: JSON.stringify(buildCommit || ''),
+        __BERRY_BUILD_SOURCE__: JSON.stringify(buildSource),
+        __BERRY_BUILD_TIME__: JSON.stringify(buildTime)
+    };
     console.log(`[build:exe] build identity: ${buildSource} ${buildCommit || '(no commit)'}`);
 
-    const cmd = [
-        process.execPath,
-        'build',
-        '--compile',
-        ...defines,
-        '--no-compile-autoload-dotenv',
+    // Through Bun's build API, not its command line: `bun build --define` is not applied together with `--compile`
+    // (1.3.14). A real build on 2026-12-25 printed the right identity and carried none of it, and only a running
+    // Core showed it. The API's `define` is applied, and the file is checked for it below.
+    const result = await Bun.build({
+        entrypoints: [join(projectRoot, 'src', 'bootstrap.ts')],
         // Smaller idle footprint per wrapper process: split lazily imported
         // modules so they are only loaded on demand, and precompile bytecode.
-        '--splitting',
-        '--minify',
-        '--bytecode',
-        '--format=esm',
-        `--feature=${featureFlag}`,
-        `--target=${target}`,
-        `--outfile=${outfile}`,
-        join(projectRoot, 'src', 'bootstrap.ts')
-    ];
-
-    console.log(`[build:exe] ${cmd.join(' ')}`);
-
-    const proc = Bun.spawn({
-        cmd,
-        env: process.env,
-        stdout: 'inherit',
-        stderr: 'inherit',
-        cwd: projectRoot
+        splitting: true,
+        minify: true,
+        bytecode: true,
+        format: 'esm',
+        features: [featureFlag],
+        define,
+        compile: {
+            target: target as Bun.Build.CompileTarget,
+            outfile,
+            autoloadDotenv: false
+        }
     });
+    if (!result.success) {
+        for (const message of result.logs) {
+            console.error(String(message));
+        }
+        throw new Error(`Build failed for target ${target}`);
+    }
+    assertBuildIdentityIn(outfile, buildTime);
+}
 
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-        throw new Error(`Build failed for target ${target} (exit ${exitCode})`);
+/**
+ * The identity has to be in the file, not only in the command that made it. The build time is unique to one build,
+ * and a string literal survives minifying and bytecode as bytes in the executable.
+ */
+function assertBuildIdentityIn(outfile: string, buildTime: string): void {
+    if (!readFileSync(outfile).includes(Buffer.from(buildTime, 'utf8'))) {
+        throw new Error(`the build identity did not make it into ${outfile}: a hub built from it would answer /health with no build`);
     }
 }
 

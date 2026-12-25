@@ -12,20 +12,26 @@
 # anything modified in the last hour; and anything that does not match a pattern below. Dry-run is the default:
 # --apply is the second ask.
 #
-# Usage: bash deploy/scripts/prune-hub.sh [--keep N] [--apply] [--quiet]
+# One kind is left out unless it is asked for by name: the OTA mirror's staging (/var/www/berry-ota/.incoming-*).
+# Nothing on the host serves it, but CI stages two platforms there as deltas, and what those are computed against
+# was never checked — --ota-staging puts it on the list.
+#
+# Usage: bash deploy/scripts/prune-hub.sh [--keep N] [--apply] [--ota-staging] [--quiet]
 #        (PRUNE_ROOT prefixes every path, for the self-test)
 #
 set -euo pipefail
 
 KEEP="${BERRY_DEPLOY_KEEP:-5}"
 APPLY=0
+OTA_STAGING=0
 QUIET=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --keep) KEEP="${2:-}"; shift 2 ;;
         --apply) APPLY=1; shift ;;
+        --ota-staging) OTA_STAGING=1; shift ;;
         --quiet) QUIET=1; shift ;;
-        -h|--help) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "prune-hub: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -51,8 +57,11 @@ PLAN="$WORK/plan"
 PROTECTED="$WORK/protected"
 : >"$PROTECTED"
 {
-    # The stage directory and the build of the live release.
+    # The stage directory, the publish directory and the version of the live release.
     [ -f "$DEPLOY/CURRENT" ] && grep -E '^(stage_dir|publish_dir)=' "$DEPLOY/CURRENT" | cut -d= -f2- || true
+    # The tools the live release unpacked at boot: regenerated if they go, but not while it runs.
+    [ -f "$DEPLOY/CURRENT" ] && v="$(grep -E '^version=' "$DEPLOY/CURRENT" | head -1 | cut -d= -f2-)" && [ -n "$v" ] \
+        && printf '%s\n' "$DATA/runtime/$v" || true
     # Every root the nginx include still answers from.
     [ -f "$INC" ] && awk '/root /{gsub(/;/,"",$2); print $2}' "$INC" || true
     # The published page's directory is protected as itself only — its builds are pruned like any others below.
@@ -105,18 +114,24 @@ add stage-dirs       "$R/root/berry-stage-*"
 add staged-binaries  "$DEPLOY/*.new"
 add deploy-backups   "$DEPLOY/*.bak-*"
 add bin-backups      "$BIN_DIR/*.bak.*"
-add db-backups       "$DATA/berry.db.bak.*"
+# Database backups, under whichever name the database had: swap-hub.sh leaves one a release, and they are all one kind.
+add db-backups       "$DATA/*.db.bak.*"
+# The tools (difft, ripgrep) each hub version unpacks at boot: 164 MB a version, written again whenever it boots.
+add hub-runtime      "$DATA/runtime/*"
 add dropin-backups   "$DROPINS/*.bak.*"
 add include-backups  "$R/etc/nginx/berry-web-*.inc.bak-*"
 add web-receipts     "$R/root/swap-web-*-RECEIPT.txt"
 # Web builds nginx no longer answers from (the include keeps six now; it carried fifty-seven).
 add web-builds       "$WWW/berry-web-[0-9]*"
 add published-builds "$PUBLISH/*"
-# A mirror download that never finished: a day old, it is nobody's.
-while IFS= read -r path; do
-    is_protected "$path" && continue
-    printf '%s\t%s\t%s\n' "$(size_of "$path")" "ota-incoming" "$path" >>"$PLAN"
-done < <(find "$WWW/berry-ota" -maxdepth 1 -name '.incoming-*' -mtime +1 2>/dev/null || true)
+# A mirror download that never finished: a day old, it is nobody's — but only on request (see above).
+if [ "$OTA_STAGING" -eq 1 ]; then
+    while IFS= read -r path; do
+        is_protected "$path" && continue
+        printf '%s\t%s\t%s\n' "$(size_of "$path")" "ota-incoming" "$path" >>"$PLAN"
+    done < <(find "$WWW/berry-ota" -maxdepth 1 -name '.incoming-*' -mtime +1 2>/dev/null || true)
+    say "ota-staging: listed because --ota-staging was given; nothing on this host serves it, but CI's deltas may be computed against it"
+fi
 
 total_kib=0
 while IFS=$'\t' read -r kib _ _; do total_kib=$((total_kib + kib)); done <"$PLAN"

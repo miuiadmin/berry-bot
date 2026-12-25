@@ -12,12 +12,12 @@
 | 文件 | 是什么 |
 |---|---|
 | `stage-release.sh` | **本机**：从 GitHub Release 下载平台归档与 `checksums.sha256`（hub 主机到不了 github.com），核对归档哈希、取出可执行文件再核一次，写 `PROVENANCE.txt`（CI 构建的提交号、注解标签自身的对象号、两个哈希、时间、来源），连同本次发布的部署脚本一并发到主机的 `/root/berry-stage-v<版本>/` 与 `/root/deploy/`（变了的那份先备份在旁边） |
-| `deploy-release.sh` | **主机**：一个顺序完成整次发布——预检（来历、哈希、`--version`、剩余空间、是否已在线）→ 候选在隔离环境启动两次 → 给服务写 `60-web-publish.conf` → `swap-hub.sh` → `/health` 核对构建身份与「网页已发布」→ `swap-web.sh --adopt-core` → 公网入口可写 → 验收 → 列出主机积压（`--prune` 才删）→ `/root/deploy/CURRENT`。单飞锁；在终端上运行时自己转到 `nohup` 下，输出进 `deploy-release-<版本>.log`，SSH 断线打断不了它 |
+| `deploy-release.sh` | **主机**：一个顺序完成整次发布——预检（来历、哈希、`--version`、剩余空间、是否已在线）→ 候选在隔离环境启动两次 → 给服务写 `60-web-publish.conf` → `swap-hub.sh` → `/health` 核对构建身份与「网页已发布」→ `swap-web.sh --adopt-core` → 公网入口可写 → 验收 → 列出主机积压（`--prune` 才删）→ `/root/deploy/CURRENT`。单飞锁；正式运行一律在 `nohup` 下（输出进 `/root/deploy/deploy-release-<版本>.log`，命令跟着日志走到结束，退出码是那次运行的），SSH 断线打断不了它 |
 | `swap-hub.sh` | 换装本体：固定顺序 + 每步校验 + 收据 + 失败自动回滚 + 单飞锁 |
 | `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，临时目录内模拟进程和故障 |
 | `swap-web.sh` | 让 nginx 提供运行中的中枢内嵌的那份网页（`--adopt-core`，一次性；此后每次换中枢，网页自己跟着走）；经 `--public-url` 逐个文件问 nginx，有一个不是 200 就回滚 include。链上最多 6 个 root |
 | `verify-candidate.py` | 候选二进制在隔离的 `HOME` / `BERRY_HOME` / 数据库里启动两次：版本、摘要、`/health`、首页 200、匿名访问受保护路径 401 |
-| `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份、不再被 nginx 引用的网页目录、过期未完成的下载。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰 |
+| `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份（含改名前的 `hapi.db.bak.*`）、每个中枢版本启动时解包的运行时工具、不再被 nginx 引用的网页目录。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰。OTA 镜像的暂存（`/var/www/berry-ota/.incoming-*`）主机上没有任何东西在用，但 CI 的增量以什么为基准没核对过——`--ota-staging` 才把它列进来 |
 | `check-cutover.py` | 只读的空闲快照（`swap-hub.sh --require-idle` 用）。`lost` 行不算到期待投递：那是中枢自己的裁决，不会再发，设备也确认不了 |
 | `acceptance-restart.sh` | 验收：`/health` 版本、页面 bundle 是否带这一版、批量 plan 的 dryRun 不变量、单会话重启（唯一写操作，可选）；每步 PASS/FAIL/SKIP，任一 FAIL 退出码 1 |
 | `acceptance-restart.test.sh` | 上面的自测：假 `curl` + 一文件夹 fixture，20 个场景 / 57 条断言（含「批量不给 dryRun 就拒跑且不发任何请求」「设置文件整份当 token 会被拒」） |
@@ -173,8 +173,10 @@ sudo deploy/scripts/swap-web.sh --check --public-url https://berry.ucyy.cn
 - `--tag T --dist D` 留给不发布网页的旧中枢：装到 `/var/www/berry-web-<T>`，同样要求它的入口块与中枢 HTML 点名的一致。
 - 收据在 `/root/swap-web-<label>-RECEIPT.txt`。
 
-`/health` 多了两样：`build`（`commit` / `source`（`ci` | `local` | `unknown`）/ `builtAt`，编译时由 `bun build --define`
-写进二进制——CI 取被检出的那棵树的 `HEAD`，工作站上的构建只有在树干净时才有提交号，且一律是 `local`）和 `webBuild`
+`/health` 多了两样：`build`（`commit` / `source`（`ci` | `local` | `unknown`）/ `builtAt`，编译时由 `Bun.build({ define })`
+写进二进制——注意 `bun build --define` 命令行与 `--compile` 一起用时不生效（1.3.14），所以构建脚本走的是接口，并且每次构建后
+按字节找构建时间、找不到就失败。CI 取被检出的那棵树的 `HEAD`，工作站上的构建只有在树干净时才有提交号，且一律是 `local`）
+和 `webBuild`
 （`id` / `dir` / `published` / `files` / `error`）。`deploy-release.sh` 在碰 nginx 之前先读它们。
 
 ## 主机积压
@@ -182,9 +184,11 @@ sudo deploy/scripts/swap-web.sh --check --public-url https://berry.ucyy.cn
 ```bash
 bash deploy/scripts/prune-hub.sh              # 只列：件数、总大小、最大的几件、按类别
 bash deploy/scripts/prune-hub.sh --apply      # 按保留数（默认 5，或 BERRY_DEPLOY_KEEP）删
+bash deploy/scripts/prune-hub.sh --apply --ota-staging   # 连 OTA 镜像一天以上的暂存也删（先确认 ota-distribute 不再需要它）
 ```
 
 2026-12-25 磁盘 80 GB 用满，中枢停了两个半小时。每一次发布都留下一个暂存件、一个备份件、一个网页目录、一个暂存目录、
 一份 drop-in 备份。脚本认得这些东西，按修改时间保留最新的 N 个；正运行的二进制及其所在目录、`/root/deploy/CURRENT`
 点名的暂存目录与发布目录、nginx include 里还在引用的每个 root、发布目录本身与 `current` 指向的构建、最近一小时内动过的，
-一律不碰，也不占保留名额。`deploy-release.sh` 每次发布后只跑列出的那一步；要删就 `--prune`。
+一律不碰，也不占保留名额。`/root/.berry-bot/runtime/<版本>/` 是每个中枢版本启动时解包的工具（difft、ripgrep，一个版本 164 MB），
+同样按保留数留；正在跑的版本刚解过包，落在"最近一小时动过"里。`deploy-release.sh` 每次发布后只跑列出的那一步；要删就 `--prune`。

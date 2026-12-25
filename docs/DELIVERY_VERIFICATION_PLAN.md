@@ -816,3 +816,103 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 - OpenCode 的"运行前先查记录"这一轮才启用，没在真实 OpenCode 上演练。
 - Berry 只在 0.1.1-alpha.29 上核实过表结构；表对不上、数据库里没有这个会话的行、读取失败，一律答"读不到"，不下结论。
 - 退避重发期间界面每分钟最多看到一行说明；Agent 一直起不来时提示不会丢，也不会无限刷屏。
+
+## 17. 落地记录（确定性投递 · 第七轮：排队的提示说清在等什么；发布是一条命令，2026-12-25）
+
+第十六轮"已知边界"里的第二条——"中枢还没有「Agent 忙，提示在等」的协议位……界面仍是通用的等待文案"——在这一轮关上。
+同一天的两张截图指向同一个毛病：系统知道的事没有说出来，于是有人去猜。架构结论与教训见
+`DELIVERY_ARCHITECTURE_RETROSPECTIVE.md` 的"彻底（十二）"。
+
+### 一、排队的提示：中枢说，客户端只翻译
+
+2026-12-25 01:24，安卓上的自动化会话：一条定时任务的提示排在一个一直在干活的回合后面 19 分钟，界面写着
+"服务端已收到，Agent 尚未确认接收。请勿重发。若会话卡住，可在会话菜单选「重启会话」"，任务卡写着"已发送，但代理尚未接走这条消息"。
+那是客户端按年龄猜的：过了 60 秒，所有等着的提示都是这一句。
+
+| 中枢说的原因（`reason`） | 随行的事实 | Web / Android 说的话 |
+|---|---|---|
+| `agent_turn` | `turnStartedAt`、`lastProgressAt` | "等当前回合结束"；回合已满 3 分钟没有产出才补"已 N 分钟没有输出" |
+| `awaiting_user` | 同上 | "Agent 在等你回答" |
+| `agent_starting` | — | "Agent 正在启动" |
+| `agent_offline` | — | "这台机器上的 Agent 不在线，上线后自动发送" |
+| `dispatching` | `attempts` | "正在交给 Agent"；满 60 秒说"正在重试"；重试 3 次用尽说"卡在派发" |
+| 认不出 | — | 不说话，退回按年龄（旧中枢） |
+
+- 事件 `prompt-wait-changed { sessionId, wait }` 只在变化时发（`PromptWaitTracker`，中枢启动时先扫一遍，之后每 5 秒的巡检里扫，
+  并在提示入队、回合结束、行被取走、进程挂上或离开时刷新）。
+- `Session.promptWait` / `SessionSummary.promptWait` 随详情与列表行走，永不进 `session-updated` 的 patch；列表与详情的 ETag 随它变。
+- （十一）的盲区：中枢重启前就开着、之后没动静的回合——`turnStartedAt` 取自回合行，`lastProgressAt` 从库里最新一行播种，没有行就为 `null`。
+- 门禁第 12 条 `no-else-on-prompt-wait-reason`：Kotlin 的 `when (promptWaitReason)` 必须先点名全部五个常量。
+
+### 二、发布是一条命令
+
+那一夜五处失败的根子与对策、三处直接教出来的设计（先读 `/health` 再碰 nginx、公网入口不能答 503、正式运行一律在 `nohup` 下）
+都写在复盘（十二）与 `deploy/scripts/README.md`，这里只列这一轮交付的东西：
+
+| 东西 | 位置 |
+|---|---|
+| 中枢启动时发布内嵌网页（`<目录>/<构建号>` + `current`，最新 3 个构建留着，权限与 umask 无关） | `hub/src/web/publishEmbeddedWeb.ts` |
+| `/health` 的 `build` 与 `webBuild` | `hub/src/web/server.ts`、`shared/src/buildInfo.ts`、`cli/scripts/build-executable.ts` |
+| nginx 一次性跟随 `current`，经公网逐文件校验，链上最多 6 个 root | `deploy/scripts/swap-web.sh` |
+| 本机：下载、校验、来历、上传 | `deploy/scripts/stage-release.sh` |
+| 主机：一条命令完成整次发布 | `deploy/scripts/deploy-release.sh` |
+| 主机积压（默认只列） | `deploy/scripts/prune-hub.sh` |
+| 空闲检查不再数 `lost` 行 | `deploy/scripts/check-cutover.py` |
+| 版本脚本的偏移量 bug | `cli/scripts/release-version.ts` |
+
+### 这一轮还改了什么
+
+- `shared/src/queuedWait.ts`（新）、`schemas.ts`、`sessionSummary.ts`、`index.ts`；`scripts/generate-contracts.ts` 与生成的 Kotlin 契约。
+- `hub/src/sync/promptWait.ts`（新）、`syncEngine.ts`、`sessionCache.ts`、`store/turns.ts`、`store/turnStore.ts`；REST：`routes/sessions.ts`、
+  `routes/bootstrap.ts`、`clientSession.ts`。
+- Web：`lib/promptWait.ts`（新）、`DeliveryNotice.tsx`、`queuedMessageActions.tsx`、`useSSE.ts`、`sessionDetailRead.ts`、`sessionTasks.ts`、
+  `SessionTaskList.tsx`、`UserSendState.tsx`、`SessionChat.tsx`，四语言各 8 条。
+- Android：`wire/PromptWait.kt`（新）、`Session.kt`、`SessionSummary.kt`、`SyncEvent.kt`、`SessionJobVerdict.kt`；`SessionStore.applyPromptWait`、
+  `SyncEventRouter`、`StoreSyncTargets`；`ChatViewModel`、`UserSendLine`、`PendingPanel`、`ChatHost`、`SessionTaskList`，四语言各 8 条。
+- 文档：`docs/api/client-contract/sse.md`、`rest.md`、`deploy/scripts/README.md`、`docs/RELEASE.md`、`docs/DEVELOPMENT.md`。
+- CI：`architecture.yml` 的 `imports` 一步多跑四个脚本自测。
+
+### 验证
+
+全部闸门按 `build.yml` 与 `architecture.yml` 的顺序在本地各跑两遍（2026-12-25 12:16 – 12:48；第二遍是最终的树，只重跑后改动能碰到的）：
+
+| 闸门 | 结果 |
+|---|---|
+| cli 全量单测 | 533 个文件通过、10 个跳过；8578 条通过、42 条跳过、0 失败 |
+| hub | 4319 条：4316 通过、3 跳过、0 失败 |
+| web | 593 个文件、7691 条通过（另有 1 条标明"预期失败"） |
+| shared / relay | 849 条通过 / 118 条通过 |
+| 类型检查（cli、web、hub、relay）、版本一致性 | 通过 |
+| pitfalls 门禁与自测、跨端契约、架构图与架构检查 | 通过 |
+| 部署脚本自测（check-cutover、swap-hub、swap-web、acceptance-restart、prune-hub、deploy-release、stage-release） | 通过 |
+| 审批竞争、连续性演练、弱网演练（100 轮丢回执） | 通过 |
+| 时间线与目录契约、fixtures 一致性 | 通过 |
+| 真实 Claude（`delivery.mjs`） | 第一遍在第 4 种情形超时一次；之后本提交 7 次全过（其中 2 次压着 8 个忙循环），基线提交 `7c217cbf` 6 次全过（其中 2 次同样压着） |
+| 真实 Pi（`pi-steer.mjs`） | 9 条消息，中枢 9 行全部 `invoked` |
+| 真实构建（`build:web` → 内嵌 → `build:exe`） | 第一遍 `/health.build` 是 `null / unknown`（见下）；改后 macOS 的那个报出这次的提交、`ci`、构建时间；`webBuild.published` 为真，279 个文件，`current` 指向它，与中枢自己发的首页逐字节一致；Linux `x64-baseline` 与 Windows 的二进制交叉编译成功，按字节找得到提交号 |
+
+第一遍的三处失败：
+
+- **真实构建里构建身份是空的——这一轮自己的缺陷。** 构建脚本打印了正确的身份，编出来的二进制在 `/health` 上答
+  `commit: null, source: unknown`：`bun build --define` 和 `--compile` 一起用时不生效（1.3.14），而单元测试、类型检查、
+  4316 条中枢测试全绿，因为它们跑的都是源码。改走 `Bun.build({ define, compile })`，并让每次构建自己按字节找构建时间、找不到就失败。
+  没有这一步，发出去的 0.2.78 会在 `deploy-release.sh` 的第 4 步（核对 `/health.build.commit`）上停下——发现得比那更早。
+- cli 全量里 `compactSummaryLookup.test.ts` 一条用例失败，单独连跑 25 次全过。用例的假 `sleep` 立即返回，满负载时剩下四次尝试会在
+  写入落盘前跑完。改成第一次等待之后才写文件、写完才放行等待。第二遍全量 8578 条通过。
+- 真实 Claude 演练第一遍在第 4 种情形超时（见下面"已知边界"），之后 13 次里没有再出现。
+
+第二遍里门禁自己拦下一次：`prune-hub.sh` 为了认出改名前的数据库备份写出了旧名字，`no-new-legacy-hapi-identifier` 不许——
+改成不认名字的 `*.db.bak.*`，新旧备份算同一种、共用保留数。
+
+没在本机验证的：Android 单测与 instrumentation（本机没有 JDK / SDK，只在 CI 里跑）、iOS；nginx 上真实的 `adopt`（首次部署 0.2.78 时才见真章）；
+真机弱网与线上观测。
+
+### 已知边界
+
+- **真实 Claude 演练那一次超时没有查明。** 当时的现场：超时那一刻中枢那一行还是 `queued`，留痕还是 `written`，模型被问过一次，
+  Agent 的记录里没有这条提示，会话进程一个也不在；那是在门禁脚本里、旁边有我自己的 vitest 循环在跑的时候。之后在本提交上
+  7 次、基线上 6 次都没有再出现，其中各 2 次是压着 8 个忙循环跑的。这一轮没有动 CLI 的运行时代码，所以没有证据说它由这一轮引入，
+  也没有证据说不是。再出现时用 `BERRY_E2E_KEEP=1` 跑，现场会留着。
+- nginx 上真实的 `adopt`（57 个 root 的链收到 6 个、`current` 软链、兜底块）要等 0.2.78 部署时才第一次在真 nginx 上跑。
+- `deploy-local.sh` 仍从本机的树编译上传；它的产物在 `/health` 上是 `local`。
+- OTA 镜像的暂存要不要清，取决于 CI 的增量以什么为基准——没有核对，`prune-hub.sh` 只在 `--ota-staging` 时才列它。
