@@ -27,6 +27,11 @@ failures=0
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
 yes() { if eval "$1"; then pass "$2"; else fail "$2"; fi; }
+# The same choice the script under test makes: sha256sum where there is one (Linux), shasum on the Mac.
+sha_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 
 FIX=""
 setup() {
@@ -97,7 +102,7 @@ STUB
     # The candidate, its PROVENANCE, and the hub before it.
     printf '#!/bin/sh\necho "berry-bot version: 0.2.79 (api v1)"\n' > "$FIX/stage/berry-bot"
     chmod +x "$FIX/stage/berry-bot"
-    provenance "$(shasum -a 256 "$FIX/stage/berry-bot" | cut -d' ' -f1)"
+    provenance "$(sha_of "$FIX/stage/berry-bot")"
     echo '{"status":"ok","version":"v0.2.77"}' > "$FIX/health.old"
     health_new "$COMMIT" ci true
     echo '{"status":"ok","version":"v0.2.77"}' > "$FIX/health"
@@ -169,7 +174,7 @@ yes '[ "$code" = 0 ] && called "swap-hub"' "…and goes in when --allow-local-bu
 setup; FAKE_FREE_MB=900 run; code=$?
 yes '[ "$code" = 2 ] && changed_nothing && grep -q "only 900 MB free" "$FIX/out"' "a disk without room (exit $code)"
 setup; printf '#!/bin/sh\necho "berry-bot version: 0.2.77 (api v1)"\n' > "$FIX/stage/berry-bot"; chmod +x "$FIX/stage/berry-bot"
-provenance "$(shasum -a 256 "$FIX/stage/berry-bot" | cut -d' ' -f1)"
+provenance "$(sha_of "$FIX/stage/berry-bot")"
 run; code=$?
 yes '[ "$code" = 2 ] && changed_nothing && grep -q "reports .berry-bot version: 0.2.77 (api v1)., not 0.2.79" "$FIX/out"' "an executable of another version than its PROVENANCE says (exit $code)"
 setup
@@ -240,9 +245,16 @@ yes 'untouched' "no drop-in, no CURRENT, no lock"
 yes 'grep -q "dry run — nothing will be changed" "$FIX/out" && grep -q "swap-web.sh --adopt-core" "$FIX/out"' "it prints the plan"
 
 printf '\none release at a time\n'
+# The lock's age is asked of `find -mmin`, the same on BSD and GNU. The first version read it with `stat -f %m` and a
+# fallback: on ubuntu (CI, 2026-12-25) GNU's `-f` is file-system mode, and both of these scenarios failed there while
+# they passed on the Mac they were written on.
 setup; mkdir -p "$FIX/deploy/.deploy-release.lock.d"
 run; code=$?
 yes '[ "$code" = 2 ] && changed_nothing && grep -q "another deploy-release is running" "$FIX/out"' "a lock held now refuses the run (exit $code)"
+setup; mkdir -p "$FIX/deploy/.deploy-release.lock.d"
+touch -t "$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M.%S", time.localtime(time.time() - 1800)))')" "$FIX/deploy/.deploy-release.lock.d"
+run; code=$?
+yes '[ "$code" = 2 ] && changed_nothing && grep -q "another deploy-release is running" "$FIX/out"' "a lock left behind half an hour ago is not dropped yet (exit $code)"
 setup; mkdir -p "$FIX/deploy/.deploy-release.lock.d"; touch -t 202612240000 "$FIX/deploy/.deploy-release.lock.d"
 run; code=$?
 yes '[ "$code" = 0 ] && grep -q "lock left behind" "$FIX/out"' "a lock left behind hours ago is dropped (exit $code): $(tail2)"

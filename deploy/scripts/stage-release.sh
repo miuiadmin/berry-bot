@@ -102,13 +102,19 @@ say "$TAG is commit $COMMIT${TAG_OBJECT:+ (an annotated tag, object $TAG_OBJECT)
 
 # ---------------------------------------------------------------- 2. download
 mkdir -p "$WORK/download" "$WORK/upload/deploy"
-auth=()
+# Anonymous first: a public release needs no token, and none is sent where none is needed. When gh has one and the
+# anonymous answer was not the file (a private repository), it reaches curl through its config on stdin — in no
+# argument list, where `ps` would show it to everything on the machine. curl itself does not follow a redirect to
+# another host with a header it was given.
 GH_TOKEN="$(gh auth token 2>/dev/null || true)"
-[ -z "$GH_TOKEN" ] || auth=(-H "Authorization: Bearer $GH_TOKEN")
+curl_config() { printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN"; }
 fetch() {
     local code
-    code="$(curl -sS -L --retry 4 --retry-delay 3 --connect-timeout 15 --max-time 900 -o "$2.part" -w '%{http_code}' \
-        ${auth[@]+"${auth[@]}"} "$1" || true)"
+    code="$(curl -sS -L --retry 4 --retry-delay 3 --connect-timeout 15 --max-time 900 -o "$2.part" -w '%{http_code}' "$1" || true)"
+    if [ "$code" != 200 ] && [ -n "$GH_TOKEN" ]; then
+        code="$(curl_config | curl -sS -L --config - --retry 4 --retry-delay 3 --connect-timeout 15 --max-time 900 -o "$2.part" \
+            -w '%{http_code}' "$1" || true)"
+    fi
     [ "$code" = 200 ] && [ -s "$2.part" ] || die 3 "GET $1 answered ${code:-nothing}"
     mv -f "$2.part" "$2"
 }

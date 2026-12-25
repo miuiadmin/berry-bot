@@ -22,7 +22,14 @@ pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
 yes() { if eval "$1"; then pass "$2"; else fail "$2"; fi; }
 G() { git -C "$FIX/repo" "$@"; }
-mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+# The permission bits in octal. Not `stat`: BSD's and GNU's take different flags, and "try one, fall back on the other"
+# is not enough — GNU's `stat -f` is file-system mode, which prints a summary and then fails (2026-12-25, the same
+# mistake as deploy-release.sh's lock). python3 is what the script under test already needs.
+mode_of() { python3 -c 'import os, sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+sha_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 
 FIX=""
 setup() {
@@ -36,18 +43,27 @@ setup() {
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_ALLOW_PROTOCOL=file
     cat > "$FIX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-# curl as stage-release.sh uses it: `-sS -L … -o FILE -w '%{http_code}' URL`. Serves $FAKE_RELEASE by file name.
-out="" url=""
+# curl as stage-release.sh uses it. Serves $FAKE_RELEASE by file name. Anonymous answers are 200 unless
+# FAKE_PRIVATE says the release is private: then only a request that carries the token — on stdin, in a curl config —
+# gets the file. The token in an argument is a failure of the script, and is written down as one.
+out="" url="" on_stdin=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -o|-w|-H|--retry|--retry-delay|--connect-timeout|--max-time) [ "$1" = -o ] && out="$2"; shift 2 ;;
+        --config) [ "$2" = - ] && on_stdin=1; shift 2 ;;
         -*) shift ;;
         *) url="$1"; shift ;;
     esac
 done
 name="${url##*/}"
 printf '%s\n' "$url" >> "$FAKE_FIX/downloads"
-if [ -f "$FAKE_FIX/release/$name" ]; then
+case " $* " in *Authorization*) : > "$FAKE_FIX/token_in_argv" ;; esac
+code=200
+if [ "${FAKE_PRIVATE:-0}" -eq 1 ]; then
+    code=404
+    if [ "$on_stdin" = 1 ] && grep -q "^header = \"Authorization: Bearer ${FAKE_TOKEN}\"$" /dev/stdin; then code=200; fi
+fi
+if [ "$code" = 200 ] && [ -f "$FAKE_FIX/release/$name" ]; then
     cp "$FAKE_FIX/release/$name" "$out"
     case "$name" in berry-bot-*) [ "${FAKE_CORRUPT:-0}" -eq 0 ] || printf 'changed on the way' >> "$out" ;; esac
     echo 200
@@ -82,14 +98,16 @@ exec "${prefixed[@]}"
 STUB
     cat > "$FIX/bin/gh" <<'STUB'
 #!/bin/sh
-exit 1
+# gh as stage-release.sh asks it for a token: FAKE_TOKEN when a scenario has one, nothing otherwise.
+[ -n "${FAKE_TOKEN:-}" ] || exit 1
+printf '%s\n' "$FAKE_TOKEN"
 STUB
     chmod +x "$FIX/bin/curl" "$FIX/bin/ssh" "$FIX/bin/gh"
     # The release: an archive holding an executable, and the checksums beside it.
     printf '#!/bin/sh\necho "berry-bot version: 0.2.79 (api v1)"\n' > "$FIX/release/src/berry-bot"; chmod +x "$FIX/release/src/berry-bot"
     tar -czf "$FIX/release/$ARCHIVE" -C "$FIX/release/src" berry-bot
     printf '%064d  berry-bot-darwin-arm64-v0.2.79.tar.gz\n' 0 > "$FIX/release/checksums.sha256"
-    (cd "$FIX/release" && shasum -a 256 "$ARCHIVE") >> "$FIX/release/checksums.sha256"
+    printf '%s  %s\n' "$(sha_of "$FIX/release/$ARCHIVE")" "$ARCHIVE" >> "$FIX/release/checksums.sha256"
     # The repository: main carries version 0.2.79, tagged with an annotated tag.
     git init -q -b main "$FIX/repo"
     mkdir -p "$FIX/repo/cli"
@@ -105,8 +123,8 @@ STUB
     STAGED="$FIX/remote/root/berry-stage-v0.2.79"
     COMMIT="$(G rev-parse 'v0.2.79^{commit}')"
     TAG_OBJECT="$(G rev-parse v0.2.79)"
-    EXE_SHA="$(shasum -a 256 "$FIX/release/src/berry-bot" | cut -d' ' -f1)"
-    ARCHIVE_SHA="$(shasum -a 256 "$FIX/release/$ARCHIVE" | cut -d' ' -f1)"
+    EXE_SHA="$(sha_of "$FIX/release/src/berry-bot")"
+    ARCHIVE_SHA="$(sha_of "$FIX/release/$ARCHIVE")"
 }
 
 run() { bash "$SCRIPT" --version 0.2.79 --host hubtest --repo "$REPO_SLUG" --deploy-dir /root/deploy \
@@ -120,7 +138,7 @@ yes '[ "$code" = 0 ]' "exit 0 (got $code): $(tail -3 "$FIX/out" | tr '\n' ' ')"
 yes 'grep -qx "commit=$COMMIT" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "tag_object=$TAG_OBJECT" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "source=ci" "$FIX/work/upload/PROVENANCE.txt"' "PROVENANCE names the commit the tag points to, the annotated tag's own object, and CI"
 yes 'grep -qx "archive_sha256=$ARCHIVE_SHA" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "executable_sha256=$EXE_SHA" "$FIX/work/upload/PROVENANCE.txt"' "both hashes: the archive against checksums.sha256, the executable as extracted"
 yes '[ "$(wc -l < "$FIX/downloads" | tr -dc 0-9)" = 2 ] && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.79/checksums.sha256$" "$FIX/downloads" && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.79/$ARCHIVE$" "$FIX/downloads"' "exactly the archive and the checksums were downloaded, from the release"
-yes '[ -x "$STAGED/berry-bot" ] && [ "$(shasum -a 256 "$STAGED/berry-bot" | cut -d" " -f1)" = "$EXE_SHA" ] && [ "$(ls -A "$STAGED" | wc -l | tr -dc 0-9)" = 3 ]' "the host holds the executable — executable, and the same bytes"
+yes '[ -x "$STAGED/berry-bot" ] && [ "$(sha_of "$STAGED/berry-bot")" = "$EXE_SHA" ] && [ "$(ls -A "$STAGED" | wc -l | tr -dc 0-9)" = 3 ]' "the host holds the executable — executable, and the same bytes"
 yes '[ -f "$STAGED/PROVENANCE.txt" ] && [ -f "$STAGED/$ARCHIVE" ] && [ -z "$(ls -d "$STAGED"/.incoming-* 2>/dev/null)" ] && [ "$(mode_of "$STAGED")" = 700 ]' "its archive and provenance beside it, nothing left half-way, the directory closed to others"
 yes 'for s in deploy-release.sh swap-hub.sh swap-web.sh prune-hub.sh verify-candidate.py acceptance-restart.sh check-cutover.py; do [ -f "$FIX/remote/root/deploy/$s" ] || exit 1; done' "the seven scripts a release on the host is made of are there"
 yes 'cmp -s "$HERE/swap-hub.sh" "$FIX/remote/root/deploy/swap-hub.sh" && ls "$FIX/remote/root/deploy/" | grep -q "^swap-hub.sh.bak-" && grep -q "an older swap-hub.sh" "$FIX/remote/root/deploy/"swap-hub.sh.bak-*' "a script that differs is replaced, the one that was there kept beside it"
@@ -138,6 +156,12 @@ yes '[ "$code" = 3 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "has no line for" "
 setup; rm "$FIX/release/$ARCHIVE"
 run; code=$?
 yes '[ "$code" = 3 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "answered 404" "$FIX/out"' "a release without the archive (exit $code)"
+
+printf '\na private release is had with the token gh has — which travels on stdin, in no argument\n'
+setup
+FAKE_PRIVATE=1 FAKE_TOKEN=ghp_aFakeTokenForTheSelfTest00000000000000 run; code=$?
+yes '[ "$code" = 0 ] && [ ! -e "$FIX/token_in_argv" ]' "the token reached curl through its config, and in no argument list (exit $code): $(tail -2 "$FIX/out" | tr '\n' ' ' | cut -c1-120)"
+yes '[ "$(wc -l < "$FIX/downloads" | tr -dc 0-9)" = 4 ]' "each file was asked for twice: without the token first, then with it"
 
 printf '\nthe tag has to be the release\n'
 setup; bash "$SCRIPT" --version 0.2.80 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?

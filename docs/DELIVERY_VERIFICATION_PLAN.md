@@ -874,7 +874,9 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 
 ### 验证
 
-全部闸门按 `build.yml` 与 `architecture.yml` 的顺序在本地各跑两遍（2026-12-25 12:16 – 12:48；第二遍是最终的树，只重跑后改动能碰到的）：
+全部闸门按 `build.yml` 与 `architecture.yml` 的顺序在本地跑了三遍（2026-12-25 12:16 – 12:48 两遍，第二遍只重跑后改动能碰到的；
+13:16 – 13:24 第三遍，是推上 `main` 的那棵树，全表重跑，数字与下表相同，架构检查对两个基线各跑一遍：`4c6589cb` 是 CI 这次的基线，
+`7c217cbf` 是上一版——两边都没有新增违规，388 处原样）：
 
 | 闸门 | 结果 |
 |---|---|
@@ -921,6 +923,13 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 `:app:testDebugUnitTest` 5203 条，0 失败 0 错误——其中有 `PromptWaitDecodingTest` 4 条、`PromptWaitRoutingTest` 2 条、
 `SessionStoreTest` 46 条、`PendingRowUnsettledWordsTest` 13 条、`ContractCoverageTest` 7 条；debug APK 产出，lint 通过。
 跑的是修过第四处之后、也就是要打标签的这棵树。
+
+**第五处，还是那一步。** 推上 `main`（`c2391b0a`）之后 `imports` 又倒在 `deploy-release.test.sh` 的两条锁用例上：锁的年龄用
+`stat -f %m` 读、失败了退到 `stat -c %Y`，而 GNU 的 `-f` 是"文件系统模式"——它打印一整段摘要再返回 1，摘要和回退的结果一起进了
+减法。`stage-release.test.sh` 里取权限位的 `stat -f %Lp` 是同一个错；只是那一步在第一个倒下的自测处就停了，它在 Linux 上一次都
+没跑过。改法：年龄改问 `find -mmin`（两边同一个意思），权限位改问 python3；CI 那一步改成七个全跑完再判。顺手把
+`stage-release.sh` 下载时可能带的 GitHub token 从参数列表里拿掉——先匿名取，取不到再用 token，而且走 curl 的配置走标准输入，
+`ps` 看不到（自测里加了一条"私有仓库"的场景；把 token 放回参数的写法验过，确实会倒）。这些改动之后本机七个自测重跑通过。
 
 没在本机验证的：Android 的 instrumentation（`connectedDebugAndroidTest`，要模拟器，只在 CI 里跑）、iOS；nginx 上真实的 `adopt`
 （首次部署 0.2.79 时才见真章）；真机弱网与线上观测。

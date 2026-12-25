@@ -103,7 +103,6 @@ for key in sys.argv[1].split("."):
 print(data if isinstance(data, str) else json.dumps(data))
 ' "$1" 2>/dev/null || printf 'null'
 }
-mtime_of() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
 # The token acceptance asks /api with is the one the Core itself runs with: CLI_API_TOKEN from the unit's
 # environment when a drop-in sets it, else the one in its settings.json — the Core reads them in that order, and a
 # token from the other source answers 401. It is handed to acceptance-restart.sh on stdin: in no argv, no log.
@@ -212,13 +211,14 @@ fi
 
 # ---------------------------------------------------------------- one release at a time
 # `mkdir` is atomic everywhere this runs (no flock: the self-test runs on a Mac). A lock left by a run that was
-# killed stops being one after an hour.
+# killed stops being one after an hour. Its age is asked of `find`, which says the same thing on BSD and GNU: the
+# first version read it with `stat -f %m` and fell back to `stat -c %Y` — on GNU, `-f` is file-system mode, so the
+# call printed a file-system summary and returned 1, and the summary went into the arithmetic (ubuntu, 2026-12-25).
 LOCK_DIR="$DEPLOY_DIR/.deploy-release.lock.d"
 mkdir -p "$DEPLOY_DIR"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    lock_age=$(( $(date +%s) - $(mtime_of "$LOCK_DIR") ))
-    [ "$lock_age" -gt 3600 ] || refuse "another deploy-release is running ($LOCK_DIR, ${lock_age}s old)"
-    say "dropping a lock left behind ${lock_age}s ago"
+    [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin +60 2>/dev/null)" ] || refuse "another deploy-release is running ($LOCK_DIR)"
+    say "dropping a lock left behind more than an hour ago"
     rm -rf "$LOCK_DIR"
     mkdir "$LOCK_DIR" 2>/dev/null || refuse "another deploy-release is running ($LOCK_DIR)"
 fi

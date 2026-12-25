@@ -133,14 +133,17 @@ jobs:
                   bun-version: 1.3.14
             - run: bun install --frozen-lockfile --ignore-scripts
             - name: Verify guarded cutover, rollback and the release order in temporary fixtures
+              # All seven run, whatever the one before did: a failing test used to end the step, and with it every
+              # test after it (2026-12-25 — deploy-release's failure meant stage-release's never ran on ubuntu).
               run: |
-                  python3 deploy/scripts/check-cutover.test.py
-                  bash deploy/scripts/swap-hub.test.sh
-                  bash deploy/scripts/swap-web.test.sh
-                  bash deploy/scripts/acceptance-restart.test.sh
-                  bash deploy/scripts/prune-hub.test.sh
-                  bash deploy/scripts/deploy-release.test.sh
-                  bash deploy/scripts/stage-release.test.sh
+                  failed=0
+                  for t in check-cutover.test.py swap-hub.test.sh swap-web.test.sh acceptance-restart.test.sh \
+                      prune-hub.test.sh deploy-release.test.sh stage-release.test.sh; do
+                      echo "::group::deploy/scripts/$t"
+                      case "$t" in *.py) python3 "deploy/scripts/$t" || failed=1 ;; *) bash "deploy/scripts/$t" || failed=1 ;; esac
+                      echo "::endgroup::"
+                  done
+                  exit $failed
             - name: Verify opposite approvals with lost acknowledgements and Core reopen
               run: bun e2e/continuity/approval-race.mjs
             - run: bun test scripts/architecture/graph.test.ts
