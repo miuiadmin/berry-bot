@@ -128,5 +128,33 @@ printf 'version=0.2.60\nstage_dir=%s\n' "$FIX/root/berry-stage-9" > "$FIX/root/d
 run --keep 1 --apply; code=$?
 yes '[ "$code" = 0 ] && [ -d "$FIX/root/.berry-bot/runtime/0.2.60" ] && [ -d "$FIX/root/.berry-bot/runtime/0.2.76" ] && [ ! -d "$FIX/root/.berry-bot/runtime/0.2.61" ]' "the live release's tools stay, a neighbour nobody runs goes, and the protected one takes no slot from the rest (exit $code): $(tail -1 "$FIX/out")"
 
+printf '\na database backup and the -wal / -shm beside it are one backup: kept and removed whole, and one of them takes one slot\n'
+# Seven backups as swap-hub.sh leaves them (2026-12-25 on the hub: the file, a -shm and a -wal), oldest first — older
+# than the single-file backup the scenarios before left, so that one is the newest.
+for i in 0 1 2 3 4 5 6; do
+    for suffix in "" -shm -wal; do
+        echo x > "$FIX/root/.berry-bot/berry.db.bak.set$i$suffix"
+        case "$suffix" in "") m=0 ;; -shm) m=5 ;; -wal) m=9 ;; esac
+        touch -t "2025122200$i$m" "$FIX/root/.berry-bot/berry.db.bak.set$i$suffix"
+    done
+done
+run --keep 5
+yes 'grep -q "db-backups: 8 found, past the newest 5: 3" "$FIX/out"' "eight backups are eight, not twenty-two files: $(grep 'db-backups:' "$FIX/out" | sed 's/^.*] //')"
+yes 'grep -q "dry run: 3 items" "$FIX/out" && grep -qE "^ +3 db-backups$" "$FIX/out"' "three backups to remove are three items: $(grep 'dry run:' "$FIX/out" | sed 's/^.*] //')"
+run --keep 5 --apply; code=$?
+yes '[ "$code" = 0 ]' "exit 0 (got $code): $(tail -1 "$FIX/out")"
+yes '[ ! -e "$FIX/root/.berry-bot/berry.db.bak.set0" ] && [ ! -e "$FIX/root/.berry-bot/berry.db.bak.set1-wal" ] && [ ! -e "$FIX/root/.berry-bot/berry.db.bak.set2-shm" ]' "the three oldest backups are gone whole — no -wal or -shm is left behind"
+yes 'for s in 3 4 5 6; do [ -f "$FIX/root/.berry-bot/berry.db.bak.set$s" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.set$s-wal" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.set$s-shm" ] || exit 1; done' "the five newest stay whole"
+yes '[ -f "$FIX/root/.berry-bot/berry.db.bak.06" ]' "a backup of a single file is one backup too"
+printf 'and one whose -wal was written a moment ago is in use: past the keep, it stays whole and takes a slot\n'
+# The -wal of set6 touched now, then a backup written after it: set6 is in use and the second newest, past the keep.
+touch "$FIX/root/.berry-bot/berry.db.bak.set6-wal"; sleep 1
+for suffix in "" -shm -wal; do echo x > "$FIX/root/.berry-bot/berry.db.bak.set7$suffix"; done
+run --keep 1 --apply; code=$?
+yes '[ "$code" = 0 ]' "exit 0 (got $code): $(tail -1 "$FIX/out")"
+yes '[ -f "$FIX/root/.berry-bot/berry.db.bak.set7" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.set7-wal" ]' "the newest backup takes the one slot"
+yes '[ -f "$FIX/root/.berry-bot/berry.db.bak.set6" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.set6-wal" ] && [ -f "$FIX/root/.berry-bot/berry.db.bak.set6-shm" ]' "the backup in use stays whole, past the keep"
+yes '[ ! -e "$FIX/root/.berry-bot/berry.db.bak.set5" ] && [ ! -e "$FIX/root/.berry-bot/berry.db.bak.set5-wal" ] && [ ! -e "$FIX/root/.berry-bot/berry.db.bak.set5-shm" ] && [ ! -e "$FIX/root/.berry-bot/berry.db.bak.06" ]' "every other one goes whole"
+
 printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'prune-hub.test.sh: every scenario held' || echo "prune-hub.test.sh: $failures FAILED" )"
 [ "$failures" -eq 0 ]

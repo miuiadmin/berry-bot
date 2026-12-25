@@ -12,9 +12,17 @@
 # anything modified in the last hour; and anything that does not match a pattern below. Dry-run is the default:
 # --apply is the second ask.
 #
+# A database backup is one item with the -wal and -shm beside it: pages can still be in the -wal, so a backup whose
+# -wal is gone is not the backup that was made. The three are kept and removed together and take one slot. The first
+# version counted each file (2026-12-25: on the hub, the newest five files were one whole backup and the sidecars of
+# the next — applying it would have left a single complete backup and orphaned -wal files).
+#
 # One kind is left out unless it is asked for by name: the OTA mirror's staging (/var/www/berry-ota/.incoming-*).
-# Nothing on the host serves it, but CI stages two platforms there as deltas, and what those are computed against
-# was never checked — --ota-staging puts it on the list.
+# Nothing on the host serves it — the verifier that promoted it (berry-ota.service) has been disabled since
+# 2026-12-16 — but CI stages two platforms there as deltas. Those are computed against the promoted directory of the
+# mirror's current version (/var/www/berry-ota/<version>/, read from latest/ota.json; deploy/scripts/ota-distribute.py),
+# not against a staging directory, and a missing staging only costs the next run a full transfer — checked 2026-12-25.
+# --ota-staging puts the staging directories older than a day on the list.
 #
 # Usage: bash deploy/scripts/prune-hub.sh [--keep N] [--apply] [--ota-staging] [--quiet]
 #        (PRUNE_ROOT prefixes every path, for the self-test)
@@ -31,7 +39,7 @@ while [ $# -gt 0 ]; do
         --apply) APPLY=1; shift ;;
         --ota-staging) OTA_STAGING=1; shift ;;
         --quiet) QUIET=1; shift ;;
-        -h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "prune-hub: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -105,8 +113,43 @@ add() {
         else
             [ -z "$(find "$path" -maxdepth 0 -mmin -60 2>/dev/null)" ] || continue
         fi
-        printf '%s\t%s\t%s\n' "$(size_of "$path")" "$kind" "$path" >>"$PLAN"
+        printf '%s\t%s\t%s\t1\n' "$(size_of "$path")" "$kind" "$path" >>"$PLAN"
     done <"$list"
+    say "$kind: $total found, past the newest $KEEP: $((total > KEEP ? total - KEEP : 0))"
+}
+
+# add, for files that only mean something together: $2 matches each file, and the files of one item share a name
+# that ends in nothing, -wal, -shm or -journal. One item is as old as its newest file, protected when any of its files
+# is, in use when any of its files was written in the last hour — and then it takes a slot and stays, as in add.
+add_sets() {
+    local kind="$1" pattern="$2" path base member total removed=0 first member_file
+    local groups="$WORK/groups"
+    : >"$groups"
+    local list="$WORK/set-list"
+    # ls sorts by time, newest first: an item's first appearance is at its newest file.
+    # shellcheck disable=SC2086
+    eval "ls -1dt $pattern 2>/dev/null" | sed '/^$/d' >"$list" || true
+    while IFS= read -r path; do
+        base="$(printf '%s\n' "$path" | sed -E 's/-(wal|shm|journal)$//')"
+        grep -qxF -- "$base" "$groups" || printf '%s\n' "$base" >>"$groups"
+    done <"$list"
+    total="$(wc -l <"$groups" | tr -d ' ')"
+    while IFS= read -r base; do
+        for member in "$base" "$base-wal" "$base-shm" "$base-journal"; do
+            [ -e "$member" ] && is_protected "$member" && continue 2
+        done
+        removed=$((removed + 1))
+        [ "$removed" -gt "$KEEP" ] || continue
+        for member in "$base" "$base-wal" "$base-shm" "$base-journal"; do
+            [ -e "$member" ] && [ -n "$(find "$member" -maxdepth 0 -mmin -60 2>/dev/null)" ] && continue 2
+        done
+        first=1
+        for member_file in "$base" "$base-wal" "$base-shm" "$base-journal"; do
+            [ -e "$member_file" ] || continue
+            printf '%s\t%s\t%s\t%s\n' "$(size_of "$member_file")" "$kind" "$member_file" "$first" >>"$PLAN"
+            first=0
+        done
+    done <"$groups"
     say "$kind: $total found, past the newest $KEEP: $((total > KEEP ? total - KEEP : 0))"
 }
 
@@ -115,7 +158,7 @@ add staged-binaries  "$DEPLOY/*.new"
 add deploy-backups   "$DEPLOY/*.bak-*"
 add bin-backups      "$BIN_DIR/*.bak.*"
 # Database backups, under whichever name the database had: swap-hub.sh leaves one a release, and they are all one kind.
-add db-backups       "$DATA/*.db.bak.*"
+add_sets db-backups  "$DATA/*.db.bak.*"
 # The tools (difft, ripgrep) each hub version unpacks at boot: 164 MB a version, written again whenever it boots.
 add hub-runtime      "$DATA/runtime/*"
 add dropin-backups   "$DROPINS/*.bak.*"
@@ -128,14 +171,14 @@ add published-builds "$PUBLISH/*"
 if [ "$OTA_STAGING" -eq 1 ]; then
     while IFS= read -r path; do
         is_protected "$path" && continue
-        printf '%s\t%s\t%s\n' "$(size_of "$path")" "ota-incoming" "$path" >>"$PLAN"
+        printf '%s\t%s\t%s\t1\n' "$(size_of "$path")" "ota-incoming" "$path" >>"$PLAN"
     done < <(find "$WWW/berry-ota" -maxdepth 1 -name '.incoming-*' -mtime +1 2>/dev/null || true)
     say "ota-staging: listed because --ota-staging was given; nothing on this host serves it, but CI's deltas may be computed against it"
 fi
 
 total_kib=0
-while IFS=$'\t' read -r kib _ _; do total_kib=$((total_kib + kib)); done <"$PLAN"
-count="$(wc -l <"$PLAN" | tr -d ' ')"
+count=0
+while IFS=$'\t' read -r kib _ _ item; do total_kib=$((total_kib + kib)); count=$((count + item)); done <"$PLAN"
 if [ "$count" -eq 0 ]; then
     say "nothing to remove"
     exit 0
@@ -143,18 +186,18 @@ fi
 
 if [ "$APPLY" -eq 0 ]; then
     say "dry run: $count items, $(human "$total_kib"). The largest:"
-    sort -rn "$PLAN" | head -15 | while IFS=$'\t' read -r kib kind path; do
+    sort -rn "$PLAN" | head -15 | while IFS=$'\t' read -r kib kind path _; do
         printf '  %6s  %-17s %s\n' "$(human "$kib")" "$kind" "${path#"$R"}"
     done
     say "by kind:"
-    cut -f2 "$PLAN" | sort | uniq -c | sort -rn | sed 's/^/  /'
+    awk -F'\t' '$4 { n[$2]++ } END { for (kind in n) printf "%8d %s\n", n[kind], kind }' "$PLAN" | sort -rn | sed 's/^/  /'
     say "nothing was removed. Run again with --apply to remove exactly these."
     exit 0
 fi
 
 say "applying: $count items, $(human "$total_kib")"
 removed_kib=0 failed=0
-while IFS=$'\t' read -r kib _ path; do
+while IFS=$'\t' read -r kib _ path _; do
     if [ -e "$path" ] || [ -L "$path" ]; then
         if rm -rf -- "$path"; then removed_kib=$((removed_kib + kib)); else
             printf '[prune-hub] could not remove %s\n' "$path" >&2; failed=$((failed + 1))

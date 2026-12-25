@@ -17,7 +17,7 @@
 | `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，临时目录内模拟进程和故障 |
 | `swap-web.sh` | 让 nginx 提供运行中的中枢内嵌的那份网页（`--adopt-core`，一次性；此后每次换中枢，网页自己跟着走）；经 `--public-url` 逐个文件问 nginx，重载后先等新配置生效（入口脚本，以及链里新加的上一版页面的文件），没回来的再问一次；问了两次仍有不是 200 的就判失败；中枢还留在盘上的前几版页面排在链的最前面——给不发布网页的旧中枢换 dist 时回滚 include，采用中枢自己的页面时 include 留在原处（旧 include 一个新文件都没有）。链上最多 6 个 root |
 | `verify-candidate.py` | 候选二进制在隔离的 `HOME` / `BERRY_HOME` / 数据库里启动两次：版本、摘要、`/health`、首页 200、匿名访问受保护路径 401 |
-| `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份（含改名前的 `hapi.db.bak.*`）、每个中枢版本启动时解包的运行时工具、不再被 nginx 引用的网页目录。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰。OTA 镜像的暂存（`/var/www/berry-ota/.incoming-*`）主机上没有任何东西在用，但 CI 的增量以什么为基准没核对过——`--ota-staging` 才把它列进来 |
+| `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份（含改名前的 `hapi.db.bak.*`；数据库备份连同它旁边的 `-wal` / `-shm` 算一份，整体保留或删除）、每个中枢版本启动时解包的运行时工具、不再被 nginx 引用的网页目录。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰。OTA 镜像的暂存（`/var/www/berry-ota/.incoming-*`）主机上没有任何东西在用（校验并发布它的 `berry-ota.service` 自 2026-12-16 起停用），CI 的增量以 `/var/www/berry-ota/<版本>/` 为基准、不以暂存为基准（2026-12-25 核对过）——仍然要 `--ota-staging` 才把一天以上的暂存列进来 |
 | `check-cutover.py` | 只读的空闲快照（`swap-hub.sh --require-idle` 用）。`lost` 行不算到期待投递：那是中枢自己的裁决，不会再发，设备也确认不了 |
 | `acceptance-restart.sh` | 验收：`/health` 版本、页面 bundle 是否带这一版、批量 plan 的 dryRun 不变量、单会话重启（唯一写操作，可选）；每步 PASS/FAIL/SKIP，任一 FAIL 退出码 1 |
 | `acceptance-restart.test.sh` | 上面的自测：假 `curl` + 一文件夹 fixture，20 个场景 / 57 条断言（含「批量不给 dryRun 就拒跑且不发任何请求」「设置文件整份当 token 会被拒」） |
@@ -190,7 +190,7 @@ sudo deploy/scripts/swap-web.sh --check --public-url https://berry.ucyy.cn
 ```bash
 bash deploy/scripts/prune-hub.sh              # 只列：件数、总大小、最大的几件、按类别
 bash deploy/scripts/prune-hub.sh --apply      # 按保留数（默认 5，或 BERRY_DEPLOY_KEEP）删
-bash deploy/scripts/prune-hub.sh --apply --ota-staging   # 连 OTA 镜像一天以上的暂存也删（先确认 ota-distribute 不再需要它）
+bash deploy/scripts/prune-hub.sh --apply --ota-staging   # 连 OTA 镜像一天以上的暂存也删（CI 的 delta 不以暂存为基准，少了只是下一轮全量再传）
 ```
 
 2026-12-25 磁盘 80 GB 用满，中枢停了两个半小时。每一次发布都留下一个暂存件、一个备份件、一个网页目录、一个暂存目录、
