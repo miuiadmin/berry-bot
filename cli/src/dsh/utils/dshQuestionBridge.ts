@@ -89,10 +89,12 @@ export interface DshQuestionBridge {
     ensure(): Promise<void>
 }
 
-export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
-    const preference = env.BERRY_DSH_NATIVE_QUESTIONS?.trim()
-    if (preference === '1') return true
-    if (preference === '0') return false
+/**
+ * Whether `env` resolves to the stock `dsh --profile acp` CLI shape (possibly
+ * with `--patch` overlays). Overlay bridges that patch the official profile
+ * may only ride this shape; an arbitrary adapter must opt in explicitly.
+ */
+export function isOfficialDshAcpProfile(env: NodeJS.ProcessEnv): boolean {
     const command = env.BERRY_DSH_ACP_COMMAND?.trim()
     const args = env.BERRY_DSH_ACP_ARGS_JSON?.trim()
     if (!command && !args) return true
@@ -119,6 +121,13 @@ export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
     } catch {
         return false
     }
+}
+
+export function shouldUseDshNativeQuestions(env: NodeJS.ProcessEnv): boolean {
+    const preference = env.BERRY_DSH_NATIVE_QUESTIONS?.trim()
+    if (preference === '1') return true
+    if (preference === '0') return false
+    return isOfficialDshAcpProfile(env)
 }
 
 export async function startDshQuestionBridge(handlers: {

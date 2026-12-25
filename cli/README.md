@@ -305,6 +305,7 @@ re-applies the stored permission mode and model.
 - `BERRY_DSH_ACP_COMMAND` - ACP server executable for `berry-bot dsh` (default: `dsh` with `--profile acp`).
 - `BERRY_DSH_ACP_CONFIG` - Optional config path for the configured DSH ACP server (`--config` with `BERRY_DSH_ACP_COMMAND`, `--patch` overlay on the default official CLI).
 - `BERRY_DSH_ACP_ARGS_JSON` - Optional JSON array of ACP server arguments.
+- `BERRY_DSH_STREAM_BRIDGE` - DSH live-stream sidecar bridge toggle (`0` disables, `1` forces). Defaults on for the official `dsh --profile acp` CLI: streams reasoning/text before the committed ACP message and surfaces model-retry, context-compaction and long tool-call generation notices.
 - `BERRY_HTTP_MCP_URL` - Default MCP target for `berry-bot mcp`.
 
 ### Runner

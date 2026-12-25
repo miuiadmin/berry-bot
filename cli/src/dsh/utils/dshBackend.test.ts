@@ -122,4 +122,39 @@ describe('createDshBackend spawn configuration', () => {
         const options = (backend as unknown as { options: { env: Record<string, string | undefined> } }).options
         expect(options.env.DSH_PERMISSION_MODE).toBe('danger-full-access')
     })
+
+    it('appends the sidecar overlay patches and passes their one-run credentials', () => {
+        const backend = createDshBackend(
+            { PATH: '/usr/bin', BERRY_DSH_STREAM_TOKEN: undefined, BERRY_DSH_QUESTIONS_TOKEN: undefined },
+            {
+                questionBridge: { patchPath: '/state/dsh-question/patch.yml', url: 'http://127.0.0.1:4100/question', token: 'q-token' },
+                assistantStream: { patchPath: '/state/dsh-stream/patch.yml', url: 'http://127.0.0.1:4101/stream', token: 's-token' },
+            }
+        )
+        const options = (backend as unknown as {
+            options: { args: string[]; env: Record<string, string | undefined> }
+        }).options
+        expect(options.args).toEqual([
+            '--profile', 'acp',
+            '--patch', '/state/dsh-question/patch.yml',
+            '--patch', '/state/dsh-stream/patch.yml',
+        ])
+        expect(options.env.BERRY_DSH_QUESTIONS_URL).toBe('http://127.0.0.1:4100/question')
+        expect(options.env.BERRY_DSH_QUESTIONS_TOKEN).toBe('q-token')
+        expect(options.env.BERRY_DSH_STREAM_URL).toBe('http://127.0.0.1:4101/stream')
+        expect(options.env.BERRY_DSH_STREAM_TOKEN).toBe('s-token')
+    })
+
+    it('adds only the assistant-stream overlay when the question bridge is off', () => {
+        const backend = createDshBackend({ PATH: '/usr/bin' }, {
+            assistantStream: { patchPath: '/state/dsh-stream/patch.yml', url: 'http://127.0.0.1:4101/stream', token: 's-token' }
+        })
+        const options = (backend as unknown as {
+            options: { args: string[]; env: Record<string, string | undefined> }
+        }).options
+        expect(options.args).toEqual(['--profile', 'acp', '--patch', '/state/dsh-stream/patch.yml'])
+        expect(options.env.BERRY_DSH_STREAM_URL).toBe('http://127.0.0.1:4101/stream')
+        expect(options.env.BERRY_DSH_STREAM_TOKEN).toBe('s-token')
+        expect(options.env.BERRY_DSH_QUESTIONS_URL).toBeUndefined()
+    })
 })

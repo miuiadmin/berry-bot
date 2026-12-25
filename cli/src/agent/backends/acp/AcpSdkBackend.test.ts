@@ -3679,3 +3679,50 @@ describe('AcpSdkBackend agentInfo.version and flushPendingMessageBuffers', () =>
         });
     });
 });
+
+describe('AcpSdkBackend sidecar live stream', () => {
+    it('routes snapshots/ends to the active prompt handler, flips taken and resets the silence mark', async () => {
+        const backend = new AcpSdkBackend({ command: 'agent' });
+        const internal = backend as unknown as {
+            activeSessionId: string | null;
+            isProcessingMessage: boolean;
+            messageHandler: unknown;
+            promptTakenListener: (() => void) | null;
+            promptActivityMark: (() => void) | null;
+            lastSessionUpdateAt: number;
+            sessionUpdateQueue: Promise<void>;
+        };
+        const handler = { handleLiveSnapshot: vi.fn(), handleLiveEnd: vi.fn() };
+        const taken = vi.fn();
+        const activity = vi.fn();
+        internal.activeSessionId = 's1';
+        internal.isProcessingMessage = true;
+        internal.messageHandler = handler;
+        internal.promptTakenListener = taken;
+        internal.promptActivityMark = activity;
+        internal.lastSessionUpdateAt = 0;
+
+        backend.handleLiveStreamUpdate('s1', { type: 'snapshot', attemptId: 'a1', text: 'hi' });
+        await internal.sessionUpdateQueue;
+        expect(handler.handleLiveSnapshot).toHaveBeenCalledWith({ attemptId: 'a1', text: 'hi' });
+        expect(taken).toHaveBeenCalledOnce();
+        expect(internal.promptTakenListener).toBeNull();
+        expect(activity).toHaveBeenCalledOnce();
+        expect(internal.lastSessionUpdateAt).toBeGreaterThan(0);
+
+        backend.handleLiveStreamUpdate('s1', { type: 'end', attemptId: 'a1', outcome: 'abandoned' });
+        await internal.sessionUpdateQueue;
+        expect(handler.handleLiveEnd).toHaveBeenCalledWith('a1', 'abandoned');
+        expect(taken).toHaveBeenCalledOnce();
+
+        // Wrong session, no in-flight prompt, or no handler: dropped silently.
+        backend.handleLiveStreamUpdate('other', { type: 'snapshot', attemptId: 'a2', text: 'x' });
+        await internal.sessionUpdateQueue;
+        expect(handler.handleLiveSnapshot).toHaveBeenCalledTimes(1);
+
+        internal.isProcessingMessage = false;
+        backend.handleLiveStreamUpdate('s1', { type: 'snapshot', attemptId: 'a2', text: 'x' });
+        await internal.sessionUpdateQueue;
+        expect(handler.handleLiveSnapshot).toHaveBeenCalledTimes(1);
+    });
+});

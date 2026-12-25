@@ -510,6 +510,20 @@ function splitToolContentImages(content: unknown): ToolContentImageSplit {
 
 export type AcpTextChunkMode = 'dedupe' | 'delta';
 
+/** Max characters carried by one sidecar live snapshot per kind (mirrors Claude's stream cap). */
+const MAX_LIVE_SNAPSHOT_CHARS = 64 * 1024;
+
+/**
+ * One live-stream snapshot from a sidecar tap (DSH `agent/assistant-stream`).
+ * `reasoning` / `text` are cumulative text for the attempt so far; omitted
+ * fields are unchanged since the previous snapshot.
+ */
+export type AcpLiveSnapshot = {
+    attemptId: string;
+    reasoning?: string;
+    text?: string;
+};
+
 function getSuffixPrefixOverlap(base: string, next: string): number {
     const maxOverlap = Math.min(base.length, next.length);
     for (let length = maxOverlap; length > 0; length -= 1) {
@@ -606,6 +620,17 @@ export class AcpMessageHandler {
     private lastReasoningSnapshotText = '';
     private reasoningSnapshotEmitted = false;
     private readonly textChunkMode: AcpTextChunkMode;
+    // Sidecar live-stream state (DSH assistant-stream tap; ACP itself only
+    // carries committed messages). `liveAttemptId` is the attempt whose live
+    // snapshots are open; the committed boundary reuses their ids so the
+    // settled rows replace the live bubbles in place.
+    private liveAttemptId: string | null = null;
+    private liveClosedAttemptId: string | null = null;
+    private liveCommitSeenAttemptId: string | null = null;
+    /** Attempt whose `end(committed)` arrived before its ACP committed chunks. */
+    private liveAwaitingCommitAttemptId: string | null = null;
+    private liveReasoning: { id: string; text: string; emittedText: string | null } | null = null;
+    private liveText: { id: string; text: string; emittedText: string | null } | null = null;
 
     private readonly onMessage: (message: AgentMessage) => void;
 
@@ -638,6 +663,7 @@ export class AcpMessageHandler {
         this.clearTextIdleFlushTimer();
         this.bufferedReasoning = [];
         this.resetReasoningState();
+        this.resetLiveStreamState();
         this.toolCalls.clear();
         this.nativeTools.clear();
         this.completedToolCallOrder.clear();
@@ -722,6 +748,8 @@ export class AcpMessageHandler {
             if (mode === 'boundary') {
                 this.textStreamId = null;
                 this.clearTextIdleFlushTimer();
+                this.emitLiveTextTerminal();
+                this.maybeSealLiveAttempt();
             }
             return;
         }
@@ -747,12 +775,13 @@ export class AcpMessageHandler {
         this.bufferedText = '';
         this.textStreamId = null;
         this.clearTextIdleFlushTimer();
-        if (isInternalEventJson(text)) {
-            return;
+        if (!isInternalEventJson(text)) {
+            this.onMessage(id
+                ? { type: 'text', text, id, streamSnapshot: true }
+                : { type: 'text', text });
         }
-        this.onMessage(id
-            ? { type: 'text', text, id, streamSnapshot: true }
-            : { type: 'text', text });
+        this.emitLiveTextTerminal();
+        this.maybeSealLiveAttempt();
     }
 
     /**
@@ -772,16 +801,25 @@ export class AcpMessageHandler {
      * in the web UI.
      */
     flushReasoning(): void {
+        const live = this.liveReasoning;
         if (this.bufferedReasoning.length === 0) {
+            this.emitLiveReasoningTerminal();
+            this.maybeSealLiveAttempt();
             return;
         }
         const text = this.bufferedReasoning.join('');
-        const id = this.reasoningSnapshotEmitted ? this.reasoningStreamId ?? undefined : undefined;
-        this.resetReasoningState();
-        if (text.trim().length === 0) {
-            return;
+        let id = this.reasoningSnapshotEmitted ? this.reasoningStreamId ?? undefined : undefined;
+        if (id === undefined && live !== null && live.emittedText !== null) {
+            id = live.id;
         }
-        this.onMessage(id ? { type: 'reasoning', text, id } : { type: 'reasoning', text });
+        this.resetReasoningState();
+        if (this.liveReasoning === live) {
+            this.liveReasoning = null;
+        }
+        if (text.trim().length > 0) {
+            this.onMessage(id ? { type: 'reasoning', text, id } : { type: 'reasoning', text });
+        }
+        this.maybeSealLiveAttempt();
     }
 
     /**
@@ -811,6 +849,7 @@ export class AcpMessageHandler {
         this.textStreamId = null;
         this.clearTextIdleFlushTimer();
         this.resetReasoningState();
+        this.resetLiveStreamState();
     }
 
     /**
@@ -856,6 +895,9 @@ export class AcpMessageHandler {
     }
 
     private appendTextChunk(text: string): void {
+        if (text) {
+            this.consumeLiveText();
+        }
         this.appendTextChunkContent(text);
         this.refreshTextIdleFlushTimer();
     }
@@ -906,6 +948,7 @@ export class AcpMessageHandler {
         if (!text) {
             return;
         }
+        this.consumeLiveReasoning();
         this.bufferedReasoning.push(text);
         if (!this.reasoningStreamId) {
             this.reasoningStreamId = randomUUID();
@@ -950,6 +993,169 @@ export class AcpMessageHandler {
         this.lastReasoningSnapshotAt = null;
         this.lastReasoningSnapshotText = '';
         this.reasoningSnapshotEmitted = false;
+    }
+
+    /**
+     * Ingest one sidecar live-stream snapshot (DSH `agent/assistant-stream`
+     * tap). Unlike `handleUpdate`, this is not an ACP notification: the ACP
+     * wire only carries committed messages, so a model step would otherwise
+     * be silent in Berry Bot until it finished. Snapshots carry cumulative
+     * reasoning/text for the attempt; each kind streams growing `live: true`
+     * snapshots under one stable attempt id. When the committed
+     * `agent_thought_chunk` / `agent_message_chunk` arrives, the boundary
+     * flush reuses that same id, so the settled row replaces its live bubble
+     * in place (the same protocol as Claude's streamSnapshots).
+     */
+    handleLiveSnapshot(snapshot: AcpLiveSnapshot): void {
+        if (!this.acceptingUpdates) return;
+        const attemptId = snapshot.attemptId;
+        if (!attemptId || attemptId === this.liveClosedAttemptId || attemptId === this.liveCommitSeenAttemptId) {
+            return;
+        }
+        // Once the attempt's end(committed) is here, its ACP committed chunks
+        // are on the wire and this handler must consume live state for THAT
+        // attempt. A fast next step's snapshots can cross the stdio/HTTP
+        // channels and arrive first; dropping them until the commit settles
+        // keeps settled ids from being paired with the wrong attempt.
+        if (this.liveAwaitingCommitAttemptId !== null) return;
+        if (this.liveAttemptId !== attemptId) {
+            if (this.liveAttemptId !== null) this.finishLiveAttempt(true);
+            if (attemptId === this.liveClosedAttemptId) return;
+            this.liveAttemptId = attemptId;
+        }
+        if (typeof snapshot.reasoning === 'string') {
+            const text = snapshot.reasoning.slice(0, MAX_LIVE_SNAPSHOT_CHARS);
+            const id = this.liveStreamId(attemptId, 'reasoning');
+            if (!this.liveReasoning || this.liveReasoning.id !== id) {
+                this.liveReasoning = { id, text, emittedText: null };
+            } else {
+                this.liveReasoning.text = text;
+            }
+            this.emitLiveReasoningSnapshot();
+        }
+        if (typeof snapshot.text === 'string') {
+            const text = snapshot.text.slice(0, MAX_LIVE_SNAPSHOT_CHARS);
+            const id = this.liveStreamId(attemptId, 'text');
+            if (!this.liveText || this.liveText.id !== id) {
+                this.liveText = { id, text, emittedText: null };
+            } else {
+                this.liveText.text = text;
+            }
+            this.emitLiveTextSnapshot();
+        }
+    }
+
+    /**
+     * The sidecar says the attempt settled. `committed` leaves the live
+     * bubbles in place for the ACP committed chunks that follow; `abandoned`
+     * (failed/cancelled attempt, never on the ACP wire) finalizes them as
+     * terminal snapshots so no bubble stays spinning into the retry.
+     */
+    handleLiveEnd(attemptId: string, outcome: 'committed' | 'abandoned'): void {
+        if (!attemptId || attemptId === this.liveClosedAttemptId) return;
+        if (this.liveAttemptId !== attemptId) return;
+        if (outcome === 'abandoned') {
+            this.finishLiveAttempt(true);
+        } else {
+            this.liveAwaitingCommitAttemptId = attemptId;
+        }
+    }
+
+    private liveStreamId(attemptId: string, kind: 'reasoning' | 'text'): string {
+        return `dsh-live:${attemptId}:${kind}`;
+    }
+
+    private noteLiveCommit(): void {
+        if (this.liveAttemptId !== null) this.liveCommitSeenAttemptId = this.liveAttemptId;
+    }
+
+    private consumeLiveReasoning(): void {
+        this.noteLiveCommit();
+        const live = this.liveReasoning;
+        if (!live) return;
+        if (live.emittedText !== null) {
+            this.reasoningStreamId = live.id;
+            this.reasoningSnapshotEmitted = true;
+        }
+        this.liveReasoning = null;
+    }
+
+    private consumeLiveText(): void {
+        this.noteLiveCommit();
+        const live = this.liveText;
+        if (!live) return;
+        if (live.emittedText !== null) {
+            this.textStreamId = live.id;
+        }
+        this.liveText = null;
+    }
+
+    private emitLiveReasoningSnapshot(): void {
+        const live = this.liveReasoning;
+        if (!live || live.emittedText === live.text) return;
+        if (live.text.trim().length === 0) return;
+        live.emittedText = live.text;
+        this.onMessage({ type: 'reasoning', text: live.text, id: live.id, live: true });
+    }
+
+    private emitLiveTextSnapshot(): void {
+        const live = this.liveText;
+        if (!live || live.emittedText === live.text) return;
+        const text = live.text;
+        if (!text) return;
+        if (mayBeUnfinishedControlEnvelope(text) || isInternalEventJson(text) || parseRateLimitText(text)) return;
+        live.emittedText = text;
+        this.onMessage({ type: 'text', text, id: live.id, streamSnapshot: true, live: true });
+    }
+
+    private emitLiveReasoningTerminal(): void {
+        const live = this.liveReasoning;
+        if (!live) return;
+        this.liveReasoning = null;
+        if (live.emittedText === null || live.text.trim().length === 0) return;
+        this.onMessage({ type: 'reasoning', text: live.text, id: live.id });
+    }
+
+    private emitLiveTextTerminal(): void {
+        const live = this.liveText;
+        if (!live) return;
+        this.liveText = null;
+        if (live.emittedText === null || !live.text || isInternalEventJson(live.text) || parseRateLimitText(live.text)) return;
+        this.onMessage({ type: 'text', text: live.text, id: live.id, streamSnapshot: true });
+    }
+
+    private finishLiveAttempt(emitTerminal: boolean): void {
+        const attemptId = this.liveAttemptId;
+        if (attemptId === null) return;
+        if (emitTerminal) {
+            this.emitLiveReasoningTerminal();
+            this.emitLiveTextTerminal();
+        }
+        this.liveReasoning = null;
+        this.liveText = null;
+        this.liveClosedAttemptId = attemptId;
+        if (this.liveCommitSeenAttemptId === attemptId) this.liveCommitSeenAttemptId = null;
+        if (this.liveAwaitingCommitAttemptId === attemptId) this.liveAwaitingCommitAttemptId = null;
+        this.liveAttemptId = null;
+    }
+
+    private maybeSealLiveAttempt(): void {
+        if (this.liveAttemptId === null) return;
+        if (this.liveReasoning !== null || this.liveText !== null) return;
+        const attemptId = this.liveAttemptId;
+        this.liveClosedAttemptId = attemptId;
+        if (this.liveCommitSeenAttemptId === attemptId) this.liveCommitSeenAttemptId = null;
+        if (this.liveAwaitingCommitAttemptId === attemptId) this.liveAwaitingCommitAttemptId = null;
+        this.liveAttemptId = null;
+    }
+
+    private resetLiveStreamState(): void {
+        this.liveAttemptId = null;
+        this.liveClosedAttemptId = null;
+        this.liveCommitSeenAttemptId = null;
+        this.liveAwaitingCommitAttemptId = null;
+        this.liveReasoning = null;
+        this.liveText = null;
     }
 
     async handleUpdate(update: unknown): Promise<void> {

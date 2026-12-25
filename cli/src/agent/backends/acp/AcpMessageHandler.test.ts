@@ -3733,3 +3733,157 @@ describe('AcpMessageHandler dsh parity (kind other + inline tool-result images)'
         expect(defaultHandler.getTrackedToolCallCounts()).toEqual({ toolCalls: 0, nativeTools: 0 });
     });
 });
+
+describe('AcpMessageHandler sidecar live stream (DSH assistant-stream tap)', () => {
+    it('streams growing live snapshots and settles them under the same stream ids', async () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', reasoning: 'thinking ' });
+        handler.handleLiveSnapshot({ attemptId: 'a1', reasoning: 'thinking more', text: 'answer ' });
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'answer complete' });
+
+        expect(messages).toEqual([
+            { type: 'reasoning', text: 'thinking ', id: 'dsh-live:a1:reasoning', live: true },
+            { type: 'reasoning', text: 'thinking more', id: 'dsh-live:a1:reasoning', live: true },
+            { type: 'text', text: 'answer ', id: 'dsh-live:a1:text', streamSnapshot: true, live: true },
+            { type: 'text', text: 'answer complete', id: 'dsh-live:a1:text', streamSnapshot: true, live: true }
+        ]);
+
+        // The committed ACP message arrives after the stream ends: its flush
+        // reuses the live ids, so the hub/web replace the live rows in place.
+        await handler.handleUpdate({
+            sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentThoughtChunk,
+            content: { type: 'text', text: 'thinking more' }
+        });
+        await handler.handleUpdate({
+            sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
+            content: { type: 'text', text: 'answer complete' }
+        });
+        handler.flushText();
+
+        expect(messages).toHaveLength(6);
+        expect(messages[4]).toEqual({ type: 'reasoning', text: 'thinking more', id: 'dsh-live:a1:reasoning' });
+        expect(messages[5]).toEqual({
+            type: 'text',
+            text: 'answer complete',
+            id: 'dsh-live:a1:text',
+            streamSnapshot: true
+        });
+
+        // A late snapshot for the settled attempt never resurrects a live bubble.
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'answer complete late' });
+        handler.drainBuffers();
+        expect(messages).toHaveLength(6);
+    });
+
+    it('finalizes live bubbles when the attempt is abandoned and ignores its late frames', () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', reasoning: 'plan', text: 'partial' });
+        handler.handleLiveEnd('a1', 'abandoned');
+
+        expect(messages).toEqual([
+            { type: 'reasoning', text: 'plan', id: 'dsh-live:a1:reasoning', live: true },
+            { type: 'text', text: 'partial', id: 'dsh-live:a1:text', streamSnapshot: true, live: true },
+            { type: 'reasoning', text: 'plan', id: 'dsh-live:a1:reasoning' },
+            { type: 'text', text: 'partial', id: 'dsh-live:a1:text', streamSnapshot: true }
+        ]);
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'late for abandoned' });
+        expect(messages).toHaveLength(4);
+
+        // A retry is a brand-new attempt with its own ids.
+        handler.handleLiveSnapshot({ attemptId: 'a2', text: 'retry answer' });
+        expect(messages[4]).toEqual({
+            type: 'text',
+            text: 'retry answer',
+            id: 'dsh-live:a2:text',
+            streamSnapshot: true,
+            live: true
+        });
+    });
+
+    it('finalizes open live bubbles on drain when no committed message arrives', () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', reasoning: 'plan', text: 'partial' });
+        handler.drainBuffers();
+
+        expect(messages).toEqual([
+            { type: 'reasoning', text: 'plan', id: 'dsh-live:a1:reasoning', live: true },
+            { type: 'text', text: 'partial', id: 'dsh-live:a1:text', streamSnapshot: true, live: true },
+            { type: 'reasoning', text: 'plan', id: 'dsh-live:a1:reasoning' },
+            { type: 'text', text: 'partial', id: 'dsh-live:a1:text', streamSnapshot: true }
+        ]);
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'late' });
+        expect(messages).toHaveLength(4);
+    });
+
+    it('does not stream control envelopes or rate-limit payloads as live text', () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({
+            attemptId: 'a1',
+            text: '{"type":"output","data":{"parentUuid":null,"sessionId":"s","userType":"external"}}'
+        });
+        handler.handleLiveSnapshot({
+            attemptId: 'a1',
+            text: '{"type":"output","data":{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}}'
+        });
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: '{"type":"outp' });
+        expect(messages).toEqual([]);
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'visible answer' });
+        expect(messages).toEqual([
+            { type: 'text', text: 'visible answer', id: 'dsh-live:a1:text', streamSnapshot: true, live: true }
+        ]);
+    });
+
+    it('a new attempt closes any still-open live bubbles from a superseded attempt', () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', reasoning: 'first' });
+        handler.handleLiveSnapshot({ attemptId: 'a2', reasoning: 'second' });
+
+        expect(messages).toEqual([
+            { type: 'reasoning', text: 'first', id: 'dsh-live:a1:reasoning', live: true },
+            { type: 'reasoning', text: 'first', id: 'dsh-live:a1:reasoning' },
+            { type: 'reasoning', text: 'second', id: 'dsh-live:a2:reasoning', live: true }
+        ]);
+    });
+
+    it('holds next-attempt snapshots until the previous committed attempt settles', async () => {
+        const messages: AgentMessage[] = [];
+        const handler = new AcpMessageHandler((message) => messages.push(message));
+
+        handler.handleLiveSnapshot({ attemptId: 'a1', text: 'first' });
+        handler.handleLiveEnd('a1', 'committed');
+        // Cross-channel race: a2's snapshot arrives before a1's ACP committed
+        // chunks. It must not displace a1's live stream id.
+        handler.handleLiveSnapshot({ attemptId: 'a2', text: 'second' });
+        expect(messages).toHaveLength(1);
+
+        await handler.handleUpdate({
+            sessionUpdate: ACP_SESSION_UPDATE_TYPES.agentMessageChunk,
+            content: { type: 'text', text: 'first' }
+        });
+        handler.flushText();
+
+        expect(messages).toEqual([
+            { type: 'text', text: 'first', id: 'dsh-live:a1:text', streamSnapshot: true, live: true },
+            { type: 'text', text: 'first', id: 'dsh-live:a1:text', streamSnapshot: true }
+        ]);
+
+        // Once a1 settled, a2's live stream is admitted normally.
+        handler.handleLiveSnapshot({ attemptId: 'a2', text: 'second' });
+        expect(messages).toHaveLength(3);
+        expect(messages[2]).toEqual({
+            type: 'text', text: 'second', id: 'dsh-live:a2:text', streamSnapshot: true, live: true
+        });
+    });
+});

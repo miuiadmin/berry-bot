@@ -82,16 +82,38 @@ export function dshPermissionModeEnvOverlay(
 
 export function createDshBackend(
     env: NodeJS.ProcessEnv = process.env,
-    opts: { permissionMode?: string; questionBridge?: { patchPath: string; url: string; token: string } } = {}
+    opts: {
+        permissionMode?: string
+        questionBridge?: { patchPath: string; url: string; token: string }
+        /**
+         * Berry's assistant-stream sidecar bridge: a `--patch` overlay that
+         * taps DSH's in-process `agent/assistant-stream` + `session/event`
+         * and posts live snapshots / progress notices to a local HTTP server.
+         * Never present for custom adapters unless explicitly enabled.
+         */
+        assistantStream?: { patchPath: string; url: string; token: string }
+    } = {}
 ): AcpSdkBackend {
     const { command, args } = resolveDshAcpCommand(env)
+    const bridgeArgs = [
+        ...(opts.questionBridge ? ['--patch', opts.questionBridge.patchPath] : []),
+        ...(opts.assistantStream ? ['--patch', opts.assistantStream.patchPath] : []),
+    ]
     return new AcpSdkBackend({
         command,
-        args: opts.questionBridge ? [...args, '--patch', opts.questionBridge.patchPath] : args,
-        env: filterEnv({ ...env, ...dshPermissionModeEnvOverlay(opts.permissionMode, env), ...(opts.questionBridge ? {
-            BERRY_DSH_QUESTIONS_URL: opts.questionBridge.url,
-            BERRY_DSH_QUESTIONS_TOKEN: opts.questionBridge.token,
-        } : {}) }),
+        args: [...args, ...bridgeArgs],
+        env: filterEnv({
+            ...env,
+            ...dshPermissionModeEnvOverlay(opts.permissionMode, env),
+            ...(opts.questionBridge ? {
+                BERRY_DSH_QUESTIONS_URL: opts.questionBridge.url,
+                BERRY_DSH_QUESTIONS_TOKEN: opts.questionBridge.token,
+            } : {}),
+            ...(opts.assistantStream ? {
+                BERRY_DSH_STREAM_URL: opts.assistantStream.url,
+                BERRY_DSH_STREAM_TOKEN: opts.assistantStream.token,
+            } : {}),
+        }),
         flavor: 'dsh',
         // Verified against the DSH 0.2.2-rc.1 source: session/cancel is a
         // NOTIFICATION that cancels the in-flight prompt and KEEPS both the

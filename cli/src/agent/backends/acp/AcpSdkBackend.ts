@@ -74,6 +74,17 @@ export type AcpModelDescriptor = {
  */
 export type AcpCancelMode = 'standard' | 'close-fallback';
 
+/**
+ * One sidecar live-stream message for the in-flight prompt (DSH's
+ * `agent/assistant-stream` tap): cumulative reasoning/text snapshots while the
+ * model is still streaming, or the attempt's terminal outcome. The ACP wire
+ * itself only carries the committed message, so these arrive over the
+ * launcher's local bridge instead of `session/update`.
+ */
+export type AcpLiveStreamUpdate =
+    | { type: 'snapshot'; attemptId: string; reasoning?: string; text?: string }
+    | { type: 'end'; attemptId: string; outcome: 'committed' | 'abandoned' };
+
 export type AcpSessionModelsMetadata = {
     availableModels: AcpModelDescriptor[];
     currentModelId: string | null;
@@ -1950,6 +1961,45 @@ export class AcpSdkBackend implements AgentBackend {
         ) {
             this.autoPermissionModeEnabled = params.auto_permission_mode_enabled === true;
         }
+    }
+
+    /**
+     * Apply one sidecar live-stream snapshot/end to the in-flight prompt.
+     * Ordering with ACP `session/update` is preserved through the same
+     * `sessionUpdateQueue`; health marks (`promptActivityMark`), the prompt
+     * "taken" signal and the handler's live-bubble ids behave exactly as for
+     * an ACP update arriving on the wire.
+     */
+    handleLiveStreamUpdate(sessionId: string, live: AcpLiveStreamUpdate): void {
+        if (!this.activeSessionId || sessionId !== this.activeSessionId) return;
+        if (!this.isProcessingMessage) return;
+        const handler = this.messageHandler;
+        if (!handler) return;
+        this.lastSessionUpdateAt = Date.now();
+        this.promptActivityMark?.();
+        if (live.type === 'snapshot' && this.promptTakenListener) {
+            const listener = this.promptTakenListener;
+            this.promptTakenListener = null;
+            listener();
+        }
+        this.sessionUpdateQueue = this.sessionUpdateQueue
+            .then(() => {
+                if (live.type === 'snapshot') {
+                    handler.handleLiveSnapshot({
+                        attemptId: live.attemptId,
+                        ...(live.reasoning === undefined ? {} : { reasoning: live.reasoning }),
+                        ...(live.text === undefined ? {} : { text: live.text })
+                    });
+                } else {
+                    handler.handleLiveEnd(live.attemptId, live.outcome);
+                }
+            })
+            .catch((error) => {
+                logger.debug(
+                    '[AcpSdkBackend] live stream update failed:',
+                    error instanceof Error ? error.message : String(error)
+                );
+            });
     }
 
     /**

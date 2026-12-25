@@ -3155,6 +3155,11 @@ describe('DshRemoteLauncher', () => {
             url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/question$/),
             token: expect.any(String),
         })
+        expect(harness.createCalls[0].opts?.assistantStream).toEqual({
+            patchPath: expect.stringMatching(/berry-bot-dsh-stream-.*[\\/]patch\.yml$/),
+            url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/stream$/),
+            token: expect.any(String),
+        })
         expect(harness.newSessionCalls[0]).toEqual({
             cwd: '/tmp/dsh-test',
             mcpServers: [{
@@ -4062,4 +4067,97 @@ describe('DshRemoteLauncher', () => {
             }
         })
     })
+    it('routes sidecar live frames to the live backend and paces retry/compaction notices', () => {
+        const session = createSessionWithMode()
+        let now = 1_000_000
+        const launcher = new DshRemoteLauncher(session as never, { now: () => now })
+        const internal = launcher as unknown as {
+            acpSessionId: string | null
+            backend: { handleLiveStreamUpdate: ReturnType<typeof vi.fn> } | null
+            handleDshAssistantStreamEvent: (event: unknown) => void
+        }
+        const backend = { handleLiveStreamUpdate: vi.fn() }
+        internal.acpSessionId = 'dsh-session-1'
+        internal.backend = backend
+        const events = session.sendSessionEvent as ReturnType<typeof vi.fn>
+        events.mockClear()
+
+        internal.handleDshAssistantStreamEvent({
+            type: 'snapshot', sessionId: 'dsh-session-1', attemptId: 'a1', reasoning: 'r', text: 't'
+        })
+        expect(backend.handleLiveStreamUpdate).toHaveBeenCalledWith('dsh-session-1', {
+            type: 'snapshot', attemptId: 'a1', reasoning: 'r', text: 't'
+        })
+        internal.handleDshAssistantStreamEvent({
+            type: 'end', sessionId: 'dsh-session-1', attemptId: 'a1', outcome: 'abandoned'
+        })
+        expect(backend.handleLiveStreamUpdate).toHaveBeenLastCalledWith('dsh-session-1', {
+            type: 'end', attemptId: 'a1', outcome: 'abandoned'
+        })
+        // Frames for another session never touch the live backend.
+        internal.handleDshAssistantStreamEvent({ type: 'snapshot', sessionId: 'other', attemptId: 'a2', text: 'x' })
+        expect(backend.handleLiveStreamUpdate).toHaveBeenCalledTimes(2)
+
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1',
+            notice: { kind: 'model-retry', retry: 1, maxRetries: 5, delayMs: 500, code: 'SERVER', message: 'overloaded' }
+        })
+        expect(events).toHaveBeenLastCalledWith({
+            type: 'message',
+            message: 'DSH model request failed (SERVER: overloaded); retrying 1/5 in 1s.'
+        })
+        const callsAfterRetry = events.mock.calls.length
+        now += 3999
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1',
+            notice: { kind: 'model-retry', retry: 2, maxRetries: 5, delayMs: 1000, code: 'SERVER', message: 'overloaded' }
+        })
+        expect(events).toHaveBeenCalledTimes(callsAfterRetry)
+        // A visible snapshot makes the next retry notice news again immediately.
+        internal.handleDshAssistantStreamEvent({ type: 'snapshot', sessionId: 'dsh-session-1', attemptId: 'a2', text: 'hi' })
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1',
+            notice: { kind: 'model-retry', retry: 3, maxRetries: 5, delayMs: 2000 }
+        })
+        expect(events).toHaveBeenCalledTimes(callsAfterRetry + 1)
+        expect(events).toHaveBeenLastCalledWith({
+            type: 'message', message: 'DSH model request failed; retrying 3/5 in 2s.'
+        })
+
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1', notice: { kind: 'compaction-start' }
+        })
+        expect(events).toHaveBeenLastCalledWith({
+            type: 'message',
+            message: 'DSH is compacting the conversation context; replies will resume after it finishes.'
+        })
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1', notice: { kind: 'compaction-end', error: 'summary failed' }
+        })
+        expect(events).toHaveBeenLastCalledWith({
+            type: 'message', message: 'DSH context compaction failed: summary failed'
+        })
+
+        internal.handleDshAssistantStreamEvent({
+            type: 'notice', sessionId: 'dsh-session-1',
+            notice: { kind: 'tool-call-preparing', name: 'apply_patch', chars: 12345, elapsedMs: 7000 }
+        })
+        expect(events).toHaveBeenLastCalledWith({
+            type: 'message',
+            message: 'DSH is still composing a tool call (apply_patch): 12,345 characters of arguments streamed over 7s without committing yet.'
+        })
+    })
+
+    it('keeps the assistant-stream overlay off when BERRY_DSH_STREAM_BRIDGE=0', async () => {
+        vi.stubEnv('BERRY_DSH_STREAM_BRIDGE', '0')
+        const session = createSessionWithMode()
+        const launcher = new DshRemoteLauncher(session as never)
+
+        await launcher.launch()
+
+        expect(harness.createCalls[0].opts?.assistantStream).toBeUndefined()
+        expect(harness.createCalls[0].env?.BERRY_DSH_STREAM_URL).toBeUndefined()
+        expect(harness.createCalls[0].env?.BERRY_DSH_STREAM_TOKEN).toBeUndefined()
+    })
+
 })

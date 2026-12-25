@@ -24,6 +24,13 @@ import { isPeerToolsDisabled, withPeerToolsPreference } from '@/modules/common/p
 import { createDshBackend } from './utils/dshBackend'
 import { shouldUseDshNativeQuestions, startDshQuestionBridge, type DshQuestionBridge } from './utils/dshQuestionBridge'
 import {
+    shouldUseDshAssistantStream,
+    startDshAssistantStreamBridge,
+    type DshAssistantStreamBridge,
+    type DshAssistantStreamEvent,
+    type DshAssistantStreamNotice
+} from './utils/dshAssistantStreamBridge'
+import {
     managedDshOverlayPath,
     withCatalogDshOverlayEnv,
     withDshManagedModelConfigEnv,
@@ -184,6 +191,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
     private happyServer: { stop: () => void } | null = null
     private questionBridge: DshQuestionBridge | null = null
     private readonly questionTokens = new WeakMap<NonNullable<DshRemoteLauncher['backend']>, string>()
+    /** DSH live-stream sidecar bridge (`agent/assistant-stream` + retry/compaction notices). */
+    private assistantStreamBridge: DshAssistantStreamBridge | null = null
+    private readonly assistantStreamTokens = new WeakMap<NonNullable<DshRemoteLauncher['backend']>, string>()
+    /** Minimum-interval pacing for the sidecar's progress notices (retry can fire per backoff step). */
+    private readonly streamNoticeSaidAt = new Map<string, number>()
     /** ACP form of the berry-bot MCP bridge servers (name/command/args/env). */
     private acpMcpServers: McpServerStdio[] = []
     /** Answers, right before a message is dispatched, whether the dsh child
@@ -475,6 +487,23 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                 if (process.env.BERRY_DSH_NATIVE_QUESTIONS?.trim() === '1') throw new Error('Failed to start the required native DSH question bridge', { cause: error })
                 logger.warn('[dsh-acp] native question bridge unavailable; using the MCP fallback', error)
                 this.session.sendSessionEvent({ type: 'message', message: 'Native DSH questions are unavailable in this session; fallback question cards may time out.' })
+            }
+        }
+        if (shouldUseDshAssistantStream(process.env)) {
+            try {
+                this.assistantStreamBridge = await startDshAssistantStreamBridge({
+                    authorize: (token, sessionId) => !!this.backend && !this.shouldExit
+                        && !this.abortController.signal.aborted && !this.abortCompletion
+                        && this.assistantStreamTokens.get(this.backend) === token
+                        && (sessionId === undefined || sessionId === this.acpSessionId),
+                    onEvent: (event) => this.handleDshAssistantStreamEvent(event),
+                }, {
+                    // Same stable-state-directory lesson as the question bridge:
+                    // system tmp cleanup must not delete patch.yml mid-session.
+                    baseDir: join(configuration.happyHomeDir, 'dsh-assistant-stream'),
+                })
+            } catch (error) {
+                logger.warn('[dsh-acp] assistant stream bridge unavailable; live token streaming stays off', error)
             }
         }
         const { server: happyServer, mcpServers } = await buildBerryMcpBridge(this.session.client, {
@@ -1286,12 +1315,79 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
     private createBackend(env: NodeJS.ProcessEnv): NonNullable<DshRemoteLauncher['backend']> {
         const bridge = this.questionBridge
         const token = bridge ? randomUUID() : null
+        const streamBridge = this.assistantStreamBridge
+        const streamToken = streamBridge ? randomUUID() : null
         const backend = createDshBackend(env, {
             permissionMode: this.opts.permissionMode,
             ...(bridge && token ? { questionBridge: { patchPath: bridge.patchPath, url: bridge.url, token } } : {}),
+            ...(streamBridge && streamToken ? {
+                assistantStream: { patchPath: streamBridge.patchPath, url: streamBridge.url, token: streamToken }
+            } : {}),
         })
         if (token) this.questionTokens.set(backend, token)
+        if (streamToken) this.assistantStreamTokens.set(backend, streamToken)
         return backend
+    }
+
+    /** Route one sidecar live frame: snapshots/ends to the ACP backend; notices to the transcript. */
+    private handleDshAssistantStreamEvent(event: DshAssistantStreamEvent): void {
+        if (event.type === 'notice') {
+            this.sayDshStreamNotice(event.sessionId, event.notice)
+            return
+        }
+        if (event.sessionId !== this.acpSessionId) return
+        const live = event.type === 'snapshot'
+            ? {
+                type: 'snapshot' as const,
+                attemptId: event.attemptId,
+                ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }),
+                ...(event.text === undefined ? {} : { text: event.text }),
+            }
+            : { type: 'end' as const, attemptId: event.attemptId, outcome: event.outcome }
+        const backend = this.backend
+        const applyLive = backend?.handleLiveStreamUpdate
+        if (backend && typeof applyLive === 'function') {
+            applyLive.call(backend, event.sessionId, live)
+        }
+        if (event.type === 'snapshot') {
+            // A visible answer delta makes an earlier retry/tool notice stale.
+            this.streamNoticeSaidAt.delete('model-retry')
+            this.streamNoticeSaidAt.delete('tool-preparing')
+        }
+    }
+
+    private sayDshStreamNotice(sessionId: string, notice: DshAssistantStreamNotice): void {
+        if (this.shouldExit || sessionId !== this.acpSessionId) return
+        const now = this.now()
+        const paced = (kind: string, minMs: number): boolean => {
+            const last = this.streamNoticeSaidAt.get(kind)
+            if (last !== undefined && now - last < minMs) return false
+            this.streamNoticeSaidAt.set(kind, now)
+            return true
+        }
+        let message: string | null = null
+        if (notice.kind === 'model-retry') {
+            const attempt = notice.maxRetries > 0 ? `${notice.retry}/${notice.maxRetries}` : String(notice.retry)
+            const details = [notice.code, notice.message?.trim().slice(0, 160)].filter((part): part is string => !!part)
+            const detail = details.length > 0 ? ` (${details.join(': ')})` : ''
+            const wait = notice.delayMs > 0 ? ` in ${Math.max(1, Math.round(notice.delayMs / 1000))}s` : ''
+            if (!paced('model-retry', 4000)) return
+            message = `DSH model request failed${detail}; retrying ${attempt}${wait}.`
+        } else if (notice.kind === 'compaction-start') {
+            if (!paced('compaction', 10_000)) return
+            message = 'DSH is compacting the conversation context; replies will resume after it finishes.'
+        } else if (notice.kind === 'compaction-end') {
+            if (!paced('compaction-error', 10_000)) return
+            message = `DSH context compaction failed: ${notice.error}`
+        } else if (notice.kind === 'tool-call-preparing') {
+            if (!paced('tool-preparing', 5_000)) return
+            const name = notice.name ? ` (${notice.name})` : ''
+            const seconds = Math.max(1, Math.round(notice.elapsedMs / 1000))
+            message = `DSH is still composing a tool call${name}: ${notice.chars.toLocaleString('en-US')} characters of arguments streamed over ${seconds}s without committing yet.`
+        }
+        if (!message) return
+        this.session.sendSessionEvent({ type: 'message', message })
+        this.messageBuffer.addMessage(message, 'status')
     }
 
     private resolveBackendEnv(includeCatalog = true): NodeJS.ProcessEnv {
@@ -1370,7 +1466,10 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         }
         const catalogRevision = opts.prepared ? opts.prepared.catalogRevision : this.pendingCatalogRevision
         // 每次起 DSH 之前确认桥的文件还在（系统清理/磁盘清理会删临时文件，删了这里补回去）。
-        if (!opts.prepared) await this.questionBridge?.ensure()
+        if (!opts.prepared) {
+            await this.questionBridge?.ensure()
+            await this.assistantStreamBridge?.ensure()
+        }
         const backend = opts.prepared?.backend ?? this.createBackend(env)
         if (this.catalogOverlayPath) {
             logger.debug('[dsh-acp] starting dsh with the model catalog routes', {
@@ -1652,6 +1751,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         this.session.sendSessionEvent({ type: 'message', message: statusMessage })
         this.messageBuffer.addMessage(statusMessage, 'status')
         await this.questionBridge?.ensure()
+        await this.assistantStreamBridge?.ensure()
         const prepared = {
             backend: this.createBackend(env),
             fingerprint,
@@ -1872,9 +1972,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
 
     protected async cleanup(): Promise<void> {
         const bridge = this.questionBridge
+        const streamBridge = this.assistantStreamBridge
         const backend = this.backend
         const handler = this.permissionHandler
         this.questionBridge = null
+        this.assistantStreamBridge = null
         this.backend = null // no further requests are admitted for this child
         this.clearAbortHandlers(this.session.client.rpcHandlerManager)
         this.reloadGate = null
@@ -1889,6 +1991,7 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
         } finally {
             this.permissionHandler = null
             await bridge?.stop().catch(error => logger.debug('[dsh-acp] question bridge cleanup failed', error))
+            await streamBridge?.stop().catch(error => logger.debug('[dsh-acp] assistant stream bridge cleanup failed', error))
             await handler?.cancelAll('Session ended').catch(error => logger.debug('[dsh-acp] permission cleanup failed', error))
             this.happyServer?.stop()
             this.happyServer = null

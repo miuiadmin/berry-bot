@@ -22,6 +22,14 @@ Before writing to ACP, the CLI asks the Hub to persist every row in the batch as
 
 For DSH engines that advertise durable close and restore, Stop closes the ACP session (including its background descendants) and restores the same ID on the next turn. It does not restart the Berry Bot wrapper. If the old writer cannot be confirmed stopped, Berry Bot refuses to open a new writer. An engine without durable close and restore falls back to root cancellation and reports that background work was not confirmed stopped.
 
+## Live streaming and progress notices
+
+DSH's ACP bridge intentionally carries committed semantic updates only: an `assistant/message` reaches Berry Bot after the whole model step has finished streaming. Berry Bot therefore also mounts a small Cordis overlay plugin (`berry-assistant-stream`, via a `--patch` overlay generated next to the other DSH bridge files) that taps DSH's in-process `agent/assistant-stream` (`reasoning-delta`, `text-delta`, `tool-call-delta` …) and durable `session/event` (`llm/retry`, `compaction/*`). It sends throttled cumulative snapshots and progress notices over a loopback HTTP sidecar (`dsh-assistant-stream/berry-bot-dsh-stream-*`, one-run bearer token deleted from the child env after use). The wrapper forwards them into the in-flight prompt's handler: live reasoning/text use growing `live: true` snapshots under stable `dsh-live:<attemptId>:<kind>` ids, the committed `agent_thought_chunk` / `agent_message_chunk` boundary flush reuses those ids so settled rows replace live bubbles in place, and an abandoned stream attempt is finalized as a terminal snapshot. Because a tool-call argument stream produces no visible text, the plugin also raises a notice when arguments keep generating for several seconds.
+
+Notices say that DSH is retrying a failed model request (`retry/maxRetries` and delay), compacting the conversation context (or that compaction failed), or still composing a large tool call — events DSH's own Web UI renders but ACP leaves off the wire. They are paced and appear in the transcript as status events.
+
+The bridge rides the stock official `dsh --profile acp` shape by default. Set `BERRY_DSH_STREAM_BRIDGE=0` to turn it off, or `BERRY_DSH_STREAM_BRIDGE=1` to force it for a configured adapter that also accepts the generated `--patch` overlay. It has no effect on sessions whose child cannot load the overlay; the wrapper still works without it.
+
 ## Forking from a completed turn
 
 In the Berry Bot transcript, open the fork action on a historical prompt to keep the completed history **before** that prompt. Where the assistant reply has a verified following prompt, its fork action keeps history **through that completed reply**. Review the preview before confirming. The original DSH session stays open (or archived) as it was. The new session shares the same working directory; this does not copy or rewind files.
