@@ -250,3 +250,27 @@ describe('mergeMessages sweeps the snapshots of a settled stream', () => {
         expect(mergeMessages([held], [next]).map((message) => message.id)).toEqual(['m1'])
     })
 })
+
+describe('mergeMessages send-time position', () => {
+    it('drops an optimistic sent row when its server row was consumed much later (late invokedAt)', () => {
+        const optimistic = userMessage({ id: 'local-opt', localId: 'local-opt', createdAt: 10_000, status: 'sent' })
+        const server = { ...userMessage({ id: 'srv-9', seq: 9, createdAt: 19_999, invokedAt: 99_000 }), localId: null }
+        const merged = mergeMessages([optimistic], [server])
+        expect(merged.map((m) => m.id)).toEqual(['srv-9'])
+    })
+
+    it('orders a queued user message by its send time even after a late invocation', () => {
+        const queued = userMessage({ id: 'q-1', localId: 'local-1', seq: 1, createdAt: 1_000, invokedAt: 9_000 })
+        const agent: DecryptedMessage = {
+            id: 'a-2',
+            localId: null,
+            seq: 2,
+            createdAt: 2_000,
+            invokedAt: 2_000,
+            content: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message: 'hi' } } },
+        }
+        const merged = mergeMessages([], [agent, queued])
+        expect(merged.map((m) => m.id)).toEqual(['q-1', 'a-2'])
+        expect(merged[0]?.invokedAt).toBe(9_000)
+    })
+})

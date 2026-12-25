@@ -248,13 +248,13 @@ export function mergeMessages(existing: DecryptedMessage[], incoming: DecryptedM
     for (const optimistic of optimisticMessages) {
         if (optimistic.status === 'sent') {
             // Compare by the send-time position (scheduledAt when later than createdAt, else createdAt). A late ack can
-            // attach `invokedAt` long after `createdAt`, so the optimistic copy and
-            // the server echo end up at the same byPosition slot — using
-            // `createdAt` alone misses that match and renders both as duplicates.
-            const optimisticTime = optimistic.invokedAt ?? optimistic.createdAt
+            // attach `invokedAt` long after `createdAt`, and the send-time position
+            // ignores invokedAt entirely — matching on position keeps the
+            // optimistic copy paired with its server echo without duplicates.
+            const optimisticTime = messagePositionAt(optimistic)
             const hasServerUserMessage = nonOptimisticMessages.some((m) =>
                 isUserMessage(m) &&
-                Math.abs((m.invokedAt ?? m.createdAt) - optimisticTime) < 10_000
+                Math.abs(messagePositionAt(m) - optimisticTime) < 10_000
             )
             if (hasServerUserMessage) {
                 continue
